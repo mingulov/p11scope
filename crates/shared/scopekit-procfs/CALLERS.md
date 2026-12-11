@@ -11,17 +11,23 @@ non-test code under `src/` and `crates/`, one record per
 `(path, line, enclosing-symbol, kind)`:
 `exact:<label>` (replaced symbols and ported shapes/idioms; in-tree
 only; exact spellings of ported names are still text by design) and
-`call:<api>:<evidence>` (filesystem read calls resolved by path via
+`call:<api>:<evidence>` (filesystem calls resolved by path via
 the syn extractor `crates/devtools/call-extract`, never by spelling:
 resolved `std::fs::{read, read_to_string, read_dir, read_link,
 metadata, symlink_metadata, canonicalize}`, `File::open`,
-`OpenOptions::open` (plus any `.open(` receiver),
-`libc::{open, openat, opendir, readlink, stat, fstatat}`,
-`Path::canonicalize`/`symlink_metadata` (receiver selects; no held
-form exists), and the project WRAPPERS table below — whatever the
-path argument looks like). Resolved non-API paths are proven
-non-members; unproven tabled-name calls row fail-closed
-(`call:unresolved`, `call:ambiguous`, `call:opaque`). Sections 1–8
+`OpenOptions::open` (plus any `.open(` receiver), every resolved
+`libc::*` call fail-closed (filesystem functions row, raw
+`libc::syscall` dispatches on its `SYS_*` argv0, pinned
+non-filesystem functions carry a reason each, anything else is an
+`unlisted libc call` red),
+`Path::canonicalize`/`symlink_metadata`/`exists`/`try_exists`/
+`is_file`/`is_dir`/`read_link`/`read_dir` (receiver selects; the
+probe finals over-approximate `FileType`/`Metadata` pure predicates
+by design, rowed with honest no-I/O reasons), and the project
+WRAPPERS table below — whatever the path argument looks like).
+Resolved non-API paths are proven non-members; unproven tabled-name
+calls row fail-closed (`call:unresolved`, `call:ambiguous`,
+`call:opaque`, `call:libc-unknown`). Sections 1–8
 hold the exact rows, section 9 the call rows; the checker asserts
 set equality both ways on the full tuple, so a second read on a new
 line in an already-inventoried function fails without its own row.
@@ -57,7 +63,7 @@ port), inline idioms with identical logic (strips, frames),
 consolidated machinery with the absorbing item named, same-shape
 call sites (SERVED), and restructured mappings (SHAPE: renamed
 functions, split read+parse, dissolved dispatch, pid-based→
-reader-based). IN tolerates the ruled D1–D6 deltas. **OUT** — stays
+reader-based). IN tolerates the ruled D1–D7 deltas. **OUT** — stays
 outside the crate, with the owning lane and a reason: staying
 product code (drivers, verdicts, validation, seams, knob reads,
 probe/diagnostic policy, test-support, wrapper bodies and their
@@ -124,6 +130,7 @@ differential tests in `tests/`):
 | D4 | `mountinfo::MountinfoStep::Stopped` carries `MountStopReason(&'static str)` instead of `String`. | All producers hand `&'static str`; the text is identical, the type is. |
 | D5 | `maps::executable_keys` returns `ObjectKey` (device + inode); in-tree `executable_file_keys` returns `MappingFileKey` with `mount_id: 0`. | Same device/inode; the mount-unknown marker moves to the identity lane. |
 | D6 | `fdinfo::fdinfo_pid` uses the first-line trim shape (2 of 3 sites); the workload reader takes the first whitespace token of the first parsing line. | Shapes differ only on non-kernel text (trailing garbage, repeated lines); kernel fdinfo carries one lone-token line. |
+| D7 | the port's `read_limited_text` caps with `limit.saturating_add(1)` where in-tree `read_relative` uses `limit + 1`. | Identical results except `limit = u64::MAX`, where in-tree arithmetic wraps (release) or panics (debug) and the port reads the whole stream. |
 
 Findings (in-tree latent bugs, preserved bit-for-bit and pinned by tests;
 the switch-over lane rules on each):
@@ -673,6 +680,8 @@ owning lane with a reason.
 
 | `crates/bpf-multi/src/lib.rs:567` | `own_function_offset` | `call:read_to_string:literal` | uprobe-multi own-maps scan for uprobe attach offset | - | OUT |  |
 | `crates/bpf-multi/src/lib.rs:568` | `own_function_offset` | `call:read_link:literal` | uprobe-multi own-exe link for uprobe attach | - | OUT |  |
+| `crates/discover/src/discover.rs:66` | `sibling_is_usable` | `call:is_file:unknown` | product discover sandbox path handling; pure Metadata predicate on the symlink_metadata above (no I/O) | - | OUT |  |
+| `crates/discover/src/discover.rs:75` | `sibling_is_usable` | `call:is_file:unknown` | product discover sandbox containment probe stats the canonicalized sibling target | - | OUT | Path::is_file on the resolved target (real stat, stays sandbox-side) |
 | `crates/discover/src/discover.rs:100` | `preload_sibling_dependencies` | `call:canonicalize:unknown` | product discover sandbox path handling | - | OUT |  |
 | `crates/discover/src/discover.rs:113` | `preload_sibling_dependencies` | `call:File-open:unknown` | product discover sandbox path handling | - | OUT |  |
 | `crates/discover/src/discover.rs:1898` | `stable_selection_maps_with_probe` | `call:open_object:unknown` | product discover module open via staying wrapper | - | OUT |  |
@@ -687,12 +696,19 @@ owning lane with a reason.
 | `crates/discover/src/discover.rs:708` | `identity_and_key` | `call:open_object:unknown` | product discover module open via staying wrapper | - | OUT |  |
 | `crates/discover/src/discover.rs:75` | `sibling_is_usable` | `call:canonicalize:unknown` | product discover sandbox path handling | - | OUT |  |
 | `crates/discover/src/discover.rs:847` | `open` | `call:File-open:literal` | mem self-mem open post-privilege-drop; discover-private | - | OUT |  |
+| `crates/discover/src/isolation.rs:644` | `open_output_dir` | `call:is_dir:unknown` | product discover sandbox path handling; pure FileType predicate on symlink_metadata (no I/O) | - | OUT |  |
 | `crates/discover/src/isolation.rs:593` | `open_rule_path` | `call:libc-open:unknown` | product discover sandbox path handling | - | OUT |  |
 | `crates/discover/src/isolation.rs:635` | `open_output_dir` | `call:libc-open:unknown` | product discover sandbox path handling | - | OUT |  |
 | `crates/discover/src/isolation.rs:644` | `open_output_dir` | `call:symlink_metadata:unknown` | product discover sandbox path handling | - | OUT |  |
 | `crates/discover/src/isolation.rs:668` | `open_output_dir` | `call:read_dir:literal` | product sandbox fd listing for sandbox checks | - | OUT |  |
 | `crates/discover/src/isolation.rs:696` | `open_output_dir` | `call:libc-fstatat:unknown` | product discover sandbox path handling | - | OUT | argv dirfd plus expected entry name; the /proc/self/fd listing is a separately rowed site |
 | `crates/discover/src/isolation.rs:872` | `read_fence_context` | `call:read_to_string:literal` | product status read stays; Threads parse switches (exact row) | - | OUT |  |
+| `crates/discover/src/main.rs:182` | `collect_proc_fd_snapshot` | `call:libc-dirfd:unknown` | product discover fd-snapshot census dirfd (held DIR*, opener rowed :177) | - | OUT |  |
+| `crates/discover/src/main.rs:189` | `collect_proc_fd_snapshot` | `call:libc-readdir:unknown` | product discover fd-snapshot census readdir (held DIR*) | - | OUT |  |
+| `crates/discover/src/main.rs:213` | `collect_proc_fd_snapshot` | `call:libc-closedir:unknown` | product discover fd-snapshot census closedir (held DIR*) | - | OUT |  |
+| `crates/discover/src/main.rs:602` | `write_private_atomically_with` | `call:libc-fstat:unknown` | product discover-private fd/plumbing (temp-file fstat) | - | OUT |  |
+| `crates/discover/src/main.rs:625` | `write_private_atomically_with` | `call:libc-renameat:unknown` | product discover-private atomic rename (mutation, never a read) | - | OUT |  |
+| `crates/discover/src/main.rs:640` | `write_private_atomically_with` | `call:libc-unlinkat:unknown` | product discover-private temp cleanup (mutation, never a read) | - | OUT |  |
 | `crates/discover/src/main.rs:177` | `collect_proc_fd_snapshot` | `call:libc-opendir:unknown` | product discover fd-snapshot census opendir | - | OUT |  |
 | `crates/discover/src/main.rs:26` | `active_caps` | `call:read_to_string:literal` | product discover fail-open status read; per-field acceptance matches status_cap_eff | - | OUT |  |
 | `crates/discover/src/main.rs:345` | `drop_privileges_and_open_self_memory` | `call:File-open:literal` | mem mem open post-privilege-drop; discover-private | - | OUT |  |
@@ -701,6 +717,10 @@ owning lane with a reason.
 | `crates/discover/src/main.rs:560` | `write_private_atomically_with` | `call:libc-openat:unknown` | product discover-private fd/plumbing | - | OUT |  |
 | `crates/discover/src/main.rs:588` | `write_private_atomically_with` | `call:libc-fstatat:unknown` | product discover-private fd/plumbing | - | OUT |  |
 | `crates/manifest/src/elf.rs:1124` | `raw_scan_facts_from_bytes` | `call:opaque:unknown` | product ELF metadata template over parsed bytes | - | OUT | macro_rules template; `metadata` is an in-memory binding, never fs::metadata (opaque, judged by reading the template) |
+| `crates/manifest/src/identity.rs:250` | `open_regular_errno` | `call:is_file:unknown` | heldfile regularity check inside heldfile-lane opener (pure FileType predicate, no I/O) | - | OUT |  |
+| `crates/manifest/src/identity.rs:366` | `read_object_bytes_with` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/manifest/src/identity.rs:536` | `fd_is_on_overlayfs` | `call:libc-fstatfs:unknown` | identity overlay fstype check; identity lane | - | OUT | fail-closed overlay question via the held fd |
+| `crates/manifest/src/identity.rs:554` | `fd_is_on_btrfs` | `call:libc-fstatfs:unknown` | identity btrfs fstype check; identity lane | - | OUT |  |
 | `crates/manifest/src/identity.rs:132` | `open_object` | `call:open_object_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying wrapper open_object |
 | `crates/manifest/src/identity.rs:139` | `open_object_errno` | `call:open_regular_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying delegator open_object_errno |
 | `crates/manifest/src/identity.rs:152` | `mapping_file_key` | `call:read_to_string:literal` | `mountinfo::read_mountinfo` | - | IN | mountinfo text read switches to the bounded crate reader; custom mapping-key parse stays |
@@ -711,6 +731,11 @@ owning lane with a reason.
 | `crates/manifest/src/identity.rs:626` | `read_self_maps_key_for` | `call:File-open:literal` | `maps_read::read_self_maps_key_for` | - | IN | part of the port (in-tree DEF opens its own maps) |
 | `crates/manifest/src/identity.rs:73` | `identify` | `call:open_object:unknown` | product object open via staying wrapper | - | OUT |  |
 | `crates/shared/scopekit-procfs/src/maps_read.rs:394` | `read_self_maps_key_for` | `call:File-open:literal` | `maps_read::read_self_maps_key_for` | - | IN | the port's own read (SELF) |
+| `crates/shared/scopekit-procfs/src/metered.rs:237` | `getdents` | `call:libc-syscall-getdents64:unknown` | `metered::MeteredFile::getdents` | - | IN | the port's own read (SELF) |
+| `crates/shared/scopekit-procfs/src/metered.rs:444` | `fstat` | `call:libc-fstat:unknown` | `metered::fstat` | - | IN | the port's own read (SELF) |
+| `crates/shared/scopekit-procfs/src/metered.rs:473` | `pread_once` | `call:libc-pread:unknown` | `metered::pread_once` | - | IN | the port's own read (SELF) |
+| `crates/shared/scopekit-procfs/src/metered.rs:487` | `fstatfs` | `call:libc-fstatfs:unknown` | `metered::fstatfs` | - | IN | the port's own read (SELF) |
+| `crates/shared/scopekit-procfs/src/metered.rs:572` | `statx_path` | `call:libc-syscall-statx:unknown` | `metered::statx_path` | - | IN | the port's own read (SELF) |
 | `crates/shared/scopekit-procfs/src/metered.rs:196` | `open` | `call:libc-open:unknown` | `metered::MeteredFile::open` | - | IN | the port's own read (SELF) |
 | `crates/shared/scopekit-procfs/src/metered.rs:217` | `directory` | `call:libc-open:unknown` | `metered::MeteredFile::directory` | - | IN | the port's own read (SELF) |
 | `crates/shared/scopekit-procfs/src/metered.rs:393` | `readlink_once` | `call:libc-readlink:unknown` | `metered::readlink_once` | - | IN | the port's own read (SELF) |
@@ -726,6 +751,8 @@ owning lane with a reason.
 | `src/attach/detailed_identity.rs:2526` | `birth` | `call:File-open:literal` | identity trace-proof birth stat read | - | OUT |  |
 | `src/attach/detailed_identity.rs:2554` | `namespace` | `call:metadata:literal` | identity mountns identity numbering | - | OUT |  |
 | `src/attach/host_btf.rs:124` | `read_btf` | `call:read:unknown` | ebpf BTF object read (aya::BtfError domain) | - | OUT |  |
+| `src/attach/identity_iter.rs:1921` | `write_probe_fixture` | `call:libc-fstat:bound` | product probe-fixture plumbing (fixture dirfd fstat) | - | OUT |  |
+| `src/attach/identity_iter.rs:1979` | `write_probe_fixture` | `call:libc-linkat:bound` | product probe-fixture plumbing (fixture hardlink; mutation, never a read) | - | OUT |  |
 | `src/attach/identity_iter.rs:1699` | `read_vmlinux_btf` | `call:read:unknown` | ebpf vmlinux BTF read | - | OUT |  |
 | `src/attach/identity_iter.rs:1909` | `write_probe_fixture` | `call:libc-open:bound` | product probe-fixture plumbing | - | OUT |  |
 | `src/attach/identity_iter.rs:1938` | `write_probe_fixture` | `call:read_link:literal` | product probe-fixture plumbing | - | OUT |  |
@@ -736,6 +763,8 @@ owning lane with a reason.
 | `src/attach/identity_iter.rs:2799` | `run_functional_probe` | `call:read_to_string:literal` | product probe-child maps read feeding probe-local parse (find_exec_range stays) | - | OUT |  |
 | `src/attach/identity_iter.rs:2808` | `run_functional_probe` | `call:File-open:unknown` | product probe-fixture plumbing | - | OUT |  |
 | `src/attach/identity_iter.rs:2809` | `run_functional_probe` | `call:File-open:unknown` | product probe-fixture plumbing | - | OUT |  |
+| `src/attach/image_bank_proof.rs:488` | `mount_bpffs` | `call:libc-mount:unknown` | product proof-cell private bpffs mount (mutation, never a read) | - | OUT |  |
+| `src/attach/image_bank_proof.rs:511` | `unmount_bpffs` | `call:libc-umount:unknown` | product proof-cell private bpffs unmount (mutation, never a read) | - | OUT |  |
 | `src/attach/image_bank_proof.rs:1137` | `fixture_symbol_file_offset` | `call:read:unknown` | product fixture/proof bytes | - | OUT |  |
 | `src/attach/image_bank_proof.rs:336` | `map_memlock` | `call:read_to_string:literal` | product BPF-map policy fdinfo read (stays) | - | OUT |  |
 | `src/attach/image_bank_proof.rs:386` | `compile_fixture` | `call:read:unknown` | product fixture/proof bytes | - | OUT |  |
@@ -756,6 +785,7 @@ owning lane with a reason.
 | `src/attach/inventory/capture.rs:1939` | `read_leader_stat` | `call:read_to_string:literal` | product stat text read stays std; state+flags+start parses switch (exact rows) | - | OUT |  |
 | `src/attach/inventory/capture.rs:274` | `fds_in_use` | `call:read_dir:literal` | hostenv fd-count copy collapses to the hostenv lane | - | OUT |  |
 | `src/attach/member_stop.rs:68` | `contains` | `call:read_to_string:literal` | cgroup member cgroup read; cgroup lane | - | OUT |  |
+| `src/attach/member_stop/watchdog.rs:490` | `run_tree_pids` | `call:is_dir:unknown` | cgroup tree-dir entry check; cgroup lane (pure FileType predicate, no I/O) | - | OUT |  |
 | `src/attach/member_stop/watchdog.rs:366` | `watchdog_main` | `call:read_to_string:literal` | product mountinfo read stays (caller + cap-shed policy parse) | - | OUT |  |
 | `src/attach/member_stop/watchdog.rs:476` | `run_tree_pids` | `call:File-open:unknown` | cgroup cgroup.procs open in tree walk; cgroup lane | - | OUT |  |
 | `src/attach/member_stop/watchdog.rs:488` | `run_tree_pids` | `call:read_dir:unknown` | cgroup tree-dir walk; cgroup lane | - | OUT |  |
@@ -767,6 +797,10 @@ owning lane with a reason.
 | `src/attach/pid_continuity.rs:921` | `clock_origins_incomparable_reason` | `call:read_link:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
 | `src/attach/pid_continuity.rs:922` | `clock_origins_incomparable_reason` | `call:read_link:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
 | `src/attach/pid_continuity.rs:923` | `clock_origins_incomparable_reason` | `call:read_to_string:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
+| `src/attach/prearm_witness.rs:608` | `upper_is_metacopy` | `call:libc-lgetxattr:unknown` | product witness overlay-metacopy xattr check | - | OUT |  |
+| `src/attach/prearm_witness.rs:666` | `layer_entry` | `call:is_dir:unknown` | product witness path checks (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/attach/prearm_witness.rs:674` | `layer_entry` | `call:is_file:unknown` | product witness path checks (pure FileType predicate, no I/O) | - | OUT |  |
+| `src/attach/prearm_witness.rs:808` | `start_with` | `call:is_file:unknown` | product witness path checks (pure FileType predicate on the witness fstat, no I/O) | - | OUT |  |
 | `src/attach/prearm_witness.rs:1569` | `start` | `call:read_to_string:literal` | product tracer-knob verdict read | - | OUT |  |
 | `src/attach/prearm_witness.rs:1582` | `start` | `call:read:unknown` | ebpf vmlinux BTF read | - | OUT |  |
 | `src/attach/prearm_witness.rs:538` | `finalize` | `call:read_to_string:literal` | product tracer-knob verdict read | - | OUT |  |
@@ -784,6 +818,7 @@ owning lane with a reason.
 | `src/cli.rs:1159` | `exclude_conflict` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
 | `src/cli.rs:1249` | `validate_forwarding` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
 | `src/cli.rs:1302` | `manifest_attested_paths` | `call:open_regular:unknown` | product CLI path validation | - | OUT |  |
+| `src/discovery/caller_registry.rs:465` | `exe_identity_from_followed_metadata` | `call:is_file:unknown` | identity exe regularity gate on held metadata; identity lane (pure predicate, no I/O) | - | OUT |  |
 | `src/discovery/caller_registry.rs:1426` | `admit` | `call:open:unknown` | product caller source open (non-fs) | - | OUT |  |
 | `src/discovery/caller_registry.rs:1521` | `prepare_scoped_caller` | `call:open:unknown` | product caller source open (non-fs) | - | OUT |  |
 | `src/discovery/caller_registry.rs:420` | `read_exe_maps_identity_with` | `call:read_link:bound` | identity exe link for maps identity | - | OUT |  |
@@ -800,6 +835,9 @@ owning lane with a reason.
 | `src/discovery/elf_needed.rs:538` | `analyze_executable` | `call:open_regular:unknown` | elf exe open for loader analysis via staying wrapper | - | OUT |  |
 | `src/discovery/elf_needed.rs:630` | `verify_unchanged` | `call:open_regular:unknown` | elf exe open for unchanged check via staying wrapper | - | OUT |  |
 | `src/discovery/elf_needed.rs:778` | `resolve_needed` | `call:open_regular:unknown` | elf exe open for needed-resolve via staying wrapper | - | OUT |  |
+| `src/discovery/engine.rs:8435` | `scope_pids` | `call:is_dir:unknown` | product discovery census policy (pure FileType predicate on dir entries, no I/O) | - | OUT |  |
+| `src/discovery/engine.rs:14673` | `read` | `call:is_file:unknown` | product retained-executable snapshot regularity gate (pure FileType predicate, no I/O) | - | OUT |  |
+| `src/discovery/engine.rs:19927` | `refused_refresh_retryable` | `call:exists:proc_root` | product refresh-retry reachability probe stays (scheduler liveness, not identity) | - | OUT |  |
 | `src/discovery/engine.rs:10006` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
 | `src/discovery/engine.rs:10021` | `pid_is_kernel_thread` | `call:read_to_string:proc_root` | product stat text stays; flags+PF_KTHREAD verdict switches (exact rows :10023-:10024) | - | OUT |  |
 | `src/discovery/engine.rs:10035` | `maps_is_empty` | `call:File-open:proc_root` | product maps emptiness probe stays; no crate equivalent | - | OUT |  |
@@ -819,6 +857,12 @@ owning lane with a reason.
 | `src/discovery/engine.rs:9835` | `cached_user_process_pids` | `call:metadata:bound` | product pids cache guards | - | OUT |  |
 | `src/discovery/engine.rs:9867` | `cached_user_process_pids` | `call:read_to_string:bound` | product pids cache guards | - | OUT |  |
 | `src/discovery/engine.rs:9935` | `pid_is_user_process` | `call:read_to_string:proc_root` | product stat text stays; flags+PF_KTHREAD verdict switches (exact rows :9936-:9937) | - | OUT |  |
+| `src/discovery/identity.rs:124` | `pin_of_fd` | `call:libc-fstat:unknown` | identity identity pin from held fd; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:1156` | `on_overlayfs` | `call:libc-fstatfs:unknown` | identity overlay fstype check; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:1727` | `map_files_entry_file` | `call:libc-statfs:unknown` | identity map_files fs-magic stat; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:10648` | `open_manifest_locator` | `call:try_exists:unknown` | product manifest locator existence probe via staying wrapper | - | OUT |  |
+| `src/discovery/identity.rs:11201` | `pin_manifest_objects_with_read_policy` | `call:try_exists:bound` | product manifest pin existence probe | - | OUT |  |
+| `src/discovery/identity.rs:13791` | `pin_map_files_fallback` | `call:is_file:bound` | identity map_files fallback regularity gate; identity lane (pure predicate on held metadata, no I/O) | - | OUT |  |
 | `src/discovery/identity.rs:10180` | `open_view_object_cached` | `call:open_regular:unknown` | product object open via staying wrapper | - | OUT |  |
 | `src/discovery/identity.rs:10270` | `identity_in_cached_table` | `call:File-open:literal` | product mountinfo open stays; callers served | - | OUT |  |
 | `src/discovery/identity.rs:10375` | `learned_retry_maps_key` | `call:File-open:literal` | product mountinfo open stays; callers served | - | OUT |  |
@@ -843,6 +887,9 @@ owning lane with a reason.
 | `src/discovery/identity.rs:1781` | `self_mapped_file` | `call:read_to_string:literal` | identity probe-policy maps read; identity lane | - | OUT |  |
 | `src/discovery/identity.rs:9793` | `file_share_release_requires_actual_live_alias` | `call:File-open:unknown` | product alias check reopen | - | OUT |  |
 | `src/discovery/identity.rs:9930` | `identity_of` | `call:File-open:literal` | product mountinfo open stays; callers served | - | OUT |  |
+| `src/discovery/inventory_workload.rs:517` | `drop` | `call:libc-closedir:unknown` | product fd-census dir handle close (held DIR*) | - | OUT |  |
+| `src/discovery/inventory_workload.rs:527` | `fd_resources_attempt` | `call:libc-dirfd:bound` | product fd-census dirfd (held DIR*) | - | OUT |  |
+| `src/discovery/inventory_workload.rs:537` | `fd_resources_attempt` | `call:libc-readdir:bound` | product fd-census readdir over proc pid-fd entries (held DIR*) | - | OUT |  |
 | `src/discovery/inventory_workload.rs:424` | `count_fds` | `call:read_dir:literal` | product test-supporting census reads | - | OUT |  |
 | `src/discovery/inventory_workload.rs:431` | `rss_bytes` | `call:read_to_string:literal` | `stat::parse_statm_rss_kb` | `statm_matches_the_oracle:oracle::parse_statm_rss_kb:procfs::parse_statm_rss_kb` | IN | read feeds a custom inline resident-pages parse (split_whitespace().nth(1)) with no exact row; the parse switches (read stays std) |
 | `src/discovery/inventory_workload.rs:455` | `count_owned_pidfds` | `call:read_dir:literal` | product test-supporting census reads | - | OUT |  |
@@ -865,11 +912,18 @@ owning lane with a reason.
 | `src/discovery/pause.rs:3414` | `read_task_samples` | `call:read_dir:literal` | product task-dir census via read_dir stays; no crate census API | - | OUT |  |
 | `src/discovery/pause.rs:3425` | `read_task_samples` | `call:read:bound` | product task stat byte read stays; byte framers switch (exact rows) | - | OUT | framers need bytes (non-UTF8); read_stat_bytes serves UTF-8 |
 | `src/discovery/pause.rs:3630` | `hook_attach_window` | `call:open:unknown` | product HOOK_ATTACH_CLOCK open (non-fs) | - | OUT |  |
+| `src/discovery/refresh_queue.rs:394` | `relieve_one` | `call:exists:literal` | product queue-relief pid-liveness probe stays (scheduler, not identity) | - | OUT |  |
+| `src/discovery/refresh_queue.rs:408` | `relieve_one` | `call:exists:literal` | product queue-relief victim scan probe stays (scheduler, not identity) | - | OUT |  |
+| `src/discovery/retained_member.rs:338` | `read_exe_identity` | `call:read_link_relative:wrapper` | identity member exe-link read off the held dir; identity lane | - | OUT | call of staying wrapper read_link_relative |
+| `src/discovery/retained_member.rs:575` | `read_link_relative` | `call:libc-readlinkat:unknown` | identity member exe-link read off the held dir; identity lane | - | OUT |  |
 | `src/discovery/retained_member.rs:125` | `stat` | `call:libc-fstatat:unknown` | product held-dir entry stat stays; no crate dirfd-stat (stat_at stays in-tree) | - | OUT |  |
 | `src/discovery/retained_member.rs:509` | `open_proc_dir` | `call:libc-open:unknown` | `proc_dir::ProcDir::open` | - | IN | part of the port |
 | `src/discovery/retained_member.rs:533` | `open_relative` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry` | - | IN | part of the port (open_entry shape; the dir shape shares these flags, see the DEF row) |
 | `src/discovery/retained_member.rs:550` | `open_follow_relative` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry_follow` | - | IN | part of the port |
 | `src/discovery/retained_member.rs:599` | `read_task_stat` | `call:read_to_string:unknown` | product task stat text read stays; parse_stat switches (exact rows) | - | OUT |  |
+| `src/discovery/scan.rs:1636` | `preopen_target_fs` | `call:libc-statfs:unknown` | product preopen fs-magic gate | - | OUT |  |
+| `src/discovery/scan.rs:1647` | `preopen_target_fs` | `call:libc-statvfs:unknown` | product preopen read-only gate | - | OUT |  |
+| `src/discovery/scan.rs:6642` | `map_files_open_proven` | `call:is_file:unknown` | identity map_files regularity gate; identity lane (pure predicate on held metadata, no I/O) | - | OUT |  |
 | `src/discovery/scan.rs:10246` | `scan_view_examined_mode` | `call:metadata:unknown` | product examined-mode check | - | OUT |  |
 | `src/discovery/scan.rs:1665` | `preopen_same_mount_ns` | `call:metadata:literal` | product identity numbering | - | OUT |  |
 | `src/discovery/scan.rs:1675` | `preopen_roots_match` | `call:metadata:unknown` | product preopen root checks | - | OUT |  |
@@ -891,6 +945,9 @@ owning lane with a reason.
 | `src/discovery/sweep_attribution.rs:2115` | `lone_survivor_tid` | `call:read_dir:literal` | product attribution policy task census | - | OUT |  |
 | `src/discovery/sweep_attribution.rs:2515` | `open` | `call:open:unknown` | product io.open(pid) (non-fs) | - | OUT |  |
 | `src/discovery/sweep_attribution.rs:2565` | `open_maps` | `call:File-open:literal` | product maps opener stays | - | OUT |  |
+| `src/discovery/unbound_exe.rs:150` | `maps_identity_of_open_file` | `call:is_file:unknown` | product maps-identity probe regularity gate (pure predicate, no I/O); custom identity stays | - | OUT |  |
+| `src/discovery/unbound_exe.rs:518` | `index_dir` | `call:is_file:unknown` | product exe-index entry check (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/discovery/unbound_exe.rs:536` | `index_dir` | `call:is_dir:unknown` | product exe-index libexec subdir probe (Path::is_dir over the fixed libexec root) | - | OUT |  |
 | `src/discovery/unbound_exe.rs:117` | `open_proc_exe_link` | `call:open:unknown` | product inner open of staying wrapper open_proc_exe_link | - | OUT |  |
 | `src/discovery/unbound_exe.rs:131` | `real_maps_identity` | `call:open_probe:unknown` | product probe open via staying wrapper; custom maps identity stays | - | OUT |  |
 | `src/discovery/unbound_exe.rs:141` | `real_maps_identity_proc_exe_link` | `call:open_proc_exe_link:unknown` | product exe-link open via staying wrapper; custom maps identity stays | - | OUT |  |
@@ -902,6 +959,10 @@ owning lane with a reason.
 | `src/discovery/unbound_exe.rs:71` | `canonical_spelling` | `call:canonicalize:unknown` | product spelling canonicalization | - | OUT | inner canonicalize of staying wrapper canonical_spelling |
 | `src/discovery/unbound_exe.rs:82` | `dedupe_canonical` | `call:canonical_spelling:unknown` | product spelling dedupe via staying wrapper | - | OUT |  |
 | `src/discovery/unbound_exe.rs:99` | `open_probe` | `call:open:unknown` | product inner open of staying wrapper open_probe | - | OUT |  |
+| `src/doctor.rs:1049` | `running_in_container` | `call:exists:unknown` | hostenv container detection (dockerenv probe); hostenv lane | - | OUT |  |
+| `src/doctor.rs:1050` | `running_in_container` | `call:exists:unknown` | hostenv container detection (containerenv probe); hostenv lane | - | OUT |  |
+| `src/doctor.rs:1695` | `unified_hierarchy` | `call:is_file:unknown` | cgroup v2 hierarchy check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/doctor.rs:1738` | `cgroup_check` | `call:is_dir:unknown` | cgroup cgroup-path check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
 | `src/doctor.rs:1367` | `loader_sample_at` | `call:File-open:unknown` | product loader sampling | - | OUT |  |
 | `src/doctor.rs:1370` | `loader_sample_at` | `call:unresolved:unknown` | product in-memory ELF parse, not a file read | - | OUT | full extern-crate path p11scope_manifest::elf::ElfSnapshot::read (no import to resolve); reads bytes, not files |
 | `src/doctor.rs:1377` | `loader_sample_at` | `call:File-open:unknown` | product loader sampling | - | OUT |  |
@@ -924,6 +985,18 @@ owning lane with a reason.
 | `src/doctor.rs:636` | `sysctl_check` | `call:read_to_string:unknown` | product sysctl check | - | OUT |  |
 | `src/doctor.rs:692` | `paranoid_check` | `call:read_to_string:literal` | product kernel-facts reads; hostenv candidacy | - | OUT |  |
 | `src/doctor.rs:773` | `read_cap_eff` | `call:read_to_string:literal` | product status read stays; CapEff parse switches (exact row) | - | OUT |  |
+| `src/fanotify.rs:279` | `prove_with_loader` | `call:is_file:unknown` | product loader-proof regularity gate (pure FileType predicate, no I/O) | - | OUT |  |
+| `src/fanotify.rs:1649` | `mount_identity_of_fd` | `call:libc-fstat:unknown` | product fdinfo-adjacent mount identity stat via held fd | - | OUT |  |
+| `src/fanotify.rs:1760` | `open_file_for_mark_impl` | `call:libc-fstat:unknown` | product mark fd stats | - | OUT |  |
+| `src/fanotify.rs:1792` | `open_file_for_mark_impl` | `call:libc-fstat:bound` | product mark fd stats (held final stat) | - | OUT |  |
+| `src/fanotify.rs:1831` | `try_mark_filesystem` | `call:libc-fanotify_mark:unknown` | product fanotify filesystem mark (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:1862` | `try_mark_filesystem_shared` | `call:libc-fanotify_mark:unknown` | product fanotify shared-filesystem mark (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2448` | `ignore_negative_inode` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mask mark (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2467` | `remove_ignore_mark` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mark removal (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2497` | `flush_filesystem_marks` | `call:libc-fanotify_mark:unknown` | product fanotify mark flush (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2525` | `flush_ignore_marks` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mark flush (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2833` | `measure_fionread_unit` | `call:libc-fanotify_mark:unknown` | product fanotify probe mark for the fionread unit (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2870` | `measure_fionread_unit` | `call:libc-fanotify_mark:unknown` | product fanotify probe unmark for the fionread unit (mutation, never a read) | - | OUT |  |
 | `src/fanotify.rs:1635` | `mount_identity_of_fd` | `call:read_to_string:literal` | product fdinfo read stays; strict parse switches (exact row) | - | OUT |  |
 | `src/fanotify.rs:1675` | `open_mount_for_mark` | `call:libc-open:unknown` | product mark fd opens | - | OUT |  |
 | `src/fanotify.rs:1748` | `open_file_for_mark_impl` | `call:libc-open:unknown` | product mark fd opens | - | OUT |  |
@@ -938,8 +1011,20 @@ owning lane with a reason.
 | `src/fanotify.rs:502` | `resolve_loader_exe` | `call:read_link:literal` | product loader-exe link stays (identity-adjacent naming) | - | OUT |  |
 | `src/fd_budget.rs:217` | `open_fd_count_in` | `call:read_dir:unknown` | product fd budget dir walk | - | OUT |  |
 | `src/fd_budget.rs:264` | `sample_in` | `call:open_fd_count_in:unknown` | hostenv fd-count sample for budget; hostenv lane | - | OUT | call of staying wrapper open_fd_count_in |
+| `src/first_use_probe/native.rs:111` | `validate` | `call:try_exists:unknown` | product first-use probe output-path fencing (existence probe on the fenced path) | - | OUT |  |
 | `src/first_use_probe/native.rs:103` | `validate` | `call:canonicalize:unknown` | product first-use probe output-path fencing | - | OUT | receiver is an argv/config output path parent (never /proc); method form newly covered |
 | `src/first_use_probe/native.rs:30` | `private_file` | `call:open:unknown` | product inner open of staying wrapper private_file | - | OUT |  |
+| `src/inspect_system.rs:4889` | `supports_exec_map` | `call:libc-ftruncate:unknown` | product exec-map probe file sizing (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:4913` | `supports_exec_map` | `call:libc-unlinkat:unknown` | product exec-map probe cleanup (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:4930` | `create_at` | `call:libc-mkdir:unknown` | product output-staging directory plumbing (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:4948` | `create_at` | `call:libc-rmdir:unknown` | product output-staging directory plumbing (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:4956` | `create_at` | `call:libc-fstat:unknown` | product output-staging dir verification stat (held dirfd) | - | OUT |  |
+| `src/inspect_system.rs:4962` | `create_at` | `call:libc-rmdir:unknown` | product output-staging directory plumbing (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:4977` | `create_at` | `call:libc-rmdir:unknown` | product output-staging directory plumbing (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:4983` | `create_at` | `call:libc-fchmod:unknown` | product output-staging dir mode fix (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:4989` | `create_at` | `call:libc-rmdir:unknown` | product output-staging directory plumbing (mutation, never a read) | - | OUT |  |
+| `src/inspect_system.rs:5014` | `owns` | `call:libc-lstat:unknown` | product output-staging ownership check (lstat identity compare) | - | OUT |  |
+| `src/inspect_system.rs:5046` | `drop` | `call:libc-unlinkat:unknown` | product output-staging entry cleanup (mutation, never a read) | - | OUT |  |
 | `src/inspect_system.rs:2255` | `read_count_manifest_file` | `call:open_regular:unknown` | product manifest open via staying wrapper | - | OUT |  |
 | `src/inspect_system.rs:2287` | `count_manifest_objects_for_reservation` | `call:open_regular:unknown` | product manifest open via staying wrapper | - | OUT |  |
 | `src/inspect_system.rs:4876` | `supports_exec_map` | `call:libc-openat:unknown` | product exec-map probe | - | OUT |  |
@@ -951,9 +1036,13 @@ owning lane with a reason.
 | `src/inventory/dashboard.rs:2124` | `open` | `call:open:literal` | product fd-path open is output/sink mechanism | - | OUT |  |
 | `src/inventory/diagnostics_output.rs:572` | `validate_aliases_with_identity` | `call:read_dir:unknown` | product output bookkeeping | - | OUT |  |
 | `src/inventory/diagnostics_output.rs:630` | `existing_identity` | `call:metadata:unknown` | product output bookkeeping | - | OUT |  |
+| `src/inventory/diff/input.rs:546` | `read_bounded_value` | `call:is_file:unknown` | product regularity check inside staying wrapper read_bounded_value (pure FileType predicate, no I/O) | - | OUT |  |
 | `src/inventory/diff/input.rs:514` | `read_with_limits` | `call:read_bounded_value:unknown` | product input value via staying wrapper read_bounded_value | - | OUT |  |
 | `src/inventory/diff/input.rs:539` | `read_bounded_value` | `call:open:unknown` | product inner open of staying wrapper read_bounded_value | - | OUT |  |
 | `src/inventory/diff/mod.rs:180` | `check_output_alias` | `call:metadata:unknown` | product output bookkeeping | - | OUT |  |
+| `src/inventory/events.rs:979` | `existing_target_kind` | `call:is_dir:unknown` | product output bookkeeping (pure FileType predicate on the target kind, no I/O) | - | OUT |  |
+| `src/inventory/events.rs:1062` | `rename_noreplace` | `call:libc-syscall-renameat2:unknown` | product output bookkeeping (retained-file atomic rename; mutation, never a read) | - | OUT |  |
+| `src/inventory/events.rs:1106` | `remove_retained_file` | `call:is_file:unknown` | product output bookkeeping (pure Metadata predicate, no I/O) | - | OUT |  |
 | `src/inventory/events.rs:1020` | `rename_live_to_rotated` | `call:symlink_metadata:unknown` | product output bookkeeping | - | OUT |  |
 | `src/inventory/events.rs:1096` | `remove_retained_file` | `call:symlink_metadata:unknown` | product output bookkeeping | - | OUT |  |
 | `src/inventory/events.rs:919` | `next_rotation_seq` | `call:read_dir:unknown` | product output bookkeeping | - | OUT |  |
@@ -962,8 +1051,17 @@ owning lane with a reason.
 | `src/inventory/mod.rs:1309` | `validate_primary_destinations` | `call:read_dir:unknown` | product output bookkeeping | - | OUT |  |
 | `src/inventory/mod.rs:1363` | `primary_existing_identity` | `call:metadata:unknown` | product output bookkeeping | - | OUT |  |
 | `src/manifest_input.rs:26` | `read_manifest` | `call:open_regular:unknown` | product manifest open via staying wrapper | - | OUT |  |
+| `src/memory_counters.rs:868` | `proc_pid_live` | `call:exists:literal` | product pid-liveness probe for the R12 sample (stays; scheduler input) | - | OUT |  |
 | `src/memory_counters.rs:889` | `self_private_dirty_kb` | `call:read_to_string:literal` | product memory-counters policy | - | OUT |  |
 | `src/memory_counters.rs:909` | `self_rss_hwm_kb` | `call:read_to_string:literal` | product status text read stays; status_rss_hwm_kb switches (exact rows) | - | OUT | round-3 SHAPE split: the custom scan is the ported parse (exact rows); the read stays std |
+| `src/metrics/k0_live_cells.rs:50` | `softhsm_path` | `call:exists:unknown` | product k0 SoftHSM candidate probe | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:67` | `observer_binary` | `call:exists:unknown` | product k0 observer-binary probe (env-provided path) | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:77` | `observer_binary` | `call:exists:unknown` | product k0 observer-binary probe (sibling binary) | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:137` | `build_with_base` | `call:exists:unknown` | product k0 provider-path probe (SoftHSM module presence) | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:140` | `build_with_base` | `call:exists:unknown` | product k0 ledger-fixture presence probe | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:207` | `spawn_mech` | `call:exists:unknown` | product k0 spawn-gate probe | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:251` | `spawn_chain` | `call:exists:unknown` | product k0 spawn-gate probe | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:837` | `k0_owned_run` | `call:exists:unknown` | product k0 run-gate probe | - | OUT |  |
 | `src/metrics/k0_live_cells.rs:1333` | `k0_pid_exit_inner` | `call:read_to_string:unknown` | product k0 cell output reads | - | OUT |  |
 | `src/metrics/k0_live_cells.rs:1386` | `k0_exec_inner` | `call:read_to_string:unknown` | product k0 cell output reads | - | OUT |  |
 | `src/metrics/k0_live_cells.rs:1393` | `k0_exec_inner` | `call:read_to_string:unknown` | product k0 cell output reads | - | OUT |  |
@@ -982,6 +1080,22 @@ owning lane with a reason.
 | `src/metrics/k0_live_cells.rs:656` | `k0_detail_inner` | `call:read_to_string:unknown` | product k0 cell output reads | - | OUT |  |
 | `src/metrics/k0_live_cells.rs:922` | `k0_owned_run` | `call:read_to_string:unknown` | product k0 cell output reads | - | OUT |  |
 | `src/metrics/k0_live_cells.rs:948` | `k0_owned_run` | `call:read_to_string:unknown` | product k0 cell output reads | - | OUT |  |
+| `src/output.rs:217` | `create` | `call:is_file:unknown` | product output-tree plumbing (temp-file regularity check; pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/output.rs:237` | `create` | `call:libc-fstatvfs:unknown` | product output-tree plumbing (filesystem space check via held dirfd) | - | OUT |  |
+| `src/output.rs:660` | `verify_temp_identity` | `call:is_file:unknown` | product output-tree plumbing (project AtMetadata::is_file mode check, no I/O) | - | OUT |  |
+| `src/output.rs:676` | `verify_temp_identity` | `call:is_file:unknown` | product output-tree plumbing (retained temp regularity check; pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/output.rs:789` | `drop` | `call:is_file:unknown` | product output-tree plumbing (project AtMetadata::is_file mode check before cleanup, no I/O) | - | OUT |  |
+| `src/output.rs:944` | `drop` | `call:is_file:unknown` | product output-tree plumbing (project AtMetadata::is_file mode check before cleanup, no I/O) | - | OUT |  |
+| `src/output.rs:1055` | `check_stream_file` | `call:is_file:unknown` | product output-tree plumbing (stream-file regularity check; pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/output.rs:1172` | `openat2_directory` | `call:libc-syscall-openat2:unknown` | product output-tree plumbing (no-symlink directory open) | - | OUT |  |
+| `src/output.rs:1529` | `handover_new_file` | `call:libc-fchown:unknown` | product output-tree plumbing (handover ownership change; mutation, never a read) | - | OUT |  |
+| `src/output.rs:1726` | `linkat_unnamed` | `call:libc-linkat:unknown` | product output-tree plumbing (unnamed-temp hardlink; mutation, never a read) | - | OUT |  |
+| `src/output.rs:1791` | `renameat` | `call:libc-renameat:unknown` | product output-tree plumbing (atomic rename; mutation, never a read) | - | OUT |  |
+| `src/output.rs:1817` | `renameat_noreplace` | `call:libc-syscall-renameat2:unknown` | product output-tree plumbing (noreplace rename; mutation, never a read) | - | OUT |  |
+| `src/output.rs:1876` | `unlinkat` | `call:libc-unlinkat:unknown` | product output-tree plumbing (entry removal; mutation, never a read) | - | OUT |  |
+| `src/output.rs:1964` | `recovery_parent_unusable` | `call:libc-faccessat:unknown` | product output-tree plumbing (recovery-parent writability probe) | - | OUT |  |
+| `src/output.rs:1994` | `open_recovered_dir` | `call:libc-mkdirat:unknown` | product output-tree plumbing (recovery dir creation; mutation, never a read) | - | OUT |  |
+| `src/output.rs:2261` | `create_fallback_recovered_dir` | `call:libc-mkdirat:unknown` | product output-tree plumbing (fallback recovery dir creation; mutation, never a read) | - | OUT |  |
 | `src/output.rs:1196` | `open_directory_nofollow_walk` | `call:libc-open:unknown` | product output-tree plumbing | - | OUT |  |
 | `src/output.rs:1222` | `open_directory_nofollow_walk` | `call:libc-openat:unknown` | product output-tree plumbing | - | OUT |  |
 | `src/output.rs:1612` | `openat_stream` | `call:libc-openat:unknown` | product output-tree plumbing | - | OUT |  |
@@ -1015,10 +1129,19 @@ owning lane with a reason.
 | `src/process/leader_exit.rs:525` | `read_relative_io` | `call:libc-openat:unknown` | `proc_dir::read_limited_text` | - | IN | part of the port |
 | `src/process/leader_exit.rs:548` | `open_task_dir` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry` | - | IN | task-dir open without O_DIRECTORY; faithful flags (SERVED) |
 | `src/process/leader_exit.rs:602` | `open_member` | `call:open_task_dir:wrapper` | product task dir open via staying wrapper | - | OUT |  |
+| `src/process/metered_io.rs:230` | `getdents` | `call:libc-syscall-getdents64:unknown` | `metered::MeteredFile::getdents` | - | IN | part of the port |
+| `src/process/metered_io.rs:439` | `fstat` | `call:libc-fstat:unknown` | `metered::fstat` | - | IN | part of the port |
+| `src/process/metered_io.rs:468` | `pread_once` | `call:libc-pread:unknown` | `metered::pread_once` | - | IN | part of the port |
+| `src/process/metered_io.rs:484` | `fstatfs` | `call:libc-fstatfs:unknown` | `metered::fstatfs` | - | IN | part of the port |
+| `src/process/metered_io.rs:569` | `statx_path` | `call:libc-syscall-statx:unknown` | `metered::statx_path` | - | IN | part of the port |
 | `src/process/metered_io.rs:189` | `open` | `call:libc-open:unknown` | `metered::MeteredFile::open` | - | IN | part of the port |
 | `src/process/metered_io.rs:210` | `directory` | `call:libc-open:unknown` | `metered::MeteredFile::directory` | - | IN | part of the port |
 | `src/process/metered_io.rs:386` | `readlink_once` | `call:libc-readlink:unknown` | `metered::readlink_once` | - | IN | part of the port |
 | `src/process/metered_io.rs:506` | `stat_path` | `call:libc-stat:unknown` | `metered::stat_path` | - | IN | part of the port |
+| `src/process/view_filesystem.rs:1066` | `open_host_regular` | `call:libc-syscall-openat2:unknown` | heldfile inner openat2 of heldfile-lane host opener | - | OUT |  |
+| `src/process/view_filesystem.rs:1082` | `open_host_regular` | `call:is_file:unknown` | heldfile regularity check of heldfile-lane host open (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/process/view_filesystem.rs:1178` | `pin_rooted_regular_detailed` | `call:libc-syscall-openat2:unknown` | heldfile inner openat2 of heldfile-lane pinning wrapper | - | OUT |  |
+| `src/process/view_filesystem.rs:1206` | `pin_rooted_regular_detailed` | `call:is_file:unknown` | heldfile regularity check of heldfile-lane pin (pure Metadata predicate, no I/O) | - | OUT |  |
 | `src/process/view_filesystem.rs:1031` | `open_mapped_fallback` | `call:open_host_regular:unknown` | heldfile host open via heldfile-lane wrapper | - | OUT |  |
 | `src/process/view_filesystem.rs:1089` | `open_host_regular` | `call:open:literal` | heldfile pinned-fd reopen is heldfile-lane mechanism | - | OUT |  |
 | `src/process/view_filesystem.rs:1097` | `open_host_object` | `call:open_host_regular:unknown` | heldfile host open via heldfile-lane wrapper | - | OUT |  |
@@ -1065,6 +1188,16 @@ owning lane with a reason.
 | `src/process_access.rs:76` | `own_label` | `call:read_to_string:literal` | hostenv LSM label fallback read; hostenv lane | - | OUT | same hostenv-owned label as the primary path above |
 | `src/render.rs:907` | `match_forwarding_inputs_counted` | `call:metadata:unknown` | product render input checks | - | OUT |  |
 | `src/render.rs:977` | `match_module_inputs` | `call:metadata:unknown` | product render input checks | - | OUT |  |
+| `src/run.rs:444` | `resolve_program_in_path` | `call:is_file:unknown` | product launch PATH search (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/run.rs:506` | `classify_launch_file` | `call:is_file:unknown` | product launch-file checks (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/run.rs:589` | `snap_path_candidate_is_runnable` | `call:is_file:unknown` | product snap-path runnable check (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/run.rs:1352` | `production_dir_owner` | `call:is_dir:unknown` | product runtime dir trust checks (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/run.rs:1361` | `runtime_dir_parent_trusted` | `call:is_dir:unknown` | product runtime dir trust checks (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/run.rs:1761` | `close_enumerated_range` | `call:libc-lseek:unknown` | hostenv own-fd census for spawn hygiene; hostenv lane (enumeration rewind) | - | OUT |  |
+| `src/run.rs:1771` | `close_enumerated_range` | `call:libc-syscall-getdents64:unknown` | hostenv own-fd census for spawn hygiene; hostenv lane | - | OUT |  |
+| `src/run.rs:2394` | `spawn_prepared` | `call:libc-execve:unknown` | product child script exec (launch path stays) | - | OUT |  |
+| `src/run.rs:2396` | `spawn_prepared` | `call:libc-execve:bound` | product child image re-exec via proc path (launch path stays) | - | OUT |  |
+| `src/run.rs:9174` | `read_exe_observation_with` | `call:libc-fstat:unknown` | identity exe identity via held fd; identity lane | - | OUT |  |
 | `src/run.rs:11464` | `run_terminal` | `call:read_to_string:literal` | product kernel facts; hostenv candidacy | - | OUT |  |
 | `src/run.rs:1351` | `production_dir_owner` | `call:symlink_metadata:unknown` | product runtime dir trust checks | - | OUT |  |
 | `src/run.rs:1358` | `runtime_dir_parent_trusted` | `call:symlink_metadata:unknown` | product runtime dir trust checks | - | OUT |  |
@@ -1090,6 +1223,9 @@ owning lane with a reason.
 | `src/run/root_fence_runtime.rs:178` | `document` | `call:unresolved:unknown` | product in-memory metrics read | - | OUT | module-path metrics::read (unresolved root, rowed fail-closed); reads session metrics, never files |
 | `src/run/root_fence_runtime.rs:245` | `document` | `call:read_to_string:literal` | product kernel-facts reads; hostenv candidacy | - | OUT |  |
 | `src/run/root_fence_runtime.rs:330` | `scenario` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
+| `src/scope.rs:328` | `filesystem_magic` | `call:libc-fstatfs:unknown` | cgroup scope fs-magic check; cgroup lane (held dirfd) | - | OUT |  |
+| `src/scope.rs:371` | `label` | `call:is_dir:unknown` | cgroup scope label dir walk; cgroup lane (pure FileType predicate, no I/O) | - | OUT |  |
+| `src/scope.rs:418` | `openat2_nofollow_dir` | `call:libc-syscall-openat2:unknown` | cgroup scope dir open; cgroup lane | - | OUT |  |
 | `src/scope.rs:128` | `place` | `call:read_to_string:literal` | cgroup cgroup read for placement; cgroup lane (uses extraction) | - | OUT |  |
 | `src/scope.rs:146` | `survivors_excluding` | `call:read_to_string:unknown` | cgroup cgroup.procs member read; cgroup lane | - | OUT |  |
 | `src/scope.rs:172` | `retention_notice` | `call:read_to_string:unknown` | cgroup cgroup.procs member read; cgroup lane | - | OUT |  |
@@ -1100,8 +1236,19 @@ owning lane with a reason.
 | `src/scope.rs:443` | `open_dir_nofollow_walk` | `call:libc-open:unknown` | product dir walk | - | OUT |  |
 | `src/scope.rs:463` | `open_dir_nofollow_walk` | `call:libc-openat:unknown` | product dir walk | - | OUT |  |
 | `src/scope.rs:571` | `reader_timens_skews_boottime` | `call:read_to_string:literal` | product timens clock read; no crate equivalent | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:617` | `open_relative` | `call:libc-syscall-openat2:unknown` | cgroup cgroup-tree walker open; cgroup lane | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:645` | `locator` | `call:is_dir:unknown` | cgroup member-locator dir check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:694` | `open_members` | `call:libc-syscall-openat2:unknown` | cgroup cgroup.procs member open; cgroup lane | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:713` | `open_members` | `call:is_file:unknown` | cgroup member-file regularity check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:880` | `walk_inner` | `call:libc-syscall-getdents64:unknown` | cgroup tree-dir enumeration; cgroup lane (held dirfd) | - | OUT |  |
 | `src/scope/inventory_cgroup.rs:942` | `walk_inner` | `call:libc-fstatat:unknown` | cgroup walker fstatat; cgroup lane | - | OUT |  |
 | `src/semantic_capture.rs:2175` | `current_uptime_ticks` | `call:read_to_string:literal` | product clock fact | - | OUT |  |
+| `src/sink.rs:500` | `private_description` | `call:libc-fstat:unknown` | product fd identity check is output/sink mechanism (held fd) | - | OUT |  |
+| `src/sink.rs:512` | `private_description` | `call:libc-fstat:bound` | product fd re-verify is output/sink mechanism (held fd) | - | OUT |  |
+| `src/sink.rs:582` | `preserved_stdio_clone` | `call:libc-fstat:unknown` | product stdio-clone identity check is output/sink mechanism | - | OUT |  |
+| `src/sink.rs:606` | `stdout_transport_with_reopen` | `call:libc-fstat:unknown` | product transport reopen check is output/sink mechanism | - | OUT |  |
+| `src/sink.rs:703` | `borrowed_diagnostic_transport` | `call:libc-fstat:unknown` | product diagnostic transport check is output/sink mechanism | - | OUT |  |
+| `src/sink.rs:734` | `preserved_stdio_borrowed_fd` | `call:libc-fstat:unknown` | product borrowed-fd identity check is output/sink mechanism | - | OUT |  |
 | `src/sink.rs:462` | `proc_self_fd_reopen` | `call:open:literal` | product fd-path reopen is output/sink mechanism | - | OUT |  |
 | `src/sink.rs:508` | `private_description` | `call:open:literal` | product fd-path open is output/sink mechanism | - | OUT |  |
 | `src/timing.rs:523` | `read_proc_file` | `call:read_to_string:unknown` | product inner read of staying wrapper read_proc_file | - | OUT |  |

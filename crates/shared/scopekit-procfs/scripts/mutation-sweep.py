@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Mutation sweep for the CALLERS.md closure check (fix round 5).
+"""Mutation sweep for the CALLERS.md closure check (fix round 6).
 
 Each mutant must make `scripts/check-callers.py` fail (red). Batches
 F1/R3/G/T/T12/DUP mutate CALLERS.md or the checker in the working
@@ -13,14 +13,20 @@ table, held pins, devtools allowlist, type filter, R3 mapping; split
 because table drops mask logic mutants), M (MIRRORS.toml resolution),
 S2 (unrowed UFCS/alias/canonicalize/opaque/unresolved/ambiguous reads
 plus the §6a wrapper-body staleness mutant), C (cargo: the #1
-invalid-bound refusal on both sides).
+invalid-bound refusal on both sides). Fix-6 delta batches: D1F (every
+new rowed-table entry with sites), A (every LIBC_NONFS_ALLOW entry,
+generated from the table so future pins are covered), D2F/D2G/D2H
+(new selecting positions; split by shared flaggable caller), S2
+gains top-level B2.5/position probes plus the shared-sibling
+visibility probe, E (--emit-records fails closed on broken facts).
 Checker batches replay one dumped facts run (`--dump-facts` at
 baseline); src batches extract fresh in their worktree (mutants
 touch product sources). Run:
 `python3 -I scripts/mutation-sweep.py` (full);
-`python3 -I scripts/mutation-sweep.py --delta-only` (fix-5 deltas:
-baseline+dump, D, M, S2, C); `--skip-src` skips batch S on a dirty
-tree. Exit 0 iff every mutant is red.
+`python3 -I scripts/mutation-sweep.py --delta-only` (fix-5+fix-6
+deltas: baseline+dump, D, D1F, A, D2F, D2G, D2H, M, S2, E, C);
+`--skip-src` skips batch S on a dirty tree. Exit 0 iff every mutant
+is red.
 """
 import os
 import shutil
@@ -280,6 +286,16 @@ T = [
      "UNTABLED_READERS = {\n",
      'UNTABLED_READERS = {\n    ("src/plan.rs", "no_such_fn"): "domain",\n',
      ["no_such_fn", "stale"]),
+    ("T14", CHECKER,
+     '    ("call:libc-fstat", None, "^fstat$", {"metered::fstat"}),\n',
+     "",
+     ["no R3 rule and no port anchor for `call:libc-fstat`",
+      "metered_io.rs:439"]),
+    ("T15", CHECKER,
+     '    ("call:libc-syscall-getdents64", None, "^getdents$", {"metered::MeteredFile::getdents"}),\n',
+     "",
+     ["no R3 rule and no port anchor for `call:libc-syscall-getdents64`",
+      "metered_io.rs:230"]),
 ]
 
 T12 = [
@@ -317,6 +333,157 @@ D1 = [
      ["EXTRA", "read_proc_file"]),
 ]
 
+# D1F drops every fix-6 RESOLVED_API/METHOD_API/WRAPPERS addition with
+# in-tree sites (markers use the `tag:` form: several tags share a
+# prefix, e.g. call:libc-fstat vs call:libc-fstatfs). Entries without
+# sites (libc.statx, read_link/read_dir methods) are S2 probes instead.
+D1F = [
+    ("D11", CHECKER,
+     '    "libc.readlinkat": "call:libc-readlinkat",\n',
+     "",
+     ["EXTRA", "call:libc-readlinkat:"]),
+    ("D12", CHECKER,
+     '    "libc.faccessat": "call:libc-faccessat",\n',
+     "",
+     ["EXTRA", "call:libc-faccessat:"]),
+    ("D13", CHECKER,
+     '    "libc.lstat": "call:libc-lstat",\n',
+     "",
+     ["EXTRA", "call:libc-lstat:"]),
+    ("D14", CHECKER,
+     '    "libc.statfs": "call:libc-statfs",\n',
+     "",
+     ["EXTRA", "call:libc-statfs:"]),
+    ("D15", CHECKER,
+     '    "libc.statvfs": "call:libc-statvfs",\n',
+     "",
+     ["EXTRA", "call:libc-statvfs:"]),
+    ("D16", CHECKER,
+     '    "libc.mkdir": "call:libc-mkdir",\n',
+     "",
+     ["EXTRA", "call:libc-mkdir:"]),
+    ("D17", CHECKER,
+     '    "libc.mkdirat": "call:libc-mkdirat",\n',
+     "",
+     ["EXTRA", "call:libc-mkdirat:"]),
+    ("D18", CHECKER,
+     '    "libc.rmdir": "call:libc-rmdir",\n',
+     "",
+     ["EXTRA", "call:libc-rmdir:"]),
+    ("D19", CHECKER,
+     '    "libc.unlinkat": "call:libc-unlinkat",\n',
+     "",
+     ["EXTRA", "call:libc-unlinkat:"]),
+    ("D20", CHECKER,
+     '    "libc.renameat": "call:libc-renameat",\n',
+     "",
+     ["EXTRA", "call:libc-renameat:"]),
+    ("D21", CHECKER,
+     '    "libc.linkat": "call:libc-linkat",\n',
+     "",
+     ["EXTRA", "call:libc-linkat:"]),
+    ("D22", CHECKER,
+     '    "libc.mount": "call:libc-mount",\n',
+     "",
+     ["EXTRA", "call:libc-mount:"]),
+    ("D23", CHECKER,
+     '    "libc.umount": "call:libc-umount",\n',
+     "",
+     ["EXTRA", "call:libc-umount:"]),
+    ("D24", CHECKER,
+     '    "libc.execve": "call:libc-execve",\n',
+     "",
+     ["EXTRA", "call:libc-execve:"]),
+    ("D25", CHECKER,
+     '    "libc.lgetxattr": "call:libc-lgetxattr",\n',
+     "",
+     ["EXTRA", "call:libc-lgetxattr:"]),
+    ("D26", CHECKER,
+     '    "libc.fanotify_mark": "call:libc-fanotify_mark",\n',
+     "",
+     ["EXTRA", "call:libc-fanotify_mark:"]),
+    ("D27", CHECKER,
+     '    "libc.fstat": "call:libc-fstat",\n',
+     "",
+     ["EXTRA", "call:libc-fstat:"]),
+    ("D28", CHECKER,
+     '    "libc.fstatfs": "call:libc-fstatfs",\n',
+     "",
+     ["EXTRA", "call:libc-fstatfs:"]),
+    ("D29", CHECKER,
+     '    "libc.fstatvfs": "call:libc-fstatvfs",\n',
+     "",
+     ["EXTRA", "call:libc-fstatvfs:"]),
+    ("D30", CHECKER,
+     '    "libc.pread": "call:libc-pread",\n',
+     "",
+     ["EXTRA", "call:libc-pread:"]),
+    ("D31", CHECKER,
+     '    "libc.lseek": "call:libc-lseek",\n',
+     "",
+     ["EXTRA", "call:libc-lseek:"]),
+    ("D32", CHECKER,
+     '    "libc.readdir": "call:libc-readdir",\n',
+     "",
+     ["EXTRA", "call:libc-readdir:"]),
+    ("D33", CHECKER,
+     '    "libc.closedir": "call:libc-closedir",\n',
+     "",
+     ["EXTRA", "call:libc-closedir:"]),
+    ("D34", CHECKER,
+     '    "libc.dirfd": "call:libc-dirfd",\n',
+     "",
+     ["EXTRA", "call:libc-dirfd:"]),
+    ("D35", CHECKER,
+     '    "libc.fchmod": "call:libc-fchmod",\n',
+     "",
+     ["EXTRA", "call:libc-fchmod:"]),
+    ("D36", CHECKER,
+     '    "libc.fchown": "call:libc-fchown",\n',
+     "",
+     ["EXTRA", "call:libc-fchown:"]),
+    ("D37", CHECKER,
+     '    "libc.ftruncate": "call:libc-ftruncate",\n',
+     "",
+     ["EXTRA", "call:libc-ftruncate:"]),
+    ("D38", CHECKER,
+     '    "libc.syscall.SYS_openat2": "call:libc-syscall-openat2",\n',
+     "",
+     ["EXTRA", "call:libc-syscall-openat2:"]),
+    ("D39", CHECKER,
+     '    "libc.syscall.SYS_statx": "call:libc-syscall-statx",\n',
+     "",
+     ["EXTRA", "call:libc-syscall-statx:"]),
+    ("D40", CHECKER,
+     '    "libc.syscall.SYS_getdents64": "call:libc-syscall-getdents64",\n',
+     "",
+     ["EXTRA", "call:libc-syscall-getdents64:"]),
+    ("D41", CHECKER,
+     '    "libc.syscall.SYS_renameat2": "call:libc-syscall-renameat2",\n',
+     "",
+     ["EXTRA", "call:libc-syscall-renameat2:"]),
+    ("D42", CHECKER,
+     '    "exists": ("call:exists", "receiver"),\n',
+     "",
+     ["EXTRA", "call:exists:"]),
+    ("D43", CHECKER,
+     '    "try_exists": ("call:try_exists", "receiver"),\n',
+     "",
+     ["EXTRA", "call:try_exists:"]),
+    ("D44", CHECKER,
+     '    "is_file": ("call:is_file", "receiver"),\n',
+     "",
+     ["EXTRA", "call:is_file:"]),
+    ("D45", CHECKER,
+     '    "is_dir": ("call:is_dir", "receiver"),\n',
+     "",
+     ["EXTRA", "call:is_dir:"]),
+    ("D46", CHECKER,
+     '    "read_link_relative": ("call:read_link_relative", "held"),\n',
+     "",
+     ["EXTRA", "call:read_link_relative:"]),
+]
+
 D2 = [
     ("D03", CHECKER,
      '        if call.get("resolution") == "shadowed":\n'
@@ -332,7 +499,7 @@ D2 = [
     ("D06", CHECKER,
      '    "libc.read",\n',
      "",
-     ["libc.read", "new std/libc"]),
+     ["unlisted libc call libc.read at", "call:libc-unknown"]),
     ("D07", CHECKER,
      '    ("crates/devtools/call-extract/src/extract.rs", "extract_file", "call:read"): (\n'
      '        1, "reads argv-given source files only",\n'
@@ -348,9 +515,78 @@ D2 = [
      '    ("call:read_to_string", None, "^nomatch_zz$", {"mountinfo::read_mountinfo"}),',
      ["identity.rs:152", "no R3 rule"]),
     ("D10", CHECKER,
-     'AT_ARGV01 = frozenset({"libc.openat", "libc.fstatat"})',
-     'AT_ARGV01 = frozenset({"libc.openat"})',
+     '    "libc.openat", "libc.fstatat",\n',
+     '    "libc.openat",\n',
      ["image_query.rs::confirm", "stale"]),
+]
+
+# D2F changes fix-6 selecting positions (each mutant must move a pin).
+D2F = [
+    ("D50", CHECKER,
+     '    "libc.syscall.SYS_openat2", "libc.syscall.SYS_statx",\n',
+     '    "libc.syscall.SYS_statx",\n',
+     ["stale UNTABLED_READERS pin", "openat2_directory"]),
+    ("D51", CHECKER,
+     '    "libc.mount": frozenset({0, 1}),\n',
+     "",
+     ["stale UNTABLED_READERS pin", "mount_bpffs"]),
+    ("D52", CHECKER,
+     '    "libc.fstat": frozenset(),\n',
+     '    "libc.fstat": frozenset({0}),\n',
+     ["unpinned reader", "metered_io.rs::fstat"]),
+    ("D53", CHECKER,
+     '    "libc.syscall.SYS_getdents64": frozenset(),\n',
+     '    "libc.syscall.SYS_getdents64": frozenset({0}),\n',
+     ["unpinned reader", "run.rs::close_enumerated_range"]),
+    ("D54", CHECKER,
+     '    "libc.syscall.SYS_renameat2": frozenset({2, 4}),\n',
+     "",
+     ["stale UNTABLED_READERS pin", "rename_noreplace"]),
+    ("D55", CHECKER,
+     '    "libc.linkat": frozenset({1, 3}),\n',
+     "",
+     ["stale UNTABLED_READERS pin", "linkat_unnamed"]),
+    ("D56", CHECKER,
+     '    "libc.fstatfs": frozenset(),\n',
+     '    "libc.fstatfs": frozenset({0}),\n',
+     ["unpinned reader", "fd_is_on_overlayfs"]),
+    ("D57", CHECKER,
+     '    "libc.pread": frozenset(),\n',
+     '    "libc.pread": frozenset({0}),\n',
+     ["unpinned reader", "metered_io.rs::pread_once"]),
+    ("D58", CHECKER,
+     '    "libc.fchown": frozenset(),\n',
+     '    "libc.fchown": frozenset({0}),\n',
+     ["unpinned reader", "output.rs::handover_new_file"]),
+    ("D59", CHECKER,
+     '    "libc.closedir": frozenset(),\n',
+     '    "libc.closedir": frozenset({0}),\n',
+     ["unpinned reader", "inventory_workload.rs::drop"]),
+]
+
+# D2G/D2H: position mutants that share a flaggable caller with a D2F
+# mutant (identical failure lines), so they run in their own batches.
+# D62 shares its old-string with D50 (same AT line).
+D2G = [
+    ("D60", CHECKER,
+     '    "libc.lseek": frozenset(),\n',
+     '    "libc.lseek": frozenset({0}),\n',
+     ["unpinned reader", "run.rs::close_enumerated_range"]),
+    ("D61", CHECKER,
+     '    "libc.readdir": frozenset(),\n',
+     '    "libc.readdir": frozenset({0}),\n',
+     ["unpinned reader", "main.rs::collect_proc_fd_snapshot"]),
+    ("D62", CHECKER,
+     '    "libc.syscall.SYS_openat2", "libc.syscall.SYS_statx",\n',
+     '    "libc.syscall.SYS_openat2",\n',
+     ["stale UNTABLED_READERS pin", "statx_path"]),
+]
+
+D2H = [
+    ("D63", CHECKER,
+     '    "libc.dirfd": frozenset(),\n',
+     '    "libc.dirfd": frozenset({0}),\n',
+     ["unpinned reader", "main.rs::collect_proc_fd_snapshot"]),
 ]
 
 M = [
@@ -363,8 +599,8 @@ M = [
      'deltas = ["DXX"]',
      ["DXX", "not in"]),
     ("M03", MIRRORS,
-     'copy_item = "oracle::parse_probed_maps_line"\nstate = "mirrored"\n\n[[mirrors]]',
-     'copy_item = "oracle::parse_probed_maps_line"\nstate = "mirrored"\nxtra_key_zz = 1\n\n[[mirrors]]',
+     'copy_item = "oracle::parse_probed_maps_line"\nstate = "blocked"\n\n[[mirrors]]',
+     'copy_item = "oracle::parse_probed_maps_line"\nstate = "blocked"\nxtra_key_zz = 1\n\n[[mirrors]]',
      ["unknown keys", "xtra_key_zz"]),
     ("M04", MIRRORS,
      'copy_file = "tests/differential_maps.rs"\ncopy_item = "oracle::parse_maps"',
@@ -378,6 +614,10 @@ M = [
      'copy_item = "oracle::mapped_path"\nstate = "mirrored"',
      'copy_item = "oracle::mapped_path"\nstate = "switched"',
      ["still present", "mapped_path"]),
+    ("M07", MIRRORS,
+     'copy_item = "oracle::parse_probed_maps_line"\nstate = "blocked"',
+     'copy_item = "oracle::parse_probed_maps_line"\nstate = "blocke"',
+     ["bad state", "blocke"]),
 ]
 
 M24_DUP_LINE = "| `crates/manifest/src/maps.rs:82` | `parse_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \\| maps::parse_maps |\n"
@@ -462,6 +702,87 @@ def batch_src(root):
                       ignore_errors=True)
 
 
+# Fix-6 S2 probes: new top-level fns (B2.5's readlinkat/exists/unknown
+# plus one position probe per fix-6 selecting shape without a pin
+# kill). Paramless fns assert MISSING only; param-carrying fns assert
+# MISSING plus the unpinned-reader failure their position implies.
+S2_TOP_PROBES = '''
+fn sweep_b1_readlinkat_zz() {
+    let _sweep = unsafe { libc::readlinkat(libc::AT_FDCWD, c"/proc/sweep_b1_zz".as_ptr(), std::ptr::null_mut(), 0) };
+}
+fn sweep_b2_exists_zz() {
+    let _sweep = std::path::Path::new("/proc/sweep_b2_zz").exists();
+}
+fn sweep_b3_unknown_zz() {
+    let _sweep = unsafe { libc::sweep_unknown_fs_zz(c"/proc/sweep_b3_zz".as_ptr()) };
+}
+fn sweep_p1_readlinkat_name_zz(name: &std::ffi::CStr) {
+    let _sweep = unsafe { libc::readlinkat(libc::AT_FDCWD, name.as_ptr(), std::ptr::null_mut(), 0) };
+}
+fn sweep_p2_faccessat_name_zz(name: &std::ffi::CStr) {
+    let _sweep = unsafe { libc::faccessat(libc::AT_FDCWD, name.as_ptr(), 0) };
+}
+fn sweep_p3_statx_zz(dirfd: i32, name: &std::ffi::CStr) {
+    let _sweep = unsafe { libc::statx(dirfd, name.as_ptr(), 0, 0, std::ptr::null_mut()) };
+}
+fn sweep_p4_renameat_names_zz(old: &std::path::Path, new: &std::path::Path) {
+    let _sweep = unsafe { libc::renameat(0, old.as_ptr(), 0, new.as_ptr(), 0) };
+}
+fn sweep_p5_fanotify_path_zz(path: &std::ffi::CStr) {
+    let _sweep = unsafe { libc::fanotify_mark(0, 0, 0, libc::AT_FDCWD, path.as_ptr()) };
+}
+fn sweep_p6a_mkdirat_name_zz(name: &std::ffi::CStr) {
+    let _sweep = unsafe { libc::mkdirat(libc::AT_FDCWD, name.as_ptr(), 0o777) };
+}
+fn sweep_p6b_unlinkat_name_zz(name: &std::ffi::CStr) {
+    let _sweep = unsafe { libc::unlinkat(libc::AT_FDCWD, name.as_ptr(), 0) };
+}
+fn sweep_p7a_readlink_zz(p: &std::path::Path) {
+    let _sweep = p.read_link();
+}
+fn sweep_p7b_readdir_zz(p: &std::path::Path) {
+    let _sweep = p.read_dir();
+}
+'''
+
+S2_TOP_WANTS = [
+    ("sweep_b1_readlinkat_zz", "call:libc-readlinkat:literal"),
+    ("sweep_b2_exists_zz", "call:exists:literal"),
+    ("sweep_b3_unknown_zz", "call:libc-unknown:literal"),
+    ("sweep_p1_readlinkat_name_zz", "call:libc-readlinkat:unknown"),
+    ("sweep_p2_faccessat_name_zz", "call:libc-faccessat:unknown"),
+    ("sweep_p3_statx_zz", "call:libc-statx:unknown"),
+    ("sweep_p4_renameat_names_zz", "call:libc-renameat:unknown"),
+    ("sweep_p5_fanotify_path_zz", "call:libc-fanotify_mark:unknown"),
+    ("sweep_p6a_mkdirat_name_zz", "call:libc-mkdirat:unknown"),
+    ("sweep_p6b_unlinkat_name_zz", "call:libc-unlinkat:unknown"),
+    ("sweep_p7a_readlink_zz", "call:read_link:unknown"),
+    ("sweep_p7b_readdir_zz", "call:read_dir:unknown"),
+]
+
+S2_TOP_UNPINNED = [
+    "sweep_p1_readlinkat_name_zz",
+    "sweep_p2_faccessat_name_zz",
+    "sweep_p3_statx_zz",
+    "sweep_p4_renameat_names_zz",
+    "sweep_p5_fanotify_path_zz",
+    "sweep_p6a_mkdirat_name_zz",
+    "sweep_p6b_unlinkat_name_zz",
+    "sweep_p7a_readlink_zz",
+    "sweep_p7b_readdir_zz",
+]
+
+# Sibling-visibility probe: a new crate under crates/shared must be
+# enumerated by both grep and syn walks (anchored exclusion).
+S2_SIBLING = '''fn sweep_sib_zz() {
+    let _text = std::fs::read("/proc/sweep_sib_zz");
+    let _shape = parse_stat;
+}
+'''
+
+S2_SIBLING_WANTS = ["exact:parse_stat", "call:read:literal"]
+
+
 def batch_src2(root):
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True)
@@ -517,6 +838,18 @@ def batch_src2(root):
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(text.replace(
                 old, "metered_io::read_record_missing_zz(path, STAT_LIMIT, admit)"))
+        # Fix-6 top-level probe fns (run.rs, after the first use).
+        fp = os.path.join(work, "src/run.rs")
+        text = open(fp, encoding="utf-8").read()
+        anchor = "use crate::attach::{CapturePolicy, Scope, Session};\n"
+        assert text.count(anchor) == 1, "S2 run.rs anchor moved"
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(anchor, anchor + S2_TOP_PROBES))
+        # Fix-6 sibling-visibility probe (new crate under shared/).
+        sib = os.path.join(work, "crates/shared/sweep_sib_zz/src/lib.rs")
+        os.makedirs(os.path.dirname(sib), exist_ok=True)
+        with open(sib, "w", encoding="utf-8") as fh:
+            fh.write(S2_SIBLING)
         subprocess.run(["git", "add", "-A"], cwd=work, check=True,
                        capture_output=True)
         subprocess.run(
@@ -529,9 +862,26 @@ def batch_src2(root):
             assert any(ln.startswith("  - MISSING row for ")
                        and p in ln and f"`{sym}`" in ln and f"`{kind}`" in ln
                        for ln in out.splitlines()), f"batch S2: no MISSING for {p} {sym}"
+        for sym, kind in S2_TOP_WANTS:
+            assert any(ln.startswith("  - MISSING row for ")
+                       and "src/run.rs" in ln and f"`{sym}`" in ln
+                       and f"`{kind}`" in ln
+                       for ln in out.splitlines()), \
+                f"batch S2: no MISSING for run.rs {sym} {kind}"
+        for sym in S2_TOP_UNPINNED:
+            assert f"unpinned reader fn src/run.rs::{sym}" in out, \
+                f"batch S2: no unpinned for {sym}"
+        assert "unlisted libc call libc.sweep_unknown_fs_zz at" in out, \
+            "batch S2: no unlisted-libc naming red"
+        for kind in S2_SIBLING_WANTS:
+            assert any(ln.startswith("  - MISSING row for ")
+                       and "sweep_sib_zz" in ln and f"`{kind}`" in ln
+                       for ln in out.splitlines()), \
+                f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 7/7 red (6 unrowed syn reads MISSING + §6a stale)",
+        print("batch S2: 31/31 red (6 old + 12 top-level MISSING + "
+              "9 unpinned + 1 unlisted-libc + 2 sibling + §6a stale)",
               flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
@@ -585,6 +935,71 @@ def batch_cargo(root):
                 assert fh.read() == text, f"restore failed for {p}"
 
 
+def allowlist_mutants(cwd):
+    # One drop mutant per LIBC_NONFS_ALLOW entry, generated from the
+    # table itself so a future pin without a mutant is impossible.
+    # Each drop must surface an `unlisted libc call` failure naming
+    # the entry (the MISSING generic record follows along).
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "cc_allow", os.path.join(cwd, CHECKER))
+    cc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cc)
+    assert cc.LIBC_NONFS_ALLOW, "allowlist empty: nothing to sweep"
+    out = []
+    for i, key in enumerate(sorted(cc.LIBC_NONFS_ALLOW)):
+        reason = cc.LIBC_NONFS_ALLOW[key]
+        assert "\n" not in reason and '"' not in reason, \
+            f"reason shape changed for {key}"
+        out.append((f"A{i:02d}", CHECKER, f'    "{key}": "{reason}",\n',
+                    "", [f"unlisted libc call {key} at"]))
+    print(f"batch A: {len(out)} allowlist entries", flush=True)
+    return out
+
+
+EMIT_GUARD_OLD = (
+    "        # Fail closed like the verdict below: a broken extraction is a\n"
+    "        # refusal, never a silently partial universe with exit 0.\n"
+    "        if failures:\n"
+    '            print(f"\\nFAIL: {len(failures)} problem(s)")\n'
+    "            for f in failures:\n"
+    '                print(f"  - {f}")\n'
+    "            return 1\n"
+)
+
+
+def batch_emit_closed(cwd):
+    # E (--emit-records fails closed): dropping the guard must turn a
+    # broken-facts emission from a refusal (exit 1) into exit 0.
+    p = os.path.join(cwd, CHECKER)
+    with open(p, encoding="utf-8") as fh:
+        text = fh.read()
+    assert text.count(EMIT_GUARD_OLD) == 1, "E: guard shape moved"
+
+    def emit():
+        argv = ["python3", "-I", p, "--emit-records",
+               "--facts", "/nonexistent-facts-zz.json", cwd]
+        out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+        return out.returncode, out.stdout + out.stderr
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write(text.replace(EMIT_GUARD_OLD, ""))
+    try:
+        code, combined = emit()
+        assert code == 0, "batch E: guard-drop stayed nonzero!"
+        assert "FAIL" not in combined, "batch E: guard-drop still refuses?!"
+        print("batch E: guard-drop exits 0 on broken facts (bug present)",
+              flush=True)
+    finally:
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        with open(p, encoding="utf-8") as fh:
+            assert fh.read() == text, "restore failed for E"
+    code, combined = emit()
+    assert code != 0 and "FAIL" in combined, \
+        "batch E: pristine does not refuse broken facts!"
+    print("batch E: 1/1 red (pristine refuses broken facts)", flush=True)
+
+
 def main():
     cwd = root()
     delta_only = "--delta-only" in sys.argv[1:]
@@ -615,9 +1030,13 @@ def main():
         FACTS = os.path.join(tempfile.mkdtemp(prefix="mutsweep-facts-"), "facts.json")
         code, _out = run_checker(cwd, dump=FACTS)
         assert code == 0, "tree must be green before the sweep (restore leftovers?)"
-        for name, mutants in (("D1", D1), ("D2", D2), ("M", M)):
+        for name, mutants in (("D1", D1), ("D1F", D1F),
+                              ("A", allowlist_mutants(cwd)),
+                              ("D2", D2), ("D2F", D2F), ("D2G", D2G),
+                              ("D2H", D2H), ("M", M)):
             batch(name, mutants, cwd)
         batch_src2(cwd)
+        batch_emit_closed(cwd)
         batch_cargo(cwd)
         shutil.rmtree(BACKUP_DIR, ignore_errors=True)
         shutil.rmtree(os.path.dirname(FACTS), ignore_errors=True)

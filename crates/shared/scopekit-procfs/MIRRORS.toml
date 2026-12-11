@@ -27,7 +27,7 @@ old_file = "crates/manifest/src/identity.rs"
 item = "parse_probed_maps_line"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::parse_probed_maps_line"
-state = "mirrored"
+state = "blocked"
 
 [[mirrors]]
 old_file = "crates/manifest/src/maps.rs"

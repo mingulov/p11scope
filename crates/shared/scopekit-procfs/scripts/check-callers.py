@@ -15,13 +15,18 @@ plus API-call enumeration from the syn extractor
 file): calls resolve by path (use-aliases and full paths included).
 Resolved `std::fs::{read, read_to_string, read_dir, read_link, metadata,
 symlink_metadata, canonicalize}`, `File::open`, `OpenOptions::open`
-(plus any `.open(` receiver), the raw calls the tree demonstrably uses
-(`libc::{open, openat, opendir, readlink, stat, fstatat}`), `Path::`
-`canonicalize`/`symlink_metadata` (receiver selects; no held form
-exists), and the checked-in project WRAPPERS table (path form by final
-segment when a prod def exists; method form only when a def takes
-`self`). This crate's own tests are excluded; its prod `src/` is
-enumerated API-only (SELF rows). Defs are never calls. Resolved
+(plus any `.open(` receiver), every resolved `libc::*` call
+fail-closed (filesystem functions row in RESOLVED_API, raw
+`libc::syscall` dispatches on its `SYS_*` argv0, pinned non-filesystem
+functions sit in LIBC_NONFS_ALLOW with a reason each, and anything
+else rows `call:libc-unknown` plus an `unlisted libc call` failure),
+`Path::` `canonicalize`/`symlink_metadata`/`exists`/`try_exists`/
+`is_file`/`is_dir`/`read_link`/`read_dir` (receiver selects; the
+probe finals over-approximate `FileType`/`Metadata` pure predicates
+by design), and the checked-in project WRAPPERS table (path form by
+final segment when a prod def exists; method form only when a def
+takes `self`). This crate's own tests are excluded; its prod `src/`
+is enumerated API-only (SELF rows). Defs are never calls. Resolved
 non-API paths are proven non-members; unproven tabled-name calls row
 fail-closed (`call:unresolved`, `call:ambiguous`, `call:opaque`).
 One record per (line, tag): (path, line, enclosing-symbol, kind) with
@@ -65,10 +70,16 @@ item), MIRRORS.toml resolution (§3f), set equality both ways, wrapper
 staleness guards (§6a defs and bodies, §6b reaching-params survey, §6c
 resolved-final survey), devtools scope guard (§0b), test blanket.
 Exit 0 iff all pass. `--emit-records` prints the hit universe as TSV
-and exits 0. `--facts PATH` replays a saved extractor run (sweep
+and exits 0, or prints the FAIL refusal lines and exits nonzero when
+the extraction itself fails. `--facts PATH` replays a saved extractor run (sweep
 reruns only; the test always extracts fresh). `--dump-facts PATH`
-saves the fresh run for later replay. Deterministic output (stable
-sorts).
+saves the fresh run for later replay. `P11_CALL_EXTRACT=<path>` uses
+a prebuilt extractor (a set but unusable path is a loud refusal);
+otherwise the script builds the tool into its own `target/` (an
+inherited `CARGO_TARGET_DIR`/`CARGO_BUILD_BUILD_DIR` never leaks
+in). Both extractor subprocesses are bounded
+(`P11_CALL_EXTRACT_TIMEOUT` overrides both bounds). Deterministic
+output (stable sorts).
 """
 import fnmatch
 import json
@@ -247,13 +258,78 @@ RESOLVED_API = {
     "libc.readlink": "call:libc-readlink",
     "libc.stat": "call:libc-stat",
     "libc.fstatat": "call:libc-fstatat",
+    "libc.readlinkat": "call:libc-readlinkat",
+    "libc.faccessat": "call:libc-faccessat",
+    "libc.statx": "call:libc-statx",
+    "libc.lstat": "call:libc-lstat",
+    "libc.statfs": "call:libc-statfs",
+    "libc.statvfs": "call:libc-statvfs",
+    "libc.mkdir": "call:libc-mkdir",
+    "libc.mkdirat": "call:libc-mkdirat",
+    "libc.rmdir": "call:libc-rmdir",
+    "libc.unlinkat": "call:libc-unlinkat",
+    "libc.renameat": "call:libc-renameat",
+    "libc.linkat": "call:libc-linkat",
+    "libc.mount": "call:libc-mount",
+    "libc.umount": "call:libc-umount",
+    "libc.execve": "call:libc-execve",
+    "libc.lgetxattr": "call:libc-lgetxattr",
+    "libc.fanotify_mark": "call:libc-fanotify_mark",
+    "libc.fstat": "call:libc-fstat",
+    "libc.fstatfs": "call:libc-fstatfs",
+    "libc.fstatvfs": "call:libc-fstatvfs",
+    "libc.pread": "call:libc-pread",
+    "libc.lseek": "call:libc-lseek",
+    "libc.readdir": "call:libc-readdir",
+    "libc.closedir": "call:libc-closedir",
+    "libc.dirfd": "call:libc-dirfd",
+    "libc.fchmod": "call:libc-fchmod",
+    "libc.fchown": "call:libc-fchown",
+    "libc.ftruncate": "call:libc-ftruncate",
+    "libc.syscall.SYS_openat2": "call:libc-syscall-openat2",
+    "libc.syscall.SYS_statx": "call:libc-syscall-statx",
+    "libc.syscall.SYS_getdents64": "call:libc-syscall-getdents64",
+    "libc.syscall.SYS_renameat2": "call:libc-syscall-renameat2",
 }
 UFCS_ARGV1 = frozenset({"std.fs.OpenOptions.open"})
 # #: `*at` APIs select two ways: argv0 holds the directory fd (which
 # directory object) and argv1 the entry name. Both count (fix4 parity:
 # positional any-match for these two); every other base API selects
-# through argv0 alone (or the receiver).
-AT_ARGV01 = frozenset({"libc.openat", "libc.fstatat"})
+# through argv0 alone (or the receiver), unless API_SELECTING says
+# otherwise. `libc.syscall.*` members offset by one (their argv0 is
+# the SYS number, so the pair is argv1+argv2).
+AT_ARGV01 = frozenset({
+    "libc.openat", "libc.fstatat",
+    "libc.readlinkat", "libc.faccessat", "libc.statx",
+    "libc.syscall.SYS_openat2", "libc.syscall.SYS_statx",
+    "libc.mkdirat", "libc.unlinkat",
+})
+# #: Selecting argv positions for resolved base APIs with non-default
+# shapes (consulted before AT_ARGV01 and the {0} default). Only
+# path/name operands select: a bare fd/DIR* operand is held (its
+# opener selected), so held-only shapes map to the empty set and
+# never flag §6b candidates. Double-pair renames select through
+# their two names; fanotify_mark through its pathname (a NULL there
+# marks the held fd and flags nothing).
+API_SELECTING = {
+    "libc.linkat": frozenset({1, 3}),
+    "libc.renameat": frozenset({1, 3}),
+    "libc.mount": frozenset({0, 1}),
+    "libc.fanotify_mark": frozenset({4}),
+    "libc.syscall.SYS_renameat2": frozenset({2, 4}),
+    "libc.syscall.SYS_getdents64": frozenset(),
+    "libc.fstat": frozenset(),
+    "libc.fstatfs": frozenset(),
+    "libc.fstatvfs": frozenset(),
+    "libc.pread": frozenset(),
+    "libc.lseek": frozenset(),
+    "libc.readdir": frozenset(),
+    "libc.closedir": frozenset(),
+    "libc.dirfd": frozenset(),
+    "libc.fchmod": frozenset(),
+    "libc.fchown": frozenset(),
+    "libc.ftruncate": frozenset(),
+}
 
 # #: Pinned held/memory shapes: resolved API-final paths rooted at
 # std/libc that select no file target (`ptr::read` reads memory;
@@ -266,6 +342,98 @@ STD_HELD_API = frozenset({
     "std.io.Read.read_to_string",
     "std.ptr.read",
 })
+
+# #: Pinned non-filesystem libc calls (dotted resolved path -> reason).
+# Every resolved `libc::*` call outside RESOLVED_API, STD_HELD_API and
+# this table is fail-closed red: a `call:libc-unknown` record (hence a
+# MISSING row) plus an `unlisted libc call` failure naming the site.
+# `libc::syscall` dispatches on its argv0 `SYS_*` number
+# (`libc.syscall.SYS_*` keys); a syscall whose number is not a `SYS_*`
+# ident is red the same way. Only genuinely non-filesystem functions
+# pin here (no path operand, no filesystem state observed or altered);
+# every filesystem function rows in RESOLVED_API instead, reads and
+# mutations alike.
+LIBC_NONFS_ALLOW = {
+    "libc.WEXITSTATUS": "pure wait-status decode, no syscall",
+    "libc.WIFEXITED": "pure wait-status decode, no syscall",
+    "libc.WIFSIGNALED": "pure wait-status decode, no syscall",
+    "libc.WTERMSIG": "pure wait-status decode, no syscall",
+    "libc.__errno_location": "errno cell address, no fs state",
+    "libc._exit": "process termination, no fd or path",
+    "libc.c_long.from": "integer conversion, no syscall",
+    "libc.off_t.try_from": "integer conversion, no syscall",
+    "libc.pid_t.try_from": "integer conversion, no syscall",
+    "libc.clock_gettime": "clock read, no fd or path",
+    "libc.close": "fd lifecycle, no path operand",
+    "libc.dup2": "fd duplication, no path operand",
+    "libc.fcntl": "fd flags and locks, no path operand",
+    "libc.ioctl": "fd control, no path operand",
+    "libc.poll": "fd readiness, no path operand",
+    "libc.pipe": "fd plumbing, no path operand",
+    "libc.pipe2": "fd plumbing, no path operand",
+    "libc.isatty": "tty query on a held fd",
+    "libc.tcgetattr": "tty query on a held fd",
+    "libc.tcsetattr": "tty control on a held fd",
+    "libc.send": "socket write, no path operand",
+    "libc.getsockopt": "socket option, no path operand",
+    "libc.mmap": "memory mapping of an already-selected fd",
+    "libc.munmap": "memory unmapping, no fd or path",
+    "libc.fork": "process spawn, no fd or path",
+    "libc.pause": "signal wait, no fd or path",
+    "libc.kill": "signal delivery, no fd or path",
+    "libc.signal": "signal disposition, no fd or path",
+    "libc.sigaction": "signal disposition, no fd or path",
+    "libc.waitpid": "child wait, no fd or path",
+    "libc.waitid": "child wait, no fd or path",
+    "libc.setsid": "session control, no fd or path",
+    "libc.prctl": "process control, no path operand",
+    "libc.getppid": "identity, no fd or path",
+    "libc.geteuid": "identity, no fd or path",
+    "libc.getegid": "identity, no fd or path",
+    "libc.getresuid": "identity, no fd or path",
+    "libc.getresgid": "identity, no fd or path",
+    "libc.getgroups": "identity, no fd or path",
+    "libc.getgrouplist": "identity, no fd or path",
+    "libc.getpwnam_r": "userdb lookup by login name, no path",
+    "libc.getpwuid_r": "userdb lookup by uid, no path",
+    "libc.setgroups": "identity, no fd or path",
+    "libc.setresuid": "identity, no fd or path",
+    "libc.setresgid": "identity, no fd or path",
+    "libc.setfsgid": "identity, no fd or path",
+    "libc.setfsuid": "identity, no fd or path",
+    "libc.getrlimit": "resource limits, no fd or path",
+    "libc.setrlimit": "resource limits, no fd or path",
+    "libc.getrandom": "randomness, no fd or path",
+    "libc.sysconf": "system configuration, no fd or path",
+    "libc.malloc_trim": "allocator control, no fd or path",
+    "libc.mallopt": "allocator control, no fd or path",
+    "libc.major": "pure dev_t math, no syscall",
+    "libc.minor": "pure dev_t math, no syscall",
+    "libc.makedev": "pure dev_t math, no syscall",
+    "libc.write": "held-fd write, never a path (sibling of pinned libc.read)",
+    "libc.fanotify_init": "monitoring-fd setup; marks select, not this call",
+    "libc.syscall.SYS_bpf": "BPF object syscalls, no paths",
+    "libc.syscall.SYS_capget": "capabilities, no paths",
+    "libc.syscall.SYS_capset": "capabilities, no paths",
+    "libc.syscall.SYS_close_range": "fd lifecycle, no paths",
+    "libc.syscall.SYS_getgroups": "identity, no paths",
+    "libc.syscall.SYS_getresgid": "identity, no paths",
+    "libc.syscall.SYS_getresuid": "identity, no paths",
+    "libc.syscall.SYS_gettid": "identity, no paths",
+    "libc.syscall.SYS_membarrier": "memory ordering, no paths",
+    "libc.syscall.SYS_pidfd_open": "pid to fd, no path operand",
+    "libc.syscall.SYS_pidfd_send_signal": "signal delivery, no paths",
+    "libc.syscall.SYS_tgkill": "signal delivery, no paths",
+    "libc.syscall.SYS_prctl": "process control, no paths",
+    "libc.syscall.SYS_prlimit64": "resource limits, no paths",
+    "libc.syscall.SYS_seccomp": "syscall filter, no paths",
+    "libc.syscall.SYS_setgroups": "identity, no paths",
+    "libc.syscall.SYS_setresgid": "identity, no paths",
+    "libc.syscall.SYS_setresuid": "identity, no paths",
+    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": "sandbox ruleset fd, no paths",
+    "libc.syscall.SYS_LANDLOCK_ADD_RULE": "sandbox rule over fds, no path operands",
+    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": "sandbox self-restriction, no paths",
+}
 
 # #: Project-owned wrappers of the read APIs, found in the extractor
 # defs (name -> every defining file verified non-test) and closed under
@@ -303,6 +471,7 @@ WRAPPERS = {
     "read_retained": ("call:read_retained", "held"),
     "open_pinned_regular": ("call:open_pinned", "held"),
     "open_task_dir": ("call:open_task_dir", "held"),
+    "read_link_relative": ("call:read_link_relative", "held"),
 }
 
 # #: Selecting argv positions per tabled wrapper (METHOD-form convention:
@@ -318,6 +487,7 @@ WRAPPER_SELECTING = {
     "open_task_dir": (frozenset({0, 1}), False),
     "text_at": (frozenset({0, 1}), False),
     "task_at": (frozenset({0, 1}), False),
+    "read_link_relative": (frozenset({0, 1}), False),
 }
 
 # #: Method-form read APIs (method name -> (kind-tag, operand)).
@@ -330,15 +500,33 @@ WRAPPER_SELECTING = {
 # no target (their open site is rowed); project methods named `read`
 # that take paths are §6b candidates. Wrappers match by final segment
 # in method form too (§6a rule: only when a def takes `self`).
+# `exists`/`try_exists`/`is_file`/`is_dir`/`read_link`/`read_dir`
+# over-approximate by design: `FileType`/`Metadata` pure predicates
+# and project namesakes share these finals and are rowed with an
+# honest no-I/O reason, since no textual rule separates them from
+# the `Path` probes (a missed `/proc` probe is worse than a
+# documented pure row).
 METHOD_API = {
     "open": ("call:open", "argv0"),
     "canonicalize": ("call:canonicalize", "receiver"),
     "symlink_metadata": ("call:symlink_metadata", "receiver"),
+    "exists": ("call:exists", "receiver"),
+    "try_exists": ("call:try_exists", "receiver"),
+    "is_file": ("call:is_file", "receiver"),
+    "is_dir": ("call:is_dir", "receiver"),
+    "read_link": ("call:read_link", "receiver"),
+    "read_dir": ("call:read_dir", "receiver"),
 }
 API_FINALS = frozenset(
     ["read", "read_to_string", "read_dir", "read_link", "metadata",
      "symlink_metadata", "canonicalize", "open", "openat", "opendir",
-     "readlink", "stat", "fstatat"]
+     "readlink", "stat", "fstatat", "exists", "try_exists", "is_file",
+     "is_dir", "readlinkat", "faccessat", "statx", "lstat", "statfs",
+     "statvfs", "mkdir", "mkdirat", "rmdir", "unlinkat", "renameat",
+     "linkat", "mount", "umount", "execve", "lgetxattr",
+     "fanotify_mark", "fstat", "fstatfs", "fstatvfs", "pread", "lseek",
+     "readdir", "closedir", "dirfd", "fchmod", "fchown", "ftruncate",
+     "openat2", "getdents64", "renameat2", "syscall"]
 )
 
 # #: Argument classifier markers: any of these (substring) in the
@@ -592,6 +780,8 @@ R3 = (
     ("call:libc-openat", None, "^open_mapped_file$", {"proc_dir::ProcDir::open_entry_follow"}),
     ("call:libc-openat", None, "^open_task_dir$", {"proc_dir::ProcDir::open_entry"}),
     ("call:read_to_string", None, "^mapping_file_key$", {"mountinfo::read_mountinfo"}),
+    ("call:libc-fstat", None, "^fstat$", {"metered::fstat"}),
+    ("call:libc-syscall-getdents64", None, "^getdents$", {"metered::MeteredFile::getdents"}),
 )
 
 # #: OUT_OK: exact labels whose OUT rows are legitimate (dual-use kinds:
@@ -618,15 +808,22 @@ SELF_ROWS = {
     ("crates/shared/scopekit-procfs/src/maps_read.rs", 394): "maps_read::read_self_maps_key_for",
     ("crates/shared/scopekit-procfs/src/metered.rs", 196): "metered::MeteredFile::open",
     ("crates/shared/scopekit-procfs/src/metered.rs", 217): "metered::MeteredFile::directory",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 237): "metered::MeteredFile::getdents",
     ("crates/shared/scopekit-procfs/src/metered.rs", 393): "metered::readlink_once",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 444): "metered::fstat",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 473): "metered::pread_once",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 487): "metered::fstatfs",
     ("crates/shared/scopekit-procfs/src/metered.rs", 509): "metered::stat_path",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 572): "metered::statx_path",
     ("crates/shared/scopekit-procfs/src/proc_dir.rs", 85): "proc_dir::ProcDir::open_at_root",
     ("crates/shared/scopekit-procfs/src/proc_dir.rs", 149): "proc_dir::ProcDir::open_entry",
 }
 
 KNOWN_CALL_TAGS = frozenset(
     list(RESOLVED_API.values()) + [t for t, _ in WRAPPERS.values()]
-    + ["call:opaque", "call:unresolved", "call:ambiguous"])
+    + [t for t, _ in METHOD_API.values()]
+    + ["call:opaque", "call:unresolved", "call:ambiguous",
+       "call:libc-unknown"])
 
 # #: DEVTOOLS_READS: every read-API call in crates/devtools/ prod code,
 # keyed (path, enclosing-symbol, kind-tag) -> (expected count, reason).
@@ -683,6 +880,16 @@ UNTABLED_READERS = {
     ("crates/discover/src/main.rs", "publish_manifest"): "sandbox",
     ("crates/discover/src/main.rs", "write_private_atomically"): "sandbox",
     ("crates/discover/src/main.rs", "write_private_atomically_with"): "sandbox",
+    ("crates/manifest/src/elf.rs", "entry_file_offset"): "delegate",
+    ("crates/manifest/src/elf.rs", "exports_matching"): "delegate",
+    ("crates/manifest/src/elf.rs", "read"): "delegate",
+    ("crates/manifest/src/elf.rs", "read_with_reader"): "delegate",
+    ("crates/manifest/src/elf.rs", "symbol_file_offset"): "delegate",
+    ("crates/manifest/src/identity.rs", "inspect_file"): "delegate",
+    ("crates/manifest/src/identity.rs", "inspect_file_with_reader"): "delegate",
+    ("crates/manifest/src/identity.rs", "inspect_file_with_reader_exporting"): "delegate",
+    ("crates/manifest/src/identity.rs", "read_object_bytes"): "delegate",
+    ("crates/manifest/src/identity.rs", "read_object_bytes_with"): "domain",
     ("crates/manifest/src/identity.rs", "fd_mount_id"): "ported",
     ("crates/manifest/src/identity.rs", "identify"): "delegate",
     ("crates/manifest/src/identity.rs", "mapping_file_key"): "domain",
@@ -747,6 +954,8 @@ UNTABLED_READERS = {
     ("src/attach/identity_iter.rs", "run_functional_probe"): "domain",
     ("src/attach/identity_iter.rs", "spawn_exec_mapping_child"): "domain",
     ("src/attach/identity_iter.rs", "write_probe_fixture"): "fixture",
+    ("src/attach/image_bank_proof.rs", "mount_bpffs"): "fixture",
+    ("src/attach/image_bank_proof.rs", "unmount_bpffs"): "fixture",
     ("src/attach/image_bank_proof.rs", "attach_direct_entry"): "self",
     ("src/attach/image_bank_proof.rs", "attach_entry"): "self",
     ("src/attach/image_bank_proof.rs", "attach_ref"): "self",
@@ -837,6 +1046,7 @@ UNTABLED_READERS = {
     ("src/cli.rs", "validate_forwarding"): "domain",
     ("src/cli.rs", "validate_manifest_excludes"): "domain",
     ("src/cli.rs", "validate_prearm_excludes"): "domain",
+    ("src/discovery/caller_registry.rs", "exe_identity_from_followed_metadata"): "delegate",
     ("src/discovery/caller_registry.rs", "admit"): "domain",
     ("src/discovery/caller_registry.rs", "admit_retained_successor"): "domain",
     ("src/discovery/caller_registry.rs", "ancestor_exe"): "domain",
@@ -889,6 +1099,37 @@ UNTABLED_READERS = {
     ("src/discovery/elf_needed.rs", "verify_entry"): "domain",
     ("src/discovery/elf_needed.rs", "verify_unchanged"): "domain",
     ("src/discovery/elf_needed.rs", "walk_dependencies"): "domain",
+    ("src/discovery/engine.rs", "attach_initial_exports"): "delegate",
+    ("src/discovery/engine.rs", "attach_manifest_getters"): "delegate",
+    ("src/discovery/engine.rs", "attach_manifest_getters_unsettled"): "delegate",
+    ("src/discovery/engine.rs", "attach_refreshed_exports"): "delegate",
+    ("src/discovery/engine.rs", "loader_arm_scan_authority"): "delegate",
+    ("src/discovery/engine.rs", "loader_elf_facts"): "delegate",
+    ("src/discovery/engine.rs", "manifest_getter_context"): "delegate",
+    ("src/discovery/engine.rs", "note_export_attach_outcome"): "delegate",
+    ("src/discovery/engine.rs", "promote_stale_execs"): "delegate",
+    ("src/discovery/engine.rs", "queue_apply_outcome"): "delegate",
+    ("src/discovery/engine.rs", "queue_conservative_outcome"): "delegate",
+    ("src/discovery/engine.rs", "queue_inventory_retirements"): "delegate",
+    ("src/discovery/engine.rs", "queue_polling_rescans"): "delegate",
+    ("src/discovery/engine.rs", "queue_retirement"): "delegate",
+    ("src/discovery/engine.rs", "queue_retirement_within"): "delegate",
+    ("src/discovery/engine.rs", "queue_stale_views"): "delegate",
+    ("src/discovery/engine.rs", "queue_stale_views_within"): "delegate",
+    ("src/discovery/engine.rs", "queue_stamp_redrive"): "delegate",
+    ("src/discovery/engine.rs", "read"): "delegate",
+    ("src/discovery/engine.rs", "refused_refresh_retryable"): "self",
+    ("src/discovery/engine.rs", "request_refresh"): "delegate",
+    ("src/discovery/engine.rs", "request_refresh_consumed"): "delegate",
+    ("src/discovery/engine.rs", "request_refresh_consumed_for_view"): "delegate",
+    ("src/discovery/engine.rs", "request_refresh_with"): "delegate",
+    ("src/discovery/engine.rs", "request_replaced_owner_refresh"): "delegate",
+    ("src/discovery/engine.rs", "request_skipped_export_views"): "delegate",
+    ("src/discovery/engine.rs", "retain_named_view_pending"): "delegate",
+    ("src/discovery/engine.rs", "run_owed_getter_passes"): "delegate",
+    ("src/discovery/engine.rs", "settle_leader_exit_assessment"): "delegate",
+    ("src/discovery/engine.rs", "settle_leader_exit_assessments"): "delegate",
+    ("src/discovery/engine.rs", "stamp_skipped_arm_marks"): "delegate",
     ("src/discovery/engine.rs", "admit_inventory_new_views"): "domain",
     ("src/discovery/engine.rs", "apply_candidate"): "domain",
     ("src/discovery/engine.rs", "apply_candidate_inner"): "delegate",
@@ -1225,6 +1466,8 @@ UNTABLED_READERS = {
     ("src/discovery/pause.rs", "terminal_cleanup"): "domain",
     ("src/discovery/pause.rs", "terminal_cleanup_with_cause"): "delegate",
     ("src/discovery/pause.rs", "terminal_cleanup_with_errors"): "delegate",
+    ("src/discovery/refresh_queue.rs", "relieve_one"): "pid",
+    ("src/discovery/refresh_queue.rs", "request"): "delegate",
     ("src/discovery/retained_member.rs", "acquire_with_proc_opener"): "delegate",
     ("src/discovery/retained_member.rs", "live_identity"): "self",
     ("src/discovery/retained_member.rs", "open_follow_relative"): "ported",
@@ -1243,6 +1486,10 @@ UNTABLED_READERS = {
     ("src/discovery/retained_member.rs", "stat_map_file"): "domain",
     ("src/discovery/retained_member.rs", "stat_map_file_with_opener"): "delegate",
     ("src/discovery/retained_member.rs", "validate"): "self",
+    ("src/discovery/scan.rs", "preopen_target_fs"): "domain",
+    ("src/discovery/scan.rs", "read_elf_snapshot"): "delegate",
+    ("src/discovery/scan.rs", "read_elf_snapshot_with"): "delegate",
+    ("src/discovery/scan.rs", "read_raw_scan_facts_budgeted"): "delegate",
     ("src/discovery/scan.rs", "acquire_cold_survivor_maps"): "domain",
     ("src/discovery/scan.rs", "acquire_scan_maps"): "domain",
     ("src/discovery/scan.rs", "attribute_module_hint"): "domain",
@@ -1315,6 +1562,7 @@ UNTABLED_READERS = {
     ("src/discovery/sweep_attribution.rs", "open"): "domain",
     ("src/discovery/sweep_attribution.rs", "open_maps"): "domain",
     ("src/discovery/sweep_attribution.rs", "prepare_confirmation"): "pid",
+    ("src/discovery/unbound_exe.rs", "maps_identity_of_open_file"): "delegate",
     ("src/discovery/unbound_exe.rs", "index_dir"): "domain",
     ("src/discovery/unbound_exe.rs", "maps_identity_of"): "domain",
     ("src/discovery/unbound_exe.rs", "real_maps_identity"): "delegate",
@@ -1335,6 +1583,7 @@ UNTABLED_READERS = {
     ("src/doctor.rs", "sysctl_check"): "tool",
     ("src/doctor.rs", "target_readability_check"): "tool",
     ("src/doctor.rs", "unified_hierarchy"): "tool",
+    ("src/fanotify.rs", "prove_with_loader"): "delegate",
     ("src/fanotify.rs", "cancel_aware_mark"): "domain",
     ("src/fanotify.rs", "capture_loader_mount_pin"): "domain",
     ("src/fanotify.rs", "display_path_for"): "domain",
@@ -1366,6 +1615,8 @@ UNTABLED_READERS = {
     ("src/inspect.rs", "run_with_writer"): "delegate",
     ("src/inspect_identity.rs", "exe_identity"): "self",
     ("src/inspect_identity.rs", "start_time"): "self",
+    ("src/inspect_system.rs", "drop"): "output",
+    ("src/inspect_system.rs", "owns"): "output",
     ("src/inspect_system.rs", "attribute_pass_with_kernel"): "domain",
     ("src/inspect_system.rs", "attribute_sweep_with_kernel"): "domain",
     ("src/inspect_system.rs", "census_over_cap"): "domain",
@@ -1393,6 +1644,7 @@ UNTABLED_READERS = {
     ("src/inspect_system.rs", "scan_pinned_member_identity"): "domain",
     ("src/inspect_system.rs", "scan_pinned_member_inner"): "domain",
     ("src/inspect_system.rs", "supports_exec_map"): "tool",
+    ("src/inspect_system/inventory_cgroup.rs", "sample"): "domain",
     ("src/inspect_system/inventory_cgroup.rs", "check"): "self",
     ("src/inspect_system/inventory_cgroup.rs", "collect"): "domain",
     ("src/inspect_system/inventory_cgroup.rs", "collect_with"): "domain",
@@ -1420,6 +1672,7 @@ UNTABLED_READERS = {
     ("src/inventory/cbom/mod.rs", "run_with_writer"): "delegate",
     ("src/inventory/cbom/mod.rs", "write_sink"): "output",
     ("src/inventory/dashboard.rs", "open"): "domain",
+    ("src/inventory/diagnostics_output.rs", "deliver"): "output",
     ("src/inventory/diagnostics_output.rs", "existing_identity"): "output",
     ("src/inventory/diagnostics_output.rs", "fail_over"): "self",
     ("src/inventory/diagnostics_output.rs", "migrate_staging"): "self",
@@ -1436,6 +1689,7 @@ UNTABLED_READERS = {
     ("src/inventory/diff/mod.rs", "run_inner"): "delegate",
     ("src/inventory/diff/mod.rs", "run_with_writer"): "delegate",
     ("src/inventory/diff/mod.rs", "write_report"): "output",
+    ("src/inventory/events.rs", "rename_noreplace"): "output",
     ("src/inventory/events.rs", "append"): "self",
     ("src/inventory/events.rs", "append_sized"): "self",
     ("src/inventory/events.rs", "create"): "output",
@@ -1455,6 +1709,7 @@ UNTABLED_READERS = {
     ("src/inventory/events.rs", "sweep"): "output",
     ("src/inventory/events.rs", "sweep_exact"): "output",
     ("src/inventory/events.rs", "write"): "output",
+    ("src/inventory/mod.rs", "finish"): "output",
     ("src/inventory/mod.rs", "apply"): "domain",
     ("src/inventory/mod.rs", "apply_one_pass"): "domain",
     ("src/inventory/mod.rs", "attempt_deferred_scan_seal"): "domain",
@@ -1554,8 +1809,10 @@ UNTABLED_READERS = {
     ("src/inventory/semantics/joint/machine.rs", "service_with_io_and_acquisition"): "delegate",
     ("src/inventory/semantics/selected.rs", "from_closed_native"): "domain",
     ("src/manifest_input.rs", "read_manifest"): "delegate",
+    ("src/memory_counters.rs", "proc_pid_live"): "pid",
     ("src/metrics/counter_reader.rs", "read_banked"): "domain",
     ("src/metrics/counter_reader.rs", "read_bound"): "domain",
+    ("src/metrics/k0_live_cells.rs", "build_with_base"): "fixture",
     ("src/metrics/k0_live_cells.rs", "has"): "self",
     ("src/metrics/k0_live_cells.rs", "has_line"): "self",
     ("src/metrics/k0_live_cells.rs", "k0_detail_inner"): "fixture",
@@ -1584,6 +1841,21 @@ UNTABLED_READERS = {
     ("src/metrics/selected_detail_driver.rs", "reserve"): "domain",
     ("src/metrics/selected_detail_driver.rs", "resolve_selection"): "domain",
     ("src/metrics/selected_detail_driver.rs", "run_metrics_selection_stage"): "domain",
+    ("src/output.rs", "abort"): "output",
+    ("src/output.rs", "check_stream_file"): "output",
+    ("src/output.rs", "fail_streaming_write_with_recovery"): "output",
+    ("src/output.rs", "fail_write_with_recovery"): "output",
+    ("src/output.rs", "finish"): "output",
+    ("src/output.rs", "flush"): "output",
+    ("src/output.rs", "handover_stream_file"): "output",
+    ("src/output.rs", "linkat_unnamed"): "output",
+    ("src/output.rs", "noted_error"): "output",
+    ("src/output.rs", "openat2_directory"): "output",
+    ("src/output.rs", "renameat"): "output",
+    ("src/output.rs", "renameat_noreplace"): "output",
+    ("src/output.rs", "save_report_file_to_recovery"): "output",
+    ("src/output.rs", "unlinkat"): "output",
+    ("src/output.rs", "write"): "output",
     ("src/output.rs", "begin"): "self",
     ("src/output.rs", "check_final_name"): "output",
     ("src/output.rs", "check_link_source"): "output",
@@ -1676,6 +1948,7 @@ UNTABLED_READERS = {
     ("src/process/leader_exit.rs", "read_relative_io"): "ported",
     ("src/process/leader_exit.rs", "task_tgid"): "domain",
     ("src/process/leader_exit.rs", "tasks"): "self",
+    ("src/process/metered_io.rs", "statx_path"): "ported",
     ("src/process/metered_io.rs", "directory"): "ported",
     ("src/process/metered_io.rs", "find_line"): "ported",
     ("src/process/metered_io.rs", "open"): "ported",
@@ -1712,6 +1985,7 @@ UNTABLED_READERS = {
     ("src/render.rs", "match_forwarding_inputs"): "domain",
     ("src/render.rs", "match_forwarding_inputs_counted"): "domain",
     ("src/render.rs", "match_module_inputs"): "domain",
+    ("src/run.rs", "classify_launch_file"): "domain",
     ("src/run.rs", "begin_trace_identity_stop"): "domain",
     ("src/run.rs", "capture"): "domain",
     ("src/run.rs", "capture_profile"): "domain",
@@ -1764,6 +2038,7 @@ UNTABLED_READERS = {
     ("src/run.rs", "with_trace_identity_frame"): "delegate",
     ("src/run/root_fence_runtime.rs", "run_mode"): "domain",
     ("src/run/root_fence_runtime.rs", "scenario"): "domain",
+    ("src/scope.rs", "openat2_nofollow_dir"): "domain",
     ("src/scope.rs", "capture_cgroup"): "domain",
     ("src/scope.rs", "cgroup"): "domain",
     ("src/scope.rs", "drop"): "self",
@@ -1774,6 +2049,13 @@ UNTABLED_READERS = {
     ("src/scope.rs", "remove_best_effort"): "self",
     ("src/scope.rs", "retention_notice"): "self",
     ("src/scope.rs", "survivors_excluding"): "self",
+    ("src/scope/inventory_cgroup.rs", "locator"): "domain",
+    ("src/scope/inventory_cgroup.rs", "open_members"): "domain",
+    ("src/scope/inventory_cgroup.rs", "open_relative"): "domain",
+    ("src/scope/inventory_cgroup.rs", "peek"): "domain",
+    ("src/scope/inventory_cgroup.rs", "sample_inner"): "domain",
+    ("src/scope/inventory_cgroup.rs", "sample_members"): "domain",
+    ("src/scope/inventory_cgroup.rs", "validate"): "domain",
     ("src/scope/inventory_cgroup.rs", "next_candidates"): "domain",
     ("src/scope/inventory_cgroup.rs", "walk_inner"): "domain",
     ("src/semantic_capture.rs", "acquire_absence_birth"): "domain",
@@ -2513,13 +2795,30 @@ def main():
         failures.append(msg)
 
     # --- grep universe ------------------------------------------------------
+    # Anchored exclusions (root-relative prefixes): this lane's own dir
+    # (its src/tests join the universe separately) and the tool's
+    # build outputs. The devtools tool area is likewise anchored (not
+    # basename-matched) but re-included for its own §0b walk. Sibling
+    # crates under crates/shared stay visible: only this crate's own
+    # directory is cut out. Basename matching would hide every
+    # sibling after the crates join.
+    TOOL_DIRNAME = "crates/devtools/call-extract"
+    DEVTOOLS_DIRNAME = os.path.dirname(TOOL_DIRNAME)
+    EXCLUDED_PREFIXES = (
+        LANE_DIR + "/",
+        os.path.join(TOOL_DIRNAME, "target") + "/",
+    )
+
+    def excluded_tree(relpath):
+        return relpath.startswith(EXCLUDED_PREFIXES)
+
     def run_grep(patterns):
         # Plain groups: valid in both ERE (grep) and Python re.
         # `(?:...)` is NOT valid ERE and silently degrades matching.
         combined = "|".join(f"({e[1]})" for e in patterns)
         out = subprocess.run(
             ["grep", "-rn", "-E", combined, "--include=*.rs",
-             "--exclude-dir=shared", "--exclude-dir=devtools", "src", "crates", "tests"],
+             "src", "crates", "tests"],
             cwd=root, capture_output=True, text=True,
         )
         hits = []
@@ -2527,41 +2826,103 @@ def main():
             parts = mline.split(":", 2)
             if len(parts) < 3:
                 continue
+            # The tool area stays out of the prod grep universe (§0b
+            # covers devtools via syn facts instead).
+            if excluded_tree(parts[0]) or \
+                    parts[0].startswith(DEVTOOLS_DIRNAME + "/"):
+                continue
             hits.append((parts[0], int(parts[1]), parts[2]))
         return hits
 
     # --- syn extraction universe (API discovery, no text matching) ------
-    TOOL_DIRNAME = "crates/devtools/call-extract"
+    # #: call-extract subprocess bounds (seconds): the nested build
+    # compiles a syn workspace from a warm cache; the run walks every
+    # in-scope file. P11_CALL_EXTRACT_TIMEOUT overrides both (test
+    # knob and CI tuning); unparseable values keep the default.
+    CALL_EXTRACT_BUILD_TIMEOUT_S = 1200
+    CALL_EXTRACT_RUN_TIMEOUT_S = 600
+
+    def extract_timeout(default):
+        try:
+            return max(1, int(os.environ.get(
+                "P11_CALL_EXTRACT_TIMEOUT", str(default))))
+        except (TypeError, ValueError):
+            return default
+
+    def clean_cargo_env():
+        env = dict(os.environ)
+        # An inherited target dir would redirect (or break) the nested
+        # build; the tool always builds into its own target/ below.
+        env.pop("CARGO_TARGET_DIR", None)
+        env.pop("CARGO_BUILD_BUILD_DIR", None)
+        return env
 
     def tool_binary():
-        exe = os.path.join(root, TOOL_DIRNAME, "target/debug/call-extract")
-        srcs = []
-        for top in ("src",):
+        # A prebuilt binary (CI: fetch + build + test the tool, then
+        # point the closure at it) wins over the nested build; a set
+        # but unusable path is a loud refusal, never a silent rebuild.
+        prebuilt = os.environ.get("P11_CALL_EXTRACT")
+        if prebuilt:
+            if os.path.isfile(prebuilt) and os.access(prebuilt, os.X_OK):
+                return prebuilt
+            fail(f"call-extract refused: P11_CALL_EXTRACT={prebuilt!r} "
+                 f"is not an executable file")
+            return None
+        tool_dir = os.path.join(root, TOOL_DIRNAME)
+        target_dir = os.path.join(tool_dir, "target")
+        exe = os.path.join(target_dir, "debug/call-extract")
+        try:
+            srcs = []
             for dirpath, _, filenames in os.walk(
-                    os.path.join(root, TOOL_DIRNAME, top)):
+                    os.path.join(tool_dir, "src")):
                 for fn in filenames:
                     if fn.endswith(".rs"):
                         srcs.append(os.path.join(dirpath, fn))
-        srcs.append(os.path.join(root, TOOL_DIRNAME, "Cargo.toml"))
-        newest = max(os.path.getmtime(p) for p in srcs)
+            srcs.append(os.path.join(tool_dir, "Cargo.toml"))
+            newest = max(os.path.getmtime(p) for p in srcs)
+        except OSError as e:
+            fail(f"call-extract refused: tool sources unreadable: {e}")
+            return None
         fresh = (os.path.isfile(exe) and os.access(exe, os.X_OK)
                  and os.path.getmtime(exe) >= newest)
         if not fresh:
-            b = subprocess.run(
-                ["cargo", "build", "--locked", "--offline"],
-                cwd=os.path.join(root, TOOL_DIRNAME),
-                capture_output=True, text=True)
+            try:
+                b = subprocess.run(
+                    ["cargo", "build", "--locked", "--offline",
+                     "--target-dir", target_dir],
+                    cwd=tool_dir, capture_output=True, text=True,
+                    env=clean_cargo_env(),
+                    timeout=extract_timeout(CALL_EXTRACT_BUILD_TIMEOUT_S))
+            except subprocess.TimeoutExpired:
+                fail("call-extract refused: nested build timed out")
+                return None
+            except OSError as e:
+                fail(f"call-extract refused: cannot run cargo: {e}")
+                return None
             if b.returncode != 0:
                 fail("call-extract build failed:\n" + b.stderr[-2000:])
+                return None
+            if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
+                fail("call-extract refused: build succeeded but "
+                     f"{exe} is missing or not executable")
                 return None
         return exe
 
     def rs_files_under(top):
         hits = []
         base = os.path.join(root, top)
+        in_devtools = (top == DEVTOOLS_DIRNAME)
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames
-                           if d not in ("shared", "devtools", "target")]
+            keep = []
+            for d in dirnames:
+                rel = os.path.relpath(os.path.join(dirpath, d), root) + "/"
+                if excluded_tree(rel):
+                    continue
+                if not in_devtools and \
+                        rel.startswith(DEVTOOLS_DIRNAME + "/"):
+                    continue
+                keep.append(d)
+            dirnames[:] = keep
             for fn in filenames:
                 if fn.endswith(".rs"):
                     hits.append(os.path.relpath(
@@ -2597,9 +2958,18 @@ def main():
             exe = tool_binary()
             if exe is None:
                 return None
-            p = subprocess.run(
-                [exe, "--calls", "*", "--methods", "*"] + files,
-                cwd=root, capture_output=True, text=True)
+            try:
+                p = subprocess.run(
+                    [exe, "--calls", "*", "--methods", "*"] + files,
+                    cwd=root, capture_output=True, text=True,
+                    env=clean_cargo_env(),
+                    timeout=extract_timeout(CALL_EXTRACT_RUN_TIMEOUT_S))
+            except subprocess.TimeoutExpired:
+                fail("call-extract refused: extractor run timed out")
+                return None
+            except OSError as e:
+                fail(f"call-extract refused: cannot run {exe}: {e}")
+                return None
             if p.returncode != 0:
                 fail("call-extract failed:\n" + p.stderr[-2000:])
                 return None
@@ -2803,10 +3173,30 @@ def main():
             if _d.get("params", [])[:1] == ["self"]:
                 has_self.add(_d["name"])
 
+    SYS_RE = re.compile(r"SYS_[A-Za-z0-9_]+")
+
+    def syscall_key(call):
+        # `libc.syscall.SYS_*` for a raw syscall with a literal number,
+        # else None (a computed number is unjudgeable: fail closed).
+        # Comments are stripped: a `SYS_*` mention in a comment is not
+        # the number.
+        args = call.get("args", [])
+        if not args:
+            return None
+        m = SYS_RE.search(strip_comments_keep_strings(
+            args[0].get("text", "")))
+        if not m:
+            return None
+        return "libc.syscall." + m.group(0)
+
     def tag_of(call):
         # (tag, role) or None (not an inventory-class call). Resolved
         # non-API paths are PROVEN non-members (the precision win over
         # text matching); unproven tabled-name calls row fail-closed.
+        # Resolved `libc::*` calls are fail-closed: rowed in
+        # RESOLVED_API, pinned in LIBC_NONFS_ALLOW/STD_HELD_API, or a
+        # `call:libc-unknown` record (§6c names the site; the row can
+        # never go green until the call is judged).
         segs = call.get("segments") or []
         final = segs[-1] if segs else ""
         if call.get("form") == "method":
@@ -2825,6 +3215,17 @@ def main():
                 tag = RESOLVED_API[dotted]
                 role = "argv1" if dotted in UFCS_ARGV1 else "call"
                 return (tag, role)
+            if res[0] == "libc":
+                if res == ["libc", "syscall"]:
+                    syskey = syscall_key(call)
+                    if syskey is not None and syskey in RESOLVED_API:
+                        return (RESOLVED_API[syskey], "call")
+                    if syskey is not None and syskey in LIBC_NONFS_ALLOW:
+                        return None
+                    return ("call:libc-unknown", "call")
+                if dotted in LIBC_NONFS_ALLOW or dotted in STD_HELD_API:
+                    return None
+                return ("call:libc-unknown", "call")
             if res[-1] in WRAPPERS:
                 wtag, wrole = WRAPPERS[res[-1]]
                 if wrole == "path0" and res[-1] in has_self:
@@ -2940,6 +3341,13 @@ def main():
                  f"want {want}, found {dev_seen.get(key, 0)}")
 
     if emit_only:
+        # Fail closed like the verdict below: a broken extraction is a
+        # refusal, never a silently partial universe with exit 0.
+        if failures:
+            print(f"\nFAIL: {len(failures)} problem(s)")
+            for f in failures:
+                print(f"  - {f}")
+            return 1
         for p, lno, sym, kind in sorted(records):
             print(f"{p}\t{lno}\t{sym}\t{kind}")
         print(f"# {len(records)} records", file=sys.stderr)
@@ -3324,7 +3732,7 @@ def main():
                 fail(f"MIRRORS.toml row {_i}: unknown keys {unknown}")
                 continue
             _state = _row.get("state")
-            if _state not in ("mirrored", "switched"):
+            if _state not in ("mirrored", "switched", "blocked"):
                 fail(f"MIRRORS.toml row {_i}: bad state {_state!r}")
                 continue
             for _d in _row.get("deltas", []) or []:
@@ -3344,6 +3752,11 @@ def main():
             elif model(_old).is_test_line(_hits[0]["keyword_line"]):
                 fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
                      f"is test code")
+            if _state == "blocked":
+                # Blocked: the old presence above is pinned, but no
+                # verbatim-copy claim is made (the row comment records
+                # why); copy/recorded checks below do not apply.
+                continue
             if _row.get("live") is True:
                 if "copy_file" in _row or "copy_item" in _row:
                     fail(f"MIRRORS.toml row {_i}: live row with a copy")
@@ -3488,12 +3901,20 @@ def main():
         if not res:
             return None
         dotted = ".".join(res)
+        if dotted == "libc.syscall":
+            # Raw syscalls dispatch on the SYS number; an unjudgeable
+            # number still rows (the record), it just flags nothing.
+            dotted = syscall_key(call)
+            if dotted is None:
+                return None
         if dotted not in RESOLVED_API:
             return None
-        if dotted in UFCS_ARGV1:
+        if dotted in API_SELECTING:
+            pos = API_SELECTING[dotted]
+        elif dotted in UFCS_ARGV1:
             pos = {1}
         elif dotted in AT_ARGV01:
-            pos = {0, 1}
+            pos = {1, 2} if dotted.startswith("libc.syscall.") else {0, 1}
         else:
             pos = {0}
         return arg_idents_at(call, pos)
@@ -3857,7 +4278,9 @@ def main():
     # analyzed code (in-tree parsed sources) or a pinned held/memory
     # shape; anything else (third-party file readers, sibling shared
     # crates outside the parsed set, new std shapes) is red: judge and
-    # extend, or row.
+    # extend, or row. Resolved `libc::*` calls are fail-closed over
+    # every final (not just API finals): rowed, allowlisted, held, or
+    # an `unlisted libc call` failure naming the site.
     if facts is not None:
         bad_roots = unanalyzed_roots(root)
         both = list(prod_facts.items()) + list(dev_facts.items())
@@ -3869,6 +4292,31 @@ def main():
                 res = c.get("resolved")
                 if not res:
                     continue
+                if res[0] == "libc":
+                    dotted = ".".join(res)
+                    if dotted in RESOLVED_API or dotted in STD_HELD_API \
+                            or dotted in LIBC_NONFS_ALLOW:
+                        continue
+                    if res == ["libc", "syscall"]:
+                        syskey = syscall_key(c)
+                        if syskey is not None and (
+                                syskey in RESOLVED_API
+                                or syskey in LIBC_NONFS_ALLOW):
+                            continue
+                        show = syskey if syskey is not None else \
+                            "unresolved-number"
+                        if fm.is_test_line(c["line"]):
+                            continue
+                        fail(f"unlisted libc call libc.syscall({show}) at "
+                             f"{_path}:{c['line']} (judge: pin in "
+                             f"LIBC_NONFS_ALLOW, or RESOLVED_API + row)")
+                        continue
+                    if fm.is_test_line(c["line"]):
+                        continue
+                    fail(f"unlisted libc call {dotted} at "
+                         f"{_path}:{c['line']} (judge: pin in "
+                         f"LIBC_NONFS_ALLOW, or RESOLVED_API + row)")
+                    continue
                 final = res[-1]
                 if final not in API_FINALS and final not in WRAPPERS:
                     continue
@@ -3879,9 +4327,9 @@ def main():
                     continue
                 if res[0] in ("crate", "self", "Self", "super"):
                     continue
-                if res[0] in ("std", "core", "alloc", "libc"):
+                if res[0] in ("std", "core", "alloc"):
                     if dotted not in STD_HELD_API:
-                        fail(f"new std/libc API-final shape at "
+                        fail(f"new std API-final shape at "
                              f"{_path}:{c['line']}: {dotted} (judge: pin "
                              f"in STD_HELD_API, add to RESOLVED_API, or row)")
                     continue

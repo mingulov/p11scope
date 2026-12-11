@@ -2307,6 +2307,67 @@ mod tests {
         );
     }
 
+    /// Cgroup twin of the domination pin: the job wedges on an inner
+    /// `thread::scope` join (the sharded-work shape) and the wait still
+    /// abandons; after the release the detached worker drains.
+    #[test]
+    fn cgroup_scoped_worker_wedge_abandons_after_an_operator_stop() {
+        use std::os::fd::FromRawFd as _;
+        let mut fds = [0 as libc::c_int; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe works");
+        let read_fd = fds[0];
+        // SAFETY: `pipe` returned two owned FDs; the write end moves into the File.
+        let write = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+        let drained = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drained_by_worker = std::sync::Arc::clone(&drained);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome = crate::inventory_capture::collect_cgroup_off_thread(
+                Box::new(move || {
+                    std::thread::scope(|scope| {
+                        scope.spawn(|| {
+                            let mut byte = [0u8; 1];
+                            let _ = unsafe {
+                                libc::read(read_fd, byte.as_mut_ptr() as *mut libc::c_void, 1)
+                            };
+                        });
+                    });
+                    drained_by_worker.store(true, std::sync::atomic::Ordering::SeqCst);
+                    scripted_collection(CgroupWalkLimits::default().work_units)
+                }),
+                std::time::Duration::from_millis(1),
+                &mut || {},
+                None,
+                &|| true,
+                std::time::Duration::from_millis(50),
+                std::time::Duration::from_millis(50),
+                &crate::scope::inventory_cgroup::CollectionProgress::new(),
+            );
+            let _ = done_tx.send(outcome);
+        });
+        let outcome = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the wait stays bounded");
+        assert!(
+            matches!(
+                outcome,
+                crate::inventory_capture::CollectionOutcome::Abandoned(
+                    crate::inventory_capture::CollectionAbandonCause::OperatorStop
+                )
+            ),
+            "a wedged inner scope abandons after a stop"
+        );
+        drop(write);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !drained.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the detached worker drains after the release"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// The scripted facts both budget shapes must lower identically: the
     /// reconciled provider object with its exact pid mapping and
     /// unresolved verdict (the empty aggregate cannot summarize the

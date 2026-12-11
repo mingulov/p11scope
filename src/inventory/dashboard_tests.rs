@@ -2068,6 +2068,43 @@ fn stdio_capture_child() {
     std::process::exit(0);
 }
 
+/// Class table: `StderrCapture::finish` waits at most its bound for the
+/// reader, even when a held pipe write end (an inheriting child's) keeps
+/// EOF away — it reports `drained: false` instead of hanging. The finish
+/// runs on its own thread with an outer timeout, so a regression to an
+/// unbounded wait fails instead of hanging the suite.
+#[test]
+fn stderr_capture_finish_returns_within_its_bound_while_the_pipe_stays_open() {
+    // A scratch fd to capture (production captures fd 2); /dev/null
+    // keeps the save/restore off the real stderr.
+    let scratch = File::open("/dev/null").expect("scratch fd");
+    let fd = scratch.as_raw_fd();
+    let capture = StderrCapture::begin(fd).expect("capture begins");
+    // SAFETY: `dup` of our own captured fd; the extra pipe write end
+    // stays open like an inheriting child's would.
+    let held = unsafe { libc::dup(fd) };
+    assert!(held >= 0, "the hold succeeds");
+    // SAFETY: `held` is a fresh owned descriptor, closed on drop.
+    let held = unsafe { File::from_raw_fd(held) };
+    let wait = Duration::from_millis(50);
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        let end = capture.finish(wait);
+        let _ = done_tx.send(end.drained);
+    });
+    let drained = done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("finish returns within its bound while the pipe stays open");
+    let elapsed = start.elapsed();
+    assert!(!drained, "the held pipe reports undrained, not a hang");
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "finish stays near its bound ({elapsed:?})"
+    );
+    drop(held);
+}
+
 #[test]
 fn pty_a_saved_stdio_copy_does_not_bypass_the_stderr_capture() {
     stdio_capture_child();

@@ -3381,8 +3381,9 @@ pub(crate) mod collection_deadline_test {
 /// The statically-unarmed wait: no deadline and a never-true stop, so no
 /// trigger can ever arrive. A worker that cannot be spawned runs `job` here
 /// instead (exactly a direct call); a worker panic resumes here; the value
-/// always crosses back.
-#[cfg_attr(not(test), allow(dead_code))] // Production waits check the deadline; tests use the plain wait.
+/// always crosses back. Test-only by construction: production waits check
+/// the deadline, so the inline fallback is unreachable from run loops.
+#[cfg(test)]
 pub(crate) fn collect_off_thread<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
     tick: Duration,
@@ -7729,6 +7730,68 @@ mod wedged_collection_tests {
             elapsed < Duration::from_secs(10),
             "the wait stays bounded ({elapsed:?})"
         );
+    }
+
+    #[test]
+    fn direct_scoped_worker_wedge_abandons_after_an_operator_stop() {
+        // Domination pin (class table): sharded inner work (sweep, confirm,
+        // proof scopes) wedges on an uninterruptible scope join, exactly
+        // like this scoped pipe read — and the outer wait still abandons,
+        // so the run never waits on an inner scope. After the release the
+        // detached worker's scope joins and the worker drains (no leak).
+        let (read_fd, write) = blocking_pipe();
+        let drained = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drained_by_worker = std::sync::Arc::clone(&drained);
+        let grace = Duration::from_millis(100);
+        let start = Instant::now();
+        let outcome = collect_with_timeout(Duration::from_secs(5), move || {
+            collect_off_thread_with_deadline(
+                move || {
+                    std::thread::scope(|scope| {
+                        scope.spawn(|| {
+                            block_on_pipe(read_fd);
+                        });
+                    });
+                    drained_by_worker.store(true, Ordering::SeqCst);
+                    7
+                },
+                Duration::from_millis(1),
+                &mut || {},
+                None,
+                &|| true,
+                grace,
+                grace,
+                &CollectionProgress::new(),
+            )
+        })
+        .expect("the wait stays bounded");
+        let elapsed = start.elapsed();
+        assert!(
+            matches!(
+                outcome,
+                CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop)
+            ),
+            "a wedged inner scope abandons after a stop"
+        );
+        assert!(
+            elapsed >= grace,
+            "the wait honors the grace before abandoning ({elapsed:?})"
+        );
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "the wait stays bounded ({elapsed:?})"
+        );
+        // Release the wedge: EOF frees the scoped read, the detached
+        // worker's scope joins, and the worker drains.
+        drop(write);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !drained.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "the detached worker drains after the release"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]

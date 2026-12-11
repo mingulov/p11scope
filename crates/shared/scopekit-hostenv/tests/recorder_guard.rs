@@ -234,17 +234,41 @@ fn recorder_check_sources_accepts_pristine_tree() {
 /// The script's pinned (blob, file) table, mirrored for the lane-mode
 /// green-path fixture below.
 const PINS: &[(&str, &str)] = &[
-    ("ea01958c4fef89acc432a6fa6cedb9f965af2e5b", "src/fd_budget.rs"),
+    (
+        "ea01958c4fef89acc432a6fa6cedb9f965af2e5b",
+        "src/fd_budget.rs",
+    ),
     ("ef96710ff6a17d14ec20dd6986e48adcba7fffa7", "src/caps.rs"),
-    ("2ec0d4c08c18640c75a318bbbf5b59f61142bbe6", "src/process_access.rs"),
-    ("8532679cbc287617cdb77eea2d3e6aaebdd2d59d", "src/discovery/sweep_attribution.rs"),
+    (
+        "2ec0d4c08c18640c75a318bbbf5b59f61142bbe6",
+        "src/process_access.rs",
+    ),
+    (
+        "8532679cbc287617cdb77eea2d3e6aaebdd2d59d",
+        "src/discovery/sweep_attribution.rs",
+    ),
     ("4aee9d85c456266dd096f1d1b5bedbcd89fd0f8a", "src/userns.rs"),
     ("0ae2b8bb03a1de2e8fce49d705c292f32eae18e0", "src/render.rs"),
-    ("efad5d89e07457764fe1b085375197afed781b01", "src/render/causes.rs"),
-    ("a6fc3bdccdce73a5fed63cf030ea15a84b656abc", "src/render/discovery.rs"),
-    ("bc36882c1ac624e6a06b9d3fc6c4beb68ffee0be", "src/render/json.rs"),
-    ("50f593ffb83f2f69f62ced3091308795f49915f0", "src/render/live.rs"),
-    ("3e118aad1ad3ed4c33ee5d8d1887cbe82c06f20c", "src/render/verdict.rs"),
+    (
+        "efad5d89e07457764fe1b085375197afed781b01",
+        "src/render/causes.rs",
+    ),
+    (
+        "a6fc3bdccdce73a5fed63cf030ea15a84b656abc",
+        "src/render/discovery.rs",
+    ),
+    (
+        "bc36882c1ac624e6a06b9d3fc6c4beb68ffee0be",
+        "src/render/json.rs",
+    ),
+    (
+        "50f593ffb83f2f69f62ced3091308795f49915f0",
+        "src/render/live.rs",
+    ),
+    (
+        "3e118aad1ad3ed4c33ee5d8d1887cbe82c06f20c",
+        "src/render/verdict.rs",
+    ),
 ];
 
 #[test]

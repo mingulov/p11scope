@@ -3314,6 +3314,7 @@ fn n1_classic_tail_drains_before_semantic_cleanup() {
                         true,
                         false,
                         false,
+                        None,
                     )
                 },
             )

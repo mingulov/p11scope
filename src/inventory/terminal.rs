@@ -51,6 +51,10 @@ pub(super) fn run_with_terminal_budget(
     // refused under scan and P0 at the run entry). Recorded on the
     // coordinator; absorb reads it there.
     provider_info: bool,
+    // Test-only identity state: when present, output reads this shared
+    // handle instead of a freshly created one, so twins can hold its lock
+    // (modelling a worker wedged in session creation) while output runs.
+    #[cfg(test)] identity_shared_override: Option<crate::inspect_system::IdentityShared>,
 ) -> Result<i32> {
     let (engine_scope, numbering) = scope.into().resolve()?;
     let scope = InventoryRunScope::from(&engine_scope);
@@ -172,6 +176,8 @@ pub(super) fn run_with_terminal_budget(
         }
         _ => None,
     };
+    #[cfg(test)]
+    let identity_shared = identity_shared_override.or(identity_shared);
     // Sol-full F2: the report commits over its destination after the
     // event stream finishes; colliding primaries would silently destroy the
     // finished stream (or a retained rotation). Refuse them before the

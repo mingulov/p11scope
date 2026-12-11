@@ -298,6 +298,7 @@ fn refused_multi_host_precedes_inventory_sinks_and_auto_fallback() {
                 false,
                 false,
                 false,
+                None,
             )
             .unwrap_err();
             assert_eq!(
@@ -363,6 +364,7 @@ fn d6_failed_native_startup_runs_the_terminal_drains() {
                     false,
                     false,
                     false,
+                    None,
                 )
             },
         );
@@ -579,6 +581,7 @@ fn inventory_run_accepts_valid_prearm_under_auto_with_activated_attach_set() {
                 false,
                 false,
                 false,
+                None,
             )
         },
     )
@@ -673,6 +676,7 @@ fn inventory_run_with_prearm_holds_proved_endpoints_in_the_attach_set() {
                 false,
                 false,
                 false,
+                None,
             )
         },
     )
@@ -739,6 +743,7 @@ fn inventory_prearm_run_json(
                 false,
                 false,
                 false,
+                None,
             )
         },
     )
@@ -1245,6 +1250,7 @@ fn genuine_inventory_scan_never_requests_live_host_admission() {
         false,
         false,
         false,
+        None,
     )
     .unwrap();
     assert_eq!(code, 0);
@@ -1297,6 +1303,7 @@ fn classic_pass_publication_reclaims_pass_heap() {
         false,
         false,
         false,
+        None,
     )
     .unwrap();
     assert_eq!(code, 0);
@@ -1636,6 +1643,7 @@ fn system_auto_run_falls_back_to_scan_on_unavailable_host() {
                 false,
                 false,
                 false,
+                None,
             )
         },
     )
@@ -1758,6 +1766,7 @@ fn auto_pid_run_passes_preflight_to_scan_on_host_refusal() {
                 false,
                 false,
                 false,
+                None,
             )
         },
     )
@@ -14920,4 +14929,190 @@ fn joint_service_runs_during_slow_scan_and_staged_retry() {
             .is_some_and(|age| age < STAGED_SEMANTIC_MAX_AGE),
         "the staged age stays under 1 s: never waited out"
     );
+}
+
+/// Identity output must never wait on a lock a detached worker may hold.
+///
+/// A system-collection worker wedged in session creation holds
+/// `IdentityShared` across the blocking creation, and abandonment detaches
+/// it without releasing the mutex. These twins hold that same lock on a
+/// holder thread (modelling the detached worker, whose hold is the locked
+/// region of `take_session_for_pass`), stop the run before any collection,
+/// and demand that classic and dashboard output still return with the named
+/// gap instead of hanging behind the held lock.
+///
+/// Runs a full system inventory with the identity state held, on an owned
+/// thread bounded by timeouts: whether the run finished before the release,
+/// its exit result, and its rendered report bytes. The release is the
+/// positive control (the hang is the output lock, not the fixture).
+fn run_inventory_with_identity_state_held(dashboard: bool) -> (bool, anyhow::Result<i32>, Vec<u8>) {
+    use std::os::fd::FromRawFd as _;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    let shared = Arc::new(std::sync::Mutex::new(
+        crate::inspect_system::IdentityRunShared::new(
+            crate::cli::IdentityBackendSelection::Auto,
+            Box::new(crate::inspect_system::LiveIdentityChecks),
+        ),
+    ));
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let held = Arc::new(AtomicBool::new(false));
+    let holder = std::thread::spawn({
+        let shared = Arc::clone(&shared);
+        let held = Arc::clone(&held);
+        move || {
+            let _guard = shared.lock().unwrap();
+            held.store(true, Ordering::SeqCst);
+            let _ = release_rx.recv();
+        }
+    });
+    for _ in 0..500 {
+        if held.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the holder takes the lock immediately"
+    );
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = std::thread::spawn({
+        let shared = Arc::clone(&shared);
+        move || {
+            let dir = private_tempdir();
+            let report = dir.path().join("report.json");
+            let mut stdout = Vec::new();
+            // The dashboard twin needs a terminal to take over; drain the
+            // master so display writes never block the run instead.
+            let mut pty_master = -1;
+            let mut pty_slave = -1;
+            if dashboard {
+                assert_eq!(
+                    unsafe {
+                        libc::openpty(
+                            &mut pty_master,
+                            &mut pty_slave,
+                            std::ptr::null_mut(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                        )
+                    },
+                    0
+                );
+                let drain = unsafe { std::fs::File::from_raw_fd(pty_master) };
+                std::thread::spawn(move || {
+                    use std::io::Read as _;
+                    let mut drain = drain;
+                    let mut sink = [0u8; 8192];
+                    loop {
+                        match drain.read(&mut sink) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                    }
+                });
+            }
+            let _pty_slave =
+                (pty_slave >= 0).then(|| unsafe { std::fs::File::from_raw_fd(pty_slave) });
+            let io = if dashboard {
+                crate::inventory_dashboard::DashboardIo {
+                    output: pty_slave,
+                    input: None,
+                    account: None,
+                    stderr_fd: 2,
+                    stderr: crate::inventory_dashboard::StderrRoute::Leave,
+                }
+            } else {
+                crate::inventory_dashboard::DashboardIo::stdio()
+            };
+            let result = run_with_terminal_budget(
+                InspectScope::System,
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &HookRegistry::builtin(),
+                true,
+                Some(1),
+                None,
+                inventory_endpoint_budget(None).unwrap(),
+                None,
+                Some(&report),
+                dashboard,
+                None,
+                None,
+                None,
+                None,
+                CaptureMode::Scan,
+                crate::attach::BackendSelection::Singles,
+                None,
+                false,
+                &|| true,
+                &|| false,
+                dashboard,
+                &mut WriterStdout(&mut stdout),
+                &io,
+                DiagnosticRequest::disabled(),
+                None,
+                &|| Ok(crate::attach::MultiCapableHost::for_test()),
+                None,
+                None,
+                false,
+                false,
+                false,
+                Some(shared),
+            );
+            let bytes = std::fs::read(&report).unwrap_or_default();
+            let _ = done_tx.send((result, bytes));
+        }
+    });
+    let first = done_rx.recv_timeout(std::time::Duration::from_secs(30));
+    let in_time = first.is_ok();
+    drop(release_tx);
+    let outcome = first
+        .ok()
+        .or_else(|| {
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .ok()
+        })
+        .expect("releasing the held state must free the run");
+    holder.join().expect("the holder joins after the release");
+    worker
+        .join()
+        .expect("the run thread joins after the release");
+    (in_time, outcome.0, outcome.1)
+}
+
+fn assert_identity_output_survives_held_identity_state(dashboard: bool) {
+    let (in_time, result, bytes) = run_inventory_with_identity_state_held(dashboard);
+    assert!(
+        in_time,
+        "output must return while the identity state is still held"
+    );
+    let code = result.expect("the run succeeds with gaps");
+    assert_eq!(code, 0);
+    let document: serde_json::Value = serde_json::from_slice(&bytes).expect("a rendered report");
+    let gaps = document["gaps"].as_array().cloned().unwrap_or_default();
+    assert!(
+        gaps.iter().any(|gap| gap["subject"]
+            == crate::inspect_system::IDENTITY_SUMMARY_UNAVAILABLE_SUBJECT
+            && gap["reason"] == crate::inspect_system::identity_summary_unavailable_reason()),
+        "the identity gap discloses the omitted summary: {gaps:?}"
+    );
+}
+
+#[test]
+fn classic_output_returns_while_identity_state_is_held() {
+    assert_identity_output_survives_held_identity_state(false);
+}
+
+#[test]
+fn dashboard_output_returns_while_identity_state_is_held() {
+    assert_identity_output_survives_held_identity_state(true);
 }

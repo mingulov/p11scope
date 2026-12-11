@@ -743,6 +743,20 @@ pub(crate) struct IdentityRunShared {
 
 pub(crate) type IdentityShared = std::sync::Arc<std::sync::Mutex<IdentityRunShared>>;
 
+/// The subject of the scope gap a run stages when output cannot read the
+/// identity summary: a collection worker that had not returned still held
+/// the shared state, so the report omits the summary instead of waiting on
+/// the lock.
+pub(crate) const IDENTITY_SUMMARY_UNAVAILABLE_SUBJECT: &str = "identity summary unavailable";
+
+/// The summary-unavailable gap reason. Deterministic (no wall times) so
+/// twins pin it exactly.
+pub(crate) fn identity_summary_unavailable_reason() -> String {
+    "the identity state was still held by a collection worker that had not \
+     returned, so the identity summary is omitted"
+        .to_string()
+}
+
 // The capture-owned session crosses to the collection worker inside the
 // shared handle: the whole state (including the loaded BPF object) is Send.
 pub(super) fn _identity_shared_is_send() {

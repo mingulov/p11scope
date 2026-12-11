@@ -546,6 +546,7 @@ fn run_with_terminal_diagnostics(
         false,
         false,
         false,
+        None,
     )
 }
 

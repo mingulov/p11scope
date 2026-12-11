@@ -141,6 +141,8 @@ pub fn run(
         key_operations,
         key_sizes,
         provider_info,
+        #[cfg(test)]
+        None,
     )
 }
 

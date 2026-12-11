@@ -422,6 +422,10 @@ struct StubExtractor {
 
 impl StubExtractor {
     fn create(tag: &str) -> Self {
+        Self::create_with_form(tag, "path")
+    }
+
+    fn create_with_form(tag: &str, form: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "p11-stubextract-{}-{}",
             std::process::id(),
@@ -430,29 +434,28 @@ impl StubExtractor {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("stub dir");
         let path = dir.join("call-extract");
-        std::fs::write(
-            &path,
-            concat!(
-                "#!/usr/bin/env python3\n",
-                "import json, sys\n",
-                "files = []\n",
-                "for p in sys.argv[5:]:\n",
-                "    calls = []\n",
-                "    if p.endswith('src/extract.rs'):\n",
-                "        calls = [{'line': 4, 'col': 1, 'enclosing': 'extract_file',\n",
-                "                  'form': 'call', 'segments': ['std', 'fs', 'read'],\n",
-                "                  'resolved': ['std', 'fs', 'read'],\n",
-                "                  'resolution': 'resolved', 'receiver_text': None,\n",
-                "                  'receiver_idents': [], 'receiver_simple': None,\n",
-                "                  'args': [{'text': 'argv_path',\n",
+        let script: String = concat!(
+            "#!/usr/bin/env python3\n",
+            "import json, sys\n",
+            "files = []\n",
+            "for p in sys.argv[5:]:\n",
+            "    calls = []\n",
+            "    if p.endswith('src/extract.rs'):\n",
+            "        calls = [{'line': 4, 'col': 1, 'enclosing': 'extract_file',\n",
+            "                  'form': '__FORM__', 'segments': ['std', 'fs', 'read'],\n",
+            "                  'resolved': ['std', 'fs', 'read'],\n",
+            "                  'resolution': 'resolved', 'receiver_text': None,\n",
+            "                  'receiver_idents': [], 'receiver_simple': None,\n",
+            "                  'test_context': False,\n",
+            "                  'args': [{'text': 'argv_path',\n",
                 "                            'idents': ['argv_path'],\n",
                 "                            'is_bare_str': False}]}]\n",
                 "    files.append({'path': p, 'defs': [], 'fns': [],\n",
                 "                  'calls': calls, 'macros': [], 'error': None})\n",
                 "print(json.dumps({'schema': 1, 'files': files}))\n",
-            ),
-        )
-        .expect("write stub");
+            )
+            .replace("__FORM__", form);
+        std::fs::write(&path, script).expect("write stub");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -518,5 +521,54 @@ fn valid_p11_call_extract_is_accepted_without_building() {
     assert!(
         !stub.log.exists(),
         "a valid prebuilt path must not trigger a nested build"
+    );
+}
+
+#[test]
+fn malformed_call_form_refuses() {
+    let (script, _root) = script_and_root();
+    let fake = FakeRoot::create("badform");
+    let tool_src = fake
+        .root
+        .join("crates/devtools/call-extract/src");
+    std::fs::write(
+        tool_src.join("extract.rs"),
+        "fn extract_file() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n}\n",
+    )
+    .expect("fake extract.rs");
+    let stub = StubCargo::create("badform");
+    let extractor = StubExtractor::create_with_form("badform", "call");
+    let out = Command::new("timeout")
+        .arg("900")
+        .arg("python3")
+        .arg("-I")
+        .arg(&script)
+        .arg("--emit-records")
+        .arg(&fake.root)
+        .env("PATH", stub.path_with_stub())
+        .env("P11_CALL_EXTRACT", &extractor.path)
+        .output()
+        .expect("run check-callers.py");
+    let combined = combined_of(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "an unknown call form must refuse with exit 1, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("call-extract malformed call form"),
+        "typed form refusal must print, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("FAIL"),
+        "refusal lines must print, got:\n{combined}"
+    );
+    assert!(
+        !combined.contains("Traceback"),
+        "typed refusal, not a traceback, got:\n{combined}"
+    );
+    assert!(
+        !stub.log.exists(),
+        "a malformed prebuilt output must not trigger a nested build"
     );
 }

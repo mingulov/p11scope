@@ -216,6 +216,67 @@ fn retains_require_memory_only_values() {
     );
 }
 
+/// The site enums are closed lists: `PostDebitSite`, `UnpacedReason`
+/// and `DebtSite` name every row, and the count test pins each list's
+/// length, so the wave-3 census can only shrink them. Reopening one
+/// with `#[non_exhaustive]` would let a row be added without updating
+/// the exhaustive matches in the count test.
+#[test]
+fn site_enums_are_closed() {
+    let source = src_file("sites.rs");
+    for (number, line) in source.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("");
+        assert!(
+            !code.contains("non_exhaustive"),
+            "sites.rs:{} reopens a site enum: {line}",
+            number + 1
+        );
+    }
+    for name in ["PostDebitSite", "UnpacedReason", "DebtSite"] {
+        assert!(
+            source.contains(&format!("pub enum {name}")),
+            "the {name} site enum is missing"
+        );
+    }
+}
+
+/// The hot credit primitives carry `#[inline]`: they run once per
+/// unit of paced work on the observer's main loop. (Constructors run
+/// once per credit, not per unit, so they need none.)
+#[test]
+fn hot_primitives_are_inline() {
+    fn check(source: &str, file: &str, fns: &[&str]) {
+        let lines: Vec<&str> = source.lines().collect();
+        for name in fns {
+            let number = lines
+                .iter()
+                .position(|line| line.contains(&format!("fn {name}(")))
+                .unwrap_or_else(|| panic!("{file} has no fn {name}"));
+            assert!(
+                window_above(&lines, number)
+                    .join("\n")
+                    .contains("#[inline]"),
+                "{file} fn {name} lost its #[inline]"
+            );
+        }
+    }
+    check(
+        &src_file("credit.rs"),
+        "credit.rs",
+        &[
+            "try_unit",
+            "try_units",
+            "io",
+            "available",
+            "within_deadline",
+            "spend_after",
+            "spent",
+            "remaining",
+            "deadline",
+        ],
+    );
+}
+
 /// Unordered containers offer no `retain`: without an order there is no
 /// bounded resume position (CALLERS.md §9.11). The `HashMap`/`HashSet`
 /// impl blocks must not grow one.

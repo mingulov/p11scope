@@ -33,6 +33,11 @@
 //!
 //! Where a walk is the wrong answer, the owner keeps a maintained
 //! counter or an index instead (the in-tree folds already do both).
+//!
+//! With the `test-hook` feature, every whole-table visit fires the
+//! visit hook with the pass's one-based visit number, so twins prove
+//! that no scan runs unmetered. Without the feature the fires compile
+//! out and scans keep their exact current cost.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
@@ -406,15 +411,24 @@ impl<C: Table> Metered<C> {
     /// Visit every entry in container order, pre-debiting one unit per
     /// entry. Stops with [`Walk::Yielded`] when the credit is spent
     /// (entries past the spent unit are not visited) or
-    /// [`Walk::Stopped`] when the visitor stops early.
+    /// [`Walk::Stopped`] when the visitor stops early. With the
+    /// `test-hook` feature, fires the visit hook once per visited entry
+    /// with the pass's one-based visit number, after the debit.
     pub fn scan<K: Clock>(
         &self,
         credit: &mut Credit<K>,
         mut visit: impl FnMut(C::Item<'_>) -> Step,
     ) -> Walk {
+        #[cfg(feature = "test-hook")]
+        let mut fired = 0u64;
         for item in self.inner.scan_iter() {
             if credit.try_unit().is_err() {
                 return Walk::Yielded;
+            }
+            #[cfg(feature = "test-hook")]
+            {
+                fired += 1;
+                crate::test_hook::fire(fired);
             }
             if matches!(visit(item), Step::Stop) {
                 return Walk::Stopped;
@@ -428,15 +442,24 @@ impl<C: Table> Metered<C> {
     /// [`Walk::Yielded`] without a resume position, so the retry
     /// re-visits from the start. Resumable mutation over an ordered
     /// table uses the `BTreeMap` `walk`; everywhere else a yielded
-    /// mutation must tolerate re-visiting its prefix.
+    /// mutation must tolerate re-visiting its prefix. With the
+    /// `test-hook` feature, fires the visit hook once per visited entry
+    /// with the pass's one-based visit number, after the debit.
     pub fn scan_mut<K: Clock>(
         &mut self,
         credit: &mut Credit<K>,
         mut visit: impl FnMut(C::ItemMut<'_>) -> Step,
     ) -> Walk {
+        #[cfg(feature = "test-hook")]
+        let mut fired = 0u64;
         for item in self.inner.scan_iter_mut() {
             if credit.try_unit().is_err() {
                 return Walk::Yielded;
+            }
+            #[cfg(feature = "test-hook")]
+            {
+                fired += 1;
+                crate::test_hook::fire(fired);
             }
             if matches!(visit(item), Step::Stop) {
                 return Walk::Stopped;
@@ -502,7 +525,9 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
     /// stopped walk resumes where it left off; a completed walk leaves
     /// `from` past the last key, so the caller resets it for a fresh
     /// pass. Removals happen between walks (collect-then-remove, as the
-    /// in-tree folds do), never under the visiting borrow.
+    /// in-tree folds do), never under the visiting borrow. With the
+    /// `test-hook` feature, fires the visit hook once per visited entry
+    /// with the pass's one-based visit number, after the debit.
     pub fn walk<C: Clock>(
         &self,
         from: &mut Cursor<K>,
@@ -510,6 +535,8 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
         mut visit: impl FnMut(&K, &V) -> Step,
     ) -> Walk {
         use std::ops::Bound::{Excluded, Unbounded};
+        #[cfg(feature = "test-hook")]
+        let mut fired = 0u64;
         let range = match from.position() {
             Some(after) => self.inner.range((Excluded(after), Unbounded)),
             None => self.inner.range(..),
@@ -517,6 +544,11 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
         for (key, value) in range {
             if credit.try_unit().is_err() {
                 return Walk::Yielded;
+            }
+            #[cfg(feature = "test-hook")]
+            {
+                fired += 1;
+                crate::test_hook::fire(fired);
             }
             let step = visit(key, value);
             from.after = Some(key.clone());
@@ -536,6 +568,9 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
     /// own pass, so no entry is ever double-charged. Do not insert keys
     /// at or before the cursor between passes of one sweep. Dropped keys
     /// and values are freed in place, so they must be [`MemoryOnly`].
+    /// With the `test-hook` feature, fires the visit hook once per
+    /// decided entry with the pass's one-based visit number, after the
+    /// debit.
     pub fn retain<C: Clock>(
         &mut self,
         from: &mut Cursor<K>,
@@ -549,6 +584,8 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
         use std::ops::Bound::{Excluded, Unbounded};
         // Phase 1: collect the pass's keys, one paid unit each. The pass
         // is bounded by the credit: it ends at the first refusal.
+        #[cfg(feature = "test-hook")]
+        let mut fired = 0u64;
         let mut batch = Vec::new();
         let mut exhausted = false;
         let range = match from.position() {
@@ -559,6 +596,11 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
             if credit.try_unit().is_err() {
                 exhausted = true;
                 break;
+            }
+            #[cfg(feature = "test-hook")]
+            {
+                fired += 1;
+                crate::test_hook::fire(fired);
             }
             batch.push(key.clone());
         }
@@ -637,6 +679,9 @@ impl<T: Ord + Clone> Metered<BTreeSet<T>> {
     /// own pass, so none is ever double-charged. Do not insert elements
     /// at or before the cursor between passes of one sweep. Dropped
     /// elements are freed in place, so they must be [`MemoryOnly`].
+    /// With the `test-hook` feature, fires the visit hook once per
+    /// decided element with the pass's one-based visit number, after the
+    /// debit.
     pub fn retain<C: Clock>(
         &mut self,
         from: &mut Cursor<T>,
@@ -648,6 +693,8 @@ impl<T: Ord + Clone> Metered<BTreeSet<T>> {
     {
         use std::ops::Bound::{Excluded, Unbounded};
         // Phase 1: collect the pass's elements, one paid unit each.
+        #[cfg(feature = "test-hook")]
+        let mut fired = 0u64;
         let mut batch = Vec::new();
         let mut exhausted = false;
         let range = match from.position() {
@@ -658,6 +705,11 @@ impl<T: Ord + Clone> Metered<BTreeSet<T>> {
             if credit.try_unit().is_err() {
                 exhausted = true;
                 break;
+            }
+            #[cfg(feature = "test-hook")]
+            {
+                fired += 1;
+                crate::test_hook::fire(fired);
             }
             batch.push(element.clone());
         }
@@ -698,7 +750,10 @@ impl<T> Metered<Vec<T>> {
     /// caller resets the cursor for a fresh sweep. Dropped values are
     /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
     /// here may close, join or do I/O. Between passes the table is
-    /// mid-compaction (see [`IndexCursor`]).
+    /// mid-compaction (see [`IndexCursor`]). With the `test-hook`
+    /// feature, fires the visit hook once per visited element with the
+    /// pass's one-based visit number, after the debit (moves are
+    /// charged, not visited, so they never fire).
     pub fn retain<C: Clock>(
         &mut self,
         index: &mut IndexCursor,
@@ -708,6 +763,8 @@ impl<T> Metered<Vec<T>> {
     where
         T: MemoryOnly,
     {
+        #[cfg(feature = "test-hook")]
+        let mut fired = 0u64;
         loop {
             if index.read >= self.inner.len() {
                 self.inner.truncate(index.write);
@@ -716,6 +773,11 @@ impl<T> Metered<Vec<T>> {
             if !index.moving {
                 if credit.try_unit().is_err() {
                     return Walk::Yielded;
+                }
+                #[cfg(feature = "test-hook")]
+                {
+                    fired += 1;
+                    crate::test_hook::fire(fired);
                 }
                 if !keep(&mut self.inner[index.read]) {
                     index.read += 1;
@@ -759,7 +821,10 @@ impl<T> Metered<VecDeque<T>> {
     /// caller resets the cursor for a fresh sweep. Dropped values are
     /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
     /// here may close, join or do I/O. Between passes the table is
-    /// mid-compaction (see [`IndexCursor`]).
+    /// mid-compaction (see [`IndexCursor`]). With the `test-hook`
+    /// feature, fires the visit hook once per visited element with the
+    /// pass's one-based visit number, after the debit (moves are
+    /// charged, not visited, so they never fire).
     pub fn retain<C: Clock>(
         &mut self,
         index: &mut IndexCursor,
@@ -769,6 +834,8 @@ impl<T> Metered<VecDeque<T>> {
     where
         T: MemoryOnly,
     {
+        #[cfg(feature = "test-hook")]
+        let mut fired = 0u64;
         loop {
             if index.read >= self.inner.len() {
                 self.inner.truncate(index.write);
@@ -777,6 +844,11 @@ impl<T> Metered<VecDeque<T>> {
             if !index.moving {
                 if credit.try_unit().is_err() {
                     return Walk::Yielded;
+                }
+                #[cfg(feature = "test-hook")]
+                {
+                    fired += 1;
+                    crate::test_hook::fire(fired);
                 }
                 if !keep(&mut self.inner[index.read]) {
                     index.read += 1;
@@ -1652,5 +1724,165 @@ mod tests {
         assert!(table.is_empty());
         let cursor = Cursor::<u32>::new();
         assert_eq!(cursor.position(), None);
+    }
+
+    #[cfg(feature = "test-hook")]
+    fn held_hook() -> (
+        crate::test_hook::VisitHookGuard,
+        std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
+    ) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let probe = std::rc::Rc::clone(&seen);
+        (
+            crate::test_hook::hold(move |units| probe.borrow_mut().push(units)),
+            seen,
+        )
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_scan_visits_on_each_container() {
+        // Every whole-table scan fires the visit hook once per debited
+        // visit with the pass's one-based visit number, so a twin that
+        // holds the hook sees every scan: a scan added without a debit
+        // would show visits the credit never charged.
+        let table = btree(&[(1, 10), (2, 20), (3, 30)]);
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(table.scan(&mut credit, |_| Step::Continue), Walk::Completed);
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3, "hook visits equal debited visits");
+        drop(_guard);
+
+        let table = Metered::new(HashMap::from([(1, 10), (2, 20), (3, 30)]));
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(table.scan(&mut credit, |_| Step::Continue), Walk::Completed);
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3);
+        drop(_guard);
+
+        let table = Metered::new(vec![1u32, 2, 3]);
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(table.scan(&mut credit, |_| Step::Continue), Walk::Completed);
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_scan_mut_visits() {
+        let mut table = Metered::new(vec![1u32, 2, 3]);
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.scan_mut(&mut credit, |element| {
+                *element *= 2;
+                Step::Continue
+            }),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_walk_visits_per_pass() {
+        // Each pass numbers its own visits from one, so a resumable
+        // twin attributes every visit to the pass that paid for it.
+        let table = btree(&[(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
+        let mut from = Cursor::new();
+        let mut credit = Credit::units(2);
+        let (_guard, seen) = held_hook();
+        assert_eq!(
+            table.walk(&mut from, &mut credit, |_, _| Step::Continue),
+            Walk::Yielded
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2]);
+        drop(_guard);
+
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.walk(&mut from, &mut credit, |_, _| Step::Continue),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(from.position(), Some(&5));
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_btree_retain_decisions() {
+        let mut table = btree(&[(1, 1), (2, 2), (3, 3)]);
+        let mut from = Cursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.retain(&mut from, &mut credit, |_, _| true),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_set_retain_decisions() {
+        let mut table = Metered::new(BTreeSet::from([1u32, 2, 3]));
+        let mut from = Cursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.retain(&mut from, &mut credit, |_| true),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_vec_retain_visits() {
+        let mut table = Metered::new(vec![1u32, 2, 3]);
+        let mut index = IndexCursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |_| true),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3, "kept in place: visits only, no moves");
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_deque_retain_visits() {
+        let mut table = Metered::new(VecDeque::from([1u32, 2, 3]));
+        let mut index = IndexCursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |_| true),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 3, "kept in place: visits only, no moves");
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_fires_only_for_visited_entries_when_yielded() {
+        // The fire sits after the debit: entries past the spent unit
+        // never fire, so the hook count always equals the debited
+        // visits.
+        let table = btree(&[(1, 10), (2, 20), (3, 30)]);
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(2);
+        assert_eq!(table.scan(&mut credit, |_| Step::Continue), Walk::Yielded);
+        assert_eq!(*seen.borrow(), vec![1, 2]);
     }
 }

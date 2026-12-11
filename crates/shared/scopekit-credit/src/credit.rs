@@ -517,6 +517,107 @@ mod tests {
     }
 
     #[test]
+    fn permit_is_consumed_by_value() {
+        fn fake_io(_permit: IoPermit<'_>) -> &'static str {
+            "called"
+        }
+        let mut credit = Credit::units(1);
+        let permit = credit.io().expect("one unit mints one permit");
+        assert_eq!(fake_io(permit), "called");
+        assert!(credit.io().is_err(), "the unit is spent");
+    }
+
+    /// Fixed-seed xorshift: deterministic pseudo-random vectors without
+    /// a new dependency (no property-test crate in the workspace).
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            if n == 0 { 0 } else { self.next() % n }
+        }
+    }
+
+    #[test]
+    fn credit_matches_its_model_on_random_sequences() {
+        // Property: every verdict, remaining count and spent count
+        // equals the model's on randomized operation sequences, with
+        // and without a deadline. Fixed seeds keep the vectors
+        // reproducible; the scripted clock moves only when the test
+        // advances it, so deadline twins never race the wall clock.
+        for seed in [7u64, 12345, 0x9E3779B97F4A7C15] {
+            let mut rng = Rng(seed);
+            for _ in 0..500 {
+                let start = Instant::now();
+                let initial = rng.below(21) as u32;
+                let deadline = start + Duration::from_millis(10 + rng.below(100));
+                let mut credit = if rng.below(2) == 0 {
+                    Credit::units_on(initial, ManualClock::new(start)).with_deadline(deadline)
+                } else {
+                    Credit::units_on(initial, ManualClock::new(start))
+                };
+                let has_deadline = credit.deadline().is_some();
+                let mut remaining = initial;
+                let mut spent = 0u64;
+                for _ in 0..40 {
+                    if has_deadline && rng.below(4) == 0 {
+                        let at = credit.clock.now() + Duration::from_millis(rng.below(60));
+                        credit.clock.set(at);
+                    }
+                    let expired = has_deadline && credit.clock.now() >= deadline;
+                    assert_eq!(credit.within_deadline(), !expired);
+                    assert_eq!(credit.available(), remaining > 0 && !expired);
+                    match rng.below(5) {
+                        0 | 2 => {
+                            // try_unit and io() share the pre-debit gate.
+                            let admitted = if rng.below(2) == 0 {
+                                credit.try_unit().is_ok()
+                            } else {
+                                credit.io().is_ok()
+                            };
+                            if remaining > 0 && !expired {
+                                assert!(admitted, "seed {seed}: paid units admit");
+                                remaining -= 1;
+                                spent += 1;
+                            } else {
+                                assert!(!admitted, "seed {seed}: spent or expired refuses");
+                            }
+                        }
+                        1 => {
+                            let n = rng.below(9) as u32;
+                            let admitted = credit.try_units(n).is_ok();
+                            if n <= remaining && !expired {
+                                assert!(admitted, "seed {seed}: fitting regions admit");
+                                remaining -= n;
+                                spent += u64::from(n);
+                            } else {
+                                assert!(!admitted, "seed {seed}: short regions refuse whole");
+                            }
+                        }
+                        3 => {
+                            let n = rng.below(9) as u32;
+                            credit.spend_after(n, PostDebitSite::JointMachine);
+                            remaining = remaining.saturating_sub(n);
+                            spent = spent.saturating_add(u64::from(n));
+                        }
+                        _ => {}
+                    }
+                    assert_eq!(credit.remaining(), remaining, "seed {seed}");
+                    assert_eq!(credit.spent(), spent, "seed {seed}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn debug_names_the_bound_without_a_clock_bound() {
         let text = format!("{:?}", Credit::units(7));
         assert!(text.contains("Units(7)"), "bounded: {text}");

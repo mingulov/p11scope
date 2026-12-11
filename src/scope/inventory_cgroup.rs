@@ -211,7 +211,7 @@ pub(crate) struct CgroupWalkBudget {
     retained_fds: usize,
     slice_end: Option<usize>,
     /// Stall-detection sink, installed by the cgroup collector only:
-    /// every charged work unit then bumps it, so a past-deadline wait
+    /// each successful charge then bumps it once, so a past-deadline wait
     /// can tell a progressing walk from a wedged one.
     progress: Option<CollectionProgress>,
 }
@@ -247,8 +247,9 @@ impl CgroupWalkBudget {
             return Err(incomplete(CgroupIncomplete::DiscoverySlice));
         }
         self.used.units += units;
-        // A charged unit is a completed bounded step for stall detection
-        // (no-op unless the cgroup collector installed the sink). Only
+        // A successful charge is a completed bounded step for stall
+        // detection (no-op unless the cgroup collector installed the
+        // sink): one heartbeat per charge call, not per unit. Only
         // successful charges bump: refused work never ran.
         if let Some(progress) = &self.progress {
             progress.bump();
@@ -1236,7 +1237,13 @@ mod tests {
         assert_eq!(progress.get(), 0, "no sink installed: nothing published");
         budget.set_progress(progress.clone());
         budget.charge_work(&control, 1).unwrap();
-        assert_eq!(progress.get(), 1, "each charged unit publishes progress");
+        assert_eq!(progress.get(), 1, "a successful charge publishes progress");
+        budget.charge_work(&control, 4).unwrap();
+        assert_eq!(
+            progress.get(),
+            2,
+            "one heartbeat per charge call, not per charged unit"
+        );
     }
 
     fn run(

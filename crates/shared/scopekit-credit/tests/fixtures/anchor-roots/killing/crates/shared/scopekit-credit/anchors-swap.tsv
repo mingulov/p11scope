@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Fixture table: the clean pins (see tests/anchors.rs killing tests).
+kind	ref	file	item	note
+def	1.1	src/b.rs	Widget::make	fixture swap victim
+text	1.2	src/c.rs	Meter::read::"fstat"	fixture superstring victim
+def	1.19-1-a	src/b.rs	fn helper	fixture bullet site
+def	7-a	src/b.rs	Gadget::make	fixture decoy
+def	oracle-demo-a	src/a.rs	struct Widget	fixture oracle import

@@ -37,11 +37,8 @@ struct TempDir {
 
 impl TempDir {
     fn create(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "p11-negatives-{}-{}",
-            std::process::id(),
-            tag
-        ));
+        let path =
+            std::env::temp_dir().join(format!("p11-negatives-{}-{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("scratch dir");
         Self { path }
@@ -218,24 +215,15 @@ struct FakeRoot {
 impl FakeRoot {
     fn create(tag: &str) -> Self {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let root = std::env::temp_dir().join(format!(
-            "p11-fakeroot-{}-{}",
-            std::process::id(),
-            tag
-        ));
+        let root =
+            std::env::temp_dir().join(format!("p11-fakeroot-{}-{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&root);
         let lane = root.join("crates/shared/scopekit-procfs");
         std::fs::create_dir_all(lane.join("scripts")).expect("fake lane dir");
-        std::fs::copy(
-            manifest.join("CALLERS.md"),
-            lane.join("CALLERS.md"),
-        )
-        .expect("copy CALLERS.md");
-        std::fs::copy(
-            manifest.join("MIRRORS.toml"),
-            lane.join("MIRRORS.toml"),
-        )
-        .expect("copy MIRRORS.toml");
+        std::fs::copy(manifest.join("CALLERS.md"), lane.join("CALLERS.md"))
+            .expect("copy CALLERS.md");
+        std::fs::copy(manifest.join("MIRRORS.toml"), lane.join("MIRRORS.toml"))
+            .expect("copy MIRRORS.toml");
         let tool = root.join("crates/devtools/call-extract");
         std::fs::create_dir_all(tool.join("src")).expect("fake src dir");
         std::fs::create_dir_all(tool.join("target/debug")).expect("fake target dir");
@@ -252,8 +240,7 @@ impl FakeRoot {
             std::fs::set_permissions(&exe, perm).expect("chmod exe");
         }
         // Sources old, binary new: the "fresh" shape a fast path would skip.
-        let old =
-            std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         for p in [tool.join("Cargo.toml"), tool.join("src/x.rs")] {
             let f = std::fs::OpenOptions::new()
                 .write(true)
@@ -280,11 +267,8 @@ struct StubCargo {
 
 impl StubCargo {
     fn create(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "p11-stubcargo-{}-{}",
-            std::process::id(),
-            tag
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("p11-stubcargo-{}-{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("stub dir");
         let log = dir.join("invoked.log");
@@ -426,11 +410,8 @@ impl StubExtractor {
     }
 
     fn create_with_form(tag: &str, form: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "p11-stubextract-{}-{}",
-            std::process::id(),
-            tag
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("p11-stubextract-{}-{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("stub dir");
         let path = dir.join("call-extract");
@@ -448,20 +429,18 @@ impl StubExtractor {
             "                  'receiver_idents': [], 'receiver_simple': None,\n",
             "                  'test_context': False,\n",
             "                  'args': [{'text': 'argv_path',\n",
-                "                            'idents': ['argv_path'],\n",
-                "                            'is_bare_str': False}]}]\n",
-                "    files.append({'path': p, 'defs': [], 'fns': [],\n",
-                "                  'calls': calls, 'macros': [], 'error': None})\n",
-                "print(json.dumps({'schema': 1, 'files': files}))\n",
-            )
-            .replace("__FORM__", form);
+            "                            'idents': ['argv_path'],\n",
+            "                            'is_bare_str': False}]}]\n",
+            "    files.append({'path': p, 'defs': [], 'fns': [],\n",
+            "                  'calls': calls, 'macros': [], 'error': None})\n",
+            "print(json.dumps({'schema': 1, 'files': files}))\n",
+        )
+        .replace("__FORM__", form);
         std::fs::write(&path, script).expect("write stub");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mut perm = std::fs::metadata(&path)
-                .expect("stub stat")
-                .permissions();
+            let mut perm = std::fs::metadata(&path).expect("stub stat").permissions();
             perm.set_mode(0o755);
             std::fs::set_permissions(&path, perm).expect("chmod stub");
         }
@@ -479,9 +458,7 @@ impl Drop for StubExtractor {
 fn valid_p11_call_extract_is_accepted_without_building() {
     let (script, _root) = script_and_root();
     let fake = FakeRoot::create("valid");
-    let tool_src = fake
-        .root
-        .join("crates/devtools/call-extract/src");
+    let tool_src = fake.root.join("crates/devtools/call-extract/src");
     std::fs::write(
         tool_src.join("extract.rs"),
         "fn extract_file() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n}\n",
@@ -528,9 +505,7 @@ fn valid_p11_call_extract_is_accepted_without_building() {
 fn malformed_call_form_refuses() {
     let (script, _root) = script_and_root();
     let fake = FakeRoot::create("badform");
-    let tool_src = fake
-        .root
-        .join("crates/devtools/call-extract/src");
+    let tool_src = fake.root.join("crates/devtools/call-extract/src");
     std::fs::write(
         tool_src.join("extract.rs"),
         "fn extract_file() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n}\n",

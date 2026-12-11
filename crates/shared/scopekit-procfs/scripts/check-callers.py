@@ -3370,7 +3370,8 @@ def main():
             _chits = resolve_defs(test_facts, _cpath, _ci)
             if _state == "switched":
                 if _chits:
-                    fail(f"MIRRORS.toml row {_i}: switched copy still present")
+                    fail(f"MIRRORS.toml row {_i} ({_item}): switched copy "
+                         f"still present")
                 continue
             if len(_chits) != 1:
                 fail(f"MIRRORS.toml row {_i}: copy item {_cpath}:{_ci} "

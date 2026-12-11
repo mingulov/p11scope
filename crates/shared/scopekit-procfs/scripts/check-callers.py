@@ -2874,41 +2874,29 @@ def main():
         tool_dir = os.path.join(root, TOOL_DIRNAME)
         target_dir = os.path.join(tool_dir, "target")
         exe = os.path.join(target_dir, "debug/call-extract")
+        # No mtime fast path: always consult cargo, whose fingerprint
+        # already no-ops when fresh and accounts for every input a
+        # hand-rolled predicate would miss (Cargo.lock included).
         try:
-            srcs = []
-            for dirpath, _, filenames in os.walk(
-                    os.path.join(tool_dir, "src")):
-                for fn in filenames:
-                    if fn.endswith(".rs"):
-                        srcs.append(os.path.join(dirpath, fn))
-            srcs.append(os.path.join(tool_dir, "Cargo.toml"))
-            newest = max(os.path.getmtime(p) for p in srcs)
-        except OSError as e:
-            fail(f"call-extract refused: tool sources unreadable: {e}")
+            b = subprocess.run(
+                ["cargo", "build", "--locked", "--offline",
+                 "--target-dir", target_dir],
+                cwd=tool_dir, capture_output=True, text=True,
+                env=clean_cargo_env(),
+                timeout=extract_timeout(CALL_EXTRACT_BUILD_TIMEOUT_S))
+        except subprocess.TimeoutExpired:
+            fail("call-extract refused: nested build timed out")
             return None
-        fresh = (os.path.isfile(exe) and os.access(exe, os.X_OK)
-                 and os.path.getmtime(exe) >= newest)
-        if not fresh:
-            try:
-                b = subprocess.run(
-                    ["cargo", "build", "--locked", "--offline",
-                     "--target-dir", target_dir],
-                    cwd=tool_dir, capture_output=True, text=True,
-                    env=clean_cargo_env(),
-                    timeout=extract_timeout(CALL_EXTRACT_BUILD_TIMEOUT_S))
-            except subprocess.TimeoutExpired:
-                fail("call-extract refused: nested build timed out")
-                return None
-            except OSError as e:
-                fail(f"call-extract refused: cannot run cargo: {e}")
-                return None
-            if b.returncode != 0:
-                fail("call-extract build failed:\n" + b.stderr[-2000:])
-                return None
-            if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
-                fail("call-extract refused: build succeeded but "
-                     f"{exe} is missing or not executable")
-                return None
+        except OSError as e:
+            fail(f"call-extract refused: cannot run cargo: {e}")
+            return None
+        if b.returncode != 0:
+            fail("call-extract build failed:\n" + b.stderr[-2000:])
+            return None
+        if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
+            fail("call-extract refused: build succeeded but "
+                 f"{exe} is missing or not executable")
+            return None
         return exe
 
     def rs_files_under(top):

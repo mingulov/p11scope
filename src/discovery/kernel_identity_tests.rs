@@ -570,9 +570,11 @@ fn d3b_offer_census_is_bounded_sticky_and_sees_admitted_growth() {
         "ordinary low headroom discarded earlier complete custody"
     );
     let (file, failed) = opened(dir.path(), "failed.so");
-    assert!(!custody.offer_with_census(scan, failed, file, || Err(
-        CensusError::Unavailable("injected read/entry failure".into())
-    )));
+    assert!(
+        !custody.offer_with_census(scan, failed, file, || Err(CensusError::Unavailable(
+            "injected read/entry failure".into()
+        )))
+    );
     assert!(!fd_open(fd));
     assert_eq!(owner.examined_for_test().0, 0);
     let (file, later) = opened(dir.path(), "later.so");

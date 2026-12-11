@@ -53472,8 +53472,7 @@ fn never_scanned_selection_rep_survives_the_skip_set() {
     // One caller shape-group: pid 6 decoded last pass, pid 264 was
     // refused before any scan. Same provider mapping, same snapshot.
     let provider = vec![map_entry("/usr/lib/libsofthsm2.so", 4242)];
-    let sweep: Vec<(u32, Vec<MapEntry>)> =
-        vec![(6, provider.clone()), (264, provider.clone())];
+    let sweep: Vec<(u32, Vec<MapEntry>)> = vec![(6, provider.clone()), (264, provider.clone())];
     let tiers = crate::discovery::scan_pass::MemberTiers {
         examined: [6].into_iter().collect(),
         ..Default::default()
@@ -53491,11 +53490,7 @@ fn never_scanned_selection_rep_survives_the_skip_set() {
         mapper_groups: [(0, [6].into_iter().collect())].into_iter().collect(),
     };
     let live = |pid: u32| {
-        if pid == 6 {
-            Some(60)
-        } else {
-            Some(2640)
-        }
+        if pid == 6 { Some(60) } else { Some(2640) }
     };
     let scanned = tiers.scanned_equivalent();
     let skip = crate::inspect_system::unchanged_skip_set(&sweep, &priors, live, &scanned);

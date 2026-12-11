@@ -7286,8 +7286,7 @@ mod maps_skip_tests {
         let sweep = vec![(4242, snapshot())];
         let live = |_: u32| Some(77);
         assert!(
-            unchanged_skip_set(&sweep, &ScanPriors::empty(), live, &scanned_all(&sweep))
-                .is_empty(),
+            unchanged_skip_set(&sweep, &ScanPriors::empty(), live, &scanned_all(&sweep)).is_empty(),
             "first passes scan everything"
         );
         let prior = priors(&[(1111, Some(77), digest_maps_snapshot(&snapshot()))]);
@@ -7465,11 +7464,7 @@ mod maps_skip_tests {
             &[(0, &[6])],
         );
         let live = |pid: u32| {
-            if pid == 6 {
-                Some(60)
-            } else {
-                Some(2640)
-            }
+            if pid == 6 { Some(60) } else { Some(2640) }
         };
         let scanned = BTreeSet::from([6]);
         let skip = unchanged_skip_set(&sweep, &prior, live, &scanned);
@@ -7851,11 +7846,7 @@ mod maps_skip_tests {
         // what this test exercises (the scanned gate itself is pinned by
         // the unit tests above).
         let tiers = crate::discovery::scan_pass::MemberTiers {
-            examined: first
-                .sweep_for_test()
-                .iter()
-                .map(|(pid, _)| *pid)
-                .collect(),
+            examined: first.sweep_for_test().iter().map(|(pid, _)| *pid).collect(),
             ..Default::default()
         };
         let priors = ScanPriors {

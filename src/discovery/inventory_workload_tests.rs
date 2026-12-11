@@ -3693,8 +3693,7 @@ mod c1b {
         let document = harness.render();
         let gaps = document["gaps"].as_array().unwrap();
         let named = gaps.iter().find(|gap| {
-            gap["pid"].as_u64() == Some(u64::from(REFUSED))
-                && gap["subject"] == "maps attribution"
+            gap["pid"].as_u64() == Some(u64::from(REFUSED)) && gap["subject"] == "maps attribution"
         });
         assert!(
             named.is_some(),

@@ -1033,10 +1033,7 @@ mod tests {
         let hard = CensusError::Unavailable("injected".into());
         for (timeout_stage, legacy_stage) in [
             (WitnessStage::FdCensusTimeout, WitnessStage::FdCensus),
-            (
-                WitnessStage::AnchorOfferTimeout,
-                WitnessStage::AnchorOffer,
-            ),
+            (WitnessStage::AnchorOfferTimeout, WitnessStage::AnchorOffer),
             (
                 WitnessStage::AnchorReconcileTimeout,
                 WitnessStage::AnchorReconcile,

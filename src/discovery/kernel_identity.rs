@@ -12,11 +12,11 @@ use super::identity::{
 };
 use super::retained_member::ValidatedMemberSelector;
 use super::scan::CaptureWorkBudget;
+use super::sweep_attribution::{CensusError, ReservationOwner, SegmentPolicy, Slot};
 use super::sweep_attribution::{
     ConfirmIo, Confirmation, IoResources, KnownKeyIndex, MappedIdentities, MemberProbe,
     prepare_confirmation, stat_unpinned_reserved,
 };
-use super::sweep_attribution::{CensusError, ReservationOwner, SegmentPolicy, Slot};
 use crate::attach::identity_iter::{
     AnchorArena, Expect, OwnedRunError, ProbeError, RunKind, RunMode, ScopeBitmap, StrictIdentity,
     consume_owned_run, encode_tid_selector, iter_create, link_create_task_vma_tid_encoded, parse,
@@ -186,7 +186,9 @@ impl ExaminedCustody {
     }
 
     pub(crate) fn offer(&mut self, scan: u64, examined: ExaminedObject, file: File) -> bool {
-        self.offer_with_census(scan, examined, file, || SegmentPolicy::try_snapshot_typed(0, 0))
+        self.offer_with_census(scan, examined, file, || {
+            SegmentPolicy::try_snapshot_typed(0, 0)
+        })
     }
 
     /// Why one offer was refused, if it was: the witness reads this

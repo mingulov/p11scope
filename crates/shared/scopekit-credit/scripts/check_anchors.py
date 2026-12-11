@@ -915,6 +915,58 @@ def check_coverage_batch(index, root, rows, expected):
     return not missing and not extra and not wrong
 
 
+def check_shape_batch(callers_text, oracle_text, table_path):
+    """Garbled table rows fail the shape check (synthetic roots)."""
+    import shutil
+    import tempfile
+
+    def garble(lines):
+        """Append a raw cell to a row inside a multi-line `|` block."""
+        runs, current = [], []
+        for lineno, line in enumerate(lines, 1):
+            if line.startswith("|"):
+                current.append((lineno, line))
+            elif current:
+                runs.append(current)
+                current = []
+        if current:
+            runs.append(current)
+        run = next(run for run in runs if len(run) > 1)
+        lineno, line = run[0]
+        copies = list(lines)
+        copies[lineno - 1] = line + " | extra"
+        return copies, lineno
+
+    callers_lines = callers_text.splitlines()
+    oracle_lines = oracle_text.splitlines()
+    garbled_callers, callers_lineno = garble(callers_lines)
+    garbled_oracle, oracle_lineno = garble(oracle_lines)
+    wants = {
+        "callers": (garbled_callers, oracle_lines, f"CALLERS.md:{callers_lineno}"),
+        "oracle": (callers_lines, garbled_oracle, f"oracle/README.md:{oracle_lineno}"),
+    }
+    caught = 0
+    for label, (callers, oracle, want) in wants.items():
+        root = tempfile.mkdtemp(prefix="shape-")
+        try:
+            crate = os.path.join(root, "crates", "shared", "scopekit-credit")
+            os.makedirs(os.path.join(crate, "oracle"))
+            with open(os.path.join(crate, "CALLERS.md"), "w", encoding="utf-8") as handle:
+                handle.write("\n".join(callers) + "\n")
+            with open(os.path.join(crate, "oracle", "README.md"), "w", encoding="utf-8") as handle:
+                handle.write("\n".join(oracle) + "\n")
+            _holds, _total, failures = run_check(root, table_path)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        reason = failures.get("spec", "")
+        if list(failures) == ["spec"] and want in reason and "splits into" in reason:
+            caught += 1
+        else:
+            print(f"self-test: MISSED shape plant ({label}): {failures}")
+    print(f"self-test: batch shape: 2 plants, {caught} caught with reason")
+    return caught == 2
+
+
 def check_twin_batch(index, root, spec, mutated, companion_refs, twin_refs):
     """Twin swaps: every companion must fail; twin defs may hold."""
     failures = evaluate_rows(index, root, mutated)
@@ -1016,6 +1068,7 @@ def cmd_self_test(root, table_path):
     print_plants(rows, mutated)
     green &= check_batch(index, root, spec, mutated, planted, "verbatim")
     green &= check_coverage_batch(index, root, rows, expected)
+    green &= check_shape_batch(callers_text, oracle_text, table_path)
     total = sum(1 for _ in rows)
     print(f"self-test: {'clean' if green else 'FAILED'} ({total} rows)")
     return 0 if green else 1
@@ -1311,10 +1364,69 @@ def parse_callers_footer(lines):
         yield (row_id, spans)
 
 
+# Reviewed table-shape exemptions: (file, row id) -> reason. A row
+# listed here may split wider than its block (a legitimate raw pipe
+# inside a code span); an exemption on a row that no longer needs it
+# is stale and fails, so exemptions never silently outlive their site
+# (rows the document does not have simply never match).
+SHAPE_EXEMPTIONS = {
+    ("CALLERS.md", "4.2"): "legit `|| -> bool` closure-signature span",
+}
+
+
+def validate_table_shape(lines, name):
+    """Contiguous `|` blocks keep one raw width; else SpecError.
+
+    Lines split on unescaped pipes with no span awareness: a mid-cell
+    insertion adds a raw pipe and breaks the block width, while a
+    split code span re-pairs its backticks around the raw pipe, so
+    span-aware splitting would eat the evidence. Reviewed exemptions
+    (SHAPE_EXEMPTIONS) cover legitimate span-internal pipes.
+    """
+    blocks, current = [], []
+    for lineno, line in enumerate(lines, 1):
+        if line.startswith("|"):
+            current.append((lineno, line))
+        elif current:
+            blocks.append(current)
+            current = []
+    if current:
+        blocks.append(current)
+    for block in blocks:
+        widths, exempt = [], []
+        for lineno, line in block:
+            cells = split_cells(line)
+            row_id = cells[1].strip() if len(cells) > 1 else ""
+            if (name, row_id) in SHAPE_EXEMPTIONS:
+                exempt.append((lineno, row_id, len(cells)))
+                continue
+            widths.append((lineno, len(cells)))
+        tallies = {}
+        for _, width in widths:
+            tallies[width] = tallies.get(width, 0) + 1
+        if not tallies:
+            continue
+        common = max(tallies, key=lambda width: (tallies[width], -width))
+        for lineno, width in widths:
+            if width != common:
+                raise SpecError(
+                    f"{name}:{lineno}: table row splits into {width} cells, "
+                    f"want the block width {common}"
+                )
+        for lineno, row_id, width in exempt:
+            if width == common:
+                raise SpecError(
+                    f"{name}:{lineno}: table-shape exemption for row {row_id} "
+                    "is stale (the row no longer splits wider)"
+                )
+
+
 def parse_spec(callers_text, oracle_text):
     """Generate the expected site set from CALLERS.md and oracle headers."""
     spec = Spec()
     lines = callers_text.splitlines()
+    validate_table_shape(lines, "CALLERS.md")
+    validate_table_shape(oracle_text.splitlines(), "oracle/README.md")
     for row_id, spans in parse_callers_footer(lines):
         spec.row_ids.add(row_id)
         if len(spans) == 1:

@@ -1245,6 +1245,9 @@ S2_TOP_WANTS = [
     ("sweep_s2_sys_prefix_zz", "call:libc-unknown:unknown"),
     ("sweep_s4_sys_cast_zz", "call:libc-unknown:unknown"),
     ("sweep_s5_sys_numeric_zz", "call:libc-unknown:unknown"),
+    ("sweep_s6_sys_bare_zz", "call:libc-syscall-gettid:unknown"),
+    ("sweep_s7_sys_libc_zz", "call:libc-syscall-gettid:unknown"),
+    ("sweep_s8_sys_comment_zz", "call:libc-syscall-gettid:unknown"),
 ]
 
 # Fail-line-only: a bare string literal is CLEAN (no record, hence no
@@ -1253,10 +1256,12 @@ S2_TOP_FAIL_ONLY = [
     "sweep_s3_sys_string_zz",
 ]
 
+# Round 9: the s6/s7/s8 twins moved to S2_TOP_WANTS. They key to
+# libc.syscall.SYS_gettid exactly as before (the keying rule is
+# unchanged: bare, libc::-prefixed and comment forms still key
+# identically, now to a pinned tag), and a pinned tag with live
+# rowed sites must surface unrowed sites as MISSING.
 S2_TOP_ABSENT_MISSING = [
-    "sweep_s6_sys_bare_zz",
-    "sweep_s7_sys_libc_zz",
-    "sweep_s8_sys_comment_zz",
 ]
 
 S2_TOP_UNPINNED = [
@@ -1423,10 +1428,10 @@ def batch_src2(root):
                 f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 42 red + 9 absence (6 old + 16 top-level "
+        print("batch S2: 45 red + 6 absence (6 old + 19 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
               "§6a stale + 2 cfg-product + 3 attr-product + "
-              "1 unlisted-nix + 3 green twins + 1 fail-only + "
+              "1 unlisted-nix + 1 fail-only + "
               "4 cfg-absence + 1 attr-absence)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],

@@ -13,10 +13,9 @@
 
 #![allow(dead_code)]
 
-// --- D1: LeafBudget (reservations.rs:246-295) -------------------------------
+// --- D1: LeafBudget (`reservations.rs:246-295`) -------------------------------
 
-/// Transcribed from `LeafBudget::{new, try_charge, try_charge_n, spent,
-/// remaining}` (`src/semantics_objects/journal/reservations.rs:251-295`).
+/// Transcribed from `LeafBudget::{new, try_charge, try_charge_n, spent, remaining}` (`src/semantics_objects/journal/reservations.rs:251-295`).
 #[derive(Debug, Clone, Copy)]
 pub struct LeafT {
     pub remaining: usize,
@@ -58,10 +57,9 @@ impl LeafT {
     }
 }
 
-// --- D2: recovery slice credit (credit.rs:32-80) -----------------------------
+// --- D2: recovery slice credit (`src/semantics_objects/credit.rs:32-80`) -----------------------------
 
-/// Transcribed from `semantics_objects::credit::Credit::{slice, pay,
-/// left, spent}` (`src/semantics_objects/credit.rs:44-80`). Holds the
+/// Transcribed from `semantics_objects::credit::Credit::{slice, pay, left, spent}` (`src/semantics_objects/credit.rs:44-80`). Holds the
 /// service budget by value instead of `&mut`: the in-tree slice borrows
 /// it exclusively, so only the final value is observable.
 #[derive(Debug, Clone, Copy)]
@@ -99,7 +97,7 @@ impl SliceT {
     }
 }
 
-// --- D3: InfoRetryBudget (capture.rs:2067-2118) -------------------------------
+// --- D3: InfoRetryBudget (`src/attach/inventory/capture.rs:2067-2118`) -------------------------------
 
 /// Transcribed from `InfoRetryBudget::{new, poll, charge, visit,
 /// window_open, spent}`
@@ -198,7 +196,7 @@ impl ScrubT {
     }
 }
 
-// --- D5: LeaderExitReadBudget (leader_exit.rs:22-57) --------------------------
+// --- D5: LeaderExitReadBudget (`src/process/leader_exit.rs:22-57`) --------------------------
 
 /// Transcribed from `LeaderExitReadBudget::{new, spend}`
 /// (`src/process/leader_exit.rs:38-51`).
@@ -230,10 +228,9 @@ impl LeaderT {
     }
 }
 
-// --- D6: RecoveryWorkBudget (inventory_count_eligibility.rs:141-181) ----------
+// --- D6: RecoveryWorkBudget (`inventory_count_eligibility.rs:141-181`) ----------
 ///
-/// Transcribed from `RecoveryWorkBudget::{new, remaining, visit, spend,
-/// limit_visits, query}` (`:146-181`).
+/// Transcribed from `RecoveryWorkBudget::{new, remaining, visit, spend, limit_visits, query}` (`:146-181`).
 #[derive(Debug, Clone, Copy)]
 pub struct RecoveryT {
     pub visited: usize,
@@ -283,10 +280,9 @@ impl RecoveryT {
     }
 }
 
-// --- D7: HolderScanBudget (inventory_coordinator.rs:1659-1784) ----------------
+// --- D7: HolderScanBudget (`inventory_coordinator.rs:1659-1784`) ----------------
 ///
-/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front,
-/// charge_against, note_deferral, note_reserved_hold}` (`:1707-1755`)
+/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front, charge_against, note_deferral, note_reserved_hold}` (`:1707-1755`)
 /// with limit `RESIGHT_VISITS_PER_PASS(1024) *
 /// HOLDER_SCAN_UNITS_PER_VISIT(64) = 65536`
 /// (`src/discovery/native_binding.rs:651-658`). `Cell`s become plain
@@ -379,7 +375,7 @@ pub fn cert_unit_t(units: &mut u64, stop: &dyn Fn() -> bool) -> bool {
     units.is_multiple_of(64) && stop()
 }
 
-// --- D10: JointWorkBudget (machine.rs:334-345) --------------------------------
+// --- D10: JointWorkBudget (`machine.rs:334-345`) --------------------------------
 ///
 /// Transcribed from `JointWorkBudget::{available, spend}`
 /// (`src/inventory/semantics/joint/machine.rs:338-345`).
@@ -447,7 +443,7 @@ pub fn retained_loop_t(
     ran
 }
 
-// --- D12: cgroup charge (inventory_cgroup.rs:282-293) --------------------------
+// --- D12: cgroup charge (`src/scope/inventory_cgroup.rs:282-293`) --------------------------
 /// Transcribed from `charge()`
 /// (`src/scope/inventory_cgroup.rs:282-293`).
 pub fn cgroup_charge_t(used: &mut usize, amount: usize, limit: usize) -> bool {
@@ -511,7 +507,7 @@ impl ScanT {
     }
 }
 
-// --- D15: fold_step control skeleton (provider_info.rs:632-731) ----------------
+// --- D15: fold_step control skeleton (`provider_info.rs:632-731`) ----------------
 /// The control flow of `InfoJoin::fold_step`: queue pop, per-phase
 /// `take(quota)` slices with `remaining -= took.max(1)`, phase advance
 /// on short takes, and the
@@ -636,7 +632,7 @@ pub fn rows_admit_t(budget: &mut usize, total: u64) -> (bool, u64, u64) {
     (true, examined, admitted)
 }
 
-// --- D17: UnboundedProbeBudget (manifest identity.rs:465-482) ------------------
+// --- D17: UnboundedProbeBudget (manifest `crates/manifest/src/identity.rs:465-482`) ------------------
 /// Transcribed verdicts: never expires, always spends.
 pub struct UnboundedT;
 
@@ -650,7 +646,7 @@ impl UnboundedT {
     }
 }
 
-// --- D20: ParseBudget::node (diff/input.rs:601-612) ----------------------------
+// --- D20: ParseBudget::node (`diff/input.rs:623-634`) ----------------------------
 /// Transcribed from `ParseBudget::node`
 /// (`src/inventory/diff/input.rs:627-634`).
 #[derive(Debug, Clone, Copy)]
@@ -673,7 +669,7 @@ impl ParseT {
     }
 }
 
-// --- D22: ReadyBudget::exhausted (account_tick.rs:675-694) -------------------
+// --- D22: ReadyBudget::exhausted (`account_tick.rs:675-694`) -------------------
 /// Transcribed from `ReadyBudget::{tick, exhausted}`
 /// (`src/run/account_tick.rs:675-694`). `DRAIN_TICK_MAX_RECORDS = 16384`,
 /// `DRAIN_TICK_WALL = 50 ms` (`src/run/account_display.rs:450/452`).
@@ -696,7 +692,7 @@ impl ReadyT {
     }
 }
 
-// --- D26: member-stop intake (member_stop.rs:764-790) --------------------------
+// --- D26: member-stop intake (`src/discovery/member_stop.rs:764-790`) --------------------------
 /// Bounded intake: at most 64 oldest-first, breaking at the pass
 /// deadline. `advance_ms` is added to the clock before each item's
 /// deadline check; returns staged count.

@@ -6,14 +6,16 @@
 CALLERS.md, ORACLE.md and the differential harness cite in-tree line
 numbers as prose pointers (`ScanLimits` (`src/discovery/scan.rs:153`)).
 Those numbers drift when production files change. This checker keeps
-them honest:
+them honest, fail-closed: it tokenises every cite-shaped string in
+the three docs, backticked or not, and each one must resolve or be
+reviewed:
 
 * every full-path cite (`src/...`, `crates/...`, or a `src/`-relative
   path such as `scan/budget.rs`) resolves to exactly one production
   file and every cited line is in bounds (ranges: both ends, ordered);
 * every short cite (`engine.rs:1506`) resolves by unique basename in
-  the production scope -- an ambiguous or unknown basename is red, so
-  the author qualifies it to a full path;
+  the production scope -- an ambiguous basename is red, so the author
+  qualifies it to a full path; a file outside the scope is red;
 * every continuation (`:159-160`) resolves to the nearest preceding
   cite (or bare `` `file.rs` `` span) in its scope: the same line in
   Markdown, the contiguous comment block in Rust. No anchor in scope
@@ -21,7 +23,12 @@ them honest:
 * a cite paired with an identifier (`` `Name` (`file.rs:line`) `` or
   `` `file.rs:line` `name` ``) additionally requires that token within
   40 lines of the cited line, so an in-bounds-but-elsewhere number
-  still fails while a cite into the paired item's own body passes.
+  still fails while a cite into the paired item's own body passes;
+* every prose cite is a single-line backticked span. A cite-shaped
+  string outside backticks, a bare continuation, a parenthesised
+  `name:line` shorthand, and a backticked `.rs`-less `name:line` are
+  all red unless the exact string is listed in CITE_ALLOWLIST with a
+  reason. An allowlist entry that matches nothing is stale and red.
 
 `::` identity refs belong to the anchor table, not to this check, and
 are skipped. A `/...` part is an intentional open range and checks
@@ -39,10 +46,19 @@ import sys
 NEARBY_RADIUS = 40
 DOCS = ("CALLERS.md", "ORACLE.md", "tests/support/harness.rs")
 
+# Reviewed cite exemptions: exact cite-shaped string -> reason. Covers
+# strings that look like cites but are not (samples, notation); an
+# entry that matches nothing is stale and fails.
+CITE_ALLOWLIST: dict[str, str] = {}
+
 SPAN = re.compile(r"`([^`]*)`")
 CITE = re.compile(r"([A-Za-z_][\w./-]*\.rs):(.+)")
 BARE = re.compile(r"[A-Za-z_][\w./-]*\.rs")
 CONT = re.compile(r":(.+)")
+RS_LESS = re.compile(r"[A-Za-z_][\w./-]*:\d[\d/\-.]*")
+RAW_CITE = re.compile(r"(?<![\w./-])([A-Za-z_][\w./-]*\.rs:[^\s`'\"(),;:\[\]{}!?]+)")
+RAW_CONT = re.compile(r"(?<![\w./:])(:\d[\d/\-.]*)")
+RAW_PAREN = re.compile(r"\(([A-Za-z_][\w./-]*:\d[^)]*)\)")
 IDENT = re.compile(r"[A-Za-z_][\w.]*")
 PAIR_AFTER = re.compile(
     r"`([A-Za-z_][\w.]*)`\s*\(\s*`([A-Za-z_][\w./-]*\.rs:[\d/\-.]+|:[\d/\-.]+)`"
@@ -65,20 +81,40 @@ def production_scope(root: str) -> list[str]:
     return sorted(found)
 
 
-def resolve(path: str, root: str, scope: list[str]) -> str | None:
-    """Resolve a cited path to one scope file, else None."""
+def tree_files(root: str) -> list[str]:
+    """Every Rust file under `src/` and `crates/`, for scope diagnosis."""
+    found: list[str] = []
+    for pattern in ("src/**/*.rs", "crates/**/*.rs"):
+        for path in glob.glob(os.path.join(root, pattern), recursive=True):
+            found.append(os.path.relpath(path, root))
+    return sorted(found)
+
+
+def resolve(
+    path: str, scope: list[str], tree: list[str]
+) -> tuple[str | None, str | None]:
+    """Resolve a cited path to one scope file.
+
+    Returns (file, None) on success, else (None, reason) with reason
+    one of `cite-ambiguous`, `cite-out-of-scope`, `cite-unresolved`.
+    """
     if "/" in path:
         matches = [f for f in scope if f == path or f.endswith("/" + path)]
         if len(matches) == 1:
-            return matches[0]
-        # Repo-rooted escape hatch: unambiguous by construction.
-        if path.startswith(("src/", "crates/")) and os.path.isfile(
-            os.path.join(root, path)
-        ):
-            return path
-        return None
+            return matches[0], None
+        if len(matches) > 1:
+            return None, "cite-ambiguous"
+        if any(f == path or f.endswith("/" + path) for f in tree):
+            return None, "cite-out-of-scope"
+        return None, "cite-unresolved"
     matches = [f for f in scope if f.rsplit("/", 1)[-1] == path]
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) == 1:
+        return matches[0], None
+    if len(matches) > 1:
+        return None, "cite-ambiguous"
+    if any(f.rsplit("/", 1)[-1] == path for f in tree):
+        return None, "cite-out-of-scope"
+    return None, "cite-unresolved"
 
 
 def parse_spec(spec: str) -> list[tuple[int, int]] | None:
@@ -97,11 +133,18 @@ def parse_spec(spec: str) -> list[tuple[int, int]] | None:
 
 
 def check_doc(
-    root: str, rel: str, scope: list[str], lens: dict[str, list[str]]
-) -> tuple[list[str], int, int]:
-    """Check one doc; returns (failures, cite_count, pair_count)."""
+    root: str,
+    rel: str,
+    scope: list[str],
+    tree: list[str],
+    lens: dict[str, list[str]],
+    allowlist: dict[str, str],
+    used: set[str],
+    sink: list | None = None,
+) -> tuple[list[str], int, int, int]:
+    """Check one doc; returns (failures, cites, pairs, allowed)."""
     failures: list[str] = []
-    cites = pairs = 0
+    cites = pairs = allowed = 0
     lines = open(os.path.join(root, rel), encoding="utf-8").read().splitlines()
     is_rs = rel.endswith(".rs")
     block_anchors: list[tuple[str, str]] = []  # (path, spec) in this .rs block
@@ -119,10 +162,10 @@ def check_doc(
         no: int, span: str, path: str, spec: str, silent: bool = False
     ) -> tuple[str, list[tuple[int, int]]] | None:
         """Resolve + bounds-check; returns (file, ranges) or None."""
-        resolved = resolve(path, root, scope)
+        resolved, reason = resolve(path, scope, tree)
         if resolved is None:
             if not silent:
-                fail(no, span, "cite-unresolved")
+                fail(no, span, reason or "cite-unresolved")
             return None
         ranges = parse_spec(spec)
         if ranges is None:
@@ -135,19 +178,62 @@ def check_doc(
                 if not silent:
                     fail(no, span, f"cite-out-of-bounds lines={total}")
                 return None
+        if sink is not None and not silent:
+            sink.append((rel, no, span, resolved, ranges))
         return resolved, ranges
+
+    def sweep(no: int, line: str, covered: list[tuple[int, int]]) -> None:
+        """Fail-closed pass: bare cite-shaped strings must be allowlisted."""
+        nonlocal allowed
+
+        def inside(start: int, end: int) -> bool:
+            return any(begin <= start and end <= stop for begin, stop in covered)
+
+        for match in RAW_CITE.finditer(line):
+            token = match.group(1)
+            if inside(match.start(1), match.end(1)):
+                continue
+            if token in allowlist:
+                used.add(token)
+                allowed += 1
+                continue
+            fail(no, token, "cite-unbackticked")
+        for match in RAW_CONT.finditer(line):
+            token = match.group(1)
+            if inside(match.start(1), match.end(1)):
+                continue
+            if token in allowlist:
+                used.add(token)
+                allowed += 1
+                continue
+            fail(no, token, "cite-bare-continuation")
+        for match in RAW_PAREN.finditer(line):
+            inner = match.group(1)
+            if ".rs" in inner.split(":")[0]:
+                continue  # The cite token rule owns `.rs` shapes.
+            if inside(match.start(1), match.end(1)):
+                continue
+            if inner in allowlist:
+                used.add(inner)
+                allowed += 1
+                continue
+            fail(no, inner, "cite-paren-shorthand")
 
     for no, line in enumerate(lines, 1):
         stripped = line.strip()
         if is_rs and not stripped.startswith("//"):
             block_anchors = []
-            continue
         spans = SPAN.findall(line)
+        intervals = [(m.start(), m.end()) for m in SPAN.finditer(line)]
         line_anchors: list[tuple[str, str]] = []
         cont_files: dict[str, str] = {}
         for span in spans:
             if "::" in span:
                 continue  # Identity ref: the anchor table's business.
+            if span in allowlist:
+                used.add(span)
+                allowed += 1
+                continue
             cite = CITE.fullmatch(span)
             if cite and "/" in cite.group(1):
                 line_anchors.append((cite.group(1), cite.group(2)))
@@ -175,8 +261,12 @@ def check_doc(
                     cont_files[span] = got[0]
             elif BARE.fullmatch(span):
                 line_anchors.append((span, ""))
+            elif RS_LESS.fullmatch(span):
+                cites += 1
+                fail(no, span, "cite-unparseable")
         if is_rs and stripped.startswith("//"):
             block_anchors += line_anchors
+        sweep(no, line, intervals)
         # Identifier pairing on this line.
         seen: set[tuple[str, str]] = set()
         for ident, cite_span in PAIR_AFTER.findall(line) + [
@@ -214,27 +304,45 @@ def check_doc(
             )
             if not found:
                 fail(no, f"{ident} @ {cite_span}", "cite-ident-not-nearby")
-    return failures, cites, pairs
+    return failures, cites, pairs, allowed
+
+
+def stale_allowlist_failures(
+    allowlist: dict[str, str], used: set[str]
+) -> list[str]:
+    """One failure per allowlist entry that matched nothing."""
+    return [
+        f"cite-fail\tallowlist:{token}\t`{token}`\tcite-stale-allowlist"
+        for token in sorted(allowlist)
+        if token not in used
+    ]
 
 
 def run_check(root: str, crate: str) -> int:
     """Check the crate docs; print failures; return the exit status."""
     scope = production_scope(root)
+    tree = tree_files(root)
     lens: dict[str, list[str]] = {}
     failures: list[str] = []
-    cites = pairs = 0
+    cites = pairs = allowed = 0
+    used: set[str] = set()
     for doc in DOCS:
         rel = os.path.join(crate, doc)
-        doc_failures, doc_cites, doc_pairs = check_doc(root, rel, scope, lens)
-        failures += doc_failures
-        cites += doc_cites
-        pairs += doc_pairs
+        doc_out = check_doc(root, rel, scope, tree, lens, CITE_ALLOWLIST, used)
+        failures += doc_out[0]
+        cites += doc_out[1]
+        pairs += doc_out[2]
+        allowed += doc_out[3]
+    failures += stale_allowlist_failures(CITE_ALLOWLIST, used)
     for failure in failures:
         print(failure)
     if failures:
-        print(f"cites FAIL cites={cites} pairs={pairs} failures={len(failures)}")
+        print(
+            f"cites FAIL cites={cites} pairs={pairs} "
+            f"allowed={allowed} failures={len(failures)}"
+        )
         return 1
-    print(f"cites OK cites={cites} pairs={pairs}")
+    print(f"cites OK cites={cites} pairs={pairs} allowed={allowed}")
     return 0
 
 
@@ -248,6 +356,7 @@ def run_self_test() -> int:
         os.makedirs(os.path.join(src, "twin"))
         os.makedirs(os.path.join(src, "other"))
         os.makedirs(os.path.join(root, "crates", "demo", "src"))
+        os.makedirs(os.path.join(src, "test_support"))
         alpha = ["// filler"] * 60
         alpha[4] = "pub struct NearIdent {}"
         with open(os.path.join(src, "alpha.rs"), "w", encoding="utf-8") as handle:
@@ -263,6 +372,13 @@ def run_self_test() -> int:
             encoding="utf-8",
         ) as handle:
             handle.write("// solo\n" * 10)
+        with open(os.path.join(src, "test_support", "place.rs"), "w", encoding="utf-8") as handle:
+            handle.write("// outside the production scope\n" * 10)
+        allowlist = {
+            "elsewhere/file.rs:99": "unresolvable but reviewed (span plant)",
+            "ok-bare.rs:2": "bare but reviewed (sweep plant)",
+            "stale-entry.rs:1": "matches nothing (staleness plant)",
+        }
         good_md = "\n".join(
             [
                 "`NearIdent` (`src/alpha.rs:5`)",
@@ -272,6 +388,7 @@ def run_self_test() -> int:
                 "`alpha.rs:55`",
                 "`src/alpha.rs::struct NearIdent`",
                 "`JustProse` and `work <= 4`",
+                "`elsewhere/file.rs:99`",
                 "",
             ]
         )
@@ -287,12 +404,15 @@ def run_self_test() -> int:
                 "`src/alpha.rs:5x`",  # 8: malformed spec
                 "`NearIdent` (`src/alpha.rs:55`)",  # 9: ident out of window
                 "`alpha.rs` then `:999`",  # 10: cont out of bounds
+                "`orphan` `:3`",  # 11: orphan continuation, no same-line anchor
+                "see src/alpha.rs:5 for the shape",  # 12: unbackticked cite
+                "`src/test_support/place.rs:2`",  # 13: outside the scope
+                "(shorthand:12) points at the helper",  # 14: paren shorthand
+                "`shorthand:12`",  # 15: backticked .rs-less shorthand
+                "reviewed ok-bare.rs:2 sample",  # 16: allowlisted bare (pass)
                 "",
             ]
         )
-        # Line 6 of bad_md carries no cite; the orphan continuation is
-        # line 11 so no same-line anchor can rescue it.
-        bad_md += "`orphan` `:3`\n"
         good_rs = "\n".join(
             [
                 "//! Block anchor `src/alpha.rs:5` then cont below:",
@@ -318,30 +438,40 @@ def run_self_test() -> int:
             with open(os.path.join(root, name), "w", encoding="utf-8") as handle:
                 handle.write(text)
         scope = production_scope(root)
+        tree = tree_files(root)
         lens: dict[str, list[str]] = {}
+        used: set[str] = set()
         for name in ("GOOD.md", "good.rs"):
-            got, _, _ = check_doc(root, name, scope, lens)
+            got, _, _, _ = check_doc(root, name, scope, tree, lens, allowlist, used)
             if got:
                 failures.append(f"self-test: {name} should pass, got {got}")
         expected = {
             "BAD.md:1": "cite-out-of-bounds",
             "BAD.md:2": "cite-out-of-bounds",
             "BAD.md:3": "cite-unresolved",
-            "BAD.md:4": "cite-unresolved",
+            "BAD.md:4": "cite-ambiguous",
             "BAD.md:5": "cite-unresolved",
             "BAD.md:7": "cite-ident-not-nearby",
             "BAD.md:8": "cite-malformed",
             "BAD.md:9": "cite-ident-not-nearby",
             "BAD.md:10": "cite-out-of-bounds",
             "BAD.md:11": "cite-continuation-without-anchor",
+            "BAD.md:12": "cite-unbackticked",
+            "BAD.md:13": "cite-out-of-scope",
+            "BAD.md:14": "cite-paren-shorthand",
+            "BAD.md:15": "cite-unparseable",
             "bad.rs:3": "cite-continuation-without-anchor",
+            "allowlist:stale-entry.rs:1": "cite-stale-allowlist",
         }
         seen: dict[str, str] = {}
         for name in ("BAD.md", "bad.rs"):
-            got, _, _ = check_doc(root, name, scope, lens)
+            got, _, _, _ = check_doc(root, name, scope, tree, lens, allowlist, used)
             for line in got:
                 parts = line.split("\t")
                 seen[parts[1]] = parts[3].split(" ")[0]
+        for line in stale_allowlist_failures(allowlist, used):
+            parts = line.split("\t")
+            seen[parts[1]] = parts[3].split(" ")[0]
         if seen != expected:
             failures.append(
                 f"self-test: red set mismatch:\n got={sorted(seen.items())}\n"
@@ -350,14 +480,39 @@ def run_self_test() -> int:
     if failures:
         print("\n".join(failures))
         return 1
-    print("cites self-test OK kills=11 passes=4")
+    print("cites self-test OK kills=16 passes=5")
+    return 0
+
+
+def run_dump(root: str, crate: str) -> int:
+    """Print every resolved cite as TSV (audit artifact, not a gate)."""
+    scope = production_scope(root)
+    tree = tree_files(root)
+    lens: dict[str, list[str]] = {}
+    used: set[str] = set()
+    sink: list = []
+    failures: list[str] = []
+    for doc in DOCS:
+        rel = os.path.join(crate, doc)
+        doc_out = check_doc(root, rel, scope, tree, lens, CITE_ALLOWLIST, used, sink)
+        failures += doc_out[0]
+    for rel, no, span, resolved, ranges in sorted(sink):
+        cells = "/".join(f"{a}-{b}" if a != b else f"{a}" for a, b in ranges)
+        print(f"{rel}:{no}\t`{span}`\t{resolved}\t{cells}")
+    print(f"cites dump rows={len(sink)}")
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        return 1
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point: `--check ROOT [CRATE]` or `--self-test`."""
+    """Entry point: `--check`, `--dump-cites` or `--self-test`."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", metavar="ROOT", help="check the crate docs")
+    parser.add_argument(
+        "--dump-cites", metavar="ROOT", help="dump every resolved cite as TSV"
+    )
     parser.add_argument(
         "crate",
         nargs="?",
@@ -372,6 +527,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_self_test()
     if args.check:
         return run_check(args.check, args.crate)
+    if args.dump_cites:
+        return run_dump(args.dump_cites, args.crate)
     parser.print_usage()
     return 2
 

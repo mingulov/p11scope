@@ -40,10 +40,11 @@ fn run_checker(args: &[&str]) -> String {
     stdout
 }
 
-/// Pinned prose-cite census: update both numbers together when a doc
+/// Pinned prose-cite census: update the numbers together when a doc
 /// edit intentionally adds or removes cites (the checker prints them).
-const EXPECTED_CITES: usize = 408;
+const EXPECTED_CITES: usize = 425;
 const EXPECTED_PAIRS: usize = 143;
+const EXPECTED_ALLOWED: usize = 0;
 
 #[test]
 fn prose_cites_name_live_lines() {
@@ -55,7 +56,10 @@ fn prose_cites_name_live_lines() {
         .unwrap_or_else(|| panic!("checker reports its tally:\n{stdout}"));
     assert_eq!(
         tally,
-        format!("cites OK cites={EXPECTED_CITES} pairs={EXPECTED_PAIRS}"),
+        format!(
+            "cites OK cites={EXPECTED_CITES} pairs={EXPECTED_PAIRS} \
+             allowed={EXPECTED_ALLOWED}"
+        ),
         "the cite census only changes with the prose:\n{stdout}"
     );
 }

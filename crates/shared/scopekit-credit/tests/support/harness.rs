@@ -515,8 +515,9 @@ impl ScanT {
 /// The control flow of `InfoJoin::fold_step`: queue pop, per-phase
 /// `take(quota)` slices with `remaining -= took.max(1)`, phase advance
 /// on short takes, and the
-/// `fold_cursor.is_some() || !fold_queue.is_empty()` return. Table
-/// contents are scripted (`takes`: rows available per phase visit).
+/// `fold_cursor.is_some() || !fold_queue.is_empty()` return. Driven by
+/// per-caller row counts (tokens, mechanisms); each phase visit takes
+/// up to `quota` of its phase's remaining rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FoldPhase {
     Tokens,
@@ -525,55 +526,53 @@ pub enum FoldPhase {
 
 #[derive(Debug, Clone)]
 pub struct FoldStepT {
-    pub queue: usize,
-    pub cursor: Option<FoldPhase>,
-    pub takes: Vec<usize>,
-    pub take_at: usize,
+    pub queue: std::collections::VecDeque<(usize, usize)>,
+    pub cursor: Option<(FoldPhase, usize, usize)>,
     pub visits: u64,
 }
 
 impl FoldStepT {
-    pub fn new(queue: usize, takes: Vec<usize>) -> Self {
+    pub fn new(callers: Vec<(usize, usize)>) -> Self {
         Self {
-            queue,
+            queue: callers.into(),
             cursor: None,
-            takes,
-            take_at: 0,
             visits: 0,
         }
     }
 
-    fn next_take(&mut self, quota: usize) -> usize {
-        let available = self.takes.get(self.take_at).copied().unwrap_or(0);
-        self.take_at += 1;
-        available.min(quota)
-    }
-
-    /// Returns more-pending; the charged total is `bound - remaining`.
-    pub fn fold_step(&mut self, bound: usize) -> (bool, u64) {
+    /// One step with `bound` units. Returns more-pending; visits
+    /// accumulate in `self.visits` like the real join's `fold_visits`.
+    pub fn fold_step(&mut self, bound: usize) -> bool {
         let mut remaining = bound;
         while remaining > 0 {
             if self.cursor.is_none() {
-                let Some(left) = self.queue.checked_sub(1) else {
-                    return (false, bound as u64 - remaining as u64);
+                let Some((tokens, mechanisms)) = self.queue.pop_front() else {
+                    return false;
                 };
-                self.queue = left;
-                self.cursor = Some(FoldPhase::Tokens);
+                self.cursor = Some((FoldPhase::Tokens, tokens, mechanisms));
             }
             let quota = remaining;
-            let took = self.next_take(quota);
+            let Some((phase, tokens, mechanisms)) = &mut self.cursor else {
+                return !self.queue.is_empty();
+            };
+            let left = match phase {
+                FoldPhase::Tokens => tokens,
+                FoldPhase::Mechanisms => mechanisms,
+            };
+            let took = (*left).min(quota);
+            *left -= took;
             self.visits += took as u64;
             remaining -= took.max(1);
-            // Verbatim in-tree shape (nested `if` under `match`); a guard
-            // would read the same but transcribe less faithfully.
+            // Verbatim in-tree shape (nested `if` under `match`).
             #[allow(clippy::collapsible_match)]
             match self.cursor {
-                Some(FoldPhase::Tokens) => {
+                Some((FoldPhase::Tokens, _, _)) => {
                     if took < quota {
-                        self.cursor = Some(FoldPhase::Mechanisms);
+                        let (_, tokens, mechanisms) = self.cursor.take().unwrap();
+                        self.cursor = Some((FoldPhase::Mechanisms, tokens, mechanisms));
                     }
                 }
-                Some(FoldPhase::Mechanisms) => {
+                Some((FoldPhase::Mechanisms, _, _)) => {
                     if took < quota {
                         self.cursor = None;
                     }
@@ -581,31 +580,60 @@ impl FoldStepT {
                 None => {}
             }
         }
-        (
-            self.cursor.is_some() || self.queue > 0,
-            bound as u64 - remaining as u64,
-        )
+        self.cursor.is_some() || !self.queue.is_empty()
     }
 }
 
-// --- D16: find_line 64-row admit (metered_io.rs:305-308) ----------------------
-/// The rows loop of `find_line`: `rows += 1; if rows % 64 == 0 &&
-/// !admit() { refuse }`. Runs `total` rows against `budget` units;
-/// returns (completed, rows examined, admitted).
+// --- D16: find_line admit model (metered_io.rs:274-329) --------------------------
+/// The admit sequence of `find_line` over a fixture file of `total`
+/// fixed-length rows (`ROW_LEN` bytes each, newline-terminated): the
+/// open buys 2 units, each 4 KiB chunk read buys 1 (including the final
+/// empty read, which can still refuse), and every 64 examined rows buy
+/// 1 (`rows += 1; if rows % 64 == 0 && !admit() { refuse }`,
+/// `:305-308`). Runs against the shared `budget`; returns (completed,
+/// rows examined, admitted). A refusal stops immediately with what was
+/// examined so far.
+pub const FIND_ROW_LEN: usize = 16;
+pub const FIND_CHUNK_ROWS: u64 = 4096 / FIND_ROW_LEN as u64;
+
 pub fn rows_admit_t(budget: &mut usize, total: u64) -> (bool, u64, u64) {
-    let mut rows = 0u64;
+    let mut examined = 0u64;
     let mut admitted = 0u64;
-    for _ in 0..total {
-        rows += 1;
-        if rows.is_multiple_of(64) {
-            if *budget == 0 {
-                return (false, rows, admitted);
+    // The open (with its close): two units up front.
+    for _ in 0..2 {
+        if *budget == 0 {
+            return (false, examined, admitted);
+        }
+        *budget -= 1;
+        admitted += 1;
+    }
+    // One paid read per chunk, rows examined as their newlines land.
+    let mut rows_left = total;
+    while rows_left > 0 {
+        if *budget == 0 {
+            return (false, examined, admitted);
+        }
+        *budget -= 1;
+        admitted += 1;
+        for _ in 0..rows_left.min(FIND_CHUNK_ROWS) {
+            examined += 1;
+            rows_left -= 1;
+            if examined.is_multiple_of(64) {
+                if *budget == 0 {
+                    return (false, examined, admitted);
+                }
+                *budget -= 1;
+                admitted += 1;
             }
-            *budget -= 1;
-            admitted += 1;
         }
     }
-    (true, rows, admitted)
+    // The final empty read at end of file: still paid, still refusable.
+    if *budget == 0 {
+        return (false, examined, admitted);
+    }
+    *budget -= 1;
+    admitted += 1;
+    (true, examined, admitted)
 }
 
 // --- D17: UnboundedProbeBudget (manifest identity.rs:465-482) ------------------

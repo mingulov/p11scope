@@ -8,8 +8,18 @@
 //! changes: a `HashMap` stays a `HashMap`. Point operations stay free
 //! and cost what they cost today. Every whole-table operation takes
 //! `&mut Credit`, pre-debits one unit per entry and stops when the
-//! credit is spent. There is deliberately no `iter`, `values`, `keys`
-//! or `drain` without a credit.
+//! credit is spent. There is deliberately no `iter`, `values`, `keys`,
+//! `drain`, `Clone` or entry-printing `Debug` without a credit: even
+//! diagnostics must not scan entries for free.
+//!
+//! Walks that outgrow one allowance resume across passes from a cursor,
+//! so a table larger than any single credit still finishes (budgets
+//! resume; no constant is raised to fit a table). Ordered tables resume
+//! by key ([`Cursor`]), index tables by position ([`IndexCursor`]).
+//! Unordered (`HashMap`/`HashSet`) tables offer no resumable mutation:
+//! without an order there is no bounded resume position, so the census
+//! converts departure-swept hash tables to an ordered container or an
+//! index instead of wrapping a starving API.
 //!
 //! Where a walk is the wrong answer, the owner keeps a maintained
 //! counter or an index instead (the in-tree folds already do both).
@@ -159,6 +169,8 @@ pub trait Table: sealed::Sealed {
     fn scan_iter(&self) -> Self::Scan<'_>;
     /// Iterate mutably in container order.
     fn scan_iter_mut(&mut self) -> Self::ScanMut<'_>;
+    /// Entry count, O(1) metadata, without charging.
+    fn len_inner(&self) -> usize;
 }
 
 impl<K, V> Table for HashMap<K, V> {
@@ -185,6 +197,10 @@ impl<K, V> Table for HashMap<K, V> {
 
     fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
         self.iter_mut()
+    }
+
+    fn len_inner(&self) -> usize {
+        self.len()
     }
 }
 
@@ -213,6 +229,10 @@ impl<K, V> Table for BTreeMap<K, V> {
     fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
         self.iter_mut()
     }
+
+    fn len_inner(&self) -> usize {
+        self.len()
+    }
 }
 
 impl<T> Table for HashSet<T> {
@@ -239,6 +259,10 @@ impl<T> Table for HashSet<T> {
 
     fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
         self.iter()
+    }
+
+    fn len_inner(&self) -> usize {
+        self.len()
     }
 }
 
@@ -267,6 +291,10 @@ impl<T> Table for BTreeSet<T> {
     fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
         self.iter()
     }
+
+    fn len_inner(&self) -> usize {
+        self.len()
+    }
 }
 
 impl<T> Table for Vec<T> {
@@ -293,6 +321,10 @@ impl<T> Table for Vec<T> {
 
     fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
         self.iter_mut()
+    }
+
+    fn len_inner(&self) -> usize {
+        self.len()
     }
 }
 
@@ -321,13 +353,30 @@ impl<T> Table for VecDeque<T> {
     fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
         self.iter_mut()
     }
+
+    fn len_inner(&self) -> usize {
+        self.len()
+    }
 }
 
 /// A paced table over the container `C`: the container the table uses
 /// today, unchanged, so the visiting order never changes.
-#[derive(Debug, Clone)]
+///
+/// Deliberately neither `Clone` nor entry-printing `Debug`: cloning or
+/// formatting a table visits every entry, which is whole-table work and
+/// therefore takes a credit. Diagnostics use the bounded `Debug` below
+/// (entry count only, O(1) metadata); whole-table copies go through a
+/// charged walk.
 pub struct Metered<C> {
     inner: C,
+}
+
+impl<C: Table> std::fmt::Debug for Metered<C> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Metered")
+            .field("len", &self.inner.len_inner())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<C> Metered<C> {
@@ -406,6 +455,27 @@ impl<K> Cursor<K> {
     }
 }
 
+/// Resume position of an index walk: the next position to visit. A fresh
+/// cursor starts at zero. Positions shift when elements move, so between
+/// passes of one sweep the caller must not insert or remove below the
+/// cursor (appending at the end is safe: new elements are visited).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IndexCursor {
+    next: usize,
+}
+
+impl IndexCursor {
+    /// A cursor before the first element.
+    pub fn new() -> Self {
+        Self { next: 0 }
+    }
+
+    /// The next position to visit.
+    pub fn position(&self) -> usize {
+        self.next
+    }
+}
+
 impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
     /// Visit entries in key order from `from`, pre-debiting one unit per
     /// entry, and advance `from` past every visited entry. A yielded or
@@ -436,27 +506,62 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
         }
         Walk::Completed
     }
-}
 
-impl<K: Eq + Hash, V> Metered<HashMap<K, V>> {
-    /// Drop every entry the predicate rejects, in container order, after
-    /// pre-debiting one unit per entry. All or nothing: when the credit
-    /// cannot pay for the whole table the walk reports [`Walk::Yielded`]
-    /// and drops nothing, so a retry starts whole.
+    /// Decide every entry from `from` in key order, pre-debiting one unit
+    /// per entry, dropping rejected entries and advancing `from` past
+    /// every decided entry. A yielded pass resumes where it left off, so
+    /// a table larger than one allowance finishes over passes; a
+    /// completed pass leaves `from` past the last key, so the caller
+    /// resets it for a fresh sweep. Every paid entry is decided in its
+    /// own pass, so no entry is ever double-charged. Do not insert keys
+    /// at or before the cursor between passes of one sweep.
     pub fn retain<C: Clock>(
         &mut self,
+        from: &mut Cursor<K>,
         credit: &mut Credit<C>,
         mut keep: impl FnMut(&K, &mut V) -> bool,
     ) -> Walk {
-        let Ok(units) = u32::try_from(self.inner.len()) else {
-            return Walk::Yielded;
+        use std::ops::Bound::{Excluded, Unbounded};
+        // Phase 1: collect the pass's keys, one paid unit each. The pass
+        // is bounded by the credit: it ends at the first refusal.
+        let mut batch = Vec::new();
+        let mut exhausted = false;
+        let range = match from.position() {
+            Some(after) => self.inner.range((Excluded(after), Unbounded)),
+            None => self.inner.range(..),
         };
-        if credit.try_units(units).is_err() {
-            return Walk::Yielded;
+        for (key, _) in range {
+            if credit.try_unit().is_err() {
+                exhausted = true;
+                break;
+            }
+            batch.push(key.clone());
         }
-        self.inner.retain(|key, value| keep(key, value));
-        Walk::Completed
+        // Phase 2: decide the paid batch. Removals never disturb the key
+        // order of what remains, so the cursor stays sound.
+        for key in &batch {
+            let drop = self
+                .inner
+                .get_mut(key)
+                .is_some_and(|value| !keep(key, value));
+            if drop {
+                let _ = self.inner.remove(key);
+            }
+            from.after = Some(key.clone());
+        }
+        if exhausted {
+            Walk::Yielded
+        } else {
+            Walk::Completed
+        }
     }
+}
+
+impl<K: Eq + Hash, V> Metered<HashMap<K, V>> {
+    // No retain: without an order there is no bounded resume position,
+    // and an all-or-nothing retain starves any table larger than one
+    // allowance. Departure-swept hash tables convert to an ordered
+    // container or an index at the census (see the module docs).
 
     /// Drop the whole table in one step. Only for [`MemoryOnly`] keys
     /// and values: nothing dropped here may close, join or do I/O.
@@ -470,25 +575,6 @@ impl<K: Eq + Hash, V> Metered<HashMap<K, V>> {
 }
 
 impl<K: Ord, V> Metered<BTreeMap<K, V>> {
-    /// Drop every entry the predicate rejects, in key order, after
-    /// pre-debiting one unit per entry. All or nothing: when the credit
-    /// cannot pay for the whole table the walk reports [`Walk::Yielded`]
-    /// and drops nothing, so a retry starts whole.
-    pub fn retain<C: Clock>(
-        &mut self,
-        credit: &mut Credit<C>,
-        mut keep: impl FnMut(&K, &mut V) -> bool,
-    ) -> Walk {
-        let Ok(units) = u32::try_from(self.inner.len()) else {
-            return Walk::Yielded;
-        };
-        if credit.try_units(units).is_err() {
-            return Walk::Yielded;
-        }
-        self.inner.retain(|key, value| keep(key, value));
-        Walk::Completed
-    }
-
     /// Drop the whole table in one step. Only for [`MemoryOnly`] keys
     /// and values: nothing dropped here may close, join or do I/O.
     pub fn clear_memory_only(&mut self)
@@ -501,24 +587,10 @@ impl<K: Ord, V> Metered<BTreeMap<K, V>> {
 }
 
 impl<T: Eq + Hash> Metered<HashSet<T>> {
-    /// Drop every element the predicate rejects, in container order,
-    /// after pre-debiting one unit per element. All or nothing: when
-    /// the credit cannot pay for the whole set the walk reports
-    /// [`Walk::Yielded`] and drops nothing, so a retry starts whole.
-    pub fn retain<C: Clock>(
-        &mut self,
-        credit: &mut Credit<C>,
-        mut keep: impl FnMut(&T) -> bool,
-    ) -> Walk {
-        let Ok(units) = u32::try_from(self.inner.len()) else {
-            return Walk::Yielded;
-        };
-        if credit.try_units(units).is_err() {
-            return Walk::Yielded;
-        }
-        self.inner.retain(|element| keep(element));
-        Walk::Completed
-    }
+    // No retain: without an order there is no bounded resume position,
+    // and an all-or-nothing retain starves any set larger than one
+    // allowance. Departure-swept hash sets convert to an ordered
+    // container or an index at the census (see the module docs).
 
     /// Drop the whole set in one step. Only for [`MemoryOnly`]
     /// elements: nothing dropped here may close, join or do I/O.
@@ -530,26 +602,52 @@ impl<T: Eq + Hash> Metered<HashSet<T>> {
     }
 }
 
-impl<T: Ord> Metered<BTreeSet<T>> {
-    /// Drop every element the predicate rejects, in order, after
-    /// pre-debiting one unit per element. All or nothing: when the
-    /// credit cannot pay for the whole set the walk reports
-    /// [`Walk::Yielded`] and drops nothing, so a retry starts whole.
+impl<T: Ord + Clone> Metered<BTreeSet<T>> {
+    /// Decide every element from `from` in order, pre-debiting one unit
+    /// per element, dropping rejected elements and advancing `from` past
+    /// every decided element. A yielded pass resumes where it left off,
+    /// so a set larger than one allowance finishes over passes; a
+    /// completed pass leaves `from` past the last element, so the caller
+    /// resets it for a fresh sweep. Every paid element is decided in its
+    /// own pass, so none is ever double-charged. Do not insert elements
+    /// at or before the cursor between passes of one sweep.
     pub fn retain<C: Clock>(
         &mut self,
+        from: &mut Cursor<T>,
         credit: &mut Credit<C>,
         mut keep: impl FnMut(&T) -> bool,
     ) -> Walk {
-        let Ok(units) = u32::try_from(self.inner.len()) else {
-            return Walk::Yielded;
+        use std::ops::Bound::{Excluded, Unbounded};
+        // Phase 1: collect the pass's elements, one paid unit each.
+        let mut batch = Vec::new();
+        let mut exhausted = false;
+        let range = match from.position() {
+            Some(after) => self.inner.range((Excluded(after), Unbounded)),
+            None => self.inner.range(..),
         };
-        if credit.try_units(units).is_err() {
-            return Walk::Yielded;
+        for element in range {
+            if credit.try_unit().is_err() {
+                exhausted = true;
+                break;
+            }
+            batch.push(element.clone());
         }
-        self.inner.retain(|element| keep(element));
-        Walk::Completed
+        // Phase 2: decide the paid batch.
+        for element in &batch {
+            if !keep(element) {
+                self.inner.remove(element);
+            }
+            from.after = Some(element.clone());
+        }
+        if exhausted {
+            Walk::Yielded
+        } else {
+            Walk::Completed
+        }
     }
+}
 
+impl<T: Ord> Metered<BTreeSet<T>> {
     /// Drop the whole set in one step. Only for [`MemoryOnly`]
     /// elements: nothing dropped here may close, join or do I/O.
     pub fn clear_memory_only(&mut self)
@@ -561,22 +659,32 @@ impl<T: Ord> Metered<BTreeSet<T>> {
 }
 
 impl<T> Metered<Vec<T>> {
-    /// Drop every element the predicate rejects, in order, after
-    /// pre-debiting one unit per element. All or nothing: when the
-    /// credit cannot pay for the whole vector the walk reports
-    /// [`Walk::Yielded`] and drops nothing, so a retry starts whole.
+    /// Decide every element from `index` in order, pre-debiting one unit
+    /// per element and dropping rejected elements in place, so the order
+    /// of what remains never changes. A yielded pass resumes where it
+    /// left off, so a vector larger than one allowance finishes over
+    /// passes; a completed pass leaves `index` at the end, so the caller
+    /// resets it for a fresh sweep. Every pass consumes at least one
+    /// undecided element per unit spent: kept elements advance the
+    /// cursor, dropped elements leave the rest behind. Do not insert or
+    /// remove below the cursor between passes of one sweep (appending
+    /// is safe).
     pub fn retain<C: Clock>(
         &mut self,
+        index: &mut IndexCursor,
         credit: &mut Credit<C>,
-        mut keep: impl FnMut(&T) -> bool,
+        mut keep: impl FnMut(&mut T) -> bool,
     ) -> Walk {
-        let Ok(units) = u32::try_from(self.inner.len()) else {
-            return Walk::Yielded;
-        };
-        if credit.try_units(units).is_err() {
-            return Walk::Yielded;
+        while index.next < self.inner.len() {
+            if credit.try_unit().is_err() {
+                return Walk::Yielded;
+            }
+            if keep(&mut self.inner[index.next]) {
+                index.next += 1;
+            } else {
+                self.inner.remove(index.next);
+            }
         }
-        self.inner.retain(|element| keep(element));
         Walk::Completed
     }
 
@@ -591,22 +699,29 @@ impl<T> Metered<Vec<T>> {
 }
 
 impl<T> Metered<VecDeque<T>> {
-    /// Drop every element the predicate rejects, in order, after
-    /// pre-debiting one unit per element. All or nothing: when the
-    /// credit cannot pay for the whole deque the walk reports
-    /// [`Walk::Yielded`] and drops nothing, so a retry starts whole.
+    /// Decide every element from `index` in order, pre-debiting one unit
+    /// per element and dropping rejected elements in place, so the order
+    /// of what remains never changes. A yielded pass resumes where it
+    /// left off, so a deque larger than one allowance finishes over
+    /// passes; a completed pass leaves `index` at the end, so the caller
+    /// resets it for a fresh sweep. Do not insert or remove below the
+    /// cursor between passes of one sweep (appending is safe).
     pub fn retain<C: Clock>(
         &mut self,
+        index: &mut IndexCursor,
         credit: &mut Credit<C>,
-        mut keep: impl FnMut(&T) -> bool,
+        mut keep: impl FnMut(&mut T) -> bool,
     ) -> Walk {
-        let Ok(units) = u32::try_from(self.inner.len()) else {
-            return Walk::Yielded;
-        };
-        if credit.try_units(units).is_err() {
-            return Walk::Yielded;
+        while index.next < self.inner.len() {
+            if credit.try_unit().is_err() {
+                return Walk::Yielded;
+            }
+            if keep(&mut self.inner[index.next]) {
+                index.next += 1;
+            } else {
+                let _ = self.inner.remove(index.next);
+            }
         }
-        self.inner.retain(|element| keep(element));
         Walk::Completed
     }
 
@@ -1116,36 +1231,213 @@ mod tests {
     }
 
     #[test]
-    fn retain_is_all_or_nothing() {
-        let mut table = btree(&[(1, 1), (2, 2), (3, 3), (4, 4)]);
-        let mut short = Credit::units(3);
-        assert_eq!(
-            table.retain(&mut short, |key, _| *key % 2 == 0),
-            Walk::Yielded
+    fn retain_btree_twin_table_larger_than_allowance_finishes_over_passes() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        // Twin: 200 entries against a 64-unit step. Every entry is
+        // decided exactly once, debited exactly once, and the sweep
+        // completes over bounded passes without raising any constant.
+        let mut table = Metered::new(BTreeMap::new());
+        for key in 0..200u32 {
+            table.insert(key, key * 10);
+        }
+        let decisions = RefCell::new(HashMap::new());
+        let mut from = Cursor::new();
+        let mut passes = 0;
+        let mut debited = 0u64;
+        loop {
+            let mut credit = Credit::units(64);
+            let walk = table.retain(&mut from, &mut credit, |key, value| {
+                *decisions.borrow_mut().entry(*key).or_insert(0u32) += 1;
+                assert_eq!(*value, *key * 10, "values arrive intact");
+                *value += 1;
+                *key % 2 == 1
+            });
+            debited += credit.spent();
+            assert!(
+                credit.spent() <= 64,
+                "no pass spends more than its allowance"
+            );
+            passes += 1;
+            assert!(passes <= 5, "200 entries drain in four passes");
+            if walk == Walk::Completed {
+                break;
+            }
+            assert_eq!(walk, Walk::Yielded);
+        }
+        assert_eq!(passes, 4, "64 + 64 + 64 + 8 units of progress");
+        assert_eq!(debited, 200, "one unit per entry, none double-charged");
+        let decisions = decisions.borrow();
+        assert_eq!(decisions.len(), 200, "every entry decided");
+        assert!(
+            decisions.values().all(|count| *count == 1),
+            "every entry decided exactly once"
         );
-        assert_eq!(table.len(), 4, "a yielded retain drops nothing");
-        assert_eq!(short.spent(), 0, "and charges nothing");
-        let mut credit = Credit::units(4);
+        assert_eq!(table.len(), 100, "the evens are gone");
+        // A completed sweep leaves the cursor past the last key.
+        let mut credit = Credit::units(64);
         assert_eq!(
-            table.retain(&mut credit, |key, _| *key % 2 == 0),
+            table.retain(&mut from, &mut credit, |_, _| true),
             Walk::Completed
         );
-        assert_eq!(credit.spent(), 4, "one unit per entry up front");
-        let mut seen = Vec::new();
-        let mut probe = Credit::units(10);
-        table.scan(&mut probe, |(key, _)| {
-            seen.push(*key);
-            Step::Continue
-        });
-        assert_eq!(seen, vec![2, 4], "key order kept");
+        assert_eq!(credit.spent(), 0, "nothing left charges nothing");
+        assert_eq!(table.len(), 100, "a no-op sweep drops nothing");
     }
 
     #[test]
-    fn retain_on_an_empty_table_charges_nothing() {
+    fn retain_btree_yields_without_progress_when_broke() {
+        let mut table = btree(&[(1, 1), (2, 2), (3, 3)]);
+        let mut from = Cursor::new();
+        let mut broke = Credit::units(0);
+        assert_eq!(
+            table.retain(&mut from, &mut broke, |_, _| false),
+            Walk::Yielded
+        );
+        assert_eq!(from.position(), None, "no paid work, no advance");
+        assert_eq!(table.len(), 3, "nothing decided, nothing dropped");
+        // The same sweep resumes once paid.
+        let mut credit = Credit::units(3);
+        assert_eq!(
+            table.retain(&mut from, &mut credit, |_, _| false),
+            Walk::Completed
+        );
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn retain_btree_empty_and_exact_fit() {
         let mut table = Metered::new(BTreeMap::<u32, u32>::new());
+        let mut from = Cursor::new();
         let mut credit = Credit::units(0);
-        assert_eq!(table.retain(&mut credit, |_, _| false), Walk::Completed);
-        assert_eq!(credit.spent(), 0);
+        assert_eq!(
+            table.retain(&mut from, &mut credit, |_, _| false),
+            Walk::Completed
+        );
+        assert_eq!(credit.spent(), 0, "an empty table charges nothing");
+        let mut table = btree(&[(1, 1), (2, 2)]);
+        let mut from = Cursor::new();
+        let mut credit = Credit::units(2);
+        assert_eq!(
+            table.retain(&mut from, &mut credit, |_, _| true),
+            Walk::Completed,
+            "an exact-fit allowance completes"
+        );
+        assert_eq!(table.len(), 2);
+    }
+
+    #[test]
+    fn retain_vec_twin_order_kept_over_passes() {
+        // Twin: 130 elements against a 64-unit step. Kept elements hold
+        // their order, every element is decided exactly once, and the
+        // sweep completes over bounded passes.
+        let mut table = Metered::new((0..130u32).collect::<Vec<_>>());
+        let mut decisions = vec![0u32; 130];
+        let mut index = IndexCursor::new();
+        assert_eq!(index.position(), 0);
+        let mut passes = 0;
+        let mut debited = 0u64;
+        loop {
+            let mut credit = Credit::units(64);
+            let walk = table.retain(&mut index, &mut credit, |element| {
+                decisions[*element as usize] += 1;
+                *element % 3 != 0
+            });
+            debited += credit.spent();
+            passes += 1;
+            assert!(passes <= 4, "130 elements drain in three passes");
+            if walk == Walk::Completed {
+                break;
+            }
+        }
+        assert_eq!(passes, 3, "64 + 64 + 2 units of progress");
+        assert_eq!(debited, 130, "one unit per element");
+        assert!(
+            decisions.iter().all(|count| *count == 1),
+            "every element decided exactly once"
+        );
+        let mut kept = Vec::new();
+        let mut probe = Credit::units(200);
+        table.scan(&mut probe, |element| {
+            kept.push(*element);
+            Step::Continue
+        });
+        let expected: Vec<u32> = (0..130).filter(|n| *n % 3 != 0).collect();
+        assert_eq!(kept, expected, "kept order is exactly preserved");
+    }
+
+    #[test]
+    fn retain_vec_append_between_passes_is_visited() {
+        let mut table = Metered::new(vec![1u32, 2]);
+        let mut index = IndexCursor::new();
+        let mut credit = Credit::units(1);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |_| true),
+            Walk::Yielded
+        );
+        table.push(3);
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |_| true),
+            Walk::Completed
+        );
+        assert_eq!(table.len(), 3, "the appended element was visited");
+    }
+
+    #[test]
+    fn retain_set_and_deque_complete_over_passes() {
+        let mut set = Metered::new((0..70u32).collect::<BTreeSet<_>>());
+        let mut from = Cursor::new();
+        let mut passes = 0;
+        loop {
+            let mut credit = Credit::units(64);
+            let walk = set.retain(&mut from, &mut credit, |element| *element % 2 == 0);
+            passes += 1;
+            assert!(passes <= 3);
+            if walk == Walk::Completed {
+                break;
+            }
+        }
+        assert_eq!(passes, 2);
+        assert_eq!(set.len(), 35);
+        let mut deque = Metered::new((0..70u32).collect::<VecDeque<_>>());
+        let mut index = IndexCursor::new();
+        let mut passes = 0;
+        loop {
+            let mut credit = Credit::units(64);
+            let walk = deque.retain(&mut index, &mut credit, |element| *element % 2 == 0);
+            passes += 1;
+            assert!(passes <= 3);
+            if walk == Walk::Completed {
+                break;
+            }
+        }
+        assert_eq!(passes, 2);
+        assert_eq!(deque.len(), 35);
+        let mut seen = Vec::new();
+        let mut probe = Credit::units(70);
+        deque.scan(&mut probe, |element| {
+            seen.push(*element);
+            Step::Continue
+        });
+        assert_eq!(seen, (0..70).filter(|n| *n % 2 == 0).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn debug_is_bounded_and_never_formats_entries() {
+        struct PanicDebug;
+        impl std::fmt::Debug for PanicDebug {
+            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                panic!("metered Debug must never format entries")
+            }
+        }
+        let table = Metered::new(HashMap::from([(1u32, PanicDebug)]));
+        let text = format!("{table:?}");
+        assert!(
+            text.contains("len: 1"),
+            "bounded metadata only, got: {text}"
+        );
+        let empty = Metered::new(BTreeMap::<u32, u32>::new());
+        assert!(format!("{empty:?}").contains("len: 0"));
     }
 
     #[test]

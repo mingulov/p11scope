@@ -85,7 +85,7 @@ fn d3_ported(input: &str) -> (String, u64) {
             verdicts.push(admitted);
         } else if op == "C" {
             if armed {
-                budget.spend_after(1);
+                budget.spend_after(1, scopekit_credit::PostDebitSite::InfoRetryCharge);
             }
             verdicts.push(armed);
             armed = false;
@@ -420,6 +420,20 @@ fn d5_inputs() -> Vec<String> {
                     format!("S{}", rng.amount(1100))
                 }
             })
+            .collect();
+        inputs.push(format!(
+            "r={} d={} ops={}",
+            rng.amount(1100),
+            rng.below(30) as i64 - 5,
+            ops.join(",")
+        ));
+    }
+    // T-free generated vectors: real `Instant::now()` cannot execute time
+    // travel, so these carry the oracle-backed coverage.
+    let mut rng = Rng::new(0xD505);
+    for _ in 0..16 {
+        let ops: Vec<String> = (0..1 + rng.below(8))
+            .map(|_| format!("S{}", rng.amount(1100)))
             .collect();
         inputs.push(format!(
             "r={} d={} ops={}",

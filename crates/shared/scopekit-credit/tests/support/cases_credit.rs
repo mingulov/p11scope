@@ -557,7 +557,7 @@ fn d10_run(input: &str, ported: bool) -> String {
             } else {
                 let n: usize = op.strip_prefix('S').unwrap().parse().unwrap();
                 let n = u32::try_from(n).unwrap_or(u32::MAX);
-                budget.spend_after(n);
+                budget.spend_after(n, scopekit_credit::PostDebitSite::JointMachine);
             }
         }
         (budget.remaining() as usize, clock.samples())
@@ -605,6 +605,26 @@ fn d10_inputs() -> Vec<String> {
                 1 => format!("S{}", rng.amount(9000)),
                 2 => format!("T{}", rng.below(150) as i64 - 10),
                 _ => "A".to_string(),
+            })
+            .collect();
+        inputs.push(format!(
+            "r={} d={} ops={}",
+            rng.amount(9000),
+            rng.below(150) as i64 - 10,
+            ops.join(",")
+        ));
+    }
+    // T-free generated vectors: real `Instant::now()` cannot execute time
+    // travel, so these carry the oracle-backed coverage.
+    let mut rng = Rng::new(0xD100);
+    for _ in 0..16 {
+        let ops: Vec<String> = (0..2 + rng.below(8))
+            .map(|_| {
+                if rng.below(2) == 0 {
+                    "A".to_string()
+                } else {
+                    format!("S{}", rng.amount(9000))
+                }
             })
             .collect();
         inputs.push(format!(
@@ -767,13 +787,15 @@ fn d12_run(input: &str, ported: bool) -> String {
         .collect();
     let mut verdicts = Vec::new();
     let used = if ported {
-        // Pre-existing usage seeds the credit through post-debit (the
-        // owner constructs fresh at zero; the corpus probes the
-        // arithmetic correspondence from any start). Past the cap the
-        // credit saturates at zero remaining, exactly like
+        // Pre-existing usage seeds the credit up front (the owner
+        // constructs fresh at zero; the corpus probes the arithmetic
+        // correspondence from any start). Past the cap the seed fills
+        // the credit, leaving zero remaining, exactly like
         // `limit.saturating_sub(used) == 0`.
         let mut credit = Credit::units(limit as u32);
-        credit.spend_after(used0 as u32);
+        credit
+            .try_units(used0.min(limit) as u32)
+            .expect("the seed fits the fresh credit");
         for amount in &amounts {
             verdicts.push(
                 credit

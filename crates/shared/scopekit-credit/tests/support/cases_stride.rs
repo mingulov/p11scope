@@ -243,25 +243,41 @@ fn d16_run(input: &str, ported: bool) -> String {
         // crosses it through cells, as in-tree stop sources do.
         let credit = std::cell::RefCell::new(Credit::units(budget as u32));
         let admitted = std::cell::Cell::new(0u64);
-        let mut stride = Stride::new();
-        let mut examined = 0u64;
-        let mut done = true;
-        for _ in 0..total {
-            examined += 1;
-            if stride.unit(&|| match credit.borrow_mut().try_unit() {
-                Ok(()) => {
-                    admitted.set(admitted.get() + 1);
-                    false
-                }
-                Err(_) => true,
-            }) {
-                done = false;
-                break;
+        let debit = || match credit.borrow_mut().try_unit() {
+            Ok(()) => {
+                admitted.set(admitted.get() + 1);
+                true
             }
-        }
+            Err(_) => false,
+        };
+        let outcome = (|| {
+            let mut stride = Stride::new();
+            let mut examined = 0u64;
+            // The open buys two units; each chunk read buys one.
+            for _ in 0..2 {
+                if !debit() {
+                    return (false, examined);
+                }
+            }
+            let mut rows_left = total;
+            while rows_left > 0 {
+                if !debit() {
+                    return (false, examined);
+                }
+                for _ in 0..rows_left.min(FIND_CHUNK_ROWS) {
+                    examined += 1;
+                    rows_left -= 1;
+                    if stride.unit(&|| !debit()) {
+                        return (false, examined);
+                    }
+                }
+            }
+            // The final empty read: still paid, still refusable.
+            (debit(), examined)
+        })();
         (
-            done,
-            examined,
+            outcome.0,
+            outcome.1,
             admitted.get(),
             credit.borrow().remaining() as u64,
         )
@@ -277,25 +293,31 @@ fn d16_run(input: &str, ported: bool) -> String {
 }
 
 fn d16_inputs() -> Vec<String> {
+    // Shared budget: 2 (open) + reads + row gates. A 64-row file needs
+    // 2 + 1 + 1 + 1 = 5 units to complete.
     let mut inputs = vec![
         "budget=0 rows=0".into(),
-        "budget=0 rows=1".into(),
-        "budget=0 rows=63".into(),
-        "budget=0 rows=64".into(),
-        "budget=0 rows=65".into(),
-        "budget=1 rows=63".into(),
-        "budget=1 rows=64".into(),
-        "budget=1 rows=65".into(),
-        "budget=1 rows=128".into(),
-        "budget=2 rows=128".into(),
-        "budget=2 rows=129".into(),
-        "budget=3 rows=1000".into(),
+        "budget=1 rows=0".into(),
+        "budget=2 rows=0".into(),
+        "budget=3 rows=0".into(),
+        "budget=2 rows=1".into(),
+        "budget=3 rows=1".into(),
+        "budget=4 rows=1".into(),
+        "budget=4 rows=64".into(),
+        "budget=5 rows=64".into(),
+        "budget=5 rows=65".into(),
+        "budget=6 rows=128".into(),
+        "budget=7 rows=256".into(),
+        "budget=8 rows=256".into(),
+        "budget=8 rows=257".into(),
+        "budget=9 rows=257".into(),
+        "budget=10 rows=1000".into(),
     ];
     let mut rng = Rng::new(0xD16);
     for _ in 0..16 {
         inputs.push(format!(
             "budget={} rows={}",
-            rng.amount(10),
+            rng.amount(25),
             rng.amount(700)
         ));
     }
@@ -313,7 +335,7 @@ fn d16_rows_admit() {
     );
     let mut rng = Rng::new(0xD116);
     let live: Vec<String> = (0..200)
-        .map(|_| format!("budget={} rows={}", rng.amount(12), rng.amount(1500)))
+        .map(|_| format!("budget={} rows={}", rng.amount(30), rng.amount(1500)))
         .collect();
     vectors::check_live("rows64", &live, &|input| d16_run(input, false), &|input| {
         d16_run(input, true)

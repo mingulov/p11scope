@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # case: holder
-# input => recorded outcome (from the transcription)
+# input => recorded outcome (oracle-backed; SKIP lines and
+# leader-n/joint-s sample fields stay transcription-counted; see ORACLE.md)
 ops=C65536 => v=1 spent=65536 def=0 rh=0 over=0
 ops=C65536,C1 => v=10 spent=65536 def=1 rh=0 over=65537
 ops=C65537 => v=0 spent=0 def=1 rh=0 over=65537

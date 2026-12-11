@@ -6,7 +6,9 @@ Every place in `src/` and `crates/` at base `85a4fb307` (v0.7.2 code)
 that does this crate's job today: work allowances, the 64-unit stride,
 permit-gated I/O, and whole-table walks. Line numbers are from that
 base; the application keeps using its current code until the later
-switch-over.
+switch-over. Differential corpora are backed by the independent
+in-tree oracle (see `ORACLE.md`); every guard maps to a killing test
+(see `MUTATION.md`).
 
 Reading guide: §1–§4 are served directly (pre-debit, post-debit,
 stride, permit). §5 lists the future metered-table families the
@@ -66,7 +68,7 @@ Full production `work: usize` / `budget` / `remaining` parameter list (base `85a
 
 | # | In-tree site | What it needs | Maps to |
 |---|---|---|---|
-| 2.1 | `src/inventory/semantics/joint/machine.rs:334` `JointWorkBudget { remaining_actions, deadline }`: `available` (`:339`, `remaining != 0 && now < deadline`); `spend` (`:342`, `saturating_sub`); 34 post-debit `budget.spend(..)` sites (`:2530-4864`); `remaining_actions.min(64/256/1024/4096)` quanta sizing (`:3010/3056/3938/4008/4193`); `remaining - 1` reservation (`:3007/3055`); no-progress forced spend (`:4909-4943`); `&mut remaining_actions` pass-down (`:4926/4933/5209` → §1.20) | Post-debit with saturating spend; remaining reads for quanta and progress; deadline pass-down. Production allowances: 1024 + 10 ms (finish paths, `inventory/mod.rs:5420/5992/6267`), 8192 + 120 ms (`RUNNING_HOOK_ACTIONS/DEADLINE`, `mod.rs:85-86/8655`) | `Credit::units(n).with_deadline(..)`; `available()` identical; `spend(n)` → `spend_after(n)`; `remaining()` for quanta/progress; `deadline()` for pass-down. Every `spend` site is a future `PostDebitSite` row. Differential D10 |
+| 2.1 | `src/inventory/semantics/joint/machine.rs:334` `JointWorkBudget { remaining_actions, deadline }`: `available` (`:339`, `remaining != 0 && now < deadline`); `spend` (`:342`, `saturating_sub`); 34 post-debit `budget.spend(..)` sites (`:2530-4864`); `remaining_actions.min(64/256/1024/4096)` quanta sizing (`:3010/3056/3938/4008/4193`); `remaining - 1` reservation (`:3007/3055`); no-progress forced spend (`:4909-4943`); `&mut remaining_actions` pass-down (`:4926/4933/5209` → §1.20) | Post-debit with saturating spend; remaining reads for quanta and progress; deadline pass-down. Production allowances: 1024 + 10 ms (finish paths, `inventory/mod.rs:5420/5992/6267`), 8192 + 120 ms (`RUNNING_HOOK_ACTIONS/DEADLINE`, `mod.rs:85-86/8655`) | `Credit::units(n).with_deadline(..)`; `available()` identical; `spend(n)` → `spend_after(n, PostDebitSite::JointMachine)`; `remaining()` for quanta/progress; `deadline()` for pass-down. Differential D10 |
 | 2.2 | `src/inventory/capture.rs:3199` `RetainedWorkBudget { remaining_actions, deadline }`; `poll_retained_classic` (`:3618`): `while remaining > 0 { if now >= deadline { break }; -= 1; ... }` (`:3633-3638`) with the injected `LoopClock`; production 1024 + 10 ms (`inventory/mod.rs:8233`) | Pre-debit loop with injected clock (listed here for its joint twin, but it pre-debits) | `Credit::units_on(1024, clock).with_deadline(..)` + `try_unit()` loop, identical. Differential D11 |
 | 2.3 | `src/inventory/mod.rs:9003-9021` linked-discovery pump: `if remaining > 1 && now < deadline`, `(remaining - 1).min(LIVE_DISCOVERY_DRAIN_QUANTUM)`, `saturating_sub(records)` on success, `-= work` on refusal (safe by the `-1` reservation) | Post-debit with a one-action reservation for the machine below | `available()` + `remaining()` sizing + `spend_after(records/work)`. Note: the in-tree `-=` would wrap in release if the invariant ever broke; `spend_after` saturates (§9) |
 | 2.4 | `src/run.rs:13653` `ReadyBudget { max_records, wall, start }`: `exhausted(taken)` (`:13677`, `taken >= max \|\| elapsed >= wall`); `tick()` (`:13660`, `DRAIN_TICK_MAX_RECORDS = 16384` + `DRAIN_TICK_WALL = 50 ms`, `:13639-13640`); user `poll_ready` (`:13687`, first poll always runs) | Post-hoc exhaustion predicate over externally counted takes | The site spends per quantum (`spend_after(records)`) and checks `!available()`; `spent()` replaces `taken`. Differential D22 |
@@ -85,7 +87,7 @@ allowance numbers; only the step merges.
 | 3.4 | `src/discovery/scan.rs:105` `MOUNTINFO_STRIDE = 64` lines and `:111` `MOUNTINFO_BYTE_STRIDE = 8 KiB`: `budget.spend(64)` per 64 lines, `spend(1)` per 8 KiB (`:721-755`); the same pair in `identity.rs:9986-10082` | Line-stride and byte-stride charging of the resumable mount-table reader | Line stride → `STRIDE` + `try_units(64)`; byte stride stays a byte count (§6, it is not the 64-step) |
 | 3.5 | `src/attach/inventory/activation.rs:606` `INFO_SCRUB_BATCH = 64` rows per scrub step (`:778`); `INFO_SCRUB_OPS_PER_POLL = 257` (`:615`, 1 + 64×4) | 64-row table batch within the scrub poll's op allowance | `STRIDE` for the batch; the op allowance is §1.8 |
 | 3.6 | `src/inventory/provider_info.rs:31` `INFO_FOLD_ROWS_PER_CALL = 64` (§1.11) | Bounded fold slices | `STRIDE` at the callers of `fold_step` |
-| 3.7 | `src/discovery/member_stop.rs:80` `MEMBER_STOP_INTAKE_PER_PASS = 64` + `:82` `MEMBER_STOP_PASS_BUDGET = 100 ms`: `.take(64)` oldest-first intake with a pass-deadline break (`:764-790`, test overrides `:769-782`) | Bounded intake per pass within a pass window | `.take(STRIDE as usize)` + `within_deadline()` break. Differential D26 |
+| 3.7 | `src/discovery/member_stop.rs:80` `MEMBER_STOP_INTAKE_PER_PASS = 64` + `:82` `MEMBER_STOP_PASS_BUDGET = 100 ms`: `.take(64)` oldest-first intake with a pass-deadline break (`:764-790`, test overrides `:769-782`) | Bounded intake per pass within a pass window | `.take(STRIDE as usize)` + `within_deadline()` break. Differential D26. The preprocessing at `:764-768` (filter + collect + sort over up to `MEMBER_STOP_ENTRIES = 1024` pending rows, `ebpf-common/src/lib.rs:953`) runs BEFORE the cap and is a debt candidate (§7), as is the uncharged held-tgid scan (`resolve_member_holds`, `:1609-1616`, twice per tick over a map capped at 8192 staged) |
 | 3.8 | `src/semantic_capture.rs:1432` `REFRESH_STRIDE = GRAPH_STRIDE` (alias) and `:1438` `REFRESH_ACCEPT_CREDITS = 512`; cost rule `:3180` (§1.12) | Stride-credit costing for cadence joins | `STRIDE`; the alias collapses, the 512 cap and cost rule stay |
 | 3.9 | `src/attach/inventory/capture.rs:2055` `INFO_RETURN_RETRY_PER_EXTEND = 64` (§1.7) | Per-extend visit allowance | `Credit::units(64)` (allowance, not the step, but numerically the stride) |
 | 3.10 | `src/semantics_objects/journal.rs:2132` `SCOPED_RECOVERY_SLICE = 64` (§1.3) | Recovery slice cap | `Credit::units(64)` slices |
@@ -102,7 +104,7 @@ allowance numbers; only the step merges.
 | 4.2 | Admit-closure builders (production): `identity.rs:1330` (`fstatfs`), `:1378` (`fstat`), `:1410` (`find_line`); `inventory_coordinator.rs:6732` (`metered_pid_generation`, `:6735` closure over holder `try_charge`); `scan.rs:7672` (`fstat`), `:8934` (`pread_once`), `:9038/:12709` (`readlink_once`); `scan_pass.rs:1329` (over `admit_resume_syscall`); `fanotify.rs:1540` (`MeteredFile::open`); `process.rs:1084` (`stat_path`), `:1357` (`read_record`), `:1373-1381` (`metered_pid_generation` over `pid_absent`), `:2067` (`poll_ready_once`) | Each buys its syscalls from its owner's counter through a `|| -> bool` closure | Each becomes `credit.io()` at the call: `Ok(permit)` buys the call, `Err(Exhausted)` refuses it. Differential D16 covers the debit pattern |
 | 4.3 | `src/discovery/scan_pass.rs:1307` `admit_resume_syscall`: `stopped_now().is_none() && collection_checkpoint(1)` — every resume/cursor-key/closing-bracket syscall is bought here first | Stop-latched single-unit admission | `try_unit()` on the pass credit behind the owner's stop latch (the latch stays policy) |
 | 4.4 | `semantics_objects::credit::Paid` (§1.2): sealed, `#[must_use]`, neither `Clone` nor `Copy`, consumed by leaf accessors | Unpayable reads must not compile | `IoPermit`: sealed, `#[must_use]`, neither `Clone` nor `Copy`, zero-sized, borrow-tied to its credit. Differential D2 |
-| 4.5 | `crates/manifest/src/identity.rs:449` `ProbeBudget` (`probe_expired`, `probe_allowed_io`, `probe_spend`, `probe_record_io`) + `:465` `UnboundedProbeBudget` (never expires, always spends); observer `BudgetAdapter` (`identity.rs:10401`, 1:1 delegation to `check_deadline_now` / `allowed_io` / `spend(1)` / `record_io`); test doubles `CountingBudget` (`:1050`), `RefusingBudget` (`:1071`, test-only) | Cross-crate probe accounting: expiry, byte allowance, unit spend, byte recording | `probe_spend` → `try_unit()`; `probe_expired` → `!within_deadline()`; `UnboundedProbeBudget` → `Credit::unpaced()` (D17). `probe_allowed_io` / `probe_record_io` are byte limits (§6, `ReadLimits` in the procfs lane, not credit) |
+| 4.5 | `crates/manifest/src/identity.rs:449` `ProbeBudget` (`probe_expired`, `probe_allowed_io`, `probe_spend`, `probe_record_io`) + `:465` `UnboundedProbeBudget` (never expires, always spends); observer `BudgetAdapter` (`identity.rs:10401`, 1:1 delegation to `check_deadline_now` / `allowed_io` / `spend(1)` / `record_io`); test doubles `CountingBudget` (`:1050`), `RefusingBudget` (`:1071`, test-only) | Cross-crate probe accounting: expiry, byte allowance, unit spend, byte recording | `probe_spend` → `try_unit()`; `probe_expired` → `!within_deadline()`; `UnboundedProbeBudget` → `Credit::unpaced(UnpacedReason::BudgetlessProbe)` (D17). `probe_allowed_io` / `probe_record_io` are byte limits (§6, `ReadLimits` in the procfs lane, not credit) |
 
 ## 5. Metered tables → `Metered` (wave-3 families)
 
@@ -112,7 +114,7 @@ debt list. Representative fields and their containers:
 
 | # | Family | Representative tables | Container today | Needs |
 |---|---|---|---|---|
-| 5.1 | Caller registry | `caller_registry.rs` module/caller/edge tables; `instance_input.rs` staged disposal cursor (`StagedDisposalCursor`, `:1873`); `joint_keyuse`, `assoc_fallback` reducers | `HashMap`/`BTreeMap` | `scan`/`scan_mut` for visits, `walk` for ordered resumable folds, `retain` for departures |
+| 5.1 | Caller registry | `caller_registry.rs` module/caller/edge tables; `instance_input.rs` staged disposal cursor (`StagedDisposalCursor`, `:1873`); `joint_keyuse`, `assoc_fallback` reducers | `HashMap`/`BTreeMap` | `scan`/`scan_mut` for visits, `walk` for ordered resumable folds, cursor `retain` for departures (ordered tables; hash tables convert — unordered resume is impossible, §9.11) |
 | 5.2 | Inventory coordinator | fold queue + pending sets (`provider_info.rs:510-517` pulls its queues through `InfoJoin`); close queue (`drain_close_queue`, `coordinator:8309`); holder pool | `VecDeque`, `BTreeSet`, `Cell` pool | `scan` for drains; `BTreeMap::walk` for key-ordered folds |
 | 5.3 | Engine views | retired-ID scans (`engine.rs:16535`, uncharged today → debt row, not a wrapper); cursor-phase slices (§3.1) | `Vec`/index maps | `walk` for the cursor phases; the retired-ID scan needs an index |
 | 5.4 | Journal / ledger / reservations | `ReservationTable` slots + intrusive chains (`reservations.rs:382`); `StagingLedger`; staged-disposal feeds | `Vec` + intrusive index | `scan` for sweeps (leaf units already charged via `LeafBudget`); bulk frees via `clear_memory_only` once items prove `MemoryOnly` |
@@ -122,10 +124,12 @@ debt list. Representative fields and their containers:
 | 5.8 | Joint machine / cadence | refresh queues, H0 staging, birth funnels (`machine.rs`, `semantic_capture.rs`) | `VecDeque`/`BTreeMap` | `scan` for service sweeps; `Cursor` for the cadence `HeldRefresh` stages |
 | 5.9 | Seal / key-use / edge | feed queues, preserved reducers, association fallbacks (`semantics_key_use.rs`, `semantics_edge.rs`) | `VecDeque`/maps | `scan` for disposal/poll sweeps |
 
-`Metered` deliberately has no `iter`/`values`/`keys`/`drain`
-without a credit, and `clear_memory_only` requires `MemoryOnly`
-items. Tables at or below 64 entries, index-only tables, and
-memory-only tables get census exemption rows instead of wrappers.
+`Metered` deliberately has no `iter`/`values`/`keys`/`drain`/`Clone`
+without a credit, and its `Debug` prints only the entry count
+(formatting entries would scan them for free). `clear_memory_only`
+requires `MemoryOnly` items. Tables at or below 64 entries,
+index-only tables, and memory-only tables get census exemption rows
+instead of wrappers.
 
 ## 6. Different shape (the crate must NOT serve these)
 
@@ -163,6 +167,9 @@ counter/index conversion:
 - `src/inventory/semantics.rs:876` `service_take_refresh_sweep` trait default (`_budget: &mut usize`, returns false) vs the real impl (§1.13).
 - `src/inventory/semantics/joint/machine.rs:375/410/421/431` `JointMachineIo` trait defaults (`_work: usize`, refuse) vs the Session impl (§1.19).
 - `src/discovery/engine.rs:16535` retired-ID scan against every module (no charge; needs an index, not a wrapper).
+- `src/discovery/member_stop.rs:764-768` pending-stop preprocessing: filter + collect + `sort_by_key` over up to 1024 pending rows before `.take(64)` — uncharged O(P log P) per tick on the run-tree path.
+- `src/discovery/member_stop.rs:1609-1616` held-member resolution: full `held` key collect + per-member state probe, twice per tick, over up to 8192 staged members — uncharged O(H) per call.
+- Audited neighbors that need no row: `service_learned_files_inner` (`engine.rs:28260`) walks all of `pending_learned` per tick, but the queue is capped at `LEARNED_FILES_PER_CAPTURE_CAP = 32` (exempt: bounded ≤ 64); `drain_deferred_hooks` (`inventory_coordinator.rs:11364`) charges every step through the holder pool.
 - Any further site the census or the permit rule finds.
 
 ## 8. API coverage: every public item has a caller
@@ -177,20 +184,23 @@ counter/index conversion:
 | `Credit::io` | §4.1–§4.2 (every metered-I/O call), §1.2 `pay` |
 | `Credit::available` | §2.1/§2.3 gates, §1.7 poll, §1.13/§4.2 pre-checks |
 | `Credit::within_deadline` | §1.7 window_open, §1.8 expired, §2.4 wall, §3.7 pass deadline, §4.5 probe_expired |
-| `Credit::spend_after` | §2.1 (34 sites), §2.3–§2.5 |
+| `Credit::spend_after` + `PostDebitSite` | §2.1 (34 sites → `JointMachine`), §2.3 (`LinkedDiscoveryPump`), §2.4 (`ReadyTick`), §2.5 (`InfoRetryCharge`) |
 | `Credit::spent` | §1.1/§1.4 (`spent <= budget`), §1.2 harvest, §1.7 spent, §1.18 spent, §2.4 taken, §6.13 tallies |
-| `Credit::remaining` | §1.1/§1.5/§1.10 zero-polls, §1.19/§2.1 quanta sizing, §1.20/§2.1 progress comparison |
+| `Credit::remaining` | §1.1/§1.5/§1.10 zero-polls, §1.19/§2.1 quanta sizing, §1.20/§2.1 progress comparison (`u32::MAX` sentinel on unbounded credits) |
 | `Credit::deadline` | §2.1 pass-down (`service_linked_live_discovery`, take-refresh sweep) |
 | `Credit::snapshot` | §1.15 `shard_shadow` (the only duplication) |
-| `Credit::unpaced` / `debt` | §4.5 unbounded budget / §7 debt rows |
+| `Credit::unpaced` + `UnpacedReason` | §4.5 unbounded budget (`BudgetlessProbe`); design one-shot paths (`Startup`, `Doctor`, `Inspect`, `Test`) |
+| `Credit::debt` + `DebtSite` | §7 debt rows (one variant per listed site) |
 | `Exhausted` | Every refusal above; maps into §6.19 outcomes |
 | `IoPermit` | §4.1–§4.4 (consumed by one I/O call each) |
 | `Clock` / `Monotonic` / `ManualClock` | Default clock / real clock / injected clocks (§1.7/§1.8/§1.12/§2.2) |
 | `Stride::new` / `used` / `spend_within` / `unit` | §3.2 (`FoldStride`), §3.3 (`cert_unit`), §3.7 intake, §3.13 row admits |
 | `test_hook::{hold, fire, VisitHookGuard}` | §3.14 twins |
-| `Metered::{new, scan, scan_mut, retain, clear_memory_only}` | §5.1–§5.9 walks, sweeps, departs, bulk frees |
+| `Metered::{new, scan, scan_mut, clear_memory_only}` | §5.1–§5.9 walks, sweeps, bulk frees |
 | `Metered::{get, get_mut, insert, remove, entry, contains, len, is_empty, first, pop_first, ...}` | §5 point operations (free, forwarded unchanged) |
 | `Metered::<BTreeMap>::walk` + `Cursor` | §5.3/§5.5 ordered resumable walks (§3.1 slices, `InfoFoldCursor`) |
+| ordered `retain` + `Cursor`/`IndexCursor` | §5.1/§5.5/§5.9 departure sweeps that outgrow one allowance (resumable; hash tables convert, §9.11) |
+| `Metered` bounded `Debug`, no `Clone` | §5 diagnostics without entry scans; whole-table copies go through charged walks |
 | `Step` / `Walk` | §5 walk control and outcomes |
 | `Table` | §5.1–§5.9 (the six sealed containers) |
 | `MemoryOnly` | §5.4 bulk frees (`clear_memory_only` bounds) |
@@ -225,21 +235,38 @@ pinned by a differential test:
    `&self`; credit holders take `&mut Credit`. Call sites change borrow
    shape at switch-over (no verdict change). `SharedCollectionWork`
    keeps its mutex.
-6. **Site tags deferred.** `spend_after`, `unpaced` and `debt` take no
-   site tag yet; the `PostDebitSite` / unpaced / debt registries
-   (checked-in tables that may only shrink) arrive with the wave-3
-   census. §2.1 lists the 34 future `PostDebitSite` rows; §7 the debt
-   rows.
+6. **Site tokens present; checked-in tables wave-3.** `spend_after`,
+   `unpaced` and `debt` take `PostDebitSite` / `UnpacedReason` /
+   `DebtSite` tokens whose initial variants are the rows of §2, §4.5
+   and §7. The checked-in tables that may only shrink (exact call-site
+   rows with census evidence) arrive with the wave-3 census; the enums
+   are non-exhaustive so rows can be refined.
 7. **Snapshot is explicit.** `shard_shadow` clones its budget today
    (`scan.rs:8743`); the ported owner calls `snapshot()`, the only
    duplication point, so previews stay greppable.
-8. **`retain` is all-or-nothing.** `std::retain` cannot stop partway;
-   `Metered::retain` pre-debits the whole table up front and reports
-   `Yielded` without dropping when short. Same visible result as a
-   fully-paid in-tree retain; short-credit retries start whole instead
-   of resuming mid-table.
+8. **`retain` resumes from a cursor.** Ordered tables (`BTreeMap`,
+   `BTreeSet`) retain by key cursor, index tables (`Vec`, `VecDeque`)
+   by position cursor; every pass consumes at least one undecided
+   entry per unit spent, so a table larger than one allowance finishes
+   over passes. Paid entries are always decided in their own pass, so
+   none is double-charged. Index cursors forbid insert/remove below
+   the cursor between passes (appending is safe); key cursors forbid
+   inserting at or before the cursor.
 9. **Sets have shared `ItemMut`.** Set elements cannot be mutably
    borrowed; `scan_mut` over a set visits shared references (the
-   `&mut self` still proves exclusive table access for `retain`-style
-   callers that split visit and mutate phases).
+   `&mut self` still proves exclusive table access for callers that
+   split visit and mutate phases).
+10. **Unbounded is structural.** `unpaced()` and `debt()` carry no
+    unit counter (not `u32::MAX`), so no amount of spending exhausts
+    them; `remaining()` reports `u32::MAX` as a readout sentinel and
+    `spent()` still counts. Attaching a deadline to an unbounded
+    credit contradicts its contract and panics in debug builds; no
+    caller needs that combination.
+11. **No hash `retain`.** `HashMap`/`HashSet` offer no `retain`:
+    without an order there is no bounded resume position (a retry
+    re-collects the same prefix; distinguishing decided entries needs
+    unbounded state or reordering), and an all-or-nothing retain
+    starves any table larger than one allowance. Departure-swept
+    hash tables convert to an ordered container or an index at the
+    census instead of wrapping a starving API.
 

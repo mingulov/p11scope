@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # case: scrub
-# input => recorded outcome (from the transcription)
+# input => recorded outcome (oracle-backed; SKIP lines and
+# leader-n/joint-s sample fields stay transcription-counted; see ORACLE.md)
 d=10 ops=G => v=1 r=256 n=1
 d=0 ops=G => v=0 r=257 n=1
 d=-2 ops=G => v=0 r=257 n=1

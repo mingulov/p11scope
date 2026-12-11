@@ -221,62 +221,63 @@ fn d14_scan_counter() {
 /// The credit-driven fold skeleton: the same control flow as
 /// `FoldStepT`, with the local `remaining` replaced by a credit.
 struct FoldStepP {
-    queue: usize,
-    cursor: Option<FoldPhase>,
-    takes: Vec<u32>,
-    take_at: usize,
+    queue: std::collections::VecDeque<(u32, u32)>,
+    cursor: Option<(FoldPhase, u32, u32)>,
     visits: u64,
 }
 
 impl FoldStepP {
-    fn new(queue: usize, takes: Vec<u32>) -> Self {
+    fn new(callers: Vec<(u32, u32)>) -> Self {
         Self {
-            queue,
+            queue: callers.into(),
             cursor: None,
-            takes,
-            take_at: 0,
             visits: 0,
         }
     }
 
-    fn next_take(&mut self, quota: u32) -> u32 {
-        let available = self.takes.get(self.take_at).copied().unwrap_or(0);
-        self.take_at += 1;
-        available.min(quota)
-    }
-
-    fn fold_step(&mut self, credit: &mut Credit) -> (bool, u64) {
+    fn fold_step(&mut self, credit: &mut Credit) -> bool {
         loop {
             if credit.remaining() == 0 {
                 break;
             }
             if self.cursor.is_none() {
-                let Some(left) = self.queue.checked_sub(1) else {
-                    return (false, credit.spent());
+                let Some((tokens, mechanisms)) = self.queue.pop_front() else {
+                    return false;
                 };
-                self.queue = left;
-                self.cursor = Some(FoldPhase::Tokens);
+                self.cursor = Some((FoldPhase::Tokens, tokens, mechanisms));
             }
             let quota = credit.remaining();
-            let took = self.next_take(quota);
+            let Some((phase, tokens, mechanisms)) = &mut self.cursor else {
+                return !self.queue.is_empty();
+            };
+            let left = match phase {
+                FoldPhase::Tokens => tokens,
+                FoldPhase::Mechanisms => mechanisms,
+            };
+            let took = (*left).min(quota);
+            *left -= took;
             self.visits += took as u64;
             credit.try_units(took.max(1)).expect("took fits the quota");
             match self.cursor {
-                Some(FoldPhase::Tokens) if took < quota => {
-                    self.cursor = Some(FoldPhase::Mechanisms);
+                Some((FoldPhase::Tokens, _, _)) if took < quota => {
+                    let (_, tokens, mechanisms) = self.cursor.take().unwrap();
+                    self.cursor = Some((FoldPhase::Mechanisms, tokens, mechanisms));
                 }
-                Some(FoldPhase::Mechanisms) if took < quota => {
+                Some((FoldPhase::Mechanisms, _, _)) if took < quota => {
                     self.cursor = None;
                 }
                 _ => {}
             }
         }
-        (self.cursor.is_some() || self.queue > 0, credit.spent())
+        self.cursor.is_some() || !self.queue.is_empty()
     }
 }
 
-/// Input: `bound={} queue={} takes={t1,t2,...}`.
-/// Outcome: `more={0|1} charged={} visits={}`.
+/// Input: `bound={} passes={n} callers={t1,m1;t2,m2;...}` (per-caller
+/// token/mechanism row counts; empty means no callers). Each pass runs
+/// one step with a fresh `bound` credit.
+/// Outcome: `more={0|1} visits={total} splits={d0,d1,...}` (per-pass
+/// visit deltas).
 fn d15_run(input: &str, ported: bool) -> String {
     let get = |key: &str| -> &str {
         input
@@ -287,54 +288,84 @@ fn d15_run(input: &str, ported: bool) -> String {
             .unwrap()
     };
     let bound: usize = get("bound=").parse().unwrap();
-    let queue: usize = get("queue=").parse().unwrap();
-    let takes: Vec<usize> = if get("takes=").is_empty() {
+    let passes: usize = get("passes=").parse().unwrap();
+    let callers: Vec<(usize, usize)> = if get("callers=").is_empty() {
         Vec::new()
     } else {
-        get("takes=")
-            .split(',')
-            .map(|n| n.parse().unwrap())
+        get("callers=")
+            .split(';')
+            .map(|pair| {
+                let (t, m) = pair.split_once(',').unwrap();
+                (t.parse().unwrap(), m.parse().unwrap())
+            })
             .collect()
     };
-    let (more, charged, visits) = if ported {
-        let takes32: Vec<u32> = takes.iter().map(|t| *t as u32).collect();
-        let mut fold = FoldStepP::new(queue, takes32);
-        let mut credit = Credit::units(bound as u32);
-        let (more, spent) = fold.fold_step(&mut credit);
-        (more, spent, fold.visits)
+    let (more, visits, splits) = if ported {
+        let callers32: Vec<(u32, u32)> = callers
+            .iter()
+            .map(|(t, m)| (*t as u32, *m as u32))
+            .collect();
+        let mut fold = FoldStepP::new(callers32);
+        let mut splits = Vec::new();
+        let mut more = false;
+        for _ in 0..passes {
+            let before = fold.visits;
+            let mut credit = Credit::units(bound as u32);
+            more = fold.fold_step(&mut credit);
+            splits.push(fold.visits - before);
+            if !more {
+                break;
+            }
+        }
+        (more, fold.visits, splits)
     } else {
-        let mut fold = FoldStepT::new(queue, takes);
-        let (more, charged) = fold.fold_step(bound);
-        (more, charged, fold.visits)
+        let mut fold = FoldStepT::new(callers);
+        let mut splits = Vec::new();
+        let mut more = false;
+        for _ in 0..passes {
+            let before = fold.visits;
+            more = fold.fold_step(bound);
+            splits.push(fold.visits - before);
+            if !more {
+                break;
+            }
+        }
+        (more, fold.visits, splits)
     };
-    format!("more={} charged={charged} visits={visits}", u8::from(more))
+    let splits = splits
+        .iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("more={} visits={visits} splits={splits}", u8::from(more))
 }
 
 fn d15_inputs() -> Vec<String> {
     let mut inputs = vec![
-        "bound=0 queue=0 takes=".into(),
-        "bound=0 queue=5 takes=10,10".into(),
-        "bound=64 queue=0 takes=".into(),
-        "bound=64 queue=1 takes=64,64".into(),
-        "bound=64 queue=1 takes=65,65".into(),
-        "bound=64 queue=1 takes=63,63".into(),
-        "bound=64 queue=1 takes=0,0".into(),
-        "bound=64 queue=4096 takes=0,0,0,0".into(),
-        "bound=1 queue=1 takes=1".into(),
-        "bound=2 queue=1 takes=1,1".into(),
-        "bound=3 queue=2 takes=1,1,1,1".into(),
-        "bound=128 queue=3 takes=64,64,64,64,64,64".into(),
+        "bound=0 passes=1 callers=".into(),
+        "bound=64 passes=1 callers=".into(),
+        "bound=64 passes=2 callers=64,64".into(),
+        "bound=64 passes=3 callers=65,65".into(),
+        "bound=64 passes=2 callers=63,63".into(),
+        "bound=64 passes=3 callers=100,0".into(),
+        "bound=64 passes=3 callers=0,100".into(),
+        "bound=64 passes=2 callers=0,0".into(),
+        "bound=64 passes=5 callers=0,0;0,0;0,0".into(),
+        "bound=1 passes=3 callers=1,1".into(),
+        "bound=2 passes=4 callers=1,1;1,1".into(),
+        "bound=64 passes=10 callers=500,500".into(),
+        "bound=128 passes=4 callers=200,200;50,0".into(),
     ];
     let mut rng = Rng::new(0xD15);
     for _ in 0..16 {
-        let takes: Vec<String> = (0..rng.below(8))
-            .map(|_| rng.amount(130).to_string())
+        let callers: Vec<String> = (0..rng.below(4))
+            .map(|_| format!("{},{}", rng.amount(140), rng.amount(140)))
             .collect();
         inputs.push(format!(
-            "bound={} queue={} takes={}",
+            "bound={} passes={} callers={}",
             rng.amount(140),
-            rng.below(6),
-            takes.join(",")
+            1 + rng.below(6),
+            callers.join(";")
         ));
     }
     inputs
@@ -349,14 +380,14 @@ fn d15_fold_skeleton() {
     let mut rng = Rng::new(0xD115);
     let live: Vec<String> = (0..250)
         .map(|_| {
-            let takes: Vec<String> = (0..rng.below(10))
-                .map(|_| rng.amount(140).to_string())
+            let callers: Vec<String> = (0..rng.below(4))
+                .map(|_| format!("{},{}", rng.amount(140), rng.amount(140)))
                 .collect();
             format!(
-                "bound={} queue={} takes={}",
+                "bound={} passes={} callers={}",
                 rng.amount(140),
-                rng.below(6),
-                takes.join(",")
+                1 + rng.below(6),
+                callers.join(";")
             )
         })
         .collect();
@@ -367,12 +398,14 @@ fn d15_fold_skeleton() {
 
 // --- D17: UnboundedProbeBudget ----------------------------------------------------------
 /// Input: `ops={E|S,...}` (`E` = expired?, `S` = spend).
-/// Outcome: `v={bits} r={remaining} s={spent}`.
+/// Outcome: `v={bits}`. Neither side counts: the in-tree budget has no
+/// counter and the ported credit has none either; the contract under
+/// test is verdicts only (never expires, always spends).
 fn d17_run(input: &str, ported: bool) -> String {
     let ops = input.strip_prefix("ops=").unwrap();
     let mut verdicts = Vec::new();
-    let (remaining, spent) = if ported {
-        let mut credit = Credit::unpaced();
+    if ported {
+        let mut credit = Credit::unpaced(scopekit_credit::UnpacedReason::BudgetlessProbe);
         for op in ops.split(',') {
             if op == "E" {
                 verdicts.push(!credit.within_deadline());
@@ -380,22 +413,17 @@ fn d17_run(input: &str, ported: bool) -> String {
                 verdicts.push(credit.try_unit().is_ok());
             }
         }
-        (credit.remaining() as u64, credit.spent())
     } else {
         let mut budget = UnboundedT;
-        let (mut remaining, mut spent) = (u32::MAX as u64, 0u64);
         for op in ops.split(',') {
             if op == "E" {
                 verdicts.push(budget.expired());
             } else {
                 verdicts.push(budget.spend());
-                remaining -= 1;
-                spent += 1;
             }
         }
-        (remaining, spent)
-    };
-    format!("v={} r={remaining} s={spent}", vectors::bits(&verdicts))
+    }
+    format!("v={}", vectors::bits(&verdicts))
 }
 
 #[test]
@@ -405,6 +433,7 @@ fn d17_unpaced() {
         "ops=S".to_string(),
         "ops=E,S,E,S".to_string(),
         format!("ops={}", ["S"; 100].join(",")),
+        format!("ops=E,{}", ["S"; 1000].join(",")),
     ];
     vectors::check(
         "unpaced",
@@ -502,7 +531,7 @@ fn d22_run(input: &str, ported: bool) -> String {
             .with_deadline(base + std::time::Duration::from_millis(wall));
         // The site spends per quantum; `spent()` replaces `taken`.
         let taken32 = u32::try_from(taken).unwrap_or(u32::MAX);
-        credit.spend_after(taken32);
+        credit.spend_after(taken32, scopekit_credit::PostDebitSite::ReadyTick);
         clock.advance(std::time::Duration::from_millis(elapsed));
         !credit.available()
     } else {

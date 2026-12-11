@@ -1,32 +1,37 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # case: rows64
-# input => recorded outcome (from the transcription)
-budget=0 rows=0 => done=1 rows=0 adm=0 left=0
-budget=0 rows=1 => done=1 rows=1 adm=0 left=0
-budget=0 rows=63 => done=1 rows=63 adm=0 left=0
-budget=0 rows=64 => done=0 rows=64 adm=0 left=0
-budget=0 rows=65 => done=0 rows=64 adm=0 left=0
-budget=1 rows=63 => done=1 rows=63 adm=0 left=1
-budget=1 rows=64 => done=1 rows=64 adm=1 left=0
-budget=1 rows=65 => done=1 rows=65 adm=1 left=0
-budget=1 rows=128 => done=0 rows=128 adm=1 left=0
-budget=2 rows=128 => done=1 rows=128 adm=2 left=0
-budget=2 rows=129 => done=1 rows=129 adm=2 left=0
-budget=3 rows=1000 => done=0 rows=256 adm=3 left=0
-budget=5 rows=2 => done=1 rows=2 adm=0 left=5
-budget=10 rows=3 => done=1 rows=3 adm=0 left=10
-budget=2 rows=275 => done=0 rows=192 adm=2 left=0
-budget=0 rows=689 => done=0 rows=64 adm=0 left=0
-budget=9 rows=514 => done=1 rows=514 adm=8 left=1
-budget=2 rows=64 => done=1 rows=64 adm=1 left=1
-budget=0 rows=355 => done=0 rows=64 adm=0 left=0
-budget=9 rows=385 => done=1 rows=385 adm=6 left=3
-budget=3 rows=55 => done=1 rows=55 adm=0 left=3
-budget=4 rows=154 => done=1 rows=154 adm=2 left=2
-budget=7 rows=460 => done=1 rows=460 adm=7 left=0
-budget=5 rows=441 => done=0 rows=384 adm=5 left=0
-budget=8 rows=63 => done=1 rows=63 adm=0 left=8
-budget=0 rows=0 => done=1 rows=0 adm=0 left=0
-budget=6 rows=621 => done=0 rows=448 adm=6 left=0
-budget=7 rows=523 => done=0 rows=512 adm=7 left=0
+# input => recorded outcome (oracle-backed; SKIP lines and
+# leader-n/joint-s sample fields stay transcription-counted; see ORACLE.md)
+budget=0 rows=0 => done=0 rows=0 adm=0 left=0
+budget=1 rows=0 => done=0 rows=0 adm=1 left=0
+budget=2 rows=0 => done=0 rows=0 adm=2 left=0
+budget=3 rows=0 => done=1 rows=0 adm=3 left=0
+budget=2 rows=1 => done=0 rows=0 adm=2 left=0
+budget=3 rows=1 => done=0 rows=1 adm=3 left=0
+budget=4 rows=1 => done=1 rows=1 adm=4 left=0
+budget=4 rows=64 => done=0 rows=64 adm=4 left=0
+budget=5 rows=64 => done=1 rows=64 adm=5 left=0
+budget=5 rows=65 => done=1 rows=65 adm=5 left=0
+budget=6 rows=128 => done=1 rows=128 adm=6 left=0
+budget=7 rows=256 => done=0 rows=256 adm=7 left=0
+budget=8 rows=256 => done=1 rows=256 adm=8 left=0
+budget=8 rows=257 => done=0 rows=257 adm=8 left=0
+budget=9 rows=257 => done=1 rows=257 adm=9 left=0
+budget=10 rows=1000 => done=0 rows=448 adm=10 left=0
+budget=13 rows=2 => done=1 rows=2 adm=4 left=9
+budget=5 rows=3 => done=1 rows=3 adm=4 left=1
+budget=2 rows=275 => done=0 rows=0 adm=2 left=0
+budget=0 rows=689 => done=0 rows=0 adm=0 left=0
+budget=7 rows=514 => done=0 rows=256 adm=7 left=0
+budget=2 rows=64 => done=0 rows=0 adm=2 left=0
+budget=0 rows=355 => done=0 rows=0 adm=0 left=0
+budget=9 rows=385 => done=0 rows=384 adm=9 left=0
+budget=22 rows=55 => done=1 rows=55 adm=4 left=18
+budget=6 rows=154 => done=1 rows=154 adm=6 left=0
+budget=23 rows=460 => done=1 rows=460 adm=12 left=11
+budget=13 rows=441 => done=1 rows=441 adm=11 left=2
+budget=13 rows=63 => done=1 rows=63 adm=4 left=9
+budget=12 rows=0 => done=1 rows=0 adm=3 left=9
+budget=15 rows=621 => done=1 rows=621 adm=15 left=0
+budget=21 rows=523 => done=1 rows=523 adm=14 left=7

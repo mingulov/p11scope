@@ -9,10 +9,15 @@
 //! one exception (`LeaderExitReadBudget::spend`, time first) reaches the
 //! same verdicts and differs only in instrumented-clock sample counts.
 //! See `CALLERS.md` for the per-site map.
+//!
+//! Boundedness is structural, not a large number: [`Credit::unpaced`]
+//! and [`Credit::debt`] construct credits with no unit counter at all,
+//! so no amount of spending can exhaust them.
 
 use std::time::Instant;
 
 use crate::clock::{Clock, Monotonic};
+use crate::sites::{DebtSite, PostDebitSite, UnpacedReason};
 
 /// A credit refused: no units left, or the deadline passed.
 ///
@@ -41,12 +46,23 @@ pub struct IoPermit<'c> {
     _credit: std::marker::PhantomData<&'c ()>,
 }
 
+/// What a credit debits against: either a finite allowance or an
+/// unbounded row with its provenance. There is no finite value that
+/// means "infinite": the unbounded variants carry no counter, so they
+/// cannot underflow, saturate, or refuse on units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    Units(u32),
+    Unpaced(UnpacedReason),
+    Debt(DebtSite),
+}
+
 /// One slice of bounded work: a number of units, sometimes with a
 /// deadline. Not `Clone`, so an allowance cannot be duplicated by
 /// accident; the one deliberate copy is [`Credit::snapshot`], which
 /// exists for the confirm protocol's preview-then-replay shadow.
 pub struct Credit<C: Clock = Monotonic> {
-    remaining: u32,
+    bound: Bound,
     spent: u64,
     deadline: Option<Instant>,
     clock: C,
@@ -55,7 +71,7 @@ pub struct Credit<C: Clock = Monotonic> {
 impl<C: Clock> std::fmt::Debug for Credit<C> {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.debug_struct("Credit")
-            .field("remaining", &self.remaining)
+            .field("bound", &self.bound)
             .field("spent", &self.spent)
             .field("deadline", &self.deadline)
             .finish_non_exhaustive()
@@ -67,31 +83,35 @@ impl Credit<Monotonic> {
     /// own number; no number changes at switch-over.
     pub fn units(n: u32) -> Self {
         Self {
-            remaining: n,
+            bound: Bound::Units(n),
             spent: 0,
             deadline: None,
             clock: Monotonic,
         }
     }
 
-    /// An allowance for one-shot paths (startup, `doctor`, `inspect`,
-    /// tests): it never refuses. Every production use is a row in the
-    /// checked-in unpaced table (file, function, reason).
-    pub fn unpaced() -> Self {
-        Self::unlimited()
-    }
-
-    /// An allowance for a main-loop site that has no charge today and
-    /// needs new resumable logic to get one: it never refuses, and the
-    /// site gets a row in `architecture/pacing-debt.toml` instead of a
-    /// silent conversion. The table may only shrink.
-    pub fn debt() -> Self {
-        Self::unlimited()
-    }
-
-    fn unlimited() -> Self {
+    /// An allowance for one-shot paths carrying `reason`: it has no unit
+    /// counter and no deadline, so it never refuses, however much is
+    /// spent through it. Every production use is a row in the checked-in
+    /// unpaced table (file, function, reason).
+    pub fn unpaced(reason: UnpacedReason) -> Self {
         Self {
-            remaining: u32::MAX,
+            bound: Bound::Unpaced(reason),
+            spent: 0,
+            deadline: None,
+            clock: Monotonic,
+        }
+    }
+
+    /// An allowance for the main-loop site `site`, which has no charge
+    /// today and needs new resumable logic to get one: it has no unit
+    /// counter and no deadline, so it never refuses, however much is
+    /// spent through it. The site gets a row in
+    /// `architecture/pacing-debt.toml` instead of a silent conversion.
+    /// The table may only shrink.
+    pub fn debt(site: DebtSite) -> Self {
+        Self {
+            bound: Bound::Debt(site),
             spent: 0,
             deadline: None,
             clock: Monotonic,
@@ -105,7 +125,7 @@ impl<C: Clock> Credit<C> {
     /// cadence service clock).
     pub fn units_on(n: u32, clock: C) -> Self {
         Self {
-            remaining: n,
+            bound: Bound::Units(n),
             spent: 0,
             deadline: None,
             clock,
@@ -114,17 +134,19 @@ impl<C: Clock> Credit<C> {
 
     /// Charge one unit before its work. Returns [`Exhausted`] WITHOUT
     /// charging when no units remain or the deadline passed: the caller
-    /// must yield without performing the work.
+    /// must yield without performing the work. Unbounded credits have no
+    /// units to run out of and always admit.
     #[inline]
     pub fn try_unit(&mut self) -> Result<(), Exhausted> {
-        if self.remaining == 0 {
+        if let Bound::Units(remaining) = self.bound
+            && remaining == 0
+        {
             return Err(Exhausted);
         }
         if !self.within_deadline() {
             return Err(Exhausted);
         }
-        self.remaining -= 1;
-        self.spent = self.spent.saturating_add(1);
+        self.debit(1);
         Ok(())
     }
 
@@ -134,17 +156,28 @@ impl<C: Clock> Credit<C> {
     /// `n` remain or the deadline passed: the caller must yield without
     /// starting the region (retry with a fresh credit). Overcharges when
     /// the region uses fewer than `n` (`reads <= spent` still holds).
+    /// Unbounded credits always admit.
     #[inline]
     pub fn try_units(&mut self, n: u32) -> Result<(), Exhausted> {
-        if n > self.remaining {
+        if let Bound::Units(remaining) = self.bound
+            && n > remaining
+        {
             return Err(Exhausted);
         }
         if !self.within_deadline() {
             return Err(Exhausted);
         }
-        self.remaining -= n;
-        self.spent = self.spent.saturating_add(u64::from(n));
+        self.debit(n);
         Ok(())
+    }
+
+    /// Debit `n` units after the checks passed. Unbounded credits have no
+    /// counter to move; every credit counts the debit in `spent`.
+    fn debit(&mut self, n: u32) {
+        if let Bound::Units(remaining) = &mut self.bound {
+            *remaining -= n;
+        }
+        self.spent = self.spent.saturating_add(u64::from(n));
     }
 
     /// Pre-debit one unit for one I/O call. The returned permit pays for
@@ -157,12 +190,12 @@ impl<C: Clock> Credit<C> {
         })
     }
 
-    /// Whether a unit of work may start: units remain and the deadline
-    /// (if any) has not passed. For the listed post-debit sites, which
-    /// check first and spend after.
+    /// Whether a unit of work may start: units remain (or the credit is
+    /// unbounded) and the deadline (if any) has not passed. For the
+    /// listed post-debit sites, which check first and spend after.
     #[inline]
     pub fn available(&self) -> bool {
-        self.remaining != 0 && self.within_deadline()
+        !matches!(self.bound, Bound::Units(0)) && self.within_deadline()
     }
 
     /// Whether the deadline (if any) has not passed, regardless of the
@@ -173,31 +206,43 @@ impl<C: Clock> Credit<C> {
         self.deadline.is_none_or(|at| self.clock.now() < at)
     }
 
-    /// Spend `n` units after the work, for the listed post-debit sites
+    /// Spend `n` units after the work at the listed post-debit `site`
     /// (the joint machine, the linked-discovery pump). Never refuses:
-    /// past zero it saturates, like the in-tree post-debit spend. The
-    /// site list may only shrink; moving a site to pre-debit is a
-    /// behaviour-delta row, not a silent clean-up.
+    /// past zero a bounded credit saturates, like the in-tree post-debit
+    /// spend; an unbounded credit only counts. The site list may only
+    /// shrink; moving a site to pre-debit is a behaviour-delta row, not
+    /// a silent clean-up.
+    ///
+    /// The site names the checked-in row this spend belongs to. One
+    /// budget has many spender call sites over its life, so no single
+    /// row is stored; the token is enforced at the call site.
     #[inline]
-    pub fn spend_after(&mut self, n: u32) {
-        self.remaining = self.remaining.saturating_sub(n);
+    pub fn spend_after(&mut self, n: u32, site: PostDebitSite) {
+        let _ = site;
+        if let Bound::Units(remaining) = &mut self.bound {
+            *remaining = remaining.saturating_sub(n);
+        }
         self.spent = self.spent.saturating_add(u64::from(n));
     }
 
     /// Units debited through this credit, pre- and post-debit alike.
-    /// For pre-debit-only credits this is `initial - remaining`, so the
-    /// in-tree `spent <= budget` bounds hold unchanged.
+    /// For pre-debit-only bounded credits this is `initial - remaining`,
+    /// so the in-tree `spent <= budget` bounds hold unchanged.
     #[inline]
     pub fn spent(&self) -> u64 {
         self.spent
     }
 
-    /// Units still chargeable. Quanta size themselves from this
-    /// (`remaining.min(STRIDE)`), and pass-down callers compare it
-    /// before and after to detect progress.
+    /// Units still chargeable, or `u32::MAX` for an unbounded credit
+    /// (a readout sentinel: the credit itself has no counter to exhaust).
+    /// Quanta size themselves from this (`remaining().min(STRIDE)`), and
+    /// pass-down callers compare it before and after to detect progress.
     #[inline]
     pub fn remaining(&self) -> u32 {
-        self.remaining
+        match self.bound {
+            Bound::Units(remaining) => remaining,
+            Bound::Unpaced(_) | Bound::Debt(_) => u32::MAX,
+        }
     }
 
     /// The deadline, if any, for pass-down callers that check the window
@@ -211,13 +256,20 @@ impl<C: Clock> Credit<C> {
 impl<C: Clock> Credit<C> {
     /// Attach a deadline: no unit starts at or past `at`. The clock is
     /// read as often as the site reads it today (once per gate), no more.
+    /// Only bounded credits take deadlines; an unbounded credit with a
+    /// deadline could refuse, which contradicts its contract, so that
+    /// combination is a programming error (caught in debug builds).
     pub fn with_deadline(mut self, at: Instant) -> Self {
+        debug_assert!(
+            matches!(self.bound, Bound::Units(_)),
+            "deadlines on unbounded credits contradict the never-refuses contract"
+        );
         self.deadline = Some(at);
         self
     }
 
-    /// An explicit preview copy: the same remaining units, spent count,
-    /// deadline and clock reading. This is the ONLY way to duplicate an
+    /// An explicit preview copy: the same bound, spent count, deadline
+    /// and clock reading. This is the ONLY way to duplicate an
     /// allowance, and it exists for one protocol: the confirm path's
     /// shadow budget, which spends exactly as the real budget would and
     /// publishes nothing (the replay decides). Anything else that wants
@@ -227,7 +279,7 @@ impl<C: Clock> Credit<C> {
         C: Clone,
     {
         Self {
-            remaining: self.remaining,
+            bound: self.bound,
             spent: self.spent,
             deadline: self.deadline,
             clock: self.clock.clone(),
@@ -348,9 +400,9 @@ mod tests {
     #[test]
     fn spend_after_saturates_and_never_refuses() {
         let mut credit = Credit::units(3);
-        credit.spend_after(2);
+        credit.spend_after(2, PostDebitSite::JointMachine);
         assert_eq!((credit.remaining(), credit.spent()), (1, 2));
-        credit.spend_after(5);
+        credit.spend_after(5, PostDebitSite::JointMachine);
         assert_eq!(
             (credit.remaining(), credit.spent()),
             (0, 7),
@@ -360,20 +412,79 @@ mod tests {
     }
 
     #[test]
-    fn unpaced_and_debt_never_refuse() {
-        let mut free = Credit::unpaced();
+    fn unpaced_and_debt_never_refuse_no_matter_how_much_is_spent() {
+        // Unbounded credits carry no counter: spending u32::MAX units
+        // (the old finite simulation's entire range) changes nothing
+        // about the next debit.
+        let mut free = Credit::unpaced(UnpacedReason::BudgetlessProbe);
         assert!(free.available() && free.within_deadline());
-        assert_eq!(free.try_units(u32::MAX - 1), Ok(()));
-        assert_eq!(free.io().map(|_| ()), Ok(()));
-        assert_eq!(free.remaining(), 0);
-        // u32::MAX units spent: only a never-refusing credit gets here.
+        free.spend_after(u32::MAX, PostDebitSite::JointMachine);
         assert_eq!(free.spent(), u64::from(u32::MAX));
+        assert_eq!(
+            free.remaining(),
+            u32::MAX,
+            "the readout stays at the sentinel: there is no counter"
+        );
+        assert!(free.available(), "still available past u32::MAX spent");
+        assert_eq!(
+            free.try_unit(),
+            Ok(()),
+            "a debit after u32::MAX spent still succeeds"
+        );
+        assert_eq!(
+            free.try_units(u32::MAX),
+            Ok(()),
+            "a full-range region still admits"
+        );
+        assert!(
+            free.io().is_ok(),
+            "a permit after u32::MAX spent still mints"
+        );
 
-        let mut owed = Credit::debt();
+        let mut owed = Credit::debt(DebtSite::RetiredIdScan);
+        owed.spend_after(u32::MAX, PostDebitSite::JointMachine);
         assert!(owed.available());
-        owed.spend_after(u32::MAX);
-        assert_eq!(owed.remaining(), 0);
-        assert_eq!(owed.spent(), u64::from(u32::MAX));
+        assert_eq!(owed.try_unit(), Ok(()));
+        assert_eq!(owed.remaining(), u32::MAX);
+
+        // Every listed row constructs: the token names the row, and no
+        // row refuses.
+        for reason in [
+            UnpacedReason::Startup,
+            UnpacedReason::Doctor,
+            UnpacedReason::Inspect,
+            UnpacedReason::Test,
+            UnpacedReason::BudgetlessProbe,
+        ] {
+            let mut credit = Credit::unpaced(reason);
+            assert_eq!(credit.try_unit(), Ok(()));
+        }
+        for site in [
+            DebtSite::EngineRetirementDefault,
+            DebtSite::TakeRefreshDefault,
+            DebtSite::JointMachineDefault,
+            DebtSite::RetiredIdScan,
+        ] {
+            let mut credit = Credit::debt(site);
+            assert_eq!(credit.try_unit(), Ok(()));
+        }
+        for site in [
+            PostDebitSite::JointMachine,
+            PostDebitSite::LinkedDiscoveryPump,
+            PostDebitSite::ReadyTick,
+            PostDebitSite::InfoRetryCharge,
+        ] {
+            let mut credit = Credit::units(1);
+            credit.spend_after(1, site);
+            assert_eq!(credit.remaining(), 0);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "never-refuses contract")]
+    fn deadline_on_an_unbounded_credit_panics_in_debug() {
+        let _ = Credit::debt(DebtSite::RetiredIdScan).with_deadline(Instant::now());
     }
 
     #[test]
@@ -391,6 +502,10 @@ mod tests {
             (3, 1),
             "the shadow spends its own copy; the replay decides"
         );
+        let owed = Credit::debt(DebtSite::RetiredIdScan);
+        let twin = owed.snapshot();
+        assert_eq!(twin.remaining(), u32::MAX);
+        assert!(twin.available(), "snapshots keep unboundedness");
     }
 
     #[test]
@@ -398,5 +513,18 @@ mod tests {
         let error: Box<dyn std::error::Error> = Box::new(Exhausted);
         assert_eq!(error.to_string(), "work credit exhausted");
         assert_eq!(Exhausted, Exhausted);
+    }
+
+    #[test]
+    fn debug_names_the_bound_without_a_clock_bound() {
+        let text = format!("{:?}", Credit::units(7));
+        assert!(text.contains("Units(7)"), "bounded: {text}");
+        assert!(text.contains("spent: 0"), "spent: {text}");
+        let text = format!("{:?}", Credit::debt(DebtSite::EngineRetirementDefault));
+        assert!(text.contains("Debt("), "provenance shows: {text}");
+        assert!(
+            text.contains("EngineRetirementDefault"),
+            "row shows: {text}"
+        );
     }
 }

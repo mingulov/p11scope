@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # case: leader
-# input => recorded outcome (from the transcription)
+# input => recorded outcome (oracle-backed; SKIP lines and
+# leader-n/joint-s sample fields stay transcription-counted; see ORACLE.md)
 r=128 d=2 ops=S1 => v=1 r=127 n=1
 r=128 d=2 ops=S128 => v=1 r=0 n=1
 r=128 d=2 ops=S129 => v=0 r=128 n=1
@@ -36,3 +37,19 @@ r=769 d=2 ops=S218,S609 => v=10 r=551 n=2
 r=960 d=23 ops=S656,S65,S1028,T18,T20,T18,S279 => v=1100 r=239 n=4
 r=162 d=-5 ops=T2 => v= r=162 n=0
 r=666 d=16 ops=S633,S190,S625,S252,S107,S3 => v=100001 r=30 n=6
+r=788 d=16 ops=S0,S544,S529 => v=110 r=244 n=3
+r=154 d=6 ops=S271,S691,S246 => v=000 r=154 n=3
+r=893 d=-4 ops=S55,S0,S853 => v=000 r=893 n=3
+r=766 d=-3 ops=S786,S609,S790,S543,S57,S1047,S55 => v=0000000 r=766 n=7
+r=2 d=19 ops=S818 => v=0 r=2 n=1
+r=453 d=-5 ops=S64,S730,S264,S2 => v=0000 r=453 n=4
+r=3 d=-3 ops=S55,S836,S1018,S258 => v=0000 r=3 n=4
+r=265 d=21 ops=S475,S370,S55,S525 => v=0010 r=210 n=4
+r=64 d=-4 ops=S384,S44,S708,S55,S1 => v=00000 r=64 n=5
+r=445 d=19 ops=S959,S64,S1046,S1098 => v=0100 r=381 n=4
+r=50 d=20 ops=S840 => v=0 r=50 n=1
+r=503 d=20 ops=S985,S91,S225,S1,S574,S2,S759,S373 => v=01110100 r=184 n=8
+r=457 d=19 ops=S247,S567,S65,S0,S1074 => v=10110 r=145 n=5
+r=755 d=21 ops=S810,S854,S117,S727,S526 => v=00101 r=112 n=5
+r=798 d=13 ops=S128 => v=1 r=670 n=1
+r=939 d=-1 ops=S12,S886,S573,S488,S47 => v=00000 r=939 n=5

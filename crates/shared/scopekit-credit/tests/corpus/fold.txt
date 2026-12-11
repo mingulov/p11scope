@@ -1,32 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # case: fold
-# input => recorded outcome (from the transcription)
-bound=0 queue=0 takes= => more=0 charged=0 visits=0
-bound=0 queue=5 takes=10,10 => more=1 charged=0 visits=0
-bound=64 queue=0 takes= => more=0 charged=0 visits=0
-bound=64 queue=1 takes=64,64 => more=1 charged=64 visits=64
-bound=64 queue=1 takes=65,65 => more=1 charged=64 visits=64
-bound=64 queue=1 takes=63,63 => more=1 charged=64 visits=64
-bound=64 queue=1 takes=0,0 => more=0 charged=2 visits=0
-bound=64 queue=4096 takes=0,0,0,0 => more=1 charged=64 visits=0
-bound=1 queue=1 takes=1 => more=1 charged=1 visits=1
-bound=2 queue=1 takes=1,1 => more=1 charged=2 visits=2
-bound=3 queue=2 takes=1,1,1,1 => more=1 charged=3 visits=3
-bound=128 queue=3 takes=64,64,64,64,64,64 => more=1 charged=128 visits=128
-bound=7 queue=5 takes= => more=1 charged=7 visits=0
-bound=8 queue=3 takes=101 => more=1 charged=8 visits=8
-bound=101 queue=4 takes= => more=0 charged=8 visits=0
-bound=47 queue=0 takes=10,0,85,59,0 => more=0 charged=0 visits=0
-bound=132 queue=1 takes=76,3,111,39 => more=0 charged=79 visits=79
-bound=126 queue=4 takes=79,3,64,8,55 => more=1 charged=126 visits=126
-bound=63 queue=2 takes=64,5,63,65,16,10 => more=1 charged=63 visits=63
-bound=10 queue=1 takes=99,64,35,128,35 => more=1 charged=10 visits=10
-bound=1 queue=4 takes=128,29,6,76 => more=1 charged=1 visits=1
-bound=2 queue=0 takes=1,65,55,49,61 => more=0 charged=0 visits=0
-bound=4 queue=3 takes=2,127,66 => more=1 charged=4 visits=4
-bound=1 queue=2 takes=8,82,124,49 => more=1 charged=1 visits=1
-bound=92 queue=5 takes=81 => more=0 charged=90 visits=81
-bound=140 queue=5 takes=120,128 => more=1 charged=140 visits=140
-bound=63 queue=2 takes=2,0,96,36,65,118 => more=1 charged=63 visits=62
-bound=128 queue=5 takes=129,125,93,13,84,63,1 => more=1 charged=128 visits=128
+# input => recorded outcome (oracle-backed; SKIP lines and
+# leader-n/joint-s sample fields stay transcription-counted; see ORACLE.md)
+bound=0 passes=1 callers= => more=0 visits=0 splits=0
+bound=64 passes=1 callers= => more=0 visits=0 splits=0
+bound=64 passes=2 callers=64,64 => more=1 visits=127 splits=64,63
+bound=64 passes=3 callers=65,65 => more=0 visits=130 splits=64,64,2
+bound=64 passes=2 callers=63,63 => more=0 visits=126 splits=64,62
+bound=64 passes=3 callers=100,0 => more=0 visits=100 splits=64,36
+bound=64 passes=3 callers=0,100 => more=0 visits=100 splits=63,37
+bound=64 passes=2 callers=0,0 => more=0 visits=0 splits=0
+bound=64 passes=5 callers=0,0;0,0;0,0 => more=0 visits=0 splits=0
+bound=1 passes=3 callers=1,1 => more=1 visits=2 splits=1,0,1
+bound=2 passes=4 callers=1,1;1,1 => more=0 visits=4 splits=2,1,1,0
+bound=64 passes=10 callers=500,500 => more=1 visits=640 splits=64,64,64,64,64,64,64,64,64,64
+bound=128 passes=4 callers=200,200;50,0 => more=0 visits=450 splits=128,128,128,66
+bound=7 passes=6 callers= => more=0 visits=0 splits=0
+bound=93 passes=1 callers=131,8 => more=1 visits=93 splits=93
+bound=91 passes=4 callers=3,79;0,139 => more=0 visits=221 splits=90,91,40
+bound=107 passes=4 callers=47,96;100,3 => more=0 visits=246 splits=107,107,32
+bound=64 passes=4 callers=132,82;98,3 => more=1 visits=256 splits=64,64,64,64
+bound=78 passes=5 callers=55,126;65,64 => more=0 visits=310 splits=78,78,78,76
+bound=15 passes=5 callers=139,121 => more=1 visits=75 splits=15,15,15,15,15
+bound=10 passes=2 callers=3,138;64,66;128,32 => more=1 visits=20 splits=10,10
+bound=128 passes=6 callers= => more=0 visits=0 splits=0
+bound=49 passes=5 callers= => more=0 visits=0 splits=0
+bound=55 passes=5 callers=1,3;1,108 => more=0 visits=113 splits=55,55,3
+bound=4 passes=4 callers=48,2;64,69;36,49 => more=1 visits=16 splits=4,4,4,4
+bound=6 passes=4 callers= => more=0 visits=0 splits=0
+bound=1 passes=3 callers=35,39 => more=1 visits=3 splits=1,1,1
+bound=87 passes=4 callers=49,92 => more=0 visits=141 splits=87,54
+bound=92 passes=3 callers=128,140;33,66;0,2 => more=1 visits=276 splits=92,92,92

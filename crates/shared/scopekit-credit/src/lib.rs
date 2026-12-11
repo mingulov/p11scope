@@ -32,6 +32,7 @@
 mod clock;
 mod credit;
 mod metered;
+mod sites;
 mod stride;
 
 #[cfg(feature = "test-hook")]
@@ -39,5 +40,6 @@ pub mod test_hook;
 
 pub use clock::{Clock, ManualClock, Monotonic};
 pub use credit::{Credit, Exhausted, IoPermit};
-pub use metered::{Cursor, MemoryOnly, Metered, Step, Table, Walk};
+pub use metered::{Cursor, IndexCursor, MemoryOnly, Metered, Step, Table, Walk};
+pub use sites::{DebtSite, PostDebitSite, UnpacedReason};
 pub use stride::{STRIDE, Stride};

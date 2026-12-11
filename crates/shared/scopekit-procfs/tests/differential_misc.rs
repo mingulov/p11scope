@@ -36,6 +36,15 @@ mod oracle {
         digits.parse().ok()
     }
 
+    // src/userns.rs:107 (frozen; the port generalizes over kinds).
+    pub fn parse_user_ns_link(link: &str) -> Option<u64> {
+        let digits = link.strip_prefix("user:[")?.strip_suffix(']')?;
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    }
+
     // src/app_hint.rs:762 shape (bounded take + read_to_string).
     pub fn read_cgroup_text_bounded<R: Read>(reader: R) -> Option<String> {
         let mut text = String::new();
@@ -336,6 +345,46 @@ fn ns_pid_shape_matches_exactly() {
                 Some((kind, ino))
             );
         }
+    }
+}
+
+#[test]
+fn user_ns_shape_matches_frozen_parse() {
+    let mut inputs = vec![
+        "user:[4026531837]".to_string(),
+        "user:[]".to_string(),
+        "user:[12x]".to_string(),
+        "user:[1]]".to_string(),
+        "xuser:[1]".to_string(),
+        "user:[99999999999999999999999]".to_string(),
+        "pid:[42]".to_string(),
+        "mnt:[42]".to_string(),
+        String::new(),
+        "user:[".to_string(),
+    ];
+    let mut rng = Rng(0x75e4_9a54_5eed_c0de);
+    for _ in 0..3000 {
+        let kind = ["user", "pid", "mnt", "net", "", "user ", "USER"][rng.below(7)];
+        let digits: String = (0..rng.below(22))
+            .map(|_| (b'0' + rng.below(12) as u8) as char)
+            .collect();
+        let mut link = format!("{kind}:[{digits}]");
+        match rng.below(6) {
+            1 => {
+                link.pop();
+            }
+            2 => link.push(']'),
+            3 => link = digits.clone(),
+            _ => {}
+        }
+        inputs.push(link);
+    }
+    for link in &inputs {
+        let expected = oracle::parse_user_ns_link(link);
+        let actual = nsfs::parse_ns_link(link)
+            .filter(|(kind, _)| *kind == "user")
+            .map(|(_, ino)| ino);
+        assert_eq!(actual, expected, "{link:?}");
     }
 }
 

@@ -21,6 +21,7 @@ fn callers_inventory_closed() {
     let script = manifest.join("scripts").join("check-callers.py");
     assert!(script.is_file(), "missing {}", script.display());
     let output = Command::new("python3")
+        .arg("-I")
         .arg(&script)
         .arg(&root)
         .env("LC_ALL", "C")
@@ -46,5 +47,8 @@ fn callers_inventory_closed() {
             Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
         })
         .expect("closure check must print equality counts");
-    assert!(eq.0 > 0 && eq.0 == eq.1, "hit records == cited tuples, got {eq:?}");
+    assert!(
+        eq.0 > 0 && eq.0 == eq.1,
+        "hit records == cited tuples, got {eq:?}"
+    );
 }

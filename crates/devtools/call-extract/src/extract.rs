@@ -14,13 +14,14 @@
 //! (const-evaluated positions cannot perform reads).
 //!
 //! Attribution: a call/def/macro is test-gated when any ancestor
-//! item/module/impl/fn/statement/expression carries `cfg(P)` with P
-//! true only under `test`, or (functions only) `#[test]`.
-//! Macro-invocation items reset the context (expansion is opaque):
-//! calls inside are product unless the invocation itself is
-//! test-gated. Anything unclear (unknown predicates, `cfg_attr`,
-//! malformed lists, verbatim nodes) is product: an extra row is
-//! safe, a hidden product site is not.
+//! item/module/impl/fn/statement/match-arm/field/array-or-tuple-
+//! element carries `cfg(P)` with P true only under `test`, or
+//! (functions only) `#[test]` (arm/field/element stripping verified
+//! against rustc by probe). Macro-invocation items reset the
+//! context (expansion is opaque): calls inside are product unless
+//! the invocation itself is test-gated. Anything unclear (unknown
+//! predicates, `cfg_attr`, malformed lists, verbatim nodes) is
+//! product: an extra row is safe, a hidden product site is not.
 
 use std::collections::{HashMap, HashSet};
 
@@ -991,21 +992,6 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
         self.visit_expr(&node.expr);
     }
 
-    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
-        self.file.scopes.record_item(&node.ident.to_string());
-        self.item_def("struct", &node.ident, node.span(), true);
-    }
-
-    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
-        self.file.scopes.record_item(&node.ident.to_string());
-        self.item_def("enum", &node.ident, node.span(), true);
-    }
-
-    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
-        self.file.scopes.record_item(&node.ident.to_string());
-        self.item_def("union", &node.ident, node.span(), true);
-    }
-
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
         self.file.scopes.record_item(&node.ident.to_string());
         self.item_def("type", &node.ident, node.span(), true);
@@ -1160,18 +1146,80 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
     }
 
     fn visit_arm(&mut self, node: &'ast syn::Arm) {
-        // Arm bindings shadow only; fixpoint parity excludes them.
-        let mut names = Vec::new();
-        pat_idents(&node.pat, &mut names);
-        let start = match &node.guard {
-            Some((if_token, _)) => if_token.span().start(),
-            None => node.body.span().start(),
-        };
-        let pos = (start.line, start.column);
-        for name in names {
-            self.file.scopes.record_bound(&name, pos);
+        // `#[cfg]` strips arms (verified by probe), so the arm body
+        // carries the arm's gating. Arm bindings shadow only;
+        // fixpoint parity excludes them.
+        self.gated(&node.attrs, node.span(), false, |me| {
+            let mut names = Vec::new();
+            pat_idents(&node.pat, &mut names);
+            let start = match &node.guard {
+                Some((if_token, _)) => if_token.span().start(),
+                None => node.body.span().start(),
+            };
+            let pos = (start.line, start.column);
+            for name in names {
+                me.file.scopes.record_bound(&name, pos);
+            }
+            syn::visit::visit_arm(me, node);
+        });
+    }
+
+    fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct) {
+        // `#[cfg]` strips struct-literal fields (verified by probe),
+        // so each value carries its field's gating.
+        self.visit_path(&node.path);
+        for field in &node.fields {
+            self.gated(&field.attrs, field.expr.span(), false, |me| {
+                me.visit_expr(&field.expr);
+            });
         }
-        syn::visit::visit_arm(self, node);
+        if let Some(rest) = &node.rest {
+            self.visit_expr(rest);
+        }
+    }
+
+    fn visit_expr_array(&mut self, node: &'ast syn::ExprArray) {
+        // `#[cfg]` strips array elements (verified by probe).
+        for elem in &node.elems {
+            self.gated(expr_attrs(elem), elem.span(), false, |me| {
+                me.visit_expr(elem);
+            });
+        }
+    }
+
+    fn visit_expr_tuple(&mut self, node: &'ast syn::ExprTuple) {
+        // `#[cfg]` strips tuple elements (verified by probe).
+        for elem in &node.elems {
+            self.gated(expr_attrs(elem), elem.span(), false, |me| {
+                me.visit_expr(elem);
+            });
+        }
+    }
+
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("struct", &node.ident, node.span(), true);
+        for field in node.fields.iter() {
+            self.field_span(field);
+        }
+    }
+
+    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("enum", &node.ident, node.span(), true);
+        for variant in &node.variants {
+            for field in variant.fields.iter() {
+                self.field_span(field);
+            }
+        }
+    }
+
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("union", &node.ident, node.span(), true);
+        for field in node.fields.named.iter() {
+            self.field_span(field);
+        }
     }
 
     fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
@@ -1223,6 +1271,14 @@ impl Walker<'_, '_> {
         let out = f(self);
         self.file.test_ctx.pop();
         out
+    }
+
+    /// Span for a cfg-gated definition field (fields hold no calls;
+    /// the span serves the exact layer). Types stay unwalked.
+    fn field_span(&mut self, field: &syn::Field) {
+        if self.file.own_test(&field.attrs, false) {
+            self.file.push_test_span(&field.attrs, field.span());
+        }
     }
 
     /// Pre-collect module-level imports, submodules, and item names so

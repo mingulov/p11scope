@@ -289,7 +289,9 @@ fn cfg_struct_field_gates_value_calls() {
 fn cfg_array_element_gates_calls() {
     // rustc strips cfg-gated array elements (probe: size 1 decays
     // to 0 in product mode, keeps under --test).
-    let doc = doc_of("fn f() {\nlet _a = [#[cfg(test)] std::fs::read(\"y\")];\nstd::fs::read(\"x\");\n}\n");
+    let doc = doc_of(
+        "fn f() {\nlet _a = [#[cfg(test)] std::fs::read(\"y\")];\nstd::fs::read(\"x\");\n}\n",
+    );
     assert_eq!(line_ctx(&doc, 2), vec![true]);
     assert_eq!(line_ctx(&doc, 3), vec![false]);
 }
@@ -308,5 +310,9 @@ fn cfg_def_field_emits_span() {
     // Definition fields hold no calls, but the exact layer needs
     // the span for text matches on the gated line.
     let doc = doc_of("struct S {\na: u32,\n#[cfg(test)]\nb: u32,\n}\n");
-    assert!(doc.test_spans.iter().any(|s| s.start_line == 3 && s.end_line == 4));
+    assert!(
+        doc.test_spans
+            .iter()
+            .any(|s| s.start_line == 3 && s.end_line == 4)
+    );
 }

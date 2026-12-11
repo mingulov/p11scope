@@ -96,3 +96,6 @@ so the capture is reproducible without the (deleted) scratch tree:
 3. `cargo test -p p11scope --lib oracle_ -- --nocapture`, three times;
    `diff` the sorted `ORACLE|` lines (must be byte-identical).
 4. `scripts/merge_oracle.py --check` (must be clean) then `--write`.
+   The join is keyed by (case, input), so the committed sorted capture
+   `tests/corpus/oracle.txt` is itself directly checkable, and the
+   `api_guards::oracle_merge_check_is_clean` test pins that on every run.

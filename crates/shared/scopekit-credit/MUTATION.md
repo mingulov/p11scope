@@ -67,6 +67,19 @@ by `stride_is_the_one_64`, the D8 oracle-backed corpus, and the
 | M2c: manual `Debug` drops its `len` field | `metered.rs` bounded diagnostics | `metered::tests::debug_is_bounded_and_never_formats_entries` | KILLED |
 | M2c2: `Metered` derives `Debug` | `metered.rs` bounded diagnostics | compile-rejected (E0119 conflicting impls) | KILLED (stronger than a test) |
 
+### Shift-volume mutants (fix round 2)
+
+Index compaction charges one unit per visit plus two units per swap
+(each swap relocates two entries); every move is pre-debited and
+resumable, so no pass hides a whole-tail shift. Drops require
+`MemoryOnly` (see the guard row below).
+
+| Mutant | Site | Killing test(s) | Result |
+|---|---|---|---|
+| MV1: Vec `retain` moves without debiting | `metered.rs` move pre-debit | `retain_vec_twin…` (302 expected), `retain_vec_long_tail_twin…` (14994 expected) | KILLED (spent assertions fail) |
+| MV2: VecDeque `retain` charges 1 per swap | `metered.rs` swap cost (2 relocations) | `retain_set_and_deque…` (138 expected) | KILLED |
+| MV3: Vec `retain` drops its `MemoryOnly` bound | `metered.rs` drop-safety bound | `api_guards::retains_require_memory_only_values` | KILLED (only that guard fails) |
+
 ## Mapped (not executed): every remaining guard has its test
 
 | Class / site | Killing test |
@@ -86,6 +99,9 @@ by `stride_is_the_one_64`, the D8 oracle-backed corpus, and the
 | `scan`/`scan_mut` charge-per-entry, stop, yield | scan unit tests (7) |
 | `walk` resume/exclusion/completion | walk unit tests (2) + D15 fold twin shape |
 | `retain` ×4: per-pass bound, exact-once, order, completion | twins + edge tests (7) |
+| index-compaction move charging (visits + swaps) | long-tail + vec twins (exact debit totals), deque completion (exact total) |
+| `retain` ×4 `MemoryOnly` bounds | `api_guards::retains_require_memory_only_values` |
+| no `retain` on unordered tables | `api_guards::hash_tables_have_no_retain` |
 | `clear_memory_only` drops plain tables | `clear_memory_only_drops_plain_memory_tables` |
 | point ops forward free | `point_operations_are_free…`, `deque_point_operations…` |
 | tokens construct/compare/debug | `tokens_are_plain_provenance_values` |
@@ -93,9 +109,31 @@ by `stride_is_the_one_64`, the D8 oracle-backed corpus, and the
 | hash tables grow no `retain` | `api_guards::hash_tables_have_no_retain` |
 | `Credit`/`Metered` `Debug` stays manual | `api_guards::debug_is_manual_and_bounded` + bounded unit test |
 
+## License-header site table (repeated class)
+
+Every tracked in-scope file (`.rs`/`.py`/`.md`, per
+`tests/artifact_contracts.rs` `license_headers_cover_every_tracked_source_file`)
+must start with its exact SPDX line. One wound anywhere in this class
+fails both the artifact contract and the negative control below.
+
+| File group (count) | Required first line | Covering tests |
+|---|---|---|
+| `src/*.rs` (7) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | artifact `license_headers_cover_every_tracked_source_file` + `api_guards::spdx_headers_cover_every_crate_source_file` |
+| `tests/*.rs`, `tests/support/*.rs` (8) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | same two |
+| `oracle/src/**/*.rs` (15) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | same two (this class failed review round 1: `//! SCRATCH-ONLY` first lines; fixed) |
+| `scripts/*.py` (1) | `# SPDX-License-Identifier: GPL-3.0-or-later` after the shebang | same two |
+| `*.md`, `oracle/*.md` (5) | `<!-- SPDX-License-Identifier: GPL-3.0-or-later -->` | same two |
+| `Cargo.toml` | `license = "GPL-3.0-or-later"` declaration (value, not header) | `license_legal_surface_matches_policy` pattern (manifest pinned at integration) |
+
+Negative control executed: breaking one oracle shim header fails
+`api_guards::spdx_headers_cover_every_crate_source_file`, which names
+the file (verified during fix round 2; mutant reverted, never
+committed).
+
 ## Twin tests (tables larger than one allowance)
 
 - `retain_btree_twin_table_larger_than_allowance_finishes_over_passes`: 200 entries / 64-unit passes; asserts completion over 4 passes, every entry decided exactly once, 200 units debited, key order kept, cursor reset semantics.
-- `retain_vec_twin_order_kept_over_passes`: 130 elements / 64-unit passes; asserts 3 passes, exact-once decisions, 130 debits, kept order exactly preserved.
-- `retain_set_and_deque_complete_over_passes`: 70 elements / 64-unit passes over both remaining containers.
+- `retain_vec_twin_order_kept_over_passes`: 130 elements / 64-unit passes; asserts 5 passes, exact-once decisions, 302 debits (130 visits + 86 swaps × 2), kept order exactly preserved.
+- `retain_vec_long_tail_twin_moves_are_charged_per_stride`: 5000 elements with a 4997-move tail / 64-unit passes; asserts exactly 14994 debited (5000 visits + 4997 swaps × 2), exact-once decisions, exact kept order, and passes within the principled [ceil(U/64), floor(U/63)+1] bounds. No pass hides a whole-tail shift.
+- `retain_set_and_deque_complete_over_passes`: 70 elements / 64-unit passes over both remaining containers (exact debit totals: 70 and 138).
 - Every twin loop carries a pass cap, so a no-progress mutant fails instead of hanging.

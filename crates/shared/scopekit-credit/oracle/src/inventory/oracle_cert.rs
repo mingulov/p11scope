@@ -1,4 +1,7 @@
-//! SCRATCH-ONLY oracle (D9): real cert_unit. Never committed.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle (D9): real cert_unit. Applied to a scratch copy of base 85a4fb307 only;
+//! never to product source. See oracle/README.md.
 
 use super::cert_unit;
 use crate::oracle_common::{bits, emit, load};

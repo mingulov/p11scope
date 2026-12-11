@@ -1,4 +1,7 @@
-//! SCRATCH-ONLY oracle (D22): real drain-tick exhaustion. Never committed.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle (D22): real drain-tick exhaustion. Applied to a scratch copy of base 85a4fb307 only;
+//! never to product source. See oracle/README.md.
 //! Elapsed time is controlled by backdating `start`; the oracle runs
 //! three times and the merge requires byte-identical outputs, so a
 //! timing flake (only possible within ~1ms below a wall) would surface

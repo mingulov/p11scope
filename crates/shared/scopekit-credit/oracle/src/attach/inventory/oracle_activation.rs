@@ -1,4 +1,7 @@
-//! SCRATCH-ONLY oracle (D4): real scrub gate. Never committed.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle (D4): real scrub gate. Applied to a scratch copy of base 85a4fb307 only;
+//! never to product source. See oracle/README.md.
 
 use super::{ScrubBudget, INFO_SCRUB_OPS_PER_POLL};
 use crate::oracle_common::{bits, emit, fields, load};

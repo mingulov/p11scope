@@ -2,11 +2,18 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: the ported crate against the in-tree logic.
 //!
-//! Each `dN_*` test replays a recorded corpus (`tests/corpus/*.txt`,
-//! produced from the transcriptions in `support/harness.rs` by running
-//! with `SCOPEKIT_RECORD=1`) against both the transcription and the
-//! ported crate, then runs a live generated stream against both. The
-//! case each test pins is named in `CALLERS.md`.
+//! Each `dN_*` test replays a recorded corpus (`tests/corpus/*.txt`)
+//! against both the transcription (`support/harness.rs`) and the ported
+//! crate, then runs a live generated stream against both. The case each
+//! test pins is named in `CALLERS.md`.
+//!
+//! Corpus provenance: 17 corpora are oracle-backed — their outcomes were
+//! produced by executing the real base implementations (see `ORACLE.md`)
+//! and merged with `scripts/merge_oracle.py`; 4 pattern corpora
+//! (`retained`, `cadence`, `intake`, `work`) are transcription-verified
+//! single-expression truth tables. `SCOPEKIT_RECORD=1` only regenerates
+//! inputs and transcription scaffolding: it is NOT sufficient to create
+//! accepted outcomes, which always require an oracle re-run and merge.
 
 #[path = "support/harness.rs"]
 mod harness;

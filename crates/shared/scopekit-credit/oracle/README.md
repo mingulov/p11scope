@@ -32,5 +32,7 @@ from base `85a4fb307`. They compile only as in-module shims (they use
 | `src/inventory/oracle_cert.rs` | `src/inventory/mod.rs` | `#[cfg(test)]` + `#[path = "oracle_cert.rs"] mod oracle_cert;` |
 
 3. `cargo test -p p11scope --lib oracle_ -- --nocapture`, three times;
-   the sorted `ORACLE|` lines must be byte-identical.
-4. `scripts/merge_oracle.py --check` (must be clean) then `--write`.
+   the sorted `ORACLE|` lines must be byte-identical; that sorted file
+   is the committed `tests/corpus/oracle.txt`.
+4. `scripts/merge_oracle.py --check tests/corpus/oracle.txt` (must be
+   clean; the join is keyed so order never matters) then `--write`.

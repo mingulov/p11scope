@@ -1,4 +1,7 @@
-//! SCRATCH-ONLY oracle (D14): real Detailed counter core. Never committed.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle (D14): real Detailed counter core. Applied to a scratch copy of base 85a4fb307 only;
+//! never to product source. See oracle/README.md.
 
 use super::{ChargeOutcome, ScanPassOwner};
 use crate::discovery::scan::{ScanLimits, DEFAULT_WORK_CEILING};

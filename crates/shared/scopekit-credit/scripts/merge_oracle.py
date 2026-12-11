@@ -5,19 +5,22 @@
 
 The oracle executes the real base implementations on the corpus inputs
 (see ORACLE.md). This script joins its `ORACLE|<case>|<input>|<outcome>`
-lines with `tests/corpus/<case>.txt`:
+lines with `tests/corpus/<case>.txt`, keyed by (case, input) so input
+order never matters; duplicate keys on either side are rejected.
 
-- `merge --check`: report every line where the oracle disagrees with the
-  recorded outcome (modulo sample fields and SKIP lines). A disagreement
-  means the transcription or the oracle is wrong: investigate, fix the
-  wrong side, re-run. Never merge a disagreement blindly.
+- `merge --check`: report every vector where the oracle disagrees with
+  the recorded outcome (modulo sample fields and SKIP lines). A
+  disagreement means the transcription or the oracle is wrong:
+  investigate, fix the wrong side, re-run. Never merge blindly.
 - `merge --write`: rewrite the corpora with oracle outcomes, preserving
   the sample-count fields the oracle cannot observe (leader `n`,
-  joint `s`) and leaving SKIP lines (time-travel vectors) untouched.
+  joint `s`) and leaving SKIP vectors (time-travel) untouched. Output
+  keeps corpus order.
 
-Usage (from the crate dir):
-    python3 -I scripts/merge_oracle.py --check ORACLE_RUN.txt
-    python3 -I scripts/merge_oracle.py --write ORACLE_RUN.txt
+The committed `tests/corpus/oracle.txt` is directly checkable:
+    python3 -I scripts/merge_oracle.py --check tests/corpus/oracle.txt
+must exit 0 (also wired as `api_guards::oracle_merge_check_is_clean`).
+Raw run files work the same way.
 """
 
 import sys
@@ -61,35 +64,39 @@ def main(argv):
     corpus_dir = root / "tests" / "corpus"
     # Parallel libtest output merges `test ...` status text onto oracle
     # lines; the ORACLE marker itself is always contiguous (one println!).
-    oracle_lines = []
+    # Keyed by (case, input): order never matters, duplicates are bugs.
+    oracle = {}
+    failures = []
     for line in oracle_path.read_text().splitlines():
-        if "ORACLE|" in line:
-            oracle_lines.append(line[line.index("ORACLE|"):].strip())
-    by_case = {}
-    for line in oracle_lines:
+        if line.startswith("#") or "ORACLE|" not in line:
+            continue
+        line = line[line.index("ORACLE|"):].strip()
         _, case, rest = line.split("|", 2)
         oracle_input, oracle_out = rest.rsplit("|", 1)
-        by_case.setdefault(case, []).append((oracle_input, oracle_out))
-    failures = []
+        key = (case, oracle_input)
+        if key in oracle:
+            failures.append(f"duplicate oracle line for {case}: {oracle_input}")
+        oracle[key] = oracle_out
     for case, keep in sorted(ORACLE_CASES.items()):
         path = corpus_dir / f"{case}.txt"
         recorded = [
             line.strip() for line in path.read_text().splitlines()
             if line.strip() and not line.startswith("#")
         ]
-        oracles = by_case.get(case, [])
-        if len(oracles) != len(recorded):
-            failures.append(
-                f"{case}: oracle has {len(oracles)} lines, corpus has {len(recorded)}")
-            continue
+        seen_inputs = set()
         merged = []
-        for index, ((oracle_input, oracle_out), recorded_line) in enumerate(zip(oracles, recorded)):
+        for index, recorded_line in enumerate(recorded):
             recorded_input, _, recorded_out = recorded_line.partition(" => ")
-            if oracle_input != recorded_input:
-                failures.append(
-                    f"{case} line {index}: input drift:\n  oracle:   {oracle_input}\n  recorded: {recorded_input}")
+            if recorded_input in seen_inputs:
+                failures.append(f"{case} line {index}: duplicate corpus input")
                 merged.append(recorded_line)
                 continue
+            seen_inputs.add(recorded_input)
+            if (case, recorded_input) not in oracle:
+                failures.append(f"{case} line {index}: no oracle line for input")
+                merged.append(recorded_line)
+                continue
+            oracle_out = oracle[(case, recorded_input)]
             if oracle_out == "SKIP":
                 merged.append(recorded_line)
                 continue
@@ -106,17 +113,22 @@ def main(argv):
             for key, value in oracle_fields.items():
                 if recorded_fields.get(key) != value:
                     failures.append(
-                        f"{case} line {index} ({oracle_input}): field {key}: "
+                        f"{case} line {index} ({recorded_input}): field {key}: "
                         f"oracle {value} != recorded {recorded_fields.get(key)}")
             final = oracle_out
             for key in keep:
                 final += f" {key}={recorded_fields[key]}"
-            in_order = " ".join(
-                [f"{k}={v}" for k, v in
-                 [(kv.split('=', 1)[0], kv.split('=', 1)[1]) for kv in split_fields(final)]]
-            )
-            merged.append(f"{oracle_input} => {in_order}")
-        if mode == "--write" and not any(f.startswith(case + " ") or f.startswith(case + " line") for f in failures):
+            merged.append(f"{recorded_input} => {final}")
+        # Oracle lines with no corpus vector are stale (input removed).
+        for (oline_case, oline_input) in oracle:
+            if oline_case != case:
+                continue
+            if not any(line.partition(" => ")[0] == oline_input for line in recorded):
+                failures.append(f"{case}: oracle line without a corpus vector")
+                break
+        if mode == "--write" and not any(
+            f.startswith(case + " ") or f.startswith(case + " line") for f in failures
+        ):
             header = [
                 "# SPDX-License-Identifier: GPL-3.0-or-later",
                 "# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>",
@@ -126,16 +138,20 @@ def main(argv):
             ]
             path.write_text("\n".join(header + merged) + "\n")
     # The merge must never touch inspection-only corpora.
-    if mode == "--write":
-        for case in sorted(INSPECTION_CASES):
-            if case in by_case:
-                failures.append(f"{case}: unexpected oracle output for inspection-only case")
+    oracle_cases = {case for case, _ in oracle}
+    for case in sorted(INSPECTION_CASES):
+        if case in oracle_cases:
+            failures.append(f"{case}: unexpected oracle output for inspection-only case")
+    # Unknown cases are typos, not data.
+    for case in sorted(oracle_cases):
+        if case not in ORACLE_CASES and case not in INSPECTION_CASES:
+            failures.append(f"{case}: oracle output for an unknown case")
     if failures:
         print(f"{len(failures)} oracle/recorded disagreement(s):")
         for failure in failures:
             print(f"- {failure}")
         return 1
-    print(f"oracle agrees on all {sum(len(v) for v in by_case.values())} lines")
+    print(f"oracle agrees on all {len(oracle)} vectors")
     return 0
 
 

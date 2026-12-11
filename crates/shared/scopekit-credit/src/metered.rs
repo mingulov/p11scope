@@ -21,6 +21,16 @@
 //! converts departure-swept hash tables to an ordered container or an
 //! index instead of wrapping a starving API.
 //!
+//! Movement accounting: a unit is one entry visited, one row parsed, or
+//! one element moved. Index compaction places kept elements with swaps
+//! and charges two units per swap (both entries relocate); each move is
+//! pre-debited and resumable, so no pass hides a whole-tail shift.
+//! Representation churn under point operations (tree node surgery, hash
+//! probes) stays free by design, exactly like the point operations
+//! themselves. Values dropped by a sweep are freed in place, so every
+//! `retain` requires [`MemoryOnly`] values: a table holding descriptors
+//! closes them through explicit permit-charged loops instead.
+//!
 //! Where a walk is the wrong answer, the owner keeps a maintained
 //! counter or an index instead (the in-tree folds already do both).
 
@@ -455,24 +465,34 @@ impl<K> Cursor<K> {
     }
 }
 
-/// Resume position of an index walk: the next position to visit. A fresh
-/// cursor starts at zero. Positions shift when elements move, so between
-/// passes of one sweep the caller must not insert or remove below the
-/// cursor (appending at the end is safe: new elements are visited).
+/// Resume position of an index sweep: the scan frontier (`read`), the
+/// compaction frontier (`write`), and whether a decided move is still
+/// owed. A fresh cursor starts at zero. Between passes the table is
+/// mid-compaction: the caller may append (new elements are visited) or
+/// continue the sweep, and nothing else — any other use observes
+/// mid-compaction order or corrupts the cursor. Every sweep must run to
+/// completion; abandoning one leaves duplicates behind the frontier.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IndexCursor {
-    next: usize,
+    read: usize,
+    write: usize,
+    moving: bool,
 }
 
 impl IndexCursor {
     /// A cursor before the first element.
     pub fn new() -> Self {
-        Self { next: 0 }
+        Self {
+            read: 0,
+            write: 0,
+            moving: false,
+        }
     }
 
-    /// The next position to visit.
+    /// The next position to visit (the element under decision when a
+    /// move is owed).
     pub fn position(&self) -> usize {
-        self.next
+        self.read
     }
 }
 
@@ -514,13 +534,18 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
     /// completed pass leaves `from` past the last key, so the caller
     /// resets it for a fresh sweep. Every paid entry is decided in its
     /// own pass, so no entry is ever double-charged. Do not insert keys
-    /// at or before the cursor between passes of one sweep.
+    /// at or before the cursor between passes of one sweep. Dropped keys
+    /// and values are freed in place, so they must be [`MemoryOnly`].
     pub fn retain<C: Clock>(
         &mut self,
         from: &mut Cursor<K>,
         credit: &mut Credit<C>,
         mut keep: impl FnMut(&K, &mut V) -> bool,
-    ) -> Walk {
+    ) -> Walk
+    where
+        K: MemoryOnly,
+        V: MemoryOnly,
+    {
         use std::ops::Bound::{Excluded, Unbounded};
         // Phase 1: collect the pass's keys, one paid unit each. The pass
         // is bounded by the credit: it ends at the first refusal.
@@ -610,13 +635,17 @@ impl<T: Ord + Clone> Metered<BTreeSet<T>> {
     /// completed pass leaves `from` past the last element, so the caller
     /// resets it for a fresh sweep. Every paid element is decided in its
     /// own pass, so none is ever double-charged. Do not insert elements
-    /// at or before the cursor between passes of one sweep.
+    /// at or before the cursor between passes of one sweep. Dropped
+    /// elements are freed in place, so they must be [`MemoryOnly`].
     pub fn retain<C: Clock>(
         &mut self,
         from: &mut Cursor<T>,
         credit: &mut Credit<C>,
         mut keep: impl FnMut(&T) -> bool,
-    ) -> Walk {
+    ) -> Walk
+    where
+        T: MemoryOnly,
+    {
         use std::ops::Bound::{Excluded, Unbounded};
         // Phase 1: collect the pass's elements, one paid unit each.
         let mut batch = Vec::new();
@@ -660,32 +689,53 @@ impl<T: Ord> Metered<BTreeSet<T>> {
 
 impl<T> Metered<Vec<T>> {
     /// Decide every element from `index` in order, pre-debiting one unit
-    /// per element and dropping rejected elements in place, so the order
-    /// of what remains never changes. A yielded pass resumes where it
-    /// left off, so a vector larger than one allowance finishes over
-    /// passes; a completed pass leaves `index` at the end, so the caller
-    /// resets it for a fresh sweep. Every pass consumes at least one
-    /// undecided element per unit spent: kept elements advance the
-    /// cursor, dropped elements leave the rest behind. Do not insert or
-    /// remove below the cursor between passes of one sweep (appending
-    /// is safe).
+    /// per visit and two units per element placed (each swap relocates
+    /// two entries), dropping rejected elements by incremental
+    /// compaction, so the order of what remains never changes. A yielded
+    /// pass resumes where it left off (a decided move is never
+    /// re-decided), so a vector larger than one allowance finishes over
+    /// passes; a completed pass truncates to the kept elements, so the
+    /// caller resets the cursor for a fresh sweep. Dropped values are
+    /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
+    /// here may close, join or do I/O. Between passes the table is
+    /// mid-compaction (see [`IndexCursor`]).
     pub fn retain<C: Clock>(
         &mut self,
         index: &mut IndexCursor,
         credit: &mut Credit<C>,
         mut keep: impl FnMut(&mut T) -> bool,
-    ) -> Walk {
-        while index.next < self.inner.len() {
-            if credit.try_unit().is_err() {
+    ) -> Walk
+    where
+        T: MemoryOnly,
+    {
+        loop {
+            if index.read >= self.inner.len() {
+                self.inner.truncate(index.write);
+                return Walk::Completed;
+            }
+            if !index.moving {
+                if credit.try_unit().is_err() {
+                    return Walk::Yielded;
+                }
+                if !keep(&mut self.inner[index.read]) {
+                    index.read += 1;
+                    continue;
+                }
+                if index.write == index.read {
+                    index.write += 1;
+                    index.read += 1;
+                    continue;
+                }
+                index.moving = true;
+            }
+            if credit.try_units(2).is_err() {
                 return Walk::Yielded;
             }
-            if keep(&mut self.inner[index.next]) {
-                index.next += 1;
-            } else {
-                self.inner.remove(index.next);
-            }
+            self.inner.swap(index.write, index.read);
+            index.moving = false;
+            index.write += 1;
+            index.read += 1;
         }
-        Walk::Completed
     }
 
     /// Drop the whole vector in one step. Only for [`MemoryOnly`]
@@ -700,29 +750,53 @@ impl<T> Metered<Vec<T>> {
 
 impl<T> Metered<VecDeque<T>> {
     /// Decide every element from `index` in order, pre-debiting one unit
-    /// per element and dropping rejected elements in place, so the order
-    /// of what remains never changes. A yielded pass resumes where it
-    /// left off, so a deque larger than one allowance finishes over
-    /// passes; a completed pass leaves `index` at the end, so the caller
-    /// resets it for a fresh sweep. Do not insert or remove below the
-    /// cursor between passes of one sweep (appending is safe).
+    /// per visit and two units per element placed (each swap relocates
+    /// two entries), dropping rejected elements by incremental
+    /// compaction, so the order of what remains never changes. A yielded
+    /// pass resumes where it left off (a decided move is never
+    /// re-decided), so a deque larger than one allowance finishes over
+    /// passes; a completed pass truncates to the kept elements, so the
+    /// caller resets the cursor for a fresh sweep. Dropped values are
+    /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
+    /// here may close, join or do I/O. Between passes the table is
+    /// mid-compaction (see [`IndexCursor`]).
     pub fn retain<C: Clock>(
         &mut self,
         index: &mut IndexCursor,
         credit: &mut Credit<C>,
         mut keep: impl FnMut(&mut T) -> bool,
-    ) -> Walk {
-        while index.next < self.inner.len() {
-            if credit.try_unit().is_err() {
+    ) -> Walk
+    where
+        T: MemoryOnly,
+    {
+        loop {
+            if index.read >= self.inner.len() {
+                self.inner.truncate(index.write);
+                return Walk::Completed;
+            }
+            if !index.moving {
+                if credit.try_unit().is_err() {
+                    return Walk::Yielded;
+                }
+                if !keep(&mut self.inner[index.read]) {
+                    index.read += 1;
+                    continue;
+                }
+                if index.write == index.read {
+                    index.write += 1;
+                    index.read += 1;
+                    continue;
+                }
+                index.moving = true;
+            }
+            if credit.try_units(2).is_err() {
                 return Walk::Yielded;
             }
-            if keep(&mut self.inner[index.next]) {
-                index.next += 1;
-            } else {
-                let _ = self.inner.remove(index.next);
-            }
+            self.inner.swap(index.write, index.read);
+            index.moving = false;
+            index.write += 1;
+            index.read += 1;
         }
-        Walk::Completed
     }
 
     /// Drop the whole deque in one step. Only for [`MemoryOnly`]
@@ -1328,8 +1402,10 @@ mod tests {
     #[test]
     fn retain_vec_twin_order_kept_over_passes() {
         // Twin: 130 elements against a 64-unit step. Kept elements hold
-        // their order, every element is decided exactly once, and the
-        // sweep completes over bounded passes.
+        // their order, every element is decided exactly once, every swap
+        // is charged, and the sweep completes over bounded passes: 130
+        // visits + 86 swaps x 2 units (every kept element moves past the
+        // leading drop) = 302 units over exactly five passes.
         let mut table = Metered::new((0..130u32).collect::<Vec<_>>());
         let mut decisions = vec![0u32; 130];
         let mut index = IndexCursor::new();
@@ -1344,16 +1420,17 @@ mod tests {
             });
             debited += credit.spent();
             passes += 1;
-            assert!(passes <= 4, "130 elements drain in three passes");
+            assert!(passes <= 6, "bounded passes");
             if walk == Walk::Completed {
                 break;
             }
+            assert_eq!(walk, Walk::Yielded);
         }
-        assert_eq!(passes, 3, "64 + 64 + 2 units of progress");
-        assert_eq!(debited, 130, "one unit per element");
+        assert_eq!(passes, 5, "302 units over five 64-unit passes");
+        assert_eq!(debited, 302, "130 visits + 86 swaps x 2 units");
         assert!(
             decisions.iter().all(|count| *count == 1),
-            "every element decided exactly once"
+            "every element decided exactly once (no re-decision after a move yield)"
         );
         let mut kept = Vec::new();
         let mut probe = Credit::units(200);
@@ -1363,6 +1440,54 @@ mod tests {
         });
         let expected: Vec<u32> = (0..130).filter(|n| *n % 3 != 0).collect();
         assert_eq!(kept, expected, "kept order is exactly preserved");
+    }
+
+    #[test]
+    fn retain_vec_long_tail_twin_moves_are_charged_per_stride() {
+        // Twin with a long tail: dropping 3 front elements of 5000 swaps
+        // 4997 kept elements into place. Every swap costs two units (both
+        // entries relocate) and the sweep resumes across passes: 5000
+        // visits + 4997 swaps x 2 = 14994 units. No pass hides a
+        // whole-tail shift; passes stay within the principled bounds
+        // (at most 64 spent per pass, at least 63 per non-final pass).
+        const LEN: u32 = 5000;
+        const TOTAL: u64 = 5000 + 4997 * 2;
+        let mut table = Metered::new((0..LEN).collect::<Vec<_>>());
+        let mut decisions = vec![0u32; LEN as usize];
+        let mut index = IndexCursor::new();
+        let mut passes = 0u64;
+        let mut debited = 0u64;
+        loop {
+            let mut credit = Credit::units(64);
+            let walk = table.retain(&mut index, &mut credit, |element| {
+                decisions[*element as usize] += 1;
+                *element >= 3
+            });
+            assert!(
+                credit.spent() <= 64,
+                "no pass spends more than its allowance"
+            );
+            debited += credit.spent();
+            passes += 1;
+            assert!(passes <= TOTAL.div_ceil(63) + 1, "bounded passes");
+            if walk == Walk::Completed {
+                break;
+            }
+        }
+        assert!(passes >= TOTAL.div_ceil(64), "no pass overspends");
+        assert_eq!(debited, TOTAL, "5000 visits + 4997 swaps x 2 units");
+        assert!(
+            decisions.iter().all(|count| *count == 1),
+            "every element decided exactly once"
+        );
+        assert_eq!(table.len(), (LEN - 3) as usize);
+        let mut kept = Vec::new();
+        let mut probe = Credit::unpaced(crate::UnpacedReason::Test);
+        table.scan(&mut probe, |element| {
+            kept.push(*element);
+            Step::Continue
+        });
+        assert_eq!(kept, (3..LEN).collect::<Vec<_>>());
     }
 
     #[test]
@@ -1388,9 +1513,11 @@ mod tests {
         let mut set = Metered::new((0..70u32).collect::<BTreeSet<_>>());
         let mut from = Cursor::new();
         let mut passes = 0;
+        let mut debited = 0u64;
         loop {
             let mut credit = Credit::units(64);
             let walk = set.retain(&mut from, &mut credit, |element| *element % 2 == 0);
+            debited += credit.spent();
             passes += 1;
             assert!(passes <= 3);
             if walk == Walk::Completed {
@@ -1398,20 +1525,27 @@ mod tests {
             }
         }
         assert_eq!(passes, 2);
+        assert_eq!(debited, 70, "one unit per decided element");
         assert_eq!(set.len(), 35);
+        // Deque: 70 visits + 34 swaps × 2 units (each swap relocates
+        // two entries) = 138 units. A pass ends on the first refused
+        // debit having spent at least 63, so three passes suffice.
         let mut deque = Metered::new((0..70u32).collect::<VecDeque<_>>());
         let mut index = IndexCursor::new();
         let mut passes = 0;
+        let mut debited = 0u64;
         loop {
             let mut credit = Credit::units(64);
             let walk = deque.retain(&mut index, &mut credit, |element| *element % 2 == 0);
+            debited += credit.spent();
             passes += 1;
-            assert!(passes <= 3);
+            assert!(passes <= 3, "bounded passes");
             if walk == Walk::Completed {
                 break;
             }
         }
-        assert_eq!(passes, 2);
+        assert_eq!(debited, 138, "70 visits + 68 units of charged swaps");
+        assert_eq!(passes, 3, "138 units over three passes");
         assert_eq!(deque.len(), 35);
         let mut seen = Vec::new();
         let mut probe = Credit::units(70);

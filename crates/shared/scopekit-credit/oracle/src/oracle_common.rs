@@ -1,5 +1,7 @@
-//! SCRATCH-ONLY oracle for the scopekit-credit beside-crate lane.
-//! Never committed: this tree is a disposable copy of base 85a4fb307.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle for the scopekit-credit beside-crate lane. Applied to a
+//! scratch copy of base 85a4fb307 only; never to product source.
 //! Executes the REAL in-tree functions on the lane's corpus inputs and
 //! prints `ORACLE|<case>|<input>|<outcome>` lines for the merge script.
 //! Each `oracle_*` test reads `oracle_inputs/<case>.txt` (copies of the

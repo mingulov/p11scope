@@ -1,4 +1,7 @@
-//! SCRATCH-ONLY oracle (D20): real parse-node cap. Never committed.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle (D20): real parse-node cap. Applied to a scratch copy of base 85a4fb307 only;
+//! never to product source. See oracle/README.md.
 
 use super::{InputLimits, ParseBudget};
 use crate::oracle_common::{bits, emit, fields, load};

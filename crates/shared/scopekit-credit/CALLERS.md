@@ -199,7 +199,7 @@ counter/index conversion:
 | `Metered::{new, scan, scan_mut, clear_memory_only}` | §5.1–§5.9 walks, sweeps, bulk frees |
 | `Metered::{get, get_mut, insert, remove, entry, contains, len, is_empty, first, pop_first, ...}` | §5 point operations (free, forwarded unchanged) |
 | `Metered::<BTreeMap>::walk` + `Cursor` | §5.3/§5.5 ordered resumable walks (§3.1 slices, `InfoFoldCursor`) |
-| ordered `retain` + `Cursor`/`IndexCursor` | §5.1/§5.5/§5.9 departure sweeps that outgrow one allowance (resumable; hash tables convert, §9.11) |
+| ordered `retain` + `Cursor`/`IndexCursor` | §5.1/§5.5/§5.9 departure sweeps that outgrow one allowance (resumable, moves charged, `MemoryOnly` drops; hash tables convert, §9.8/§9.11) |
 | `Metered` bounded `Debug`, no `Clone` | §5 diagnostics without entry scans; whole-table copies go through charged walks |
 | `Step` / `Walk` | §5 walk control and outcomes |
 | `Table` | §5.1–§5.9 (the six sealed containers) |
@@ -244,14 +244,20 @@ pinned by a differential test:
 7. **Snapshot is explicit.** `shard_shadow` clones its budget today
    (`scan.rs:8743`); the ported owner calls `snapshot()`, the only
    duplication point, so previews stay greppable.
-8. **`retain` resumes from a cursor.** Ordered tables (`BTreeMap`,
-   `BTreeSet`) retain by key cursor, index tables (`Vec`, `VecDeque`)
-   by position cursor; every pass consumes at least one undecided
-   entry per unit spent, so a table larger than one allowance finishes
-   over passes. Paid entries are always decided in their own pass, so
-   none is double-charged. Index cursors forbid insert/remove below
-   the cursor between passes (appending is safe); key cursors forbid
-   inserting at or before the cursor.
+8. **`retain` resumes from a cursor and charges every move.** Ordered
+   tables (`BTreeMap`, `BTreeSet`) retain by key cursor, index tables
+   (`Vec`, `VecDeque`) by a read/write compaction cursor; every pass
+   consumes at least one undecided entry or owed move per unit spent,
+   so a table larger than one allowance finishes over passes. Paid
+   entries are always decided in their own pass, so none is
+   double-charged, and decided moves are never re-decided. One unit
+   per visit plus, per placed element, two units per swap (both
+   entries relocate) — no pass hides a whole-tail shift. Index sweeps
+   hold mid-compaction state between passes (appending is safe; any
+   other use or abandonment is a logic error) and truncate only at
+   completion. All four retains require [`MemoryOnly`] values, since
+   drops free in place: tables holding descriptors close them through
+   explicit permit-charged loops instead.
 9. **Sets have shared `ItemMut`.** Set elements cannot be mutably
    borrowed; `scan_mut` over a set visits shared references (the
    `&mut self` still proves exclusive table access for callers that

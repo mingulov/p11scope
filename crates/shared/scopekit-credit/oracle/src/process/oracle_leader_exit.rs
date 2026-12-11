@@ -1,4 +1,7 @@
-//! SCRATCH-ONLY oracle (D5): real leader-exit spend. Never committed.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle (D5): real leader-exit spend. Applied to a scratch copy of base 85a4fb307 only;
+//! never to product source. See oracle/README.md.
 //! Time-travel (`T`) vectors are skipped: real `Instant::now()` cannot
 //! execute them. The T-free subset pins past/now/future deadlines.
 

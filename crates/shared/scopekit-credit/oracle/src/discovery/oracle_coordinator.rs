@@ -1,4 +1,7 @@
-//! SCRATCH-ONLY oracle (D7 holder pool, D8 fold stride). Never committed.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Oracle (D7 holder pool, D8 fold stride). Applied to a scratch copy of base 85a4fb307 only;
+//! never to product source. See oracle/README.md.
 
 use super::{FoldStride, HolderScanBudget, FOLD_PLAN_STRIDE};
 use crate::discovery::native_binding::{HOLDER_SCAN_UNITS_PER_VISIT, RESIGHT_VISITS_PER_PASS};

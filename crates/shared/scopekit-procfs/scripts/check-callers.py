@@ -29,6 +29,11 @@ takes `self`). This crate's own tests are excluded; its prod `src/`
 is enumerated API-only (SELF rows). Defs are never calls. Resolved
 non-API paths are proven non-members; unproven tabled-name calls row
 fail-closed (`call:unresolved`, `call:ambiguous`, `call:opaque`).
+Test/product attribution comes from the extractor's JSON alone
+(`test_context` per call/def/macro record, `test_spans` per file for
+text matches); a missing or non-boolean marker fails closed to
+product. Test files are scoped by path (cross-file `mod` gates are
+invisible per file).
 One record per (line, tag): (path, line, enclosing-symbol, kind) with
 kind `exact:<label>` or `call:<api>:<evidence>`.
 
@@ -1878,6 +1883,9 @@ UNTABLED_READERS = {
     ("src/inventory/mod.rs", "seal_mint_start_subsets"): "domain",
     ("src/inventory/mod.rs", "seal_prepare_subset"): "domain",
     ("src/inventory/mod.rs", "seal_start_live"): "domain",
+    ("src/inventory/mod.rs", "service_linked_joint_hook"): "delegate",
+    ("src/inventory/mod.rs", "step_begun_joint_finish_with_warn"): "delegate",
+    ("src/inventory/mod.rs", "step_not_begun_joint_finish"): "delegate",
     ("src/inventory/mod.rs", "settle_scan_seal"): "self",
     ("src/inventory/mod.rs", "start_semantic_lane"): "domain",
     ("src/inventory/mod.rs", "take_promotion_work"): "self",
@@ -1894,6 +1902,7 @@ UNTABLED_READERS = {
     ("src/inventory/semantics.rs", "prepare_refreshed_caller_admission"): "delegate",
     ("src/inventory/semantics.rs", "refresh_candidate_with_custody"): "delegate",
     ("src/inventory/semantics.rs", "refresh_candidate_with_custody_inner"): "delegate",
+    ("src/inventory/semantics.rs", "service_joint_for_linked_hook"): "delegate",
     ("src/inventory/semantics.rs", "service_quantum"): "self",
     ("src/inventory/semantics.rs", "service_take_refresh_sweep"): "self",
     ("src/inventory/semantics.rs", "service_terminal_quantum_committing"): "self",
@@ -1917,11 +1926,16 @@ UNTABLED_READERS = {
     ("src/inventory/semantics/joint/machine.rs", "poll_commit_with_io_and_acquisition"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "poll_finish_inner"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "poll_finish_with_io"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "poll_joint_commit"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "poll_joint_commit_with_acquisition"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "poll_joint_finish"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "prepare_publication"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "prepare_publication_at_q"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "prepare_publication_at_q_with_acquisition"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "prepare_publication_with_acquisition"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "service_finish_discovery"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "service_joint"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "service_joint_with_acquisition"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "service_with_io"): "delegate",
     ("src/inventory/semantics/joint/machine.rs", "service_with_io_and_acquisition"): "delegate",
     ("src/inventory/semantics/selected.rs", "from_closed_native"): "domain",
@@ -2234,6 +2248,24 @@ FUZZY_PATTERNS = [
 TEST_PATH = re.compile(r"test|/tests/|^tests/|d4_.*_cells\.rs$|test_subject\.rs$")
 
 
+def is_test_file(path):
+    """Test files by location: cross-file `#[cfg(test)] mod` gates and
+    integration-test dirs are invisible to per-file parsing, so the
+    filename rule scopes whole files (unchanged)."""
+    return TEST_PATH.search(path) is not None
+
+
+def in_test_span(spans_by_file, path, lno):
+    """Exact-layer test lookup from the extractor's `test_spans`.
+    Files without facts fail closed to product (loud via rows)."""
+    if is_test_file(path):
+        return True
+    spans = spans_by_file.get(path)
+    if spans is None:
+        return False
+    return any(s <= lno <= e for s, e in spans)
+
+
 def blank_strings_comments(text):
     """Copy of text with string/char-literal and comment chars blanked
     (newlines kept), so structural regexes never match inside them."""
@@ -2375,11 +2407,10 @@ class FileModel:
             self.text = fh.read()
         self.lines = self.text.split("\n")
         # Masked twin: strings/comments blanked, so structural matches
-        # (fn spans, use spans, depth-0 items) never fire inside them.
+        # (fn spans, use spans) never fire inside them.
         self.masked = blank_strings_comments(self.text)
         self.masked_lines = self.masked.split("\n")
         toks = list(tokenize(self.text))
-        self._brace_toks = toks
         self.depth_at = [0] * (len(self.lines) + 1)
         d, ti = 0, 0
         for ln in range(len(self.lines)):
@@ -2387,38 +2418,9 @@ class FileModel:
                 d += 1 if toks[ti][0] == "{" else -1
                 ti += 1
             self.depth_at[ln] = max(d, 0)
-        # depth-0 items + test spans
-        self.test_spans = []
-        items = []
-        pending_cfg = False
-        for i, line in enumerate(self.masked_lines):
-            stripped = line.strip()
-            if self.depth_at[i] != 0:
-                continue
-            if stripped.startswith("#[test]"):
-                pending_cfg = True
-            else:
-                mcfg = re.match(r"#\[cfg\((.*)\)\]", stripped)
-                if (
-                    mcfg
-                    and re.search(r"(?<![a-z_])test(?![a-z_])", mcfg.group(1))
-                    and "not(test)" not in mcfg.group(1).replace(" ", "")
-                ):
-                    pending_cfg = True
-            m = re.match(r"(pub(\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)", stripped)
-            if m and not stripped.startswith("//"):
-                items.append((i, "mod", m.group(3), pending_cfg))
-                pending_cfg = False
-            elif re.match(
-                r"(pub(\([^)]*\))?\s+)?(fn|struct|enum|trait|impl|const|static|type|macro_rules!|use|extern)\b",
-                stripped,
-            ) and not stripped.startswith("//"):
-                items.append((i, "item", "", pending_cfg))
-                pending_cfg = False
-        for idx, (start, kind, name, cfg) in enumerate(items):
-            end = items[idx + 1][0] - 1 if idx + 1 < len(items) else len(self.lines) - 1
-            if cfg or (kind == "mod" and "test" in name):
-                self.test_spans.append((start + 1, end + 1))
+        # Test/product attribution comes from the extractor's JSON
+        # (`test_context` per record, `test_spans` per file); this
+        # model keeps only fn/use spans and enclosing symbols.
         # `use` statement spans (possibly multi-line): imports are not reads.
         self.use_spans = []
         for m in re.finditer(
@@ -2465,106 +2467,6 @@ class FileModel:
                     break
             resolved.append((name, start, end))
         self.fn_spans = resolved
-        # `#[cfg(test)]` nested below depth 0 (depth-0 items are
-        # handled above): the attributed construct is test code. The
-        # extent comes from the shared brace token stream (no new
-        # parser): block-bodied constructs (mod/impl/fn/blocks) run
-        # through the matching close brace, anything else through the
-        # terminating `;`. Fallbacks mark minimally: an
-        # under-marked test line surfaces as a loud MISSING row, while
-        # over-marking would silently hide a product site.
-        for i, line in enumerate(self.masked_lines):
-            if not line.strip().startswith("#[cfg(test)]"):
-                continue
-            self.test_spans.append((i + 1, i + 1))
-            if self.depth_at[i] == 0:
-                continue
-            j = i + 1
-            while j < len(self.masked_lines) and (
-                    not self.masked_lines[j].strip()
-                    or self.masked_lines[j].strip().startswith("#")):
-                j += 1
-            if j >= len(self.masked_lines):
-                continue
-            self.test_spans.append((i + 1, self._attr_extent(j)))
-
-    def _attr_extent(self, j0):
-        """1-based end line of the item/statement starting at 0-based j0.
-
-        Delimiter scan over masked text (strings/comments blanked):
-        a `{` at relative depth zero opens a block body (extent runs
-        through the matching `}`); a `;` at relative depth zero ends
-        an item/statement. A `,` ends a field/variant/arm, but never
-        an item: generic lists (`fn f<'a, T>`) carry top-level commas
-        that angle depth cannot see, so item-leading lines only end at
-        `{` or `;`. A closing delimiter at relative zero (trailing
-        field without comma) ends at its line. Fallbacks mark
-        minimally (single line): under-marking surfaces as a loud
-        MISSING row, over-marking would hide one.
-        """
-        item_start = re.match(
-            r"(pub(\([^)]*\))?\s+)?(unsafe\s+)?(async\s+)?(const\s+)?"
-            r"(extern\s+(\"[^\"]*\"\s+)?)?"
-            r"(mod|fn|struct|enum|trait|impl|union|type|const|static|"
-            r"use|extern|macro_rules!|macro)\b",
-            self.masked_lines[j0].strip())
-        off = 0
-        for k in range(j0):
-            off += len(self.masked_lines[k]) + 1
-        line = j0 + 1
-        paren = brack = brace = 0
-        i, n = off, len(self.masked)
-        while i < n:
-            c = self.masked[i]
-            if c == "\n":
-                line += 1
-            elif c == "(":
-                paren += 1
-            elif c == "[":
-                brack += 1
-            elif c == "{":
-                if paren == 0 and brack == 0 and brace == 0:
-                    return self._brace_close(line - 1)
-                brace += 1
-            elif c == ";" or (c == "," and not item_start):
-                if paren == 0 and brack == 0 and brace == 0:
-                    return line
-            elif c == ")":
-                if paren == 0:
-                    return line
-                paren -= 1
-            elif c == "]":
-                if brack == 0:
-                    return line
-                brack -= 1
-            elif c == "}":
-                if brace == 0:
-                    return line
-                brace -= 1
-            i += 1
-        return j0 + 1
-
-    def _brace_close(self, open_lno0):
-        """1-based line of the `}` matching the `{` at 0-based line.
-
-        Walks the shared brace token stream; falls back to the open
-        line itself when unbalanced (minimal marking)."""
-        rel = 0
-        for b, ln in self._brace_toks:
-            if ln < open_lno0:
-                continue
-            if b == "{":
-                rel += 1
-            else:
-                rel -= 1
-                if rel == 0:
-                    return ln + 1
-        return open_lno0 + 1
-
-    def is_test_line(self, lno):
-        if TEST_PATH.search(self.path):
-            return True
-        return any(s <= lno <= e for s, e in self.test_spans)
 
     def enclosing_fn(self, lno):
         best = None
@@ -3239,6 +3141,36 @@ def main():
                 pass
         return labels
 
+    all_files = product_files() + devtools_files() + lane_test_files()
+    facts = run_facts(all_files)
+    prod_facts = {}
+    dev_facts = {}
+    test_facts = {}
+    if facts is not None:
+        for f in facts.get("files", []):
+            if f["path"].startswith("crates/devtools/"):
+                dev_facts[f["path"]] = f
+            elif f["path"].startswith(LANE_DIR + "/tests/"):
+                test_facts[f["path"]] = f
+            else:
+                prod_facts[f["path"]] = f
+    # Exact-layer test lookup from the extractor's `test_spans`
+    # (records carry their own `test_context`).
+    spans_by_file: dict[str, list] = {}
+    if facts is not None:
+        for f in facts.get("files", []):
+            spans = []
+            for s in f.get("test_spans", []) or []:
+                try:
+                    start, end = s["start_line"], s["end_line"]
+                except (KeyError, TypeError):
+                    fail(f"malformed test span in {f.get('path')}")
+                    continue
+                if type(start) is not int or type(end) is not int:
+                    fail(f"malformed test span in {f.get('path')}")
+                    continue
+                spans.append((start, end))
+            spans_by_file[f["path"]] = spans
     # --- hit universe: one record per (line, match) --------------------------
     # record = (path, line, symbol, kind); kind is exact:<label> or
     # call:<api>:<evidence>.
@@ -3258,7 +3190,7 @@ def main():
         # Re-export lines are real dependency edges despite being `use`.
         if is_noise(path, lno, text) and "maps-reexport" not in labels:
             continue
-        if model(path).is_test_line(lno):
+        if in_test_span(spans_by_file, path, lno):
             continue
         sym = model(path).enclosing_symbol(lno)
         guard = stripped_lines(path)[lno - 1]
@@ -3273,20 +3205,6 @@ def main():
     # included), never by spelling. A wrapper's own `fn NAME` never
     # appears here (defs are not calls). Several same-tag calls on one
     # line share one record with the strongest evidence (fix4 parity).
-    all_files = product_files() + devtools_files() + lane_test_files()
-    facts = run_facts(all_files)
-    prod_facts = {}
-    dev_facts = {}
-    test_facts = {}
-    if facts is not None:
-        for f in facts.get("files", []):
-            if f["path"].startswith("crates/devtools/"):
-                dev_facts[f["path"]] = f
-            elif f["path"].startswith(LANE_DIR + "/tests/"):
-                test_facts[f["path"]] = f
-            else:
-                prod_facts[f["path"]] = f
-
     def markers_of(clean_text):
         if "proc_root" in clean_text:
             return "proc_root"
@@ -3368,7 +3286,7 @@ def main():
                 continue
             if not _d.get("has_body", True):
                 continue
-            if model(_path).is_test_line(_d["keyword_line"]):
+            if is_test_file(_path) or _d.get("test_context") is True:
                 continue
             has_def.add(_d["name"])
             if _d.get("params", [])[:1] == ["self"]:
@@ -3450,7 +3368,7 @@ def main():
                     continue
                 tag, role = tagged
                 lno = call["line"]
-                if fm.is_test_line(lno):
+                if is_test_file(path) or call.get("test_context") is True:
                     continue
                 sym = call.get("enclosing") or "<top>"
                 if sym != fm.enclosing_symbol(lno):
@@ -3472,7 +3390,7 @@ def main():
                 if not (idents & (API_FINALS | frozenset(WRAPPERS))):
                     continue
                 lno = mac["line"]
-                if fm.is_test_line(lno):
+                if is_test_file(path) or mac.get("test_context") is True:
                     continue
                 sym = mac.get("enclosing") or "<top>"
                 if sym != fm.enclosing_symbol(lno):
@@ -3506,7 +3424,7 @@ def main():
                     continue
                 dtag, drole = tagged
                 dlno = call["line"]
-                if dfm.is_test_line(dlno):
+                if is_test_file(dpath) or call.get("test_context") is True:
                     continue
                 dsym = call.get("enclosing") or "<top>"
                 if dsym != dfm.enclosing_symbol(dlno):
@@ -3948,7 +3866,7 @@ def main():
             if len(_hits) != 1:
                 fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
                      f"resolves {len(_hits)}x (want exactly once)")
-            elif model(_old).is_test_line(_hits[0]["keyword_line"]):
+            elif is_test_file(_old) or _hits[0].get("test_context") is True:
                 fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
                      f"is test code")
             if _state == "blocked":
@@ -4014,7 +3932,7 @@ def main():
     test_files: dict[str, int] = {}
     inline_spans = 0
     for path, lno, _text in fuzzy_hits + [(p, l, "") for p, l, _ in exact_hits]:
-        if not model(path).is_test_line(lno):
+        if not in_test_span(spans_by_file, path, lno):
             continue
         test_files[path] = test_files.get(path, 0) + 1
     uncovered_test = []
@@ -4133,7 +4051,7 @@ def main():
             for _d in _f.get("defs", []):
                 if _d.get("kind") != "fn":
                     continue
-                if model(_path).is_test_line(_d["keyword_line"]):
+                if is_test_file(_path) or _d.get("test_context") is True:
                     continue
                 s, e = _d["span"]["start_line"], _d["span"]["end_line"]
                 own = [c for c in by_enc.get(_d["name"], [])
@@ -4418,7 +4336,7 @@ def main():
                     continue
                 if not _d.get("has_body", True):
                     continue  # a trait decl is not a definition
-                if model(_path).is_test_line(_d["keyword_line"]):
+                if is_test_file(_path) or _d.get("test_context") is True:
                     continue
                 wdefs.setdefault(_d["name"], []).append((_path, _d))
         for wname, (_wtag, _wrole) in WRAPPERS.items():
@@ -4504,13 +4422,13 @@ def main():
                             continue
                         show = syskey if syskey is not None else \
                             "libc.syscall(unresolved-number)"
-                        if fm.is_test_line(c["line"]):
+                        if is_test_file(_path) or c.get("test_context") is True:
                             continue
                         fail(f"unlisted libc call {show} at "
                              f"{_path}:{c['line']} (judge: pin in "
                              f"LIBC_NONFS_ALLOW, or RESOLVED_API + row)")
                         continue
-                    if fm.is_test_line(c["line"]):
+                    if is_test_file(_path) or c.get("test_context") is True:
                         continue
                     fail(f"unlisted libc call {dotted} at "
                          f"{_path}:{c['line']} (judge: pin in "
@@ -4522,7 +4440,7 @@ def main():
                 dotted = ".".join(res)
                 if dotted in RESOLVED_API:
                     continue
-                if fm.is_test_line(c["line"]):
+                if is_test_file(_path) or c.get("test_context") is True:
                     continue
                 if res[0] in ("crate", "self", "Self", "super"):
                     continue

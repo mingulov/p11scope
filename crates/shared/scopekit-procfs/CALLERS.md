@@ -51,11 +51,14 @@ IN rows name a backticked crate item (`mod::Item[::Assoc]`,
 verified against the crate sources, test-only items excluded); OUT
 rows name a bare owner (`product`, `mem`, `ebpf`, `identity`,
 `hostenv`, `heldfile`, `cgroup`, `uprobe-multi`, `elf`) with a
-non-empty reason. Test files and `#[cfg(test)]` spans are covered
-by TEST blanket globs (whole-file) with an inline-span exemption
-and reported counts; TEST site rows are rejected. The worktree
-outside the lane must be clean (base-pinned line numbers); the
-script greps the worktree, never git history.
+non-empty reason. Test/product attribution comes from the
+extractor's JSON alone (`test_context` per record, `test_spans` per
+file); test files are scoped by path. Test files and
+`#[cfg(test)]` spans are covered by TEST blanket globs
+(whole-file) with an inline-span exemption and reported counts;
+TEST site rows are rejected. The worktree outside the lane must be
+clean (base-pinned line numbers); the script greps the worktree,
+never git history.
 
 Dispositions: **IN** — the site switches to the named crate item:
 ported defs and lines inside ported functions (which move with the
@@ -1404,7 +1407,6 @@ owning lane with a reason.
 | `src/run.rs:1931` | `harden_owned_child` | `call:libc-syscall-prctl:unknown` | product ambient capability clear for child (PR_CAP_AMBIENT, CLEAR_ALL) | - | OUT |  |
 | `src/run.rs:1976` | `harden_owned_child` | `call:libc-syscall-prctl:unknown` | product no-new-privs verify (PR_GET_NO_NEW_PRIVS) | - | OUT |  |
 | `src/run.rs:2045` | `arm_parent_death_continue` | `call:libc-syscall-prctl:unknown` | product parent-death signal arm (PR_SET_PDEATHSIG, SIGCONT) | - | OUT |  |
-| `src/run.rs:2077` | `die_with_test_parent` | `call:libc-syscall-prctl:unknown` | product parent-death signal arm (PR_SET_PDEATHSIG, SIGKILL) | - | OUT |  |
 | `src/uretprobe_hazard.rs:1018` | `arm_deny_uretprobe` | `call:libc-syscall-seccomp:unknown` | product seccomp filter install (SECCOMP_SET_MODE_FILTER) | - | OUT |  |
 | `crates/discover/src/main.rs:159` | `close_range_syscall` | `call:libc-syscall-close_range:unknown` | identity close-range over 3..MAX (fd sweep); identity lane | - | OUT |  |
 | `src/run.rs:1664` | `close` | `call:libc-syscall-close_range:unknown` | product close-range over first..last (fd sweep) | - | OUT |  |

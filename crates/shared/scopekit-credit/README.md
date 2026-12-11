@@ -13,7 +13,9 @@ Layout: `src/credit.rs` (`Credit`, `IoPermit`, `Exhausted`),
 `Walk`, `Cursor`, `IndexCursor`, `MemoryOnly`), `src/probe.rs`
 (`ProbeBudget`, `UnboundedProbeBudget`, the reconcile seed),
 `src/test_hook.rs`
-(the `test-hook` feature's visit hook). `tests/differential.rs` with
+(the `test-hook` feature's visit hook, fired per unit by
+`Stride::unit` and per visit by every `Metered` scan).
+`tests/differential.rs` with
 `tests/support/` holds the differential tests and their
 transcriptions; `tests/corpus/` holds the recorded vectors (backed by
 the independent oracle, see `ORACLE.md`; re-record with

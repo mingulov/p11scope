@@ -122,6 +122,39 @@ Base `263a58563`. Same executed-and-reverted protocol.
 | M2-D1: build-dir globs removed | `find_tool_binary` | `anchors::tool_discovery_finds_build_dir_layout` | KILLED (exit 101; finds the ambient binary, not the fixture) |
 | M2-D2: typed refusal removed | `run_check` | `anchors::tool_absence_refuses_typed` | KILLED (exit 101; 410 per-row `query-fail` lines instead of the single `tool` refusal) |
 
+### Batch X6 — closed site lists, hook fires, no-alloc, model (this lane)
+
+Base `e4b192f92`. Each mutant applied to the working tree, run through
+one targeted test (`p11-lock mise exec -- ./scripts/cargo.sh +1.99.1
+test --locked -p scopekit-credit --target-dir target/v081-x6-credit-api`
+plus `--features test-hook` for the hook mutants, one `--lib`/`--test`
+target and one `--exact` test each), observed to fail exactly that
+test, and restored byte-identical (backup + `cmp`). 16 mutants, 16
+killed, 0 survivors. M-X6c first survived on a misapplied edit (its
+marker matched the `walk` signature above the retain, so it removed
+the walk fire while running the retain test); the corrected marker was
+verified on a scratch copy to remove the retain fire, re-run, and
+killed.
+
+| Mutant | Site | Killing test(s) | Result |
+|---|---|---|---|
+| M-X1: pinned post-debit count 4 → 5 | `sites.rs` count pin | `sites::tests::site_lists_pin_their_row_counts` (`left: 4, right: 5`) | KILLED (exit 101) |
+| M-X2: fifth `PostDebitSite` variant | `sites.rs` closed enum | `check` fails E0004 (`MutantRow` not covered at the count match) | KILLED (exit 101; stronger than a test) |
+| M-X2b: `#[non_exhaustive]` back on `PostDebitSite` | `sites.rs` closed enum | `api_guards::site_enums_are_closed` (`reopens a site enum`) | KILLED (exit 101) |
+| M-X3: `scan` fire removed | `metered.rs` scan visit | `hook_counts_scan_visits_on_each_container` | KILLED (exit 101) |
+| M-X4: `scan` fire moved before the debit | `metered.rs` fire order | `hook_fires_only_for_visited_entries_when_yielded` (`[1, 2, 3]` vs `[1, 2]`) | KILLED (exit 101) |
+| M-X5: `walk` fire removed | `metered.rs` walk visit | `hook_counts_walk_visits_per_pass` | KILLED (exit 101) |
+| M-X6: Vec `retain` fire removed | `metered.rs` vec visit | `hook_counts_vec_retain_visits` | KILLED (exit 101) |
+| M-X6b: `scan_mut` fire removed | `metered.rs` scan_mut visit | `hook_counts_scan_mut_visits` | KILLED (exit 101) |
+| M-X6c: BTree `retain` fire removed | `metered.rs` btree visit | `hook_counts_btree_retain_decisions` | KILLED (exit 101, on the corrected marker) |
+| M-X6d: BTreeSet `retain` fire removed | `metered.rs` set visit | `hook_counts_set_retain_decisions` | KILLED (exit 101) |
+| M-X6e: VecDeque `retain` fire removed | `metered.rs` deque visit | `hook_counts_deque_retain_visits` | KILLED (exit 101) |
+| M-X7: `#[inline]` removed from `io` | `credit.rs` inline pin | `api_guards::hot_primitives_are_inline` | KILLED (exit 101) |
+| M-X8: `Box::new` in `io` | `credit.rs` no-alloc | `no_alloc::hot_primitives_never_allocate` (20000 allocs in the window) | KILLED (exit 101) |
+| M-X9: `Box::new` in `spend_after` | `credit.rs` no-alloc | `no_alloc::hot_primitives_never_allocate` | KILLED (exit 101) |
+| M-X10: `spend_after` `saturating_sub` → `wrapping_sub` | `credit.rs` post-debit | `credit_matches_its_model_on_random_sequences` (wrapped `remaining`) | KILLED (exit 101) |
+| M-X12: unbounded `remaining` sentinel → 0 | `credit.rs` readout | `unbounded_credits_never_refuse_random_spends` (`0` vs `u32::MAX`) | KILLED (exit 101) |
+
 ## Mapped (not executed): every remaining guard has its test
 
 | Class / site | Killing test |

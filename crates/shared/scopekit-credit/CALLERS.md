@@ -98,7 +98,7 @@ allowance numbers; only the step merges.
 | 3.11 | `src/discovery/scan_pass.rs:66` `HASH_RESUME_CAP = 64` in-progress whole-file hashes. Sites: `src/discovery/scan_pass.rs::const HASH_RESUME_CAP`| Carry cap across passes | `STRIDE` (cardinality cap, numerically the stride) |
 | 3.12 | `src/discovery/native_binding.rs:658` `HOLDER_SCAN_UNITS_PER_VISIT = 64` (§1.18) Sites: `src/discovery/native_binding.rs::const HOLDER_SCAN_UNITS_PER_VISIT`| Pool sizing factor | `STRIDE` in the pool-limit product |
 | 3.13 | `src/process/metered_io.rs:306` `if rows.is_multiple_of(64) && !admit()` in `find_line` Sites: `src/process/metered_io.rs::fn find_line::"rows.is_multiple_of(64)"`| Admit every 64 examined rows | `Stride::unit` + `io()` (D16) |
-| 3.14 | `test_visit_hook` (`inventory_coordinator.rs:2308`, fired `:2294` and `inventory/dashboard_run.rs:606`; twins `src/discovery/inventory_coordinator.rs:20619/20721`, `edge_stream_tests.rs:2202`) Sites: `src/discovery/inventory_coordinator.rs::mod test_visit_hook`, `src/discovery/inventory_coordinator.rs::FoldStride::unit::"test_visit_hook::fire(self.used)"`, `src/inventory/dashboard_run.rs::fn cert_unit::"test_visit_hook::fire(*units)"`, `src/inventory/edge_stream_tests.rs::fn fold_certification_aborts_and_resumes_at_every_stride_phase::"test_visit_hook::hold"`, `src/discovery/inventory_coordinator.rs::mod tests::"test_visit_hook::hold"`| Thread-local RAII visit hook proving the production stop wiring | `test_hook::{hold, fire, VisitHookGuard}` (`test-hook` feature); `Stride::unit` fires it. Zero cost without the feature |
+| 3.14 | `test_visit_hook` (`inventory_coordinator.rs:2308`, fired `:2294` and `inventory/dashboard_run.rs:606`; twins `src/discovery/inventory_coordinator.rs:20619/20721`, `edge_stream_tests.rs:2202`) Sites: `src/discovery/inventory_coordinator.rs::mod test_visit_hook`, `src/discovery/inventory_coordinator.rs::FoldStride::unit::"test_visit_hook::fire(self.used)"`, `src/inventory/dashboard_run.rs::fn cert_unit::"test_visit_hook::fire(*units)"`, `src/inventory/edge_stream_tests.rs::fn fold_certification_aborts_and_resumes_at_every_stride_phase::"test_visit_hook::hold"`, `src/discovery/inventory_coordinator.rs::mod tests::"test_visit_hook::hold"`| Thread-local RAII visit hook proving the production stop wiring and that every scan visit is debited | `test_hook::{hold, fire, VisitHookGuard}` (`test-hook` feature); `Stride::unit` fires it per unit, every `Metered` scan fires it per visit. Zero cost without the feature |
 
 ## 4. Permit-gated I/O → `Credit::io` / `IoPermit`
 
@@ -200,7 +200,7 @@ counter/index conversion:
 | `IoPermit` | §4.1–§4.4 (consumed by one I/O call each) |
 | `Clock` / `Monotonic` / `ManualClock` | Default clock / real clock / injected clocks (§1.7/§1.8/§1.12/§2.2) |
 | `Stride::new` / `used` / `spend_within` / `unit` | §3.2 (`FoldStride`), §3.3 (`cert_unit`), §3.7 intake, §3.13 row admits |
-| `test_hook::{hold, fire, VisitHookGuard}` | §3.14 twins |
+| `test_hook::{hold, fire, VisitHookGuard}` | §3.14 twins + every metered scan |
 | `Metered::{new, scan, scan_mut, clear_memory_only}` | §5.1–§5.9 walks, sweeps, bulk frees |
 | `Metered::{get, get_mut, insert, remove, entry, contains, len, is_empty, first, pop_first, ...}` | §5 point operations (free, forwarded unchanged) |
 | `Metered::<BTreeMap>::walk` + `Cursor` | §5.3/§5.5 ordered resumable walks (§3.1 slices, `InfoFoldCursor`) |
@@ -240,12 +240,13 @@ pinned by a differential test:
    `&self`; credit holders take `&mut Credit`. Call sites change borrow
    shape at switch-over (no verdict change). `SharedCollectionWork`
    keeps its mutex.
-6. **Site tokens present; checked-in tables wave-3.** `spend_after`,
+6. **Closed site tokens; checked-in tables wave-3.** `spend_after`,
    `unpaced` and `debt` take `PostDebitSite` / `UnpacedReason` /
    `DebtSite` tokens whose initial variants are the rows of §2, §4.5
    and §7. The checked-in tables that may only shrink (exact call-site
    rows with census evidence) arrive with the wave-3 census; the enums
-   are non-exhaustive so rows can be refined.
+   are closed and the count test pins each list's length, so rows can
+   only be removed, never added silently.
 7. **Snapshot is explicit.** `shard_shadow` clones its budget today
    (`scan/budget.rs:1429`); the ported owner calls `snapshot()`, the only
    duplication point, so previews stay greppable.

@@ -222,11 +222,8 @@ def check_anchor(ss, root, kind, ref, rel, item, note):
             return None
         return f"{ref}: {rel} has no code occurrence of `{item}`"
     if kind == "verbatim":
-        try:
-            upstream_rel, _, upstream_item = note.partition("::")
-        except ValueError:
-            return f"{ref}: bad verbatim upstream `{note}`"
-        if not upstream_rel or not upstream_item:
+        upstream_rel, sep, upstream_item = note.partition("::")
+        if not sep or not upstream_rel or not upstream_item:
             return f"{ref}: bad verbatim upstream `{note}`"
         upstream_path = root / upstream_rel
         if not upstream_path.is_file():

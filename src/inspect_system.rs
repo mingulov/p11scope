@@ -7490,6 +7490,60 @@ mod maps_skip_tests {
         );
     }
 
+    /// Row "member scans": with every maps read refused by an expired
+    /// scan deadline, a capped member collection can publish only one
+    /// heartbeat per scanned member plus one per finished sweep shard.
+    /// Removing the per-member bump leaves exactly the shard
+    /// completions, so this count kills it.
+    #[test]
+    fn member_collection_without_reads_publishes_members_and_shards() {
+        use super::{CaptureWorkBudget, HookRegistry, StageTimings, collect_members_identity};
+        use crate::discovery::sweep_shards;
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut budget = CaptureWorkBudget::default();
+        budget.set_progress(progress.clone());
+        // Long past: every maps read refuses at the deadline check
+        // before recording, so no read publishes progress.
+        budget.set_deadline(Some(1));
+        let scanned = crate::discovery::scan_pass::MemberTiers::default();
+        let mut timings = StageTimings::new();
+        let mut table = crate::discovery::handle_table::HandleTable::new(1000);
+        let collection = collect_members_identity(
+            &[],
+            &HookRegistry::builtin(),
+            Some(1),
+            &mut timings,
+            false,
+            budget,
+            false,
+            &scanned,
+            &ScanPriors::empty(),
+            &mut table,
+            false,
+        )
+        .0;
+        assert!(
+            !collection.members.is_empty(),
+            "the run must scan a member even with reads refused"
+        );
+        // The sweep ran over the enumerated pids and refused every read;
+        // its shard completions are the only other heartbeats on this path.
+        assert_eq!(
+            collection.sweep_unavailable.len(),
+            collection.enumerated.len(),
+            "the expired deadline must refuse every sweep read"
+        );
+        let swept = collection.enumerated.len();
+        let shards = sweep_shards::shard_count(swept, sweep_shards::shard_threads());
+        let ranges = sweep_shards::shard_ranges(swept, shards);
+        let completions = if ranges.len() <= 1 { 0 } else { ranges.len() };
+        assert_eq!(
+            progress.get(),
+            (collection.members.len() + completions) as u64,
+            "one heartbeat per scanned member plus one per finished sweep shard"
+        );
+    }
+
     /// A capped system collection publishes its phases (sweep, member,
     /// confirm, bind) through the installed sink.
     #[test]
@@ -7523,6 +7577,93 @@ mod maps_skip_tests {
         assert!(
             progress.get() > 0,
             "collection phases must publish progress"
+        );
+    }
+
+    /// Row "phase boundaries": the same read-refused run through the
+    /// full collect pipeline publishes members + shard completions +
+    /// one heartbeat per phase boundary crossed (after bind, after
+    /// confirm). Removing any boundary bump drops the count, so this
+    /// kills each of them; the member probe below pins the non-boundary
+    /// share of the same pid set.
+    #[test]
+    fn system_collection_without_reads_publishes_boundaries() {
+        use super::{
+            CaptureWorkBudget, HookRegistry, StageTimings, collect_members_identity,
+            collect_with_count_manifests,
+        };
+        use crate::discovery::sweep_shards;
+        // Probe: the member-collection share of this pid set, with the
+        // same cap and the same refused reads as the pipeline run.
+        let probe_progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut probe_budget = CaptureWorkBudget::default();
+        probe_budget.set_progress(probe_progress.clone());
+        probe_budget.set_deadline(Some(1));
+        let tiers = crate::discovery::scan_pass::MemberTiers::default();
+        let mut probe_timings = StageTimings::new();
+        let mut probe_table = crate::discovery::handle_table::HandleTable::new(1000);
+        let probe = collect_members_identity(
+            &[],
+            &HookRegistry::builtin(),
+            Some(1),
+            &mut probe_timings,
+            false,
+            probe_budget,
+            false,
+            &tiers,
+            &ScanPriors::empty(),
+            &mut probe_table,
+            false,
+        )
+        .0;
+        assert!(
+            !probe.members.is_empty(),
+            "the probe must scan a member even with reads refused"
+        );
+        assert_eq!(
+            probe.sweep_unavailable.len(),
+            probe.enumerated.len(),
+            "the expired deadline must refuse every probe sweep read"
+        );
+        let swept = probe.enumerated.len();
+        let shards = sweep_shards::shard_count(swept, sweep_shards::shard_threads());
+        let ranges = sweep_shards::shard_ranges(swept, shards);
+        let completions = if ranges.len() <= 1 { 0 } else { ranges.len() };
+        assert_eq!(
+            probe_progress.get(),
+            (probe.members.len() + completions) as u64,
+            "the probe pins the non-boundary share: members plus shard completions"
+        );
+        // Pipeline: the same refused reads through bind and confirm.
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut budget = CaptureWorkBudget::default();
+        budget.set_progress(progress.clone());
+        budget.set_deadline(Some(1));
+        let policy = super::AdmissionPolicy::Inventory(
+            crate::capacity::inventory_endpoint_budget(None).unwrap(),
+        );
+        let catalog = collect_with_count_manifests(
+            &[],
+            &HookRegistry::builtin(),
+            Some(1),
+            policy,
+            budget,
+            &tiers,
+            &[],
+            0,
+            0,
+            &ScanPriors::empty(),
+            false,
+        )
+        .unwrap();
+        assert!(
+            !catalog.processes.is_empty(),
+            "the run must inventory a member even with reads refused"
+        );
+        assert_eq!(
+            progress.get(),
+            (probe.members.len() + completions + 2) as u64,
+            "members plus shard completions plus the bind and confirm boundary heartbeats"
         );
     }
 

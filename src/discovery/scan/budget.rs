@@ -1448,9 +1448,12 @@ pub(crate) struct BudgetConsumption {
 }
 
 impl CaptureWorkBudget {
-    /// This budget's [`MapsShadowBudget`], as it stands now.
+    /// This budget's [`MapsShadowBudget`], as it stands now, with this
+    /// budget's stall-detection sink attached so shard reads publish.
     pub(crate) fn maps_shadow(&self) -> MapsShadowBudget {
-        self.pass.maps_shadow()
+        let mut shadow = self.pass.maps_shadow();
+        shadow.progress = self.progress_handle();
+        shadow
     }
 
     /// A shard's private copy of this budget (C7 A5): every allowance,

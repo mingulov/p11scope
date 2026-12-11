@@ -245,10 +245,12 @@ where
     C: Fn() -> Option<u64> + Sync,
 {
     run_shards(ranges, &|range: &Range<usize>| {
-        let out = read_shard(&pids[range.clone()], shadow, limits, open, now);
+        // Each shard reads against its own clone (with the stall sink),
+        // so a returned read inside any shard publishes live.
+        let out = read_shard(&pids[range.clone()], shadow.clone(), limits, open, now);
         // A finished shard is a completed bounded step for stall
-        // detection (shard reads run against shadow budgets without a
-        // sink, so the completion itself is the heartbeat).
+        // detection: the coarse completion heartbeat behind the per-read
+        // bumps (a shard whose reads all fail fast still publishes).
         if let Some(progress) = &progress {
             progress.bump();
         }

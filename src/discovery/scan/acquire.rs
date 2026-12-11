@@ -1001,7 +1001,7 @@ impl MapsReadBudget for CaptureWorkBudget {
 /// stops reading once even that upper bound is spent or the deadline or a
 /// sticky stop says so. It never decides anything that is published: the
 /// capture budget does, at replay.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct MapsShadowBudget {
     pub(crate) inventory: bool,
     pub(crate) no_active_scan: bool,
@@ -1010,6 +1010,11 @@ pub(crate) struct MapsShadowBudget {
     pub(crate) has_deadline: bool,
     pub(crate) stop: Option<&'static str>,
     pub(crate) stop_reported: bool,
+    /// Stall-detection sink cloned from the capture budget: shard reads
+    /// publish per returned read, so a slow-but-progressing sharded sweep
+    /// keeps the outer wait alive past the deadline. `None` when no
+    /// inventory collector installed one (engine/inspect/probe budgets).
+    pub(crate) progress: Option<crate::scope::inventory_cgroup::CollectionProgress>,
 }
 
 impl MapsReadBudget for MapsShadowBudget {
@@ -1040,6 +1045,14 @@ impl MapsReadBudget for MapsShadowBudget {
         allowed
     }
     fn record_io(&mut self, bytes: usize) {
+        // A returned shard read is a completed bounded step: publish it
+        // live (a wedged read never returns, so it never bumps). The
+        // replay re-records the same reads against the parent budget, so
+        // this only moves the heartbeat earlier, never double-counts
+        // decisions. No-op without an installed sink.
+        if let Some(progress) = &self.progress {
+            progress.bump();
+        }
         self.io_left = self.io_left.saturating_sub(bytes as u64);
     }
     fn take_scan_stop_reason(&mut self) -> Option<&'static str> {

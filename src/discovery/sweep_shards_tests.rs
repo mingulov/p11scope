@@ -646,8 +646,10 @@ fn sharded_sweep_equals_serial_at_a_legacy_io_ceiling_with_a_deadline() {
     }
 }
 
-/// A sharded sweep publishes one heartbeat per finished shard, and the
-/// sink changes nothing about the sweep itself.
+/// A sharded sweep publishes heartbeats on three layers — per returned
+/// read (live), per finished shard (coarse completion), and per replayed
+/// read — and the sink changes nothing about the sweep itself. The exact
+/// per-layer counts are pinned below; this one pins the equivalence.
 #[test]
 fn sharded_sweep_publishes_shard_completions_without_changing_results() {
     use crate::scope::inventory_cgroup::CollectionProgress;
@@ -672,6 +674,121 @@ fn sharded_sweep_publishes_shard_completions_without_changing_results() {
     );
     assert_eq!(sunk.state, plain.state, "the sink must not change charges");
     assert!(progress.get() > 0, "finished shards must publish progress");
+}
+
+/// Shard reads publish per returned read with no replay involved:
+/// ten single-read pids through `read_shard` (which never replays)
+/// bump exactly ten times. Removing the shadow's per-read bump leaves
+/// the counter at zero and fails this test.
+#[test]
+fn shard_reads_publish_per_returned_read_without_replay() {
+    use crate::scope::inventory_cgroup::CollectionProgress;
+    let pids = pids(10);
+    let world: BTreeMap<u32, Maps> = pids
+        .iter()
+        .map(|&pid| {
+            let bytes = format!(
+                "7f0000000000-7f0000001000 r-xp 00000000 08:01 1000 /usr/lib/libp{pid}.so\n"
+            )
+            .into_bytes();
+            (
+                pid,
+                Maps::Text {
+                    bytes,
+                    chunk: 1 << 16,
+                    fail_after: None,
+                },
+            )
+        })
+        .collect();
+    let served: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+    let open = |pid: u32| -> std::io::Result<FakeReader> {
+        CURRENT.with(|current| current.set(pid));
+        match &world[&pid] {
+            Maps::Missing => Err(std::io::Error::from_raw_os_error(libc::ENOENT)),
+            Maps::Text {
+                bytes,
+                chunk,
+                fail_after,
+            } => Ok(FakeReader {
+                bytes: bytes.clone(),
+                offset: 0,
+                chunk: *chunk,
+                reads: 0,
+                fail_after: *fail_after,
+                served,
+            }),
+        }
+    };
+    let unbroken = HashSet::new();
+    let progress = CollectionProgress::new();
+    let mut budget = legacy(1 << 30)();
+    budget.set_progress(progress.clone());
+    let shadow = budget.maps_shadow();
+    let reads = super::read_shard(&pids, shadow, MapsReadLimits::LIVE, &open, &clock(&unbroken));
+    assert_eq!(reads.len(), 10, "one transcript per pid");
+    assert!(
+        reads
+            .iter()
+            .all(|read| matches!(read.outcome, ShardOutcome::Read(_))),
+        "every pid's single read returns"
+    );
+    assert_eq!(
+        progress.get(),
+        10,
+        "one bump per returned read, no replay to hide behind"
+    );
+}
+
+/// A finished shard publishes once even when every open fails: with no
+/// reads there is nothing to bump per-read and nothing to replay, so
+/// two shards bump exactly twice. Removing the completion bump leaves
+/// zero and fails this test.
+#[test]
+fn finished_shards_publish_once_with_no_reads_to_replay() {
+    use crate::scope::inventory_cgroup::CollectionProgress;
+    let pids = pids(10);
+    let world: BTreeMap<u32, Maps> =
+        pids.iter().map(|&pid| (pid, Maps::Missing)).collect();
+    let served: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+    let open = |pid: u32| -> std::io::Result<FakeReader> {
+        CURRENT.with(|current| current.set(pid));
+        match &world[&pid] {
+            Maps::Missing => Err(std::io::Error::from_raw_os_error(libc::ENOENT)),
+            Maps::Text {
+                bytes,
+                chunk,
+                fail_after,
+            } => Ok(FakeReader {
+                bytes: bytes.clone(),
+                offset: 0,
+                chunk: *chunk,
+                reads: 0,
+                fail_after: *fail_after,
+                served,
+            }),
+        }
+    };
+    let unbroken = HashSet::new();
+    let progress = CollectionProgress::new();
+    let mut budget = legacy(1 << 30)();
+    budget.set_progress(progress.clone());
+    let mut results = Vec::new();
+    sweep_maps(
+        &pids,
+        &mut budget,
+        2,
+        MapsReadLimits::LIVE,
+        &open,
+        &clock(&unbroken),
+        &mut |pid, result| results.push((pid, result)),
+    );
+    assert_eq!(results.len(), 10, "one result per pid");
+    assert_eq!(
+        progress.get(),
+        2,
+        "one completion bump per shard, nothing else"
+    );
 }
 
 /// Slow-but-progressing sharded reads keep the pass alive past the

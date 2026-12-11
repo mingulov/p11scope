@@ -2658,6 +2658,9 @@ impl ScanPassOwner {
             has_deadline: self.has_deadline(),
             stop: self.scan_stop_reason,
             stop_reported: self.scan_stop_reported,
+            // The owner carries no stall sink; CaptureWorkBudget attaches
+            // its own when it hands out the shadow.
+            progress: None,
         }
     }
 

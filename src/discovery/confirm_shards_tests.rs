@@ -334,6 +334,37 @@ fn the_scripted_world_reaches_every_outcome() {
     assert!(attribution.probed > attribution.members.len());
 }
 
+/// Row "confirmation/proof reads": the scripted confirmation publishes
+/// its journaled reads through the installed sink in both the serial
+/// and the sharded executor. Each journaled read bumps twice (the
+/// journal shadow, then the commit replay against the parent budget);
+/// reads in journals dropped before commit bump once. The scripted
+/// world is host-independent, so the total is exact; dropping the
+/// journal's sink wiring changes it, so this kills that wiring.
+#[test]
+fn confirmation_publishes_journaled_reads_through_the_sink() {
+    use crate::scope::inventory_cgroup::CollectionProgress;
+    let world = world(120);
+    for shards in [1, 4] {
+        let progress = CollectionProgress::new();
+        let sunk = progress.clone();
+        let outcome = run(&world, shards, &|| {
+            let mut budget = legacy(u64::MAX, u64::MAX)();
+            budget.set_progress(sunk.clone());
+            budget
+        });
+        assert!(
+            !outcome.attribution.members.is_empty(),
+            "{shards} shards: the scripted world must confirm a member"
+        );
+        assert_eq!(
+            progress.get(),
+            165,
+            "{shards} shards: every journaled read must publish through the sink"
+        );
+    }
+}
+
 /// A finished confirmation replayed after a collection stop keeps its
 /// member: the sharded driver confirms first and replays after, so the
 /// replay must classify finished work on its merits instead of

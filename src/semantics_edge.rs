@@ -106,7 +106,7 @@ pub(crate) struct SemanticCall {
     /// `C_SessionCancel` flags (0 otherwise).
     pub flags: u64,
     /// Login user type (`USER_TYPE_NONE` when none): a context-specific
-    /// `C_Login` must not clear the slot's operations.
+    /// login must not clear the slot's operations.
     pub user_type: u32,
     /// The producing module is semantically authoritative.
     pub authorized: bool,
@@ -1811,12 +1811,18 @@ impl EdgeSemantics {
     /// Whether one login/logout call retires its slot's operations,
     /// shared by the synchronous reducer ([`Self::apply_auth`]), the
     /// feed peek ([`Self::would_retire_scope`]) and the feed's
-    /// charge-then-classify helper so the three cannot drift:
-    /// context-specific `C_Login` with `OK` is exempt, and only
+    /// charge-then-classify helper so the three cannot drift: a
+    /// context-specific login with `OK` is exempt, and only
     /// `OK`/`PIN_LOCKED` proceed (both prove the token answered with
-    /// changed auth state).
+    /// changed auth state). The exemption keys off the login
+    /// lifecycle, so both the `C_Login` and the standard v3.0
+    /// `C_LoginUser` spellings preserve the slot.
     pub(crate) fn auth_retires_slot(call: &SemanticCall) -> bool {
-        if call.function == "C_Login" && call.user_type == 2 && call.rv == CkRv::OK.0 {
+        if call.user_type == 2
+            && call.rv == CkRv::OK.0
+            && crate::kinds::descriptor(&call.function)
+                .is_some_and(|descriptor| descriptor.lifecycle == lifecycle::LOGIN)
+        {
             return false;
         }
         call.rv == CkRv::OK.0 || call.rv == CkRv::PIN_LOCKED.0
@@ -5066,6 +5072,73 @@ mod tests {
             Some("CKR_BUFFER_TOO_SMALL".to_string())
         );
         assert_eq!(rv_name(0xdead_beef), None);
+    }
+
+    #[test]
+    fn context_specific_login_spellings_preserve_the_slot() {
+        // Both login spellings with user type 2 authenticate one
+        // operation context, never the slot; any other user type,
+        // return or function keeps retiring it.
+        for function in ["C_Login", "C_LoginUser"] {
+            let exempt = SemanticCall {
+                user_type: 2,
+                ..call(function, 7, CkRv::OK.0, 100)
+            };
+            assert!(
+                !EdgeSemantics::auth_retires_slot(&exempt),
+                "{function}/2 must not retire the slot"
+            );
+            let normal = SemanticCall {
+                user_type: 1,
+                ..call(function, 7, CkRv::OK.0, 100)
+            };
+            assert!(
+                EdgeSemantics::auth_retires_slot(&normal),
+                "{function}/1 retires the slot"
+            );
+            let locked = SemanticCall {
+                user_type: 2,
+                ..call(function, 7, CkRv::PIN_LOCKED.0, 100)
+            };
+            assert!(
+                EdgeSemantics::auth_retires_slot(&locked),
+                "{function}/2 without OK still retires the slot"
+            );
+        }
+        let logout = SemanticCall {
+            user_type: 2,
+            ..call("C_Logout", 7, CkRv::OK.0, 100)
+        };
+        assert!(
+            EdgeSemantics::auth_retires_slot(&logout),
+            "a logout is never the login exemption"
+        );
+    }
+
+    #[test]
+    fn context_specific_login_user_preserves_slot_machines() {
+        let mut edge = EdgeSemantics::default();
+        edge.observe(&call("C_OpenSession", 7, CkRv::OK.0, 90));
+        edge.observe(&call("C_OpenSession", 8, CkRv::OK.0, 95));
+        edge.observe(&init("C_SignInit", 8, RSA_PSS, 100));
+        assert!(edge.has_live_operations());
+        let context_login = SemanticCall {
+            user_type: 2,
+            ..call("C_LoginUser", 7, CkRv::OK.0, 110)
+        };
+        edge.observe(&context_login);
+        assert!(
+            edge.has_live_operations(),
+            "a context-specific C_LoginUser on session 7 must not clear session 8's machine"
+        );
+        assert_eq!(edge.cancelled(), 0);
+        let normal_login = SemanticCall {
+            user_type: 1,
+            ..call("C_LoginUser", 7, CkRv::OK.0, 120)
+        };
+        edge.observe(&normal_login);
+        assert!(!edge.has_live_operations());
+        assert_eq!(edge.cancelled(), 1);
     }
 
     fn seed_edge(edge: &mut EdgeSemantics, seed: u64) {

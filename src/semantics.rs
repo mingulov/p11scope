@@ -854,7 +854,6 @@ mod corrective_tests {
     /// operation context and must preserve every session's operations
     /// on the slot — never the slot-wide clear a normal login applies.
     #[test]
-    #[ignore = "wrong-data B116: 0.8.x urgent candidate"]
     fn context_specific_login_user_preserves_slot_operations() {
         let p = plan(&["C_OpenSession", "C_SignInit", "C_Sign", "C_LoginUser"]);
         let process = ProcessKey::from_pid(100);
@@ -4061,7 +4060,10 @@ impl State {
     }
 
     fn apply_auth(&mut self, process: ProcessKey, ev: &Event, meta: &SlotMeta) {
-        let context_specific = meta.names.iter().any(|name| name == "C_Login")
+        // A context-specific login authenticates one operation context,
+        // never the slot: exempt by lifecycle so both the `C_Login` and
+        // the standard v3.0 `C_LoginUser` spellings preserve the slot.
+        let context_specific = meta.semantics.lifecycle == lifecycle::LOGIN
             && ev.user_type == 2
             && ev.rv == CkRv::OK.0;
         if context_specific {

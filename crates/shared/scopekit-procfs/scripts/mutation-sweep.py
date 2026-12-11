@@ -3,7 +3,8 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Mutation sweep for the CALLERS.md closure check (fix round 6).
 
-Each mutant must make `scripts/check-callers.py` fail (red). Batches
+Each mutant must make `scripts/check-callers.py` fail (red), except
+batch Q (documented-equivalent mutants: must stay green). Batches
 F1/R3/G/T/T12/DUP mutate CALLERS.md or the checker in the working
 tree (backup/restore, verified); batch S adds unrowed reads to a
 throwaway worktree from a clean HEAD (the committed candidate) and
@@ -15,16 +16,18 @@ S2 (unrowed UFCS/alias/canonicalize/opaque/unresolved/ambiguous reads
 plus the §6a wrapper-body staleness mutant), C (cargo: the #1
 invalid-bound refusal on both sides). Fix-6 delta batches: D1F (every
 new rowed-table entry with sites), A (every LIBC_NONFS_ALLOW entry,
-generated from the table so future pins are covered), D2F/D2G/D2H
-(new selecting positions; split by shared flaggable caller), S2
-gains top-level B2.5/position probes plus the shared-sibling
+generated from the table so future pins are covered), D2F/D2G
+(new selecting positions; split by shared flaggable caller), Q
+(selecting positions whose flagging is behaviorally silent: must
+stay green, so a future caller that makes them matter goes red),
+S2 gains top-level B2.5/position probes plus the shared-sibling
 visibility probe, E (--emit-records fails closed on broken facts).
 Checker batches replay one dumped facts run (`--dump-facts` at
 baseline); src batches extract fresh in their worktree (mutants
 touch product sources). Run:
 `python3 -I scripts/mutation-sweep.py` (full);
 `python3 -I scripts/mutation-sweep.py --delta-only` (fix-5+fix-6
-deltas: baseline+dump, D, D1F, A, D2F, D2G, D2H, M, S2, E, C);
+deltas: baseline+dump, D, D1F, A, D2F, D2G, Q, M, S2, E, C);
 `--skip-src` skips batch S on a dirty tree. Exit 0 iff every mutant
 is red.
 """
@@ -566,30 +569,68 @@ D2F = [
      ["unpinned reader", "inventory_workload.rs::drop"]),
 ]
 
-# D2G/D2H: position mutants that share a flaggable caller with a D2F
-# mutant (identical failure lines), so they run in their own batches.
+# D2G: position mutants that share a flaggable caller with a D2F
+# mutant (identical failure lines), so they run in their own batch.
 # D62 shares its old-string with D50 (same AT line).
 D2G = [
     ("D60", CHECKER,
      '    "libc.lseek": frozenset(),\n',
      '    "libc.lseek": frozenset({0}),\n',
      ["unpinned reader", "run.rs::close_enumerated_range"]),
-    ("D61", CHECKER,
-     '    "libc.readdir": frozenset(),\n',
-     '    "libc.readdir": frozenset({0}),\n',
-     ["unpinned reader", "main.rs::collect_proc_fd_snapshot"]),
     ("D62", CHECKER,
      '    "libc.syscall.SYS_openat2", "libc.syscall.SYS_statx",\n',
      '    "libc.syscall.SYS_openat2",\n',
      ["stale UNTABLED_READERS pin", "statx_path"]),
 ]
 
-D2H = [
-    ("D63", CHECKER,
+# Q: selecting-position mutants that are behaviorally silent and must
+# stay green. readdir/dirfd: the only in-tree DIR* operands are
+# closure-local (no param flow) and the owning fn is already pinned
+# via opendir. fchmod/ftruncate/fstatvfs: held-fd operands whose
+# callers are pinned. Flagging any of these moves no pin today; if a
+# future caller gains a param flow through one, this batch goes red
+# and the position moves to a red batch.
+Q = [
+    ("Q1", CHECKER,
+     '    "libc.readdir": frozenset(),\n',
+     '    "libc.readdir": frozenset({0}),\n'),
+    ("Q2", CHECKER,
      '    "libc.dirfd": frozenset(),\n',
-     '    "libc.dirfd": frozenset({0}),\n',
-     ["unpinned reader", "main.rs::collect_proc_fd_snapshot"]),
+     '    "libc.dirfd": frozenset({0}),\n'),
+    ("Q3", CHECKER,
+     '    "libc.fchmod": frozenset(),\n',
+     '    "libc.fchmod": frozenset({0}),\n'),
+    ("Q4", CHECKER,
+     '    "libc.ftruncate": frozenset(),\n',
+     '    "libc.ftruncate": frozenset({0}),\n'),
+    ("Q5", CHECKER,
+     '    "libc.fstatvfs": frozenset(),\n',
+     '    "libc.fstatvfs": frozenset({0}),\n'),
 ]
+
+
+def batch_equiv(cwd):
+    # One checker run per mutant: green carries no markers, so a
+    # combined run could not attribute a break in equivalence.
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    with open(BACKUP_META, "w", encoding="utf-8") as fh:
+        fh.write(backup_head(cwd))
+    with open(os.path.join(cwd, CHECKER), encoding="utf-8") as fh:
+        pristine = fh.read()
+    try:
+        for _id, rel, old, new in Q:
+            assert rel == CHECKER, f"batch Q: {_id} touches {rel}"
+            apply(os.path.join(cwd, rel), old, new)
+            code, out = run_checker(cwd, facts=FACTS)
+            assert code == 0, \
+                f"batch Q: {_id} broke equivalence:\n{out[-2000:]}"
+            with open(os.path.join(cwd, rel), "w", encoding="utf-8") as fh:
+                fh.write(pristine)
+        print(f"batch Q: {len(Q)}/{len(Q)} still green (equivalent)",
+              flush=True)
+    finally:
+        with open(os.path.join(cwd, CHECKER), "w", encoding="utf-8") as fh:
+            fh.write(pristine)
 
 M = [
     ("M01", MIRRORS,
@@ -1066,14 +1107,15 @@ def main():
         for name, mutants in (("D1", D1), ("D1F", D1F),
                               ("A", allowlist_mutants(cwd)),
                               ("D2", D2), ("D2F", D2F), ("D2G", D2G),
-                              ("D2H", D2H), ("M", M)):
+                              ("M", M)):
             batch(name, mutants, cwd)
+        batch_equiv(cwd)
         batch_src2(cwd)
         batch_emit_closed(cwd)
         batch_cargo(cwd)
         shutil.rmtree(BACKUP_DIR, ignore_errors=True)
         shutil.rmtree(os.path.dirname(FACTS), ignore_errors=True)
-        print("sweep: all delta mutants red")
+        print("sweep: all delta mutants red (Q stays green)")
         return
     code, _out = run_checker(cwd)
     assert code == 0, "tree must be green before the sweep (restore leftovers?)"

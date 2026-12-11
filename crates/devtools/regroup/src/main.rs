@@ -298,3 +298,43 @@ fn fail(subcommand: &'static str, spec: &str, error: RegroupError) -> i32 {
     eprintln!("regroup: error: {error}");
     2
 }
+
+#[cfg(test)]
+mod cli_tests {
+    use super::{cmd_plan, flag, opt, opts};
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[test]
+    fn opt_reads_space_and_equals_forms() {
+        let argv = args(&["--spec", "a.toml", "--tree=b"]);
+        assert_eq!(opt(&argv, "--spec"), Some("a.toml".to_string()));
+        assert_eq!(opt(&argv, "--tree"), Some("b".to_string()));
+        assert_eq!(opt(&argv, "--missing"), None);
+    }
+
+    #[test]
+    fn opts_collects_repeated_components() {
+        let argv = args(&["--component", "x", "--component=y"]);
+        assert_eq!(
+            opts(&argv, "--component"),
+            vec!["x".to_string(), "y".to_string()]
+        );
+        assert!(opts(&argv, "--missing").is_empty());
+    }
+
+    #[test]
+    fn flag_detects_presence_only() {
+        let argv = args(&["--inverse"]);
+        assert!(flag(&argv, "--inverse"));
+        assert!(!flag(&argv, "--configs"));
+    }
+
+    #[test]
+    fn plan_without_spec_is_a_usage_error() {
+        assert_eq!(cmd_plan(&[]), 2);
+        assert_eq!(cmd_plan(&args(&["--spec", "s.toml"])), 2);
+    }
+}

@@ -211,10 +211,9 @@ impl Watchdog {
     pub(crate) fn abandon(mut self) {
         self.alive = None;
         if !self.reap() {
-            std::thread::spawn(move || {
-                let mut this = self;
-                let _ = this.child.wait();
-            });
+            // A failed spawn drops the handle (a zombie until process
+            // exit, never a hang); the caller has nothing safer to do.
+            let _ = spawn_background_reap(self);
         }
     }
 
@@ -223,10 +222,7 @@ impl Watchdog {
     pub(crate) fn abandon_without_wait(mut self) {
         self.alive = None;
         // Reaped in the background so no zombie outlives the test.
-        std::thread::spawn(move || {
-            let mut this = self;
-            let _ = this.child.wait();
-        });
+        let _ = spawn_background_reap(self);
     }
 
     /// Waits (bounded) for the watchdog to exit and reaps it. True when
@@ -267,12 +263,24 @@ fn reap_child(child: &mut std::process::Child) -> bool {
 /// itself fails, the handle drops (a zombie until process exit, never a hang).
 /// True when the background reap was armed.
 fn spawn_background_reap(watchdog: Watchdog) -> bool {
-    let _ = reap_spawn_test_failure();
-    let _ = std::thread::spawn(move || {
-        let mut this = watchdog;
-        let _ = this.child.wait();
-    });
-    true
+    let worker = if reap_spawn_test_failure() {
+        Err(std::io::Error::other("injected reap spawn failure"))
+    } else {
+        std::thread::Builder::new()
+            .name("p11scope-watchdog-reap".into())
+            .spawn(move || {
+                let mut this = watchdog;
+                let _ = this.child.wait();
+            })
+    };
+    match worker {
+        // Detached: the handle is never joined. The waiter reaps the
+        // child once it exits.
+        Ok(_detached) => true,
+        // The watchdog drops with the failed spawn: a zombie until
+        // process exit, never a hang (and never a panic).
+        Err(_) => false,
+    }
 }
 
 fn reap_spawn_test_failure() -> bool {
@@ -1022,10 +1030,8 @@ mod tests {
             .unwrap();
         let pid = child.id();
         let start = std::time::Instant::now();
-        let armed = reap_spawn_test::fail_next(|| spawn_background_reap(Watchdog {
-            child,
-            alive: None,
-        }));
+        let armed =
+            reap_spawn_test::fail_next(|| spawn_background_reap(Watchdog { child, alive: None }));
         let elapsed = start.elapsed();
         assert!(!armed, "an injected spawn failure disarms the reap");
         assert!(

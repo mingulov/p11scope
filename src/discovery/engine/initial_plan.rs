@@ -2282,6 +2282,27 @@ pub(super) fn filter_manifest_fallbacks(
             }
         }
     }
+    // Selection tables resolve into the same numbered objects, so a
+    // selection function aimed at a stale object is unusable for the
+    // same reason: without this its numeric id survives the
+    // renumbering below and silently names another file. A degraded
+    // table is inventory-incomplete, so the evidence says truncated.
+    let mut selection_degraded = false;
+    for table in &mut manifest.selection_evidence.tables {
+        for function in &mut table.functions {
+            if matches!(
+                function.resolution,
+                Resolution::Resolved { object, .. } if stale.contains(&object)
+            ) {
+                function.resolution = Resolution::UnusableFile {
+                    reason: FALLBACK_UNUSABLE_REASON.into(),
+                    path_hex: String::new(),
+                };
+                selection_degraded = true;
+            }
+        }
+    }
+    manifest.selection_evidence.selection_truncated |= selection_degraded;
 
     let provenance: Vec<Option<usize>> = manifest
         .objects
@@ -2320,6 +2341,13 @@ pub(super) fn filter_manifest_fallbacks(
     for getter in &mut manifest.getters {
         if let Resolution::Resolved { object, .. } = &mut getter.resolution {
             *object = ids[object];
+        }
+    }
+    for table in &mut manifest.selection_evidence.tables {
+        for function in &mut table.functions {
+            if let Resolution::Resolved { object, .. } = &mut function.resolution {
+                *object = ids[object];
+            }
         }
     }
     manifest.alias_groups.retain_mut(|group| {
@@ -2491,7 +2519,6 @@ mod wrongdata_b195_tests {
     }
 
     #[test]
-    #[ignore = "wrong-data B195: 0.8.x urgent candidate"]
     fn stale_object_fallback_keeps_selection_functions_on_their_file() {
         let mut manifest = manifest_with_selection_ref(1);
         assert!(
@@ -2531,5 +2558,52 @@ mod wrongdata_b195_tests {
             Resolution::UnusableFile { .. } => {}
             other => panic!("unexpected selection resolution after fallback: {other:?}"),
         }
+    }
+
+    #[test]
+    fn surviving_selection_function_follows_its_file_after_fallback() {
+        let mut manifest = manifest_with_selection_ref(2);
+        filter_manifest_fallbacks(&mut manifest, &BTreeSet::from([1]))
+            .expect("fallback succeeds with a surviving selection target");
+        assert!(
+            !manifest.selection_evidence.selection_truncated,
+            "a fallback that degrades no selection table marks nothing truncated"
+        );
+        // Old object 2 ("/lib-c.so") is renumbered to 1; the
+        // selection function follows its file there.
+        let table = manifest
+            .selection_evidence
+            .tables
+            .iter()
+            .find(|table| table.id == 0)
+            .expect("selection table survives the fallback");
+        let init = table
+            .functions
+            .iter()
+            .find(|function| function.name == "C_Initialize")
+            .expect("C_Initialize survives the fallback");
+        match &init.resolution {
+            Resolution::Resolved { object, .. } => {
+                let target = manifest
+                    .objects
+                    .iter()
+                    .find(|record| record.id == *object)
+                    .expect("resolved selection names an existing object");
+                assert_eq!(target.path, "/lib-c.so");
+                assert_eq!(*object, 1);
+            }
+            other => panic!("a surviving selection target stays resolved: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stale_selection_function_marks_evidence_truncated() {
+        let mut manifest = manifest_with_selection_ref(1);
+        filter_manifest_fallbacks(&mut manifest, &BTreeSet::from([1]))
+            .expect("a degraded selection table stays valid once marked truncated");
+        assert!(
+            manifest.selection_evidence.selection_truncated,
+            "losing a selection target degrades the table, so the evidence says truncated"
+        );
     }
 }

@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Mutation sweep for the CALLERS.md closure check (fix round 4).
+"""Mutation sweep for the CALLERS.md closure check (fix round 5).
 
 Each mutant must make `scripts/check-callers.py` fail (red). Batches
 F1/R3/G/T/T12/DUP mutate CALLERS.md or the checker in the working
 tree (backup/restore, verified); batch S adds unrowed reads to a
 throwaway worktree from a clean HEAD (the committed candidate) and
-expects exactly the new MISSING rows. Run:
-`python3 -I scripts/mutation-sweep.py` (about 10 minutes, 7 checker
-runs); `--skip-src` skips batch S on a dirty tree. Exit 0 iff every
-mutant is red.
+expects exactly the new MISSING rows. Fix-5 delta batches: D (syn
+resolution: resolved/api tables, shadow skip, opaque loop, wrapper
+table, held pins, devtools allowlist, type filter, R3 mapping), M
+(MIRRORS.toml resolution), S2 (unrowed UFCS/alias/canonicalize/opaque/
+unresolved/ambiguous reads plus the §6a wrapper-body staleness
+mutant), C (cargo: the #1 invalid-bound refusal on both sides).
+Checker batches replay one dumped facts run (`--dump-facts` at
+baseline); src batches extract fresh in their worktree (mutants
+touch product sources). Run:
+`python3 -I scripts/mutation-sweep.py` (full);
+`python3 -I scripts/mutation-sweep.py --delta-only` (fix-5 deltas:
+baseline+dump, D, M, S2, C); `--skip-src` skips batch S on a dirty
+tree. Exit 0 iff every mutant is red.
 """
 import os
 import shutil
@@ -21,6 +30,8 @@ import tempfile
 LANE = "crates/shared/scopekit-procfs"
 CALLERS = f"{LANE}/CALLERS.md"
 CHECKER = f"{LANE}/scripts/check-callers.py"
+MIRRORS = f"{LANE}/MIRRORS.toml"
+FACTS = None
 
 
 def root():
@@ -31,11 +42,14 @@ def root():
     return out.stdout.strip()
 
 
-def run_checker(cwd):
-    out = subprocess.run(
-        ["python3", "-I", os.path.join(cwd, CHECKER), cwd],
-        cwd=cwd, capture_output=True, text=True,
-    )
+def run_checker(cwd, facts=None, dump=None):
+    argv = ["python3", "-I", os.path.join(cwd, CHECKER)]
+    if facts is not None:
+        argv += ["--facts", facts]
+    if dump is not None:
+        argv += ["--dump-facts", dump]
+    argv.append(cwd)
+    out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
     return out.returncode, out.stdout + out.stderr
 
 
@@ -52,10 +66,19 @@ BACKUP_DIR = os.path.join(tempfile.gettempdir(), "mutsweep-backup")
 
 
 def batch(name, mutants, cwd):
-    """mutants: (id, path-rel, old, new, [markers]). One checker run."""
+    """mutants: (id, path-rel, old, new, [markers]). One checker run.
+
+    Replays the dumped facts when FACTS is set (delta mode): sound
+    because these mutants touch only the checker, CALLERS.md and
+    MIRRORS.toml, never product sources (asserted by construction:
+    every mutant path lives under LANE scripts/docs). Src batches
+    extract fresh in their own worktree.
+    """
     os.makedirs(BACKUP_DIR, exist_ok=True)
     backups = {}
     for _id, rel, _o, _n, _m in mutants:
+        assert rel.startswith(LANE + "/scripts/") or rel in (CALLERS, MIRRORS), \
+            f"batch {name}: {_id} touches {rel} (facts replay unsound?)"
         p = os.path.join(cwd, rel)
         if p not in backups:
             with open(p, encoding="utf-8") as fh:
@@ -66,7 +89,7 @@ def batch(name, mutants, cwd):
     try:
         for _id, rel, old, new, _markers in mutants:
             apply(os.path.join(cwd, rel), old, new)
-        code, out = run_checker(cwd)
+        code, out = run_checker(cwd, facts=FACTS)
         assert code != 0, f"batch {name}: checker stayed green!"
         missing = []
         for _id, _rel, _o, _n, markers in mutants:
@@ -267,6 +290,77 @@ T12 = [
      ["leader_exit.rs:525", "retained_member.rs:533", "process.rs:1539"]),
 ]
 
+D = [
+    ("D01", CHECKER,
+     '    "std.fs.read_to_string": "call:read_to_string",\n',
+     "",
+     ["EXTRA", "read_to_string"]),
+    ("D02", CHECKER,
+     '    "canonicalize": ("call:canonicalize", "receiver"),\n',
+     "",
+     ["EXTRA", "native.rs:103"]),
+    ("D03", CHECKER,
+     '        if call.get("resolution") == "shadowed":\n'
+     '            return None  # locally bound, no import/glob: proven non-API\n',
+     "",
+     ["MISSING", "call:unresolved"]),
+    ("D04", CHECKER,
+     "                if not (idents & (API_FINALS | frozenset(WRAPPERS))):\n"
+     "                    continue\n",
+     "                if True:\n"
+     "                    continue\n",
+     ["EXTRA", "call:opaque"]),
+    ("D05", CHECKER,
+     '    "read_proc_file": ("call:read_proc_file", "path0"),\n',
+     "",
+     ["EXTRA", "read_proc_file"]),
+    ("D06", CHECKER,
+     '    "libc.read",\n',
+     "",
+     ["libc.read", "new std/libc"]),
+    ("D07", CHECKER,
+     '    ("crates/devtools/call-extract/src/extract.rs", "extract_file", "call:read"): (\n'
+     '        1, "reads argv-given source files only",\n'
+     "    ),\n",
+     "",
+     ["new devtools read", "extract.rs"]),
+    ("D08", CHECKER,
+     "    return name\n",
+     "    return None\n",
+     ["ensure_filesystem", "stale"]),
+    ("D09", CHECKER,
+     '    ("call:read_to_string", None, "^mapping_file_key$", {"mountinfo::read_mountinfo"}),',
+     '    ("call:read_to_string", None, "^nomatch_zz$", {"mountinfo::read_mountinfo"}),',
+     ["identity.rs:152", "no R3 rule"]),
+    ("D10", CHECKER,
+     'AT_ARGV01 = frozenset({"libc.openat", "libc.fstatat"})',
+     'AT_ARGV01 = frozenset({"libc.openat"})',
+     ["image_query.rs::confirm", "stale"]),
+]
+
+M = [
+    ("M01", MIRRORS,
+     'item = "parse_maps"\n',
+     'item = "parse_mapz"\n',
+     ["resolves 0x", "parse_mapz"]),
+    ("M02", MIRRORS,
+     'deltas = ["F1"]',
+     'deltas = ["DXX"]',
+     ["DXX", "not in"]),
+    ("M03", MIRRORS,
+     'copy_item = "oracle::parse_probed_maps_line"\nstate = "mirrored"\n\n[[mirrors]]',
+     'copy_item = "oracle::parse_probed_maps_line"\nstate = "mirrored"\nxtra_key_zz = 1\n\n[[mirrors]]',
+     ["unknown keys", "xtra_key_zz"]),
+    ("M04", MIRRORS,
+     'copy_file = "tests/differential_maps.rs"\ncopy_item = "oracle::parse_maps"',
+     'copy_file = "../../zz.rs"\ncopy_item = "oracle::parse_maps"',
+     ["escapes"]),
+    ("M05", MIRRORS,
+     'copy_item = "oracle::parse_maps"\n',
+     "",
+     ["without copy"]),
+]
+
 M24_DUP_LINE = "| `crates/manifest/src/maps.rs:82` | `parse_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \\| maps::parse_maps |\n"
 
 
@@ -349,9 +443,131 @@ def batch_src(root):
                       ignore_errors=True)
 
 
+def batch_src2(root):
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True)
+    assert status.stdout.strip() == "", \
+        f"batch S2 needs a clean tree (commit first): {status.stdout.strip()[:200]}"
+    import sys as _sys
+    _sys.path.insert(0, os.path.join(root, f"{LANE}/scripts"))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "cc", os.path.join(root, CHECKER))
+    cc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cc)
+    work = tempfile.mkdtemp(prefix="mutsweep2-")
+    subprocess.run(["git", "worktree", "add", "--detach", work, "HEAD"],
+                   cwd=root, check=True, capture_output=True, text=True)
+    try:
+        probes = [
+            ("src/discovery/engine.rs", "maps_is_empty",
+             '    let _sweep = std::fs::OpenOptions::open(&std::fs::OpenOptions::new(), proc_root.join("sweep_ufcs"));',
+             ("src/discovery/engine.rs", "maps_is_empty", "call:open:proc_root")),
+            ("src/discovery/engine.rs", "scope_pids",
+             '    use std::fs::read as sweep_read_alias;\n'
+             '    let _sweep = sweep_read_alias("/proc/sweep_alias");',
+             ("src/discovery/engine.rs", "scope_pids", "call:read:literal")),
+            ("src/timing.rs", "read_resource_sample",
+             '    let _sweep = proc_root.join("sweep_canon").canonicalize();',
+             ("src/timing.rs", "read_resource_sample", "call:canonicalize:proc_root")),
+            ("src/process/view_filesystem.rs", "task_ids",
+             '    sweep_opaque_zz!{ read => "/proc/sweep_opaque" }',
+             ("src/process/view_filesystem.rs", "task_ids", "call:opaque:unknown")),
+            ("src/scope.rs", "place",
+             '    let _sweep = no_such_mod_zz::read("/proc/sweep_unres");',
+             ("src/scope.rs", "place", "call:unresolved:literal")),
+            ("src/run.rs", "resolve_program",
+             '    use std::fs::read;\n'
+             '    let read = |x: &str| x.len();\n'
+             '    let _sweep = read("/proc/sweep_ambig");',
+             ("src/run.rs", "resolve_program", "call:unresolved:literal")),
+        ]
+        for rel, fn, probe, _want in probes:
+            fp = os.path.join(work, rel)
+            fm = cc.FileModel(work, rel)
+            lines = open(fp, encoding="utf-8").read().split("\n")
+            _n, s, _e = next(x for x in fm.fn_spans if x[0] == fn)
+            lines.insert(s, probe)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines))
+        # S4 (§6a staleness): the metered_task body stops reading.
+        fp = os.path.join(work, "src/process/view_filesystem.rs")
+        text = open(fp, encoding="utf-8").read()
+        old = "metered_io::read_record(path, STAT_LIMIT, admit)"
+        assert text.count(old) == 1
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(
+                old, "metered_io::read_record_missing_zz(path, STAT_LIMIT, admit)"))
+        subprocess.run(["git", "add", "-A"], cwd=work, check=True,
+                       capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.email=sweep@test", "-c", "user.name=sweep",
+             "commit", "-qm", "sweep2: unrowed syn reads + stale wrapper"], cwd=work,
+            check=True, capture_output=True)
+        code, out = run_checker(work)
+        assert code != 0, "batch S2: checker stayed green!"
+        for p, sym, kind in [w for (_r, _f, _p, w) in probes]:
+            assert any(ln.startswith("  - MISSING row for ")
+                       and p in ln and f"`{sym}`" in ln and f"`{kind}`" in ln
+                       for ln in out.splitlines()), f"batch S2: no MISSING for {p} {sym}"
+        assert "metered_task" in out and "has no read call" in out, \
+            "batch S2: no §6a staleness red"
+        print("batch S2: 7/7 red (6 unrowed syn reads MISSING + §6a stale)",
+              flush=True)
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", work],
+                       cwd=root, capture_output=True)
+        shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),
+                      ignore_errors=True)
+
+
+def batch_cargo(root):
+    p11 = os.environ.get("P11_LOCK", "/home/user/src/m/p11scope-ws/muse/bin/p11-lock")
+    mutants = [
+        ("C1", f"{LANE}/src/proc_dir.rs",
+         "    if max_bytes == 0 || max_bytes > READ_RETAINED_MAX_BYTES {\n"
+         "        return Err(ProcError::InvalidBound { bound: max_bytes });\n"
+         "    }\n",
+         "",
+         ["retained_bound_refusals_match_the_oracle", "FAILED"]),
+        ("C2", f"{LANE}/tests/differential_misc.rs",
+         "        if max_bytes == 0 || max_bytes > 8 * 1024 * 1024 {\n"
+         "            return Err(());\n"
+         "        }\n",
+         "",
+         ["retained_bound_refusals_match_the_oracle", "FAILED"]),
+    ]
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    for _id, rel, old, new, markers in mutants:
+        p = os.path.join(root, rel)
+        with open(p, encoding="utf-8") as fh:
+            text = fh.read()
+        assert text.count(old) == 1, f"{_id}: pattern not unique"
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new))
+        try:
+            out = subprocess.run(
+                [p11, "cargo", "test", "--locked", "-p", "scopekit-procfs",
+                 "--test", "differential_misc",
+                 "retained_bound_refusals_match_the_oracle"],
+                cwd=root, capture_output=True, text=True,
+            )
+            combined = out.stdout + out.stderr
+            assert out.returncode != 0, f"batch C: {_id} stayed green!"
+            missing = [mk for mk in markers if mk not in combined]
+            assert not missing, f"batch C: {_id} markers absent: {missing}"
+            print(f"batch C: {_id} red", flush=True)
+        finally:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            with open(p, encoding="utf-8") as fh:
+                assert fh.read() == text, f"restore failed for {p}"
+
+
 def main():
     cwd = root()
-    for rel in (CALLERS, CHECKER):
+    delta_only = "--delta-only" in sys.argv[1:]
+    for rel in (CALLERS, CHECKER, MIRRORS):
         bp = os.path.join(BACKUP_DIR, rel.replace("/", "_"))
         if os.path.isfile(bp):
             with open(bp, encoding="utf-8") as fh:
@@ -362,6 +578,19 @@ def main():
                 print(f"restoring {rel} from a previous interrupted run")
                 with open(os.path.join(cwd, rel), "w", encoding="utf-8") as fh:
                     fh.write(bak)
+    global FACTS
+    if delta_only:
+        FACTS = os.path.join(tempfile.mkdtemp(prefix="mutsweep-facts-"), "facts.json")
+        code, _out = run_checker(cwd, dump=FACTS)
+        assert code == 0, "tree must be green before the sweep (restore leftovers?)"
+        for name, mutants in (("D", D), ("M", M)):
+            batch(name, mutants, cwd)
+        batch_src2(cwd)
+        batch_cargo(cwd)
+        shutil.rmtree(BACKUP_DIR, ignore_errors=True)
+        shutil.rmtree(os.path.dirname(FACTS), ignore_errors=True)
+        print("sweep: all delta mutants red")
+        return
     code, _out = run_checker(cwd)
     assert code == 0, "tree must be green before the sweep (restore leftovers?)"
     batch("F1", F1, cwd)

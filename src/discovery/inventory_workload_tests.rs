@@ -3661,6 +3661,59 @@ mod c1b {
             assert_eq!(gap["budget"]["limit"], 100);
         }
     }
+
+    /// An unadmitted loss-carrier gets a named per-pid gap: a pass-0
+    /// `NotSelected` member with a maps-attribution loss was never
+    /// admitted (no caller row), so the projection must still file its
+    /// pid-keyed gap instead of skipping it silently (the v7.3.1-n34
+    /// silence: pid 264 had no caller row, no edge and no gap). RED at
+    /// base: the projection skips live_id-None members; the fix files
+    /// the caller-None pid gap and this test finds it.
+    #[test]
+    #[ignore = "RED until the unadmitted-gap fix lands; the fix commit un-ignores it"]
+    fn an_unadmitted_loss_carrier_gets_a_named_per_pid_gap() {
+        const REFUSED: u32 = REP + 1;
+        let mut harness = spawned();
+        let mut pass = catalog(&[], &[]);
+        for process in &mut pass.processes {
+            if process.pid == REFUSED {
+                process.status = MemberStatus::NotSelected {
+                    loss: Some("overlay_kernel_unavailable: test refusal".into()),
+                };
+                process.objects.clear();
+                process.generation = None;
+                process.hints_examined = false;
+            }
+        }
+        for object in &mut pass.objects {
+            object.mappings.retain(|(pid, _)| *pid != REFUSED);
+            object
+                .observations
+                .retain(|observation| observation.pid != REFUSED);
+        }
+        harness.apply_catalog(pass);
+        let document = harness.render();
+        let gaps = document["gaps"].as_array().unwrap();
+        let named = gaps.iter().find(|gap| {
+            gap["pid"].as_u64() == Some(u64::from(REFUSED))
+                && gap["subject"] == "maps attribution"
+        });
+        assert!(
+            named.is_some(),
+            "a refused never-admitted pid must keep its named gap: {gaps:?}"
+        );
+        let named = named.unwrap();
+        assert!(
+            named["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("overlay_kernel_unavailable")),
+            "the gap names the loss: {named}"
+        );
+        assert!(
+            named["caller"].is_null(),
+            "an unadmitted member has no caller endpoint: {named}"
+        );
+    }
 }
 
 #[test]

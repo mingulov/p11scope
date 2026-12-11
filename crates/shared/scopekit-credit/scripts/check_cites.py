@@ -410,6 +410,7 @@ def run_self_test() -> int:
                 "(shorthand:12) points at the helper",  # 14: paren shorthand
                 "`shorthand:12`",  # 15: backticked .rs-less shorthand
                 "reviewed ok-bare.rs:2 sample",  # 16: allowlisted bare (pass)
+                "see :99 for more",  # 17: bare continuation
                 "",
             ]
         )
@@ -460,6 +461,7 @@ def run_self_test() -> int:
             "BAD.md:13": "cite-out-of-scope",
             "BAD.md:14": "cite-paren-shorthand",
             "BAD.md:15": "cite-unparseable",
+            "BAD.md:17": "cite-bare-continuation",
             "bad.rs:3": "cite-continuation-without-anchor",
             "allowlist:stale-entry.rs:1": "cite-stale-allowlist",
         }
@@ -480,7 +482,7 @@ def run_self_test() -> int:
     if failures:
         print("\n".join(failures))
         return 1
-    print("cites self-test OK kills=16 passes=5")
+    print("cites self-test OK kills=17 passes=5")
     return 0
 
 

@@ -966,8 +966,29 @@ def check_shape_batch(callers_text, oracle_text, table_path):
             caught += 1
         else:
             print(f"self-test: MISSED shape plant ({label}): {failures}")
-    print(f"self-test: batch shape: 2 plants, {caught} caught with reason")
-    return caught == 2
+    total = 3
+    if callers_text.count("`|| -> bool`") == 1:
+        unneeded = callers_text.replace("`|| -> bool`", "closure")
+        root = tempfile.mkdtemp(prefix="shape-")
+        try:
+            crate = os.path.join(root, "crates", "shared", "scopekit-credit")
+            os.makedirs(os.path.join(crate, "oracle"))
+            with open(os.path.join(crate, "CALLERS.md"), "w", encoding="utf-8") as handle:
+                handle.write(unneeded)
+            with open(os.path.join(crate, "oracle", "README.md"), "w", encoding="utf-8") as handle:
+                handle.write(oracle_text)
+            _holds, _total, failures = run_check(root, table_path)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        reason = failures.get("spec", "")
+        if list(failures) == ["spec"] and "stale" in reason and "4.2" in reason:
+            caught += 1
+        else:
+            print(f"self-test: MISSED shape plant (stale): {failures}")
+    else:
+        print("self-test: MISSED shape plant (stale): exempt span gone from CALLERS.md")
+    print(f"self-test: batch shape: {total} plants, {caught} caught with reason")
+    return caught == total
 
 
 def check_oracle_batch(root, crate_dir):
@@ -1026,6 +1047,41 @@ def check_oracle_batch(root, crate_dir):
             caught += 1
         else:
             print(f"self-test: MISSED oracle plant ({label}): {problems}")
+    total += 1
+    real_callers = open(os.path.join(crate_dir, "CALLERS.md"), encoding="utf-8").read()
+    real_readme = open(os.path.join(crate_dir, "oracle", "README.md"), encoding="utf-8").read()
+    real_oracle = open(os.path.join(crate_dir, "ORACLE.md"), encoding="utf-8").read()
+    real_table = open(os.path.join(crate_dir, "anchors.tsv"), encoding="utf-8").read()
+    if real_oracle.count("`run/oracle_run_ready.rs`") == 1:
+        stale = real_oracle.replace("`run/oracle_run_ready.rs`", "`oracle_run_ready.rs`")
+        scratch = tempfile.mkdtemp(prefix="oracle-")
+        try:
+            wired = os.path.join(scratch, "crates", "shared", "scopekit-credit")
+            os.makedirs(os.path.join(wired, "oracle"))
+            with open(os.path.join(wired, "CALLERS.md"), "w", encoding="utf-8") as handle:
+                handle.write(real_callers)
+            with open(os.path.join(wired, "ORACLE.md"), "w", encoding="utf-8") as handle:
+                handle.write(stale)
+            with open(os.path.join(wired, "oracle", "README.md"), "w", encoding="utf-8") as handle:
+                handle.write(real_readme)
+            with open(os.path.join(wired, "anchors.tsv"), "w", encoding="utf-8") as handle:
+                handle.write(real_table)
+            os.symlink(
+                os.path.join(crate_dir, "oracle", "src"),
+                os.path.join(wired, "oracle", "src"),
+            )
+            _holds, _total, failures = run_check(
+                scratch, os.path.join(wired, "anchors.tsv")
+            )
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        reason = failures.get("oracle", "")
+        if list(failures) == ["oracle"] and "oracle_run_ready" in reason:
+            caught += 1
+        else:
+            print(f"self-test: MISSED oracle plant (wiring): {failures}")
+    else:
+        print("self-test: MISSED oracle plant (wiring): run_ready path gone")
     if check_oracle_layout(root, crate_dir):
         print(f"self-test: MISSED oracle clean control: {crate_dir}")
     else:

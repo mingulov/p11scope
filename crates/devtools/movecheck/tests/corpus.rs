@@ -288,6 +288,9 @@ edit_kinds! {
     RefusalNestedSuper,
     RefusalPathEscape,
     RefusalPathEscapeStays,
+    RefusalMalformedStays,
+    RefusalDupStays,
+    RefusalEmptyStays,
     RefusalPathOnInline,
     RefusalPathOnItem,
     RefusalPathInMacro,
@@ -549,6 +552,9 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RefusalNestedSuper => "RefusalNestedSuper",
         EditKind::RefusalPathEscape => "RefusalPathEscape",
         EditKind::RefusalPathEscapeStays => "RefusalPathEscapeStays",
+        EditKind::RefusalMalformedStays => "RefusalMalformedStays",
+        EditKind::RefusalDupStays => "RefusalDupStays",
+        EditKind::RefusalEmptyStays => "RefusalEmptyStays",
         EditKind::RefusalPathOnInline => "RefusalPathOnInline",
         EditKind::RefusalPathOnItem => "RefusalPathOnItem",
         EditKind::RefusalPathInMacro => "RefusalPathInMacro",
@@ -8858,6 +8864,146 @@ fn helper() -> u32 {
         allowed: &[],
         must_mention: None,
     },
+    // A malformed `#[path]` refuses even when its loader is unchanged.
+    Case {
+        kind: EditKind::RefusalMalformedStays, name: "path-malformed-in-unchanged-loader",
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = 42]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = 42]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/loaded/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/loaded.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("malformed #[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // A duplicated `#[path]` refuses even when its loader is unchanged.
+    Case {
+        kind: EditKind::RefusalDupStays, name: "path-dup-in-unchanged-loader",
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "a.rs"]
+#[path = "b.rs"]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "a.rs"]
+#[path = "b.rs"]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/loaded/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/loaded.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("duplicated #[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // An empty `#[path]` refuses even when its loader is unchanged.
+    Case {
+        kind: EditKind::RefusalEmptyStays, name: "path-empty-in-unchanged-loader",
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = ""]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = ""]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/loaded/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/loaded.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("malformed #[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
     // A `#[path]` shape inside macro invocation tokens may expand to a
     // loader at an unprovable position: it refuses.
     Case {
@@ -8915,7 +9061,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 255, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 258, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

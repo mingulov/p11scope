@@ -391,6 +391,8 @@ mod tests {
                 "../../child.rs",
                 "src/parent/child.rs",
             ),
+            // Descending then climbing back past the base lands at top.
+            ("src/a.rs", &[], "a/../../x.rs", "x.rs"),
         ];
         for (index, (file, chain, value, want)) in ok.iter().enumerate() {
             assert_eq!(
@@ -545,6 +547,22 @@ mod tests {
                 "#[path = \"../../x.rs\"]\nmod m;\n",
                 Some("escapes the repository top"),
             ),
+            // Three climbs from a nested base land exactly at the top.
+            (
+                "mod m {\n    #[path = \"../../../x.rs\"]\n    mod c;\n}\n",
+                None,
+            ),
+            // The second sibling inline resolves against its own chain:
+            // four climbs escape from depth three.
+            (
+                "mod m {\n    #[path = \"ok.rs\"]\n    mod a;\n}\nmod n {\n    #[path = \"../../../../x.rs\"]\n    mod b;\n}\n",
+                Some("escapes the repository top"),
+            ),
+            // Two triggers refuse on the first, in file order.
+            (
+                "#[path = 42]\nmod a;\n#[path = \"/abs/x.rs\"]\nmod b;\n",
+                Some("malformed #[path]"),
+            ),
         ];
         for (index, (source, needle)) in rows.iter().enumerate() {
             match (check_path_attrs("src/a.rs", source), needle) {
@@ -561,5 +579,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn walk_maps_unparseable_text() {
+        let error = check_path_attrs("src/a.rs", "fn {").unwrap_err();
+        assert!(
+            matches!(error, MoveError::Parse { .. }),
+            "expected a parse error, got {error}"
+        );
     }
 }

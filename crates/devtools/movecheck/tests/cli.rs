@@ -681,6 +681,7 @@ fn cli_kind_refuses_escaping_loader() {
         out.stdout, out.stderr
     );
     assert!(out.stderr.contains("escapes"), "{}", out.stderr);
+    assert!(out.stderr.contains("src/lib.rs:4"), "{}", out.stderr);
 }
 
 #[test]

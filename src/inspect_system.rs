@@ -7478,6 +7478,26 @@ mod maps_skip_tests {
         );
     }
 
+    /// The surviving group representative is a scanned member while one
+    /// exists: with a never-scanned stable pid below a scanned stable
+    /// peer in one mapper group, the scanned peer re-decodes as the rep
+    /// and the never-scanned member scans on its own — nothing skips.
+    #[test]
+    fn group_representative_is_scanned_while_one_exists() {
+        let digest = digest_maps_snapshot(&snapshot());
+        let sweep = vec![(5, snapshot()), (6, snapshot())];
+        let prior = grouped_priors(
+            &[(5, Some(50), digest), (6, Some(60), digest)],
+            &[(0, &[5, 6])],
+        );
+        let live = |pid: u32| if pid == 5 { Some(50) } else { Some(60) };
+        let scanned = BTreeSet::from([6]);
+        assert!(
+            unchanged_skip_set(&sweep, &prior, live, &scanned).is_empty(),
+            "the never-scanned pid scans on its own; the scanned peer represents"
+        );
+    }
+
     #[test]
     fn recorded_priors_pair_every_swept_pid_with_its_generation() {
         use super::pair_priors;

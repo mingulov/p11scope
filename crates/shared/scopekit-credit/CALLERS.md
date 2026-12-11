@@ -226,7 +226,7 @@ pinned by a differential test:
    convert at the boundary. `spent()` is `u64`, matching the widest
    in-tree spent counter.
 3. **`spend_after` saturates.** The in-tree joint `spend` saturates
-   too; the linked-pump `-=` (`mod.rs:9015/9019`) relies on its `-1`
+   too; the linked-pump `-=` (`terminal.rs:1344/1348`) relies on its `-1`
    reservation and would wrap in release if the invariant ever broke.
    `spend_after` saturates instead (D10; identical under the invariant).
 4. **`RecoveryWorkBudget::spend(0)` past a lowered limit.** In-tree

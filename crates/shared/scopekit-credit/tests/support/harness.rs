@@ -673,10 +673,10 @@ impl ParseT {
     }
 }
 
-// --- D22: ReadyBudget::exhausted (run.rs:13653-13680) --------------------------
+// --- D22: ReadyBudget::exhausted (account_tick.rs:675-694) -------------------
 /// Transcribed from `ReadyBudget::{tick, exhausted}`
 /// (`src/run/account_tick.rs:675-694`). `DRAIN_TICK_MAX_RECORDS = 16384`,
-/// `DRAIN_TICK_WALL = 50 ms` (`:13639-13640`).
+/// `DRAIN_TICK_WALL = 50 ms` (`src/run/account_display.rs:450/452`).
 #[derive(Debug, Clone, Copy)]
 pub struct ReadyT {
     pub max_records: usize,
@@ -714,7 +714,9 @@ pub fn intake_t(pending: usize, deadline: i64, now: &mut i64, advance_ms: i64) -
 
 // --- D29: bare-work patterns ---------------------------------------------------
 /// `if work == 0 { Yielded }` + `for _ in 0..work { step }`
-/// (`plan.rs:10610-10625`, `identity.rs:7178-...`): returns steps run,
+/// (`src/plan/conservative_drain.rs:44-59`,
+/// `src/discovery/identity/conservative_copy/cursor_reclaim.rs:262-295`):
+/// returns steps run,
 /// or `None` for the yield.
 pub fn reclaim_t(work: usize) -> Option<usize> {
     if work == 0 {

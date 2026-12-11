@@ -15,8 +15,9 @@ publish = false
 # Test-only visit hook fired by Stride::unit, replacing the per-site
 # test_visit_hook modules. Nothing enables it yet: the observer has no
 # dependency on this crate, so the workspace job never unifies it in
-# and production builds keep the zero-cost stride. The join adds the CI
-# line `cargo test -p scopekit-credit --features test-hook` for it.
+# and production builds keep the zero-cost stride. The integrator's
+# join adds the CI line `cargo test -p scopekit-credit --features test-hook`
+# for it.
 test-hook = []
 
 [dependencies]

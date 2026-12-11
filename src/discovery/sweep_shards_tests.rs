@@ -674,6 +674,84 @@ fn sharded_sweep_publishes_shard_completions_without_changing_results() {
     assert!(progress.get() > 0, "finished shards must publish progress");
 }
 
+/// Slow-but-progressing sharded reads keep the pass alive past the
+/// deadline: every returned read inside a shard is a heartbeat, so a
+/// 100 ms no-progress window never trips while 50 ms reads keep
+/// returning across both shards. Without per-read heartbeats the wait
+/// sees no movement until a whole shard (~250 ms) finishes and
+/// abandons a progressing collection.
+#[test]
+fn slow_sharded_maps_reads_are_progress_not_a_stall() {
+    use crate::inventory_capture::{CollectionOutcome, collect_off_thread_with_deadline};
+    use crate::scope::inventory_cgroup::CollectionProgress;
+    use std::time::{Duration, Instant};
+
+    struct SleepReader {
+        line: &'static [u8],
+        served: bool,
+    }
+    impl Read for SleepReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.served {
+                return Ok(0);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            self.served = true;
+            let n = self.line.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.line[..n]);
+            Ok(n)
+        }
+    }
+
+    let progress = CollectionProgress::new();
+    let worker_progress = progress.clone();
+    let outcome = collect_off_thread_with_deadline(
+        move || {
+            let pids: Vec<u32> = (100..110).collect();
+            let open = |pid: u32| -> std::io::Result<SleepReader> {
+                CURRENT.with(|current| current.set(pid));
+                Ok(SleepReader {
+                    line: b"7f0000000000-7f0000001000 r-xp 00000000 08:01 1000 /usr/lib/libx.so\n",
+                    served: false,
+                })
+            };
+            let mut budget = legacy(1 << 30)();
+            budget.set_progress(worker_progress);
+            let mut results = Vec::new();
+            sweep_maps(
+                &pids,
+                &mut budget,
+                2,
+                MapsReadLimits::LIVE,
+                &open,
+                &|| Some(T0),
+                &mut |pid, result| results.push((pid, result)),
+            );
+            results
+        },
+        Duration::from_millis(1),
+        &mut || {},
+        Some(Instant::now() - Duration::from_secs(1)),
+        &|| false,
+        Duration::from_secs(1),
+        Duration::from_millis(100),
+        &progress,
+    );
+    let CollectionOutcome::Completed(results) = outcome else {
+        panic!("continuously returning shard reads must keep the pass alive");
+    };
+    assert_eq!(results.len(), 10, "every pid's read completes");
+    assert!(
+        results.iter().all(|(_, result)| result.is_ok()),
+        "every read parses: {results:?}"
+    );
+    assert!(
+        progress.get() >= 10,
+        "the ten live reads publish (replay only adds): {}",
+        progress.get()
+    );
+}
+
 /// The serial sweep publishes through the budget's own read records.
 #[test]
 fn serial_sweep_publishes_reads_through_the_budget_sink() {

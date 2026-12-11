@@ -598,6 +598,53 @@ fn d3b_cap_losing_offer_does_not_enumerate_fds() {
     )));
 }
 
+/// A census timeout refuses one offer without closing custody: the
+/// stalled 10 ms census is a scheduling transient, not FD exhaustion,
+/// so the member retries next pass while the rest of this pass keeps
+/// its anchors (the v7.3.1-n34 trigger). RED at base: every census
+/// error closes custody, so the later offer refuses and the held
+/// anchor is dropped; the fix types the timeout and refuses only the
+/// one offer, and this test passes the typed timeout.
+#[test]
+#[ignore = "RED until the census-timeout fix lands; the fix commit un-ignores it"]
+fn d3b_offer_census_timeout_refuses_one_offer_without_closing_custody() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut custody = custody(2, BTreeMap::new());
+    let (file, examined) = opened(dir.path(), "first.so");
+    let fd = FdToken::of(&file);
+    let scan = custody.begin_scan();
+    assert!(
+        custody.offer_with_census(scan, examined, file, || Ok(SegmentPolicy::from_headroom(
+            64, 0, 0
+        )))
+    );
+    // A new scan invalidates the cached census, so the next offer
+    // re-takes it and hits the injected stall.
+    let scan = custody.begin_scan();
+    let (file, stalled) = opened(dir.path(), "stalled.so");
+    assert!(
+        !custody.offer_with_census(scan, stalled, file, || Err(
+            "injected census timeout".into()
+        )),
+        "a timed-out census refuses its own offer"
+    );
+    assert!(
+        !custody.failed(),
+        "a timeout must not close custody for the whole pass"
+    );
+    assert!(
+        fd_open(fd),
+        "a timeout must not drop earlier complete custody"
+    );
+    let (file, later) = opened(dir.path(), "later.so");
+    assert!(
+        custody.offer_with_census(scan, later, file, || Ok(SegmentPolicy::from_headroom(
+            64, 0, 0
+        ))),
+        "offers after a timeout re-take the census and admit"
+    );
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct FdToken {
     raw: i32,

@@ -7437,6 +7437,44 @@ mod maps_skip_tests {
         );
     }
 
+    /// A stable never-scanned member is never pruned: its maps are
+    /// byte-identical to a pass that never decoded them, so skipping
+    /// would treat "unchanged" as "decoded" and the provider would
+    /// never be re-examined (the v7.3.1-n34 overlay miss: pid 264
+    /// refused on pass 0, stable, pruned as a non-rep every later
+    /// pass). RED at base: the skip set takes no scanned set yet, so
+    /// the stable peer skips; the fix threads the tiers-scanned set
+    /// through and this test passes it with 264 excluded.
+    #[test]
+    #[ignore = "RED until the skip-set fix lands; the fix commit un-ignores it"]
+    fn never_scanned_stable_members_are_never_skipped() {
+        let digest = digest_maps_snapshot(&snapshot());
+        // Pid 6 decoded the provider last pass (the mapper-group rep);
+        // pid 264 was refused before any scan (never scanned) but its
+        // maps did not change since.
+        let sweep = vec![(6, snapshot()), (264, snapshot())];
+        let prior = grouped_priors(
+            &[(6, Some(60), digest), (264, Some(2640), digest)],
+            &[(0, &[6])],
+        );
+        let live = |pid: u32| {
+            if pid == 6 {
+                Some(60)
+            } else {
+                Some(2640)
+            }
+        };
+        let skip = unchanged_skip_set(&sweep, &prior, live);
+        assert!(
+            !skip.contains(&264),
+            "a never-scanned stable member must re-decode, not skip: {skip:?}"
+        );
+        assert!(
+            skip.is_empty(),
+            "only the rep decodes; the never-scanned peer scans on its own: {skip:?}"
+        );
+    }
+
     #[test]
     fn recorded_priors_pair_every_swept_pid_with_its_generation() {
         use super::pair_priors;

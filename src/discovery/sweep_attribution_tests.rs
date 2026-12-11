@@ -8529,6 +8529,25 @@ fn d3b_strict_census_never_accepts_a_partial_count() {
     }
 }
 
+/// A stalled census (the 10 ms `within` budget) reports a timeout,
+/// distinct from entry, cap and syscall failures: only the timeout is
+/// retryable next pass, the rest fail closed (the v7.3.1-n34 trigger
+/// was a scheduling stall, not FD pressure). RED at base: every
+/// failure reports the same string; the fix types the timeout and
+/// this test asserts the typed split.
+#[test]
+#[ignore = "RED until the census-timeout fix lands; the fix commit un-ignores it"]
+fn d3b_census_timeout_reports_distinct_from_other_failures() {
+    let entries = || [Ok::<_, ()>(()), Ok(()), Ok(())].into_iter();
+    let timeout = census_allowance(100, entries(), 4, || false).unwrap_err();
+    let entry_failure =
+        census_allowance(100, [Ok(()), Err(())].into_iter(), 4, || true).unwrap_err();
+    assert_ne!(
+        timeout, entry_failure,
+        "a scheduling stall must not read as an entry failure"
+    );
+}
+
 #[test]
 fn d3b_census_reconciliation_requires_quiescence_and_counts_holds_once() {
     let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 2);

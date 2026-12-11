@@ -53449,6 +53449,62 @@ fn fresh_first_selection_rescues_a_newcomer_group_below_the_cut() {
     );
 }
 
+/// A never-scanned selection rep survives the skip set and re-decodes
+/// next pass: fresh-first diverts the caller shape-group's single rep
+/// to the never-scanned member (pid 264), and the skip set must not
+/// prune it as a stable non-rep (the v7.3.1-n34 anti-healing: no deep
+/// scan, no pin, zero witness queries, permanent loss). RED at base:
+/// the skip set takes no scanned set yet, so it prunes 264; the fix
+/// threads the tiers-scanned set through and 264 scans.
+#[test]
+#[ignore = "RED until the skip-set fix lands; the fix commit un-ignores it"]
+fn never_scanned_selection_rep_survives_the_skip_set() {
+    fn map_entry(path: &str, inode: u64) -> MapEntry {
+        MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(path.as_bytes().to_vec()),
+        }
+    }
+    // One caller shape-group: pid 6 decoded last pass, pid 264 was
+    // refused before any scan. Same provider mapping, same snapshot.
+    let provider = vec![map_entry("/usr/lib/libsofthsm2.so", 4242)];
+    let sweep: Vec<(u32, Vec<MapEntry>)> =
+        vec![(6, provider.clone()), (264, provider.clone())];
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [6].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_fresh_first_candidates(&sweep, 1, &tiers),
+        vec![264],
+        "fresh-first diverts the group's rep to the never-scanned member"
+    );
+    let digest = crate::inspect_system::digest_maps_snapshot(&provider);
+    let priors = crate::inspect_system::ScanPriors {
+        digests: [(6, (Some(60), digest)), (264, (Some(2640), digest))]
+            .into_iter()
+            .collect(),
+        mapper_groups: [(0, [6].into_iter().collect())].into_iter().collect(),
+    };
+    let live = |pid: u32| {
+        if pid == 6 {
+            Some(60)
+        } else {
+            Some(2640)
+        }
+    };
+    let skip = crate::inspect_system::unchanged_skip_set(&sweep, &priors, live);
+    assert!(
+        !skip.contains(&264),
+        "the never-scanned rep must survive to re-decode: {skip:?}"
+    );
+}
+
 /// Deep-scan selection never spends slots on kernel threads: they have no
 /// user address space to scan. A fixture /proc with 260 kernel threads at
 /// the lowest pids and 40 unmapped user processes at high pids still

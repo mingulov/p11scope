@@ -158,7 +158,7 @@ impl RetryT {
     }
 }
 
-// --- D4: ScrubBudget gate (activation.rs:623-642 + call pattern) --------------
+// --- D4: ScrubBudget gate (`activation.rs:623-642` + call pattern) --------------
 ///
 /// The call pattern at `:738-932` (`if ops == 0 || expired() { yield }
 /// ops -= 1`) transcribed as one gate; `expired()` is
@@ -347,7 +347,7 @@ impl HolderT {
 /// (`src/discovery/inventory_coordinator.rs:2274-2296`) and `cert_unit`
 /// (`src/inventory/dashboard_run.rs:603-609`), minus the test-hook fire (the
 /// hook has its own tests; the stride tests run without the
-/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`:2264`).
+/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2264`).
 #[derive(Debug, Clone, Copy)]
 pub struct FoldT {
     pub used: u64,
@@ -458,7 +458,7 @@ pub fn cgroup_charge_t(used: &mut usize, amount: usize, limit: usize) -> bool {
     true
 }
 
-// --- D13: cadence accept debit (semantic_capture.rs:3185-3189) -----------------
+// --- D13: cadence accept debit (`semantic_capture.rs:3185-3189`) -----------------
 /// Transcribed from the join-cost debit: `if *budget < cost { Yield }
 /// *budget -= cost`. No deadline here: the scan deadline was enforced
 /// upstream (`:3161`) and stays there.
@@ -470,7 +470,7 @@ pub fn accept_debit_t(budget: &mut usize, cost: usize) -> bool {
     true
 }
 
-// --- D14: ScanPassOwner Detailed counter core (scan_pass.rs:2315-2338) --------
+// --- D14: ScanPassOwner Detailed counter core (`scan_pass.rs:2315-2338`) --------
 /// The `DetailedLegacy` arm of `charge_work` plus the sticky stop
 /// latch (`set_scan_stop`, `:2207-2216`), minus windows, collection
 /// checkpoint and deadlines (policy that stays in the owner).
@@ -584,7 +584,7 @@ impl FoldStepT {
     }
 }
 
-// --- D16: find_line admit model (metered_io.rs:274-329) --------------------------
+// --- D16: find_line admit model (`metered_io.rs:274-329`) --------------------------
 /// The admit sequence of `find_line` over a fixture file of `total`
 /// fixed-length rows (`ROW_LEN` bytes each, newline-terminated): the
 /// open buys 2 units, each 4 KiB chunk read buys 1 (including the final

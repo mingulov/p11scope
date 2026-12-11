@@ -76,10 +76,10 @@ vectors); sample fields marked keep stay transcription-counted.
 | parse | real `ParseBudget::node` | FULL |
 | ready | real `tick()` + `exhausted()` with backdated starts + 16384/50ms asserts | FULL (3x stability-verified) |
 | unpaced | real `UnboundedProbeBudget::{expired,spend}` | FULL (verdicts only; neither side counts) |
-| retained | pattern (`while remaining > 0` + deadline break, `capture.rs:3633-3638`, seal `-= 1` sites) | INSPECTION (5 lines, cited) |
+| retained | pattern (`while remaining > 0` + deadline break, `src/inventory/capture.rs:3633-3638`, seal `-= 1` sites) | INSPECTION (5 lines, cited) |
 | cadence | pattern (`*budget < cost` gate + `-= cost`, `semantic_capture.rs:3187-3191`) | INSPECTION (3 lines, cited) |
-| intake | pattern (`.take(64)` + deadline break, `member_stop.rs:785-790`) | INSPECTION (cited) |
-| work | patterns (`work == 0`, `min`, `<=`, `plan/conservative_drain.rs:44`, `coordinator:2947`, `semantic_capture.rs:2311`) | INSPECTION (single expressions, cited) |
+| intake | pattern (`.take(64)` + deadline break, `src/discovery/member_stop.rs:785-790`) | INSPECTION (cited) |
+| work | patterns (`work == 0`, `min`, `<=`, `plan/conservative_drain.rs:44`, `src/discovery/inventory_coordinator.rs:2947`, `semantic_capture.rs:2311`) | INSPECTION (single expressions, cited) |
 
 Rows-counter reconstruction (`rows64`): the real loop counts a row,
 then gates, then calls `find`, so exactly one counted row can go

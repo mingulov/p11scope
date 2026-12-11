@@ -262,3 +262,51 @@ fn unsafe_fn_without_cfg_is_product() {
     let doc = doc_of("unsafe fn f() {\nstd::fs::read(\"x\");\n}\n");
     assert_eq!(line_ctx(&doc, 2), vec![false]);
 }
+
+#[test]
+fn cfg_match_arm_gates_body_calls() {
+    // rustc strips cfg-gated arms (probe: undefined symbol in the
+    // arm compiles in product mode), so the arm's calls are test.
+    let doc = doc_of(
+        "fn f(x: u32) {\nmatch x {\n#[cfg(test)]\n_ => std::fs::read(\"y\"),\n_ => std::fs::read(\"x\"),\n}\n}\n",
+    );
+    assert_eq!(line_ctx(&doc, 4), vec![true]);
+    assert_eq!(line_ctx(&doc, 5), vec![false]);
+}
+
+#[test]
+fn cfg_struct_field_gates_value_calls() {
+    // rustc strips cfg-gated struct-literal fields (probe: a gated
+    // field missing from the type compiles in product mode).
+    let doc = doc_of(
+        "struct S { a: u32 }\nfn f() {\nlet _s = S {\na: 1,\n#[cfg(test)]\nb: std::fs::read(\"y\").len() as u32,\n};\nstd::fs::read(\"x\");\n}\n",
+    );
+    assert_eq!(line_ctx(&doc, 6), vec![true, true]);
+    assert_eq!(line_ctx(&doc, 8), vec![false]);
+}
+
+#[test]
+fn cfg_array_element_gates_calls() {
+    // rustc strips cfg-gated array elements (probe: size 1 decays
+    // to 0 in product mode, keeps under --test).
+    let doc = doc_of("fn f() {\nlet _a = [#[cfg(test)] std::fs::read(\"y\")];\nstd::fs::read(\"x\");\n}\n");
+    assert_eq!(line_ctx(&doc, 2), vec![true]);
+    assert_eq!(line_ctx(&doc, 3), vec![false]);
+}
+
+#[test]
+fn cfg_tuple_element_gates_calls() {
+    let doc = doc_of(
+        "fn f() {\nlet _t = (#[cfg(test)] std::fs::read(\"y\"), 2);\nstd::fs::read(\"x\");\n}\n",
+    );
+    assert_eq!(line_ctx(&doc, 2), vec![true]);
+    assert_eq!(line_ctx(&doc, 3), vec![false]);
+}
+
+#[test]
+fn cfg_def_field_emits_span() {
+    // Definition fields hold no calls, but the exact layer needs
+    // the span for text matches on the gated line.
+    let doc = doc_of("struct S {\na: u32,\n#[cfg(test)]\nb: u32,\n}\n");
+    assert!(doc.test_spans.iter().any(|s| s.start_line == 3 && s.end_line == 4));
+}

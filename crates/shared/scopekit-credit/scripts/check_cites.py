@@ -374,6 +374,13 @@ def run_self_test() -> int:
             handle.write("// solo\n" * 10)
         with open(os.path.join(src, "test_support", "place.rs"), "w", encoding="utf-8") as handle:
             handle.write("// outside the production scope\n" * 10)
+        os.makedirs(os.path.join(src, "tests"))
+        with open(os.path.join(src, "tests", "oos.rs"), "w", encoding="utf-8") as handle:
+            handle.write("// outside the production scope\n" * 10)
+        for side in ("a", "b"):
+            os.makedirs(os.path.join(src, side, "dup"))
+            with open(os.path.join(src, side, "dup", "x.rs"), "w", encoding="utf-8") as handle:
+                handle.write("// ambiguous suffix twin\n" * 10)
         allowlist = {
             "elsewhere/file.rs:99": "unresolvable but reviewed (span plant)",
             "ok-bare.rs:2": "bare but reviewed (sweep plant)",
@@ -411,6 +418,8 @@ def run_self_test() -> int:
                 "`shorthand:12`",  # 15: backticked .rs-less shorthand
                 "reviewed ok-bare.rs:2 sample",  # 16: allowlisted bare (pass)
                 "see :99 for more",  # 17: bare continuation
+                "`oos.rs:2`",  # 18: short cite outside the scope
+                "`dup/x.rs:2`",  # 19: ambiguous full-path suffix
                 "",
             ]
         )
@@ -462,6 +471,8 @@ def run_self_test() -> int:
             "BAD.md:14": "cite-paren-shorthand",
             "BAD.md:15": "cite-unparseable",
             "BAD.md:17": "cite-bare-continuation",
+            "BAD.md:18": "cite-out-of-scope",
+            "BAD.md:19": "cite-ambiguous",
             "bad.rs:3": "cite-continuation-without-anchor",
             "allowlist:stale-entry.rs:1": "cite-stale-allowlist",
         }
@@ -482,7 +493,7 @@ def run_self_test() -> int:
     if failures:
         print("\n".join(failures))
         return 1
-    print("cites self-test OK kills=17 passes=5")
+    print("cites self-test OK kills=19 passes=5")
     return 0
 
 

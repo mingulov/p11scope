@@ -315,10 +315,8 @@ def batch_src(root):
             fp = os.path.join(work, rel)
             fm = cc.FileModel(work, rel)
             lines = open(fp, encoding="utf-8").read().split("\n")
-            _n, s, e = next(x for x in fm.fn_spans if x[0] == fn)
-            blank = next(
-                i for i in range(s - 1, e) if lines[i].strip() == "")
-            lines[blank] = probe
+            _n, s, _e = next(x for x in fm.fn_spans if x[0] == fn)
+            lines.insert(s, probe)
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines))
         subprocess.run(["git", "add", "-A"], cwd=work, check=True,
@@ -329,10 +327,20 @@ def batch_src(root):
             capture_output=True)
         code, out = run_checker(work)
         assert code != 0, "batch S: checker stayed green!"
-        n_engine = out.count("MISSING row for src/discovery/engine.rs")
-        n_timing = out.count("MISSING row for src/timing.rs")
-        assert (n_engine, n_timing) == (2, 1), f"batch S: MISSING {n_engine}/{n_timing}"
-        print("batch S: 3/3 red (2 engine MISSING + 1 timing MISSING)", flush=True)
+        # Line numbers shift under insertion; match (file, sym, kind).
+        want = [
+            ("src/discovery/engine.rs", "maps_is_empty",
+             "call:read_to_string:proc_root"),
+            ("src/discovery/engine.rs", "scope_pids",
+             "call:File-open:proc_root"),
+            ("src/timing.rs", "read_resource_sample",
+             "call:read_proc_file:literal"),
+        ]
+        for p, sym, kind in want:
+            assert any(ln.startswith("  - MISSING row for ")
+                       and p in ln and f"`{sym}`" in ln and f"`{kind}`" in ln
+                       for ln in out.splitlines()), f"batch S: no MISSING for {p} {sym}"
+        print("batch S: 3/3 red (3 unrowed reads MISSING)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
                        cwd=root, capture_output=True)

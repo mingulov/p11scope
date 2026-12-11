@@ -6,6 +6,11 @@
 //! system temp dir (unique per process), runs the committed script
 //! against it, and removes the tree. Bounded to seconds; hermetic
 //! (`git -c` identity, no network, no user config).
+//!
+//! Lane-hygiene controls run the script with `--lane-base` (the only
+//! mode that judges worktree dirt and committed deltas against the
+//! Base: revision); content controls run the default mode, which
+//! must ignore committed history and judge the current tree only.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -53,9 +58,13 @@ fn git(root: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} succeeds");
 }
 
-fn run_checker(root: &Path) -> (bool, String) {
-    let output = Command::new("python3")
-        .arg(script_path())
+fn run_checker(root: &Path, lane_base: bool) -> (bool, String) {
+    let mut cmd = Command::new("python3");
+    cmd.arg(script_path());
+    if lane_base {
+        cmd.arg("--lane-base");
+    }
+    let output = cmd
         .arg(root)
         .env("LC_ALL", "C")
         .output()
@@ -95,7 +104,7 @@ fn checker_rejects_committed_product_change() {
     .expect("planted edit writes");
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "product change"]);
-    let (ok, text) = run_checker(&root);
+    let (ok, text) = run_checker(&root, true);
     assert!(
         !ok && text.contains("committed product sources differ from base"),
         "committed change must fail the provenance guard, got:\n{text}"
@@ -153,7 +162,7 @@ fn checker_rejects_manifest_escape_in_toml() {
         &[("src/x.rs", "fn main() {}\n"), ("Cargo.toml", base_toml)],
         &[("Cargo.toml", head_toml)],
     );
-    let (ok, text) = run_checker(&root);
+    let (ok, text) = run_checker(&root, true);
     assert!(
         !ok && text.contains("Cargo.toml delta"),
         "smuggled manifest line must fail the provenance guard, got:\n{text}"
@@ -171,7 +180,7 @@ fn checker_rejects_manifest_escape_in_lock() {
         &[("src/x.rs", "fn main() {}\n"), ("Cargo.lock", base_lock)],
         &[("Cargo.lock", head_lock)],
     );
-    let (ok, text) = run_checker(&root);
+    let (ok, text) = run_checker(&root, true);
     assert!(
         !ok && text.contains("non-lane lines"),
         "smuggled lockfile line must fail the provenance guard, got:\n{text}"
@@ -187,7 +196,7 @@ fn checker_sees_past_cfg_test_fn_span() {
     let _cleanup = Cleanup { root: root.clone() };
     let src = "pub struct Holder {\n    pub x: usize,\n}\nimpl Holder {\n    #[cfg(test)]\n    pub fn state_for_test(&self) -> usize { self.x }\n}\npub struct FdLease { pub owner: usize }\n";
     two_commit_fixture(&root, &[("src/sw.rs", src)], &[]);
-    let (ok, text) = run_checker(&root);
+    let (ok, text) = run_checker(&root, false);
     assert!(
         !ok && text.contains("MISSING row for src/sw.rs:8 [fd-lease]"),
         "struct past a cfg(test) fn must stay a production hit, got:\n{text}"
@@ -202,7 +211,7 @@ fn checker_ignores_out_of_scope_test_hit() {
     let _cleanup = Cleanup { root: root.clone() };
     let src = "fn t() {\n    let _ = child.pin();\n}\n";
     two_commit_fixture(&root, &[("src/foo_tests.rs", src)], &[]);
-    let (ok, text) = run_checker(&root);
+    let (ok, text) = run_checker(&root, false);
     assert!(
         ok && text.contains("OK: inventory closed"),
         "out-of-scope test hit must need no blanket row, got:\n{text}"
@@ -216,10 +225,44 @@ fn checker_fails_closed_without_git() {
     std::fs::write(root.join("src/output.rs"), "fn main() {}\n").expect("file writes");
     write_callers(&root, "85a4fb307");
     // Deliberately no `git init`: the reviewer's scratch-copy scenario.
-    let (ok, text) = run_checker(&root);
+    let (ok, text) = run_checker(&root, true);
     assert!(
         !ok && text.contains("git status failed"),
         "missing .git must fail closed, got:\n{text}"
+    );
+}
+
+#[test]
+fn checker_default_mode_ignores_committed_delta() {
+    // Default mode judges the current tree only: a committed product
+    // change with no battery hits must pass without the lane flag
+    // (integrated trees legitimately differ from the lane base).
+    let root = scratch_root("delta");
+    let _cleanup = Cleanup { root: root.clone() };
+    two_commit_fixture(
+        &root,
+        &[("src/x.rs", "fn main() {}\n")],
+        &[("src/x.rs", "fn main() {}\n// integrated-tree edit\n")],
+    );
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "default mode must ignore committed history, got:\n{text}"
+    );
+}
+
+#[test]
+fn checker_lane_flag_accepts_pristine_lane_tree() {
+    // Lane-mode green path: a tree whose only delta is the in-lane
+    // inventory itself passes with the flag (no product delta, no
+    // dirt, no battery hits).
+    let root = scratch_root("laneok");
+    let _cleanup = Cleanup { root: root.clone() };
+    two_commit_fixture(&root, &[("src/x.rs", "fn main() {}\n")], &[]);
+    let (ok, text) = run_checker(&root, true);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "pristine lane tree must pass with the flag, got:\n{text}"
     );
 }
 

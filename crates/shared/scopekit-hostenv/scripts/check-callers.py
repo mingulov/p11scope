@@ -7,12 +7,15 @@ doing the hostenv job (fd limits/counts/reserves, handle-exhaustion
 classification, capability bits, user namespace, security label, glibc
 allocator tuning) and cites only real sites:
 
-1. HYGIENE: no worktree changes outside `crates/shared/scopekit-hostenv/`
-   (CALLERS.md line numbers are base-relative; the lane forbids touching
-   product source, so the worktree must match base there), and the
-   committed whole-tree delta outside the lane is exactly the approved
-   workspace member line plus its lockfile package block (validated by
-   content, not by name).
+1. HYGIENE (only with --lane-base): no worktree changes outside
+   `crates/shared/scopekit-hostenv/` (CALLERS.md line numbers are
+   base-relative; the lane forbids touching product source, so the
+   worktree must match base there), and the committed whole-tree
+   delta outside the lane is exactly the approved workspace member
+   line plus its lockfile package block (validated by content, not
+   by name). Default mode runs the content checks (2-5) against the
+   current tree, so integrated trees (whose committed sources
+   legitimately differ from the lane base) stay checkable.
 2. MARKERS EXIST: every `` `path:line` `` marker in CALLERS.md §§1-11
    resolves (path exists, line in range). Catches wrong paths.
 3. EXACT (strict both ways, stable sort): for every hostenv symbol or
@@ -39,8 +42,11 @@ Universe: `src/` + `crates/` (the lane brief scope), minus
 hostenv vocabulary (guards + fixtures, no mechanism) are noted in
 CALLERS.md §11, not rowed.
 
-Usage: check-callers.py [REPO_ROOT]   (default: git toplevel)
-Exit 0 iff every check passes. Deterministic output (stable sorts).
+Usage: check-callers.py [--lane-base] [REPO_ROOT]   (default root: git toplevel)
+--lane-base also runs the lane hygiene checks (worktree-dirt and
+committed-delta against the Base: revision); without it only the
+content checks run. Exit 0 iff every check passes. Deterministic
+output (stable sorts).
 """
 import fnmatch
 import os
@@ -587,7 +593,9 @@ def check_manifest_delta(root, base, touched):
 
 
 def main():
-    root = sys.argv[1] if len(sys.argv) > 1 else subprocess.run(
+    args = [arg for arg in sys.argv[1:] if arg != "--lane-base"]
+    lane_base = len(args) != len(sys.argv[1:])
+    root = args[0] if args else subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
     ).stdout.strip()
     failures = []
@@ -595,7 +603,11 @@ def main():
     def fail(msg):
         failures.append(msg)
 
-    # --- 0. base SHA + hygiene -------------------------------------------
+    # --- 0. base SHA + hygiene (lane mode only) ---------------------------
+    # Default mode skips this whole section: the content checks below
+    # read the current tree, so integrated trees (whose committed
+    # sources legitimately differ from the lane base) check clean.
+    # --lane-base restores the lane-era base pinning byte for byte.
     callers_path = os.path.join(root, CALLERS)
     try:
         callers_text = open(callers_path).read()
@@ -605,59 +617,62 @@ def main():
     mbase = re.search(r"Base:\s*`([0-9a-f]{7,40})`", callers_text)
     base = mbase.group(1) if mbase else None
     print(f"base: {base or 'UNPARSED'}")
-    if not base:
-        fail("CALLERS.md header does not state Base: `<hex>`")
-    # Fail closed when git is unavailable: a tree without .git (or with
-    # a broken git) must never report OK on an empty status output.
-    status = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True
-    )
-    if status.returncode != 0:
-        fail(f"git status failed ({status.returncode}); cannot prove a clean worktree")
+    if not lane_base:
+        print("hygiene: skipped (content mode; pass --lane-base for base-pinned checks)")
     else:
-        outside = [
-            line for line in status.stdout.splitlines()
-            if line and not line[3:].startswith(LANE_DIR + "/")
-        ]
-        # No manifest/lock exclusion: the lane's member line is a
-        # committed delta (validated by content below), so any worktree
-        # dirt outside the lane — manifests included — breaks the gate
-        # until committed.
-        if outside:
-            fail(f"worktree dirt outside {LANE_DIR}/ breaks base-pinning: {outside[:5]}")
-        else:
-            print("hygiene: worktree matches base outside lane")
-    # Committed product sources must still match the base: worktree-dirt
-    # alone would miss a committed edit outside the lane (line numbers
-    # are base-relative, and the lane contract is new-files-only).
-    # Whole tree: the only allowed committed delta outside the lane is
-    # the workspace member line plus its lockfile package block.
-    if base:
-        diff = subprocess.run(
-            ["git", "diff", "--name-status", base, "HEAD"],
-            cwd=root, capture_output=True, text=True,
+        if not base:
+            fail("CALLERS.md header does not state Base: `<hex>`")
+        # Fail closed when git is unavailable: a tree without .git (or with
+        # a broken git) must never report OK on an empty status output.
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True
         )
-        if diff.returncode != 0:
-            fail(f"git diff {base}..HEAD failed; cannot prove committed sources match base")
+        if status.returncode != 0:
+            fail(f"git status failed ({status.returncode}); cannot prove a clean worktree")
         else:
-            touched = []
-            for line in diff.stdout.splitlines():
-                parts = line.split("\t")
-                # name-status rows: <status> <path> [<path> for renames].
-                touched.extend(
-                    path for path in parts[1:] if path
-                    and not path.startswith(LANE_DIR + "/")
-                )
-            manifest = {"Cargo.toml", "Cargo.lock"}
-            other = sorted(set(touched) - manifest)
-            if other:
-                fail(f"committed product sources differ from base: {other[:8]}")
+            outside = [
+                line for line in status.stdout.splitlines()
+                if line and not line[3:].startswith(LANE_DIR + "/")
+            ]
+            # No manifest/lock exclusion: the lane's member line is a
+            # committed delta (validated by content below), so any worktree
+            # dirt outside the lane — manifests included — breaks the gate
+            # until committed.
+            if outside:
+                fail(f"worktree dirt outside {LANE_DIR}/ breaks base-pinning: {outside[:5]}")
             else:
-                bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)
-                if bad_manifest:
-                    fail(bad_manifest)
+                print("hygiene: worktree matches base outside lane")
+        # Committed product sources must still match the base: worktree-dirt
+        # alone would miss a committed edit outside the lane (line numbers
+        # are base-relative, and the lane contract is new-files-only).
+        # Whole tree: the only allowed committed delta outside the lane is
+        # the workspace member line plus its lockfile package block.
+        if base:
+            diff = subprocess.run(
+                ["git", "diff", "--name-status", base, "HEAD"],
+                cwd=root, capture_output=True, text=True,
+            )
+            if diff.returncode != 0:
+                fail(f"git diff {base}..HEAD failed; cannot prove committed sources match base")
+            else:
+                touched = []
+                for line in diff.stdout.splitlines():
+                    parts = line.split("\t")
+                    # name-status rows: <status> <path> [<path> for renames].
+                    touched.extend(
+                        path for path in parts[1:] if path
+                        and not path.startswith(LANE_DIR + "/")
+                    )
+                manifest = {"Cargo.toml", "Cargo.lock"}
+                other = sorted(set(touched) - manifest)
+                if other:
+                    fail(f"committed product sources differ from base: {other[:8]}")
                 else:
-                    print("hygiene: committed sources match base outside lane")
+                    bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)
+                    if bad_manifest:
+                        fail(bad_manifest)
+                    else:
+                        print("hygiene: committed sources match base outside lane")
 
     # --- 1. parse CALLERS.md markers --------------------------------------
     markers = []  # (path, line|None, disposition, rowno)

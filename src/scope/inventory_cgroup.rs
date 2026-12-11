@@ -87,12 +87,17 @@ impl CollectionControl {
         self.operator_stop_source = Some(source);
         self
     }
-    /// A worker control for a pass that must complete like a sync
-    /// collection (owner rule 2026-11-09): no run deadline, its own
-    /// stop latch, the same operator-stop source and clock. The run
-    /// control keeps the deadline and still gates later passes; an
-    /// operator stop reaches the worker through the shared source,
-    /// and the loop latches this same control directly.
+    /// A worker control for a pass whose worker must not self-cancel at
+    /// the run deadline (owner rule 2026-11-09: pass 0 completes like a
+    /// sync collection while it progresses, so a short timed run still
+    /// publishes what it saw): no run deadline, its own stop latch, the
+    /// same operator-stop source and clock. Deadline-free inside does not
+    /// mean unbounded outside: the outer collection wait still abandons
+    /// the worker after the no-progress window past the run deadline, so
+    /// a wedged pass-0 ends the run with a named gap instead of hanging
+    /// it. The run control keeps the deadline and still gates later
+    /// passes; an operator stop reaches the worker through the shared
+    /// source, and the loop latches this same control directly.
     pub(crate) fn without_deadline(&self) -> Self {
         Self {
             deadline: None,

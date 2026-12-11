@@ -365,11 +365,15 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         use crate::scope::inventory_cgroup::CollectionProgress;
         if let Some(cgroup) = &mut self.cgroup {
             // Owner rule 2026-11-09: pass 0 completes like a sync
-            // collection even past the run deadline, so a short timed
-            // run still publishes what it saw. The run control keeps
-            // the deadline and still gates later passes; operator
-            // stops still reach this same worker control through the
-            // shared source and the loop's direct latch.
+            // collection while it progresses, even past the run deadline,
+            // so a short timed run still publishes what it saw. The forked
+            // worker control carries no deadline — but the outer wait still
+            // applies the stall rule, so a pass-0 worker that stops
+            // progressing past the deadline abandons with the named gap
+            // instead of hanging the run. The run control keeps the deadline
+            // and still gates later passes; operator stops still reach this
+            // same worker control through the shared source and the loop's
+            // direct latch.
             let forked = self.coordinator.passes() == 0;
             let control = if forked {
                 cgroup.control.without_deadline()

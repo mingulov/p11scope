@@ -908,6 +908,15 @@ mod sweep_cfg_wrap_impl_zz {
         }
     }
 }
+fn sweep_cfg_field_zz() {
+    struct SweepCfgField { fault: u32, other: u32 }
+    let _sweep = SweepCfgField {
+        #[cfg(test)]
+        fault: 0,
+        other: 1,
+    };
+    let _sweep = unsafe { libc::faccessat(libc::AT_FDCWD, c"/proc/sweep_cfg_f2".as_ptr(), 0) };
+}
 '''
 
 # (sym, kind): no MISSING line may carry both (test-attributed).
@@ -917,9 +926,10 @@ S2_CFG_ABSENT = [
     ("sweep_cfg_impl_inner_zz", "call:libc-readlinkat:literal"),
 ]
 
-# (sym, kind): MISSING required (product after the cfg block).
+# (sym, kind): MISSING required (product after the cfg block/field).
 S2_CFG_WANTS = [
     ("sweep_cfg_block_zz", "call:libc-faccessat:literal"),
+    ("sweep_cfg_field_zz", "call:libc-faccessat:literal"),
 ]
 
 S2_TOP_WANTS = [
@@ -1102,9 +1112,9 @@ def batch_src2(root):
                 f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 37 red + 7 absence (6 old + 16 top-level "
+        print("batch S2: 38 red + 7 absence (6 old + 16 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
-              "§6a stale + 1 cfg-product + 3 green twins + 1 fail-only + "
+              "§6a stale + 2 cfg-product + 3 green twins + 1 fail-only + "
               "3 cfg-absence)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],

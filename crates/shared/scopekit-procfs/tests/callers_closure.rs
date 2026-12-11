@@ -20,7 +20,11 @@ fn callers_inventory_closed() {
         .to_path_buf();
     let script = manifest.join("scripts").join("check-callers.py");
     assert!(script.is_file(), "missing {}", script.display());
-    let output = Command::new("python3")
+    // Outer bound (the run takes ~10 min; 1800 allows 3x): a hung
+    // checker must fail, never block the suite forever.
+    let output = Command::new("timeout")
+        .arg("1800")
+        .arg("python3")
         .arg("-I")
         .arg(&script)
         .arg(&root)

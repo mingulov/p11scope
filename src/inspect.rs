@@ -366,8 +366,10 @@ pub(crate) fn table_walk_words(walk: &str, count: usize) -> String {
 
 /// The pin whose identity a scanned module row reports: under a
 /// witness-proven copy-up pair one maps key names two pins, so the row
-/// takes the pin whose pre-copy-up side matches the module's. Falls back
-/// to any pin under the key, preserving today's single-pin behavior.
+/// takes the pin whose pre-copy-up side matches the module's. A row
+/// whose own side is unpinned reads unknown — never the opposite
+/// layer's digest. Single-pin keys keep resolving through the exact
+/// side match, since a lone pin and its row agree on the side.
 fn pin_for_module<'a>(
     module: &ScannedModule,
     pinned: &'a PinnedObjects,
@@ -377,7 +379,6 @@ fn pin_for_module<'a>(
         .pinned()
         .filter(|p| p.key == module.key)
         .find(|p| p.pre_copy_up == want_pre)
-        .or_else(|| pinned.pinned().find(|p| p.key == module.key))
 }
 
 fn render_module(out: &mut String, module: &ScannedModule, pinned: &PinnedObjects) {
@@ -1006,7 +1007,6 @@ mod tests {
     /// opposite layer's digest as this row's identity: the lower row
     /// with only the upper pin held reads unknown (null), not "sha-u".
     #[test]
-    #[ignore = "wrong-data B117: 0.8.x urgent candidate"]
     fn inspect_json_leaves_one_sided_copy_up_identity_unknown() {
         use crate::discovery::identity::test_fixture::real_scan_pin;
         let dir = tempfile::tempdir().unwrap();
@@ -1024,6 +1024,29 @@ mod tests {
         assert!(
             lower_row["identity"]["sha256"].is_null(),
             "a lower row without its own pin must not publish the upper digest: {lower_row}"
+        );
+    }
+
+    /// The text twin of the JSON case above: the lower row with only
+    /// the upper pin held renders its identity unknown ("-"), not
+    /// the upper digest.
+    #[test]
+    fn inspect_text_leaves_one_sided_copy_up_identity_unknown() {
+        use crate::discovery::identity::test_fixture::real_scan_pin;
+        let dir = tempfile::tempdir().unwrap();
+        let upper = dir.path().join("upper.so");
+        std::fs::write(&upper, b"upper").unwrap();
+        let pins = real_scan_pin(&upper, None, 1, "sha-u");
+        let key = pins.pinned().next().unwrap().key;
+        let mut out = String::new();
+        render_module(&mut out, &copyup_module(key, Some(0)), &pins);
+        assert!(
+            out.contains("sha256 -"),
+            "a lower row without its own pin reads unknown: {out}"
+        );
+        assert!(
+            !out.contains("sha-u"),
+            "the upper digest must not leak into the lower row: {out}"
         );
     }
 

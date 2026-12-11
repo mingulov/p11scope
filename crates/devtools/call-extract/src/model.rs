@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! JSON document model. Field shapes mirror `p11scope-mirror-extract`
+//! where they overlap (spans, item paths); call facts are new here.
+
+use serde::Serialize;
+
+/// 1-based line span.
+#[derive(Debug, Clone, Serialize)]
+pub struct SpanDoc {
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+/// One function definition (free function or method).
+#[derive(Debug, Clone, Serialize)]
+pub struct DefDoc {
+    pub name: String,
+    pub kind: String,
+    pub path: Vec<String>,
+    pub span: SpanDoc,
+    pub keyword_line: usize,
+    pub params: Vec<String>,
+}
+
+/// One call argument: exact source text, referenced variable idents
+/// (member slots excluded), and whether it is a bare string literal.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArgDoc {
+    pub text: String,
+    pub idents: Vec<String>,
+    pub is_bare_str: bool,
+}
+
+/// One reported call. `segments` is the callee as written; `resolved`
+/// is the canonical path after alias expansion (None unless
+/// `resolution` is `resolved`). `receiver_text` is set for method
+/// calls. Resolution `shadowed`/`ambiguous`/`unresolved` never resolve.
+#[derive(Debug, Clone, Serialize)]
+pub struct CallDoc {
+    pub line: usize,
+    pub col: usize,
+    pub enclosing: Option<String>,
+    pub form: String,
+    pub segments: Vec<String>,
+    pub resolved: Option<Vec<String>>,
+    pub resolution: String,
+    pub receiver_text: Option<String>,
+    pub args: Vec<ArgDoc>,
+}
+
+/// One `let`/`for`/assignment binding with its right-hand side.
+#[derive(Debug, Clone, Serialize)]
+pub struct LetDoc {
+    pub name: String,
+    pub rhs_text: String,
+    pub rhs_idents: Vec<String>,
+}
+
+/// Binding facts for one function that contains reported calls.
+#[derive(Debug, Clone, Serialize)]
+pub struct FnDoc {
+    pub name: String,
+    pub span: SpanDoc,
+    pub params: Vec<String>,
+    pub lets: Vec<LetDoc>,
+}
+
+/// A macro invocation whose tokens did not re-parse, carrying idents
+/// of interest. The checker judges these by hand (fail-closed).
+#[derive(Debug, Clone, Serialize)]
+pub struct MacroDoc {
+    pub line: usize,
+    pub enclosing: Option<String>,
+    pub path: String,
+    pub idents: Vec<String>,
+}
+
+/// Typed per-file failure. Callers must fail loudly, never skip.
+#[derive(Debug, Clone, Serialize)]
+pub struct ErrorDoc {
+    pub code: String,
+    pub detail: String,
+}
+
+/// One extracted file.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileDoc {
+    pub path: String,
+    pub defs: Vec<DefDoc>,
+    pub fns: Vec<FnDoc>,
+    pub calls: Vec<CallDoc>,
+    pub macros: Vec<MacroDoc>,
+    pub error: Option<ErrorDoc>,
+}

@@ -1,0 +1,902 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Syn-based call extraction: resolved call paths, argument facts,
+//! per-function bindings, definitions, and opaque macro bodies.
+//!
+//! Soundness notes (fail-closed throughout): bindings are tracked flat
+//! per function with line ordering (a later binding never shadows);
+//! imports apply scope-wide (items hoist); anything unresolvable or
+//! ambiguous is reported, never dropped; macro bodies are re-parsed
+//! as expressions where possible, else reported opaque with their
+//! idents; files that fail to parse produce a typed error the checker
+//! must refuse on. Calls inside type annotations are not walked
+//! (const-evaluated positions cannot perform reads).
+
+use std::collections::{HashMap, HashSet};
+
+use syn::parse::Parser as _;
+use syn::spanned::Spanned as _;
+
+use super::model::{ArgDoc, CallDoc, DefDoc, ErrorDoc, FileDoc, FnDoc, LetDoc, MacroDoc, SpanDoc};
+use super::scope::{Resolved, Resolver};
+
+/// Which callee names to report: final path segments and method names.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    pub path_names: HashSet<String>,
+    pub method_names: HashSet<String>,
+}
+
+/// Byte offsets of each line start for span slicing.
+struct Lines {
+    starts: Vec<usize>,
+}
+
+impl Lines {
+    fn new(src: &str) -> Self {
+        let mut starts = vec![0];
+        for (index, byte) in src.bytes().enumerate() {
+            if byte == b'\n' {
+                starts.push(index + 1);
+            }
+        }
+        Self { starts }
+    }
+
+    /// Slice source between two (line, col) points (1-based lines,
+    /// 0-based byte columns, proc-macro2 conventions).
+    fn slice(&self, src: &str, start: (usize, usize), end: (usize, usize)) -> String {
+        let (start_line, start_col) = start;
+        let (end_line, end_col) = end;
+        if start_line == 0 || end_line == 0 {
+            return String::new();
+        }
+        let start_base = *self.starts.get(start_line - 1).unwrap_or(&src.len());
+        let end_base = *self.starts.get(end_line - 1).unwrap_or(&src.len());
+        let from = (start_base + start_col).min(src.len());
+        let to = (end_base + end_col).min(src.len());
+        if to < from {
+            return String::new();
+        }
+        src.get(from..to).unwrap_or("").to_string()
+    }
+}
+
+/// Collect every binding ident under a pattern (`x`, `(a, b)`,
+/// `S { f }`, `Some(q)`, `r @ ...`).
+fn pat_idents(pat: &syn::Pat, out: &mut Vec<String>) {
+    struct Collector<'a> {
+        out: &'a mut Vec<String>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Collector<'_> {
+        fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
+            self.out.push(node.ident.to_string());
+            syn::visit::visit_pat_ident(self, node);
+        }
+    }
+    Collector { out }.visit_pat(pat);
+}
+
+/// Collect value idents referenced by an expression: bare single-
+/// segment paths only. Qualified paths (`a::b`) name modules, types
+/// or items rather than variables; member slots are skipped, while
+/// field-chain roots (`a` in `a.b.c`) surface as single-segment
+/// paths on the base and are collected.
+fn expr_idents(expr: &syn::Expr, out: &mut Vec<String>) {
+    struct Collector<'a> {
+        out: &'a mut Vec<String>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Collector<'_> {
+        fn visit_path(&mut self, node: &'ast syn::Path) {
+            if node.segments.len() == 1
+                && let Some(segment) = node.segments.first()
+            {
+                self.out.push(segment.ident.to_string());
+            }
+        }
+        fn visit_member(&mut self, _node: &'ast syn::Member) {}
+    }
+    Collector { out }.visit_expr(expr);
+}
+
+/// Collect every ident token in a token stream (macro fallback).
+fn token_idents(stream: proc_macro2::TokenStream, out: &mut Vec<String>) {
+    use proc_macro2::TokenTree;
+    for tree in stream {
+        match tree {
+            TokenTree::Group(group) => token_idents(group.stream(), out),
+            TokenTree::Ident(ident) => out.push(ident.to_string()),
+            TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+        }
+    }
+}
+
+fn is_bare_str(expr: &syn::Expr) -> bool {
+    matches!(expr, syn::Expr::Lit(lit) if matches!(&lit.lit, syn::Lit::Str(_) | syn::Lit::ByteStr(_) | syn::Lit::CStr(_)))
+}
+
+fn path_segments(path: &syn::Path) -> Vec<String> {
+    path.segments
+        .iter()
+        .map(|seg| seg.ident.to_string())
+        .collect()
+}
+
+/// Macro tokens re-parsed as code, opaque, or skipped.
+enum Reparsed {
+    Expr(syn::Expr),
+    Exprs(Vec<syn::Expr>),
+    Block(syn::Block),
+    File(syn::File),
+    Opaque,
+    Skipped,
+}
+
+/// Split `matches!` tokens into scrutinee plus optional guard.
+/// Groups are opaque at the top level, so top-level commas and the
+/// top-level `if` are found by direct iteration.
+fn matches_parts(tokens: &proc_macro2::TokenStream) -> Option<(syn::Expr, Option<syn::Expr>)> {
+    use proc_macro2::TokenTree;
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let comma = trees
+        .iter()
+        .position(|tree| matches!(tree, TokenTree::Punct(punct) if punct.as_char() == ','))?;
+    let mut before = proc_macro2::TokenStream::new();
+    let mut after = proc_macro2::TokenStream::new();
+    for (index, tree) in trees.into_iter().enumerate() {
+        if index < comma {
+            before.extend([tree]);
+        } else if index > comma {
+            after.extend([tree]);
+        }
+    }
+    let scrutinee: syn::Expr = syn::parse2(before).ok()?;
+    let mut guard_tokens: Option<proc_macro2::TokenStream> = None;
+    for tree in after {
+        if guard_tokens.is_none()
+            && let TokenTree::Ident(ident) = &tree
+            && ident == "if"
+        {
+            guard_tokens = Some(proc_macro2::TokenStream::new());
+            continue;
+        }
+        if let Some(guard) = guard_tokens.as_mut() {
+            guard.extend([tree]);
+        }
+    }
+    let guard = match guard_tokens {
+        Some(tokens) if !tokens.is_empty() => Some(syn::parse2::<syn::Expr>(tokens).ok()?),
+        _ => None,
+    };
+    Some((scrutinee, guard))
+}
+
+fn span_lines(span: proc_macro2::Span) -> (usize, usize, usize, usize) {
+    let start = span.start();
+    let end = span.end();
+    (start.line, start.column, end.line, end.column)
+}
+
+/// Per-file extraction state.
+struct FileWalker<'a> {
+    lines: &'a Lines,
+    src: &'a str,
+    config: &'a Config,
+    scopes: Resolver,
+    mods: Vec<String>,
+    /// Current enclosing function (innermost), if any.
+    enclosing: Vec<String>,
+    defs: Vec<DefDoc>,
+    calls: Vec<CallDoc>,
+    macros: Vec<MacroDoc>,
+    /// Lets per enclosing function, in walk order.
+    lets: HashMap<String, Vec<LetDoc>>,
+    fn_spans: HashMap<String, SpanDoc>,
+    fn_params: HashMap<String, Vec<String>>,
+}
+
+impl<'a> FileWalker<'a> {
+    fn new(lines: &'a Lines, src: &'a str, config: &'a Config) -> Self {
+        Self {
+            lines,
+            src,
+            config,
+            scopes: Resolver::new(),
+            mods: Vec::new(),
+            enclosing: Vec::new(),
+            defs: Vec::new(),
+            calls: Vec::new(),
+            macros: Vec::new(),
+            lets: HashMap::new(),
+            fn_spans: HashMap::new(),
+            fn_params: HashMap::new(),
+        }
+    }
+
+    fn enclosing_name(&self) -> Option<String> {
+        self.enclosing.last().cloned()
+    }
+
+    fn slice_span(&self, span: proc_macro2::Span) -> String {
+        let (sl, sc, el, ec) = span_lines(span);
+        self.lines.slice(self.src, (sl, sc), (el, ec))
+    }
+
+    fn line_of(&self, span: proc_macro2::Span) -> (usize, usize) {
+        let start = span.start();
+        (start.line, start.column)
+    }
+
+    fn params_of(&self, sig: &syn::Signature) -> Vec<String> {
+        let mut params = Vec::new();
+        for arg in &sig.inputs {
+            match arg {
+                syn::FnArg::Receiver(_) => params.push("self".to_string()),
+                syn::FnArg::Typed(typed) => {
+                    let mut names = Vec::new();
+                    pat_idents(&typed.pat, &mut names);
+                    params.extend(names);
+                }
+            }
+        }
+        params
+    }
+
+    fn record_let(
+        &mut self,
+        name: &str,
+        rhs_text: String,
+        rhs_idents: Vec<String>,
+        pos: (usize, usize),
+    ) {
+        if let Some(current) = self.enclosing_name() {
+            self.scopes.record_bound(name, pos);
+            self.lets.entry(current).or_default().push(LetDoc {
+                name: name.to_string(),
+                rhs_text,
+                rhs_idents,
+            });
+        } else {
+            self.scopes.record_bound(name, pos);
+        }
+    }
+
+    /// Argument facts for one call argument expression.
+    fn arg_doc(&self, expr: &syn::Expr) -> ArgDoc {
+        let mut idents = Vec::new();
+        expr_idents(expr, &mut idents);
+        ArgDoc {
+            text: self.slice_span(expr.span()),
+            idents,
+            is_bare_str: is_bare_str(expr),
+        }
+    }
+
+    /// Emit a path call when its final segment is of interest.
+    fn path_call(
+        &mut self,
+        path: &syn::Path,
+        qself: bool,
+        args: &syn::punctuated::Punctuated<syn::Expr, syn::token::Comma>,
+        call_span: proc_macro2::Span,
+    ) {
+        let segments = path_segments(path);
+        let Some(last) = segments.last() else { return };
+        if !self.config.path_names.contains(last.as_str()) {
+            return;
+        }
+        let (line, col) = self.line_of(call_span);
+        // `<T>::assoc` needs type resolution; fail closed.
+        let resolved = if qself {
+            Resolved::Unresolved
+        } else {
+            self.scopes.resolve(&segments, (line, col))
+        };
+        let (resolution, resolved) = match resolved {
+            Resolved::Path(full) => ("resolved".to_string(), Some(full)),
+            Resolved::Shadowed => ("shadowed".to_string(), None),
+            Resolved::Ambiguous => ("ambiguous".to_string(), None),
+            Resolved::Unresolved => ("unresolved".to_string(), None),
+        };
+        self.calls.push(CallDoc {
+            line,
+            col,
+            enclosing: self.enclosing_name(),
+            form: "path".to_string(),
+            segments,
+            resolved,
+            resolution,
+            receiver_text: None,
+            args: args.iter().map(|arg| self.arg_doc(arg)).collect(),
+        });
+    }
+
+    /// Emit a method call when its name is of interest.
+    fn method_call(
+        &mut self,
+        receiver: &syn::Expr,
+        method: &syn::Ident,
+        args: &syn::punctuated::Punctuated<syn::Expr, syn::token::Comma>,
+        call_span: proc_macro2::Span,
+    ) {
+        if !self
+            .config
+            .method_names
+            .contains(method.to_string().as_str())
+        {
+            return;
+        }
+        let (line, col) = self.line_of(call_span);
+        self.calls.push(CallDoc {
+            line,
+            col,
+            enclosing: self.enclosing_name(),
+            form: "method".to_string(),
+            segments: vec![method.to_string()],
+            resolved: None,
+            resolution: "method".to_string(),
+            receiver_text: Some(self.slice_span(receiver.span())),
+            args: args.iter().map(|arg| self.arg_doc(arg)).collect(),
+        });
+    }
+
+    /// Classify macro tokens: re-parse as code where possible.
+    /// `matches!` gets targeted handling (scrutinee plus optional
+    /// guard); `stringify!` contents are never code and are skipped.
+    fn macro_parse(&self, path: &syn::Path, tokens: &proc_macro2::TokenStream) -> Reparsed {
+        if path_segments(path)
+            .last()
+            .is_some_and(|name| name == "stringify")
+        {
+            return Reparsed::Skipped;
+        }
+        if path_segments(path)
+            .last()
+            .is_some_and(|name| name == "matches")
+        {
+            return match matches_parts(tokens) {
+                Some((scrutinee, guard)) => {
+                    let mut exprs = vec![scrutinee];
+                    if let Some(guard) = guard {
+                        exprs.push(guard);
+                    }
+                    Reparsed::Exprs(exprs)
+                }
+                None => Reparsed::Opaque,
+            };
+        }
+
+        // Single expression (`proven!(f(x))`).
+        if let Ok(expr) = syn::parse2::<syn::Expr>(tokens.clone()) {
+            return Reparsed::Expr(expr);
+        }
+        // Comma-separated expressions (`format!(..)`, `vec![..]`).
+        let exprs = |input: syn::parse::ParseStream| {
+            syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated(input)
+        };
+        if let Ok(exprs) = exprs.parse2(tokens.clone()) {
+            return Reparsed::Exprs(exprs.into_iter().collect());
+        }
+        // Statement list (wrap in braces without touching spans).
+        let mut braced = proc_macro2::TokenStream::new();
+        braced.extend([proc_macro2::TokenTree::Group(proc_macro2::Group::new(
+            proc_macro2::Delimiter::Brace,
+            tokens.clone(),
+        ))]);
+        if let Ok(block) = syn::parse2::<syn::Block>(braced) {
+            return Reparsed::Block(block);
+        }
+        // Item list (macro-generated items).
+        if let Ok(file) = syn::parse2::<syn::File>(tokens.clone()) {
+            return Reparsed::File(file);
+        }
+        Reparsed::Opaque
+    }
+
+    /// Record an invocation whose tokens did not re-parse.
+    fn macro_opaque(
+        &mut self,
+        path: &syn::Path,
+        tokens: &proc_macro2::TokenStream,
+        span: proc_macro2::Span,
+    ) {
+        let mut idents = Vec::new();
+        token_idents(tokens.clone(), &mut idents);
+        let (line, _) = self.line_of(span);
+        self.macros.push(MacroDoc {
+            line,
+            enclosing: self.enclosing_name(),
+            path: path_segments(path).join("::"),
+            idents,
+        });
+    }
+
+    /// Function scope holds bindings flat (over-approximate but
+    /// line-ordered, which is fail-closed: a spurious shadow yields an
+    /// ambiguous record, never a silent miss, since genuine API calls
+    /// always carry an import that the ambiguity check then sees).
+    fn in_fn_scope<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.scopes.push();
+        let out = f(self);
+        self.scopes.pop();
+        out
+    }
+}
+
+use syn::visit::Visit as _Visit;
+
+/// Full traversal: items for definitions and scopes, expressions
+/// for calls, bindings, and macros.
+struct Walker<'a, 'b> {
+    file: &'b mut FileWalker<'a>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        self.file.scopes.record_mod(&node.ident.to_string());
+        if let Some((_, items)) = &node.content {
+            self.file.mods.push(node.ident.to_string());
+            self.file.scopes.push();
+            self.collect_module(items);
+            for item in items {
+                self.visit_item(item);
+            }
+            self.file.scopes.pop();
+            self.file.mods.pop();
+        }
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        self.file.scopes.record_use(node);
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        self.fn_item(&node.sig, node.span());
+        self.in_fn_body(&node.sig, &node.block);
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        self.fn_item(&node.sig, node.span());
+        self.in_fn_body(&node.sig, &node.block);
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        self.fn_item(&node.sig, node.span());
+        if let Some(block) = &node.default {
+            self.in_fn_body(&node.sig, block);
+        }
+    }
+
+    fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.visit_expr(&node.expr);
+    }
+
+    fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.visit_expr(&node.expr);
+    }
+
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        self.file.scopes.record_item(&node.ident.to_string());
+    }
+
+    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
+        self.file.scopes.record_item(&node.ident.to_string());
+    }
+
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        self.file.scopes.record_item(&node.ident.to_string());
+    }
+
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        self.file.scopes.record_item(&node.ident.to_string());
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        // Methods record their impl scope for definition paths.
+        let scope = self_type_name(&node.self_ty);
+        let pushed = scope.is_some();
+        if let Some(name) = scope {
+            self.file.mods.push(name);
+        }
+        for item in &node.items {
+            self.visit_impl_item(item);
+        }
+        if pushed {
+            self.file.mods.pop();
+        }
+    }
+
+    fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.file.mods.push(node.ident.to_string());
+        for item in &node.items {
+            self.visit_trait_item(item);
+        }
+        self.file.mods.pop();
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(path) = node.func.as_ref() {
+            // Record at the callee; arguments may nest calls.
+            self.file
+                .path_call(&path.path, path.qself.is_some(), &node.args, path.span());
+        }
+        // The callee itself may hide a body (immediately invoked closure).
+        self.visit_expr(&node.func);
+        for arg in &node.args {
+            self.visit_expr(arg);
+        }
+    }
+
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        self.file.method_call(
+            &node.receiver,
+            &node.method,
+            &node.args,
+            node.dot_token.span(),
+        );
+        self.visit_expr(&node.receiver);
+        for arg in &node.args {
+            self.visit_expr(arg);
+        }
+    }
+
+    fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
+        self.walk_macro(&node.mac);
+    }
+
+    fn visit_stmt_macro(&mut self, node: &'ast syn::StmtMacro) {
+        self.walk_macro(&node.mac);
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        // Definitions (`macro_rules!`) and invocations alike: templates
+        // that hide API calls must surface for hand judgment.
+        self.walk_macro(&node.mac);
+    }
+
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        if let Some(init) = &node.init {
+            self.visit_expr(&init.expr);
+            if let Some((_, diverge)) = &init.diverge {
+                self.visit_expr(diverge);
+            }
+            let mut names = Vec::new();
+            pat_idents(&node.pat, &mut names);
+            let end = init.expr.span().end();
+            let pos = (end.line, end.column);
+            let mut rhs_idents = Vec::new();
+            expr_idents(&init.expr, &mut rhs_idents);
+            let rhs_text = self.file.slice_span(init.expr.span());
+            for name in names {
+                self.file
+                    .record_let(&name, rhs_text.clone(), rhs_idents.clone(), pos);
+            }
+        }
+    }
+
+    fn visit_expr_assign(&mut self, node: &'ast syn::ExprAssign) {
+        self.visit_expr(&node.right);
+        // Only a bare-ident target rebinds a variable for flow.
+        if let syn::Expr::Path(path) = node.left.as_ref()
+            && path.path.segments.len() == 1
+            && path.qself.is_none()
+        {
+            let name = path.path.segments[0].ident.to_string();
+            let end = node.right.span().end();
+            let pos = (end.line, end.column);
+            let mut rhs_idents = Vec::new();
+            expr_idents(&node.right, &mut rhs_idents);
+            let rhs_text = self.file.slice_span(node.right.span());
+            self.file.record_let(&name, rhs_text, rhs_idents, pos);
+        }
+        self.visit_expr(node.left.as_ref());
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+        self.visit_expr(&node.expr);
+        let mut names = Vec::new();
+        pat_idents(&node.pat, &mut names);
+        let end = node.expr.span().end();
+        let pos = (end.line, end.column);
+        let mut rhs_idents = Vec::new();
+        expr_idents(&node.expr, &mut rhs_idents);
+        let rhs_text = self.file.slice_span(node.expr.span());
+        for name in names {
+            self.file
+                .record_let(&name, rhs_text.clone(), rhs_idents.clone(), pos);
+        }
+        self.visit_block(&node.body);
+    }
+
+    fn visit_arm(&mut self, node: &'ast syn::Arm) {
+        // Arm bindings shadow only; fixpoint parity excludes them.
+        let mut names = Vec::new();
+        pat_idents(&node.pat, &mut names);
+        let start = match &node.guard {
+            Some((if_token, _)) => if_token.span().start(),
+            None => node.body.span().start(),
+        };
+        let pos = (start.line, start.column);
+        for name in names {
+            self.file.scopes.record_bound(&name, pos);
+        }
+        syn::visit::visit_arm(self, node);
+    }
+
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        // Closure params shadow only.
+        let start = node.body.span().start();
+        let pos = (start.line, start.column);
+        for input in &node.inputs {
+            let mut names = Vec::new();
+            pat_idents(input, &mut names);
+            for name in names {
+                self.file.scopes.record_bound(&name, pos);
+            }
+        }
+        syn::visit::visit_expr_closure(self, node);
+    }
+
+    fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
+        self.visit_expr(&node.expr);
+        let mut names = Vec::new();
+        pat_idents(&node.pat, &mut names);
+        let end = node.expr.span().end();
+        let pos = (end.line, end.column);
+        let mut rhs_idents = Vec::new();
+        expr_idents(&node.expr, &mut rhs_idents);
+        let rhs_text = self.file.slice_span(node.expr.span());
+        for name in names {
+            self.file
+                .record_let(&name, rhs_text.clone(), rhs_idents.clone(), pos);
+        }
+    }
+}
+
+impl Walker<'_, '_> {
+    /// Pre-collect module-level imports, submodules, and item names so
+    /// order within the module never matters (items hoist).
+    fn collect_module(&mut self, items: &[syn::Item]) {
+        for item in items {
+            match item {
+                syn::Item::Use(node) => self.file.scopes.record_use(node),
+                syn::Item::Mod(node) => {
+                    self.file.scopes.record_mod(&node.ident.to_string());
+                }
+                syn::Item::Fn(node) => {
+                    self.file.scopes.record_item(&node.sig.ident.to_string());
+                }
+                syn::Item::Struct(node) => {
+                    self.file.scopes.record_item(&node.ident.to_string());
+                }
+                syn::Item::Enum(node) => {
+                    self.file.scopes.record_item(&node.ident.to_string());
+                }
+                syn::Item::Union(node) => {
+                    self.file.scopes.record_item(&node.ident.to_string());
+                }
+                syn::Item::Const(node) => {
+                    self.file.scopes.record_item(&node.ident.to_string());
+                }
+                syn::Item::Static(node) => {
+                    self.file.scopes.record_item(&node.ident.to_string());
+                }
+                syn::Item::Type(node) => {
+                    self.file.scopes.record_item(&node.ident.to_string());
+                }
+                syn::Item::Trait(node) => {
+                    self.file.scopes.record_item(&node.ident.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Pre-collect `use` items in a function body at any block depth
+    /// (nested functions excluded: they own their scope). Macro bodies
+    /// are skipped here; their imports resolve order-dependently during
+    /// the walk instead (fail-closed on a miss).
+    fn collect_body_uses(&mut self, block: &syn::Block) {
+        collect_uses_stmt(&mut self.file.scopes, block);
+    }
+
+    fn walk_macro(&mut self, mac: &syn::Macro) {
+        match self.file.macro_parse(&mac.path, &mac.tokens) {
+            Reparsed::Expr(expr) => self.visit_expr(&expr),
+            Reparsed::Exprs(exprs) => {
+                for expr in &exprs {
+                    self.visit_expr(expr);
+                }
+            }
+            Reparsed::Block(block) => self.visit_block(&block),
+            Reparsed::File(file) => {
+                for item in &file.items {
+                    self.visit_item(item);
+                }
+            }
+            Reparsed::Opaque => {
+                let span = mac.path.span();
+                self.file.macro_opaque(&mac.path.clone(), &mac.tokens, span);
+            }
+            Reparsed::Skipped => {}
+        }
+    }
+
+    fn fn_item(&mut self, sig: &syn::Signature, span: proc_macro2::Span) {
+        let name = sig.ident.to_string();
+        self.file.scopes.record_item(&name);
+        let mut path = self.file.mods.clone();
+        path.push(name.clone());
+        let params = self.file.params_of(sig);
+        let (start_line, _, end_line, _) = span_lines(span);
+        let keyword_line = sig.fn_token.span().start().line;
+        self.file.defs.push(DefDoc {
+            name: name.clone(),
+            kind: "fn".to_string(),
+            path,
+            span: SpanDoc {
+                start_line,
+                end_line,
+            },
+            keyword_line,
+            params: params.clone(),
+        });
+        self.file.fn_spans.insert(
+            name.clone(),
+            SpanDoc {
+                start_line,
+                end_line,
+            },
+        );
+        self.file.fn_params.insert(name, params);
+    }
+
+    fn in_fn_body(&mut self, sig: &syn::Signature, block: &syn::Block) {
+        let name = sig.ident.to_string();
+        let params = self.file.params_of(sig);
+        self.file.enclosing.push(name.clone());
+        let keyword_line = sig.fn_token.span().start().line;
+        self.file.in_fn_scope(|walker| {
+            for param in &params {
+                walker.scopes.record_bound(param, (keyword_line, 0));
+            }
+            let mut inner = Walker { file: walker };
+            inner.collect_body_uses(block);
+            inner.visit_block(block);
+        });
+        self.file.enclosing.pop();
+    }
+}
+
+/// Collect `use` items under a block, skipping nested functions.
+fn collect_uses_stmt(scopes: &mut Resolver, block: &syn::Block) {
+    struct Uses<'r> {
+        scopes: &'r mut Resolver,
+    }
+    impl syn::visit::Visit<'_> for Uses<'_> {
+        fn visit_item_use(&mut self, node: &syn::ItemUse) {
+            self.scopes.record_use(node);
+        }
+        fn visit_item_fn(&mut self, _node: &syn::ItemFn) {}
+    }
+    for stmt in &block.stmts {
+        match stmt {
+            syn::Stmt::Item(syn::Item::Use(node)) => scopes.record_use(node),
+            syn::Stmt::Item(syn::Item::Fn(_)) => {}
+            _ => {
+                let mut collector = Uses {
+                    scopes: &mut *scopes,
+                };
+                syn::visit::Visit::visit_stmt(&mut collector, stmt);
+            }
+        }
+    }
+}
+
+/// Last path segment of a plain-path self type, if nameable.
+fn self_type_name(ty: &syn::Type) -> Option<String> {
+    if let syn::Type::Path(path) = ty
+        && path.qself.is_none()
+        && let Some(segment) = path.path.segments.last()
+    {
+        return Some(segment.ident.to_string());
+    }
+    None
+}
+
+/// Extract one parsed file.
+fn extract_parsed(path: &str, src: &str, file: &syn::File, config: &Config) -> FileDoc {
+    let lines = Lines::new(src);
+    let mut walker = FileWalker::new(&lines, src, config);
+    {
+        let mut visit = Walker { file: &mut walker };
+        visit.collect_module(&file.items);
+        for item in &file.items {
+            visit.visit_item(item);
+        }
+    }
+    // Binding facts only for functions containing reported calls.
+    let mut with_calls = HashSet::new();
+    for call in &walker.calls {
+        if let Some(enclosing) = &call.enclosing {
+            with_calls.insert(enclosing.clone());
+        }
+    }
+    let mut fns = Vec::new();
+    for (name, span) in &walker.fn_spans {
+        if !with_calls.contains(name) {
+            continue;
+        }
+        fns.push(FnDoc {
+            name: name.clone(),
+            span: span.clone(),
+            params: walker.fn_params.get(name).cloned().unwrap_or_default(),
+            lets: walker.lets.remove(name).unwrap_or_default(),
+        });
+    }
+    fns.sort_by_key(|item| item.span.start_line);
+    FileDoc {
+        path: path.to_string(),
+        defs: walker.defs,
+        fns,
+        calls: walker.calls,
+        macros: walker.macros,
+        error: None,
+    }
+}
+
+/// Extract calls from source text.
+pub fn extract_source(path: &str, src: &str, config: &Config) -> FileDoc {
+    match syn::parse_file(src) {
+        Ok(file) => extract_parsed(path, src, &file, config),
+        Err(error) => FileDoc {
+            path: path.to_string(),
+            defs: Vec::new(),
+            fns: Vec::new(),
+            calls: Vec::new(),
+            macros: Vec::new(),
+            error: Some(ErrorDoc {
+                code: "parse-error".to_string(),
+                detail: error.to_string(),
+            }),
+        },
+    }
+}
+
+/// Extract calls from one file on disk.
+pub fn extract_file(path: &std::path::Path, config: &Config) -> FileDoc {
+    let display = path.to_string_lossy().to_string();
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return FileDoc {
+                path: display,
+                defs: Vec::new(),
+                fns: Vec::new(),
+                calls: Vec::new(),
+                macros: Vec::new(),
+                error: Some(ErrorDoc {
+                    code: "read-error".to_string(),
+                    detail: error.to_string(),
+                }),
+            };
+        }
+    };
+    match String::from_utf8(bytes) {
+        Ok(src) => extract_source(&display, &src, config),
+        Err(_) => FileDoc {
+            path: display,
+            defs: Vec::new(),
+            fns: Vec::new(),
+            calls: Vec::new(),
+            macros: Vec::new(),
+            error: Some(ErrorDoc {
+                code: "decode-error".to_string(),
+                detail: "file is not valid UTF-8".to_string(),
+            }),
+        },
+    }
+}

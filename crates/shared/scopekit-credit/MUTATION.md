@@ -80,6 +80,48 @@ resumable, so no pass hides a whole-tail shift. Drops require
 | MV2: VecDeque `retain` charges 1 per swap | `metered.rs` swap cost (2 relocations) | `retain_set_and_deque…` (138 expected) | KILLED |
 | MV3: Vec `retain` drops its `MemoryOnly` bound | `metered.rs` drop-safety bound | `api_guards::retains_require_memory_only_values` | KILLED (only that guard fails) |
 
+### Checker mutants (fix round 1: anchor coverage + cite bounds)
+
+Base `fccde2044`. Each mutant applied to the working tree, run
+through its oracle below, observed to fail, and reverted (never
+committed). Exact edits and outputs in "Executed edits (replayable)".
+
+| Mutant | Site | Killing test(s) | Result |
+|---|---|---|---|
+| M-C1: bounds check `if False` | `check_cites.py` `check_lines` | cite self-test red set | KILLED (exit 1; loses `BAD.md:1`, `:2`, `:10`) |
+| M-C2b: pairing failure → `pass` | `check_cites.py` pairing | cite self-test red set | KILLED (exit 1; loses `BAD.md:7`, `:9`) |
+| M-C3b: orphan-cont failure → `pass` | `check_cites.py` cont anchor | cite self-test red set | KILLED (exit 1; loses `BAD.md:11`, `bad.rs:3`) |
+| M-C4: short resolve takes first match | `check_cites.py` `resolve` | cite self-test red set | KILLED (exit 1; loses `BAD.md:4`) |
+| M-C5: pairing window 40 → 400000 | `check_cites.py` `NEARBY_RADIUS` | cite self-test red set | KILLED (exit 1; loses `BAD.md:9`) |
+| M-C6: continuation branch skipped | `check_cites.py` span loop | cite self-test + census | KILLED (exit 1; loses `:10`, `:11`, `bad.rs:3`; census 255/83 vs 408/143) |
+| M-A1: missing-row loop `if False` | `check_anchors.py` `check_coverage` | `anchors::fixture_row_delete_is_red` | KILLED (checker exits 0 `4/5 hold`; test asserts red) |
+| M-A2b: unknown-ref → `continue` | `check_anchors.py` `check_coverage` | `anchors::fixture_invented_row_is_red` | KILLED (checker exits 0 `5/5 hold`; test asserts red) |
+| M-A3: empty-table trip `if False` | `check_anchors.py` `run_check` | `anchors::fixture_empty_table_is_red` | KILLED (5-line `missing-row` flood vs the single `empty-table` line; exact match fails) |
+| M-A4: tally denominator `len(rows)` | `check_anchors.py` `run_check` | `anchors::fixture_*` tally assertions | KILLED (`4/4` vs `4/5` on the delete plant) |
+
+### Checker mutants (fix round 2: fail-closed cites, shape, layout, refusal)
+
+Base `263a58563`. Same executed-and-reverted protocol.
+
+| Mutant | Site | Killing test(s) | Result |
+|---|---|---|---|
+| M2-A1: shape validation removed | `parse_spec` | anchor self-test shape batch | KILLED (0/3 caught; plants escape to file-missing floods) |
+| M2-A2: stale-exemption raise `if False` | `validate_table_shape` | anchor self-test shape batch | KILLED (2/3; stale plant greens) |
+| M2-B1: layout leg unwired | `run_check` | anchor self-test oracle batch | KILLED (8/9; wiring plant escapes to a file-missing flood) |
+| M2-B2: table-minus-files leg emptied | `check_oracle_layout` | anchor self-test oracle batch | KILLED (8/9; missing-file plant greens) |
+| M2-B2b: files-minus-table leg emptied | `check_oracle_layout` | anchor self-test oracle batch | KILLED (8/9; extra-file plant greens) |
+| M2-C1: sweep call removed | `check_doc` | cite self-test red set | KILLED (exit 1; loses `:12`, `:14`, `:17`; gains stale `ok-bare`) |
+| M2-C2a: span exemption `if False` | `check_doc` span loop | cite self-test | KILLED (exit 1; `GOOD.md:8` reds `cite-unresolved` + entry goes stale) |
+| M2-C2b: staleness returns `[]` | `stale_allowlist_failures` | cite self-test red set | KILLED (exit 1; loses `allowlist:stale-entry.rs:1`) |
+| M2-C3: full out-of-scope resolves | `resolve` full branch | cite self-test red set | KILLED (exit 1; loses `BAD.md:13`) |
+| M2-C3b: short out-of-scope resolves | `resolve` short branch | cite self-test red set | KILLED (exit 1; loses `BAD.md:18`) |
+| M2-C4: short ambiguous takes first | `resolve` short branch | cite self-test red set | KILLED (exit 1; loses `BAD.md:4`) |
+| M2-C4b: full ambiguous takes first | `resolve` full branch | cite self-test red set | KILLED (exit 1; loses `BAD.md:19`) |
+| M2-C5: `.rs`-less rule `elif False` | `check_doc` span loop | cite self-test red set | KILLED (exit 1; loses `BAD.md:15`) |
+| M2-C6: bare-cont loop emptied | `check_doc` sweep | cite self-test red set | KILLED (exit 1; loses `BAD.md:17`) |
+| M2-D1: build-dir globs removed | `find_tool_binary` | `anchors::tool_discovery_finds_build_dir_layout` | KILLED (exit 101; finds the ambient binary, not the fixture) |
+| M2-D2: typed refusal removed | `run_check` | `anchors::tool_absence_refuses_typed` | KILLED (exit 101; 410 per-row `query-fail` lines instead of the single `tool` refusal) |
+
 ## Mapped (not executed): every remaining guard has its test
 
 | Class / site | Killing test |
@@ -111,6 +153,22 @@ resumable, so no pass hides a whole-tail shift. Drops require
 | hash tables grow no `retain` | `api_guards::hash_tables_have_no_retain` |
 | `Credit`/`Metered` `Debug` stays manual | `api_guards::debug_is_manual_and_bounded` + bounded unit test |
 
+## Guarded-class site tables (checker classes)
+
+Each repeated checker class names its per-site artifact (every site
+enumerated, or a precisely named generated artifact plus its
+generation rule), its guard, and the tests that kill wounds there.
+Executed mutants for these classes live in the batches above.
+
+| Class (sites) | Site table | Guard | Killing tests |
+|---|---|---|---|
+| anchor identity (410) | `anchors.tsv`: one row per site (kind, ref, file, item path + kind) | `check_anchors.py --check`: file + item-path + kind resolved through the syn item index; text needles boundary-matched in the enclosing body | `caller_anchors_name_files_holding_their_items` (410/410); `fixture_same_name_swap_is_red`, `fixture_superstring_match_is_red`, `fixture_drifted_tree_is_red`; self-test swap/twin/superstring/family/verbatim batches |
+| anchor coverage (410 expected refs) | generated spec: CALLERS.md `Sites:` footers + §1.19 bullets + §7 footers + oracle README `Items` (`parse_spec`); the table must equal it exactly | `check_coverage` (unknown/dup/mismatch/missing all fail) + spec-size tally + `empty-table` trip | `caller_anchors_name_files_holding_their_items` (tally = spec = table); `fixture_row_delete_is_red`, `fixture_invented_row_is_red`, `fixture_empty_table_is_red`; coverage batch (drop/invent/dup/twin plants); `real_table_keeps_the_reclaim_row` |
+| cite bounds (425 cites, 143 pairs) | `python3 -I scripts/check_cites.py --dump-cites ROOT`: one TSV row per resolved cite (doc:line, span, file, lines) | `--check`: unique scope resolution + bounds + ident pairing + fail-closed sweep (bare/paren/`.rs`-less red unless allowlisted) | `cites::prose_cites_name_live_lines` (census 425/143/0); `cites::cite_misanchors_are_caught` (self-test, 19 kills) |
+| oracle layout (15 shims × 3 legs) | ORACLE.md shim paragraph (`Shim files (all scratch-only): …`) + README `File` column + `oracle/src/**/*.rs` (rule: `find oracle/src -name '*.rs'`) | `check_oracle_layout` inside `--check` (single `oracle` failure key) | anchor self-test oracle batch (missing/extra/list-stale/readme-stale/fileless-fixture/real-without-list/wiring/clean = 9) |
+| table shape (7 CALLERS blocks + 1 README block; exemption: row 4.2) | contiguous `|`-leading line blocks (rule: raw pipe split, uniform width per block) | `validate_table_shape` inside `parse_spec` (reviewed `SHAPE_EXEMPTIONS`, stale exemptions fail) | anchor self-test shape batch (CALLERS garble, README garble, stale exemption = 3) |
+| split-tool prerequisite (singleton) | discovery layouts: `P11SCOPE_SPLIT_TOOL_BIN`, `$CARGO_TARGET_DIR`, `target/` plain + `build-dir` (root and script checkout) | `find_tool_binary`; typed `split-tool-missing` refusal, never nested Cargo | `anchors::tool_discovery_finds_build_dir_layout` (fixture tree); `anchors::tool_absence_refuses_typed` (refusal wiring) |
+
 ## License-header site table (repeated class)
 
 Every tracked in-scope file (`.rs`/`.py`/`.md`, per
@@ -123,7 +181,7 @@ fails both the artifact contract and the negative control below.
 | `src/*.rs` (7) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | artifact `license_headers_cover_every_tracked_source_file` + `api_guards::spdx_headers_cover_every_crate_source_file` |
 | `tests/*.rs`, `tests/support/*.rs` (8) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | same two |
 | `oracle/src/**/*.rs` (15) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | same two (this class failed review round 1: `//! SCRATCH-ONLY` first lines; fixed) |
-| `scripts/*.py` (1) | `# SPDX-License-Identifier: GPL-3.0-or-later` after the shebang | same two |
+| `scripts/*.py` (3) | `# SPDX-License-Identifier: GPL-3.0-or-later` after the shebang | same two |
 | `*.md`, `oracle/*.md` (5) | `<!-- SPDX-License-Identifier: GPL-3.0-or-later -->` | same two |
 | `Cargo.toml` | `license = "GPL-3.0-or-later"` declaration (value, not header) | `license_legal_surface_matches_policy` pattern (manifest pinned at integration) |
 
@@ -139,3 +197,203 @@ committed).
 - `retain_vec_long_tail_twin_moves_are_charged_per_stride`: 5000 elements with a 4997-move tail / 64-unit passes; asserts exactly 14994 debited (5000 visits + 4997 swaps × 2), exact-once decisions, exact kept order, and passes within the principled [ceil(U/64), floor(U/63)+1] bounds. No pass hides a whole-tail shift.
 - `retain_set_and_deque_complete_over_passes`: 70 elements / 64-unit passes over both remaining containers (exact debit totals: 70 and 138).
 - Every twin loop carries a pass cap, so a no-progress mutant fails instead of hanging.
+
+## Executed edits (replayable)
+
+Every checker mutant below is an exact old→new edit against its base
+commit, with the oracle command (from the repo root) and the exact
+observed result. All were applied, run, observed to fail, and
+reverted (never committed).
+
+Batch oracles call one self-test batch directly:
+
+```
+python3 -I -c "import sys; sys.path.insert(0, 'crates/shared/scopekit-credit/scripts'); import check_anchors as c; ..."
+```
+
+with `...` one of:
+
+```
+callers = open('crates/shared/scopekit-credit/CALLERS.md').read(); oracle = open('crates/shared/scopekit-credit/oracle/README.md').read(); print('shape:', c.check_shape_batch(callers, oracle, 'crates/shared/scopekit-credit/anchors.tsv'))
+print('oracle:', c.check_oracle_batch('.', 'crates/shared/scopekit-credit'))
+```
+
+### Round 1 (base `fccde2044`)
+
+M-C1 — bounds check disabled. File `scripts/check_cites.py`, in
+`check_lines`. Replace `if lo < 1 or hi > total or lo > hi:` with
+`if False:  # mutant M-C1: bounds never fail`. Oracle: `python3 -I
+crates/shared/scopekit-credit/scripts/check_cites.py --self-test`.
+Observed: exit 1; red set loses `BAD.md:1`, `BAD.md:2`, `BAD.md:10`.
+
+M-C2b — pairing failure silenced. File `scripts/check_cites.py`, in
+the pairing block. Replace `fail(no, f"{ident} @ {cite_span}",
+"cite-ident-not-nearby")` with `pass  # mutant M-C2b: pairing never
+fails`. Oracle: cite `--self-test`. Observed: exit 1; red set loses
+`BAD.md:7`, `BAD.md:9`.
+
+M-C3b — orphan-continuation failure silenced. File
+`scripts/check_cites.py`, in the cont branch. Replace `fail(no,
+span, "cite-continuation-without-anchor")` with `pass  # mutant
+M-C3b: orphan conts pass`. Oracle: cite `--self-test`. Observed:
+exit 1; red set loses `BAD.md:11`, `bad.rs:3`.
+
+M-C4 — short resolve takes the first match. File
+`scripts/check_cites.py`, in `resolve` (short branch). Replace
+`return matches[0] if len(matches) == 1 else None` with `return
+matches[0] if matches else None  # mutant M-C4: first match wins`.
+Oracle: cite `--self-test`. Observed: exit 1; red set loses
+`BAD.md:4` (the twin basename resolves).
+
+M-C5 — pairing window covers everything. File
+`scripts/check_cites.py`. Replace `NEARBY_RADIUS = 40` with
+`NEARBY_RADIUS = 400000  # mutant M-C5: window covers everything`.
+Oracle: cite `--self-test`. Observed: exit 1; red set loses
+`BAD.md:9`.
+
+M-C6 — continuation branch skipped. File `scripts/check_cites.py`,
+in the span loop. Replace `elif CONT.fullmatch(span):` with `elif
+False:  # mutant M-C6: conts skipped`. Oracles: cite `--self-test`
+(exit 1; red set loses `BAD.md:10`, `BAD.md:11`, `bad.rs:3`) and
+`python3 -I crates/shared/scopekit-credit/scripts/check_cites.py
+--check .` (exit 0; `cites OK cites=255 pairs=83` instead of `cites
+OK cites=408 pairs=143`, killing the census assertion).
+
+M-A1 — missing-row loop disabled. File
+`scripts/check_anchors.py`, in `check_coverage`. Replace `for ref in
+want:` / `if ref not in table:` with `for ref in want:` / `if False:
+# mutant M-A1: deletions pass`.
+Oracle: `python3 -I crates/shared/scopekit-credit/scripts/check_anchors.py
+--check <killing-root> <killing-root>/crates/shared/scopekit-credit/anchors-delete.tsv`.
+Observed: exit 0, `anchors: 4/5 hold`, no fail lines (the Rust test
+asserts failure plus `fail 7-a missing-row`, so it fails).
+
+M-A2b — invented rows ignored. File `scripts/check_anchors.py`, in
+`check_coverage`. Replace the `failures[ref] = "unknown-ref"` line
+with `continue  # mutant M-A2b: inventions ignored`. Oracle: same
+`--check` shape with `anchors-invent.tsv`. Observed: exit 0,
+`anchors: 5/5 hold`, no fail lines.
+
+M-A3 — empty-table trip disabled. File `scripts/check_anchors.py`,
+in `run_check`. Replace `if not rows:` with `if False:  # mutant
+M-A3: no vacuity trip`. Oracle: same `--check` shape with
+`anchors-empty.tsv`. Observed: exit 1, `anchors: 0/5 hold`, one
+`fail <ref> missing-row` per expected ref (5 lines) instead of the
+single `fail table empty-table` line (exact match fails).
+
+M-A4 — tally counts table rows. File `scripts/check_anchors.py`, in
+`run_check`. Replace `return (holds, len(expected), failures)` with
+`return (holds, len(rows), failures)  # mutant M-A4: table
+denominator`. Oracle: same `--check` shape with
+`anchors-delete.tsv`. Observed: exit 1, `anchors: 4/4 hold` + `fail
+7-a missing-row` (the tally assertion `anchors: 4/5 hold` fails).
+
+### Round 2 (base `263a58563`)
+
+M2-A1 — shape validation removed. File `scripts/check_anchors.py`,
+in `parse_spec`. Delete the two `validate_table_shape(…)` lines
+(replaced with `pass  # mutant M2-A1: no shape validation`). Oracle:
+shape batch. Observed: `batch shape: 3 plants, 0 caught with reason`
+(each plant escapes to a file-missing flood, so the exact `{"spec":
+shape}` match fails).
+
+M2-A2 — stale-exemption raise disabled. File
+`scripts/check_anchors.py`, in `validate_table_shape`. Replace `if
+width == common:` with `if False:  # mutant M2-A2: stale exemptions
+pass`. Oracle: shape batch. Observed: `batch shape: 3 plants, 2
+caught with reason` (`MISSED shape plant (stale)`; the garble plants
+still caught).
+
+M2-B1 — layout leg unwired. File `scripts/check_anchors.py`, in
+`run_check`. Delete the `layout = check_oracle_layout(…)` / `if
+layout:` / `return … {"oracle": …}` lines (replaced with `pass  #
+mutant M2-B1: layout unchecked`). Oracle: oracle batch. Observed:
+`batch oracle: 9 plants, 8 caught with reason` (`MISSED oracle plant
+(wiring)`, escaped to a file-missing flood).
+
+M2-B2 — table-minus-files leg emptied. File
+`scripts/check_anchors.py`, in `check_oracle_layout`. Replace `for
+missing in sorted(table_set - file_set):` with `for missing in []:
+# mutant M2-B2: file legs unchecked`. Oracle: oracle batch.
+Observed: `batch oracle: 9 plants, 8 caught with reason` (`MISSED
+oracle plant (missing-file): []`).
+
+M2-B2b — files-minus-table leg emptied. File
+`scripts/check_anchors.py`, in `check_oracle_layout`. Replace `for
+missing in sorted(file_set - table_set):` with `for missing in []:
+# mutant M2-B2b: extra-file leg unchecked`. Oracle: oracle batch.
+Observed: `batch oracle: 9 plants, 8 caught with reason` (`MISSED
+oracle plant (extra-file): []`).
+
+M2-C1 — sweep call removed. File `scripts/check_cites.py`, in
+`check_doc`. Replace `sweep(no, line, intervals)` with `pass  #
+mutant M2-C1: no sweep`. Oracle: cite `--self-test`. Observed: exit
+1; red set loses `BAD.md:12`, `:14`, `:17` and gains stale
+`allowlist:ok-bare.rs:2`.
+
+M2-C2a — span exemption ignored. File `scripts/check_cites.py`, in
+the span loop. Replace `if span in allowlist:` with `if False:  #
+mutant M2-C2a: span exemptions ignored`. Oracle: cite `--self-test`.
+Observed: exit 1; `GOOD.md should pass, got
+['cite-fail\tGOOD.md:8\t`elsewhere/file.rs:99`\tcite-unresolved']`
+plus a stale `allowlist:elsewhere/file.rs:99` entry in the red set.
+
+M2-C2b — staleness never fires. File `scripts/check_cites.py`, in
+`stale_allowlist_failures`. Replace the list-comprehension `return`
+with `return []  # mutant M2-C2b: staleness never fires`. Oracle:
+cite `--self-test`. Observed: exit 1; red set loses
+`allowlist:stale-entry.rs:1`.
+
+M2-C3 — full out-of-scope resolves. File `scripts/check_cites.py`,
+in `resolve` (full branch). Replace the tree-match / `return None,
+"cite-out-of-scope"` lines with a first-tree-match return (`if
+tree_hit:  # mutant M2-C3: out-of-scope resolves: return
+tree_hit[0], None`). Oracle: cite `--self-test`. Observed: exit 1;
+red set loses `BAD.md:13`.
+
+M2-C3b — short out-of-scope resolves. File
+`scripts/check_cites.py`, in `resolve` (short branch). Mirror of
+M2-C3 on the basename match. Oracle: cite `--self-test`. Observed:
+exit 1; red set loses `BAD.md:18`.
+
+M2-C4 — short ambiguous takes the first match. File
+`scripts/check_cites.py`, in `resolve` (short branch). Replace `if
+len(matches) > 1:` / `return None, "cite-ambiguous"` with `if
+len(matches) > 1:  # mutant M2-C4: first match wins` / `return
+matches[0], None`. Oracle: cite `--self-test`. Observed: exit 1;
+red set loses `BAD.md:4`.
+
+M2-C4b — full ambiguous takes the first match. File
+`scripts/check_cites.py`, in `resolve` (full branch). Mirror of M2-C4
+on the suffix match. Oracle: cite `--self-test`. Observed: exit 1;
+red set loses `BAD.md:19`.
+
+M2-C5 — `.rs`-less rule disabled. File `scripts/check_cites.py`, in
+the span loop. Replace `elif RS_LESS.fullmatch(span):` with `elif
+False:  # mutant M2-C5: shorthands pass`. Oracle: cite `--self-test`.
+Observed: exit 1; red set loses `BAD.md:15`.
+
+M2-C6 — bare-continuation loop emptied. File
+`scripts/check_cites.py`, in the sweep. Replace `for match in
+RAW_CONT.finditer(line):` with `for match in []:  # mutant M2-C6:
+bare conts pass`. Oracle: cite `--self-test`. Observed: exit 1; red
+set loses `BAD.md:17`.
+
+M2-D1 — build-dir globs removed. File
+`scripts/check_anchors.py`, in `find_tool_binary`. Delete the four
+`build-dir` glob lines (root and anchor-walk pairs). Oracle: the
+fresh `target/<lane>/debug/deps/anchors-*` binary run directly as
+`<binary> --exact tool_discovery_finds_build_dir_layout`. Observed:
+exit 101; `tool_discovery_finds_build_dir_layout` panics on the
+path assertion (discovery returns the ambient checkout binary, not
+the fixture build-dir binary).
+
+M2-D2 — typed refusal removed. File `scripts/check_anchors.py`, in
+`run_check`. Delete the `refusal = missing_tool_refusal(…)` / `if
+refusal is not None:` / `return … {"tool": refusal}` lines (replaced
+with `pass  # mutant M2-D2: no typed refusal`). Oracle: `<binary>
+--exact tool_absence_refuses_typed`. Observed: exit 101; the probe's
+exact `failures == ["tool"]` assertion fails (every row fails
+per-row `query-fail split-tool-missing…` instead of the single typed
+refusal — the per-query raise is defense in depth, the early return
+is the contract).

@@ -610,6 +610,7 @@ jobs:
           path: |
             ${{ runner.temp }}/privileged-out/run/results.txt
             ${{ runner.temp }}/privileged-out/run/logs/
+            ${{ runner.temp }}/privileged-out/run/evidence/
           if-no-files-found: warn
           retention-days: 7
   # Counter-flavor cells from the same FULL-512 journal build (FULL
@@ -704,6 +705,7 @@ jobs:
           path: |
             ${{ runner.temp }}/privileged-out/run/results.txt
             ${{ runner.temp }}/privileged-out/run/logs/
+            ${{ runner.temp }}/privileged-out/run/evidence/
           if-no-files-found: warn
           retention-days: 7
   # The btrfs campaign: the 18 cells that need TMPDIR on btrfs. The
@@ -800,6 +802,7 @@ jobs:
           path: |
             ${{ runner.temp }}/privileged-btrfs-out/run/results.txt
             ${{ runner.temp }}/privileged-btrfs-out/run/logs/
+            ${{ runner.temp }}/privileged-btrfs-out/run/evidence/
             ${{ runner.temp }}/privileged-btrfs-out/discover-cell/
           if-no-files-found: warn
           retention-days: 7
@@ -880,6 +883,7 @@ jobs:
           path: |
             ${{ runner.temp }}/privileged-overlay-out/run/results.txt
             ${{ runner.temp }}/privileged-overlay-out/run/logs/
+            ${{ runner.temp }}/privileged-overlay-out/run/evidence/
           if-no-files-found: warn
           retention-days: 7
       - name: Verify no overlay mounts leaked

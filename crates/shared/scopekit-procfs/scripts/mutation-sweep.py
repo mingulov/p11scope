@@ -48,7 +48,7 @@ FACTS = None
 def root():
     out = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, timeout=120,
     )
     return out.stdout.strip()
 
@@ -60,7 +60,8 @@ def run_checker(cwd, facts=None, dump=None):
     if dump is not None:
         argv += ["--dump-facts", dump]
     argv.append(cwd)
-    out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+    out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+                         timeout=1500)
     return out.returncode, out.stdout + out.stderr
 
 
@@ -79,7 +80,8 @@ BACKUP_META = os.path.join(BACKUP_DIR, "HEAD")
 
 def backup_head(cwd):
     out = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True)
+        ["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True,
+        timeout=120)
     return out.stdout.strip()
 
 
@@ -486,6 +488,38 @@ D1F = [
      '    "read_link_relative": ("call:read_link_relative", "held"),\n',
      "",
      ["bad kind", "call:read_link_relative:"]),
+    ("D63", CHECKER,
+     '    "libc.mmap": "call:libc-mmap",\n',
+     "",
+     ["bad kind", "call:libc-mmap:"]),
+    ("D64", CHECKER,
+     '    "libc.ioctl": "call:libc-ioctl",\n',
+     "",
+     ["bad kind", "call:libc-ioctl:"]),
+    ("D65", CHECKER,
+     '    "libc.fcntl": "call:libc-fcntl",\n',
+     "",
+     ["bad kind", "call:libc-fcntl:"]),
+    ("D66", CHECKER,
+     '    "libc.write": "call:libc-write",\n',
+     "",
+     ["bad kind", "call:libc-write:"]),
+    ("D67", CHECKER,
+     '    "libc.getpwnam_r": "call:libc-getpwnam_r",\n',
+     "",
+     ["bad kind", "call:libc-getpwnam_r:"]),
+    ("D68", CHECKER,
+     '    "libc.getpwuid_r": "call:libc-getpwuid_r",\n',
+     "",
+     ["bad kind", "call:libc-getpwuid_r:"]),
+    ("D69", CHECKER,
+     '    "libc.getgrouplist": "call:libc-getgrouplist",\n',
+     "",
+     ["bad kind", "call:libc-getgrouplist:"]),
+    ("D70", CHECKER,
+     '    "libc.syscall.SYS_bpf": "call:libc-syscall-bpf",\n',
+     "",
+     ["bad kind", "call:libc-syscall-bpf:"]),
 ]
 
 D2 = [
@@ -566,6 +600,38 @@ D2F = [
      '    "libc.closedir": frozenset(),\n',
      '    "libc.closedir": frozenset({0}),\n',
      ["unpinned reader", "inventory_workload.rs::drop"]),
+    ("D71", CHECKER,
+     '    "libc.mmap": frozenset(),\n',
+     '    "libc.mmap": frozenset({4}),\n',
+     ["unpinned reader", "discover.rs::validated_file_identity"]),
+    ("D72", CHECKER,
+     '    "libc.ioctl": frozenset(),\n',
+     '    "libc.ioctl": frozenset({0}),\n',
+     ["unpinned reader", "fanotify.rs::measure_fionread_unit"]),
+    ("D73", CHECKER,
+     '    "libc.fcntl": frozenset(),\n',
+     '    "libc.fcntl": frozenset({0}),\n',
+     ["unpinned reader", "counter_banks.rs::counter_object_preflight"]),
+    ("D74", CHECKER,
+     '    "libc.write": frozenset(),\n',
+     '    "libc.write": frozenset({0}),\n',
+     ["unpinned reader", "run.rs::child_exec_failure_errno"]),
+    ("D75", CHECKER,
+     '    "libc.getpwnam_r": frozenset(),\n',
+     '    "libc.getpwnam_r": frozenset({0}),\n',
+     ["unpinned reader", "run.rs::production_passwd_by_name"]),
+    ("D76", CHECKER,
+     '    "libc.getpwuid_r": frozenset(),\n',
+     '    "libc.getpwuid_r": frozenset({0}),\n',
+     ["unpinned reader", "output.rs::account_name"]),
+    ("D77", CHECKER,
+     '    "libc.getgrouplist": frozenset(),\n',
+     '    "libc.getgrouplist": frozenset({0}),\n',
+     ["unpinned reader", "run.rs::production_group_lookup"]),
+    ("D78", CHECKER,
+     '    "libc.syscall.SYS_bpf": frozenset(),\n',
+     '    "libc.syscall.SYS_bpf": frozenset({1}),\n',
+     ["unpinned reader", "bpf-multi/src/lib.rs::bpf"]),
 ]
 
 # D2G: position mutants that share a flaggable caller with a D2F
@@ -684,7 +750,8 @@ def batch_dup(cwd):
 
 def batch_src(root):
     status = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True)
+        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True,
+        timeout=120)
     assert status.stdout.strip() == "", \
         f"batch S needs a clean tree (commit first): {status.stdout.strip()[:200]}"
     import sys as _sys
@@ -696,7 +763,8 @@ def batch_src(root):
     spec.loader.exec_module(cc)
     work = tempfile.mkdtemp(prefix="mutsweep-")
     subprocess.run(["git", "worktree", "add", "--detach", work, "HEAD"],
-                   cwd=root, check=True, capture_output=True, text=True)
+                   cwd=root, check=True, capture_output=True, text=True,
+                   timeout=300)
     try:
         probes = [
             ("src/discovery/engine.rs", "maps_is_empty",
@@ -715,11 +783,11 @@ def batch_src(root):
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines))
         subprocess.run(["git", "add", "-A"], cwd=work, check=True,
-                       capture_output=True)
+                       capture_output=True, timeout=300)
         subprocess.run(
             ["git", "-c", "user.email=sweep@test", "-c", "user.name=sweep",
              "commit", "-qm", "sweep: unrowed reads"], cwd=work, check=True,
-            capture_output=True)
+            capture_output=True, timeout=300)
         code, out = run_checker(work)
         assert code != 0, "batch S: checker stayed green!"
         # Line numbers shift under insertion; match (file, sym, kind).
@@ -738,7 +806,7 @@ def batch_src(root):
         print("batch S: 3/3 red (3 unrowed reads MISSING)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
-                       cwd=root, capture_output=True)
+                       cwd=root, capture_output=True, timeout=300)
         # Importing the checker writes __pycache__; leave no dirt.
         shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),
                       ignore_errors=True)
@@ -867,7 +935,8 @@ S2_SIBLING_WANTS = ["exact:parse_stat", "call:read:literal"]
 
 def batch_src2(root):
     status = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True)
+        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True,
+        timeout=120)
     assert status.stdout.strip() == "", \
         f"batch S2 needs a clean tree (commit first): {status.stdout.strip()[:200]}"
     import sys as _sys
@@ -879,7 +948,8 @@ def batch_src2(root):
     spec.loader.exec_module(cc)
     work = tempfile.mkdtemp(prefix="mutsweep2-")
     subprocess.run(["git", "worktree", "add", "--detach", work, "HEAD"],
-                   cwd=root, check=True, capture_output=True, text=True)
+                   cwd=root, check=True, capture_output=True, text=True,
+                   timeout=300)
     try:
         probes = [
             ("src/discovery/engine.rs", "maps_is_empty",
@@ -933,11 +1003,11 @@ def batch_src2(root):
         with open(sib, "w", encoding="utf-8") as fh:
             fh.write(S2_SIBLING)
         subprocess.run(["git", "add", "-A"], cwd=work, check=True,
-                       capture_output=True)
+                       capture_output=True, timeout=300)
         subprocess.run(
             ["git", "-c", "user.email=sweep@test", "-c", "user.name=sweep",
              "commit", "-qm", "sweep2: unrowed syn reads + stale wrapper"], cwd=work,
-            check=True, capture_output=True)
+            check=True, capture_output=True, timeout=300)
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"
         for p, sym, kind in [w for (_r, _f, _p, w) in probes]:
@@ -981,7 +1051,7 @@ def batch_src2(root):
               "§6a stale + 3 green twins + 1 fail-only)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
-                       cwd=root, capture_output=True)
+                       cwd=root, capture_output=True, timeout=300)
         shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),
                       ignore_errors=True)
 
@@ -1013,6 +1083,8 @@ def batch_cargo(root):
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, new))
         try:
+            # No timeout: killing this call would abort a queued
+            # p11-lock build slot, which the binding rules forbid.
             out = subprocess.run(
                 [p11, "cargo", "test", "--locked", "-p", "scopekit-procfs",
                  "--test", "differential_misc",
@@ -1105,7 +1177,8 @@ def batch_emit_closed(cwd):
     def emit():
         argv = ["python3", "-I", p, "--emit-records",
                "--facts", "/nonexistent-facts-zz.json", cwd]
-        out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+        out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+                             timeout=300)
         return out.returncode, out.stdout + out.stderr
     with open(p, "w", encoding="utf-8") as fh:
         fh.write(text.replace(EMIT_GUARD_OLD, ""))

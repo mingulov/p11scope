@@ -7,12 +7,13 @@ Each mutant must make `scripts/check-callers.py` fail (red). Batches
 F1/R3/G/T/T12/DUP mutate CALLERS.md or the checker in the working
 tree (backup/restore, verified); batch S adds unrowed reads to a
 throwaway worktree from a clean HEAD (the committed candidate) and
-expects exactly the new MISSING rows. Fix-5 delta batches: D (syn
+expects exactly the new MISSING rows. Fix-5 delta batches: D1/D2 (syn
 resolution: resolved/api tables, shadow skip, opaque loop, wrapper
-table, held pins, devtools allowlist, type filter, R3 mapping), M
-(MIRRORS.toml resolution), S2 (unrowed UFCS/alias/canonicalize/opaque/
-unresolved/ambiguous reads plus the §6a wrapper-body staleness
-mutant), C (cargo: the #1 invalid-bound refusal on both sides).
+table, held pins, devtools allowlist, type filter, R3 mapping; split
+because table drops mask logic mutants), M (MIRRORS.toml resolution),
+S2 (unrowed UFCS/alias/canonicalize/opaque/unresolved/ambiguous reads
+plus the §6a wrapper-body staleness mutant), C (cargo: the #1
+invalid-bound refusal on both sides).
 Checker batches replay one dumped facts run (`--dump-facts` at
 baseline); src batches extract fresh in their worktree (mutants
 touch product sources). Run:
@@ -290,7 +291,9 @@ T12 = [
      ["leader_exit.rs:525", "retained_member.rs:533", "process.rs:1539"]),
 ]
 
-D = [
+# D1 drops universe entries (disjoint row sets); D2 changes logic.
+# Split because D01 would mask D09 (no record left to fail R3).
+D1 = [
     ("D01", CHECKER,
      '    "std.fs.read_to_string": "call:read_to_string",\n',
      "",
@@ -299,6 +302,13 @@ D = [
      '    "canonicalize": ("call:canonicalize", "receiver"),\n',
      "",
      ["EXTRA", "native.rs:103"]),
+    ("D05", CHECKER,
+     '    "read_proc_file": ("call:read_proc_file", "path0"),\n',
+     "",
+     ["EXTRA", "read_proc_file"]),
+]
+
+D2 = [
     ("D03", CHECKER,
      '        if call.get("resolution") == "shadowed":\n'
      '            return None  # locally bound, no import/glob: proven non-API\n',
@@ -310,10 +320,6 @@ D = [
      "                if True:\n"
      "                    continue\n",
      ["EXTRA", "call:opaque"]),
-    ("D05", CHECKER,
-     '    "read_proc_file": ("call:read_proc_file", "path0"),\n',
-     "",
-     ["EXTRA", "read_proc_file"]),
     ("D06", CHECKER,
      '    "libc.read",\n',
      "",
@@ -583,7 +589,7 @@ def main():
         FACTS = os.path.join(tempfile.mkdtemp(prefix="mutsweep-facts-"), "facts.json")
         code, _out = run_checker(cwd, dump=FACTS)
         assert code == 0, "tree must be green before the sweep (restore leftovers?)"
-        for name, mutants in (("D", D), ("M", M)):
+        for name, mutants in (("D1", D1), ("D2", D2), ("M", M)):
             batch(name, mutants, cwd)
         batch_src2(cwd)
         batch_cargo(cwd)

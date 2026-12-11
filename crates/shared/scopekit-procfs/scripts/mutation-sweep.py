@@ -786,6 +786,30 @@ fn sweep_p7a_readlink_zz(p: &std::path::Path) {
 fn sweep_p7b_readdir_zz(p: &std::path::Path) {
     let _sweep = p.read_dir();
 }
+fn sweep_s1_sys_arith_zz() {
+    let _sweep = unsafe { libc::syscall(libc::SYS_gettid + 1) };
+}
+fn sweep_s2_sys_prefix_zz() {
+    let _sweep = unsafe { libc::syscall(mySYS_gettid) };
+}
+fn sweep_s3_sys_string_zz() {
+    let _sweep = unsafe { libc::syscall("SYS_gettid") };
+}
+fn sweep_s4_sys_cast_zz() {
+    let _sweep = unsafe { libc::syscall(libc::SYS_gettid as libc::c_long) };
+}
+fn sweep_s5_sys_numeric_zz() {
+    let _sweep = unsafe { libc::syscall(444) };
+}
+fn sweep_s6_sys_bare_zz() {
+    let _sweep = unsafe { libc::syscall(SYS_gettid) };
+}
+fn sweep_s7_sys_libc_zz() {
+    let _sweep = unsafe { libc::syscall(libc::SYS_gettid) };
+}
+fn sweep_s8_sys_comment_zz() {
+    let _sweep = unsafe { libc::syscall(SYS_gettid /* tag */) };
+}
 '''
 
 S2_TOP_WANTS = [
@@ -801,6 +825,17 @@ S2_TOP_WANTS = [
     ("sweep_p6b_unlinkat_name_zz", "call:libc-unlinkat:unknown"),
     ("sweep_p7a_readlink_zz", "call:read_link:unknown"),
     ("sweep_p7b_readdir_zz", "call:read_dir:unknown"),
+    ("sweep_s1_sys_arith_zz", "call:libc-unknown:unknown"),
+    ("sweep_s2_sys_prefix_zz", "call:libc-unknown:unknown"),
+    ("sweep_s3_sys_string_zz", "call:libc-unknown:unknown"),
+    ("sweep_s4_sys_cast_zz", "call:libc-unknown:unknown"),
+    ("sweep_s5_sys_numeric_zz", "call:libc-unknown:unknown"),
+]
+
+S2_TOP_ABSENT_MISSING = [
+    "sweep_s6_sys_bare_zz",
+    "sweep_s7_sys_libc_zz",
+    "sweep_s8_sys_comment_zz",
 ]
 
 S2_TOP_UNPINNED = [
@@ -916,6 +951,15 @@ def batch_src2(root):
                 f"batch S2: no unpinned for {sym}"
         assert "unlisted libc call libc.sweep_unknown_fs_zz at" in out, \
             "batch S2: no unlisted-libc naming red"
+        for sym in S2_TOP_ABSENT_MISSING:
+            assert not any(ln.startswith("  - MISSING row for ")
+                           and f"`{sym}`" in ln
+                           for ln in out.splitlines()), \
+                f"batch S2: spurious MISSING for green twin {sym}"
+        n_unres = sum("libc.syscall(unresolved-number)" in ln
+                      for ln in out.splitlines())
+        assert n_unres == 5, \
+            f"batch S2: want 5 unresolved-number failures, got {n_unres}"
         for kind in S2_SIBLING_WANTS:
             assert any(ln.startswith("  - MISSING row for ")
                        and "sweep_sib_zz" in ln and f"`{kind}`" in ln
@@ -923,9 +967,9 @@ def batch_src2(root):
                 f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 31/31 red (6 old + 12 top-level MISSING + "
-              "9 unpinned + 1 unlisted-libc + 2 sibling + §6a stale)",
-              flush=True)
+        print("batch S2: 37 red + 3 green twins (6 old + 17 top-level "
+              "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
+              "§6a stale)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
                        cwd=root, capture_output=True)

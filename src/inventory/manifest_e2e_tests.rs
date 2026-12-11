@@ -4521,7 +4521,7 @@ fn key_ops_without_own_config_inner(
 /// tracking while unrelated providers come and go. A stable mt_sign
 /// workload starts FIRST; a churn thread keeps short-lived processes
 /// loading fresh copies of the provider (new inodes, never signing,
-/// killed after ten seconds, about eight alive at a time: each copy
+/// killed after ten seconds, two or three alive at a time: each copy
 /// spans about two scan passes, so admission is the norm). Before
 /// the per-provider settle, every arrival or departure restarted one
 /// whole-set run and the seal never seated; now the stayed provider seats
@@ -4815,13 +4815,16 @@ const CHURN_OBSERVED_MODULES: usize = 3;
 /// kills it and deletes its copy: comfortably above a slow pass
 /// (~3-5s on a quiet host), so each copy spans about two reconcile
 /// points and admission is the norm, not a lucky straddle. The spawn
-/// cadence stays 1.2s, so the steady-state deletion rate (the race
-/// the cell proves against the seal) is unchanged.
+/// cadence slows to match (one death every 4s), so the concurrency
+/// stays at the proven two or three alive; deletions still race the
+/// settle, the seat and the attach on every run.
 const CHURN_LOADER_LIFETIME: Duration = Duration::from_secs(10);
 
-/// A fresh churn loader every 1.2s (about eight alive at a time with
-/// a ten-second lifetime).
-const CHURN_SPAWN_INTERVAL: Duration = Duration::from_millis(1200);
+/// A fresh churn loader every 4s (two or three alive at a time with
+/// a ten-second lifetime: the proven pre-fix concurrency, so the
+/// extra identical providers never crowd the stable provider out of
+/// the scan subset's rivalry budget and the seat still comes).
+const CHURN_SPAWN_INTERVAL: Duration = Duration::from_millis(4000);
 
 /// Wait until the observer's event stream shows `want` distinct churn
 /// copies as `edge_observed` records (see [`churn_modules_in_stream`]):

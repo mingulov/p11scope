@@ -727,6 +727,10 @@ D2F = [
      '    "libc.syscall.SYS_pidfd_send_signal": frozenset(),\n',
      '    "libc.syscall.SYS_pidfd_send_signal": frozenset({1}),\n',
      ["unpinned reader", "process.rs::pidfd_send_signal"]),
+    ("D103", CHECKER,
+     '    "libc.dup2": frozenset(),\n',
+     '    "libc.dup2": frozenset({0}),\n',
+     ["unpinned reader", "dashboard.rs::end"]),
 ]
 
 # D2G: position mutants that share a flaggable caller with a D2F
@@ -769,9 +773,8 @@ Q = [
     ("Q6", CHECKER,
      '    "libc.prctl": frozenset(),\n',
      '    "libc.prctl": frozenset({0}),\n'),
-    ("Q7", CHECKER,
-     '    "libc.dup2": frozenset(),\n',
-     '    "libc.dup2": frozenset({0}),\n'),
+    # Q7 moved to D103: dup2{0} moves dashboard::end (saved derives
+    # from self; the textual heuristic missed the flow).
     ("Q8", CHECKER,
      '    "libc.poll": frozenset(),\n',
      '    "libc.poll": frozenset({0}),\n'),

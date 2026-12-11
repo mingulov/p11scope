@@ -3666,11 +3666,9 @@ mod c1b {
     /// `NotSelected` member with a maps-attribution loss was never
     /// admitted (no caller row), so the projection must still file its
     /// pid-keyed gap instead of skipping it silently (the v7.3.1-n34
-    /// silence: pid 264 had no caller row, no edge and no gap). RED at
-    /// base: the projection skips live_id-None members; the fix files
-    /// the caller-None pid gap and this test finds it.
+    /// silence: pid 264 had no caller row, no edge and no gap). The
+    /// projection files the caller-None pid gap and this test finds it.
     #[test]
-    #[ignore = "RED until the unadmitted-gap fix lands; the fix commit un-ignores it"]
     fn an_unadmitted_loss_carrier_gets_a_named_per_pid_gap() {
         const REFUSED: u32 = REP + 1;
         let mut harness = spawned();

@@ -646,6 +646,28 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         for process in &catalog.processes {
             let Some(caller) = self.adapter.live_id(process.pid) else {
+                // Never admitted, but carrying a loss: a refused member
+                // (pass-0 attribution refusal, never scanned) has no
+                // caller row, so without this gap the miss is silent —
+                // no row, no edge, no record. File its pid-keyed gap
+                // with no caller endpoint, mirroring the admitted
+                // demotion arm below; members the sweep already gapped
+                // keep exactly their sweep gap.
+                if let MemberStatus::NotSelected { loss: Some(loss) } = &process.status
+                    && !catalog.skipped.iter().any(|gap| {
+                        gap.pid == Some(process.pid) && gap.subject == "maps attribution"
+                    })
+                {
+                    self.registry.record_gap(RegistryGap {
+                        caller: None,
+                        module: None,
+                        pid: Some(process.pid),
+                        subject: "maps attribution".into(),
+                        reason: loss.clone(),
+                        budget: None,
+                        units: None,
+                    });
+                }
                 continue;
             };
             if !process.status.attributable() {

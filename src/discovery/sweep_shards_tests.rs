@@ -725,7 +725,13 @@ fn shard_reads_publish_per_returned_read_without_replay() {
     let mut budget = legacy(1 << 30)();
     budget.set_progress(progress.clone());
     let shadow = budget.maps_shadow();
-    let reads = super::read_shard(&pids, shadow, MapsReadLimits::LIVE, &open, &clock(&unbroken));
+    let reads = super::read_shard(
+        &pids,
+        shadow,
+        MapsReadLimits::LIVE,
+        &open,
+        &clock(&unbroken),
+    );
     assert_eq!(reads.len(), 10, "one transcript per pid");
     assert!(
         reads
@@ -748,8 +754,7 @@ fn shard_reads_publish_per_returned_read_without_replay() {
 fn finished_shards_publish_once_with_no_reads_to_replay() {
     use crate::scope::inventory_cgroup::CollectionProgress;
     let pids = pids(10);
-    let world: BTreeMap<u32, Maps> =
-        pids.iter().map(|&pid| (pid, Maps::Missing)).collect();
+    let world: BTreeMap<u32, Maps> = pids.iter().map(|&pid| (pid, Maps::Missing)).collect();
     let served: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
     let open = |pid: u32| -> std::io::Result<FakeReader> {
         CURRENT.with(|current| current.set(pid));

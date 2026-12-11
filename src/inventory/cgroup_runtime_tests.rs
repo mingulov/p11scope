@@ -553,24 +553,23 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
             let mut pass_publications = 0;
             // The stall-window override is thread-local: it must be set on
             // the run thread, like the domination twins do.
-            let result =
-                crate::inventory_capture::collection_stall_window_test::with_window(
-                    Duration::from_millis(100),
-                    || {
-                        run_classic_finalizing::<PidPin, _, FacadeLane>(
-                            &mut driver,
-                            None,
-                            &loop_clock,
-                            None,
-                            &mut |_, point| {
-                                if matches!(point, Publish::Pass { .. }) {
-                                    pass_publications += 1;
-                                }
-                                Ok(())
-                            },
-                        )
-                    },
-                );
+            let result = crate::inventory_capture::collection_stall_window_test::with_window(
+                Duration::from_millis(100),
+                || {
+                    run_classic_finalizing::<PidPin, _, FacadeLane>(
+                        &mut driver,
+                        None,
+                        &loop_clock,
+                        None,
+                        &mut |_, point| {
+                            if matches!(point, Publish::Pass { .. }) {
+                                pass_publications += 1;
+                            }
+                            Ok(())
+                        },
+                    )
+                },
+            );
             *record.lock().unwrap() = Some(Pass0Record {
                 error: result.error.as_ref().map(|error| format!("{error:?}")),
                 calls: calls.load(Ordering::SeqCst),
@@ -610,7 +609,10 @@ fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
         .join()
         .expect("the run thread joins after the release");
     let record = record.lock().unwrap().take().expect("the run recorded");
-    assert!(in_time, "the abandoning run finishes inside the outer bound");
+    assert!(
+        in_time,
+        "the abandoning run finishes inside the outer bound"
+    );
     assert!(record.error.is_none(), "{:?}", record.error);
     assert_eq!(record.calls, 1, "one pass-0 collection ran");
     assert_eq!(

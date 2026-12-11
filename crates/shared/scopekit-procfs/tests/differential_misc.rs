@@ -136,9 +136,12 @@ mod oracle {
         String::from_utf8(bytes).map_err(|_| ())
     }
 
-    // src/process.rs:1637 loop core (deadline/liveness elided: the byte
-    // bound rule only).
+    // src/process.rs:1637 (deadline/liveness/open elided: the byte
+    // bound rules only, including the upfront invalid-bound refusal).
     pub fn read_retained_loop<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, ()> {
+        if max_bytes == 0 || max_bytes > 8 * 1024 * 1024 {
+            return Err(());
+        }
         let mut bytes = Vec::new();
         let mut buffer = [0u8; 8192];
         loop {
@@ -518,5 +521,47 @@ fn proc_dir_opens_and_reads_match_the_oracle() {
         let oracle_bound = oracle::read_retained_loop(&data[..], bound).map_err(|_| ());
         let port_bound = procdir::read_bounded_to_end(&data[..], bound).map_err(|_| ());
         assert_eq!(oracle_bound, port_bound, "bound {bound} len {len}");
+    }
+}
+
+/// A reader that must never be touched: any read is a test failure.
+struct RefusedReader;
+
+impl std::io::Read for RefusedReader {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        panic!("invalid bound must refuse before any I/O");
+    }
+}
+
+/// The invalid-bound refusal (`max_bytes == 0` or above 8 MiB) fires
+/// identically on both sides, before any I/O, over empty and
+/// non-empty readers. Deleting either guard turns this red.
+#[test]
+fn retained_bound_refusals_match_the_oracle() {
+    const MIB8: usize = 8 * 1024 * 1024;
+    // Refusals: no I/O may happen (RefusedReader panics on read).
+    for bound in [0usize, MIB8 + 1, usize::MAX] {
+        assert_eq!(
+            oracle::read_retained_loop(RefusedReader, bound).map_err(|_| ()),
+            procdir::read_bounded_to_end(RefusedReader, bound).map_err(|_| ()),
+            "refuse bound {bound}"
+        );
+        assert!(oracle::read_retained_loop(RefusedReader, bound).is_err());
+        assert!(procdir::read_bounded_to_end(RefusedReader, bound).is_err());
+    }
+    // Boundary validity and exact bytes across reader shapes.
+    let big = vec![0xA5u8; MIB8];
+    let over = vec![0xA5u8; MIB8 + 10];
+    for (data, bound) in [
+        (&b""[..], 1usize),
+        (&b"abc"[..], 3),
+        (&b"abc"[..], MIB8),
+        (&big[..], MIB8),
+        (&big[..], MIB8 - 1),
+        (&over[..], MIB8),
+    ] {
+        let oracle_out = oracle::read_retained_loop(data, bound).map_err(|_| ());
+        let port_out = procdir::read_bounded_to_end(data, bound).map_err(|_| ());
+        assert_eq!(oracle_out, port_out, "bound {bound} len {}", data.len());
     }
 }

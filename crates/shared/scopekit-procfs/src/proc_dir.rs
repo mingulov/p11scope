@@ -171,9 +171,19 @@ pub fn read_limited_text<R: Read>(reader: R, limit: u64) -> Result<String, ProcE
         .map_err(|_| ProcError::Malformed(crate::error::ParseError::not_utf8("proc entry text")))
 }
 
+/// Ceiling for [`read_bounded_to_end`]: mirrors the in-tree
+/// `read_retained` bound check (`src/process.rs`), which refuses
+/// `max_bytes == 0` and `max_bytes` above 8 MiB before any I/O.
+pub const READ_RETAINED_MAX_BYTES: usize = 8 * 1024 * 1024;
+
 /// Read `reader` to end in 8 KiB chunks, accepting at most `max_bytes`
 /// (the `read_retained` loop shape without its deadline/liveness policy).
+/// A zero bound or a bound above [`READ_RETAINED_MAX_BYTES`] is refused
+/// with [`ProcError::InvalidBound`] before any I/O, exactly like in-tree.
 pub fn read_bounded_to_end<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, ProcError> {
+    if max_bytes == 0 || max_bytes > READ_RETAINED_MAX_BYTES {
+        return Err(ProcError::InvalidBound { bound: max_bytes });
+    }
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 8192];
     loop {
@@ -230,7 +240,35 @@ mod tests {
             read_bounded_to_end(&b"abc"[..], 2),
             Err(ProcError::Limit(_))
         ));
-        assert_eq!(read_bounded_to_end(&b""[..], 0).unwrap(), Vec::<u8>::new());
+    }
+
+    /// A reader that must never be touched: any read is a test failure.
+    struct RefusedReader;
+
+    impl Read for RefusedReader {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            panic!("invalid bound must refuse before any I/O");
+        }
+    }
+
+    #[test]
+    fn bounded_read_refuses_an_invalid_bound_before_io() {
+        for bound in [0usize, READ_RETAINED_MAX_BYTES + 1, usize::MAX] {
+            assert!(matches!(
+                read_bounded_to_end(RefusedReader, bound),
+                Err(ProcError::InvalidBound { bound: b }) if b == bound
+            ));
+        }
+        // Boundary validity: 1 and the ceiling itself are accepted.
+        assert_eq!(read_bounded_to_end(&b""[..], 1).unwrap(), b"");
+        assert_eq!(
+            read_bounded_to_end(&b"ab"[..], READ_RETAINED_MAX_BYTES).unwrap(),
+            b"ab"
+        );
+        assert_eq!(
+            ProcError::InvalidBound { bound: 0 }.to_string(),
+            "invalid byte bound 0"
+        );
     }
 
     #[test]

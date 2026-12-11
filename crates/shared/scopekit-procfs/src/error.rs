@@ -113,6 +113,10 @@ pub enum ProcError {
     Limit(LimitKind),
     /// The input was malformed.
     Malformed(ParseError),
+    /// The caller-supplied byte bound itself was invalid (zero or above
+    /// the retained-read ceiling), refused before any I/O. Distinct from
+    /// [`LimitKind::Bytes`], which fires when input exceeds a valid bound.
+    InvalidBound { bound: usize },
 }
 
 impl ProcError {
@@ -120,7 +124,7 @@ impl ProcError {
     pub fn raw_os_error(&self) -> Option<i32> {
         match self {
             Self::Unproven(error) => error.raw_os_error(),
-            Self::Limit(_) | Self::Malformed(_) => None,
+            Self::Limit(_) | Self::Malformed(_) | Self::InvalidBound { .. } => None,
         }
     }
 
@@ -131,7 +135,7 @@ impl ProcError {
             Self::Unproven(error) => {
                 matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM))
             }
-            Self::Limit(_) | Self::Malformed(_) => false,
+            Self::Limit(_) | Self::Malformed(_) | Self::InvalidBound { .. } => false,
         }
     }
 }
@@ -142,6 +146,7 @@ impl fmt::Display for ProcError {
             Self::Unproven(error) => write!(f, "{error}"),
             Self::Limit(limit) => write!(f, "{limit}"),
             Self::Malformed(error) => write!(f, "{error}"),
+            Self::InvalidBound { bound } => write!(f, "invalid byte bound {bound}"),
         }
     }
 }
@@ -151,7 +156,7 @@ impl std::error::Error for ProcError {
         match self {
             Self::Unproven(error) => Some(error),
             Self::Malformed(error) => Some(error),
-            Self::Limit(_) => None,
+            Self::Limit(_) | Self::InvalidBound { .. } => None,
         }
     }
 }

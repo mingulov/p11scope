@@ -2763,6 +2763,26 @@ def split_cells(line):
     return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
+_SYS_IDENT_RE = re.compile(r"(?:libc::)?SYS_[A-Za-z0-9_]+")
+
+
+def syscall_number_key(arg_text):
+    """`libc.syscall.SYS_*` for an exact syscall-number ident, else None.
+
+    Only a complete bare `SYS_*` ident (local consts keep working) or an
+    exact `libc::SYS_*` path attributes. Arithmetic, casts, strings,
+    numbers, prefixed idents (`mySYS_*`), and anything else is
+    unjudgeable: None (fail closed). Comments strip first, so a `SYS_*`
+    mention in a comment is not the number. Shared with the sweep's
+    liveness mining so the two cannot drift.
+    """
+    expr = strip_comments_keep_strings(arg_text).strip()
+    m = _SYS_IDENT_RE.fullmatch(expr)
+    if not m:
+        return None
+    return "libc.syscall." + m.group(0).split("::")[-1]
+
+
 def main():
     argv = list(sys.argv[1:])
     emit_only = "--emit-records" in argv
@@ -3164,21 +3184,12 @@ def main():
             if _d.get("params", [])[:1] == ["self"]:
                 has_self.add(_d["name"])
 
-    SYS_RE = re.compile(r"SYS_[A-Za-z0-9_]+")
-
     def syscall_key(call):
-        # `libc.syscall.SYS_*` for a raw syscall with a literal number,
-        # else None (a computed number is unjudgeable: fail closed).
-        # Comments are stripped: a `SYS_*` mention in a comment is not
-        # the number.
+        # Strict argv0 keying via the shared module-level helper.
         args = call.get("args", [])
         if not args:
             return None
-        m = SYS_RE.search(strip_comments_keep_strings(
-            args[0].get("text", "")))
-        if not m:
-            return None
-        return "libc.syscall." + m.group(0)
+        return syscall_number_key(args[0].get("text", ""))
 
     def tag_of(call):
         # (tag, role) or None (not an inventory-class call). Resolved

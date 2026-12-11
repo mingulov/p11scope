@@ -33,7 +33,6 @@ is red.
 """
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -1054,10 +1053,9 @@ def allowlist_mutants(cwd):
             if res == ["libc", "syscall"]:
                 args = c.get("args", [])
                 if args:
-                    m = re.search(r"SYS_[A-Za-z0-9_]+",
-                                  args[0].get("text", ""))
-                    if m:
-                        live.add("libc.syscall." + m.group(0))
+                    key = cc.syscall_number_key(args[0].get("text", ""))
+                    if key is not None:
+                        live.add(key)
                 continue
             live.add(".".join(res))
     for key in cc.LIBC_NONFS_ALLOW:

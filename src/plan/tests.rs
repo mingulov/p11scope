@@ -5,7 +5,7 @@
 use super::*;
 use crate::discovery::scan::ScannedModule;
 use crate::process::{MountNamespaceId, ProcessViewId};
-use p11scope_ebpf_common::MAX_SLOTS;
+use p11scope_ebpf_common::{MAX_SLOTS, SlotStats};
 use p11scope_manifest::identity::{IdentityKind, ObjectIdentity};
 use p11scope_manifest::manifest::*;
 
@@ -11137,6 +11137,192 @@ fn slot_migration_new_ambiguity_never_downgrades_without_replace() {
         136,
         "one retired and one fresh generation"
     );
+}
+
+/// Two sole owners across retired/fresh generations never fold into one
+/// row: provider A's retired calls and provider B's fresh calls for the
+/// same backend target stay two rows with their own owners and counts.
+#[test]
+fn manifest_cross_owner_generations_stay_apart_in_the_fold() {
+    fn object_identity(tag: &str) -> ObjectIdentity {
+        ObjectIdentity {
+            kind: IdentityKind::GnuBuildId,
+            value: Some(tag.into()),
+            sha256: Some(tag.repeat(32)),
+            reusable: true,
+            note: None,
+        }
+    }
+    fn forwarding_manifest(provider_path: &str, provider_inode: u64, tag: &str) -> Manifest {
+        let names: Vec<&'static str> = pkcs11_module::FUNCTION_LIST_FIELDS
+            .iter()
+            .map(|field| field.name)
+            .collect();
+        assert_eq!(names.len(), 68);
+        Manifest {
+            schema: SCHEMA.to_string(),
+            module_path: provider_path.into(),
+            objects: vec![
+                ObjectRecord {
+                    id: 0,
+                    path: provider_path.into(),
+                    identity: object_identity(tag),
+                },
+                ObjectRecord {
+                    id: 1,
+                    path: "/opt/backend.so".into(),
+                    identity: object_identity("backend"),
+                },
+            ],
+            provenance_objects: vec![
+                ProvenanceObject {
+                    path: provider_path.into(),
+                    device_major: 8,
+                    device_minor: 1,
+                    inode: provider_inode,
+                    identity: object_identity(tag),
+                },
+                ProvenanceObject {
+                    path: "/opt/backend.so".into(),
+                    device_major: 8,
+                    device_minor: 1,
+                    inode: 69,
+                    identity: object_identity("backend"),
+                },
+            ],
+            interface_list: Acquisition::Absent,
+            surfaces: vec![SurfaceRecord {
+                source: SurfaceSource::LegacyFunctionList,
+                acquisition: Acquisition::Ok,
+                version: None,
+                walk: WalkOutcome::Full,
+                functions: names
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| FunctionRecord {
+                        name: (*name).into(),
+                        resolution: Resolution::Resolved {
+                            object: 1,
+                            file_offset: 0x1000 + index as u64 * 8,
+                        },
+                    })
+                    .collect(),
+            }],
+            vendor_interfaces: vec![],
+            alias_groups: vec![],
+            selection_evidence: SelectionEvidence::default(),
+            getters: Vec::new(),
+        }
+    }
+
+    let target = PinnedObjectId(69);
+    let identity = test_identity(69, "sha-backend");
+    let manifest_a = forwarding_manifest("/opt/provider-a.so", 42, "pa");
+    let mut plan = build_from_test_sources(&[], std::slice::from_ref(&manifest_a));
+    assert_eq!(plan.slots.len(), 68, "provider A publishes the backend target");
+    assert!(
+        plan.slots.iter().all(|slot| {
+            slot.object == target
+                && slot.module_ids.len() == 1
+                && slot.semantic_authorized
+                && slot.descriptor_index != 0
+        }),
+        "provider A sole-owns semantic target cells: {:?}",
+        plan.slots
+    );
+    let owner_a = plan.slots[0].module_ids[0];
+    assert_eq!(
+        plan.modules.iter().find(|module| module.id == owner_a).map(|module| module.object),
+        Some(PinnedObjectId(42))
+    );
+    plan.object_identities.insert(target, identity.clone());
+    let retired = plan.rebuild_from_sources(&[], &[], &PinnedObjects::empty());
+    let delta = plan.extend_exact(retired).unwrap();
+    assert_eq!(delta.retire.len(), 68, "provider A's generation retires");
+    plan.revivable.clone_from(&plan.retired_keys);
+
+    let manifest_b = forwarding_manifest("/opt/provider-b.so", 43, "pb");
+    let identities = BTreeMap::from([(target, identity)]);
+    let owned = plan.active_keys_by_owner();
+    let mut rebuilt = build_from_sources_with(
+        &[],
+        std::slice::from_ref(&manifest_b),
+        &[],
+        |key, _| u32::try_from(key.inode).ok().map(PinnedObjectId),
+        |_, _| true,
+        None,
+        Some(&identities),
+        ExistingAllocation {
+            slots: plan.slots.len(),
+            active: &plan.slot_by_key,
+            revivable: &plan.revivable,
+            retired_keys: &plan.retired_keys,
+            retired_slots: &plan.retired_slots,
+            prior_slots: &plan.slots,
+            prior_identities: &plan.object_identities,
+            owned: &owned,
+            first_plan: Some(&plan.first_plan_objects),
+            first_plan_had_provider: plan.first_plan_had_provider,
+        },
+        false,
+        plan.admission_policy,
+        plan.admission_scope,
+        false,
+    );
+    rebuilt.object_identities.extend(
+        identities
+            .iter()
+            .map(|(id, facts)| (*id, facts.clone())),
+    );
+    assert_eq!(rebuilt.reclaimed.len(), 68, "the return is reclaim-eligible");
+    let owner_b = ModuleId(owner_a.0 + 7);
+    for module in &mut rebuilt.modules {
+        module.id = owner_b;
+    }
+    for slot in &mut rebuilt.slots {
+        slot.module_ids = vec![owner_b];
+    }
+    let delta = plan.extend_exact_with_stable_module_ids(rebuilt).unwrap();
+    assert_eq!(delta.new.len(), 68, "the rival owner takes fresh cells");
+    assert_eq!(plan.slots.len(), 136, "retired plus fresh generations");
+    assert_eq!(plan.module_ambiguous, 0);
+    assert_eq!(plan.module_of_slot(0), Some(owner_a));
+    assert_eq!(plan.module_of_slot(68), Some(owner_b));
+
+    // The production legacy projection builds both rows, so the fold
+    // faces exactly the attribution the plan computed for each cell.
+    let retired = crate::metrics::slot_report(
+        &plan,
+        &plan.slots[0],
+        SlotStats {
+            entered: 3,
+            returned: 3,
+            ..SlotStats::ZERO
+        },
+        BTreeMap::new(),
+    );
+    let fresh = crate::metrics::slot_report(
+        &plan,
+        &plan.slots[68],
+        SlotStats {
+            entered: 5,
+            returned: 5,
+            ..SlotStats::ZERO
+        },
+        BTreeMap::new(),
+    );
+    assert_eq!(retired.module, Some(owner_a));
+    assert_eq!(fresh.module, Some(owner_b));
+    let merged = crate::metrics::merge_slot_reports(vec![retired, fresh]);
+    assert_eq!(
+        merged.len(),
+        2,
+        "provider A's 3 calls and provider B's 5 calls folded into one row: {merged:?}"
+    );
+    assert_eq!(merged[0].module, Some(owner_a));
+    assert_eq!(merged[0].calls, 3);
+    assert_eq!(merged[1].module, Some(owner_b));
+    assert_eq!(merged[1].calls, 5);
 }
 
 /// I1: a shared-target ticket may ride free only when the built shape

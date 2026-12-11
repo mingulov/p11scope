@@ -98,7 +98,7 @@ pub struct SlotReport {
     pub unnamed_reasons: Vec<String>,
 }
 
-fn slot_report(
+pub(crate) fn slot_report(
     plan: &AttachPlan,
     slot: &crate::plan::Slot,
     acc: SlotStats,
@@ -389,12 +389,17 @@ pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
 /// exec between them) retire one generation's slots and arm the
 /// next, and the aggregate table must show the function once with
 /// summed counts, not once per generation. Rows for different files,
-/// different counter modes or different semantic authorization stay
-/// apart: sharing a name never merges two modules, counts never
-/// merge with timing rows, and unauthorized counts never publish
-/// under an authorized row. First-seen order is kept; a merged row
-/// keeps the first row's mode and module attribution alongside its
-/// identity fields, and sums every counter, bucket and return tally.
+/// different counter modes, different semantic authorization or
+/// different output attribution stay apart: sharing a name never
+/// merges two modules, counts never merge with timing rows,
+/// unauthorized counts never publish under an authorized row, and one
+/// sole owner's calls are never credited to another. The attribution
+/// triple (owner, ambiguous, unresolved) is part of the key because
+/// both renderers publish it verbatim: folding key-equal rows always
+/// publishes the attribution every folded row already carried.
+/// First-seen order is kept; a merged row keeps the first row's mode
+/// alongside its identity fields, and sums every counter, bucket and
+/// return tally.
 pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
     #[derive(PartialEq, Eq, PartialOrd, Ord)]
     struct Key {
@@ -404,6 +409,9 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
         file_offset: u64,
         mode: u8,
         semantic_authorized: bool,
+        module: Option<ModuleId>,
+        module_ambiguous: bool,
+        module_unresolved: bool,
     }
     let mut index: BTreeMap<Key, usize> = BTreeMap::new();
     let mut merged: Vec<SlotReport> = Vec::with_capacity(reports.len());
@@ -418,6 +426,9 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
             file_offset: report.file_offset,
             mode: report.mode as u8,
             semantic_authorized: report.semantic_authorized,
+            module: report.module,
+            module_ambiguous: report.module_ambiguous,
+            module_unresolved: report.module_unresolved,
         };
         let Some(position) = index.get(&key).copied() else {
             index.insert(key, merged.len());
@@ -1734,6 +1745,79 @@ mod tests {
         assert!(merged[0].semantic_authorized);
         assert_eq!(merged[1].calls, 20);
         assert!(!merged[1].semantic_authorized);
+    }
+
+    /// Two sole owners never fold together: one function in one file
+    /// across an owner boundary (for example a retired generation and
+    /// a fresh rival generation) stays two rows, so one owner's calls
+    /// are never credited to another.
+    #[test]
+    fn merge_slot_reports_keeps_different_sole_owners_apart() {
+        let first = merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
+        assert_eq!(first.module, Some(ModuleId(0)));
+        let mut second = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        second.module = Some(ModuleId(7));
+        let merged = merge_slot_reports(vec![first, second]);
+        assert_eq!(merged.len(), 2, "two owners stay two rows");
+        assert_eq!(merged[0].module, Some(ModuleId(0)));
+        assert_eq!(merged[0].calls, 10);
+        assert_eq!(merged[1].module, Some(ModuleId(7)));
+        assert_eq!(merged[1].calls, 20);
+    }
+
+    /// A sole-owned row never folds into an unattributed row: same
+    /// function, same file, but one side names its owner and the other
+    /// discloses ambiguity or an unresolved owner.
+    #[test]
+    fn merge_slot_reports_keeps_sole_and_unattributed_rows_apart() {
+        let sole = merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
+        let mut ambiguous = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        ambiguous.module = None;
+        ambiguous.module_ambiguous = true;
+        let merged = merge_slot_reports(vec![sole.clone(), ambiguous]);
+        assert_eq!(merged.len(), 2, "a sole row and an ambiguous row stay apart");
+        let mut unresolved = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        unresolved.module = None;
+        unresolved.module_unresolved = true;
+        let merged = merge_slot_reports(vec![sole, unresolved]);
+        assert_eq!(merged.len(), 2, "a sole row and an unresolved row stay apart");
+    }
+
+    /// The two unattributed reasons never fold together: an ambiguous
+    /// row and an unresolved row disclose different ownership states.
+    #[test]
+    fn merge_slot_reports_keeps_ambiguous_and_unresolved_rows_apart() {
+        let mut ambiguous = merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
+        ambiguous.module = None;
+        ambiguous.module_ambiguous = true;
+        let mut unresolved = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        unresolved.module = None;
+        unresolved.module_unresolved = true;
+        let merged = merge_slot_reports(vec![ambiguous, unresolved]);
+        assert_eq!(merged.len(), 2, "ambiguous and unresolved stay two rows");
+    }
+
+    /// Each attribution bit splits the fold on its own: minimal pairs
+    /// differing in exactly one flag stay two rows. (The unattributed
+    /// side of each pair is synthetic — producers always name a reason
+    /// for a null owner — to isolate the one bit under test.)
+    #[test]
+    fn merge_slot_reports_distinguishes_each_attribution_bit() {
+        let bare = || merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
+        let mut ambiguous = bare();
+        ambiguous.module = None;
+        ambiguous.module_ambiguous = true;
+        let mut unattributed = bare();
+        unattributed.module = None;
+        let merged = merge_slot_reports(vec![ambiguous, unattributed]);
+        assert_eq!(merged.len(), 2, "the ambiguous bit alone splits the fold");
+        let mut unresolved = bare();
+        unresolved.module = None;
+        unresolved.module_unresolved = true;
+        let mut unattributed = bare();
+        unattributed.module = None;
+        let merged = merge_slot_reports(vec![unresolved, unattributed]);
+        assert_eq!(merged.len(), 2, "the unresolved bit alone splits the fold");
     }
 
     #[test]

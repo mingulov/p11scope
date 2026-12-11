@@ -298,6 +298,22 @@ RESOLVED_API = {
     "libc.syscall.SYS_getdents64": "call:libc-syscall-getdents64",
     "libc.syscall.SYS_renameat2": "call:libc-syscall-renameat2",
     "libc.syscall.SYS_bpf": "call:libc-syscall-bpf",
+    "libc.read": "call:libc-read",
+    "libc.prctl": "call:libc-prctl",
+    "libc.close": "call:libc-close",
+    "libc.dup2": "call:libc-dup2",
+    "libc.poll": "call:libc-poll",
+    "libc.isatty": "call:libc-isatty",
+    "libc.tcgetattr": "call:libc-tcgetattr",
+    "libc.tcsetattr": "call:libc-tcsetattr",
+    "libc.send": "call:libc-send",
+    "libc.getsockopt": "call:libc-getsockopt",
+    "libc.syscall.SYS_prctl": "call:libc-syscall-prctl",
+    "libc.syscall.SYS_seccomp": "call:libc-syscall-seccomp",
+    "libc.syscall.SYS_close_range": "call:libc-syscall-close_range",
+    "libc.syscall.SYS_pidfd_send_signal": "call:libc-syscall-pidfd_send_signal",
+    "libc.syscall.SYS_LANDLOCK_ADD_RULE": "call:libc-syscall-landlock_add_rule",
+    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": "call:libc-syscall-landlock_restrict_self",
 }
 UFCS_ARGV1 = frozenset({"std.fs.OpenOptions.open"})
 # #: `*at` APIs select two ways: argv0 holds the directory fd (which
@@ -345,15 +361,31 @@ API_SELECTING = {
     "libc.getpwuid_r": frozenset(),
     "libc.getgrouplist": frozenset(),
     "libc.syscall.SYS_bpf": frozenset(),
+    "libc.read": frozenset(),
+    "libc.prctl": frozenset(),
+    "libc.close": frozenset(),
+    "libc.dup2": frozenset(),
+    "libc.poll": frozenset(),
+    "libc.isatty": frozenset(),
+    "libc.tcgetattr": frozenset(),
+    "libc.tcsetattr": frozenset(),
+    "libc.send": frozenset(),
+    "libc.getsockopt": frozenset(),
+    "libc.syscall.SYS_prctl": frozenset(),
+    "libc.syscall.SYS_seccomp": frozenset(),
+    "libc.syscall.SYS_close_range": frozenset(),
+    "libc.syscall.SYS_pidfd_send_signal": frozenset(),
+    "libc.syscall.SYS_LANDLOCK_ADD_RULE": frozenset(),
+    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": frozenset(),
 }
 
 # #: Pinned held/memory shapes: resolved API-final paths rooted at
-# std/libc that select no file target (`ptr::read` reads memory;
-# `Read::read`/`read_to_string`/`libc::read` read held fds, never a
-# path). Any other std/core/alloc/libc-rooted API final is red (judge
+# std that select no file target (`ptr::read` reads memory;
+# `Read::read`/`read_to_string` read held readers, never a path).
+# `libc::read` rows in RESOLVED_API (signature rule: it takes an
+# fd). Any other std/core/alloc/libc-rooted API final is red (judge
 # and extend, or row).
 STD_HELD_API = frozenset({
-    "libc.read",
     "std.io.Read.read",
     "std.io.Read.read_to_string",
     "std.ptr.read",
@@ -366,14 +398,12 @@ STD_HELD_API = frozenset({
 # MISSING row) plus an `unlisted libc call` failure naming the site.
 # `libc::syscall` dispatches on its argv0 `SYS_*` number
 # (`libc.syscall.SYS_*` keys); a syscall whose number is not a `SYS_*`
-# ident is red the same way. Only calls that select no filesystem
-# path and observe no file bytes, file metadata, directory content,
-# or userdb state pin here: pure compute,
-# process/thread/signal/identity/clock/limits control, and opaque
-# fd-lifecycle/readiness ops whose fd operands select nothing.
-# Path-taking, fs-observing or fs-mutating, command-multiplexed with
-# fs-capable members, and userdb-reading calls row in RESOLVED_API
-# instead, reads and mutations alike.
+# ident is red the same way. Exemption is by SIGNATURE (LIBC_SIG):
+# a call pins here only when it takes no file descriptor, no
+# path/name pointer, and no command selector; the §3a self-check
+# refuses any exempt entry whose recorded roles disagree. Anything
+# else rows in RESOLVED_API with CALLERS rows, reads and mutations
+# alike (fd-taking, path-taking, multiplexed, and userdb calls).
 LIBC_NONFS_ALLOW = {
     "libc.WEXITSTATUS": "pure wait-status decode, no syscall",
     "libc.WIFEXITED": "pure wait-status decode, no syscall",
@@ -385,16 +415,8 @@ LIBC_NONFS_ALLOW = {
     "libc.off_t.try_from": "integer conversion, no syscall",
     "libc.pid_t.try_from": "integer conversion, no syscall",
     "libc.clock_gettime": "clock read, no fd or path",
-    "libc.close": "fd lifecycle, no path operand",
-    "libc.dup2": "fd duplication, no path operand",
-    "libc.poll": "fd readiness, no path operand",
     "libc.pipe": "fd plumbing, no path operand",
     "libc.pipe2": "fd plumbing, no path operand",
-    "libc.isatty": "tty query on a held fd",
-    "libc.tcgetattr": "tty query on a held fd",
-    "libc.tcsetattr": "tty control on a held fd",
-    "libc.send": "socket write, no path operand",
-    "libc.getsockopt": "socket option, no path operand",
     "libc.munmap": "memory unmapping, no fd or path",
     "libc.fork": "process spawn, no fd or path",
     "libc.pause": "signal wait, no fd or path",
@@ -404,7 +426,6 @@ LIBC_NONFS_ALLOW = {
     "libc.waitpid": "child wait, no fd or path",
     "libc.waitid": "child wait, no fd or path",
     "libc.setsid": "session control, no fd or path",
-    "libc.prctl": "process control, no path operand",
     "libc.getppid": "identity, no fd or path",
     "libc.geteuid": "identity, no fd or path",
     "libc.getegid": "identity, no fd or path",
@@ -428,24 +449,104 @@ LIBC_NONFS_ALLOW = {
     "libc.fanotify_init": "monitoring-fd setup; marks select, not this call",
     "libc.syscall.SYS_capget": "capabilities, no paths",
     "libc.syscall.SYS_capset": "capabilities, no paths",
-    "libc.syscall.SYS_close_range": "fd lifecycle, no paths",
     "libc.syscall.SYS_getgroups": "identity, no paths",
     "libc.syscall.SYS_getresgid": "identity, no paths",
     "libc.syscall.SYS_getresuid": "identity, no paths",
     "libc.syscall.SYS_gettid": "identity, no paths",
     "libc.syscall.SYS_membarrier": "memory ordering, no paths",
     "libc.syscall.SYS_pidfd_open": "pid to fd, no path operand",
-    "libc.syscall.SYS_pidfd_send_signal": "signal delivery, no paths",
     "libc.syscall.SYS_tgkill": "signal delivery, no paths",
-    "libc.syscall.SYS_prctl": "process control, no paths",
     "libc.syscall.SYS_prlimit64": "resource limits, no paths",
-    "libc.syscall.SYS_seccomp": "syscall filter, no paths",
     "libc.syscall.SYS_setgroups": "identity, no paths",
     "libc.syscall.SYS_setresgid": "identity, no paths",
     "libc.syscall.SYS_setresuid": "identity, no paths",
     "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": "sandbox ruleset fd, no paths",
-    "libc.syscall.SYS_LANDLOCK_ADD_RULE": "sandbox rule over fds, no path operands",
-    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": "sandbox self-restriction, no paths",
+}
+
+# #: Per-entry C-signature roles for every examined libc/syscall pin
+# (dotted path -> roles present). "fd": an fd-number IN parameter
+# (fd, dirfd, pidfd, socket fd, fd array, fd range). "path": a
+# path/name string parameter. "selector": a command/option/op argument
+# that reinterprets companion arguments (varargs or op-dependent
+# payload). "fd-out"/"fd-ret": fds only created, never taken (clean:
+# no caller-selected fd passes in). Enum/flag/int/scalar and
+# data-pointer parameters are clean and record nothing. Entries that
+# moved to RESOLVED_API keep their record as the audit trail; the §3a
+# self-check below refuses an EXEMPT entry with a dirty role and any
+# exempt entry without a record.
+LIBC_SIG = {
+    "libc.WEXITSTATUS": frozenset(),
+    "libc.WIFEXITED": frozenset(),
+    "libc.WIFSIGNALED": frozenset(),
+    "libc.WTERMSIG": frozenset(),
+    "libc.__errno_location": frozenset(),
+    "libc._exit": frozenset(),
+    "libc.c_long.from": frozenset(),
+    "libc.off_t.try_from": frozenset(),
+    "libc.pid_t.try_from": frozenset(),
+    "libc.clock_gettime": frozenset(),
+    "libc.close": frozenset({"fd"}),
+    "libc.dup2": frozenset({"fd"}),
+    "libc.poll": frozenset({"fd"}),
+    "libc.pipe": frozenset({"fd-out"}),
+    "libc.pipe2": frozenset({"fd-out"}),
+    "libc.isatty": frozenset({"fd"}),
+    "libc.tcgetattr": frozenset({"fd"}),
+    "libc.tcsetattr": frozenset({"fd"}),
+    "libc.send": frozenset({"fd"}),
+    "libc.getsockopt": frozenset({"fd"}),
+    "libc.munmap": frozenset(),
+    "libc.fork": frozenset(),
+    "libc.pause": frozenset(),
+    "libc.kill": frozenset(),
+    "libc.signal": frozenset(),
+    "libc.sigaction": frozenset(),
+    "libc.waitpid": frozenset(),
+    "libc.waitid": frozenset(),
+    "libc.setsid": frozenset(),
+    "libc.prctl": frozenset({"selector"}),
+    "libc.getppid": frozenset(),
+    "libc.geteuid": frozenset(),
+    "libc.getegid": frozenset(),
+    "libc.getresuid": frozenset(),
+    "libc.getresgid": frozenset(),
+    "libc.getgroups": frozenset(),
+    "libc.setgroups": frozenset(),
+    "libc.setresuid": frozenset(),
+    "libc.setresgid": frozenset(),
+    "libc.setfsgid": frozenset(),
+    "libc.setfsuid": frozenset(),
+    "libc.getrlimit": frozenset(),
+    "libc.setrlimit": frozenset(),
+    "libc.getrandom": frozenset(),
+    "libc.sysconf": frozenset(),
+    "libc.malloc_trim": frozenset(),
+    "libc.mallopt": frozenset(),
+    "libc.major": frozenset(),
+    "libc.minor": frozenset(),
+    "libc.makedev": frozenset(),
+    "libc.fanotify_init": frozenset({"fd-ret"}),
+    "libc.syscall.SYS_capget": frozenset(),
+    "libc.syscall.SYS_capset": frozenset(),
+    "libc.syscall.SYS_close_range": frozenset({"fd"}),
+    "libc.syscall.SYS_getgroups": frozenset(),
+    "libc.syscall.SYS_getresgid": frozenset(),
+    "libc.syscall.SYS_getresuid": frozenset(),
+    "libc.syscall.SYS_gettid": frozenset(),
+    "libc.syscall.SYS_membarrier": frozenset(),
+    "libc.syscall.SYS_pidfd_open": frozenset({"fd-ret"}),
+    "libc.syscall.SYS_pidfd_send_signal": frozenset({"fd"}),
+    "libc.syscall.SYS_tgkill": frozenset(),
+    "libc.syscall.SYS_prctl": frozenset({"selector"}),
+    "libc.syscall.SYS_prlimit64": frozenset(),
+    "libc.syscall.SYS_seccomp": frozenset({"selector"}),
+    "libc.syscall.SYS_setgroups": frozenset(),
+    "libc.syscall.SYS_setresgid": frozenset(),
+    "libc.syscall.SYS_setresuid": frozenset(),
+    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": frozenset({"fd-ret"}),
+    "libc.syscall.SYS_LANDLOCK_ADD_RULE": frozenset({"fd"}),
+    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": frozenset({"fd"}),
+    "libc.read": frozenset({"fd"}),
 }
 
 # #: Project-owned wrappers of the read APIs, found in the extractor
@@ -830,6 +931,9 @@ SELF_ROWS = {
     ("crates/shared/scopekit-procfs/src/metered.rs", 572): "metered::statx_path",
     ("crates/shared/scopekit-procfs/src/proc_dir.rs", 85): "proc_dir::ProcDir::open_at_root",
     ("crates/shared/scopekit-procfs/src/proc_dir.rs", 149): "proc_dir::ProcDir::open_entry",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 254): "metered::MeteredFile::read",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 266): "metered::MeteredFile",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 424): "metered::poll_ready_once",
 }
 
 KNOWN_CALL_TAGS = frozenset(
@@ -3658,6 +3762,13 @@ def main():
     for (sp, sl) in SELF_ROWS:
         if not any(r[0] == sp and r[1] == sl for r in records):
             fail(f"SELF_ROWS site {sp}:{sl} has no record (stale line?)")
+    for _sig in sorted(set(LIBC_NONFS_ALLOW) - set(LIBC_SIG)):
+        fail(f"exempt libc entry {_sig} lacks a LIBC_SIG record")
+    for _sig in sorted(LIBC_NONFS_ALLOW):
+        _dirty = set(LIBC_SIG.get(_sig, ())) & {"fd", "path", "selector"}
+        if _dirty:
+            fail(f"exempt libc entry {_sig} records dirty signature "
+                 f"roles {sorted(_dirty)} (row it in RESOLVED_API)")
 
     # --- 3b. test linkage (R1: parser targets) --------------------------------
     # --- 3c. R3 allowlist (non-parser targets) --------------------------------

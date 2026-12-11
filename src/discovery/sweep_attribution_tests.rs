@@ -8532,19 +8532,41 @@ fn d3b_strict_census_never_accepts_a_partial_count() {
 /// A stalled census (the 10 ms `within` budget) reports a timeout,
 /// distinct from entry, cap and syscall failures: only the timeout is
 /// retryable next pass, the rest fail closed (the v7.3.1-n34 trigger
-/// was a scheduling stall, not FD pressure). RED at base: every
-/// failure reports the same string; the fix types the timeout and
-/// this test asserts the typed split.
+/// was a scheduling stall, not FD pressure).
 #[test]
-#[ignore = "RED until the census-timeout fix lands; the fix commit un-ignores it"]
 fn d3b_census_timeout_reports_distinct_from_other_failures() {
     let entries = || [Ok::<_, ()>(()), Ok(()), Ok(())].into_iter();
-    let timeout = census_allowance(100, entries(), 4, || false).unwrap_err();
-    let entry_failure =
-        census_allowance(100, [Ok(()), Err(())].into_iter(), 4, || true).unwrap_err();
-    assert_ne!(
-        timeout, entry_failure,
-        "a scheduling stall must not read as an entry failure"
+    assert_eq!(
+        census_allowance_typed(100, entries(), 4, || false).unwrap_err(),
+        CensusError::Timeout,
+        "a scheduling stall is a timeout"
+    );
+    assert!(
+        matches!(
+            census_allowance_typed(100, [Ok(()), Err(())].into_iter(), 4, || true).unwrap_err(),
+            CensusError::Unavailable(_)
+        ),
+        "an entry failure fails closed"
+    );
+    assert!(
+        matches!(
+            census_allowance_typed(100, entries(), 3, || true).unwrap_err(),
+            CensusError::Unavailable(_)
+        ),
+        "a cap overrun fails closed"
+    );
+    // The legacy rendering stays uniform: existing refusal text is
+    // unchanged whichever way the census failed.
+    assert_eq!(CensusError::Timeout.to_string(), FD_CENSUS_REASON);
+}
+
+/// The per-census wall budget stays 10 ms per pass: timeouts are
+/// retried, never budgeted away by raising the constant.
+#[test]
+fn d3b_census_budget_stays_ten_milliseconds() {
+    assert_eq!(
+        FD_CENSUS_BUDGET_MS, 10,
+        "the census budget is per-pass and never raised"
     );
 }
 

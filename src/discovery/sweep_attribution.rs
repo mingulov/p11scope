@@ -1215,6 +1215,33 @@ const IMMEDIATE_FDS: usize = 3;
 pub(crate) const FD_RESOURCE_REASON: &str = "confirmation file-descriptor headroom is unavailable";
 pub(crate) const FD_CENSUS_REASON: &str = "identity file-descriptor census is unavailable";
 const FD_CENSUS_ENTRIES: usize = 65_536;
+/// Per-census wall budget in milliseconds, kept per pass and never
+/// raised: a host scheduling stall past it reports
+/// [`CensusError::Timeout`] (retryable next pass), never pressure.
+/// Pinned by `d3b_census_budget_stays_ten_milliseconds`.
+pub(crate) const FD_CENSUS_BUDGET_MS: u64 = 10;
+
+/// Why one strict FD census failed. A scheduling stall past the
+/// per-pass budget is retryable; every other failure fails closed.
+/// Both render as [`FD_CENSUS_REASON`] through the legacy `String`
+/// API, so existing refusal text is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CensusError {
+    /// The census overran [`FD_CENSUS_BUDGET_MS`] (host scheduling
+    /// stall, not FD exhaustion): refuse one query, retry next pass.
+    Timeout,
+    /// Entry, cap or syscall failure: fail closed.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for CensusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Timeout => f.write_str(FD_CENSUS_REASON),
+            Self::Unavailable(reason) => f.write_str(reason),
+        }
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -1243,65 +1270,93 @@ fn record_census_for_test() {
 
 /// A partial count never becomes an allowance. `within` also represents a
 /// unavailable clock or expired enclosing budget in injected callers.
-fn census_allowance<E>(
+/// A `within` failure is a [`CensusError::Timeout`]; every other failure
+/// is [`CensusError::Unavailable`].
+fn census_allowance_typed<E>(
     soft: usize,
     mut entries: impl Iterator<Item = Result<(), E>>,
     max_entries: usize,
     mut within: impl FnMut() -> bool,
-) -> Result<usize, String> {
+) -> Result<usize, CensusError> {
     let mut count = 0usize;
     while count < max_entries {
         if !within() {
-            return Err(FD_CENSUS_REASON.into());
+            return Err(CensusError::Timeout);
         }
         let entry = entries.next();
         if !within() {
-            return Err(FD_CENSUS_REASON.into());
+            return Err(CensusError::Timeout);
         }
         match entry {
             None => {
                 drop(entries);
                 let open = count
                     .checked_sub(1)
-                    .ok_or_else(|| FD_CENSUS_REASON.to_string())?;
+                    .ok_or_else(|| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
                 return Ok(soft.saturating_sub(open).saturating_sub(FD_RESERVE));
             }
-            Some(Err(_)) => return Err(FD_CENSUS_REASON.into()),
+            Some(Err(_)) => return Err(CensusError::Unavailable(FD_CENSUS_REASON.into())),
             Some(Ok(())) => count += 1,
         }
     }
-    Err(FD_CENSUS_REASON.into())
+    Err(CensusError::Unavailable(FD_CENSUS_REASON.into()))
+}
+
+/// A partial count never becomes an allowance. `within` also represents a
+/// unavailable clock or expired enclosing budget in injected callers.
+/// Legacy `String` rendering of [`census_allowance_typed`].
+fn census_allowance<E>(
+    soft: usize,
+    entries: impl Iterator<Item = Result<(), E>>,
+    max_entries: usize,
+    within: impl FnMut() -> bool,
+) -> Result<usize, String> {
+    census_allowance_typed(soft, entries, max_entries, within).map_err(|err| err.to_string())
 }
 
 impl SegmentPolicy {
     /// Strict opt-in census, bounded cooperatively by time and entry count.
     /// All current FDs, including an offered File, count here. The directory
     /// closes before returning; only its own one descriptor is removed.
-    pub(crate) fn try_snapshot(max_workers: usize, candidates: usize) -> Result<Self, String> {
+    /// A budget overrun is [`CensusError::Timeout`] (retryable); every
+    /// other failure is [`CensusError::Unavailable`] (fail closed).
+    pub(crate) fn try_snapshot_typed(
+        max_workers: usize,
+        candidates: usize,
+    ) -> Result<Self, CensusError> {
         #[cfg(test)]
         record_census_for_test();
         let started = std::time::Instant::now();
         let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
         // SAFETY: getrlimit initializes the writable limit on success.
         if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 {
-            return Err(FD_CENSUS_REASON.into());
+            return Err(CensusError::Unavailable(FD_CENSUS_REASON.into()));
         }
         // SAFETY: the successful getrlimit initialized limit.
         let soft = usize::try_from(unsafe { limit.assume_init() }.rlim_cur)
-            .map_err(|_| FD_CENSUS_REASON.to_string())?;
-        let census =
-            std::fs::read_dir("/proc/self/fd").map_err(|_| FD_CENSUS_REASON.to_string())?;
-        let headroom = census_allowance(
+            .map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
+        let census = std::fs::read_dir("/proc/self/fd")
+            .map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
+        let headroom = census_allowance_typed(
             soft,
             census.map(|entry| entry.map(|_| ())),
             FD_CENSUS_ENTRIES,
             || {
                 std::time::Instant::now()
                     .checked_duration_since(started)
-                    .is_some_and(|elapsed| elapsed <= std::time::Duration::from_millis(10))
+                    .is_some_and(|elapsed| {
+                        elapsed <= std::time::Duration::from_millis(FD_CENSUS_BUDGET_MS)
+                    })
             },
         )?;
         Ok(Self::from_headroom(headroom, max_workers, candidates))
+    }
+
+    /// Legacy `String` rendering of [`Self::try_snapshot_typed`]: every
+    /// failure reads [`FD_CENSUS_REASON`]. Callers that retry timeouts
+    /// use the typed form.
+    pub(crate) fn try_snapshot(max_workers: usize, candidates: usize) -> Result<Self, String> {
+        Self::try_snapshot_typed(max_workers, candidates).map_err(|err| err.to_string())
     }
 
     pub(crate) fn from_headroom(headroom: usize, max_workers: usize, candidates: usize) -> Self {

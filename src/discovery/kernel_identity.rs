@@ -16,7 +16,7 @@ use super::sweep_attribution::{
     ConfirmIo, Confirmation, IoResources, KnownKeyIndex, MappedIdentities, MemberProbe,
     prepare_confirmation, stat_unpinned_reserved,
 };
-use super::sweep_attribution::{ReservationOwner, SegmentPolicy, Slot};
+use super::sweep_attribution::{CensusError, ReservationOwner, SegmentPolicy, Slot};
 use crate::attach::identity_iter::{
     AnchorArena, Expect, OwnedRunError, ProbeError, RunKind, RunMode, ScopeBitmap, StrictIdentity,
     consume_owned_run, encode_tid_selector, iter_create, link_create_task_vma_tid_encoded, parse,
@@ -118,6 +118,11 @@ pub(crate) const AUTO_KERNEL_PROOF_PID_THRESHOLD: usize = 2_400;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AnchorDeny {
     FdHeadroom,
+    /// The offer's FD census overran its budget (host scheduling
+    /// stall): this offer alone is refused and the member retries
+    /// next pass; custody stays open and later offers re-take the
+    /// census, unlike hard census failures that close it.
+    CensusTimeout,
     AnchorCap,
     AnchorNotInstalled,
     CaptureWatched,
@@ -181,7 +186,14 @@ impl ExaminedCustody {
     }
 
     pub(crate) fn offer(&mut self, scan: u64, examined: ExaminedObject, file: File) -> bool {
-        self.offer_with_census(scan, examined, file, || SegmentPolicy::try_snapshot(0, 0))
+        self.offer_with_census(scan, examined, file, || SegmentPolicy::try_snapshot_typed(0, 0))
+    }
+
+    /// Why one offer was refused, if it was: the witness reads this
+    /// after a refused offer to report a timeout stage instead of a
+    /// pressure stage. `None` when the offer was admitted.
+    pub(crate) fn deny_for(&self, scan: u64, key: ObjectKey) -> Option<AnchorDeny> {
+        self.missing.get(&(scan, key)).copied()
     }
 
     fn fail(&mut self) {
@@ -233,7 +245,7 @@ impl ExaminedCustody {
         scan: u64,
         examined: ExaminedObject,
         file: File,
-        census: impl FnOnce() -> Result<SegmentPolicy, String>,
+        census: impl FnOnce() -> Result<SegmentPolicy, CensusError>,
     ) -> bool {
         if self.failed || self.owner.examined_capacity() == 0 {
             self.missing
@@ -271,7 +283,16 @@ impl ExaminedCustody {
         });
         if !ledger_covers {
             match census() {
-                Err(_) => {
+                Err(CensusError::Timeout) => {
+                    // A stalled census is a scheduling transient, not FD
+                    // exhaustion: refuse this offer alone (the member
+                    // retries next pass) and keep custody open. No cache
+                    // update, so the next offer re-takes the census.
+                    self.missing
+                        .insert((scan, examined.key), AnchorDeny::CensusTimeout);
+                    return false;
+                }
+                Err(CensusError::Unavailable(_)) => {
                     self.fail();
                     self.missing
                         .insert((scan, examined.key), AnchorDeny::FdHeadroom);

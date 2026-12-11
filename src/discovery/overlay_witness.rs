@@ -16,13 +16,13 @@
 
 use crate::discovery::identity::{ExaminedObject, FileIdentity, MappedFile, PinnedObjects};
 use crate::discovery::kernel_identity::{
-    AnchorPass, ExaminedCustody, IdentitySession, KernelAnchorExclusions, KernelMemberProbe,
-    RunFailure,
+    AnchorDeny, AnchorPass, ExaminedCustody, IdentitySession, KernelAnchorExclusions,
+    KernelMemberProbe, RunFailure,
 };
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{
-    Confirmation, KnownKeyIndex, MemberProbe, OsConfirmIo, RangeProof, ReservationOwner,
-    SegmentPolicy, Slot, WitnessNoFallback,
+    CensusError, Confirmation, KnownKeyIndex, MemberProbe, OsConfirmIo, RangeProof,
+    ReservationOwner, SegmentPolicy, Slot, WitnessNoFallback,
 };
 use p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC;
 use p11scope_manifest::maps::ObjectKey;
@@ -293,10 +293,19 @@ pub(crate) enum WitnessStage {
     ExplicitUserspace,
     /// The anchor FD census failed.
     FdCensus,
+    /// The anchor FD census overran its budget (scheduling stall):
+    /// retryable next pass, unlike [`Self::FdCensus`].
+    FdCensusTimeout,
     /// The held file was refused as the witness anchor.
     AnchorOffer,
+    /// The held file was refused as the witness anchor because its FD
+    /// census overran its budget: retryable next pass.
+    AnchorOfferTimeout,
     /// The anchor reservation failed to reconcile.
     AnchorReconcile,
+    /// The anchor reservation census overran its budget: retryable
+    /// next pass.
+    AnchorReconcileTimeout,
     /// The witness generation counter overflowed.
     GenerationOverflow,
     /// The kernel run was lost before confirmation.
@@ -341,8 +350,11 @@ impl WitnessDiagnosis {
             WitnessStage::TargetOverdue => "target_overdue".to_string(),
             WitnessStage::ExplicitUserspace => "explicit_userspace".to_string(),
             WitnessStage::FdCensus => "fd_census".to_string(),
+            WitnessStage::FdCensusTimeout => "fd_census_timeout".to_string(),
             WitnessStage::AnchorOffer => "anchor_offer".to_string(),
+            WitnessStage::AnchorOfferTimeout => "anchor_offer_timeout".to_string(),
             WitnessStage::AnchorReconcile => "anchor_reconcile".to_string(),
+            WitnessStage::AnchorReconcileTimeout => "anchor_reconcile_timeout".to_string(),
             WitnessStage::GenerationOverflow => "generation_overflow".to_string(),
             WitnessStage::ConfirmationLost => "confirmation_lost".to_string(),
             WitnessStage::TargetExited => "target_exited".to_string(),
@@ -392,8 +404,18 @@ impl WitnessDiagnosis {
                 "explicit userspace disables the kernel witness".to_string()
             }
             WitnessStage::FdCensus => "file-descriptor census unavailable".to_string(),
+            WitnessStage::FdCensusTimeout => {
+                "file-descriptor census timed out; retryable next pass".to_string()
+            }
             WitnessStage::AnchorOffer => "held file refused as witness anchor".to_string(),
+            WitnessStage::AnchorOfferTimeout => {
+                "held file refused as witness anchor by a census timeout; retryable next pass"
+                    .to_string()
+            }
             WitnessStage::AnchorReconcile => "witness anchor reservation failed".to_string(),
+            WitnessStage::AnchorReconcileTimeout => {
+                "witness anchor reservation census timed out; retryable next pass".to_string()
+            }
             WitnessStage::GenerationOverflow => "witness generation counter exhausted".to_string(),
             WitnessStage::ConfirmationLost => "kernel run lost before confirmation".to_string(),
             WitnessStage::TargetExited => "target process exited before confirmation".to_string(),
@@ -429,6 +451,31 @@ fn decided(verdict: WitnessVerdict) -> WitnessOutcome {
     WitnessOutcome {
         verdict,
         diagnosis: None,
+    }
+}
+
+/// The witness stage for a census-family failure: a timeout (a
+/// scheduling stall, retryable next pass) reports its own stage per
+/// site, while pressure and hard failures keep the legacy stage. Pure
+/// mapping, unit-tested; every census call site reports through it.
+fn census_failure_stage(
+    timeout: WitnessStage,
+    legacy: WitnessStage,
+    err: &CensusError,
+) -> WitnessStage {
+    match err {
+        CensusError::Timeout => timeout,
+        CensusError::Unavailable(_) => legacy,
+    }
+}
+
+/// The witness stage for a refused anchor offer: a timeout refusal
+/// (the offer's census stalled) reports its own stage, every other
+/// refusal (pressure, cap, lease) keeps the legacy stage.
+fn offer_failure_stage(deny: Option<AnchorDeny>) -> WitnessStage {
+    match deny {
+        Some(AnchorDeny::CensusTimeout) => WitnessStage::AnchorOfferTimeout,
+        _ => WitnessStage::AnchorOffer,
     }
 }
 
@@ -701,9 +748,15 @@ fn prove_original_file_inner(
         Ok(None) => return unavailable(WitnessStage::CaptureDeadline),
         Err(stage) => return unavailable(stage),
     };
-    let owner = match SegmentPolicy::try_snapshot(0, 0) {
+    let owner = match SegmentPolicy::try_snapshot_typed(0, 0) {
         Ok(policy) => ReservationOwner::for_examined(policy, 1),
-        Err(_) => return unavailable(WitnessStage::FdCensus),
+        Err(err) => {
+            return unavailable(census_failure_stage(
+                WitnessStage::FdCensusTimeout,
+                WitnessStage::FdCensus,
+                &err,
+            ));
+        }
     };
     let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
     let scan = custody.begin_scan();
@@ -713,13 +766,19 @@ fn prove_original_file_inner(
         key_is_identity: held.key_is_identity(key),
     };
     if !custody.offer(scan, examined, anchor) {
-        return unavailable(WitnessStage::AnchorOffer);
+        return unavailable(offer_failure_stage(custody.deny_for(scan, examined.key)));
     }
-    let reconciled = (|| {
-        let policy = SegmentPolicy::try_snapshot(1, 1).ok()?;
-        custody.reconcile(policy).ok()
-    })();
-    if reconciled.is_none() {
+    let policy = match SegmentPolicy::try_snapshot_typed(1, 1) {
+        Ok(policy) => policy,
+        Err(err) => {
+            return unavailable(census_failure_stage(
+                WitnessStage::AnchorReconcileTimeout,
+                WitnessStage::AnchorReconcile,
+                &err,
+            ));
+        }
+    };
+    if custody.reconcile(policy).is_err() {
         return unavailable(WitnessStage::AnchorReconcile);
     }
     let pins = PinnedObjects::empty();
@@ -962,6 +1021,83 @@ mod tests {
     #[test]
     fn budget_size_is_pinned() {
         assert_eq!(OVERLAY_WITNESS_QUERIES_PER_SCAN, 8);
+    }
+
+    /// Census timeouts report their own stage per site (retryable),
+    /// while pressure and hard failures keep the legacy stage
+    /// (fail-closed): the two causes are never conflated in logs or
+    /// gaps.
+    #[test]
+    fn census_timeouts_report_timeout_stages() {
+        let timeout = CensusError::Timeout;
+        let hard = CensusError::Unavailable("injected".into());
+        for (timeout_stage, legacy_stage) in [
+            (WitnessStage::FdCensusTimeout, WitnessStage::FdCensus),
+            (
+                WitnessStage::AnchorOfferTimeout,
+                WitnessStage::AnchorOffer,
+            ),
+            (
+                WitnessStage::AnchorReconcileTimeout,
+                WitnessStage::AnchorReconcile,
+            ),
+        ] {
+            assert_eq!(
+                census_failure_stage(timeout_stage, legacy_stage, &timeout),
+                timeout_stage,
+                "a stall reports the timeout stage"
+            );
+            assert_eq!(
+                census_failure_stage(timeout_stage, legacy_stage, &hard),
+                legacy_stage,
+                "a hard failure keeps the legacy stage"
+            );
+        }
+        assert_eq!(
+            offer_failure_stage(Some(AnchorDeny::CensusTimeout)),
+            WitnessStage::AnchorOfferTimeout,
+            "a timed-out offer reports the timeout stage"
+        );
+        for deny in [
+            None,
+            Some(AnchorDeny::FdHeadroom),
+            Some(AnchorDeny::AnchorCap),
+            Some(AnchorDeny::AnchorNotInstalled),
+            Some(AnchorDeny::CaptureWatched),
+        ] {
+            assert_eq!(
+                offer_failure_stage(deny),
+                WitnessStage::AnchorOffer,
+                "a non-timeout refusal keeps the legacy stage: {deny:?}"
+            );
+        }
+    }
+
+    /// The timeout stages carry machine tokens and plain-words notes
+    /// that name the retry: exact strings, no pids or paths.
+    #[test]
+    fn timeout_stages_carry_tokens_and_retry_notes() {
+        for (stage, token) in [
+            (WitnessStage::FdCensusTimeout, "fd_census_timeout"),
+            (WitnessStage::AnchorOfferTimeout, "anchor_offer_timeout"),
+            (
+                WitnessStage::AnchorReconcileTimeout,
+                "anchor_reconcile_timeout",
+            ),
+        ] {
+            let diagnosis = WitnessDiagnosis { stage };
+            assert_eq!(diagnosis.stage_token(), token);
+            let note = diagnosis.note();
+            assert!(
+                (note.contains("timed out") || note.contains("timeout"))
+                    && note.contains("retryable next pass"),
+                "the note names the stall and the retry: {note}"
+            );
+            assert!(
+                !note.contains("42") && !note.contains('/'),
+                "notes name no pids or paths: {note}"
+            );
+        }
     }
 
     #[test]

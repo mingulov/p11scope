@@ -571,7 +571,7 @@ fn d3b_offer_census_is_bounded_sticky_and_sees_admitted_growth() {
     );
     let (file, failed) = opened(dir.path(), "failed.so");
     assert!(!custody.offer_with_census(scan, failed, file, || Err(
-        "injected read/entry/deadline failure".into()
+        CensusError::Unavailable("injected read/entry failure".into())
     )));
     assert!(!fd_open(fd));
     assert_eq!(owner.examined_for_test().0, 0);
@@ -601,12 +601,8 @@ fn d3b_cap_losing_offer_does_not_enumerate_fds() {
 /// A census timeout refuses one offer without closing custody: the
 /// stalled 10 ms census is a scheduling transient, not FD exhaustion,
 /// so the member retries next pass while the rest of this pass keeps
-/// its anchors (the v7.3.1-n34 trigger). RED at base: every census
-/// error closes custody, so the later offer refuses and the held
-/// anchor is dropped; the fix types the timeout and refuses only the
-/// one offer, and this test passes the typed timeout.
+/// its anchors (the v7.3.1-n34 trigger).
 #[test]
-#[ignore = "RED until the census-timeout fix lands; the fix commit un-ignores it"]
 fn d3b_offer_census_timeout_refuses_one_offer_without_closing_custody() {
     let dir = tempfile::tempdir().unwrap();
     let mut custody = custody(2, BTreeMap::new());
@@ -623,10 +619,13 @@ fn d3b_offer_census_timeout_refuses_one_offer_without_closing_custody() {
     let scan = custody.begin_scan();
     let (file, stalled) = opened(dir.path(), "stalled.so");
     assert!(
-        !custody.offer_with_census(scan, stalled, file, || Err(
-            "injected census timeout".into()
-        )),
+        !custody.offer_with_census(scan, stalled, file, || Err(CensusError::Timeout)),
         "a timed-out census refuses its own offer"
+    );
+    assert_eq!(
+        custody.deny_for(scan, stalled.key),
+        Some(AnchorDeny::CensusTimeout),
+        "the refusal names the timeout for the witness stage"
     );
     assert!(
         !custody.failed(),
@@ -6438,7 +6437,7 @@ fn custody_recensus_failure_still_closes_custody() {
         let (file, examined) = opened(dir.path(), &format!("growth-{index}.so"));
         let took = custody.offer_with_census(scan, examined, file, || {
             calls.set(calls.get() + 1);
-            Err("injected census failure".into())
+            Err(CensusError::Unavailable("injected census failure".into()))
         });
         if !took {
             failed_key = Some(examined.key);

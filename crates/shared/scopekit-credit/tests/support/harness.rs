@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Verbatim transcriptions of the in-tree pacing logic at base
-//! `85a4fb307`, for differential testing only.
+//! `656260c35`, for differential testing only.
 //!
 //! The in-tree functions are `pub(crate)`, so this crate's tests cannot
 //! link them (and must not touch `src/`). Each item below copies the
@@ -9,7 +9,7 @@
 //! same types, same saturation, same short-circuits — and the corpus
 //! records its outputs. Re-verify every transcription against its cited
 //! lines before trusting a green differential; the line numbers are for
-//! base `85a4fb307`.
+//! base `656260c35`.
 
 #![allow(dead_code)]
 
@@ -344,10 +344,10 @@ impl HolderT {
 // --- D8/D9: FoldStride + cert_unit -------------------------------------------
 ///
 /// `FoldStride::{new, spend_within, unit}`
-/// (`src/discovery/inventory_coordinator.rs:2240-2264`) and `cert_unit`
-/// (`src/inventory/mod.rs:10276-10281`), minus the test-hook fire (the
+/// (`src/discovery/inventory_coordinator.rs:2274-2296`) and `cert_unit`
+/// (`src/inventory/dashboard_run.rs:603-609`), minus the test-hook fire (the
 /// hook has its own tests; the stride tests run without the
-/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`:2231`).
+/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`:2264`).
 #[derive(Debug, Clone, Copy)]
 pub struct FoldT {
     pub used: u64,
@@ -420,7 +420,7 @@ impl JointT {
 /// (`src/inventory/capture.rs:3633-3638`), the seal-batch
 /// `if *remaining == 0 ... *remaining -= 1`
 /// (`src/semantics_key_use.rs:1636-1876`), and the cadence stage gate
-/// (`src/semantic_capture.rs:2731-2743`). Runs `rounds` iterations
+/// (`src/semantic_capture.rs:2733-2745`). Runs `rounds` iterations
 /// with `advance_ms` added to the clock before each deadline check;
 /// returns (iterations run, samples).
 pub fn retained_loop_t(
@@ -652,7 +652,7 @@ impl UnboundedT {
 
 // --- D20: ParseBudget::node (diff/input.rs:601-612) ----------------------------
 /// Transcribed from `ParseBudget::node`
-/// (`src/inventory/diff/input.rs:605-612`).
+/// (`src/inventory/diff/input.rs:627-634`).
 #[derive(Debug, Clone, Copy)]
 pub struct ParseT {
     pub nodes: usize,
@@ -675,7 +675,7 @@ impl ParseT {
 
 // --- D22: ReadyBudget::exhausted (run.rs:13653-13680) --------------------------
 /// Transcribed from `ReadyBudget::{tick, exhausted}`
-/// (`src/run.rs:13659-13679`). `DRAIN_TICK_MAX_RECORDS = 16384`,
+/// (`src/run/account_tick.rs:675-694`). `DRAIN_TICK_MAX_RECORDS = 16384`,
 /// `DRAIN_TICK_WALL = 50 ms` (`:13639-13640`).
 #[derive(Debug, Clone, Copy)]
 pub struct ReadyT {
@@ -724,13 +724,13 @@ pub fn reclaim_t(work: usize) -> Option<usize> {
 }
 
 /// `quantum = work.min(STRIDE)` slicing
-/// (`inventory_coordinator.rs:4250/4277`, `machine.rs:3010/...`).
+/// (`inventory_coordinator.rs:2947/2974`, `machine.rs:3010/...`).
 pub fn quantum_t(work: usize, stride: usize) -> usize {
     work.min(stride)
 }
 
 /// `ensure!(work <= QUANTUM)` pre-sized quanta
-/// (`semantic_capture.rs:2309`).
+/// (`semantic_capture.rs:2311`).
 pub fn quantum_admit_t(work: usize, quantum: usize) -> bool {
     work <= quantum
 }

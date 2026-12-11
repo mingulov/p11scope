@@ -9,7 +9,7 @@ corpus inputs.
 
 ## Method
 
-Base `85a4fb307` is extracted to scratch (`git archive`, never
+Base `656260c35` is extracted to scratch (`git archive`, never
 committed) with a temporary in-crate test-only harness:
 
 - one `#[cfg(test)]` shim per privacy domain (a child module sees its
@@ -38,7 +38,14 @@ Run: `cargo test -p p11scope --lib oracle_ -- --nocapture` in scratch
 (through `p11-lock`; the lib-test route). The run is executed three
 times and the sorted `ORACLE|` lines must be byte-identical (this
 guards the timing-sensitive paths); `tests/corpus/oracle.txt` is the
-committed capture. `scripts/merge_oracle.py --check` diffs oracle
+committed capture.
+
+Base history: the capture was first taken at `85a4fb307` and the shims
+re-anchored to `656260c35` after the M1 split (only the drain-tick
+shim moved declaration files, to `src/run/account_tick.rs`). Every
+oracle-pinned item is token-identical between the two bases — modulo
+`fn` → `pub(super) fn` visibility on `cert_unit` and `ReadyBudget` —
+so the committed capture equals a fresh capture at `656260c35`. `scripts/merge_oracle.py --check` diffs oracle
 against recorded corpora field by field (any mismatch means the
 transcription or the oracle is wrong — investigate, never merge
 blindly); `--write` replaces recorded outcomes with oracle outcomes.
@@ -70,9 +77,9 @@ vectors); sample fields marked keep stay transcription-counted.
 | ready | real `tick()` + `exhausted()` with backdated starts + 16384/50ms asserts | FULL (3x stability-verified) |
 | unpaced | real `UnboundedProbeBudget::{expired,spend}` | FULL (verdicts only; neither side counts) |
 | retained | pattern (`while remaining > 0` + deadline break, `capture.rs:3633-3638`, seal `-= 1` sites) | INSPECTION (5 lines, cited) |
-| cadence | pattern (`*budget < cost` gate + `-= cost`, `semantic_capture.rs:3185-3189`) | INSPECTION (3 lines, cited) |
+| cadence | pattern (`*budget < cost` gate + `-= cost`, `semantic_capture.rs:3187-3191`) | INSPECTION (3 lines, cited) |
 | intake | pattern (`.take(64)` + deadline break, `member_stop.rs:785-790`) | INSPECTION (cited) |
-| work | patterns (`work == 0`, `min`, `<=`, `plan.rs:10610`, `coordinator:4250`, `semantic_capture.rs:2309`) | INSPECTION (single expressions, cited) |
+| work | patterns (`work == 0`, `min`, `<=`, `plan/conservative_drain.rs:44`, `coordinator:2947`, `semantic_capture.rs:2311`) | INSPECTION (single expressions, cited) |
 
 Rows-counter reconstruction (`rows64`): the real loop counts a row,
 then gates, then calls `find`, so exactly one counted row can go
@@ -89,13 +96,15 @@ The `oracle/` directory beside this file commits the exact shim
 sources plus a line-by-line application table (`oracle/README.md`),
 so the capture is reproducible without the (deleted) scratch tree:
 
-1. `git archive 85a4fb307 | tar -x -C <scratch>`; copy
+1. `git archive 656260c35 | tar -x -C <scratch>`; copy
    `crates/shared/scopekit-credit/tests/corpus/*.txt` to
    `<scratch>/oracle_inputs/`.
 2. Apply the shims per `oracle/README.md` (all scratch-only).
 3. `cargo test -p p11scope --lib oracle_ -- --nocapture`, three times;
    `diff` the sorted `ORACLE|` lines (must be byte-identical).
-4. `scripts/merge_oracle.py --check` (must be clean) then `--write`.
-   The join is keyed by (case, input), so the committed sorted capture
-   `tests/corpus/oracle.txt` is itself directly checkable, and the
-   `api_guards::oracle_merge_check_is_clean` test pins that on every run.
+4. From the crate dir, `python3 -I scripts/merge_oracle.py --check
+   tests/corpus/oracle.txt` (must be clean) then `--write` with the same
+   capture path. The join is keyed by (case, input), so the committed
+   sorted capture `tests/corpus/oracle.txt` is itself directly
+   checkable, and the `api_guards::oracle_merge_check_is_clean` test
+   pins that on every run.

@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Oracle (D16): real find_line end to end. Applied to a scratch copy of base 85a4fb307 only;
+//! Oracle (D16): real find_line end to end. Applied to a scratch copy of base 656260c35 only;
 //! never to product source. See oracle/README.md.
 
 use super::{find_line, CHUNK_BYTES, MAX_ROW_BYTES};

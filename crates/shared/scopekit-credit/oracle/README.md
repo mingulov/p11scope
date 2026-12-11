@@ -4,10 +4,10 @@
 
 The `src/.../oracle_*.rs` files beside this note are the exact
 test-only harness sources used to capture `../tests/corpus/oracle.txt`
-from base `85a4fb307`. They compile only as in-module shims (they use
+from base `656260c35`. They compile only as in-module shims (they use
 `super::` for private items); to re-apply:
 
-1. `git archive 85a4fb307 | tar -x -C <scratch>`; copy
+1. `git archive 656260c35 | tar -x -C <scratch>`; copy
    `tests/corpus/*.txt` to `<scratch>/oracle_inputs/`.
 2. Copy each file below to the same relative path in scratch and append
    its declaration line to the target file (all scratch-only, never
@@ -28,7 +28,7 @@ from base `85a4fb307`. They compile only as in-module shims (they use
 | `src/inventory/oracle_provider_info.rs` | `src/inventory/provider_info.rs` | `#[cfg(test)]` + `#[path = "oracle_provider_info.rs"] mod oracle_provider_info;` |
 | `src/process/oracle_metered_io.rs` | `src/process/metered_io.rs` | `#[cfg(test)]` + `#[path = "oracle_metered_io.rs"] mod oracle_metered_io;` |
 | `src/inventory/diff/oracle_input.rs` | `src/inventory/diff/input.rs` | `#[cfg(test)]` + `#[path = "oracle_input.rs"] mod oracle_input;` |
-| `src/oracle_run_ready.rs` | `src/run.rs` | `#[cfg(test)]` + `#[path = "oracle_run_ready.rs"] mod oracle_run_ready;` |
+| `src/run/oracle_run_ready.rs` | `src/run/account_tick.rs` | `#[cfg(test)]` + `#[path = "oracle_run_ready.rs"] mod oracle_run_ready;` |
 | `src/inventory/oracle_cert.rs` | `src/inventory/mod.rs` | `#[cfg(test)]` + `#[path = "oracle_cert.rs"] mod oracle_cert;` |
 
 3. `cargo test -p p11scope --lib oracle_ -- --nocapture`, three times;

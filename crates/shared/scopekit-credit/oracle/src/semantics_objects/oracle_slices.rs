@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Oracle (D2): real recovery-slice credit. Applied to a scratch copy of base 85a4fb307 only;
+//! Oracle (D2): real recovery-slice credit. Applied to a scratch copy of base 656260c35 only;
 //! never to product source. See oracle/README.md.
 
 use super::credit::Credit;

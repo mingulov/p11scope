@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Raw scratch-oracle capture (base 85a4fb307, 3x stability-verified).
+# Raw scratch-oracle capture (taken at 85a4fb307, 3x stability-verified;
+# re-verified at 656260c35 by item-identity, see ORACLE.md).
 # One ORACLE|<case>|<input>|<outcome> line per executed vector, sorted.
 # SKIP marks vectors the oracle cannot execute (time travel); see ORACLE.md.
 ORACLE|cert|steps=0|v= used=0 polls=0

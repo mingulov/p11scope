@@ -18,9 +18,9 @@
 pub enum PostDebitSite {
     /// The joint machine's post-debit spends (`machine.rs`, 34 sites).
     JointMachine,
-    /// The linked-discovery pump's share spends (`inventory/mod.rs:9003`).
+    /// The linked-discovery pump's share spends (`inventory/terminal.rs:1332`).
     LinkedDiscoveryPump,
-    /// The drain-tick quantum spends (`run.rs:13687`).
+    /// The drain-tick quantum spends (`run/account_tick.rs:702`).
     ReadyTick,
     /// The Singles retry post-gate charge (`capture.rs:2088`).
     InfoRetryCharge,
@@ -52,14 +52,14 @@ pub enum UnpacedReason {
 #[non_exhaustive]
 pub enum DebtSite {
     /// Collected-retirement trait defaults that ignore their allowance
-    /// (`engine.rs:5126-5159`).
+    /// (`engine/retire.rs:1936-1969`).
     EngineRetirementDefault,
-    /// The take-refresh sweep default (`semantics.rs:876`).
+    /// The take-refresh sweep default (`semantics.rs:1041`).
     TakeRefreshDefault,
     /// The joint-machine I/O defaults (`machine.rs:375-431`).
     JointMachineDefault,
-    /// The uncharged retired-ID scan (`engine.rs:16535`), which needs an
-    /// index, not a wrapper.
+    /// The uncharged retired free-list scan (`engine/views.rs:133`), paced
+    /// over passes; the maintained held set stays, so no new index.
     RetiredIdScan,
 }
 

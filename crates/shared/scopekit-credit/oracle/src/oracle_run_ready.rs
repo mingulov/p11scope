@@ -1,13 +1,14 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Oracle (D22): real drain-tick exhaustion. Applied to a scratch copy of base 85a4fb307 only;
+//! Oracle (D22): real drain-tick exhaustion. Applied to a scratch copy of base 656260c35 only;
 //! never to product source. See oracle/README.md.
 //! Elapsed time is controlled by backdating `start`; the oracle runs
 //! three times and the merge requires byte-identical outputs, so a
 //! timing flake (only possible within ~1ms below a wall) would surface
 //! as instability rather than a silent golden.
 
-use super::{ReadyBudget, DRAIN_TICK_MAX_RECORDS, DRAIN_TICK_WALL};
+use super::ReadyBudget;
+use super::super::account_display::{DRAIN_TICK_MAX_RECORDS, DRAIN_TICK_WALL};
 use crate::oracle_common::{emit, fields, load};
 use std::time::Duration;
 

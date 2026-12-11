@@ -53453,11 +53453,10 @@ fn fresh_first_selection_rescues_a_newcomer_group_below_the_cut() {
 /// next pass: fresh-first diverts the caller shape-group's single rep
 /// to the never-scanned member (pid 264), and the skip set must not
 /// prune it as a stable non-rep (the v7.3.1-n34 anti-healing: no deep
-/// scan, no pin, zero witness queries, permanent loss). RED at base:
-/// the skip set takes no scanned set yet, so it prunes 264; the fix
-/// threads the tiers-scanned set through and 264 scans.
+/// scan, no pin, zero witness queries, permanent loss). The tiers
+/// prove pid 6 decoded while 264 never did, so the rep survives and
+/// re-decodes next pass.
 #[test]
-#[ignore = "RED until the skip-set fix lands; the fix commit un-ignores it"]
 fn never_scanned_selection_rep_survives_the_skip_set() {
     fn map_entry(path: &str, inode: u64) -> MapEntry {
         MapEntry {
@@ -53498,7 +53497,8 @@ fn never_scanned_selection_rep_survives_the_skip_set() {
             Some(2640)
         }
     };
-    let skip = crate::inspect_system::unchanged_skip_set(&sweep, &priors, live);
+    let scanned = tiers.scanned_equivalent();
+    let skip = crate::inspect_system::unchanged_skip_set(&sweep, &priors, live, &scanned);
     assert!(
         !skip.contains(&264),
         "the never-scanned rep must survive to re-decode: {skip:?}"

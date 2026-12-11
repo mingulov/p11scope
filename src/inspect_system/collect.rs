@@ -394,8 +394,9 @@ impl Collection {
 /// Prior-pass memory for the cross-pass deep-scan skip. `digests` maps
 /// pid -> (generation start-time, sweep-snapshot digest) from the last
 /// applied pass. A selected member whose snapshot digest and live
-/// generation both match is confirmed, not deep-scanned: its mappings
-/// are byte-identical to a pass that already decoded them, so a rescan
+/// generation both match, and whose pid the pass cursor already saw
+/// decoded, is confirmed, not deep-scanned: its mappings are
+/// byte-identical to a pass that already decoded them, so a rescan
 /// could only repeat the same findings. `mapper_groups` groups the
 /// members that mapped a watch-feeding object last pass by prior
 /// catalog object index (opaque per-pass ids, replaced wholesale);
@@ -454,21 +455,28 @@ pub(crate) fn digest_maps_snapshot(entries: &[MapEntry]) -> u64 {
     hash
 }
 
-/// The swept pids proven unchanged since the priors: snapshot digest
-/// matches and the live generation equals the recorded one, minus one
-/// representative per prior watch-feeding object group (the smallest
-/// stable pid in the group re-decodes, so the object is pinned this
-/// pass and its stable peers confirm as maps matches). Every other pid
-/// scans: representatives, changed maps, recycled pids, unreadable
-/// generations, and members the prior pass never saw. `generation`
-/// reads the live start-time (a miss or mismatch refuses the skip);
-/// it is read once per swept pid. A group with no live stable member
-/// contributes no representative (its mappers exited, remapped, or
-/// were never selected); those members scan on their own mismatch.
+/// The swept pids proven unchanged since the priors AND proven decoded
+/// by an earlier pass: snapshot digest matches, the live generation
+/// equals the recorded one, and the pid is in `scanned` (the pass
+/// cursor's tiers-scanned set) — minus one representative per prior
+/// watch-feeding object group (the smallest stable scanned pid in the
+/// group re-decodes, so the object is pinned this pass and its stable
+/// scanned peers confirm as maps matches). Unchanged alone never
+/// skips: a member the priors never saw decoded (a pass-0 refusal, a
+/// newcomer) scans on its own mismatch even when its maps are
+/// byte-identical, so no later pass treats "unchanged" as "decoded".
+/// Every other pid scans: representatives, never-scanned members,
+/// changed maps, recycled pids, unreadable generations, and members
+/// the prior pass never saw. `generation` reads the live start-time
+/// (a miss or mismatch refuses the skip); it is read once per swept
+/// pid. A group with no live stable scanned member contributes no
+/// representative (its mappers exited, remapped, were never selected,
+/// or were never scanned); those members scan on their own mismatch.
 pub(crate) fn unchanged_skip_set(
     sweep: &[(u32, Vec<MapEntry>)],
     priors: &ScanPriors,
     generation: impl Fn(u32) -> Option<u64>,
+    scanned: &BTreeSet<u32>,
 ) -> BTreeSet<u32> {
     if priors.digests.is_empty() {
         return BTreeSet::new();
@@ -479,6 +487,9 @@ pub(crate) fn unchanged_skip_set(
         .collect();
     let mut stable = BTreeSet::new();
     for (pid, entries) in sweep {
+        if !scanned.contains(pid) {
+            continue;
+        }
         let Some((Some(start), digest)) = priors.digests.get(pid) else {
             continue;
         };
@@ -670,11 +681,13 @@ pub(super) fn collect_members_identity(
     };
 
     // Cross-pass deep-scan skip: selected members whose maps digest and
-    // live generation both match the prior pass leave the deep-scan
-    // selection and flow through the confirm path as unselected members
-    // (their mappings are byte-identical to decoded ones). Under the cap
-    // no sweep ran, so nothing skips. Selection order is untouched: the
-    // filter only drops proven-unchanged members from its output.
+    // live generation both match the prior pass, and whose pid the pass
+    // cursor already saw decoded, leave the deep-scan selection and flow
+    // through the confirm path as unselected members (their mappings are
+    // byte-identical to decoded ones). Members never scanned stay
+    // selected and re-decode. Under the cap no sweep ran, so nothing
+    // skips. Selection order is untouched: the filter only drops
+    // proven-unchanged members from its output.
     let digests: BTreeMap<u32, u64> = sweep
         .iter()
         .map(|(pid, entries)| (*pid, digest_maps_snapshot(entries)))
@@ -698,9 +711,13 @@ pub(super) fn collect_members_identity(
             .filter(|(pid, _)| selected_set.contains(pid))
             .map(|(pid, entries)| (*pid, entries.clone()))
             .collect();
-        let skip = unchanged_skip_set(&candidates, priors, |pid| {
-            crate::process::process_start_time(pid).ok()
-        });
+        let scanned = tiers.scanned_equivalent();
+        let skip = unchanged_skip_set(
+            &candidates,
+            priors,
+            |pid| crate::process::process_start_time(pid).ok(),
+            &scanned,
+        );
         if !skip.is_empty() {
             progress!(
                 "p11scope: skipping {} unchanged members (maps identical since the prior pass)...",

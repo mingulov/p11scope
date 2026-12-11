@@ -7138,6 +7138,14 @@ mod maps_skip_tests {
         ]
     }
 
+    /// Every swept pid counts as tiers-scanned: these unit tests pin the
+    /// digest, generation and group gates, so the scanned gate stays open
+    /// and each test fails only on its own condition. The scanned gate
+    /// itself is pinned by `never_scanned_stable_members_are_never_skipped`.
+    fn scanned_all(sweep: &[(u32, Vec<MapEntry>)]) -> BTreeSet<u32> {
+        sweep.iter().map(|(pid, _)| *pid).collect()
+    }
+
     #[test]
     fn identical_snapshots_digest_equal() {
         assert_eq!(
@@ -7229,7 +7237,7 @@ mod maps_skip_tests {
         let prior = priors(&[(4242, Some(77), digest)]);
         let live = |pid: u32| if pid == 4242 { Some(77) } else { None };
         assert_eq!(
-            unchanged_skip_set(&sweep, &prior, live),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)),
             BTreeSet::from([4242]),
             "only the proven-unchanged member skips"
         );
@@ -7244,7 +7252,7 @@ mod maps_skip_tests {
         let prior = priors(&[(4242, Some(77), digest)]);
         let live = |_: u32| Some(77);
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "a dlopen must rescan even with matching generation"
         );
     }
@@ -7256,7 +7264,7 @@ mod maps_skip_tests {
         let prior = priors(&[(4242, Some(77), digest)]);
         let live = |_: u32| Some(78);
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "pid reuse must rescan even with identical maps"
         );
     }
@@ -7268,7 +7276,7 @@ mod maps_skip_tests {
         let prior = priors(&[(4242, Some(77), digest)]);
         let live = |_: u32| None;
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "an unverifiable generation must rescan"
         );
     }
@@ -7278,12 +7286,13 @@ mod maps_skip_tests {
         let sweep = vec![(4242, snapshot())];
         let live = |_: u32| Some(77);
         assert!(
-            unchanged_skip_set(&sweep, &ScanPriors::empty(), live).is_empty(),
+            unchanged_skip_set(&sweep, &ScanPriors::empty(), live, &scanned_all(&sweep))
+                .is_empty(),
             "first passes scan everything"
         );
         let prior = priors(&[(1111, Some(77), digest_maps_snapshot(&snapshot()))]);
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "a newcomer pid must scan"
         );
     }
@@ -7295,7 +7304,7 @@ mod maps_skip_tests {
         let prior = priors(&[(4242, None, digest)]);
         let live = |_: u32| Some(77);
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "a prior pass that never read the generation proves nothing"
         );
     }
@@ -7348,7 +7357,7 @@ mod maps_skip_tests {
         );
         let live = |pid: u32| if pid == 4242 { Some(77) } else { Some(78) };
         assert_eq!(
-            unchanged_skip_set(&sweep, &prior, live),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)),
             BTreeSet::from([4243]),
             "a lone representative must re-decode every pass it is selected"
         );
@@ -7372,7 +7381,7 @@ mod maps_skip_tests {
             _ => Some(79),
         };
         assert_eq!(
-            unchanged_skip_set(&sweep, &prior, live),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)),
             BTreeSet::from([4243, 4244]),
             "one representative re-decodes per watch-feeding object; stable peers skip"
         );
@@ -7388,7 +7397,7 @@ mod maps_skip_tests {
         );
         let live = |pid: u32| if pid == 4242 { Some(77) } else { Some(78) };
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "each watch-feeding object keeps its own decoder"
         );
     }
@@ -7400,7 +7409,7 @@ mod maps_skip_tests {
         let prior = grouped_priors(&[(4243, Some(78), digest)], &[(0, &[4242, 4243])]);
         let live = |_: u32| Some(78);
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "the last live stable mapper must re-decode (its exit peer proves nothing)"
         );
     }
@@ -7417,7 +7426,7 @@ mod maps_skip_tests {
         );
         let live = |pid: u32| if pid == 4242 { Some(77) } else { Some(78) };
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "a remapped member scans; the stable peer represents the object"
         );
     }
@@ -7432,7 +7441,7 @@ mod maps_skip_tests {
         );
         let live = |pid: u32| if pid == 4242 { Some(777) } else { Some(78) };
         assert!(
-            unchanged_skip_set(&sweep, &prior, live).is_empty(),
+            unchanged_skip_set(&sweep, &prior, live, &scanned_all(&sweep)).is_empty(),
             "pid reuse scans; the stable peer represents the object"
         );
     }
@@ -7442,11 +7451,9 @@ mod maps_skip_tests {
     /// would treat "unchanged" as "decoded" and the provider would
     /// never be re-examined (the v7.3.1-n34 overlay miss: pid 264
     /// refused on pass 0, stable, pruned as a non-rep every later
-    /// pass). RED at base: the skip set takes no scanned set yet, so
-    /// the stable peer skips; the fix threads the tiers-scanned set
-    /// through and this test passes it with 264 excluded.
+    /// pass). The tiers-scanned set carries the proof: pid 6 decoded,
+    /// pid 264 never did.
     #[test]
-    #[ignore = "RED until the skip-set fix lands; the fix commit un-ignores it"]
     fn never_scanned_stable_members_are_never_skipped() {
         let digest = digest_maps_snapshot(&snapshot());
         // Pid 6 decoded the provider last pass (the mapper-group rep);
@@ -7464,7 +7471,8 @@ mod maps_skip_tests {
                 Some(2640)
             }
         };
-        let skip = unchanged_skip_set(&sweep, &prior, live);
+        let scanned = BTreeSet::from([6]);
+        let skip = unchanged_skip_set(&sweep, &prior, live, &scanned);
         assert!(
             !skip.contains(&264),
             "a never-scanned stable member must re-decode, not skip: {skip:?}"
@@ -7815,10 +7823,10 @@ mod maps_skip_tests {
         };
         use std::collections::BTreeSet;
 
-        let scanned = crate::discovery::scan_pass::MemberTiers::default();
+        let first_tiers = crate::discovery::scan_pass::MemberTiers::default();
         // Cap 1 forces the sweep on any multi-process host (the skip needs
         // sweep snapshots) and keeps the test to one deep scan per run.
-        let run = |priors: &ScanPriors| {
+        let run = |priors: &ScanPriors, tiers: &crate::discovery::scan_pass::MemberTiers| {
             let mut timings = StageTimings::new();
             let mut table = crate::discovery::handle_table::HandleTable::new(1000);
             collect_members_identity(
@@ -7829,15 +7837,27 @@ mod maps_skip_tests {
                 false,
                 CaptureWorkBudget::default(),
                 false,
-                &scanned,
+                tiers,
                 priors,
                 &mut table,
                 false,
             )
             .0
         };
-        let first = run(&ScanPriors::empty());
+        let first = run(&ScanPriors::empty(), &first_tiers);
         assert!(!first.selected.is_empty(), "first pass must select members");
+        // A steady-state second pass: every swept member was examined
+        // before, so the tiers prove decoding and the skip plumbing is
+        // what this test exercises (the scanned gate itself is pinned by
+        // the unit tests above).
+        let tiers = crate::discovery::scan_pass::MemberTiers {
+            examined: first
+                .sweep_for_test()
+                .iter()
+                .map(|(pid, _)| *pid)
+                .collect(),
+            ..Default::default()
+        };
         let priors = ScanPriors {
             digests: first
                 .digests_for_test()
@@ -7849,9 +7869,10 @@ mod maps_skip_tests {
                 .collect::<BTreeMap<_, _>>(),
             mapper_groups: BTreeMap::new(),
         };
-        let second = run(&priors);
+        let second = run(&priors, &tiers);
         let live = |pid: u32| crate::process::process_start_time(pid).ok();
-        let skip = unchanged_skip_set(second.sweep_for_test(), &priors, live);
+        let scanned = tiers.scanned_equivalent();
+        let skip = unchanged_skip_set(second.sweep_for_test(), &priors, live, &scanned);
         assert!(
             !skip.is_empty(),
             "stable system pids must skip; sweep sizes {} -> {}",
@@ -7867,7 +7888,7 @@ mod maps_skip_tests {
             second.sweep_for_test(),
             second.sweep_unavailable_for_test(),
             1,
-            &scanned,
+            &tiers,
         );
         let expected: Vec<u32> = full.into_iter().filter(|pid| !skip.contains(pid)).collect();
         assert_eq!(

@@ -48666,10 +48666,11 @@ mod maps_skip_memory_tests {
             12 => Some(120),
             _ => Some(130),
         };
+        let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
         for pass in 0u64..4 {
             coordinator.passes = pass;
             let priors = coordinator.priors_for_collection();
-            let skip = unchanged_skip_set(&sweep, &priors, live);
+            let skip = unchanged_skip_set(&sweep, &priors, live, &scanned);
             assert_eq!(
                 skip.len(),
                 3,
@@ -48720,10 +48721,11 @@ mod maps_skip_memory_tests {
             12 => Some(120),
             _ => Some(130),
         };
+        let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
         for (pass, reproving) in [(0u64, 12u32), (1, 13), (2, 10), (3, 11)] {
             coordinator.passes = pass;
             let priors = coordinator.priors_for_collection();
-            let skip = unchanged_skip_set(&sweep, &priors, live);
+            let skip = unchanged_skip_set(&sweep, &priors, live, &scanned);
             let expected: BTreeSet<u32> = [10, 11, 12, 13]
                 .into_iter()
                 .filter(|pid| *pid != reproving)
@@ -48757,11 +48759,12 @@ mod maps_skip_memory_tests {
             [(42, (Some(420), digest))].into_iter().collect(),
         ));
         let live = |_: u32| Some(420);
+        let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
         let mut reproofs = 0;
         for pass in 0u64..4 {
             coordinator.passes = pass;
             let priors = coordinator.priors_for_collection();
-            if !unchanged_skip_set(&sweep, &priors, live).contains(&42) {
+            if !unchanged_skip_set(&sweep, &priors, live, &scanned).contains(&42) {
                 reproofs += 1;
             }
         }
@@ -48800,11 +48803,12 @@ mod maps_skip_memory_tests {
             [(42, (Some(420), digest))].into_iter().collect(),
         ));
         let live = |_: u32| Some(420);
+        let scanned: BTreeSet<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
         for pass in 0u64..4 {
             coordinator.passes = pass;
             let priors = coordinator.priors_for_collection();
             assert!(
-                !unchanged_skip_set(&sweep, &priors, live).contains(&42),
+                !unchanged_skip_set(&sweep, &priors, live, &scanned).contains(&42),
                 "a dlopen must rescan on pass {pass} (new mappings never wait for the backstop)"
             );
         }

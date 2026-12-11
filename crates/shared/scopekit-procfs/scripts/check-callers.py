@@ -2275,6 +2275,7 @@ class FileModel:
         self.masked = blank_strings_comments(self.text)
         self.masked_lines = self.masked.split("\n")
         toks = list(tokenize(self.text))
+        self._brace_toks = toks
         self.depth_at = [0] * (len(self.lines) + 1)
         d, ti = 0, 0
         for ln in range(len(self.lines)):
@@ -2360,10 +2361,14 @@ class FileModel:
                     break
             resolved.append((name, start, end))
         self.fn_spans = resolved
-        # `#[cfg(test)]` statements nested inside functions (depth-0 items
-        # are handled above): the attributed statement is test code. A
-        # nested `fn` attributes its whole span; anything else attributes
-        # the next non-blank line only.
+        # `#[cfg(test)]` nested below depth 0 (depth-0 items are
+        # handled above): the attributed construct is test code. The
+        # extent comes from the shared brace token stream (no new
+        # parser): block-bodied constructs (mod/impl/fn/blocks) run
+        # through the matching close brace, anything else through the
+        # terminating `;`. Fallbacks mark minimally: an
+        # under-marked test line surfaces as a loud MISSING row, while
+        # over-marking would silently hide a product site.
         for i, line in enumerate(self.masked_lines):
             if not line.strip().startswith("#[cfg(test)]"):
                 continue
@@ -2371,20 +2376,36 @@ class FileModel:
             if self.depth_at[i] == 0:
                 continue
             j = i + 1
-            while j < len(self.masked_lines) and not self.masked_lines[j].strip():
+            while j < len(self.masked_lines) and (
+                    not self.masked_lines[j].strip()
+                    or self.masked_lines[j].strip().startswith("#")):
                 j += 1
             if j >= len(self.masked_lines):
                 continue
-            mfn = re.match(r"(pub(\([^)]*\))?\s+)?fn\s+([A-Za-z0-9_]+)", self.masked_lines[j].strip())
-            if mfn:
-                for _name, start, end in self.fn_spans:
-                    if start == j + 1:
-                        self.test_spans.append((start, end))
-                        break
+            self.test_spans.append((i + 1, self._attr_extent(j)))
+
+    def _attr_extent(self, j0):
+        """1-based end line of the item/statement starting at 0-based j0."""
+        off = 0
+        for k in range(j0):
+            off += len(self.masked_lines[k]) + 1
+        obrace = self.masked.find("{", off)
+        osemi = self.masked.find(";", off)
+        if obrace != -1 and (osemi == -1 or obrace < osemi):
+            rel = 0
+            for b, ln in self._brace_toks:
+                if ln < j0:
+                    continue
+                if b == "{":
+                    rel += 1
                 else:
-                    self.test_spans.append((j + 1, j + 1))
-            else:
-                self.test_spans.append((j + 1, j + 1))
+                    rel -= 1
+                    if rel == 0:
+                        return ln + 1
+            return j0 + 1
+        if osemi != -1:
+            return self.masked.count("\n", 0, osemi) + 1
+        return j0 + 1
 
     def is_test_line(self, lno):
         if TEST_PATH.search(self.path):

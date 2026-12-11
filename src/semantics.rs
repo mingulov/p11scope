@@ -849,6 +849,85 @@ mod corrective_tests {
         assert_eq!(state.semantic_evidence().auth_state_ambiguities, 1);
     }
 
+    /// A successful context-specific `C_LoginUser` (user type 2) is the
+    /// v3 spelling of the exempt `C_Login`/2 case: it authenticates one
+    /// operation context and must preserve every session's operations
+    /// on the slot — never the slot-wide clear a normal login applies.
+    #[test]
+    #[ignore = "wrong-data B116: 0.8.x urgent candidate"]
+    fn context_specific_login_user_preserves_slot_operations() {
+        let p = plan(&["C_OpenSession", "C_SignInit", "C_Sign", "C_LoginUser"]);
+        let process = ProcessKey::from_pid(100);
+        let mut state = State::new(&p);
+        state.observe(&open(&p, 7, 3));
+        state.observe(&open(&p, 9, 3));
+        state.observe(&mechanism(&p, "C_SignInit", 9, 1, 0));
+        assert!(
+            state
+                .active_ops
+                .contains_key(&(process, sess(9), operation::SIGN))
+        );
+        let mut login = event(&p, "C_LoginUser", 7, 0);
+        login.user_type = 2;
+        state.observe(&login);
+        assert!(
+            state
+                .active_ops
+                .contains_key(&(process, sess(9), operation::SIGN)),
+            "a context-specific C_LoginUser on session 7 must not clear session 9's operation"
+        );
+        assert_eq!(state.semantic_evidence().auth_state_ambiguities, 0);
+    }
+
+    /// A `C_AsyncComplete` names only the function, never the async id,
+    /// so two detached operations of one function owned by one session
+    /// make the completion ambiguous: it is refused as an orphan with
+    /// both records kept — never applied to the first match.
+    #[test]
+    #[ignore = "wrong-data B118: 0.8.x urgent candidate"]
+    fn ambiguous_async_completion_refuses_instead_of_completing_first() {
+        let p = plan(&[
+            "C_OpenSession",
+            "C_SignInit",
+            "C_AsyncGetID",
+            "C_AsyncComplete",
+        ]);
+        let sign_init = crate::kinds::function_id("C_SignInit").unwrap();
+        let mut state = State::new(&p);
+        state.observe(&open(&p, 7, 3));
+        state.observe(&mechanism(&p, "C_SignInit", 7, 0x101, CkRv::PENDING.0));
+        let mut first_id = event(&p, "C_AsyncGetID", 7, CkRv::OK.0);
+        first_id.target_function = sign_init;
+        first_id.async_value = 42;
+        state.observe(&first_id);
+        state.observe(&mechanism(&p, "C_SignInit", 7, 0x102, CkRv::PENDING.0));
+        let mut second_id = event(&p, "C_AsyncGetID", 7, CkRv::OK.0);
+        second_id.target_function = sign_init;
+        second_id.async_value = 43;
+        state.observe(&second_id);
+        assert_eq!(
+            state.detached.len(),
+            2,
+            "two async ids of one function on one session"
+        );
+        assert_eq!(state.pending_at_end(), 2);
+
+        let mut complete = event(&p, "C_AsyncComplete", 7, CkRv::OK.0);
+        complete.target_function = sign_init;
+        complete.async_value = CkRv::OK.0;
+        state.observe(&complete);
+        assert_eq!(
+            state.detached.len(),
+            2,
+            "an ambiguous completion keeps both records"
+        );
+        assert_eq!(state.semantic_evidence().async_orphans, 1);
+        assert!(
+            state.mechanisms().is_empty(),
+            "an ambiguous completion publishes neither operation"
+        );
+    }
+
     #[test]
     fn close_finalize_pid_reuse_and_fork_copy_only_proven_state() {
         let p = plan_with_fork(

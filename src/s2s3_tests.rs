@@ -1475,6 +1475,32 @@ fn s2s3_stale_origin_and_dependency_fences_unreadable_inputs_stay_unknown() {
     );
 }
 
+/// An unreadable `C_FindObjects` result names its lost output with an
+/// `OutputUnreadable` gap — like a truncated result does — instead of
+/// dropping the find silently with a complete-looking observation.
+#[test]
+#[ignore = "wrong-data B118: 0.8.x urgent candidate"]
+fn unreadable_find_reports_an_output_gap() {
+    let mut h = Hist::qualified();
+    let _open = h.run(1, open_in(slot(SLOT1)), 2, ok().session_out(SA));
+    let unreadable_find = h.begin(7, call("C_FindObjects").on(SA));
+    let mut done = ok();
+    done.found = FindResult::Unreadable;
+    h.done(unreadable_find, 8, done);
+    let effects = h.settle(8);
+    assert!(first_observed(&effects, unreadable_find).is_empty());
+    assert!(
+        effects.effects.iter().any(|effect| matches!(
+            effect,
+            ObjectEffect::Gap {
+                reason: ObjectGap::OutputUnreadable
+            }
+        )),
+        "an unreadable find must name its lost output: {:?}",
+        effects.effects
+    );
+}
+
 // ---------------------------------------------------------------------------
 // destroy_other_session_scope (D1/D2)
 // ---------------------------------------------------------------------------

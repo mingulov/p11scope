@@ -8645,3 +8645,71 @@ mod bind_collection_strict_tests {
         drop(dir);
     }
 }
+
+/// Wrong-data B196: an aimed `inspect --system` capture (a `--module`
+/// hint, or the pid-collect path) admits first-come under
+/// [`AdmissionScope::Named`](crate::plan::AdmissionScope), so its JSON
+/// `admission.scope` must read "named" — never the hardcoded "shared".
+#[cfg(test)]
+mod wrongdata_b196_scope_tests {
+    use super::*;
+
+    fn empty_catalog() -> Catalog {
+        Catalog {
+            scan_status: "complete",
+            lowering: None,
+            enumerated: 0,
+            selected: 0,
+            scanned: 0,
+            maps_matched: 0,
+            unexamined: 0,
+            unexamined_objects: 0,
+            snapshots_unavailable: 0,
+            attribution_losses: BTreeMap::new(),
+            cap: MAX_SCAN_PIDS,
+            scan_ms: 0,
+            wall_ms: None,
+            processes: Vec::new(),
+            objects: Vec::new(),
+            relationships: Vec::new(),
+            admission: AdmissionSummary {
+                uncorroborated_candidates: 0,
+                module_ambiguous: 0,
+                admitted: 0,
+                partial: 0,
+                refused: 0,
+                unresolved: 0,
+            },
+            skipped: Vec::new(),
+            notes: Vec::new(),
+            explanation: None,
+            excluded: Vec::new(),
+            exclude_inputs: Vec::new(),
+            stage_timings: StageTimings::new(),
+            sweep_digests: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    #[ignore = "wrong-data B196: 0.8.x urgent candidate"]
+    fn inspect_system_json_reports_named_scope_for_aimed_captures() {
+        let hints = vec![PathBuf::from("/opt/provider.so")];
+        assert_eq!(
+            collector_admission_scope(&hints, false),
+            AdmissionScope::Named,
+            "a --module hint aims the capture at first-come admission"
+        );
+        assert_eq!(
+            collector_admission_scope(&[], true),
+            AdmissionScope::Named,
+            "the pid-collect path is always aimed"
+        );
+        // `render_json` takes only the catalog, which carries no scope,
+        // so every aimed catalog renders "shared" today.
+        let document = render_json(&empty_catalog());
+        assert_eq!(
+            document["admission"]["scope"], "named",
+            "aimed admission must be reported, not the shared default: {document}"
+        );
+    }
+}

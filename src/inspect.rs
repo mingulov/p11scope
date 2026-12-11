@@ -1002,6 +1002,31 @@ mod tests {
         assert_eq!(plain["identity"]["sha256"], "sha-u", "{plain}");
     }
 
+    /// A one-sided pin gap under a copy-up pair key never publishes the
+    /// opposite layer's digest as this row's identity: the lower row
+    /// with only the upper pin held reads unknown (null), not "sha-u".
+    #[test]
+    #[ignore = "wrong-data B117: 0.8.x urgent candidate"]
+    fn inspect_json_leaves_one_sided_copy_up_identity_unknown() {
+        use crate::discovery::identity::test_fixture::real_scan_pin;
+        let dir = tempfile::tempdir().unwrap();
+        let upper = dir.path().join("upper.so");
+        std::fs::write(&upper, b"upper").unwrap();
+        let pins = real_scan_pin(&upper, None, 1, "sha-u");
+        assert_eq!(pins.pinned().count(), 1);
+        let key = pins.pinned().next().unwrap().key;
+        assert!(
+            !pins.pinned().next().unwrap().pre_copy_up,
+            "fixture must hold only the upper side"
+        );
+        let lower_row = module_json(&copyup_module(key, Some(0)), &pins);
+        assert_eq!(lower_row["layer"], "pre_copy_up", "{lower_row}");
+        assert!(
+            lower_row["identity"]["sha256"].is_null(),
+            "a lower row without its own pin must not publish the upper digest: {lower_row}"
+        );
+    }
+
     /// Verbose inspect text marks the lower file's row; the concise
     /// one-line-per-provider summary shows the same counts unmarked.
     #[test]

@@ -1710,6 +1710,30 @@ mod tests {
         assert_eq!(calls, 30);
     }
 
+    /// Authorized and unauthorized rows never fold together: one
+    /// function in one file across an authorization boundary (for
+    /// example two exec generations, one with standard-layout proof
+    /// and one without) stays two rows, so unauthorized counts are
+    /// never published under an authorized row.
+    #[test]
+    #[ignore = "wrong-data B72: 0.8.x urgent candidate"]
+    fn merge_slot_reports_keeps_authorized_and_unauthorized_rows_apart() {
+        let mut authorized =
+            merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
+        authorized.semantic_authorized = true;
+        let unauthorized = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        assert!(
+            !unauthorized.semantic_authorized,
+            "fixture must be the unauthorized side"
+        );
+        let merged = merge_slot_reports(vec![authorized, unauthorized]);
+        assert_eq!(merged.len(), 2, "two authorizations stay two rows");
+        assert_eq!(merged[0].calls, 10);
+        assert!(merged[0].semantic_authorized);
+        assert_eq!(merged[1].calls, 20);
+        assert!(!merged[1].semantic_authorized);
+    }
+
     #[test]
     fn historical_shared_slot_counts_stay_unattributed_after_one_owner_survives() {
         let target = crate::discovery::identity::PinnedObjectId(10);

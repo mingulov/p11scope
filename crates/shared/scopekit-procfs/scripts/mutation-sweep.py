@@ -735,6 +735,10 @@ D2F = [
      '    "libc.poll": frozenset(),\n',
      '    "libc.poll": frozenset({0}),\n',
      ["unpinned reader", "process.rs::poll_pidfd_once"]),
+    ("D105", CHECKER,
+     '    "libc.getsockopt": frozenset(),\n',
+     '    "libc.getsockopt": frozenset({0}),\n',
+     ["unpinned reader", "root_fence_runtime.rs::accept_owned"]),
 ]
 
 # D2G: position mutants that share a flaggable caller with a D2F
@@ -781,9 +785,7 @@ Q = [
     # from self; the textual heuristic missed the flow).
     # Q8 moved to D104: poll{0} moves process::poll_pidfd_once
     # (target derives from params through locals).
-    ("Q9", CHECKER,
-     '    "libc.getsockopt": frozenset(),\n',
-     '    "libc.getsockopt": frozenset({0}),\n'),
+    # Q9 moved to D105: getsockopt{0} moves accept_owned.
     ("Q10", CHECKER,
      '    "libc.syscall.SYS_prctl": frozenset(),\n',
      '    "libc.syscall.SYS_prctl": frozenset({1}),\n'),

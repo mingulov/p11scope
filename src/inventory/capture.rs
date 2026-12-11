@@ -3452,12 +3452,13 @@ fn collect_off_thread_inner<T: Send + 'static>(
     let worker = match worker {
         Ok(worker) => worker,
         Err(error) => {
-            if let Some(cause) = abandon_trigger(deadline, stop) {
+            if abandon_trigger(deadline, stop).is_some() {
                 // A stop or deadline already pends and no worker exists to
-                // detach: abandon at once instead of running a possibly
-                // wedged read inline on the loop thread.
-                let _ = crate::sink::try_stderr_line(&abandon_collection_line(cause, grace));
-                return CollectionOutcome::Abandoned(cause);
+                // detach: refuse at once as a spawn failure (never a wedged
+                // worker: nothing ran and no bound elapsed) instead of
+                // running a possibly wedged read inline on the loop thread.
+                let _ = crate::sink::try_stderr_line(&spawn_failed_line(&error));
+                return CollectionOutcome::SpawnFailed;
             }
             if !inline_on_spawn_failure {
                 // No trigger pends, but one could land mid-run: refuse
@@ -7862,8 +7863,9 @@ mod wedged_collection_tests {
 
     #[test]
     fn direct_spawn_failure_abandons_at_once_when_a_stop_pends() {
-        // No worker exists to detach: a pending stop abandons without
-        // running the (possibly wedged) job inline on the loop thread.
+        // No worker exists to detach: a pending stop refuses at once as a
+        // spawn failure (never a wedged worker) without running the
+        // (possibly wedged) job inline on the loop thread.
         let ran = Arc::new(AtomicBool::new(false));
         let outcome = worker_spawn_test::fail_next({
             let ran = Arc::clone(&ran);
@@ -7884,11 +7886,8 @@ mod wedged_collection_tests {
             }
         });
         assert!(
-            matches!(
-                outcome,
-                CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop)
-            ),
-            "spawn failure with a pending stop abandons at once"
+            matches!(outcome, CollectionOutcome::SpawnFailed),
+            "spawn failure with a pending stop refuses at once as a spawn failure"
         );
         assert!(!ran.load(Ordering::SeqCst), "the job never ran inline");
     }

@@ -13,8 +13,6 @@ use std::io::Read;
 // ---------------------------------------------------------------------------
 
 mod oracle_pure {
-    use std::path::{Path, PathBuf};
-
     // scan.rs:7191
     pub fn unescape_mountinfo_field(field: &str) -> String {
         field
@@ -25,7 +23,7 @@ mod oracle_pure {
     }
 
     // fanotify.rs:690
-    pub fn unescape_mountinfo(field: &str) -> PathBuf {
+    pub fn unescape_mountinfo(field: &str) -> std::path::PathBuf {
         use std::os::unix::ffi::OsStringExt;
         let mut out = Vec::with_capacity(field.len());
         let bytes = field.as_bytes();
@@ -47,7 +45,7 @@ mod oracle_pure {
                 index += 1;
             }
         }
-        PathBuf::from(std::ffi::OsString::from_vec(out))
+        std::path::PathBuf::from(std::ffi::OsString::from_vec(out))
     }
 
     // identity.rs:1301
@@ -103,7 +101,7 @@ mod oracle_pure {
     }
 
     // scan.rs:7207
-    pub fn overlay_row_for(mountinfo: &str, merged: &Path) -> Option<(String, String)> {
+    pub fn overlay_row_for(mountinfo: &str, merged: &std::path::Path) -> Option<(String, String)> {
         let merged_str = merged.to_string_lossy();
         let mut best: Option<(usize, String, String)> = None;
         for line in mountinfo.lines() {
@@ -132,7 +130,7 @@ mod oracle_pure {
             } else {
                 continue;
             };
-            if Path::new(rel)
+            if std::path::Path::new(rel)
                 .components()
                 .any(|component| component == std::path::Component::ParentDir)
             {
@@ -197,8 +195,8 @@ mod oracle_pure {
     // scan.rs:7292
     pub fn lower_rooted_candidates_from_mountinfo(
         mountinfo: &str,
-        merged: &Path,
-    ) -> Vec<(PathBuf, PathBuf)> {
+        merged: &std::path::Path,
+    ) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
         let Some((super_opts, rel)) = overlay_row_for(mountinfo, merged) else {
             return Vec::new();
         };
@@ -210,11 +208,11 @@ mod oracle_pure {
         }
         let mut out = Vec::new();
         for lower in lowers {
-            let root = PathBuf::from(&lower);
+            let root = std::path::PathBuf::from(&lower);
             let candidate = root.join(&rel);
             if !out
                 .iter()
-                .any(|(_, known): &(PathBuf, PathBuf)| *known == candidate)
+                .any(|(_, known): &(std::path::PathBuf, std::path::PathBuf)| *known == candidate)
             {
                 out.push((root, candidate));
             }
@@ -223,7 +221,7 @@ mod oracle_pure {
     }
 
     // scan.rs:7277
-    pub fn lower_candidates_from_mountinfo(mountinfo: &str, merged: &Path) -> Vec<PathBuf> {
+    pub fn lower_candidates_from_mountinfo(mountinfo: &str, merged: &std::path::Path,) -> Vec<std::path::PathBuf> {
         lower_rooted_candidates_from_mountinfo(mountinfo, merged)
             .into_iter()
             .map(|(_, candidate)| candidate)
@@ -233,11 +231,11 @@ mod oracle_pure {
     // scan.rs:7395
     pub fn upper_rooted_candidate_from_mountinfo(
         mountinfo: &str,
-        merged: &Path,
-    ) -> Option<(PathBuf, PathBuf)> {
+        merged: &std::path::Path,
+    ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
         let (super_opts, rel) = overlay_row_for(mountinfo, merged)?;
         let upper = overlay_upperdir(&super_opts)?;
-        let root = PathBuf::from(&upper);
+        let root = std::path::PathBuf::from(&upper);
         let candidate = root.join(&rel);
         Some((root, candidate))
     }

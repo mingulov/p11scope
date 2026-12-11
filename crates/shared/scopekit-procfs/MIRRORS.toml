@@ -1,0 +1,363 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#
+# Mirror contract for `scopekit-procfs`: one row per old item the crate
+# replaces that has a frozen copy. Checked by
+# `scripts/dev/mirror-check.py` (schema 1): the old item and the copy
+# must be token-identical (comments and whitespace removed, visibility
+# ignored), and the rows must equal the CALLERS.md ported-item list
+# both ways. Ported items without rows (no frozen copy yet) fail as
+# missing-row until the lane freezes a verbatim oracle and adds the
+# row; see the mirror-check lane report for that list.
+# (fix5: the 7 RESPELL rows from the mirror lane's patch are resolved:
+# 6 respelled verbatim, 1 (`parse_probed_maps_line`) blocked — the
+# cfg-gated old item cannot be frozen verbatim in this featureless
+# test crate without breaking the build; needs a mirror-lane
+# contract decision. See the row comment.)
+
+schema = 1
+crate = "scopekit-procfs"
+
+[[mirrors]]
+# BLOCKED (fix5): the cfg cannot be spelled verbatim: this test crate
+# has no `identify` feature, so the attribute breaks the build (E0425 +
+# unexpected_cfgs, proven). Needs a mirror-lane contract decision
+# (recorded-row conversion or cfg normalization exemption).
+old_file = "crates/manifest/src/identity.rs"
+item = "parse_probed_maps_line"
+copy_file = "tests/differential_maps.rs"
+copy_item = "oracle::parse_probed_maps_line"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/maps.rs"
+item = "mapped_path"
+copy_file = "tests/differential_maps.rs"
+copy_item = "oracle::mapped_path"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/maps.rs"
+item = "parse_maps"
+copy_file = "tests/differential_maps.rs"
+copy_item = "oracle::parse_maps"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity.rs"
+item = "mount_super_options"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::mount_super_options"
+deltas = ["F1"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity.rs"
+item = "mount_super_options_for_tmpfs_device"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::mount_super_options_for_tmpfs_device"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity.rs"
+item = "tmpfs_row_super_options_for_device"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::tmpfs_row_super_options_for_device"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/pause.rs"
+item = "parse_task_start"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::parse_task_start"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/pause.rs"
+item = "parse_task_state"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::parse_task_state"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MAPS_CEILING_REASON"
+copy_file = "tests/differential_maps.rs"
+copy_item = "oracle::MAPS_CEILING_REASON"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MAPS_ENTRY_CEILING_REASON"
+copy_file = "tests/differential_maps.rs"
+copy_item = "oracle::MAPS_ENTRY_CEILING_REASON"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MAX_MOUNTINFO_BYTES"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MAX_MOUNTINFO_BYTES"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MAX_MOUNTINFO_ENTRIES"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIES"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_BYTE_STRIDE"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MOUNTINFO_BYTE_STRIDE"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_CEILING_REASON"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MOUNTINFO_CEILING_REASON"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_ENTRY_CEILING_REASON"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MOUNTINFO_ENTRY_CEILING_REASON"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_STRIDE"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MOUNTINFO_STRIDE"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MapsReadBudget"
+copy_file = "tests/differential_maps.rs"
+copy_item = "oracle::MapsReadBudget"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MountinfoBound"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MountinfoBound"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MountinfoProgress"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MountinfoProgress"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MountinfoStep"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MountinfoStep"
+deltas = ["D4"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MountinfoUtf8"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::MountinfoUtf8"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "lower_candidates_from_mountinfo"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::lower_candidates_from_mountinfo"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "lower_rooted_candidates_from_mountinfo"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::lower_rooted_candidates_from_mountinfo"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "mountinfo_stop_parks"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_read::mountinfo_stop_parks"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "overlay_lowerdirs"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::overlay_lowerdirs"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "overlay_row_for"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::overlay_row_for"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "overlay_upperdir"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::overlay_upperdir"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "unescape_mountinfo_field"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::unescape_mountinfo_field"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "upper_rooted_candidate_from_mountinfo"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::upper_rooted_candidate_from_mountinfo"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/fanotify.rs"
+item = "unescape_mountinfo"
+copy_file = "tests/differential_mountinfo.rs"
+copy_item = "oracle_pure::unescape_mountinfo"
+deltas = ["F2"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/pidns.rs"
+item = "nspid_field"
+copy_file = "tests/differential_status.rs"
+copy_item = "oracle::nspid_field"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/pidns.rs"
+item = "nspid_is_container_init"
+copy_file = "tests/differential_status.rs"
+copy_item = "oracle::nspid_is_container_init"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/pidns.rs"
+item = "parse_nspid"
+copy_file = "tests/differential_status.rs"
+copy_item = "oracle::parse_nspid"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/pidns.rs"
+item = "parse_pid_ns_link"
+copy_file = "tests/differential_misc.rs"
+copy_item = "oracle::parse_pid_ns_link"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process.rs"
+item = "read_stat_bytes"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::read_stat_bytes"
+deltas = ["D1"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process.rs"
+item = "start_time_from_stat"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::start_time_from_stat"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process.rs"
+item = "stat_flags_from_stat_text"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::stat_flags_from_stat_text"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process.rs"
+item = "stat_pair_from_stat"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::stat_pair_from_stat"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process.rs"
+item = "stat_state_is_dead"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::stat_state_is_dead"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process.rs"
+item = "stat_state_live_word"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::stat_state_live_word"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process/metered_io.rs"
+item = "MAX_ROW_BYTES"
+copy_file = "tests/differential_metered.rs"
+copy_item = "oracle::MAX_ROW_BYTES"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process/metered_io.rs"
+item = "dirent_names"
+copy_file = "tests/differential_metered.rs"
+copy_item = "oracle::dirent_names"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process/metered_io.rs"
+item = "find_line"
+copy_file = "tests/differential_metered.rs"
+copy_item = "oracle::find_line"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/process/metered_io.rs"
+item = "read_record"
+copy_file = "tests/differential_metered.rs"
+copy_item = "oracle::read_record"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/timing.rs"
+item = "parse_io_bytes"
+copy_file = "tests/differential_status.rs"
+copy_item = "oracle::parse_io_bytes"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/timing.rs"
+item = "parse_stat_cpu_ms"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::parse_stat_cpu_ms"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/timing.rs"
+item = "parse_statm_rss_kb"
+copy_file = "tests/differential_stat.rs"
+copy_item = "oracle::parse_statm_rss_kb"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/timing.rs"
+item = "parse_status_hwm_kb"
+copy_file = "tests/differential_status.rs"
+copy_item = "oracle::parse_status_hwm_kb"
+state = "mirrored"

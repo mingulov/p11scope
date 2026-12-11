@@ -13,7 +13,8 @@ use scopekit_procfs::maps_read as reads;
 // ---------------------------------------------------------------------------
 
 mod oracle {
-    use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
+    use scopekit_procfs::maps::{Device, MapEntry, MappedPath, ObjectKey};
+    use std::path::PathBuf;
     use std::collections::BTreeSet;
     use std::io::Read;
 
@@ -118,8 +119,7 @@ mod oracle {
     }
 
     // crates/manifest/src/maps.rs:293
-    pub fn mapped_path(raw: &[u8]) -> scopekit_procfs::maps::MappedPath {
-        use scopekit_procfs::maps::MappedPath;
+    pub fn mapped_path(raw: &[u8]) -> MappedPath {
         let unusable = if raw.windows(4).any(|window| window == b"\\012") {
             Some("ambiguous \\012 pathname")
         } else if raw.ends_with(b" (deleted)") {
@@ -133,7 +133,7 @@ mod oracle {
             };
         }
         match std::str::from_utf8(raw) {
-            Ok(path) => MappedPath::Usable(std::path::PathBuf::from(path)),
+            Ok(path) => MappedPath::Usable(PathBuf::from(path)),
             Err(_) => MappedPath::Unusable {
                 reason: "non-UTF-8 pathname".into(),
             },

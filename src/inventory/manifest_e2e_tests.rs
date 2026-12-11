@@ -515,6 +515,59 @@ impl Drop for ScaleFailureEvidence {
     }
 }
 
+/// Copies of the churn cell's report, observer log, event stream and
+/// workload transcript exported to the runner's per-test evidence dir
+/// when the cell fails, so a CI red arrives root-caused. Armed at
+/// spawn time, disarmed on success; any early `ensure!` bail drops
+/// the guard and copies whatever exists. A missing file or an unset
+/// dir is silent: local runs without the runner keep only the
+/// workload dir.
+struct ChurnFailureEvidence {
+    inv: PathBuf,
+    observer: PathBuf,
+    events: PathBuf,
+    transcript: PathBuf,
+    done: bool,
+}
+
+impl ChurnFailureEvidence {
+    fn arm(inv: &Path, observer: &Path, events: &Path, transcript: &Path) -> Self {
+        Self {
+            inv: inv.to_path_buf(),
+            observer: observer.to_path_buf(),
+            events: events.to_path_buf(),
+            transcript: transcript.to_path_buf(),
+            done: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.done = true;
+    }
+}
+
+impl Drop for ChurnFailureEvidence {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        let Some(dir) = std::env::var_os("P11SCOPE_TASK4_EVIDENCE_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        for (src, name) in [
+            (&self.inv, "churn-inv.json"),
+            (&self.observer, "churn-observer.out"),
+            (&self.events, "churn-events.jsonl"),
+            (&self.transcript, "churn-mt_sign.out"),
+        ] {
+            if std::fs::copy(src, dir.join(name)).is_ok() {
+                println!("KEYOPS_CHURN evidence kept {name}");
+            }
+        }
+    }
+}
+
 /// Print the shed and scan-refusal reasons behind a scale run: every
 /// `semantic calls unrouted*` and `semantic scan refused` gap reason
 /// from the report, bounded to whole ASCII lines. Both arms print, so
@@ -4604,6 +4657,8 @@ fn key_ops_through_churn_inner(
     target.wait_for("READY ", Duration::from_secs(30))?;
     let pid = target.child.id();
     println!("{tag} workload spawned pid={pid}");
+    let mut churn_evidence =
+        ChurnFailureEvidence::arm(&out, &observer_out, &event_log, &workload_out);
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let churn = spawn_provider_churn(workload, module, std::sync::Arc::clone(&stop));
     let observer_log = std::fs::File::create(&observer_out)?;
@@ -4757,6 +4812,7 @@ fn key_ops_through_churn_inner(
     let verdict = judge_key_sizes_observations(observations, ledger_signs)
         .with_context(|| observer_evidence(&observer_out, &out, &format!("exited {status}")))?;
     println!("{tag} {verdict} ledger={ledger_signs} churn_modules={churn_modules}");
+    churn_evidence.disarm();
     Ok(())
 }
 

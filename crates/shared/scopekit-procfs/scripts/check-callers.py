@@ -430,6 +430,9 @@ LIBC_NONFS_ALLOW = {
     "libc.syscall.SYS_setgroups": "identity, no paths",
     "libc.syscall.SYS_setresgid": "identity, no paths",
     "libc.syscall.SYS_setresuid": "identity, no paths",
+    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": "sandbox ruleset fd, no paths",
+    "libc.syscall.SYS_LANDLOCK_ADD_RULE": "sandbox rule over fds, no path operands",
+    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": "sandbox self-restriction, no paths",
 }
 
 # #: Project-owned wrappers of the read APIs, found in the extractor

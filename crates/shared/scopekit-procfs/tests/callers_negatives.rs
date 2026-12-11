@@ -122,3 +122,153 @@ fn extractor_run_timeout_refuses() {
         "timeout refusal must print, got:\n{combined}"
     );
 }
+
+/// Scratch lane root with a fake tool tree: real `CALLERS.md`/`MIRRORS.toml`
+/// copies (so header parsing succeeds) plus a tool dir whose binary is
+/// NEWER than its sources. Removed on drop, on every exit path.
+struct FakeRoot {
+    root: PathBuf,
+}
+
+impl FakeRoot {
+    fn create(tag: &str) -> Self {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = std::env::temp_dir().join(format!(
+            "p11-fakeroot-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let lane = root.join("crates/shared/scopekit-procfs");
+        std::fs::create_dir_all(lane.join("scripts")).expect("fake lane dir");
+        std::fs::copy(
+            manifest.join("CALLERS.md"),
+            lane.join("CALLERS.md"),
+        )
+        .expect("copy CALLERS.md");
+        std::fs::copy(
+            manifest.join("MIRRORS.toml"),
+            lane.join("MIRRORS.toml"),
+        )
+        .expect("copy MIRRORS.toml");
+        let tool = root.join("crates/devtools/call-extract");
+        std::fs::create_dir_all(tool.join("src")).expect("fake src dir");
+        std::fs::create_dir_all(tool.join("target/debug")).expect("fake target dir");
+        std::fs::write(tool.join("Cargo.toml"), "[package]\nname = \"zz\"\n")
+            .expect("fake manifest");
+        std::fs::write(tool.join("src/x.rs"), "fn main() {}\n").expect("fake src");
+        let exe = tool.join("target/debug/call-extract");
+        std::fs::write(&exe, "").expect("fake exe");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perm = std::fs::metadata(&exe).expect("exe stat").permissions();
+            perm.set_mode(0o755);
+            std::fs::set_permissions(&exe, perm).expect("chmod exe");
+        }
+        // Sources old, binary new: the "fresh" shape a fast path would skip.
+        let old =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for p in [tool.join("Cargo.toml"), tool.join("src/x.rs")] {
+            let f = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&p)
+                .expect("open src");
+            f.set_modified(old).expect("age src");
+        }
+        Self { root }
+    }
+}
+
+impl Drop for FakeRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A `cargo` shadow that logs its invocation and "succeeds" without
+/// building anything. Removed on drop, on every exit path.
+struct StubCargo {
+    dir: PathBuf,
+    log: PathBuf,
+}
+
+impl StubCargo {
+    fn create(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "p11-stubcargo-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("stub dir");
+        let log = dir.join("invoked.log");
+        std::fs::write(
+            dir.join("cargo"),
+            format!("#!/bin/sh\necho invoked >> {}\nexit 0\n", log.display()),
+        )
+        .expect("write stub");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let stub = dir.join("cargo");
+            let mut perm = std::fs::metadata(&stub).expect("stub stat").permissions();
+            perm.set_mode(0o755);
+            std::fs::set_permissions(&stub, perm).expect("chmod stub");
+        }
+        Self { dir, log }
+    }
+
+    fn path_with_stub(&self) -> std::ffi::OsString {
+        let mut paths = vec![self.dir.clone()];
+        if let Some(path) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&path));
+        }
+        std::env::join_paths(paths).expect("join PATH")
+    }
+}
+
+impl Drop for StubCargo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn nested_build_consults_cargo_even_when_binary_is_fresh() {
+    let (script, _root) = script_and_root();
+    let fake = FakeRoot::create("fresh");
+    let stub = StubCargo::create("fresh");
+    let out = Command::new("python3")
+        .arg("-I")
+        .arg(&script)
+        .arg("--emit-records")
+        .arg(&fake.root)
+        .env("PATH", stub.path_with_stub())
+        .env_remove("P11_CALL_EXTRACT")
+        .output()
+        .expect("run check-callers.py");
+    let combined = combined_of(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stub cargo builds nothing, must refuse, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("build succeeded but"),
+        "post-build exe check must fire, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("FAIL"),
+        "refusal lines must print, got:\n{combined}"
+    );
+    assert!(
+        !combined.contains("Traceback"),
+        "typed refusal, not a traceback, got:\n{combined}"
+    );
+    let log = std::fs::read_to_string(&stub.log).expect("cargo must be invoked");
+    assert!(
+        log.contains("invoked"),
+        "cargo must be invoked even for a fresh binary"
+    );
+}

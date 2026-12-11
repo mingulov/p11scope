@@ -7061,6 +7061,9 @@ fn receipt_receipt_drivers_execute_behavioral_self_tests() {
             .env("PATH", path)
             .env("P11SCOPE_RECEIPT_TRIPWIRE_LOG", &tripwire_log)
             .env("P11SCOPE_RECEIPT_SELF_TEST_REPORT", &report)
+            // No toolchain behind the self-test boundary: answer
+            // splitsources.read() from the header chain.
+            .env("P11SCOPE_SPLIT_TOOL", "off")
             .env("CARGO", guard.path().join("cargo"))
             .env("DOCKER", guard.path().join("docker"))
             .env("RUSTUP", guard.path().join("rustup"))

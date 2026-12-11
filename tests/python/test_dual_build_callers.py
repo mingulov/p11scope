@@ -1266,7 +1266,10 @@ raise SystemExit({checker_status})
         # only a hang guard, far above any observed self-test cost.
         self.configure([0, 0, 0])
         environment = dict(self.environment,
-                           PATH=f"{self.compiler_free_tripwires()}:/usr/bin:/bin")
+                           PATH=f"{self.compiler_free_tripwires()}:/usr/bin:/bin",
+                           # No toolchain by design here: answer
+                           # splitsources.read() from the header chain.
+                           P11SCOPE_SPLIT_TOOL="off")
         for child in CHILDREN:
             with self.subTest(child=child.name):
                 self.events.unlink(missing_ok=True)

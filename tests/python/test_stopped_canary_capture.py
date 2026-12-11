@@ -27,6 +27,9 @@ from contextlib import ExitStack
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+# Needle reads only: answer splitsources.read() from the header chain
+# (the timed suite must not pay cargo costs; graphs are intact here).
+os.environ["P11SCOPE_SPLIT_TOOL"] = "off"
 import splitsources
 sys.dont_write_bytecode = True
 from _loader import load_path

@@ -84,7 +84,10 @@ class LiveFreezePreparedTests(unittest.TestCase):
         environment = os.environ.copy()
         environment.update(PATH=str(self.bin) + ":/usr/bin:/bin",
                            P11SCOPE_LIVE_FREEZE_FIXTURE=str(self.config_path),
-                           P11SCOPE_FAKE_CARGO_CONFIG=str(self.prepared.config_path))
+                           P11SCOPE_FAKE_CARGO_CONFIG=str(self.prepared.config_path),
+                           # The scratch tree has no toolchain: answer
+                           # splitsources.read() from the header chain.
+                           P11SCOPE_SPLIT_TOOL="off")
         return environment
 
     def invoke(self, *args):

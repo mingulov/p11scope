@@ -320,7 +320,9 @@ def read(path: str) -> str:
     unresolvable `#[path]`, so only the tool can fail closed on
     them. The token check is routing-only (never a verdict): files
     that merely mention `mod` take the slow path and still get the
-    tool's authoritative answer."""
+    tool's authoritative answer. `P11SCOPE_SPLIT_TOOL=off` (frozen
+    scratch trees with no toolchain only) answers from the header
+    chain without validation; real runs must leave the tool on."""
     key = _key("read", path)
     if key in _CACHE:
         return _CACHE[key]
@@ -328,6 +330,10 @@ def read(path: str) -> str:
     if "mod" not in text and _files_for(path) == [path]:
         _CACHE[key] = text
         return text
+    if os.environ.get("P11SCOPE_SPLIT_TOOL") == "off":
+        result = _join_texts([_load_file(each) for each in _files_for(path)])
+        _CACHE[key] = result
+        return result
     result = _run_rust_tool("read", path, None)
     _CACHE[key] = result
     return result

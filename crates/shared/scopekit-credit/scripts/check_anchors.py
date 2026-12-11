@@ -6,8 +6,8 @@
 Each `anchors.tsv` row names one item identity that is unique in the
 post-split tree: the file plus the item path plus the item kind
 (`Ty::method` for methods, `kind Name` for free items), resolved
-through the `syn` item index (`scripts/lib/splitsources.py`, the
-`split_sources_tool` authority) -- never a bare name or substring.
+through the `syn` item index (the prebuilt `split_sources_tool`
+authority) -- never a bare name or substring.
 `text` rows pin one needle occurrence inside one enclosing item, with
 identifier-boundary matching, so superstrings (`fstatfs` for `fstat`)
 do not satisfy them. `verbatim` rows pin a crate span token-equal to
@@ -20,9 +20,17 @@ checker requires the table to equal that set exactly (unknown refs,
 missing rows, duplicate refs and row/site mismatches all fail), and
 every row to name a live item (an empty table fails).
 
+Prerequisite: a prebuilt `split_sources_tool` test binary under the
+root (`target` plain and `build-dir` layouts, `$CARGO_TARGET_DIR`, or
+`P11SCOPE_SPLIT_TOOL_BIN`). Without one the checker refuses with a
+typed `split-tool-missing` message instead of building: build the
+tool through the host lock first (the refusal names the command).
+The checker never spawns Cargo itself.
+
 Usage:
     check_anchors.py --check ROOT [TSV]
     check_anchors.py --self-test ROOT [TSV]
+    check_anchors.py --find-tool ROOT
 Exit 0 holds, 1 fails, 2 bad usage.
 """
 import glob
@@ -59,11 +67,22 @@ def excel_letters(index):
 _TOOL_TIMEOUT = 300
 
 
+TOOL_MISSING = (
+    "split-tool-missing: no prebuilt split_sources_tool under this root "
+    "(P11SCOPE_SPLIT_TOOL_BIN, $CARGO_TARGET_DIR, target debug/build-dir layouts). "
+    "Build it through the host lock first: "
+    "p11-lock mise exec -- ./scripts/cargo.sh +1.99.1 test --locked "
+    "--test split_sources_tool --no-run --target-dir target/<lane>"
+)
+
+
 def find_tool_binary(root):
     """Locate a prebuilt `split_sources_tool` test binary, newest first.
 
-    Fake-root fixtures carry no target dir; fall back to the checkout
-    that holds this script (walk up to `scripts/cargo.sh`).
+    Covers plain `debug` layouts and `build-dir` layouts (remote and
+    redirected builds). Fake-root fixtures carry no target dir; fall
+    back to the checkout that holds this script (walk up to
+    `scripts/cargo.sh`).
     """
     candidates = []
     override = os.environ.get("P11SCOPE_SPLIT_TOOL_BIN")
@@ -72,13 +91,18 @@ def find_tool_binary(root):
     target = os.environ.get("CARGO_TARGET_DIR")
     if target:
         candidates.extend(glob.glob(os.path.join(target, "debug", "deps", "split_sources_tool-*")))
+        candidates.extend(glob.glob(os.path.join(target, "build-dir", "debug", "deps", "split_sources_tool-*")))
     candidates.extend(glob.glob(os.path.join(root, "target", "debug", "deps", "split_sources_tool-*")))
     candidates.extend(glob.glob(os.path.join(root, "target", "*", "debug", "deps", "split_sources_tool-*")))
+    candidates.extend(glob.glob(os.path.join(root, "target", "build-dir", "debug", "deps", "split_sources_tool-*")))
+    candidates.extend(glob.glob(os.path.join(root, "target", "*", "build-dir", "debug", "deps", "split_sources_tool-*")))
     anchor = os.path.dirname(os.path.abspath(__file__))
     for _ in range(6):
         if os.path.isfile(os.path.join(anchor, "scripts", "cargo.sh")):
             candidates.extend(glob.glob(os.path.join(anchor, "target", "debug", "deps", "split_sources_tool-*")))
             candidates.extend(glob.glob(os.path.join(anchor, "target", "*", "debug", "deps", "split_sources_tool-*")))
+            candidates.extend(glob.glob(os.path.join(anchor, "target", "build-dir", "debug", "deps", "split_sources_tool-*")))
+            candidates.extend(glob.glob(os.path.join(anchor, "target", "*", "build-dir", "debug", "deps", "split_sources_tool-*")))
             break
         parent = os.path.dirname(anchor)
         if parent == anchor:
@@ -128,6 +152,23 @@ class AnchorQueryError(Exception):
     """The syn authority could not answer (missing/unparseable file, tool failure)."""
 
 
+class SplitToolMissing(AnchorQueryError):
+    """No prebuilt tool: build it through the host lock (never nested Cargo)."""
+
+
+def missing_tool_refusal(root):
+    """Typed refusal when a real root has no prebuilt tool; else None.
+
+    Fake roots refuse per query with their own message, so they never
+    take this path.
+    """
+    if find_tool_binary(root) is not None:
+        return None
+    if not os.path.isfile(os.path.join(root, "scripts", "cargo.sh")):
+        return None
+    return TOOL_MISSING
+
+
 class ItemIndex:
     """File-scoped syn item cache for one checker run."""
 
@@ -135,7 +176,6 @@ class ItemIndex:
         self.root = root
         self.tool = find_tool_binary(root)
         self._by_path = {}
-        self._cargo_fallback = None
 
     def entries(self, path):
         """File-scoped entries for `path` (raises AnchorQueryError)."""
@@ -156,7 +196,7 @@ class ItemIndex:
                 "(build the workspace or set P11SCOPE_SPLIT_TOOL_BIN)"
             )
         else:
-            decoded = self._query_cargo(path)
+            raise SplitToolMissing(TOOL_MISSING)
         scoped = [entry for entry in decoded if entry.get("file") == path]
         # Bonus cache: the query may cover family members too.
         by_file = {}
@@ -166,18 +206,6 @@ class ItemIndex:
             if other != path and other not in self._by_path:
                 self._by_path[other] = entries
         return scoped
-
-    def _query_cargo(self, path):
-        """Slow fallback: answer through `cargo test` (needs the toolchain)."""
-        if self._cargo_fallback is None:
-            sys.path.insert(0, os.path.join(self.root, "scripts", "lib"))
-            import splitsources  # noqa: E402
-            self._cargo_fallback = splitsources
-        try:
-            return self._cargo_fallback.items(path)
-        except Exception as error:  # noqa: BLE001 - normalized below
-            raise AnchorQueryError(f"cargo split tool failed for {path}: {error}")
-
 
 def parse_triple(text):
     """Parse `Ty::method` or `kind Name` into (name, kind, ty).
@@ -503,6 +531,9 @@ def run_check(root, table_path):
         return (0, 0, {"spec": f"bad-spec {error}"})
     if not rows:
         return (0, len(spec.expected), {"table": "empty-table"})
+    refusal = missing_tool_refusal(root)
+    if refusal is not None:
+        return (0, len(spec.expected), {"tool": refusal})
     index = ItemIndex(root)
     failures = {}
     for message in validate_bullet_lines(index, spec):
@@ -532,6 +563,16 @@ def cmd_check(root, table_path):
     for ref in sorted(failures):
         print(f"fail\t{ref}\t{failures[ref]}")
     return 0 if not failures else 1
+
+
+def cmd_find_tool(root):
+    """Discovery only: print the tool path, or the typed refusal."""
+    binary = find_tool_binary(root)
+    if binary is None:
+        print(TOOL_MISSING)
+        return 1
+    print(binary)
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -926,6 +967,10 @@ def cmd_self_test(root, table_path):
     except (OSError, SpecError) as error:
         print(f"self-test: bad spec: {error}")
         return 1
+    refusal = missing_tool_refusal(root)
+    if refusal is not None:
+        print(f"self-test: {refusal}")
+        return 1
     index = ItemIndex(root)
     problems = validate_bullet_lines(index, spec)
     if problems:
@@ -977,15 +1022,17 @@ def cmd_self_test(root, table_path):
 
 
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ("--check", "--self-test"):
-        print("usage: check_anchors.py (--check|--self-test) ROOT [TSV]", file=sys.stderr)
+    if len(argv) < 3 or argv[1] not in ("--check", "--self-test", "--find-tool"):
+        print("usage: check_anchors.py (--check|--self-test|--find-tool) ROOT [TSV]", file=sys.stderr)
         return 2
     root = os.path.abspath(argv[2])
-    default_tsv = os.path.join(root, "crates", "shared", "scopekit-credit", "anchors.tsv")
-    table_path = os.path.abspath(argv[3]) if len(argv) > 3 else default_tsv
     if not os.path.isdir(root):
         print(f"check_anchors.py: root not found: {root}", file=sys.stderr)
         return 2
+    if argv[1] == "--find-tool":
+        return cmd_find_tool(root)
+    default_tsv = os.path.join(root, "crates", "shared", "scopekit-credit", "anchors.tsv")
+    table_path = os.path.abspath(argv[3]) if len(argv) > 3 else default_tsv
     if not os.path.isfile(table_path):
         print(f"check_anchors.py: table not found: {table_path}", file=sys.stderr)
         return 2

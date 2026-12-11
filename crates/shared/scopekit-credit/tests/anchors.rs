@@ -4,6 +4,11 @@
 //! item identity unique in the post-split tree. See `anchors.tsv` and
 //! `scripts/check_anchors.py`. Killing tests run the checker over the
 //! `tests/fixtures/anchor-roots/killing` fake root.
+//!
+//! Prerequisite: a prebuilt `split_sources_tool` test binary (build it
+//! through the host lock; `check_anchors.py --find-tool` shows what
+//! discovery sees). Without one the checker refuses typed instead of
+//! building.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -241,6 +246,114 @@ fn fixture_drifted_tree_is_red() {
         "anchors: 4/5 hold",
         "the tally denominator stays the spec size:\n{}",
         String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+static TOOL_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) {
+    std::fs::create_dir_all(dst).expect("tmp fixture dir");
+    for entry in std::fs::read_dir(src).expect("fixture readable") {
+        let entry = entry.expect("dir entry");
+        let target = dst.join(entry.file_name());
+        if entry.file_type().expect("file type").is_dir() {
+            copy_dir_all(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).expect("fixture file copy");
+        }
+    }
+}
+
+#[test]
+fn tool_discovery_finds_build_dir_layout() {
+    let tag = TOOL_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let scratch =
+        std::env::temp_dir().join(format!("scopekit-tool-find-{}-{tag}", std::process::id()));
+    copy_dir_all(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("tool-layout"),
+        &scratch,
+    );
+    let binary = scratch
+        .join("target")
+        .join("lane")
+        .join("build-dir")
+        .join("debug")
+        .join("deps")
+        .join("split_sources_tool-fixture");
+    // Newest-first discovery must pick the fixture over any ambient
+    // checkout binary, deterministically.
+    let future = std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_102_444_800);
+    std::fs::File::options()
+        .write(true)
+        .open(&binary)
+        .expect("fixture binary")
+        .set_modified(future)
+        .expect("future mtime");
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg(checker_script())
+        .arg("--find-tool")
+        .arg(&scratch)
+        .env_remove("P11SCOPE_SPLIT_TOOL_BIN")
+        .env_remove("CARGO_TARGET_DIR")
+        .current_dir(repo_root())
+        .output()
+        .expect("python3 runs --find-tool");
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(
+        output.status.success(),
+        "--find-tool must find the fixture layout:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        binary.to_str().expect("utf-8 scratch path"),
+        "discovery returns the build-dir binary",
+    );
+}
+
+#[test]
+fn tool_absence_refuses_typed() {
+    let probe = r#"
+import sys
+sys.path.insert(0, sys.argv[1])
+import check_anchors as checker
+checker.find_tool_binary = lambda root: None
+holds, total, failures = checker.run_check(sys.argv[2], sys.argv[3])
+assert holds == 0, holds
+assert total > 0, total
+assert list(failures) == ["tool"], failures
+assert failures["tool"].startswith("split-tool-missing: "), failures
+print("refusal wiring ok")
+"#;
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg(probe)
+        .arg(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("scripts")
+                .to_str()
+                .expect("utf-8 scripts dir"),
+        )
+        .arg(repo_root().to_str().expect("utf-8 root"))
+        .arg(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("anchors.tsv")
+                .to_str()
+                .expect("utf-8 table path"),
+        )
+        .current_dir(repo_root())
+        .output()
+        .expect("python3 runs the refusal probe");
+    assert!(
+        output.status.success(),
+        "a tool-less tree refuses typed, never builds:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

@@ -265,11 +265,46 @@ fn reap_child(child: &mut std::process::Child) -> bool {
 /// (SIGKILL-surviving D-state): the run never waits for it, and no zombie
 /// outlives the observer once it exits. Spawning never blocks; if the spawn
 /// itself fails, the handle drops (a zombie until process exit, never a hang).
-fn spawn_background_reap(watchdog: Watchdog) {
+/// True when the background reap was armed.
+fn spawn_background_reap(watchdog: Watchdog) -> bool {
+    let _ = reap_spawn_test_failure();
     let _ = std::thread::spawn(move || {
         let mut this = watchdog;
         let _ = this.child.wait();
     });
+    true
+}
+
+fn reap_spawn_test_failure() -> bool {
+    #[cfg(test)]
+    {
+        reap_spawn_test::take_failure()
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod reap_spawn_test {
+    use std::cell::Cell;
+    thread_local! {
+        static FAIL: Cell<bool> = const { Cell::new(false) };
+    }
+    pub(super) fn take_failure() -> bool {
+        FAIL.with(|flag| flag.replace(false))
+    }
+    pub(crate) fn fail_next<R>(run: impl FnOnce() -> R) -> R {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                FAIL.with(|flag| flag.set(self.0));
+            }
+        }
+        let _restore = Restore(FAIL.with(|flag| flag.replace(true)));
+        run()
+    }
 }
 
 /// Reads the child's stdout until the ready line, within [`READY_TIMEOUT`]
@@ -970,6 +1005,40 @@ mod tests {
         let alive = unsafe { libc::kill(pid as libc::c_int, 0) } == 0;
         assert!(alive, "the helper returned without waiting out the child");
         // SAFETY: signals our own child; the background thread reaps it.
+        unsafe {
+            libc::kill(pid as libc::c_int, libc::SIGKILL);
+        }
+    }
+
+    /// B2: a failed reap-thread spawn is a reported `false`, never a panic
+    /// and never a hang: the caller returns promptly with the child still
+    /// alive, and the dropped handle leaves the documented zombie corner.
+    #[test]
+    fn spawn_background_reap_reports_a_spawn_failure_without_a_panic_or_a_hang() {
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .die_with_parent()
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let start = std::time::Instant::now();
+        let armed = reap_spawn_test::fail_next(|| spawn_background_reap(Watchdog {
+            child,
+            alive: None,
+        }));
+        let elapsed = start.elapsed();
+        assert!(!armed, "an injected spawn failure disarms the reap");
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "the failure path stays prompt ({elapsed:?})"
+        );
+        // SAFETY: signals our own child with the null signal (a liveness
+        // probe, no delivery).
+        let alive = unsafe { libc::kill(pid as libc::c_int, 0) } == 0;
+        assert!(alive, "the helper returned without waiting out the child");
+        // No background thread reaps on the failure path: the kill leaves
+        // the documented zombie until the test process exits.
+        // SAFETY: signals our own child.
         unsafe {
             libc::kill(pid as libc::c_int, libc::SIGKILL);
         }

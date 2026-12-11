@@ -1165,6 +1165,9 @@ struct Scene {
     /// the latest missed still reports in the stop diff.
     leaver: Option<(u32, u64, usize)>,
     scans: usize,
+    /// Host stops the run loop requested (the abandonment twin's
+    /// exactly-once latch pin).
+    stops: usize,
     /// The first collection waits for this many discovery services (C5.7
     /// threading boundary): it cannot finish unless the loop services the
     /// ring while it runs.
@@ -1218,6 +1221,7 @@ impl Scene {
             straggler_status: None,
             leaver: None,
             scans: 0,
+            stops: 0,
             collect_gate: None,
             staged_lifecycle: Vec::new(),
             staged_counts: Vec::new(),
@@ -1541,6 +1545,12 @@ impl LaneHost<Pin> for Scene {
     fn note_refresh_loss(&mut self, reason: String) {
         self.note(format!("refresh-loss:{reason}"));
         self.coordinator.note_refresh_loss(reason);
+    }
+
+    fn stop_coordinator(&mut self) {
+        // Counted, never noted: exact log-sequence assertions elsewhere
+        // must not see a new entry.
+        self.stops += 1;
     }
 }
 
@@ -6229,6 +6239,103 @@ fn failed_pass_publication_retains_native_stop_for_final_sinks() {
         },
     );
     assert_eq!(entries(&log), ["report", "diagnostics", "armed", "drop"]);
+}
+
+/// Live-lane twin of the pass-0 abandonment: the collection wedges on an
+/// unserviced gate (the lane's `serviced` tap stays `None`, so no tick
+/// releases it), Ctrl-C lands mid-collection, and the run abandons with
+/// the exact gap while the lane still retires — retiring and stop
+/// markers, one terminal commit, exactly one host stop. The gate's 5 s
+/// timeout bounds even the regression path: a lost abandonment fails on
+/// elapsed (the first gate timeout at 5 s) instead of hanging the suite.
+#[test]
+fn wedged_live_lane_collection_abandons_with_retirement_and_one_host_stop() {
+    let log = Log::default();
+    let mut scene = Scene::new(&log);
+    let (_never_serviced, gate) = mpsc::channel();
+    scene.collect_gate = Some((gate, 1));
+    let lane = ScriptedLane::new(&log);
+    let started = NativeLane::start(lane, &mut scene, windows(), None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Deterministic Ctrl-C: the run reaches its wedged pass-0 collection
+    // in microseconds (no sleeps on that path), so a 100 ms delay always
+    // lands mid-collection, far inside the 5 s gate.
+    let stopper = std::thread::spawn({
+        let stop_flag = std::sync::Arc::clone(&stop_flag);
+        move || {
+            std::thread::sleep(Duration::from_millis(100));
+            stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    let clock = LoopClock {
+        deadline: None,
+        stop: &|| stop_flag.load(std::sync::atomic::Ordering::SeqCst),
+        now: &Instant::now,
+        interval: Duration::ZERO,
+        tick: Duration::from_millis(1),
+        collection_tick: Duration::from_millis(1),
+    };
+    let mut publications = Vec::new();
+    let start = Instant::now();
+    let outcome =
+        run_classic_finalizing(&mut scene, Some(started), &clock, None, &mut |_, point| {
+            publications.push(match point {
+                Publish::Pass { .. } => "pass",
+                Publish::Retiring { .. } => "retiring",
+                Publish::Stop { .. } => "stop",
+            });
+            Ok(())
+        });
+    let elapsed = start.elapsed();
+    stopper.join().expect("the stopper joins");
+    assert!(
+        elapsed < Duration::from_secs(4),
+        "the wedged live-lane run abandons before the 5 s gate ({elapsed:?})"
+    );
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+    assert_eq!(
+        publications,
+        ["retiring", "stop"],
+        "the abandoned pass publishes no pass marker"
+    );
+    let gaps = scene.coordinator.registry().gaps();
+    let abandoned: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.subject == "collection abandoned (wedged worker)")
+        .collect();
+    assert_eq!(abandoned.len(), 1, "exactly one abandonment gap: {gaps:?}");
+    assert_eq!(
+        abandoned[0].reason,
+        "operator stop during pass 0 collection; the worker was still running \
+         after the 1s abandon grace, so this pass was abandoned",
+        "the exact abandonment reason"
+    );
+    let captured = entries(&log);
+    assert_eq!(
+        captured.iter().filter(|entry| *entry == "collect").count(),
+        1,
+        "pass 0 collected once: {captured:?}"
+    );
+    assert!(
+        !captured.iter().any(|entry| *entry == "scan"),
+        "the abandoned pass never applies: {captured:?}"
+    );
+    assert_eq!(
+        captured.iter().filter(|entry| *entry == "commit").count(),
+        1,
+        "the terminal commit publishes the abandonment gap: {captured:?}"
+    );
+    assert_eq!(scene.stops, 1, "the host stops exactly once");
+    assert!(
+        captured.iter().any(|entry| entry == "begin_stop"),
+        "the live lane stops: {captured:?}"
+    );
+    assert!(
+        captured.iter().any(|entry| entry == "poll"),
+        "the live lane retires: {captured:?}"
+    );
 }
 
 #[test]

@@ -23,6 +23,12 @@ stay green, so a future caller that makes them matter goes red),
 S2 gains top-level B2.5/position probes plus the shared-sibling
 visibility probe, E (--emit-records fails closed on broken facts).
 (Batch A and the SIG batch retired with the exemption tables.)
+Fix-9 delta batches: D1F9 (one RESOLVED_API drop per round-9 pin,
+kinds read from the checker so future pins only extend the key
+list), AT (test_context inversions: record gate, macro gate,
+unlisted-libc judge gate), S2 gains Devin-shape attribution probes
+(cfg(test) unsafe fn silent; product after a cfg(test) macro item
+and after a macro item surface; nix rows nix-unknown+unlisted).
 Checker batches replay one dumped facts run (`--dump-facts` at
 baseline); src batches extract fresh in their worktree (mutants
 touch product sources). Run:
@@ -34,6 +40,7 @@ is red.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -587,6 +594,113 @@ D1F = [
      ["bad kind", "call:libc-syscall-landlock_restrict_self:"]),
 ]
 
+# Round-9 pins: every RESOLVED_API key added with the exemption
+# deletion (each also carries an API_SELECTING frozenset()).
+D1F9_KEYS = (
+    "libc.WEXITSTATUS",
+    "libc.WIFEXITED",
+    "libc.WIFSIGNALED",
+    "libc.WTERMSIG",
+    "libc.__errno_location",
+    "libc._exit",
+    "libc.c_long.from",
+    "libc.clock_gettime",
+    "libc.fanotify_init",
+    "libc.fork",
+    "libc.getegid",
+    "libc.geteuid",
+    "libc.getgroups",
+    "libc.getppid",
+    "libc.getrandom",
+    "libc.getresgid",
+    "libc.getresuid",
+    "libc.getrlimit",
+    "libc.kill",
+    "libc.major",
+    "libc.makedev",
+    "libc.malloc_trim",
+    "libc.mallopt",
+    "libc.minor",
+    "libc.munmap",
+    "libc.off_t.try_from",
+    "libc.pause",
+    "libc.pid_t.try_from",
+    "libc.pipe",
+    "libc.pipe2",
+    "libc.setfsgid",
+    "libc.setfsuid",
+    "libc.setgroups",
+    "libc.setresgid",
+    "libc.setresuid",
+    "libc.setrlimit",
+    "libc.setsid",
+    "libc.sigaction",
+    "libc.signal",
+    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET",
+    "libc.syscall.SYS_capget",
+    "libc.syscall.SYS_capset",
+    "libc.syscall.SYS_getgroups",
+    "libc.syscall.SYS_getresgid",
+    "libc.syscall.SYS_getresuid",
+    "libc.syscall.SYS_gettid",
+    "libc.syscall.SYS_membarrier",
+    "libc.syscall.SYS_pidfd_open",
+    "libc.syscall.SYS_prlimit64",
+    "libc.syscall.SYS_setgroups",
+    "libc.syscall.SYS_setresgid",
+    "libc.syscall.SYS_setresuid",
+    "libc.syscall.SYS_tgkill",
+    "libc.sysconf",
+    "libc.waitid",
+    "libc.waitpid",
+)
+
+
+def d1f9_mutants(cwd):
+    """One RESOLVED_API drop per round-9 pin. Kinds are read from
+    the checker, so the old-strings stay exact; each drop must
+    surface both the judge line and the row-kind line."""
+    text = open(os.path.join(cwd, CHECKER), encoding="utf-8").read()
+    m = re.search(r"RESOLVED_API\s*=\s*\{(.*?)\n\}", text, re.S)
+    kinds = dict(re.findall(r'^    "([^"]+)": "([^"]+)",$', m.group(1), re.M))
+    assert set(D1F9_KEYS) <= set(kinds), "round-9 pin missing from RESOLVED_API"
+    mutants = []
+    for i, key in enumerate(D1F9_KEYS):
+        kind = kinds[key]
+        mutants.append(
+            (f"D9{i:02d}", CHECKER,
+             f'    "{key}": "{kind}",\n',
+             "",
+             [f"unlisted libc call {key} at", f"{kind}:"]))
+    return mutants
+
+
+# Round-9 attribution plumbing: invert each test_context gate. AT1
+# drops every product syn record (rows lose records) and admits
+# every test-context one (MISSING); AT2 drops product macro
+# records (opaque rows go EXTRA); AT3 turns the unlisted-libc
+# judge onto test-context sites.
+AT = [
+    ("AT1", CHECKER,
+     '                if is_test_file(path) or call.get("test_context") is True:',
+     '                if is_test_file(path) or call.get("test_context") is False:',
+     ["MISSING row for crates/bpf-multi/src/lib.rs:1074",
+      "has no call record"]),
+    ("AT2", CHECKER,
+     '                if is_test_file(path) or mac.get("test_context") is True:',
+     '                if is_test_file(path) or mac.get("test_context") is False:',
+     ["EXTRA row with no in-tree hit", "call:opaque:unknown"]),
+    ("AT3", CHECKER,
+     '                    if is_test_file(_path) or c.get("test_context") is True:\n'
+     '                        continue\n'
+     '                    fail(f"unlisted libc call {dotted} at "',
+     '                    if is_test_file(_path) or c.get("test_context") is False:\n'
+     '                        continue\n'
+     '                    fail(f"unlisted libc call {dotted} at "',
+     ["unlisted libc call libc.mprotect at crates/discover/src/discover.rs:2549",
+      "unlisted libc call libc.unshare at src/attach/identity_iter.rs:8810"]),
+]
+
 D2 = [
     ("D03", CHECKER,
      '        if call.get("resolution") == "shadowed":\n'
@@ -1060,12 +1174,52 @@ mod sweep_cfg_wrap_gen_zz {
 }
 '''
 
+# Fix-9 S2 probes: Devin-shape attribution through the syn JSON
+# (no Python classifier). A #[cfg(test)] unsafe fn stays silent; a
+# product fn after a #[cfg(test)] macro item, and a product impl
+# after a macro item, must surface; a nix call rows nix-unknown
+# plus the unlisted-nix judge line.
+S2_ATTR_PROBES = '''
+#[cfg(test)]
+unsafe fn sweep_attr_testfn_zz() {
+    let _sweep = unsafe { libc::readlinkat(libc::AT_FDCWD, c"/proc/sweep_attr_t".as_ptr(), std::ptr::null_mut(), 0) };
+}
+#[cfg(test)]
+thread_local! {
+    static SWEEP_ATTR_TL_ZZ: u32 = 0;
+}
+fn sweep_attr_after_macro_zz() {
+    let _sweep = unsafe { libc::faccessat(libc::AT_FDCWD, c"/proc/sweep_attr_m".as_ptr(), 0) };
+}
+sweep_attr_dummy_zz! {}
+struct SweepAttrImplZz;
+impl SweepAttrImplZz {
+    fn sweep_attr_impl_call_zz(&self) {
+        let _sweep = unsafe { libc::readlinkat(libc::AT_FDCWD, c"/proc/sweep_attr_i".as_ptr(), std::ptr::null_mut(), 0) };
+    }
+}
+fn sweep_attr_nix_zz() {
+    let _sweep = nix::unistd::getpid();
+}
+'''
+
+# (sym, kind): MISSING required (product after/around macro items).
+S2_ATTR_WANTS = [
+    ("sweep_attr_after_macro_zz", "call:libc-faccessat:literal"),
+    ("sweep_attr_impl_call_zz", "call:libc-readlinkat:literal"),
+    ("sweep_attr_nix_zz", "call:nix-unknown:unknown"),
+]
+
 # (sym, kind): no MISSING line may carry both (test-attributed).
 S2_CFG_ABSENT = [
     ("sweep_cfg_mod_inner_zz", "call:libc-readlinkat:literal"),
     ("sweep_cfg_block_zz", "call:libc-readlinkat:literal"),
     ("sweep_cfg_impl_inner_zz", "call:libc-readlinkat:literal"),
     ("sweep_cfg_gen_inner_zz", "call:libc-readlinkat:literal"),
+]
+
+S2_ATTR_ABSENT = [
+    ("sweep_attr_testfn_zz", "call:libc-readlinkat:literal"),
 ]
 
 # (sym, kind): MISSING required (product after the cfg block/field).
@@ -1192,7 +1346,8 @@ def batch_src2(root):
         assert text.count(anchor) == 1, "S2 run.rs anchor moved"
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(text.replace(
-                anchor, anchor + S2_TOP_PROBES + S2_CFG_PROBES))
+                anchor, anchor + S2_TOP_PROBES + S2_CFG_PROBES
+                + S2_ATTR_PROBES))
         # Fix-6 sibling-visibility probe (new crate under shared/).
         sib = os.path.join(work, "crates/shared/sweep_sib_zz/src/lib.rs")
         os.makedirs(os.path.dirname(sib), exist_ok=True)
@@ -1221,6 +1376,20 @@ def batch_src2(root):
                 f"batch S2: no unpinned for {sym}"
         assert "unlisted libc call libc.sweep_unknown_fs_zz at" in out, \
             "batch S2: no unlisted-libc naming red"
+        for sym, kind in S2_ATTR_WANTS:
+            assert any(ln.startswith("  - MISSING row for ")
+                       and "src/run.rs" in ln and f"`{sym}`" in ln
+                       and f"`{kind}`" in ln
+                       for ln in out.splitlines()), \
+                f"batch S2: no MISSING for run.rs {sym} {kind}"
+        assert "unlisted nix call nix.unistd.getpid at" in out, \
+            "batch S2: no unlisted-nix naming red"
+        for sym, kind in S2_ATTR_ABSENT:
+            assert not any(ln.startswith("  - MISSING row for ")
+                           and "src/run.rs" in ln and f"`{sym}`" in ln
+                           and f"`{kind}`" in ln
+                           for ln in out.splitlines()), \
+                f"batch S2: test-attributed call surfaced for {sym} {kind}"
         for sym in S2_TOP_ABSENT_MISSING:
             assert not any(ln.startswith("  - MISSING row for ")
                            and f"`{sym}`" in ln
@@ -1254,10 +1423,11 @@ def batch_src2(root):
                 f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 38 red + 8 absence (6 old + 16 top-level "
+        print("batch S2: 42 red + 9 absence (6 old + 16 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
-              "§6a stale + 2 cfg-product + 3 green twins + 1 fail-only + "
-              "4 cfg-absence)", flush=True)
+              "§6a stale + 2 cfg-product + 3 attr-product + "
+              "1 unlisted-nix + 3 green twins + 1 fail-only + "
+              "4 cfg-absence + 1 attr-absence)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
                        cwd=root, capture_output=True, timeout=300)
@@ -1387,6 +1557,7 @@ def main():
         code, _out = run_checker(cwd, dump=FACTS)
         assert code == 0, "tree must be green before the sweep (restore leftovers?)"
         for name, mutants in (("D1", D1), ("D1F", D1F),
+                              ("D1F9", d1f9_mutants(cwd)), ("AT", AT),
                               ("D2", D2), ("D2F", D2F), ("D2G", D2G),
                               ("M", M)):
             batch(name, mutants, cwd)

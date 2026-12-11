@@ -2786,7 +2786,10 @@ def main():
         dump_facts = argv[i + 1]
         del argv[i:i + 2]
     args = argv
-    root = args[0] if args else subprocess.run(
+    # Absolute: tool_binary() joins root into --target-dir but builds
+    # with cwd=tool_dir, so a relative root would nest the target dir
+    # inside the tool dir and the exe check would miss it.
+    root = os.path.abspath(args[0]) if args else subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
     ).stdout.strip()
     failures = []

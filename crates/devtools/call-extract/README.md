@@ -36,6 +36,15 @@ must refuse on); exit 2 on usage errors.
 
 - `--calls` names match path calls by FINAL segment; `--methods`
   names match method calls by method name. Anything else is skipped.
+  Either list accepts `*` to report every call of that form (single-run
+  whole-graph surveys: the checker passes `*`/`*` and filters itself).
+- Method calls carry `receiver_text`/`receiver_idents`: the operand that
+  selects the target for `Path::canonicalize`-shaped calls.
+- Transparent macros are re-parsed: argument idents flow through
+  `format!`/`vec!`/`matches!`, including inline format captures
+  (`{pid}`), and `write!`/`writeln!` model their buffer as an
+  assignment. Opaque macros contribute every ident token (fail-closed);
+  `stringify!` contributes nothing.
 - Roots resolve through `use` aliases (nested groups, renames,
   block-level imports — items hoist, so order never matters),
   `std`/`core`/`alloc`/`libc` extern roots, and `crate`/`self`/

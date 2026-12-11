@@ -81,7 +81,11 @@ fn pat_idents(pat: &syn::Pat, out: &mut Vec<String>) {
 /// segment paths only. Qualified paths (`a::b`) name modules, types
 /// or items rather than variables; member slots are skipped, while
 /// field-chain roots (`a` in `a.b.c`) surface as single-segment
-/// paths on the base and are collected.
+/// paths on the base and are collected. Transparent macros
+/// (`format!`, `vec!`, `matches!`) are re-parsed so their argument
+/// idents count; opaque ones contribute every ident token
+/// (fail-closed superset); `stringify!` contributes nothing (its
+/// contents are names-as-text, never evaluated).
 fn expr_idents(expr: &syn::Expr, out: &mut Vec<String>) {
     struct Collector<'a> {
         out: &'a mut Vec<String>,
@@ -95,6 +99,29 @@ fn expr_idents(expr: &syn::Expr, out: &mut Vec<String>) {
             }
         }
         fn visit_member(&mut self, _node: &'ast syn::Member) {}
+        fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
+            if is_format_macro(&node.mac.path) {
+                macro_string_captures(&node.mac.tokens, self.out);
+            }
+            match FileWalker::macro_parse(&node.mac.path, &node.mac.tokens) {
+                Reparsed::Expr(expr) => self.visit_expr(&expr),
+                Reparsed::Exprs(exprs) => {
+                    for expr in &exprs {
+                        self.visit_expr(expr);
+                    }
+                }
+                Reparsed::Block(block) => self.visit_block(&block),
+                Reparsed::File(file) => {
+                    for item in &file.items {
+                        self.visit_item(item);
+                    }
+                }
+                Reparsed::Opaque => {
+                    token_idents(node.mac.tokens.clone(), self.out);
+                }
+                Reparsed::Skipped => {}
+            }
+        }
     }
     Collector { out }.visit_expr(expr);
 }
@@ -109,6 +136,159 @@ fn token_idents(stream: proc_macro2::TokenStream, out: &mut Vec<String>) {
             TokenTree::Punct(_) | TokenTree::Literal(_) => {}
         }
     }
+}
+
+/// Inline format captures (`{pid}` in `format!("/proc/{pid}/exe")`):
+/// the captured ident appears nowhere as a token, so flow analysis
+/// must read it out of the string. Scans every ident-like word inside
+/// top-level `{...}` spans (`{{`/`}}` are literal braces); a superset
+/// on malformed input (fail-closed). Width/precision idents (`{x:>w$}`)
+/// count (they are evaluated).
+fn capture_idents(fmt: &str, out: &mut Vec<String>) {
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut Vec<String>| {
+        if word
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+        {
+            out.push(std::mem::take(word));
+        } else {
+            word.clear();
+        }
+    };
+    let mut chars = fmt.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '{' {
+            if chars.peek() == Some(&'{') {
+                chars.next();
+                continue;
+            }
+            let mut depth = 1;
+            for c in chars.by_ref() {
+                if c == '{' {
+                    depth += 1;
+                    flush(&mut word, out);
+                } else if c == '}' {
+                    depth -= 1;
+                    flush(&mut word, out);
+                    if depth == 0 {
+                        break;
+                    }
+                } else if c.is_alphanumeric() || c == '_' {
+                    word.push(c);
+                } else {
+                    flush(&mut word, out);
+                }
+            }
+            flush(&mut word, out);
+        } else if ch == '}' && chars.peek() == Some(&'}') {
+            chars.next();
+        }
+    }
+}
+
+/// Captures from every string literal in a macro's tokens (superset:
+/// non-format strings contribute too, fail-closed). Only meaningful
+/// for the format family; anything else passes its tokens through
+/// `token_idents` instead.
+fn macro_string_captures(stream: &proc_macro2::TokenStream, out: &mut Vec<String>) {
+    use proc_macro2::TokenTree;
+    fn unquote(lit: &str) -> Option<&str> {
+        let s = lit
+            .strip_prefix(['b', 'c']) // byte/char markers ride along; harmless
+            .unwrap_or(lit);
+        if let Some(rest) = s.strip_prefix('r') {
+            let hashes = rest.chars().take_while(|&c| c == '#').count();
+            let rest = &rest[hashes..];
+            let rest = rest.strip_prefix('"')?;
+            return rest.strip_suffix(&format!("\"{}", "#".repeat(hashes)));
+        }
+        let rest = s.strip_prefix('"')?;
+        rest.strip_suffix('"')
+    }
+    for tree in stream.clone() {
+        match tree {
+            TokenTree::Group(group) => {
+                macro_string_captures(&group.stream(), out);
+            }
+            TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+            TokenTree::Literal(literal) => {
+                if let Some(content) = unquote(&literal.to_string()) {
+                    capture_idents(content, out);
+                }
+            }
+        }
+    }
+}
+
+/// True for strict and reserved Rust keywords (never variable names;
+/// filtered from token-derived binding positions).
+fn is_rust_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+            | "abstract"
+            | "become"
+            | "box"
+            | "do"
+            | "final"
+            | "macro"
+            | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
+            | "try"
+    )
+}
+
+/// True for the formatting macros whose arguments evaluate into a
+/// value or a buffer (`write!`/`writeln!` mutate their first
+/// argument; the rest only matter through their idents).
+fn is_format_macro(path: &syn::Path) -> bool {
+    path_segments(path).last().is_some_and(|name| {
+        matches!(
+            name.as_str(),
+            "format" | "format_args" | "write" | "writeln"
+        )
+    })
 }
 
 fn is_bare_str(expr: &syn::Expr) -> bool {
@@ -193,6 +373,9 @@ struct FileWalker<'a> {
     lets: HashMap<String, Vec<LetDoc>>,
     fn_spans: HashMap<String, SpanDoc>,
     fn_params: HashMap<String, Vec<String>>,
+    /// Enclosing `impl` self-type stack (`None` inside traits, which
+    /// resolve to implementors, and outside any impl).
+    impl_stack: Vec<Option<String>>,
 }
 
 impl<'a> FileWalker<'a> {
@@ -210,6 +393,7 @@ impl<'a> FileWalker<'a> {
             lets: HashMap::new(),
             fn_spans: HashMap::new(),
             fn_params: HashMap::new(),
+            impl_stack: Vec::new(),
         }
     }
 
@@ -227,19 +411,33 @@ impl<'a> FileWalker<'a> {
         (start.line, start.column)
     }
 
-    fn params_of(&self, sig: &syn::Signature) -> Vec<String> {
+    /// Signature facts: bound names, each name's input index, one raw
+    /// type per input (`"self"` for the receiver), and the arity.
+    /// Destructured patterns bind several names to one input.
+    fn sig_facts(&self, sig: &syn::Signature) -> (Vec<String>, Vec<usize>, Vec<String>, usize) {
         let mut params = Vec::new();
-        for arg in &sig.inputs {
+        let mut inputs = Vec::new();
+        let mut types = Vec::new();
+        for (index, arg) in sig.inputs.iter().enumerate() {
             match arg {
-                syn::FnArg::Receiver(_) => params.push("self".to_string()),
+                syn::FnArg::Receiver(_) => {
+                    params.push("self".to_string());
+                    inputs.push(index);
+                    types.push("self".to_string());
+                }
                 syn::FnArg::Typed(typed) => {
                     let mut names = Vec::new();
                     pat_idents(&typed.pat, &mut names);
-                    params.extend(names);
+                    for name in names {
+                        params.push(name);
+                        inputs.push(index);
+                    }
+                    types.push(self.slice_span(typed.ty.span()));
                 }
             }
         }
-        params
+        let arity = sig.inputs.len();
+        (params, inputs, types, arity)
     }
 
     fn record_let(
@@ -282,7 +480,8 @@ impl<'a> FileWalker<'a> {
     ) {
         let segments = path_segments(path);
         let Some(last) = segments.last() else { return };
-        if !self.config.path_names.contains(last.as_str()) {
+        if !(self.config.path_names.contains(last.as_str()) || self.config.path_names.contains("*"))
+        {
             return;
         }
         let (line, col) = self.line_of(call_span);
@@ -307,6 +506,8 @@ impl<'a> FileWalker<'a> {
             resolved,
             resolution,
             receiver_text: None,
+            receiver_idents: Vec::new(),
+            receiver_simple: None,
             args: args.iter().map(|arg| self.arg_doc(arg)).collect(),
         });
     }
@@ -319,14 +520,24 @@ impl<'a> FileWalker<'a> {
         args: &syn::punctuated::Punctuated<syn::Expr, syn::token::Comma>,
         call_span: proc_macro2::Span,
     ) {
-        if !self
+        // `*` reports every method call (single-run §6b survey).
+        if !(self
             .config
             .method_names
             .contains(method.to_string().as_str())
+            || self.config.method_names.contains("*"))
         {
             return;
         }
         let (line, col) = self.line_of(call_span);
+        let mut receiver_idents = Vec::new();
+        expr_idents(receiver, &mut receiver_idents);
+        let receiver_simple = match receiver {
+            syn::Expr::Path(path) if path.path.segments.len() == 1 && path.qself.is_none() => {
+                path.path.segments.first().map(|seg| seg.ident.to_string())
+            }
+            _ => None,
+        };
         self.calls.push(CallDoc {
             line,
             col,
@@ -336,6 +547,8 @@ impl<'a> FileWalker<'a> {
             resolved: None,
             resolution: "method".to_string(),
             receiver_text: Some(self.slice_span(receiver.span())),
+            receiver_idents,
+            receiver_simple,
             args: args.iter().map(|arg| self.arg_doc(arg)).collect(),
         });
     }
@@ -343,7 +556,7 @@ impl<'a> FileWalker<'a> {
     /// Classify macro tokens: re-parse as code where possible.
     /// `matches!` gets targeted handling (scrutinee plus optional
     /// guard); `stringify!` contents are never code and are skipped.
-    fn macro_parse(&self, path: &syn::Path, tokens: &proc_macro2::TokenStream) -> Reparsed {
+    fn macro_parse(path: &syn::Path, tokens: &proc_macro2::TokenStream) -> Reparsed {
         if path_segments(path)
             .last()
             .is_some_and(|name| name == "stringify")
@@ -414,7 +627,7 @@ impl<'a> FileWalker<'a> {
     /// Function scope holds bindings flat (over-approximate but
     /// line-ordered, which is fail-closed: a spurious shadow yields an
     /// ambiguous record, never a silent miss, since genuine API calls
-    /// always carry an import that the ambiguity check then sees).
+    /// always carry an import or a glob that the ambiguity check sees).
     fn in_fn_scope<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.scopes.push();
         let out = f(self);
@@ -451,17 +664,17 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
     }
 
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
-        self.fn_item(&node.sig, node.span());
+        self.fn_item(&node.sig, node.span(), true);
         self.in_fn_body(&node.sig, &node.block);
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-        self.fn_item(&node.sig, node.span());
+        self.fn_item(&node.sig, node.span(), true);
         self.in_fn_body(&node.sig, &node.block);
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
-        self.fn_item(&node.sig, node.span());
+        self.fn_item(&node.sig, node.span(), node.default.is_some());
         if let Some(block) = &node.default {
             self.in_fn_body(&node.sig, block);
         }
@@ -469,28 +682,63 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
 
     fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
         self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("const", &node.ident, node.span(), true);
         self.visit_expr(&node.expr);
     }
 
     fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
         self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("static", &node.ident, node.span(), true);
         self.visit_expr(&node.expr);
     }
 
     fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
         self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("struct", &node.ident, node.span(), true);
     }
 
     fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
         self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("enum", &node.ident, node.span(), true);
     }
 
     fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
         self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("union", &node.ident, node.span(), true);
     }
 
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
         self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("type", &node.ident, node.span(), true);
+    }
+
+    fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("const", &node.ident, node.span(), true);
+        self.visit_expr(&node.expr);
+    }
+
+    fn visit_impl_item_type(&mut self, node: &'ast syn::ImplItemType) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("type", &node.ident, node.span(), true);
+    }
+
+    fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("const", &node.ident, node.span(), node.default.is_some());
+        if let Some((_, expr)) = &node.default {
+            self.visit_expr(expr);
+        }
+    }
+
+    fn visit_trait_item_type(&mut self, node: &'ast syn::TraitItemType) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("type", &node.ident, node.span(), node.default.is_some());
+    }
+
+    fn visit_foreign_item_static(&mut self, node: &'ast syn::ForeignItemStatic) {
+        self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("static", &node.ident, node.span(), false);
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
@@ -500,9 +748,13 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
         if let Some(name) = scope {
             self.file.mods.push(name);
         }
+        // Trait impls (`impl Trait for Type`) still bind `self` to the
+        // self-type (methods resolve through the implementor).
+        self.file.impl_stack.push(self_type_name(&node.self_ty));
         for item in &node.items {
             self.visit_impl_item(item);
         }
+        self.file.impl_stack.pop();
         if pushed {
             self.file.mods.pop();
         }
@@ -510,10 +762,13 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
 
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
         self.file.scopes.record_item(&node.ident.to_string());
+        self.item_def("trait", &node.ident, node.span(), true);
         self.file.mods.push(node.ident.to_string());
+        self.file.impl_stack.push(None);
         for item in &node.items {
             self.visit_trait_item(item);
         }
+        self.file.impl_stack.pop();
         self.file.mods.pop();
     }
 
@@ -704,7 +959,16 @@ impl Walker<'_, '_> {
     }
 
     fn walk_macro(&mut self, mac: &syn::Macro) {
-        match self.file.macro_parse(&mac.path, &mac.tokens) {
+        // `write!`/`writeln!` mutate their first argument like an
+        // assignment: the buffer's roots flow from the remaining
+        // arguments plus any inline format captures.
+        if path_segments(&mac.path)
+            .last()
+            .is_some_and(|name| name == "write" || name == "writeln")
+        {
+            self.record_write_let(mac);
+        }
+        match FileWalker::macro_parse(&mac.path, &mac.tokens) {
             Reparsed::Expr(expr) => self.visit_expr(&expr),
             Reparsed::Exprs(exprs) => {
                 for expr in &exprs {
@@ -725,12 +989,80 @@ impl Walker<'_, '_> {
         }
     }
 
-    fn fn_item(&mut self, sig: &syn::Signature, span: proc_macro2::Span) {
+    /// Assignment-like flow for `write!`/`writeln!`: buffer roots
+    /// (first comma-separated chunk) flow from the rest plus inline
+    /// captures. Top-level comma split (groups atomic); unparseable
+    /// input falls back to every ident token on both sides.
+    fn record_write_let(&mut self, mac: &syn::Macro) {
+        use proc_macro2::TokenTree;
+        let mut chunks: Vec<proc_macro2::TokenStream> = vec![proc_macro2::TokenStream::new()];
+        for tree in mac.tokens.clone() {
+            if let TokenTree::Punct(punct) = &tree
+                && punct.as_char() == ','
+            {
+                chunks.push(proc_macro2::TokenStream::new());
+            } else {
+                chunks.last_mut().expect("chunk").extend([tree]);
+            }
+        }
+        let mut buf_idents = Vec::new();
+        let mut src_idents = Vec::new();
+        let (buf, rest) = chunks.split_first().expect("first chunk");
+        token_idents(buf.clone(), &mut buf_idents);
+        for chunk in rest {
+            token_idents(chunk.clone(), &mut src_idents);
+        }
+        macro_string_captures(&mac.tokens, &mut src_idents);
+        let end = mac.tokens.span().end();
+        let pos = (end.line, end.column);
+        let rhs_text = self.file.slice_span(mac.tokens.span());
+        for name in buf_idents {
+            if is_rust_keyword(&name) {
+                continue;
+            }
+            self.file
+                .record_let(&name, rhs_text.clone(), src_idents.clone(), pos);
+        }
+    }
+
+    /// Record a non-function item definition (const, static, struct,
+    /// enum, union, type, trait). Modules, variants and fields are not
+    /// items for mirror resolution and stay uninventoried.
+    fn item_def(
+        &mut self,
+        kind: &str,
+        ident: &syn::Ident,
+        span: proc_macro2::Span,
+        has_body: bool,
+    ) {
+        let name = ident.to_string();
+        let mut path = self.file.mods.clone();
+        path.push(name.clone());
+        let (start_line, _, end_line, _) = span_lines(span);
+        self.file.defs.push(DefDoc {
+            name,
+            kind: kind.to_string(),
+            path,
+            span: SpanDoc {
+                start_line,
+                end_line,
+            },
+            keyword_line: ident.span().start().line,
+            params: Vec::new(),
+            has_body,
+            arity: 0,
+            param_types: Vec::new(),
+            param_inputs: Vec::new(),
+            impl_self: self.file.impl_stack.last().and_then(|x| x.clone()),
+        });
+    }
+
+    fn fn_item(&mut self, sig: &syn::Signature, span: proc_macro2::Span, has_body: bool) {
         let name = sig.ident.to_string();
         self.file.scopes.record_item(&name);
         let mut path = self.file.mods.clone();
         path.push(name.clone());
-        let params = self.file.params_of(sig);
+        let (params, param_inputs, param_types, arity) = self.file.sig_facts(sig);
         let (start_line, _, end_line, _) = span_lines(span);
         let keyword_line = sig.fn_token.span().start().line;
         self.file.defs.push(DefDoc {
@@ -743,6 +1075,11 @@ impl Walker<'_, '_> {
             },
             keyword_line,
             params: params.clone(),
+            has_body,
+            arity,
+            param_types,
+            param_inputs,
+            impl_self: self.file.impl_stack.last().and_then(|x| x.clone()),
         });
         self.file.fn_spans.insert(
             name.clone(),
@@ -756,7 +1093,7 @@ impl Walker<'_, '_> {
 
     fn in_fn_body(&mut self, sig: &syn::Signature, block: &syn::Block) {
         let name = sig.ident.to_string();
-        let params = self.file.params_of(sig);
+        let (params, _, _, _) = self.file.sig_facts(sig);
         self.file.enclosing.push(name.clone());
         let keyword_line = sig.fn_token.span().start().line;
         self.file.in_fn_scope(|walker| {

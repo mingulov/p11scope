@@ -200,7 +200,11 @@ impl Resolver {
         if segments.len() == 1 {
             let shadowed = self.bound_before(root, pos);
             let imports = self.imports_of(root);
-            if shadowed && !imports.is_empty() {
+            // Function scope is flat and line-ordered, so a textual
+            // shadow may be out of scope at the call; with an import
+            // or a glob in scope the call could still resolve through
+            // it. Genuine shadowing (no import, no glob) is local.
+            if shadowed && (!imports.is_empty() || self.has_glob()) {
                 return Resolved::Ambiguous;
             }
             if shadowed {

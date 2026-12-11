@@ -13,6 +13,14 @@ pub struct SpanDoc {
 }
 
 /// One function definition (free function or method).
+/// `has_body` is false for bodyless trait declarations (never
+/// flaggable, never a call target: calls bind implementations).
+/// `arity` counts signature inputs (destructured patterns bind
+/// several `params` names to one input; `param_inputs` maps each
+/// name to its input index). `param_types` carries one raw type
+/// per input (`"self"` for the receiver). `impl_self` is the
+/// enclosing `impl` self-type name, if directly inside one
+/// (never a trait name: trait defaults resolve to implementors).
 #[derive(Debug, Clone, Serialize)]
 pub struct DefDoc {
     pub name: String,
@@ -21,6 +29,11 @@ pub struct DefDoc {
     pub span: SpanDoc,
     pub keyword_line: usize,
     pub params: Vec<String>,
+    pub has_body: bool,
+    pub arity: usize,
+    pub param_types: Vec<String>,
+    pub param_inputs: Vec<usize>,
+    pub impl_self: Option<String>,
 }
 
 /// One call argument: exact source text, referenced variable idents
@@ -34,8 +47,13 @@ pub struct ArgDoc {
 
 /// One reported call. `segments` is the callee as written; `resolved`
 /// is the canonical path after alias expansion (None unless
-/// `resolution` is `resolved`). `receiver_text` is set for method
-/// calls. Resolution `shadowed`/`ambiguous`/`unresolved` never resolve.
+/// `resolution` is `resolved`). `receiver_text`/`receiver_idents` are
+/// set for method calls (the target-selecting operand of
+/// `Path::canonicalize`-shaped calls). `receiver_simple` is the bare
+/// receiver ident when the receiver is a single-segment path
+/// (including `self`); anything else (calls, field chains, index)
+/// leaves it None, since only bare idents carry a known type.
+/// Resolution `shadowed`/`ambiguous`/`unresolved` never resolve.
 #[derive(Debug, Clone, Serialize)]
 pub struct CallDoc {
     pub line: usize,
@@ -46,6 +64,8 @@ pub struct CallDoc {
     pub resolved: Option<Vec<String>>,
     pub resolution: String,
     pub receiver_text: Option<String>,
+    pub receiver_idents: Vec<String>,
+    pub receiver_simple: Option<String>,
     pub args: Vec<ArgDoc>,
 }
 

@@ -260,3 +260,209 @@ fn let_else_diverge_block_is_walked() {
     assert_eq!(doc.calls.len(), 1);
     assert_eq!(doc.calls[0].segments.last().unwrap(), "read");
 }
+
+#[test]
+fn method_call_carries_receiver_facts() {
+    let cfg = Config {
+        path_names: HashSet::new(),
+        method_names: ["canonicalize".to_string()].into_iter().collect(),
+    };
+    let doc = extract_source(
+        "t.rs",
+        "fn g(p: &std::path::Path) { p.canonicalize(); }",
+        &cfg,
+    );
+    assert!(doc.error.is_none(), "{:?}", doc.error);
+    assert_eq!(doc.calls.len(), 1);
+    let c = &doc.calls[0];
+    assert_eq!(c.form, "method");
+    assert_eq!(c.receiver_text.as_deref(), Some("p"));
+    assert!(c.receiver_idents.contains(&"p".to_string()));
+}
+
+#[test]
+fn format_macro_arg_contributes_idents() {
+    let doc = calls_of(concat!(
+        "fn g(file: &std::fs::File) { use std::os::unix::io::AsRawFd;\n",
+        "std::fs::read_to_string(format!(\"/proc/self/fd/{}\", file.as_raw_fd())); }",
+    ));
+    assert_eq!(doc.calls.len(), 1);
+    let arg = &doc.calls[0].args[0];
+    assert!(arg.idents.contains(&"file".to_string()), "{:?}", arg.idents);
+}
+
+#[test]
+fn format_inline_capture_contributes_ident() {
+    let doc = calls_of("fn g(pid: u32) { std::fs::read(format!(\"/proc/{pid}/exe\")); }");
+    assert_eq!(doc.calls.len(), 1);
+    let arg = &doc.calls[0].args[0];
+    assert!(arg.idents.contains(&"pid".to_string()), "{:?}", arg.idents);
+}
+
+#[test]
+fn format_positional_and_escaped_braces_contribute_nothing() {
+    let doc = calls_of("fn g(x: i32) { std::fs::read(format!(\"{{{}}}\", x)); }");
+    assert_eq!(doc.calls.len(), 1);
+    let arg = &doc.calls[0].args[0];
+    assert!(arg.idents.contains(&"x".to_string()), "{:?}", arg.idents);
+    assert_eq!(arg.idents.len(), 1, "{:?}", arg.idents);
+}
+
+#[test]
+fn format_width_ident_contributes() {
+    let doc = calls_of("fn g(x: i32, w: usize) { std::fs::read(format!(\"{x:>w$}\")); }");
+    assert_eq!(doc.calls.len(), 1);
+    let arg = &doc.calls[0].args[0];
+    assert!(arg.idents.contains(&"x".to_string()), "{:?}", arg.idents);
+    assert!(arg.idents.contains(&"w".to_string()), "{:?}", arg.idents);
+}
+
+#[test]
+fn sig_facts_cover_arity_types_and_destructuring() {
+    let doc = calls_of("fn g(pair: (u32, u32), s: &str) { let _ = (pair, s); }");
+    let def = doc.defs.iter().find(|d| d.name == "g").expect("g def");
+    assert_eq!(def.arity, 2);
+    assert_eq!(def.param_types.len(), 2);
+    assert!(def.param_types[0].contains("u32"));
+    assert!(def.param_types[1].contains("str"));
+    // No destructuring here: names align 1:1 with inputs.
+    assert_eq!(def.param_inputs, vec![0, 1]);
+    let doc = calls_of("fn h((a, b): (u32, u32)) { let _ = (a, b); }");
+    let def = doc.defs.iter().find(|d| d.name == "h").expect("h def");
+    assert_eq!(def.arity, 1);
+    assert_eq!(def.params, vec!["a".to_string(), "b".to_string()]);
+    assert_eq!(def.param_inputs, vec![0, 0]);
+}
+
+#[test]
+fn impl_self_tracks_impl_not_trait() {
+    let doc = calls_of("struct S; trait T { fn dflt(&self) {} } impl S { fn m(&self) {} }");
+    let m = doc.defs.iter().find(|d| d.name == "m").expect("m def");
+    let dflt = doc
+        .defs
+        .iter()
+        .find(|d| d.name == "dflt")
+        .expect("dflt def");
+    assert_eq!(m.impl_self.as_deref(), Some("S"));
+    assert_eq!(dflt.impl_self, None);
+}
+
+#[test]
+fn receiver_simple_marks_bare_idents_only() {
+    let cfg = Config {
+        path_names: HashSet::new(),
+        method_names: ["open".to_string()].into_iter().collect(),
+    };
+    let doc = extract_source(
+        "t.rs",
+        "fn g(o: &std::fs::OpenOptions, p: &std::path::Path) { o.open(p); p.join(\"x\").open(p); }",
+        &cfg,
+    );
+    assert!(doc.error.is_none(), "{:?}", doc.error);
+    assert_eq!(doc.calls.len(), 2);
+    assert_eq!(doc.calls[0].receiver_simple.as_deref(), Some("o"));
+    assert_eq!(doc.calls[1].receiver_simple, None);
+}
+
+#[test]
+fn non_fn_items_are_inventoried() {
+    let doc = calls_of(
+        "const K: u32 = 1; static S: u32 = 2; struct T; enum E { A } type A = u32;
+         trait R { const D: u32; type O; const W: u32 = 3; }",
+    );
+    let kinds: Vec<(&str, &str, bool)> = doc
+        .defs
+        .iter()
+        .map(|d| (d.name.as_str(), d.kind.as_str(), d.has_body))
+        .collect();
+    assert!(kinds.contains(&("K", "const", true)), "{kinds:?}");
+    assert!(kinds.contains(&("S", "static", true)), "{kinds:?}");
+    assert!(kinds.contains(&("T", "struct", true)), "{kinds:?}");
+    assert!(kinds.contains(&("E", "enum", true)), "{kinds:?}");
+    assert!(kinds.contains(&("A", "type", true)), "{kinds:?}");
+    assert!(kinds.contains(&("D", "const", false)), "{kinds:?}");
+    assert!(kinds.contains(&("O", "type", false)), "{kinds:?}");
+    assert!(kinds.contains(&("W", "const", true)), "{kinds:?}");
+    assert!(kinds.contains(&("R", "trait", true)), "{kinds:?}");
+}
+
+#[test]
+fn trait_decl_marks_has_body_false() {
+    let doc = calls_of("trait T { fn decl(&self, x: u32); fn dflt(&self) { let _ = 1; } }");
+    let decl = doc
+        .defs
+        .iter()
+        .find(|d| d.name == "decl")
+        .expect("decl def");
+    let dflt = doc
+        .defs
+        .iter()
+        .find(|d| d.name == "dflt")
+        .expect("dflt def");
+    assert!(!decl.has_body);
+    assert!(dflt.has_body);
+}
+
+#[test]
+fn write_macro_models_buffer_assignment() {
+    let doc = extract_source(
+        "t.rs",
+        "fn g(pid: u32) { let mut s = String::new(); write!(s, \"/proc/{pid}\").unwrap(); std::fs::read(&s); }",
+        &config(),
+    );
+    assert!(doc.error.is_none(), "{:?}", doc.error);
+    let fns: Vec<_> = doc.fns.iter().filter(|f| f.name == "g").collect();
+    assert_eq!(fns.len(), 1);
+    let s_lets: Vec<_> = fns[0].lets.iter().filter(|l| l.name == "s").collect();
+    assert!(!s_lets.is_empty());
+    assert!(
+        s_lets
+            .iter()
+            .any(|l| l.rhs_idents.contains(&"pid".to_string())),
+        "{:?}",
+        s_lets.iter().map(|l| &l.rhs_idents).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn stringify_macro_arg_contributes_nothing() {
+    let doc = calls_of("fn g(p: &str) { read(stringify!(p)); }");
+    assert_eq!(doc.calls.len(), 1);
+    assert!(doc.calls[0].args[0].idents.is_empty());
+}
+
+#[test]
+fn shadow_without_import_or_glob_is_local() {
+    let doc = calls_of("fn g() { let read = |x: i32| x; let _ = read(1); }");
+    assert_eq!(doc.calls.len(), 1);
+    assert_eq!(doc.calls[0].resolution, "shadowed");
+    assert!(doc.calls[0].resolved.is_none());
+}
+
+#[test]
+fn shadow_with_glob_is_ambiguous() {
+    let doc = calls_of("use foo::*;\nfn g() { let read = |x: i32| x; let _ = read(1); }");
+    assert_eq!(doc.calls.len(), 1);
+    assert_eq!(doc.calls[0].resolution, "ambiguous");
+}
+
+#[test]
+fn path_wildcard_reports_every_path_call() {
+    let cfg = Config {
+        path_names: ["*".to_string()].into_iter().collect(),
+        method_names: HashSet::new(),
+    };
+    let doc = extract_source(
+        "t.rs",
+        "fn g(p: &str) { something_obscure(p); other::thing(1); }",
+        &cfg,
+    );
+    assert!(doc.error.is_none(), "{:?}", doc.error);
+    let finals: Vec<&str> = doc
+        .calls
+        .iter()
+        .map(|c| c.segments.last().unwrap().as_str())
+        .collect();
+    assert!(finals.contains(&"something_obscure"), "{finals:?}");
+    assert!(finals.contains(&"thing"), "{finals:?}");
+}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""CALLERS.md closure check for scopekit-procfs (fix round 4: API-based).
+"""CALLERS.md closure check for scopekit-procfs (fix round 5: syn-based).
 
 Every production filesystem-read call that may touch /proc (or whose
 target cannot be ruled out), plus every replaced-symbol/ported-shape
@@ -9,26 +9,32 @@ row; every row matches a record. No substring battery, no
 function-granular anchoring.
 
 Hit universe = EXACT_PATTERNS matches (replaced symbols, ported shapes;
-in-tree only) plus API-call enumeration: every call in non-test code
-under `src/` and `crates/` of `std::fs::{read, read_to_string, read_dir,
-read_link, metadata, symlink_metadata, canonicalize}`, `File::open`,
-`OpenOptions::open` (any `.open(` receiver), the raw calls the tree
-demonstrably uses for this job (`libc::{open, openat, opendir, readlink,
-stat, fstatat}`), and the checked-in project WRAPPERS table. This
-crate's own tests are excluded; its prod `src/` is enumerated API-only
-(SELF rows: the port's own reads, not replaced symbols). A wrapper's
-own `fn` line is a definition, not a call (excluded).
-One record per (line, match): (path, line, enclosing-symbol, kind) with
+in-tree only; exact spellings of ported names are still text by design)
+plus API-call enumeration from the syn extractor
+(`crates/devtools/call-extract`, one `*`/`*` run over every in-scope
+file): calls resolve by path (use-aliases and full paths included).
+Resolved `std::fs::{read, read_to_string, read_dir, read_link, metadata,
+symlink_metadata, canonicalize}`, `File::open`, `OpenOptions::open`
+(plus any `.open(` receiver), the raw calls the tree demonstrably uses
+(`libc::{open, openat, opendir, readlink, stat, fstatat}`), `Path::`
+`canonicalize`/`symlink_metadata` (receiver selects; no held form
+exists), and the checked-in project WRAPPERS table (path form by final
+segment when a prod def exists; method form only when a def takes
+`self`). This crate's own tests are excluded; its prod `src/` is
+enumerated API-only (SELF rows). Defs are never calls. Resolved
+non-API paths are proven non-members; unproven tabled-name calls row
+fail-closed (`call:unresolved`, `call:ambiguous`, `call:opaque`).
+One record per (line, tag): (path, line, enclosing-symbol, kind) with
 kind `exact:<label>` or `call:<api>:<evidence>`.
 
-Argument classification per call: `proc_root` (arg mentions proc_root),
-`literal` (a "/proc string), `const` (a PROC_* ident), `bound` (an
-argument identifier bound from those in the same function, transitively
-over let/assign), `wrapper` (wrapper-table rule: fd-bound, fixed-target
-or pathless readers), else `unknown`. Bare string-literal args without
-markers are the only CLEAN verdict (no record). Anything else needs a
-row. The evidence is part of the kind, so verdict drift fails loudly
-as a missing record plus an extra row.
+Argument classification per call: `proc_root` (operand mentions
+proc_root), `literal` (a "/proc string), `const` (a PROC_* ident),
+`bound` (an operand identifier bound from those in the same function,
+transitively over the extractor's let facts), `wrapper` (held role),
+else `unknown`. A single bare string-literal arg without markers is
+the only CLEAN verdict (no record). Anything else needs a row. The
+evidence is part of the kind, so verdict drift fails loudly as a
+missing record plus an extra row.
 
 Row grammar (strict, §§1-8 site rows, exactly 7 cells):
   | `path:line` | `symbol` | `kind` | target-or-owner | test-or-dash |
@@ -55,15 +61,22 @@ TEST site rows are rejected.
 Checks: hygiene, existence, grammar, symbol recomputation, duplicate
 tuples, target membership, test linkage, R3 pairs, MUST_SWITCH (ported
 exact kinds cannot be OUT), SELF rows (lane-src reads map to their own
-item), set equality both ways, wrapper staleness guards, test blanket.
+item), MIRRORS.toml resolution (§3f), set equality both ways, wrapper
+staleness guards (§6a defs and bodies, §6b reaching-params survey, §6c
+resolved-final survey), devtools scope guard (§0b), test blanket.
 Exit 0 iff all pass. `--emit-records` prints the hit universe as TSV
-and exits 0. Deterministic output (stable sorts).
+and exits 0. `--facts PATH` replays a saved extractor run (sweep
+reruns only; the test always extracts fresh). `--dump-facts PATH`
+saves the fresh run for later replay. Deterministic output (stable
+sorts).
 """
 import fnmatch
+import json
 import os
 import re
 import subprocess
 import sys
+import tomllib
 
 LANE_DIR = "crates/shared/scopekit-procfs"
 CALLERS = f"{LANE_DIR}/CALLERS.md"
@@ -213,31 +226,53 @@ EXACT_LABELS = {e[0] for e in EXACT_PATTERNS}
 # text). Every match in non-test prod code is judged; bare string
 # literals without markers are the only CLEAN verdict (no record).
 # ---------------------------------------------------------------------------
-API_PATTERNS = (
-    ("call:read", r"\bfs::read\s*\("),
-    ("call:read_to_string", r"\bfs::read_to_string\s*\("),
-    ("call:read_dir", r"\bfs::read_dir\s*\("),
-    ("call:read_link", r"\bfs::read_link\s*\("),
-    ("call:metadata", r"\bfs::metadata\s*\("),
-    ("call:symlink_metadata", r"\bfs::symlink_metadata\s*\("),
-    ("call:canonicalize", r"\bfs::canonicalize\s*\("),
-    ("call:File-open", r"\bFile::open\s*\("),
-    ("call:open", r"\.open\s*\("),
-    ("call:libc-open", r"\blibc::open\s*\("),
-    ("call:libc-openat", r"\blibc::openat\s*\("),
-    ("call:libc-opendir", r"\blibc::opendir\s*\("),
-    ("call:libc-readlink", r"\blibc::readlink\s*\("),
-    ("call:libc-stat", r"\blibc::stat\s*\("),
-    ("call:libc-fstatat", r"\blibc::fstatat\s*\("),
-)
+# #: Resolved std/libc read-API paths, consumed from the syn extractor
+# (`crates/devtools/call-extract`; resolved dotted path -> kind-tag).
+# Resolution is by path: use-aliases and full `::`-led paths included,
+# macro-expanded code re-parsed, unevaluable opacities rowed separately.
+# UFCS forms (`OpenOptions::open`) classify argv[1] (receiver is argv[0]).
+RESOLVED_API = {
+    "std.fs.read": "call:read",
+    "std.fs.read_to_string": "call:read_to_string",
+    "std.fs.read_dir": "call:read_dir",
+    "std.fs.read_link": "call:read_link",
+    "std.fs.metadata": "call:metadata",
+    "std.fs.symlink_metadata": "call:symlink_metadata",
+    "std.fs.canonicalize": "call:canonicalize",
+    "std.fs.File.open": "call:File-open",
+    "std.fs.OpenOptions.open": "call:open",
+    "libc.open": "call:libc-open",
+    "libc.openat": "call:libc-openat",
+    "libc.opendir": "call:libc-opendir",
+    "libc.readlink": "call:libc-readlink",
+    "libc.stat": "call:libc-stat",
+    "libc.fstatat": "call:libc-fstatat",
+}
+UFCS_ARGV1 = frozenset({"std.fs.OpenOptions.open"})
+# #: `*at` APIs select two ways: argv0 holds the directory fd (which
+# directory object) and argv1 the entry name. Both count (fix4 parity:
+# positional any-match for these two); every other base API selects
+# through argv0 alone (or the receiver).
+AT_ARGV01 = frozenset({"libc.openat", "libc.fstatat"})
 
-# #: Project-owned wrappers of the read APIs, found by grepping their
-# definitions (`fn NAME` in non-test src/crates code) and reading each
-# body for the inner read, then closed under the §6b survey (every
-# parameter-reaches-read candidate is tabled here or pinned in
-# UNTABLED_READERS). name -> (kind-tag, arg-role). Tabled iff the
-# call-site arguments select the read target (path/fd/name); fixed-
-# target readers need no site rows (their inner reads are rowed).
+# #: Pinned held/memory shapes: resolved API-final paths rooted at
+# std/libc that select no file target (`ptr::read` reads memory;
+# `Read::read`/`read_to_string`/`libc::read` read held fds, never a
+# path). Any other std/core/alloc/libc-rooted API final is red (judge
+# and extend, or row).
+STD_HELD_API = frozenset({
+    "libc.read",
+    "std.io.Read.read",
+    "std.io.Read.read_to_string",
+    "std.ptr.read",
+})
+
+# #: Project-owned wrappers of the read APIs, found in the extractor
+# defs (name -> every defining file verified non-test) and closed under
+# the §6b facts (every parameter-reaches-read candidate is tabled here
+# or pinned in UNTABLED_READERS). name -> (kind-tag, arg-role). Tabled
+# iff the call-site arguments select the read target (path/fd/name);
+# fixed-target readers need no site rows (their inner reads are rowed).
 #   path0: (path, ...) reader; argv[0] of the balanced call is classified.
 #   held: (dirfd/fd, name/id) held-object reader; verdict always
 #     `wrapper` (the NAME selects the entry; the bound object is held).
@@ -269,6 +304,42 @@ WRAPPERS = {
     "open_pinned_regular": ("call:open_pinned", "held"),
     "open_task_dir": ("call:open_task_dir", "held"),
 }
+
+# #: Selecting argv positions per tabled wrapper (METHOD-form convention:
+# indices into the call's args; "receiver" means the method receiver).
+# The positions whose operand selects the read target; every other argv
+# (limits, budgets, deadlines, callbacks) never selects. path0 default
+# is ({0}, no receiver); only non-default entries are listed.
+# Path-form calls to self-taking wrappers shift by one (UFCS puts the
+# object in argv[0]; a receiver position becomes argv[0]).
+WRAPPER_SELECTING = {
+    "read_retained": (frozenset({0}), True),
+    "stat_at": (frozenset({0, 1}), False),
+    "open_task_dir": (frozenset({0, 1}), False),
+    "text_at": (frozenset({0, 1}), False),
+    "task_at": (frozenset({0, 1}), False),
+}
+
+# #: Method-form read APIs (method name -> (kind-tag, operand)).
+# Only methods PROVABLY target-selecting without type resolution are
+# rowed: `open` takes the path as argv[0] (fix4 parity); `canonicalize`
+# and `symlink_metadata` exist only as `Path` methods (no held-object
+# form), so their RECEIVER selects the target. `metadata`/`read` are
+# surveyed but not rowed: `File::metadata`/`Read::read` held forms are
+# type-indistinguishable from `Path` forms, and held operations select
+# no target (their open site is rowed); project methods named `read`
+# that take paths are §6b candidates. Wrappers match by final segment
+# in method form too (§6a rule: only when a def takes `self`).
+METHOD_API = {
+    "open": ("call:open", "argv0"),
+    "canonicalize": ("call:canonicalize", "receiver"),
+    "symlink_metadata": ("call:symlink_metadata", "receiver"),
+}
+API_FINALS = frozenset(
+    ["read", "read_to_string", "read_dir", "read_link", "metadata",
+     "symlink_metadata", "canonicalize", "open", "openat", "opendir",
+     "readlink", "stat", "fstatat"]
+)
 
 # #: Argument classifier markers: any of these (substring) in the
 # comment-stripped argument text, or a same-function variable bound from
@@ -520,7 +591,7 @@ R3 = (
     ("call:libc-open", None, "^directory$", {"metered::MeteredFile::directory"}),
     ("call:libc-openat", None, "^open_mapped_file$", {"proc_dir::ProcDir::open_entry_follow"}),
     ("call:libc-openat", None, "^open_task_dir$", {"proc_dir::ProcDir::open_entry"}),
-    ("call:read_to_string", "mountinfo", "^mapping_file_key$", {"mountinfo::read_mountinfo"}),
+    ("call:read_to_string", None, "^mapping_file_key$", {"mountinfo::read_mountinfo"}),
 )
 
 # #: OUT_OK: exact labels whose OUT rows are legitimate (dual-use kinds:
@@ -553,7 +624,21 @@ SELF_ROWS = {
     ("crates/shared/scopekit-procfs/src/proc_dir.rs", 149): "proc_dir::ProcDir::open_entry",
 }
 
-KNOWN_CALL_TAGS = frozenset([t for t, _ in API_PATTERNS] + [t for t, _ in WRAPPERS.values()])
+KNOWN_CALL_TAGS = frozenset(
+    list(RESOLVED_API.values()) + [t for t, _ in WRAPPERS.values()]
+    + ["call:opaque", "call:unresolved", "call:ambiguous"])
+
+# #: DEVTOOLS_READS: every read-API call in crates/devtools/ prod code,
+# keyed (path, enclosing-symbol, kind-tag) -> (expected count, reason).
+# Devtools are argv-driven offline tools outside product scope (explicit
+# fix5 boundary exception): their reads need no CALLERS.md rows, but
+# each must be judged once here, and none may carry /proc-domain
+# markers (those fail unconditionally). Counts keep the list honest.
+DEVTOOLS_READS = {
+    ("crates/devtools/call-extract/src/extract.rs", "extract_file", "call:read"): (
+        1, "reads argv-given source files only",
+    ),
+}
 
 # #: UNTABLED_READERS: triage of every wrapper-candidate the §6b survey
 # flags (a parameter reaching a read call's arguments, directly or by
@@ -575,114 +660,911 @@ UNTABLED_CATEGORIES = frozenset({
     "self", "tool", "delegate",
 })
 UNTABLED_READERS = {
-    ("src/discovery/identity.rs", "pin_manifest_objects_with_read_policy"): "domain",
+    ("crates/discover/src/discover.rs", "discover"): "sandbox",
     ("crates/discover/src/discover.rs", "discover_with_budget"): "sandbox",
+    ("crates/discover/src/discover.rs", "discover_with_self_memory"): "sandbox",
+    ("crates/discover/src/discover.rs", "dlopen_with_sibling_fallback"): "sandbox",
     ("crates/discover/src/discover.rs", "identity_and_key"): "sandbox",
-    ("crates/discover/src/discover.rs", "provenance_objects"): "sandbox",
-    ("crates/discover/src/discover.rs", "stable_selection_maps_with_probe"): "sandbox",
-    ("crates/discover/src/discover.rs", "validated_identity_with_probe"): "sandbox",
-    ("crates/manifest/src/identity.rs", "identify"): "delegate",
-    ("src/discovery/scan.rs", "hint_gate"): "delegate",
-    ("src/discovery/scan.rs", "hint_identity"): "delegate",
-    ("src/discovery/scan.rs", "open_lower_candidate"): "delegate",
-    ("src/cli.rs", "manifest_attested_paths"): "delegate",
-    ("src/discovery/elf_needed.rs", "analyze_executable"): "delegate",
-    ("src/discovery/identity.rs", "map_files_entry_file"): "delegate",
-    ("src/discovery/identity.rs", "open_view_object_cached"): "delegate",
-    ("src/fd_budget.rs", "sample_in"): "delegate",
-    ("src/inspect_system.rs", "count_manifest_objects_for_reservation"): "delegate",
-    ("src/inspect_system.rs", "read_count_manifest_file"): "delegate",
-    ("src/manifest_input.rs", "read_manifest"): "delegate",
+    ("crates/discover/src/discover.rs", "loaded_module_key"): "sandbox",
+    ("crates/discover/src/discover.rs", "loaded_module_key_with_probe"): "sandbox",
     ("crates/discover/src/discover.rs", "preload_sibling_dependencies"): "sandbox",
+    ("crates/discover/src/discover.rs", "provenance_objects"): "sandbox",
+    ("crates/discover/src/discover.rs", "resolve"): "sandbox",
+    ("crates/discover/src/discover.rs", "selection_acquisition"): "sandbox",
+    ("crates/discover/src/discover.rs", "selection_bracket"): "sandbox",
     ("crates/discover/src/discover.rs", "sibling_is_usable"): "sandbox",
+    ("crates/discover/src/discover.rs", "stable_selection_maps"): "sandbox",
+    ("crates/discover/src/discover.rs", "stable_selection_maps_with_probe"): "sandbox",
+    ("crates/discover/src/discover.rs", "validated_identity"): "sandbox",
+    ("crates/discover/src/discover.rs", "validated_identity_with_probe"): "sandbox",
     ("crates/discover/src/isolation.rs", "open_output_dir"): "sandbox",
+    ("crates/discover/src/isolation.rs", "open_rule_path"): "sandbox",
     ("crates/discover/src/main.rs", "collect_proc_fd_snapshot"): "sandbox",
+    ("crates/discover/src/main.rs", "publish_manifest"): "sandbox",
+    ("crates/discover/src/main.rs", "write_private_atomically"): "sandbox",
     ("crates/discover/src/main.rs", "write_private_atomically_with"): "sandbox",
-    ("crates/manifest/src/identity.rs", "fd_is_on_btrfs"): "domain",
-    ("crates/manifest/src/identity.rs", "fd_is_on_overlayfs"): "domain",
     ("crates/manifest/src/identity.rs", "fd_mount_id"): "ported",
+    ("crates/manifest/src/identity.rs", "identify"): "delegate",
+    ("crates/manifest/src/identity.rs", "mapping_file_key"): "domain",
     ("crates/manifest/src/identity.rs", "mapping_file_key_in_mountinfo"): "domain",
+    ("src/app_hint.rs", "read_cgroup_text"): "domain",
+    ("src/app_hint.rs", "read_cmdline_once"): "domain",
+    ("src/app_hint.rs", "read_cmdline_prefix"): "domain",
+    ("src/app_hint.rs", "read_comm"): "domain",
+    ("src/app_hint.rs", "sample_for_pid"): "domain",
+    ("src/app_hint.rs", "sample_for_pid_with_proc"): "delegate",
+    ("src/app_hint.rs", "sample_for_pid_with_proc_hook"): "delegate",
+    ("src/attach.rs", "attach_plan"): "domain",
+    ("src/attach.rs", "attach_targets"): "domain",
+    ("src/attach.rs", "eligible_slot_with"): "delegate",
     ("src/attach.rs", "freeze_object_table_with"): "self",
+    ("src/attach.rs", "prepare_completed_rearm"): "self",
+    ("src/attach.rs", "prepare_inner_unlinked_with_object"): "delegate",
+    ("src/attach.rs", "prepare_preservation"): "self",
+    ("src/attach.rs", "replace_targets"): "domain",
+    ("src/attach.rs", "seal_attached_subset_from_programs"): "domain",
+    ("src/attach.rs", "seal_attached_subset_native"): "domain",
+    ("src/attach.rs", "semantic_receipt_state"): "domain",
+    ("src/attach.rs", "start_attested"): "domain",
+    ("src/attach.rs", "start_on_backend"): "domain",
+    ("src/attach.rs", "validate_completed_rearm"): "self",
+    ("src/attach.rs", "validate_preservation"): "self",
     ("src/attach.rs", "validate_semantic_set"): "self",
+    ("src/attach.rs", "validate_with"): "delegate",
+    ("src/attach/counter_banks.rs", "attach_inactive"): "domain",
+    ("src/attach/counter_banks.rs", "counter_bank_view"): "self",
+    ("src/attach/counter_banks.rs", "published_snapshot"): "self",
+    ("src/attach/counter_banks.rs", "reserve_detail_window"): "domain",
+    ("src/attach/counter_banks.rs", "reserve_gate_window"): "domain",
+    ("src/attach/counter_banks.rs", "retained_binding"): "domain",
+    ("src/attach/counter_banks.rs", "stage_counter_banks"): "domain",
+    ("src/attach/counter_banks.rs", "stage_counter_growth"): "domain",
+    ("src/attach/counter_banks.rs", "stage_with"): "delegate",
+    ("src/attach/counter_banks.rs", "stage_with_checked"): "delegate",
+    ("src/attach/counter_banks.rs", "stage_with_detailed"): "delegate",
+    ("src/attach/counter_banks.rs", "validate_binding"): "self",
+    ("src/attach/counter_banks.rs", "validate_plan"): "self",
+    ("src/attach/counter_banks.rs", "validate_provider_union"): "domain",
+    ("src/attach/counter_banks.rs", "validate_targets"): "domain",
+    ("src/attach/counter_banks.rs", "validate_targets_detailed"): "domain",
+    ("src/attach/counter_banks.rs", "verify_candidate"): "domain",
     ("src/attach/detailed_identity.rs", "birth"): "self",
+    ("src/attach/detailed_identity.rs", "confirm_cgroup"): "domain",
+    ("src/attach/detailed_identity.rs", "confirm_cgroup_from"): "domain",
+    ("src/attach/detailed_identity.rs", "cookie"): "domain",
+    ("src/attach/detailed_identity.rs", "cookie_from"): "domain",
     ("src/attach/detailed_identity.rs", "link"): "self",
     ("src/attach/detailed_identity.rs", "namespace"): "self",
+    ("src/attach/detailed_identity.rs", "sample"): "domain",
+    ("src/attach/detailed_identity.rs", "sample_cgroup"): "domain",
+    ("src/attach/detailed_identity.rs", "sample_cgroup_from"): "domain",
+    ("src/attach/detailed_identity.rs", "sample_from"): "domain",
+    ("src/attach/detailed_identity.rs", "sample_identity"): "domain",
     ("src/attach/detailed_identity.rs", "stat"): "self",
+    ("src/attach/detailed_identity.rs", "trace_cookie"): "domain",
+    ("src/attach/global_retirement.rs", "select"): "domain",
     ("src/attach/host_btf.rs", "read_btf"): "tool",
+    ("src/attach/identity_iter.rs", "run_functional_probe"): "domain",
+    ("src/attach/identity_iter.rs", "spawn_exec_mapping_child"): "domain",
     ("src/attach/identity_iter.rs", "write_probe_fixture"): "fixture",
+    ("src/attach/image_bank_proof.rs", "attach_direct_entry"): "self",
+    ("src/attach/image_bank_proof.rs", "attach_entry"): "self",
+    ("src/attach/image_bank_proof.rs", "attach_ref"): "self",
+    ("src/attach/image_bank_proof.rs", "compile_fixture"): "domain",
     ("src/attach/image_bank_proof.rs", "fixture_symbol_file_offset"): "fixture",
+    ("src/attach/image_bank_proof.rs", "map_memlock"): "domain",
+    ("src/attach/image_bank_proof.rs", "n5_run_untraced"): "domain",
+    ("src/attach/image_bank_proof.rs", "setup"): "domain",
+    ("src/attach/image_bank_proof.rs", "setup_shared"): "domain",
     ("src/attach/image_query.rs", "confirm"): "self",
+    ("src/attach/image_query.rs", "prove_image_absence"): "domain",
+    ("src/attach/image_query.rs", "query"): "domain",
+    ("src/attach/image_query.rs", "query_images"): "domain",
+    ("src/attach/image_query.rs", "ranges"): "self",
+    ("src/attach/image_query.rs", "read_confirmed_ranges_with"): "delegate",
+    ("src/attach/image_query.rs", "read_parsed_maps_with"): "delegate",
+    ("src/attach/image_query.rs", "scan_image"): "domain",
     ("src/attach/instance.rs", "calibrate"): "domain",
     ("src/attach/instance.rs", "lto_refusal_for_release"): "tool",
+    ("src/attach/instance.rs", "map_file_identity"): "domain",
     ("src/attach/instance.rs", "modules_build_matches_release"): "tool",
+    ("src/attach/instance.rs", "prepare_targets"): "delegate",
+    ("src/attach/instance.rs", "publish_targets"): "domain",
+    ("src/attach/instance.rs", "watch"): "domain",
+    ("src/attach/inventory/activation.rs", "activate_roots"): "domain",
+    ("src/attach/inventory/activation.rs", "observe_caller_image"): "domain",
+    ("src/attach/inventory/activation.rs", "query_promotion_baselines"): "domain",
+    ("src/attach/inventory/activation.rs", "require_live_pid_custody"): "domain",
+    ("src/attach/inventory/activation.rs", "validate_capture_activation"): "domain",
+    ("src/attach/inventory/capture.rs", "custody"): "self",
+    ("src/attach/inventory/capture.rs", "extend"): "self",
+    ("src/attach/inventory/capture.rs", "observe_caller_image"): "domain",
+    ("src/attach/inventory/capture.rs", "poll_book"): "domain",
+    ("src/attach/inventory/capture.rs", "poll_custody"): "domain",
+    ("src/attach/inventory/capture.rs", "query_cookie"): "domain",
+    ("src/attach/inventory/capture.rs", "query_cookie_in"): "domain",
+    ("src/attach/inventory/capture.rs", "query_promotion_baselines"): "domain",
+    ("src/attach/inventory/capture.rs", "read_leader_stat"): "domain",
+    ("src/attach/inventory/capture.rs", "read_witnesses"): "self",
+    ("src/attach/member_stop.rs", "contains"): "domain",
+    ("src/attach/member_stop.rs", "contains_pinned"): "domain",
+    ("src/attach/member_stop.rs", "drop"): "self",
+    ("src/attach/member_stop.rs", "is_run_member"): "domain",
+    ("src/attach/member_stop.rs", "release_pending"): "self",
+    ("src/attach/member_stop/watchdog.rs", "entry"): "domain",
+    ("src/attach/member_stop/watchdog.rs", "process_stopped"): "domain",
+    ("src/attach/member_stop/watchdog.rs", "resume_if_stopped_member"): "domain",
+    ("src/attach/member_stop/watchdog.rs", "resume_stopped_members"): "domain",
+    ("src/attach/member_stop/watchdog.rs", "run_tree_pids"): "domain",
+    ("src/attach/member_stop/watchdog.rs", "watchdog_main"): "domain",
+    ("src/attach/pid_continuity.rs", "prepare"): "self",
+    ("src/attach/pid_continuity.rs", "prepare_completed_rearm"): "self",
+    ("src/attach/pid_continuity.rs", "receipt_pairs_current"): "self",
+    ("src/attach/pid_continuity.rs", "retarget_gap"): "domain",
+    ("src/attach/pid_continuity.rs", "stamp_for"): "domain",
+    ("src/attach/pid_continuity.rs", "validate"): "self",
+    ("src/attach/pid_continuity.rs", "validate_completed_rearm"): "self",
+    ("src/attach/pid_continuity.rs", "validate_completed_rearm_with"): "self",
+    ("src/attach/prearm_witness.rs", "calibration_backing_accepted"): "domain",
     ("src/attach/prearm_witness.rs", "calibration_backing_accepted_with"): "domain",
     ("src/attach/prearm_witness.rs", "layer_entry"): "domain",
+    ("src/attach/prearm_witness.rs", "map_file_identity"): "domain",
+    ("src/attach/prearm_witness.rs", "start"): "domain",
+    ("src/attach/prearm_witness.rs", "start_with"): "delegate",
+    ("src/attach/selected_detailed.rs", "bootstrap"): "domain",
+    ("src/attach/selected_detailed.rs", "into_provisional_lane"): "self",
+    ("src/attach/selected_detailed.rs", "prepare"): "domain",
+    ("src/attach/selected_detailed.rs", "publish"): "domain",
+    ("src/attach/selected_detailed.rs", "select_selected_backend"): "domain",
+    ("src/attach/selected_detailed.rs", "start_selected"): "domain",
+    ("src/attach/selected_detailed.rs", "start_selected_attempt"): "domain",
+    ("src/attach/selected_detailed.rs", "validate"): "domain",
+    ("src/attach/selected_detailed.rs", "validate_conversion"): "domain",
+    ("src/attach/selected_detailed/baseline.rs", "for_request"): "domain",
+    ("src/attach/selected_detailed/baseline.rs", "query"): "domain",
+    ("src/attach/selected_detailed/baseline.rs", "query_native"): "domain",
+    ("src/attach/selected_detailed/caller_image.rs", "observe_caller_image"): "domain",
+    ("src/caller_metadata/acquisition.rs", "acquire_endpoint_sample"): "domain",
+    ("src/caller_metadata/acquisition.rs", "read_complete_membership"): "domain",
+    ("src/caller_metadata/consumer.rs", "emit"): "domain",
+    ("src/caller_metadata/runtime/job.rs", "sample_original"): "domain",
+    ("src/caller_metadata/runtime/job.rs", "tick"): "domain",
     ("src/cli.rs", "exclude_conflict"): "domain",
+    ("src/cli.rs", "include_exclude_conflict"): "domain",
+    ("src/cli.rs", "manifest_attested_paths"): "delegate",
+    ("src/cli.rs", "manifest_exclude_conflict"): "domain",
+    ("src/cli.rs", "validate_excludes"): "domain",
+    ("src/cli.rs", "validate_forwarding"): "domain",
+    ("src/cli.rs", "validate_manifest_excludes"): "domain",
+    ("src/cli.rs", "validate_prearm_excludes"): "domain",
+    ("src/discovery/caller_registry.rs", "admit"): "domain",
+    ("src/discovery/caller_registry.rs", "admit_retained_successor"): "domain",
+    ("src/discovery/caller_registry.rs", "ancestor_exe"): "domain",
+    ("src/discovery/caller_registry.rs", "app_hint"): "domain",
+    ("src/discovery/caller_registry.rs", "capture_launcher_chain"): "domain",
+    ("src/discovery/caller_registry.rs", "cgroup_text"): "domain",
+    ("src/discovery/caller_registry.rs", "cold_admit_member"): "domain",
+    ("src/discovery/caller_registry.rs", "cold_admit_member_with_relist"): "delegate",
+    ("src/discovery/caller_registry.rs", "cold_zombie_exe"): "domain",
+    ("src/discovery/caller_registry.rs", "commit_retained_successor"): "domain",
+    ("src/discovery/caller_registry.rs", "exe_identity"): "domain",
+    ("src/discovery/caller_registry.rs", "exe_maps_identity"): "domain",
+    ("src/discovery/caller_registry.rs", "exec_transition"): "domain",
+    ("src/discovery/caller_registry.rs", "exec_transition_inner"): "delegate",
+    ("src/discovery/caller_registry.rs", "exec_transition_scoped"): "domain",
+    ("src/discovery/caller_registry.rs", "gone"): "domain",
+    ("src/discovery/caller_registry.rs", "is_kthread"): "domain",
+    ("src/discovery/caller_registry.rs", "leader_exit_observation"): "domain",
+    ("src/discovery/caller_registry.rs", "leader_proven_live"): "domain",
+    ("src/discovery/caller_registry.rs", "live_survivor_tids"): "domain",
+    ("src/discovery/caller_registry.rs", "open"): "domain",
+    ("src/discovery/caller_registry.rs", "prepare_scoped_caller"): "delegate",
+    ("src/discovery/caller_registry.rs", "read_cgroup_text"): "domain",
     ("src/discovery/caller_registry.rs", "read_exe_identity"): "pid",
+    ("src/discovery/caller_registry.rs", "read_exe_maps_identity"): "domain",
+    ("src/discovery/caller_registry.rs", "read_exe_maps_identity_with"): "delegate",
+    ("src/discovery/caller_registry.rs", "reconcile"): "domain",
+    ("src/discovery/caller_registry.rs", "reconcile_detected"): "domain",
+    ("src/discovery/caller_registry.rs", "reconcile_inner"): "delegate",
+    ("src/discovery/caller_registry.rs", "reconcile_scoped"): "domain",
+    ("src/discovery/caller_registry.rs", "start_time"): "domain",
+    ("src/discovery/caller_registry.rs", "stat_pair"): "domain",
+    ("src/discovery/caller_registry.rs", "status_nspid"): "domain",
+    ("src/discovery/caller_registry.rs", "still_the_same"): "domain",
+    ("src/discovery/caller_registry.rs", "try_admit"): "delegate",
+    ("src/discovery/confirm_shards.rs", "attribute_failed_install_sweep"): "domain",
+    ("src/discovery/confirm_shards.rs", "attribute_unselected_capture_excluded_with_witness"): "delegate",
+    ("src/discovery/confirm_shards.rs", "attribute_unselected_with_optional_proof"): "delegate",
+    ("src/discovery/confirm_shards.rs", "attribute_unselected_with_policy"): "delegate",
+    ("src/discovery/confirm_shards.rs", "attribute_unselected_with_segment_proof"): "delegate",
+    ("src/discovery/confirm_shards.rs", "attribute_unselected_with_segment_proof_with_witness"): "delegate",
+    ("src/discovery/confirm_shards.rs", "immediate_one"): "domain",
+    ("src/discovery/confirm_shards.rs", "prepare_segment"): "delegate",
+    ("src/discovery/confirm_shards.rs", "record"): "pid",
+    ("src/discovery/elf_needed.rs", "analyze_executable"): "delegate",
+    ("src/discovery/elf_needed.rs", "classify_gap"): "domain",
+    ("src/discovery/elf_needed.rs", "classify_target_exec"): "domain",
     ("src/discovery/elf_needed.rs", "learn_view_exe"): "domain",
+    ("src/discovery/elf_needed.rs", "resolve_needed"): "domain",
+    ("src/discovery/elf_needed.rs", "verify_entry"): "domain",
+    ("src/discovery/elf_needed.rs", "verify_unchanged"): "domain",
+    ("src/discovery/elf_needed.rs", "walk_dependencies"): "domain",
+    ("src/discovery/engine.rs", "admit_inventory_new_views"): "domain",
+    ("src/discovery/engine.rs", "apply_candidate"): "domain",
+    ("src/discovery/engine.rs", "apply_candidate_inner"): "delegate",
+    ("src/discovery/engine.rs", "apply_candidate_with_ended"): "delegate",
+    ("src/discovery/engine.rs", "apply_discovery_batch"): "domain",
+    ("src/discovery/engine.rs", "apply_discovery_batch_inner"): "delegate",
+    ("src/discovery/engine.rs", "apply_discovery_batch_with"): "delegate",
+    ("src/discovery/engine.rs", "apply_learned_staging"): "domain",
+    ("src/discovery/engine.rs", "apply_lowered_module"): "domain",
+    ("src/discovery/engine.rs", "apply_pinned_lowered_module"): "domain",
+    ("src/discovery/engine.rs", "apply_quiesced_discovery"): "domain",
+    ("src/discovery/engine.rs", "apply_quiesced_discovery_observed"): "domain",
+    ("src/discovery/engine.rs", "apply_unowned_publication"): "domain",
+    ("src/discovery/engine.rs", "arm_initial_views"): "domain",
+    ("src/discovery/engine.rs", "arm_loader_for_view"): "domain",
+    ("src/discovery/engine.rs", "arm_loader_or_partial"): "delegate",
+    ("src/discovery/engine.rs", "arm_owned_loader_before_release"): "domain",
+    ("src/discovery/engine.rs", "attach_targets"): "domain",
+    ("src/discovery/engine.rs", "begin_start_capture_attempt"): "self",
+    ("src/discovery/engine.rs", "broad_fixed_pool_module"): "domain",
+    ("src/discovery/engine.rs", "broad_fixed_pool_pass"): "domain",
+    ("src/discovery/engine.rs", "broad_pool_table"): "domain",
     ("src/discovery/engine.rs", "cached_user_process_pids"): "domain",
+    ("src/discovery/engine.rs", "classify_newly_listed_pid"): "domain",
+    ("src/discovery/engine.rs", "classify_pid_target_exec"): "domain",
+    ("src/discovery/engine.rs", "complete_initial_arming"): "domain",
+    ("src/discovery/engine.rs", "conservative_candidate"): "self",
+    ("src/discovery/engine.rs", "continue_terminal_batch"): "domain",
+    ("src/discovery/engine.rs", "count_trusted_reservation_rows"): "domain",
+    ("src/discovery/engine.rs", "discover"): "domain",
+    ("src/discovery/engine.rs", "discover_plan"): "domain",
+    ("src/discovery/engine.rs", "discover_with_cancel"): "delegate",
+    ("src/discovery/engine.rs", "discovery"): "domain",
+    ("src/discovery/engine.rs", "dispatch_discovery_record"): "domain",
+    ("src/discovery/engine.rs", "dispatch_lifecycle_record"): "domain",
+    ("src/discovery/engine.rs", "dispatch_one_queued_record"): "domain",
+    ("src/discovery/engine.rs", "dispatch_terminal_batch"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery_from"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery_shallow"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery_shallow_from"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery_terminal"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery_terminal_from"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery_terminal_from_inner"): "delegate",
+    ("src/discovery/engine.rs", "drain_discovery_terminal_to_position"): "domain",
+    ("src/discovery/engine.rs", "drain_discovery_terminal_to_position_inner"): "delegate",
+    ("src/discovery/engine.rs", "drain_discovery_terminal_to_position_observed"): "domain",
+    ("src/discovery/engine.rs", "fail_owned_prearm_attachment"): "domain",
+    ("src/discovery/engine.rs", "file_coverage_retire"): "domain",
+    ("src/discovery/engine.rs", "finalize_candidate"): "self",
+    ("src/discovery/engine.rs", "finish_prearm_capture"): "self",
+    ("src/discovery/engine.rs", "finish_start_capture_attempt"): "self",
+    ("src/discovery/engine.rs", "flush_learned_files_at_capture_end"): "self",
+    ("src/discovery/engine.rs", "freshen_newcomer_marks"): "self",
+    ("src/discovery/engine.rs", "getter_manifest_objects"): "domain",
+    ("src/discovery/engine.rs", "harvest_commit"): "domain",
+    ("src/discovery/engine.rs", "harvest_run_learned_tables"): "domain",
+    ("src/discovery/engine.rs", "inventory_candidate"): "domain",
+    ("src/discovery/engine.rs", "isolate_broken_newcomers"): "domain",
     ("src/discovery/engine.rs", "kernel_thread_exclusions"): "domain",
+    ("src/discovery/engine.rs", "learn_owned_proofs_with_views"): "delegate",
+    ("src/discovery/engine.rs", "learned_held_dentry_unlinked"): "domain",
+    ("src/discovery/engine.rs", "live_candidate_with_events"): "self",
+    ("src/discovery/engine.rs", "live_candidate_with_pending"): "self",
+    ("src/discovery/engine.rs", "live_candidate_with_selection"): "self",
+    ("src/discovery/engine.rs", "loader_candidate"): "self",
+    ("src/discovery/engine.rs", "loader_exe_is_gone"): "domain",
+    ("src/discovery/engine.rs", "loader_locator"): "domain",
+    ("src/discovery/engine.rs", "lower_export_record"): "domain",
+    ("src/discovery/engine.rs", "lower_heap_publication_record"): "domain",
+    ("src/discovery/engine.rs", "lower_publication_record"): "domain",
     ("src/discovery/engine.rs", "maps_is_empty"): "pid",
+    ("src/discovery/engine.rs", "merge_and_project_capture_facts"): "self",
+    ("src/discovery/engine.rs", "missing_named_process_message"): "domain",
     ("src/discovery/engine.rs", "newcomer_arrival_possible"): "pid",
+    ("src/discovery/engine.rs", "note_scope_walk"): "domain",
+    ("src/discovery/engine.rs", "owned_tree_watch"): "domain",
     ("src/discovery/engine.rs", "owned_watch_member_image"): "pid",
     ("src/discovery/engine.rs", "pid_is_kernel_thread"): "pid",
     ("src/discovery/engine.rs", "pid_is_user_process"): "pid",
+    ("src/discovery/engine.rs", "pin_lowered_module"): "domain",
+    ("src/discovery/engine.rs", "pin_retained_manifest"): "domain",
+    ("src/discovery/engine.rs", "prepare_completed_rearm"): "self",
+    ("src/discovery/engine.rs", "prepare_preservation"): "self",
+    ("src/discovery/engine.rs", "pressure_service_pass"): "domain",
+    ("src/discovery/engine.rs", "probe_newcomer_provider_free"): "domain",
+    ("src/discovery/engine.rs", "process_discovery_records"): "domain",
+    ("src/discovery/engine.rs", "process_export_record"): "domain",
+    ("src/discovery/engine.rs", "process_loader_record"): "domain",
+    ("src/discovery/engine.rs", "process_selection_lowering"): "domain",
+    ("src/discovery/engine.rs", "process_selection_record_inner"): "delegate",
+    ("src/discovery/engine.rs", "process_selection_record_with_session"): "delegate",
+    ("src/discovery/engine.rs", "process_validated_loader_scan"): "domain",
+    ("src/discovery/engine.rs", "project_capture_facts"): "self",
+    ("src/discovery/engine.rs", "publish_batch_tail"): "self",
+    ("src/discovery/engine.rs", "publish_current_capture_facts"): "self",
+    ("src/discovery/engine.rs", "read_acquired_table_bracketed"): "domain",
+    ("src/discovery/engine.rs", "read_exact_table_bracketed"): "domain",
+    ("src/discovery/engine.rs", "read_manifest_file"): "domain",
+    ("src/discovery/engine.rs", "read_maps"): "domain",
+    ("src/discovery/engine.rs", "read_process_table_layout"): "domain",
     ("src/discovery/engine.rs", "reconcile_slice"): "self",
+    ("src/discovery/engine.rs", "record_unmatched_cgroup_leader_exit"): "domain",
+    ("src/discovery/engine.rs", "refresh_inventory"): "domain",
+    ("src/discovery/engine.rs", "refresh_inventory_inner"): "delegate",
+    ("src/discovery/engine.rs", "replace_targets"): "domain",
+    ("src/discovery/engine.rs", "replay_pending_conservative"): "domain",
+    ("src/discovery/engine.rs", "restore_start_publication"): "self",
+    ("src/discovery/engine.rs", "retire_loader_contexts"): "domain",
+    ("src/discovery/engine.rs", "revalidate_owned_session_with"): "delegate",
+    ("src/discovery/engine.rs", "scan_and_pin_with"): "delegate",
+    ("src/discovery/engine.rs", "scan_and_pin_with_proof"): "delegate",
+    ("src/discovery/engine.rs", "scan_inventory_views"): "domain",
+    ("src/discovery/engine.rs", "scan_owned_watch_member"): "domain",
+    ("src/discovery/engine.rs", "scan_retained_view"): "domain",
+    ("src/discovery/engine.rs", "scan_retained_view_without_memory"): "domain",
     ("src/discovery/engine.rs", "scope_pids"): "domain",
+    ("src/discovery/engine.rs", "seed_initial_kernel_threads"): "domain",
+    ("src/discovery/engine.rs", "select_excluding_kernel_threads"): "domain",
+    ("src/discovery/engine.rs", "select_over_cap_desired"): "domain",
+    ("src/discovery/engine.rs", "service_backlog_quantum"): "domain",
+    ("src/discovery/engine.rs", "service_backlog_quantum_inner"): "delegate",
+    ("src/discovery/engine.rs", "service_collected_finish_records_inner"): "delegate",
+    ("src/discovery/engine.rs", "service_collected_finish_records_with"): "delegate",
+    ("src/discovery/engine.rs", "service_discovery_during_initial_arming"): "domain",
+    ("src/discovery/engine.rs", "service_learned_files"): "self",
+    ("src/discovery/engine.rs", "service_learned_files_inner"): "self",
+    ("src/discovery/engine.rs", "service_loader_arm_scans"): "domain",
+    ("src/discovery/engine.rs", "service_pending_loader_scans"): "domain",
+    ("src/discovery/engine.rs", "service_trace_images"): "domain",
+    ("src/discovery/engine.rs", "shutdown_file_learning"): "self",
+    ("src/discovery/engine.rs", "stage_counter_growth"): "domain",
+    ("src/discovery/engine.rs", "stage_counter_initial"): "domain",
+    ("src/discovery/engine.rs", "stage_deferred_owned_learn_proof"): "domain",
+    ("src/discovery/engine.rs", "stage_learned_candidate"): "domain",
+    ("src/discovery/engine.rs", "stage_owned_learn_proof"): "domain",
+    ("src/discovery/engine.rs", "start_owned_session"): "domain",
+    ("src/discovery/engine.rs", "start_retained_with"): "delegate",
+    ("src/discovery/engine.rs", "start_session"): "domain",
+    ("src/discovery/engine.rs", "start_session_with"): "delegate",
+    ("src/discovery/engine.rs", "step_collected_graph"): "domain",
+    ("src/discovery/engine.rs", "step_graph_consume"): "domain",
+    ("src/discovery/engine.rs", "step_graph_consume_view"): "domain",
+    ("src/discovery/engine.rs", "step_graph_inner"): "delegate",
+    ("src/discovery/engine.rs", "step_graph_install"): "self",
+    ("src/discovery/engine.rs", "sweep_process_maps"): "domain",
+    ("src/discovery/engine.rs", "teardown_wait_and_reprove"): "domain",
+    ("src/discovery/engine.rs", "user_process_pids"): "domain",
+    ("src/discovery/engine.rs", "validate_completed_rearm"): "self",
+    ("src/discovery/engine.rs", "validate_preservation"): "self",
+    ("src/discovery/identity.rs", "absorb"): "domain",
+    ("src/discovery/identity.rs", "file_inodes_are_unique"): "domain",
+    ("src/discovery/identity.rs", "file_inodes_are_unique_metered"): "domain",
+    ("src/discovery/identity.rs", "file_prearm_proved"): "domain",
+    ("src/discovery/identity.rs", "file_prearm_proved_objects"): "domain",
+    ("src/discovery/identity.rs", "filesystem_without_unique_inodes"): "domain",
     ("src/discovery/identity.rs", "filesystem_without_unique_inodes_metered"): "domain",
+    ("src/discovery/identity.rs", "fresh_pins_contradict_module"): "domain",
     ("src/discovery/identity.rs", "identity"): "self",
+    ("src/discovery/identity.rs", "identity_in_cached_table"): "domain",
+    ("src/discovery/identity.rs", "identity_of"): "domain",
+    ("src/discovery/identity.rs", "identity_of_in_loader_table"): "domain",
+    ("src/discovery/identity.rs", "identity_of_in_loader_table_with_verifier"): "delegate",
+    ("src/discovery/identity.rs", "identity_of_in_mountinfo"): "domain",
+    ("src/discovery/identity.rs", "identity_of_manifest"): "domain",
+    ("src/discovery/identity.rs", "identity_with_loader_fallback"): "delegate",
+    ("src/discovery/identity.rs", "insert_entry"): "domain",
+    ("src/discovery/identity.rs", "insert_entry_with_aliases"): "delegate",
+    ("src/discovery/identity.rs", "inspect_count_manifest_file"): "domain",
+    ("src/discovery/identity.rs", "learned_retry_maps_key"): "domain",
+    ("src/discovery/identity.rs", "map_files_entry_file"): "delegate",
+    ("src/discovery/identity.rs", "map_files_identity"): "domain",
     ("src/discovery/identity.rs", "mapping_file_key_in_mountinfo_metered_with"): "domain",
-    ("src/discovery/identity.rs", "on_overlayfs"): "domain",
+    ("src/discovery/identity.rs", "nonunique_inode_filesystem"): "domain",
+    ("src/discovery/identity.rs", "object_mapped_identity"): "domain",
+    ("src/discovery/identity.rs", "open"): "domain",
+    ("src/discovery/identity.rs", "open_view_executable_cached"): "domain",
+    ("src/discovery/identity.rs", "open_view_object"): "domain",
+    ("src/discovery/identity.rs", "open_view_object_cached"): "delegate",
+    ("src/discovery/identity.rs", "open_view_object_with"): "delegate",
+    ("src/discovery/identity.rs", "open_view_rooted_object_cached"): "domain",
+    ("src/discovery/identity.rs", "ordinary_identity_equal"): "domain",
+    ("src/discovery/identity.rs", "pin_count_manifest_objects_in_views_with_prior_and_table"): "delegate",
+    ("src/discovery/identity.rs", "pin_manifest_objects"): "domain",
+    ("src/discovery/identity.rs", "pin_manifest_objects_deferred"): "domain",
+    ("src/discovery/identity.rs", "pin_manifest_objects_deferred_in_views"): "domain",
+    ("src/discovery/identity.rs", "pin_manifest_objects_deferred_in_views_with_budget"): "delegate",
+    ("src/discovery/identity.rs", "pin_manifest_objects_deferred_in_views_with_budget_and_filing"): "delegate",
+    ("src/discovery/identity.rs", "pin_manifest_objects_deferred_in_views_with_prior_and_filing"): "delegate",
+    ("src/discovery/identity.rs", "pin_manifest_objects_deferred_in_views_with_probe"): "delegate",
+    ("src/discovery/identity.rs", "pin_manifest_objects_deferred_in_views_with_probe_and_filing"): "delegate",
+    ("src/discovery/identity.rs", "pin_manifest_objects_with_read_policy"): "domain",
+    ("src/discovery/identity.rs", "pin_map_files_fallback"): "delegate",
+    ("src/discovery/identity.rs", "pin_prearm_objects_in_views_with_budget_and_filing"): "delegate",
+    ("src/discovery/identity.rs", "pin_prearm_proved_in_views_with_budget"): "delegate",
+    ("src/discovery/identity.rs", "pin_prearm_requests_in_views_with_budget"): "delegate",
+    ("src/discovery/identity.rs", "pin_scanned_object"): "domain",
+    ("src/discovery/identity.rs", "pin_scanned_object_inner"): "delegate",
+    ("src/discovery/identity.rs", "pin_scanned_objects"): "domain",
+    ("src/discovery/identity.rs", "pin_scanned_view_objects"): "domain",
+    ("src/discovery/identity.rs", "pin_scanned_view_objects_with"): "delegate",
+    ("src/discovery/identity.rs", "pin_scanned_view_objects_with_filing"): "delegate",
+    ("src/discovery/identity.rs", "pin_scanned_view_objects_with_table"): "delegate",
+    ("src/discovery/identity.rs", "preexec_object_key"): "domain",
+    ("src/discovery/identity.rs", "preexec_object_key_with"): "delegate",
+    ("src/discovery/identity.rs", "prove"): "domain",
+    ("src/discovery/identity.rs", "prove_prearm_requests_in_views"): "domain",
+    ("src/discovery/identity.rs", "record_pin_stop"): "domain",
+    ("src/discovery/identity.rs", "record_scanned_candidate"): "domain",
+    ("src/discovery/identity.rs", "replace_view_pins"): "domain",
+    ("src/discovery/identity.rs", "replace_view_pins_inner"): "delegate",
+    ("src/discovery/identity.rs", "replace_view_pins_proven"): "domain",
+    ("src/discovery/identity.rs", "replace_view_pins_with_claims_for"): "delegate",
+    ("src/discovery/identity.rs", "replace_view_pins_without_claims"): "domain",
+    ("src/discovery/identity.rs", "reread_on_missing_mount"): "domain",
+    ("src/discovery/identity.rs", "retained_object_key"): "domain",
+    ("src/discovery/identity.rs", "retained_object_key_cached"): "domain",
+    ("src/discovery/identity.rs", "rotate_same_file_generation"): "domain",
+    ("src/discovery/identity.rs", "same_kernel_file"): "domain",
+    ("src/discovery/identity.rs", "same_kernel_file_as"): "self",
+    ("src/discovery/identity.rs", "same_object_as"): "self",
+    ("src/discovery/identity.rs", "same_open_file"): "domain",
+    ("src/discovery/identity.rs", "self_mapped_file"): "domain",
+    ("src/discovery/identity.rs", "verify_loader_pin"): "domain",
+    ("src/discovery/identity.rs", "view_object_key"): "domain",
+    ("src/discovery/inventory.rs", "prepare_inventory_reconciliation"): "delegate",
+    ("src/discovery/inventory.rs", "release_scoped_owner"): "self",
+    ("src/discovery/inventory.rs", "scan_inventory_owner"): "domain",
+    ("src/discovery/inventory.rs", "scan_inventory_owner_with"): "delegate",
+    ("src/discovery/inventory/image_guard.rs", "acquire_caller_image"): "domain",
+    ("src/discovery/inventory_attach_set.rs", "prepare_absorption"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "absorb_prearm_plan"): "self",
+    ("src/discovery/inventory_coordinator.rs", "apply_catalog"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "apply_cgroup_collection"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "apply_exec_hook"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "apply_exec_transition"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "cgroup_collector"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "cgroup_collector_observed"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "collector"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "collector_with_identity"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "commit_batch"): "self",
+    ("src/discovery/inventory_coordinator.rs", "commit_batch_inner"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "commit_batch_with_acquisition"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "commit_batch_with_semantics"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "commit_pending_successor"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "fold_context"): "self",
+    ("src/discovery/inventory_coordinator.rs", "mint_pending_successor"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "observe_empty_pass"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "prearm_rows"): "self",
+    ("src/discovery/inventory_coordinator.rs", "prearm_undeclared_max_all"): "self",
+    ("src/discovery/inventory_coordinator.rs", "prepare_one_scoped_native_owner"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "prepare_one_scoped_native_refresh"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "prepare_physical_publication"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "prepare_scan_semantic_subset"): "self",
+    ("src/discovery/inventory_coordinator.rs", "prepare_scoped_native_owners"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "prepare_scoped_native_refreshes"): "delegate",
+    ("src/discovery/inventory_coordinator.rs", "retire_inner"): "self",
+    ("src/discovery/inventory_coordinator.rs", "retire_rendered_callers"): "self",
+    ("src/discovery/inventory_coordinator.rs", "retire_rendered_callers_with_stop"): "self",
+    ("src/discovery/inventory_coordinator.rs", "revalidate_for_exec_coverage"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "scan_owner"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "service_collected_finish_session"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "set_manifests"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "set_prearm_pinning"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "stage_binder_output"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "stage_native"): "domain",
+    ("src/discovery/inventory_coordinator.rs", "verify_pending_successor"): "domain",
+    ("src/discovery/inventory_coordinator/semantics.rs", "finalize_batch"): "domain",
+    ("src/discovery/inventory_coordinator/semantics.rs", "finalize_physical_tail"): "domain",
+    ("src/discovery/inventory_coordinator/semantics.rs", "finalize_semantic_batches"): "domain",
+    ("src/discovery/inventory_coordinator/semantics.rs", "finalize_with_lane"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare"): "domain",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_current_promotion_candidate"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_legacy_promotion_candidate"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_legacy_semantic_candidate"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_scan"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_scoped_promotion_candidate"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_scoped_semantic_candidate"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_selected_subset"): "self",
+    ("src/discovery/inventory_coordinator/semantics.rs", "prepare_semantic_batch"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "retained_or_load"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics.rs", "seal_semantic_candidate"): "domain",
+    ("src/discovery/inventory_coordinator/semantics/joint.rs", "commit_joint_batch_with_io"): "self",
+    ("src/discovery/inventory_coordinator/semantics/joint.rs", "commit_joint_finish_batch_with_io"): "self",
+    ("src/discovery/inventory_coordinator/semantics/joint.rs", "prepare_joint_publication"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics/joint.rs", "prepare_joint_publication_with_acquisition"): "delegate",
+    ("src/discovery/inventory_coordinator/semantics/joint.rs", "prepare_staged_semantic_batch"): "delegate",
+    ("src/discovery/kernel_identity.rs", "confirm"): "domain",
+    ("src/discovery/kernel_identity.rs", "probe_and_load_detailed"): "domain",
+    ("src/discovery/member_stop.rs", "drain_after_guard_loss"): "domain",
+    ("src/discovery/member_stop.rs", "force_resume"): "domain",
+    ("src/discovery/member_stop.rs", "intake_member_stop"): "domain",
+    ("src/discovery/member_stop.rs", "member_mount_devices"): "domain",
     ("src/discovery/member_stop.rs", "open_exec_row"): "domain",
+    ("src/discovery/member_stop.rs", "open_member_pin"): "domain",
+    ("src/discovery/member_stop.rs", "process_gone"): "domain",
+    ("src/discovery/member_stop.rs", "prove_member_rows"): "domain",
+    ("src/discovery/member_stop.rs", "release_after_guard_loss"): "domain",
+    ("src/discovery/member_stop.rs", "release_member_stops"): "domain",
+    ("src/discovery/member_stop.rs", "resume_member_with"): "delegate",
+    ("src/discovery/member_stop.rs", "resume_or_force"): "delegate",
+    ("src/discovery/member_stop.rs", "resume_pending_after_guard_loss"): "domain",
+    ("src/discovery/member_stop.rs", "resume_pending_at_release"): "domain",
+    ("src/discovery/member_stop.rs", "retry_or_force"): "delegate",
+    ("src/discovery/member_stop.rs", "service_member_stops"): "domain",
+    ("src/discovery/member_stop.rs", "settle_member"): "domain",
+    ("src/discovery/member_stop.rs", "stopped_member_moved_out"): "domain",
+    ("src/discovery/native_binding.rs", "query_cookie"): "domain",
+    ("src/discovery/pause.rs", "apply_batch"): "domain",
+    ("src/discovery/pause.rs", "apply_unowned"): "domain",
+    ("src/discovery/pause.rs", "apply_unowned_opening_on_error"): "domain",
+    ("src/discovery/pause.rs", "arm"): "domain",
+    ("src/discovery/pause.rs", "arm_cleanup_failed"): "domain",
+    ("src/discovery/pause.rs", "arm_failed"): "domain",
+    ("src/discovery/pause.rs", "cleanup"): "domain",
+    ("src/discovery/pause.rs", "fail_cycle"): "domain",
+    ("src/discovery/pause.rs", "fail_cycle_inner"): "delegate",
+    ("src/discovery/pause.rs", "observe_resumed"): "self",
+    ("src/discovery/pause.rs", "preflight"): "domain",
+    ("src/discovery/pause.rs", "read_task_samples"): "domain",
+    ("src/discovery/pause.rs", "read_task_states"): "domain",
+    ("src/discovery/pause.rs", "reject_cycle"): "domain",
+    ("src/discovery/pause.rs", "revalidate_after_release"): "domain",
+    ("src/discovery/pause.rs", "sample_stopped"): "self",
+    ("src/discovery/pause.rs", "sample_tasks"): "self",
+    ("src/discovery/pause.rs", "sample_until_stopped"): "self",
+    ("src/discovery/pause.rs", "service"): "domain",
+    ("src/discovery/pause.rs", "service_deferred"): "domain",
+    ("src/discovery/pause.rs", "service_disarm_backlog"): "domain",
+    ("src/discovery/pause.rs", "service_received"): "domain",
+    ("src/discovery/pause.rs", "service_requested"): "domain",
+    ("src/discovery/pause.rs", "task_samples"): "domain",
+    ("src/discovery/pause.rs", "task_states"): "domain",
+    ("src/discovery/pause.rs", "terminal_cleanup"): "domain",
+    ("src/discovery/pause.rs", "terminal_cleanup_with_cause"): "delegate",
+    ("src/discovery/pause.rs", "terminal_cleanup_with_errors"): "delegate",
+    ("src/discovery/retained_member.rs", "acquire_with_proc_opener"): "delegate",
+    ("src/discovery/retained_member.rs", "live_identity"): "self",
     ("src/discovery/retained_member.rs", "open_follow_relative"): "ported",
+    ("src/discovery/retained_member.rs", "open_map_files_dir"): "self",
+    ("src/discovery/retained_member.rs", "open_map_files_dir_with_opener"): "delegate",
+    ("src/discovery/retained_member.rs", "open_maps"): "self",
     ("src/discovery/retained_member.rs", "open_proc_dir"): "ported",
     ("src/discovery/retained_member.rs", "open_relative"): "ported",
     ("src/discovery/retained_member.rs", "read_exe_identity"): "self",
+    ("src/discovery/retained_member.rs", "read_relative_stat"): "domain",
+    ("src/discovery/retained_member.rs", "read_relative_tgid"): "domain",
+    ("src/discovery/retained_member.rs", "read_task_stat"): "domain",
+    ("src/discovery/retained_member.rs", "selector"): "self",
     ("src/discovery/retained_member.rs", "stat"): "self",
     ("src/discovery/retained_member.rs", "stat_guarded"): "self",
-    ("src/discovery/scan.rs", "lower_candidates_from_mountinfo"): "ported",
-    ("src/discovery/scan.rs", "lower_rooted_candidates_from_mountinfo"): "ported",
+    ("src/discovery/retained_member.rs", "stat_map_file"): "domain",
+    ("src/discovery/retained_member.rs", "stat_map_file_with_opener"): "delegate",
+    ("src/discovery/retained_member.rs", "validate"): "self",
+    ("src/discovery/scan.rs", "acquire_cold_survivor_maps"): "domain",
+    ("src/discovery/scan.rs", "acquire_scan_maps"): "domain",
+    ("src/discovery/scan.rs", "attribute_module_hint"): "domain",
+    ("src/discovery/scan.rs", "classify_empty_maps_snapshot"): "domain",
+    ("src/discovery/scan.rs", "cursor_file_key_for"): "domain",
+    ("src/discovery/scan.rs", "exe_link"): "domain",
+    ("src/discovery/scan.rs", "exe_target"): "domain",
+    ("src/discovery/scan.rs", "final_generation"): "domain",
+    ("src/discovery/scan.rs", "first_attributable_hint"): "domain",
+    ("src/discovery/scan.rs", "held_identity"): "domain",
+    ("src/discovery/scan.rs", "hint_gate"): "delegate",
+    ("src/discovery/scan.rs", "hint_identity"): "delegate",
+    ("src/discovery/scan.rs", "lower_candidates"): "domain",
+    ("src/discovery/scan.rs", "lower_proven_key"): "domain",
+    ("src/discovery/scan.rs", "map_files_open_proven"): "domain",
+    ("src/discovery/scan.rs", "mapped_file_guard"): "domain",
+    ("src/discovery/scan.rs", "mem_open_exited"): "domain",
+    ("src/discovery/scan.rs", "mem_open_exited_for_view"): "domain",
+    ("src/discovery/scan.rs", "open_lower_candidate"): "delegate",
+    ("src/discovery/scan.rs", "open_map_files"): "domain",
+    ("src/discovery/scan.rs", "open_mapped_object"): "domain",
+    ("src/discovery/scan.rs", "open_maps"): "domain",
+    ("src/discovery/scan.rs", "open_mem"): "domain",
+    ("src/discovery/scan.rs", "open_object_with_map_files_fallback"): "delegate",
+    ("src/discovery/scan.rs", "opened_file_identity_guard"): "domain",
     ("src/discovery/scan.rs", "preopen_consult"): "domain",
     ("src/discovery/scan.rs", "preopen_roots_match"): "domain",
-    ("src/discovery/scan.rs", "read_mountinfo_pass"): "ported",
-    ("src/discovery/scan.rs", "read_mountinfo_resumable_with"): "ported",
-    ("src/discovery/scan.rs", "read_mountinfo_with"): "ported",
-    ("src/discovery/scan.rs", "replay_read_at"): "self",
+    ("src/discovery/scan.rs", "preopen_same_root"): "domain",
+    ("src/discovery/scan.rs", "prove_lower_candidates"): "domain",
+    ("src/discovery/scan.rs", "provider_facts_for"): "domain",
+    ("src/discovery/scan.rs", "range_identities"): "domain",
+    ("src/discovery/scan.rs", "range_identity"): "domain",
+    ("src/discovery/scan.rs", "record_decode_cursor"): "domain",
+    ("src/discovery/scan.rs", "record_module_cursor"): "domain",
+    ("src/discovery/scan.rs", "record_pending_cursor"): "domain",
+    ("src/discovery/scan.rs", "record_pending_cursor_uncompleted"): "domain",
+    ("src/discovery/scan.rs", "scan_pid"): "domain",
+    ("src/discovery/scan.rs", "scan_process_view"): "domain",
+    ("src/discovery/scan.rs", "scan_process_view_examined"): "domain",
+    ("src/discovery/scan.rs", "scan_process_view_held"): "domain",
+    ("src/discovery/scan.rs", "scan_process_view_with_io"): "delegate",
+    ("src/discovery/scan.rs", "scan_process_view_with_io_mode"): "delegate",
+    ("src/discovery/scan.rs", "scan_process_view_without_memory"): "domain",
+    ("src/discovery/scan.rs", "scan_view_examined_mode"): "domain",
+    ("src/discovery/scan.rs", "scan_view_with_custody"): "delegate",
+    ("src/discovery/scan.rs", "scan_view_with_examined"): "delegate",
     ("src/discovery/scan.rs", "startup_exclude_conflict"): "domain",
-    ("src/discovery/scan.rs", "upper_rooted_candidate_from_mountinfo"): "ported",
+    ("src/discovery/scan.rs", "stat_text"): "domain",
+    ("src/discovery/scan.rs", "target_maps_now_empty"): "domain",
+    ("src/discovery/scan.rs", "target_mountinfo_is_empty"): "domain",
+    ("src/discovery/scan.rs", "witness_join_with_copyup"): "delegate",
+    ("src/discovery/scan.rs", "zero_read_names_exit"): "domain",
+    ("src/discovery/scan_pass.rs", "decode_generation_live_cached"): "domain",
+    ("src/discovery/scan_pass.rs", "record_decode_cursor"): "domain",
+    ("src/discovery/scan_pass.rs", "retain_decode_cursor"): "domain",
+    ("src/discovery/sweep_attribution.rs", "confirm"): "domain",
+    ("src/discovery/sweep_attribution.rs", "confirm_with"): "delegate",
+    ("src/discovery/sweep_attribution.rs", "confirm_with_resources"): "delegate",
+    ("src/discovery/sweep_attribution.rs", "exe"): "domain",
+    ("src/discovery/sweep_attribution.rs", "gone"): "domain",
+    ("src/discovery/sweep_attribution.rs", "held"): "domain",
+    ("src/discovery/sweep_attribution.rs", "lone_survivor_tid"): "domain",
+    ("src/discovery/sweep_attribution.rs", "mapped_file"): "domain",
+    ("src/discovery/sweep_attribution.rs", "mapped_files"): "domain",
+    ("src/discovery/sweep_attribution.rs", "mapped_files_reserved"): "domain",
+    ("src/discovery/sweep_attribution.rs", "mapped_identity"): "domain",
     ("src/discovery/sweep_attribution.rs", "maps"): "self",
+    ("src/discovery/sweep_attribution.rs", "mint_member"): "domain",
+    ("src/discovery/sweep_attribution.rs", "nonunique_inodes"): "domain",
+    ("src/discovery/sweep_attribution.rs", "open"): "domain",
+    ("src/discovery/sweep_attribution.rs", "open_maps"): "domain",
+    ("src/discovery/sweep_attribution.rs", "prepare_confirmation"): "pid",
     ("src/discovery/unbound_exe.rs", "index_dir"): "domain",
+    ("src/discovery/unbound_exe.rs", "maps_identity_of"): "domain",
     ("src/discovery/unbound_exe.rs", "real_maps_identity"): "delegate",
     ("src/discovery/unbound_exe.rs", "real_maps_identity_proc_exe_link"): "delegate",
+    ("src/discovery/unbound_exe.rs", "rebuild"): "self",
+    ("src/discovery/unbound_exe.rs", "refresh_index_if_stale"): "self",
+    ("src/discovery/unbound_exe.rs", "resolve"): "domain",
+    ("src/discovery/unbound_exe.rs", "system_index_hits"): "self",
     ("src/doctor.rs", "assess_target_readability"): "tool",
     ("src/doctor.rs", "cgroup_check"): "tool",
+    ("src/doctor.rs", "cgroup_version_check_at"): "tool",
     ("src/doctor.rs", "loader_sample_at"): "tool",
+    ("src/doctor.rs", "probe"): "tool",
+    ("src/doctor.rs", "probe_with_host"): "tool",
     ("src/doctor.rs", "proc_maps_check"): "tool",
     ("src/doctor.rs", "proc_mem_check"): "tool",
+    ("src/doctor.rs", "run"): "tool",
     ("src/doctor.rs", "sysctl_check"): "tool",
+    ("src/doctor.rs", "target_readability_check"): "tool",
     ("src/doctor.rs", "unified_hierarchy"): "tool",
+    ("src/fanotify.rs", "cancel_aware_mark"): "domain",
+    ("src/fanotify.rs", "capture_loader_mount_pin"): "domain",
     ("src/fanotify.rs", "display_path_for"): "domain",
+    ("src/fanotify.rs", "drain_final_tail"): "domain",
+    ("src/fanotify.rs", "drain_final_tail_with"): "delegate",
+    ("src/fanotify.rs", "drain_loop"): "domain",
+    ("src/fanotify.rs", "drive_startup_slices"): "domain",
+    ("src/fanotify.rs", "loader_exe_for_pidfd"): "domain",
+    ("src/fanotify.rs", "mark_visible_filesystems"): "domain",
     ("src/fanotify.rs", "mount_identity_of_fd"): "domain",
     ("src/fanotify.rs", "open_file_for_mark_impl"): "delegate",
     ("src/fanotify.rs", "pid_of_pidfd"): "domain",
+    ("src/fanotify.rs", "process_event"): "domain",
+    ("src/fanotify.rs", "process_read"): "domain",
+    ("src/fanotify.rs", "production_mark_slice"): "domain",
+    ("src/fanotify.rs", "read_mount_table"): "domain",
+    ("src/fanotify.rs", "resolve_loader_exe"): "domain",
+    ("src/fanotify.rs", "run_slice_for_prev"): "domain",
+    ("src/fanotify.rs", "startup_arming"): "domain",
+    ("src/fanotify.rs", "try_mark_filesystem"): "delegate",
+    ("src/fanotify.rs", "try_mark_filesystem_shared"): "delegate",
     ("src/fanotify.rs", "try_mark_filesystem_with"): "delegate",
+    ("src/fd_budget.rs", "sample_in"): "delegate",
+    ("src/first_use_probe/native.rs", "validate"): "domain",
+    ("src/fixture_guard.rs", "cleanup_descendants"): "domain",
+    ("src/fixture_guard.rs", "poll_descendants_gone"): "domain",
+    ("src/inspect.rs", "run"): "domain",
+    ("src/inspect.rs", "run_with_view"): "delegate",
+    ("src/inspect.rs", "run_with_writer"): "delegate",
+    ("src/inspect_identity.rs", "exe_identity"): "self",
+    ("src/inspect_identity.rs", "start_time"): "self",
+    ("src/inspect_system.rs", "attribute_pass_with_kernel"): "domain",
+    ("src/inspect_system.rs", "attribute_sweep_with_kernel"): "domain",
+    ("src/inspect_system.rs", "census_over_cap"): "domain",
+    ("src/inspect_system.rs", "collect"): "domain",
+    ("src/inspect_system.rs", "collect_identity"): "domain",
+    ("src/inspect_system.rs", "collect_inventory_identity"): "domain",
+    ("src/inspect_system.rs", "collect_members"): "domain",
+    ("src/inspect_system.rs", "collect_members_identity"): "domain",
+    ("src/inspect_system.rs", "collect_pid_with_count_manifests"): "domain",
+    ("src/inspect_system.rs", "collect_system_with_identity"): "domain",
+    ("src/inspect_system.rs", "collect_with_budget"): "domain",
+    ("src/inspect_system.rs", "collect_with_count_manifests"): "domain",
+    ("src/inspect_system.rs", "count_manifest_objects_for_reservation"): "delegate",
     ("src/inspect_system.rs", "create"): "output",
     ("src/inspect_system.rs", "create_at"): "output",
+    ("src/inspect_system.rs", "member_not_scanned"): "domain",
+    ("src/inspect_system.rs", "prepare_count_manifests"): "domain",
+    ("src/inspect_system.rs", "read_count_manifest_file"): "delegate",
+    ("src/inspect_system.rs", "reserve_count_manifest_rows"): "domain",
+    ("src/inspect_system.rs", "run"): "domain",
+    ("src/inspect_system.rs", "run_with_writer"): "domain",
+    ("src/inspect_system.rs", "scan_member"): "domain",
+    ("src/inspect_system.rs", "scan_member_identity"): "domain",
+    ("src/inspect_system.rs", "scan_pinned_member"): "domain",
+    ("src/inspect_system.rs", "scan_pinned_member_identity"): "domain",
+    ("src/inspect_system.rs", "scan_pinned_member_inner"): "domain",
     ("src/inspect_system.rs", "supports_exec_map"): "tool",
+    ("src/inspect_system/inventory_cgroup.rs", "check"): "self",
+    ("src/inspect_system/inventory_cgroup.rs", "collect"): "domain",
+    ("src/inspect_system/inventory_cgroup.rs", "collect_with"): "domain",
+    ("src/inspect_system/inventory_cgroup.rs", "original_matches"): "domain",
+    ("src/inspect_system/inventory_cgroup.rs", "sample_end"): "domain",
+    ("src/inventory/capture.rs", "after_cgroup_commit"): "domain",
+    ("src/inventory/capture.rs", "after_pass"): "domain",
+    ("src/inventory/capture.rs", "after_pass_stopped"): "domain",
+    ("src/inventory/capture.rs", "before_cgroup_commit"): "domain",
+    ("src/inventory/capture.rs", "run_classic_finalizing"): "delegate",
+    ("src/inventory/capture.rs", "service"): "self",
+    ("src/inventory/capture.rs", "stage_held"): "self",
+    ("src/inventory/capture.rs", "stage_native"): "domain",
+    ("src/inventory/capture.rs", "stage_pass_evidence"): "domain",
+    ("src/inventory/capture.rs", "step"): "domain",
+    ("src/inventory/capture.rs", "stop"): "domain",
+    ("src/inventory/capture.rs", "stop_after_error"): "domain",
+    ("src/inventory/capture.rs", "stop_cancelled_scoped_startup"): "domain",
+    ("src/inventory/capture.rs", "stop_cancelled_unscoped_startup"): "domain",
+    ("src/inventory/capture.rs", "tick"): "self",
     ("src/inventory/cbom/input.rs", "read_input"): "delegate",
     ("src/inventory/cbom/mod.rs", "check_output_alias"): "output",
+    ("src/inventory/cbom/mod.rs", "run"): "output",
+    ("src/inventory/cbom/mod.rs", "run_inner"): "delegate",
+    ("src/inventory/cbom/mod.rs", "run_with_writer"): "delegate",
+    ("src/inventory/cbom/mod.rs", "write_sink"): "output",
+    ("src/inventory/dashboard.rs", "open"): "domain",
     ("src/inventory/diagnostics_output.rs", "existing_identity"): "output",
+    ("src/inventory/diagnostics_output.rs", "fail_over"): "self",
+    ("src/inventory/diagnostics_output.rs", "migrate_staging"): "self",
+    ("src/inventory/diagnostics_output.rs", "prepare"): "domain",
+    ("src/inventory/diagnostics_output.rs", "publish_tail"): "output",
+    ("src/inventory/diagnostics_output.rs", "validate_aliases"): "domain",
+    ("src/inventory/diagnostics_output.rs", "validate_aliases_with_identity"): "delegate",
+    ("src/inventory/diagnostics_output.rs", "write"): "self",
+    ("src/inventory/diagnostics_output.rs", "write_to_staging"): "self",
+    ("src/inventory/diff/input.rs", "read_snapshot"): "delegate",
     ("src/inventory/diff/input.rs", "read_with_limits"): "delegate",
     ("src/inventory/diff/mod.rs", "check_output_alias"): "output",
-    ("src/inventory/diff/render.rs", "render_text"): "output",
-    ("src/inventory/diff/render.rs", "snapshot"): "output",
+    ("src/inventory/diff/mod.rs", "run"): "output",
+    ("src/inventory/diff/mod.rs", "run_inner"): "delegate",
+    ("src/inventory/diff/mod.rs", "run_with_writer"): "delegate",
+    ("src/inventory/diff/mod.rs", "write_report"): "output",
+    ("src/inventory/events.rs", "append"): "self",
+    ("src/inventory/events.rs", "append_sized"): "self",
+    ("src/inventory/events.rs", "create"): "output",
+    ("src/inventory/events.rs", "dump_all"): "output",
+    ("src/inventory/events.rs", "emit"): "output",
+    ("src/inventory/events.rs", "enforce_retention"): "self",
     ("src/inventory/events.rs", "existing_target_kind"): "output",
+    ("src/inventory/events.rs", "finish"): "self",
+    ("src/inventory/events.rs", "next_rotation_seq"): "output",
+    ("src/inventory/events.rs", "open_event_live_file"): "output",
+    ("src/inventory/events.rs", "open_failed"): "output",
     ("src/inventory/events.rs", "remove_retained_file"): "output",
     ("src/inventory/events.rs", "rename_live_to_rotated"): "output",
+    ("src/inventory/events.rs", "reserve"): "self",
+    ("src/inventory/events.rs", "rotate"): "self",
+    ("src/inventory/events.rs", "rotate_if_needed"): "self",
+    ("src/inventory/events.rs", "sweep"): "output",
+    ("src/inventory/events.rs", "sweep_exact"): "output",
+    ("src/inventory/events.rs", "write"): "output",
+    ("src/inventory/mod.rs", "apply"): "domain",
+    ("src/inventory/mod.rs", "apply_one_pass"): "domain",
+    ("src/inventory/mod.rs", "attempt_deferred_scan_seal"): "domain",
+    ("src/inventory/mod.rs", "bind_semantic_callers"): "domain",
+    ("src/inventory/mod.rs", "bind_semantic_callers_inner"): "delegate",
+    ("src/inventory/mod.rs", "collector"): "self",
+    ("src/inventory/mod.rs", "commit"): "self",
+    ("src/inventory/mod.rs", "commit_reclaim_stall_disclosure"): "self",
+    ("src/inventory/mod.rs", "commit_scan_terminal_disclosures"): "self",
+    ("src/inventory/mod.rs", "commit_semantic_finish"): "domain",
+    ("src/inventory/mod.rs", "commit_settled_aggregate_disclosure"): "self",
+    ("src/inventory/mod.rs", "commit_tail_disclosure"): "self",
+    ("src/inventory/mod.rs", "commit_terminal_disclosures_for_final"): "self",
+    ("src/inventory/mod.rs", "commit_with_acquisition"): "delegate",
+    ("src/inventory/mod.rs", "emit_commit"): "domain",
+    ("src/inventory/mod.rs", "emit_pass_events"): "domain",
+    ("src/inventory/mod.rs", "emit_stop_events"): "domain",
+    ("src/inventory/mod.rs", "emit_totals_if_due"): "domain",
+    ("src/inventory/mod.rs", "fallback_shell"): "domain",
+    ("src/inventory/mod.rs", "finish_failed_startup"): "domain",
+    ("src/inventory/mod.rs", "finish_failed_startup_guarded"): "domain",
+    ("src/inventory/mod.rs", "finish_output"): "domain",
+    ("src/inventory/mod.rs", "finish_pass"): "self",
+    ("src/inventory/mod.rs", "finish_runtime_output"): "domain",
+    ("src/inventory/mod.rs", "hold_joint_commit_lane_and_publish"): "domain",
+    ("src/inventory/mod.rs", "hold_joint_lane_for_exit"): "domain",
+    ("src/inventory/mod.rs", "on_lane_stopped"): "self",
+    ("src/inventory/mod.rs", "on_stop_requested"): "self",
+    ("src/inventory/mod.rs", "on_tick"): "self",
+    ("src/inventory/mod.rs", "on_tick_with_acquisition"): "delegate",
+    ("src/inventory/mod.rs", "open_native_lane"): "domain",
+    ("src/inventory/mod.rs", "open_native_lane_with"): "delegate",
+    ("src/inventory/mod.rs", "pin_inventory_prearm"): "domain",
+    ("src/inventory/mod.rs", "poll_commit"): "self",
+    ("src/inventory/mod.rs", "poll_commit_with_acquisition"): "delegate",
+    ("src/inventory/mod.rs", "poll_joint_commit_path"): "domain",
+    ("src/inventory/mod.rs", "poll_promotion"): "self",
+    ("src/inventory/mod.rs", "prepare"): "domain",
     ("src/inventory/mod.rs", "primary_existing_identity"): "output",
+    ("src/inventory/mod.rs", "resolve_preparation_job"): "domain",
+    ("src/inventory/mod.rs", "retire_rendered_callers"): "domain",
+    ("src/inventory/mod.rs", "retire_rendered_callers_with_stop"): "delegate",
+    ("src/inventory/mod.rs", "retry_journal_without_sizes"): "domain",
+    ("src/inventory/mod.rs", "run"): "domain",
+    ("src/inventory/mod.rs", "run_dashboard"): "delegate",
+    ("src/inventory/mod.rs", "run_semantic_terminal_sequence"): "self",
+    ("src/inventory/mod.rs", "run_with_terminal_budget"): "delegate",
+    ("src/inventory/mod.rs", "scan_seal_peek_sets"): "domain",
+    ("src/inventory/mod.rs", "seal_mint_start_subsets"): "domain",
+    ("src/inventory/mod.rs", "seal_prepare_subset"): "domain",
+    ("src/inventory/mod.rs", "seal_start_live"): "domain",
+    ("src/inventory/mod.rs", "settle_scan_seal"): "self",
+    ("src/inventory/mod.rs", "start_semantic_lane"): "domain",
+    ("src/inventory/mod.rs", "take_promotion_work"): "self",
+    ("src/inventory/mod.rs", "validate_primary_destinations"): "domain",
+    ("src/inventory/mod.rs", "wind_down_installed_promotion"): "self",
+    ("src/inventory/present.rs", "capture_inner"): "delegate",
+    ("src/inventory/promotion/lifecycle.rs", "prepare"): "self",
+    ("src/inventory/semantics.rs", "commit_drained_batch"): "domain",
+    ("src/inventory/semantics.rs", "current_provider_subject"): "self",
+    ("src/inventory/semantics.rs", "from_live_owner"): "domain",
+    ("src/inventory/semantics.rs", "prepare_caller_admission"): "delegate",
+    ("src/inventory/semantics.rs", "prepare_caller_admission_collected"): "delegate",
+    ("src/inventory/semantics.rs", "prepare_caller_admission_collected_at_q"): "delegate",
+    ("src/inventory/semantics.rs", "prepare_refreshed_caller_admission"): "delegate",
+    ("src/inventory/semantics.rs", "refresh_candidate_with_custody"): "delegate",
+    ("src/inventory/semantics.rs", "refresh_candidate_with_custody_inner"): "delegate",
+    ("src/inventory/semantics.rs", "service_quantum"): "self",
+    ("src/inventory/semantics.rs", "service_take_refresh_sweep"): "self",
+    ("src/inventory/semantics.rs", "service_terminal_quantum_committing"): "self",
+    ("src/inventory/semantics.rs", "start_live"): "domain",
+    ("src/inventory/semantics.rs", "tick"): "domain",
+    ("src/inventory/semantics.rs", "validate_current"): "domain",
+    ("src/inventory/semantics.rs", "validate_current_for_provider"): "domain",
+    ("src/inventory/semantics.rs", "validate_current_provider_subject"): "domain",
+    ("src/inventory/semantics/joint.rs", "bind_collected_semantic_callers"): "domain",
+    ("src/inventory/semantics/joint.rs", "bind_collected_semantic_callers_at_q"): "domain",
+    ("src/inventory/semantics/joint.rs", "bind_semantic_callers_inner"): "delegate",
+    ("src/inventory/semantics/joint.rs", "bind_semantic_callers_with_q"): "delegate",
+    ("src/inventory/semantics/joint.rs", "recheck_birth"): "domain",
+    ("src/inventory/semantics/joint.rs", "take_for"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "acquire_absence"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "advance"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "consume_birth"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "consume_birth_at_q"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "drive_finish"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "poll_commit_with_io"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "poll_commit_with_io_and_acquisition"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "poll_finish_inner"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "poll_finish_with_io"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "prepare_publication"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "prepare_publication_at_q"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "prepare_publication_at_q_with_acquisition"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "prepare_publication_with_acquisition"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "service_finish_discovery"): "domain",
+    ("src/inventory/semantics/joint/machine.rs", "service_with_io"): "delegate",
+    ("src/inventory/semantics/joint/machine.rs", "service_with_io_and_acquisition"): "delegate",
+    ("src/inventory/semantics/selected.rs", "from_closed_native"): "domain",
+    ("src/manifest_input.rs", "read_manifest"): "delegate",
+    ("src/metrics/counter_reader.rs", "read_banked"): "domain",
+    ("src/metrics/counter_reader.rs", "read_bound"): "domain",
     ("src/metrics/k0_live_cells.rs", "has"): "self",
     ("src/metrics/k0_live_cells.rs", "has_line"): "self",
+    ("src/metrics/k0_live_cells.rs", "k0_detail_inner"): "fixture",
+    ("src/metrics/k0_live_cells.rs", "k0_exec_inner"): "fixture",
+    ("src/metrics/k0_live_cells.rs", "k0_owned_run"): "fixture",
+    ("src/metrics/k0_live_cells.rs", "k0_pid_exit_inner"): "fixture",
+    ("src/metrics/k0_live_cells.rs", "k0_run_inner"): "fixture",
     ("src/metrics/k0_live_cells.rs", "ledger_main_counts"): "fixture",
+    ("src/metrics/k0_live_cells.rs", "observer_evidence"): "fixture",
     ("src/metrics/k0_live_cells.rs", "observer_log_tail"): "fixture",
     ("src/metrics/k0_live_cells.rs", "require_attached_probes"): "fixture",
     ("src/metrics/k0_live_cells.rs", "spawn_chain"): "delegate",
@@ -691,89 +1573,246 @@ UNTABLED_READERS = {
     ("src/metrics/k0_live_cells.rs", "wait_for"): "delegate",
     ("src/metrics/k0_live_cells.rs", "wait_for_line"): "delegate",
     ("src/metrics/k0_live_cells.rs", "wait_for_observer_row"): "fixture",
+    ("src/metrics/k0_live_cells.rs", "wait_for_observer_stop"): "fixture",
+    ("src/metrics/selected_detail.rs", "reserve_detail_window"): "domain",
+    ("src/metrics/selected_detail.rs", "reserve_detail_window_on_banks"): "domain",
+    ("src/metrics/selected_detail.rs", "reserve_detail_window_on_banks_collecting"): "domain",
+    ("src/metrics/selected_detail.rs", "reserve_gate"): "domain",
+    ("src/metrics/selected_detail_driver.rs", "close_k0_production"): "domain",
+    ("src/metrics/selected_detail_driver.rs", "k0_broad_read"): "domain",
+    ("src/metrics/selected_detail_driver.rs", "open_k0_production"): "domain",
+    ("src/metrics/selected_detail_driver.rs", "reserve"): "domain",
+    ("src/metrics/selected_detail_driver.rs", "resolve_selection"): "domain",
+    ("src/metrics/selected_detail_driver.rs", "run_metrics_selection_stage"): "domain",
+    ("src/output.rs", "begin"): "self",
+    ("src/output.rs", "check_final_name"): "output",
     ("src/output.rs", "check_link_source"): "output",
+    ("src/output.rs", "commit"): "self",
+    ("src/output.rs", "commit_with_outcome"): "self",
+    ("src/output.rs", "create"): "output",
+    ("src/output.rs", "create_exact"): "output",
     ("src/output.rs", "create_fallback_recovered_dir"): "output",
+    ("src/output.rs", "create_in"): "output",
+    ("src/output.rs", "create_private_stream"): "output",
+    ("src/output.rs", "create_private_stream_with"): "output",
+    ("src/output.rs", "create_staging_over_chain"): "output",
+    ("src/output.rs", "destination_identity"): "self",
+    ("src/output.rs", "drop"): "self",
+    ("src/output.rs", "finish_staging_over_chain"): "output",
+    ("src/output.rs", "link_unnamed"): "self",
     ("src/output.rs", "metadata_at"): "output",
+    ("src/output.rs", "migrate_staging_over_chain"): "output",
     ("src/output.rs", "open_candidate_file"): "output",
     ("src/output.rs", "open_directory_nofollow_walk"): "output",
+    ("src/output.rs", "open_output_directory"): "output",
+    ("src/output.rs", "open_output_directory_with"): "output",
     ("src/output.rs", "open_recovered_dir"): "output",
+    ("src/output.rs", "open_recovered_dir_or_sibling_fallback"): "output",
+    ("src/output.rs", "open_recovery_parent"): "output",
     ("src/output.rs", "openat_profile"): "output",
     ("src/output.rs", "openat_stream"): "output",
     ("src/output.rs", "openat_tmpfile"): "output",
-    ("src/pidns.rs", "classify"): "domain",
-    ("src/pidns.rs", "classify_proc_view"): "domain",
-    ("src/pidns.rs", "parse_nspid"): "ported",
+    ("src/output.rs", "probe_handover"): "output",
+    ("src/output.rs", "publish"): "self",
+    ("src/output.rs", "recovery_parent_unusable"): "output",
+    ("src/output.rs", "save_capture_at"): "output",
+    ("src/output.rs", "save_over_chain"): "output",
+    ("src/output.rs", "save_recovered_bytes"): "output",
+    ("src/output.rs", "save_recovered_capture"): "output",
+    ("src/output.rs", "save_stream_at"): "output",
+    ("src/output.rs", "try_commit_once"): "self",
+    ("src/output.rs", "verify_temp_identity"): "self",
+    ("src/pidns.rs", "numbering_from"): "domain",
     ("src/pidns.rs", "read_proc_view_at"): "domain",
     ("src/pidns.rs", "visible_pids_at"): "domain",
-    ("src/plan.rs", "join_source"): "domain",
+    ("src/process.rs", "cold_closing_proof"): "domain",
     ("src/process.rs", "ensure_filesystem"): "self",
+    ("src/process.rs", "generation_dead"): "domain",
+    ("src/process.rs", "generation_gone"): "domain",
+    ("src/process.rs", "generation_sameness"): "self",
+    ("src/process.rs", "leader_exiting_not_zombie"): "domain",
+    ("src/process.rs", "leader_stat_live"): "domain",
     ("src/process.rs", "mapped_file_identity"): "self",
     ("src/process.rs", "metered_closing_proof"): "self",
+    ("src/process.rs", "metered_generation"): "self",
+    ("src/process.rs", "metered_pid_generation"): "domain",
+    ("src/process.rs", "metered_start_time"): "domain",
+    ("src/process.rs", "mount_namespace_id"): "domain",
+    ("src/process.rs", "mount_namespace_id_io"): "domain",
+    ("src/process.rs", "open"): "domain",
     ("src/process.rs", "open_mapped_file"): "self",
     ("src/process.rs", "open_proc_dir"): "self",
     ("src/process.rs", "open_then_cached_mountinfo"): "delegate",
     ("src/process.rs", "open_then_mountinfo"): "delegate",
-    ("src/process.rs", "open_with_budget"): "domain",
+    ("src/process.rs", "open_with_filesystem"): "delegate",
+    ("src/process.rs", "original_exited"): "self",
+    ("src/process.rs", "original_generation_state"): "self",
+    ("src/process.rs", "process_is_kthread"): "domain",
+    ("src/process.rs", "process_is_zombie"): "domain",
+    ("src/process.rs", "process_start_time"): "domain",
+    ("src/process.rs", "process_stat_pair"): "domain",
+    ("src/process.rs", "read_maps"): "self",
     ("src/process.rs", "read_maps_with"): "self",
     ("src/process.rs", "read_mountinfo"): "self",
     ("src/process.rs", "read_proc_stat"): "pid",
     ("src/process.rs", "relative_proc_open"): "ported",
-    ("src/process.rs", "start_time_from_stat"): "ported",
+    ("src/process.rs", "scan_failure_gone"): "domain",
+    ("src/process.rs", "still_the_same"): "self",
+    ("src/process.rs", "tgid_of"): "domain",
+    ("src/process.rs", "verify"): "self",
+    ("src/process.rs", "with_filesystem"): "delegate",
+    ("src/process/cgroup_context.rs", "acquire_retained_cgroup_sample"): "domain",
     ("src/process/cgroup_context.rs", "open_membership"): "domain",
     ("src/process/leader_exit.rs", "final_exit_in_progress"): "self",
+    ("src/process/leader_exit.rs", "final_exit_with"): "delegate",
     ("src/process/leader_exit.rs", "hinted_member"): "self",
     ("src/process/leader_exit.rs", "leader"): "self",
     ("src/process/leader_exit.rs", "leader_exit_observation"): "self",
+    ("src/process/leader_exit.rs", "member"): "domain",
+    ("src/process/leader_exit.rs", "member_tgid"): "domain",
+    ("src/process/leader_exit.rs", "observe_with"): "delegate",
     ("src/process/leader_exit.rs", "open_member"): "self",
-    ("src/process/leader_exit.rs", "parse_exiting_task"): "delegate",
     ("src/process/leader_exit.rs", "read_relative"): "ported",
     ("src/process/leader_exit.rs", "read_relative_io"): "ported",
+    ("src/process/leader_exit.rs", "task_tgid"): "domain",
     ("src/process/leader_exit.rs", "tasks"): "self",
     ("src/process/metered_io.rs", "directory"): "ported",
-    ("src/process/metered_io.rs", "fstatfs"): "ported",
+    ("src/process/metered_io.rs", "find_line"): "ported",
     ("src/process/metered_io.rs", "open"): "ported",
+    ("src/process/metered_io.rs", "read_record"): "ported",
     ("src/process/metered_io.rs", "readlink_once"): "ported",
     ("src/process/metered_io.rs", "stat_path"): "ported",
     ("src/process/view_filesystem.rs", "filesystem_at"): "domain",
     ("src/process/view_filesystem.rs", "mapped_file_metadata"): "self",
+    ("src/process/view_filesystem.rs", "metered_cold_closing_proof"): "domain",
+    ("src/process/view_filesystem.rs", "metered_group_current"): "domain",
+    ("src/process/view_filesystem.rs", "metered_leader_at_z"): "domain",
     ("src/process/view_filesystem.rs", "open_before_with_namespace"): "delegate",
     ("src/process/view_filesystem.rs", "open_executable"): "self",
     ("src/process/view_filesystem.rs", "open_host_object"): "delegate",
+    ("src/process/view_filesystem.rs", "open_mapped"): "domain",
     ("src/process/view_filesystem.rs", "open_mapped_fallback"): "delegate",
+    ("src/process/view_filesystem.rs", "open_mapped_object"): "domain",
     ("src/process/view_filesystem.rs", "open_maps"): "self",
     ("src/process/view_filesystem.rs", "open_memory"): "self",
     ("src/process/view_filesystem.rs", "open_mountinfo"): "self",
     ("src/process/view_filesystem.rs", "open_rooted_detailed"): "delegate",
+    ("src/process/view_filesystem.rs", "open_rooted_object_detailed"): "domain",
+    ("src/process/view_filesystem.rs", "snapshot_leader_is_zombie"): "domain",
     ("src/process/view_filesystem.rs", "target_root_display"): "self",
     ("src/process/view_filesystem.rs", "target_root_identity"): "self",
-    ("src/process/view_filesystem.rs", "task_from_stat"): "delegate",
+    ("src/process/view_filesystem.rs", "task_ids"): "domain",
     ("src/process/view_filesystem.rs", "validate"): "delegate",
     ("src/process/view_filesystem.rs", "validate_with"): "delegate",
+    ("src/process/view_filesystem.rs", "with_cold_snapshot_filesystem"): "delegate",
+    ("src/process_access.rs", "live_has_maps"): "domain",
+    ("src/process_access.rs", "live_open_mem"): "domain",
+    ("src/render.rs", "cgroup_verbose_section_with_live_root"): "delegate",
+    ("src/render.rs", "cgroups_out_with_live_root"): "delegate",
+    ("src/render.rs", "match_forwarding_inputs"): "domain",
+    ("src/render.rs", "match_forwarding_inputs_counted"): "domain",
+    ("src/render.rs", "match_module_inputs"): "domain",
+    ("src/run.rs", "begin_trace_identity_stop"): "domain",
+    ("src/run.rs", "capture"): "domain",
+    ("src/run.rs", "capture_profile"): "domain",
+    ("src/run.rs", "capture_trace"): "domain",
+    ("src/run.rs", "capture_with_host"): "delegate",
+    ("src/run.rs", "check_owned_target_runnable"): "domain",
+    ("src/run.rs", "check_owned_target_runnable_with"): "delegate",
+    ("src/run.rs", "commit_streamed_report"): "domain",
+    ("src/run.rs", "drain_discovery_tick"): "domain",
+    ("src/run.rs", "drain_profile_events"): "domain",
+    ("src/run.rs", "drain_profile_events_to_position"): "domain",
+    ("src/run.rs", "drain_trace_events"): "domain",
+    ("src/run.rs", "drain_trace_events_from_with_identities"): "delegate",
+    ("src/run.rs", "drain_trace_events_to_position"): "domain",
+    ("src/run.rs", "end_member_stops"): "domain",
     ("src/run.rs", "finish"): "self",
+    ("src/run.rs", "finish_prearm_terminal"): "domain",
+    ("src/run.rs", "identify_tracked"): "domain",
     ("src/run.rs", "launch_path_check"): "domain",
+    ("src/run.rs", "observe_fork"): "domain",
+    ("src/run.rs", "pending_stop_pass"): "domain",
+    ("src/run.rs", "post_release_pass"): "domain",
     ("src/run.rs", "production_dir_owner"): "domain",
+    ("src/run.rs", "read_exe_observation"): "domain",
     ("src/run.rs", "read_exe_observation_with"): "domain",
+    ("src/run.rs", "reduce_profile_event"): "domain",
+    ("src/run.rs", "reduce_trace_event_with_identities"): "delegate",
     ("src/run.rs", "resolve"): "domain",
+    ("src/run.rs", "resolve_pid_caller"): "domain",
+    ("src/run.rs", "resolve_program"): "domain",
     ("src/run.rs", "resolve_program_in_path"): "domain",
     ("src/run.rs", "revalidate_after_exec"): "self",
+    ("src/run.rs", "run_loop"): "domain",
+    ("src/run.rs", "run_owned"): "domain",
+    ("src/run.rs", "run_owned_inner"): "delegate",
+    ("src/run.rs", "run_owned_inner_with_host"): "delegate",
+    ("src/run.rs", "run_terminal"): "domain",
+    ("src/run.rs", "run_tree_scope_or_exact"): "delegate",
     ("src/run.rs", "runtime_dir_parent_trusted"): "domain",
+    ("src/run.rs", "seal_owned_handoff_partial"): "domain",
+    ("src/run.rs", "seal_owned_handoff_profile"): "domain",
+    ("src/run.rs", "seal_owned_handoff_trace"): "domain",
+    ("src/run.rs", "service_pause"): "domain",
+    ("src/run.rs", "service_pending_stop"): "domain",
+    ("src/run.rs", "service_trace_identity_terminal"): "domain",
     ("src/run.rs", "snap_path_candidate_is_runnable"): "domain",
+    ("src/run.rs", "spawn_prepared"): "domain",
+    ("src/run.rs", "start_run_member_stops"): "domain",
     ("src/run.rs", "unchanged"): "self",
-    ("src/scope.rs", "filesystem_magic"): "domain",
-    ("src/scope.rs", "observer_run_cgroup_base_from_text"): "domain",
+    ("src/run.rs", "with_trace_identity_frame"): "delegate",
+    ("src/run/root_fence_runtime.rs", "run_mode"): "domain",
+    ("src/run/root_fence_runtime.rs", "scenario"): "domain",
+    ("src/scope.rs", "capture_cgroup"): "domain",
+    ("src/scope.rs", "cgroup"): "domain",
+    ("src/scope.rs", "drop"): "self",
+    ("src/scope.rs", "label"): "domain",
+    ("src/scope.rs", "open_cgroup_dir"): "domain",
     ("src/scope.rs", "open_dir_nofollow_walk"): "domain",
+    ("src/scope.rs", "place"): "domain",
     ("src/scope.rs", "remove_best_effort"): "self",
     ("src/scope.rs", "retention_notice"): "self",
     ("src/scope.rs", "survivors_excluding"): "self",
+    ("src/scope/inventory_cgroup.rs", "next_candidates"): "domain",
     ("src/scope/inventory_cgroup.rs", "walk_inner"): "domain",
-    ("src/semantics.rs", "cmp"): "domain",
-    ("src/semantics.rs", "eq"): "domain",
-    ("src/semantics_objects/journal.rs", "seal_domain_inner"): "domain",
-    ("src/semantics_objects/journal.rs", "shape"): "domain",
-    ("src/semantics_objects/journal/joint_audit.rs", "abandon_unfinished"): "domain",
-    ("src/semantics_objects/journal/joint_audit.rs", "finish_frame_inner"): "domain",
-    ("src/semantics_objects/journal/joint_audit.rs", "finish_pending_h3_with_view"): "domain",
-    ("src/userns.rs", "classify"): "domain",
+    ("src/semantic_capture.rs", "acquire_absence_birth"): "domain",
+    ("src/semantic_capture.rs", "consume_birth"): "domain",
+    ("src/semantic_capture.rs", "custody"): "domain",
+    ("src/semantic_capture.rs", "fresh_evidence"): "self",
+    ("src/semantic_capture.rs", "receipt_state"): "domain",
+    ("src/semantic_capture.rs", "refresh"): "domain",
+    ("src/semantic_capture.rs", "refresh_collected"): "domain",
+    ("src/semantic_capture.rs", "refresh_collected_with"): "delegate",
+    ("src/semantic_capture.rs", "refresh_stage"): "domain",
+    ("src/semantic_capture.rs", "refresh_with"): "delegate",
+    ("src/semantic_capture.rs", "refresh_with_inner"): "delegate",
+    ("src/semantic_capture.rs", "retain_post_attach"): "domain",
+    ("src/semantic_capture.rs", "revalidate_for_take"): "self",
+    ("src/semantic_capture.rs", "scan"): "domain",
+    ("src/semantic_capture.rs", "scan_one_joined_key"): "domain",
+    ("src/semantic_capture.rs", "scan_selected"): "domain",
+    ("src/semantic_capture.rs", "sweep_take_refresh"): "domain",
+    ("src/semantic_capture.rs", "sweep_take_refresh_with"): "delegate",
+    ("src/semantic_capture.rs", "tick"): "domain",
+    ("src/semantic_capture.rs", "tick_collected"): "domain",
+    ("src/semantic_capture.rs", "tick_collected_with"): "delegate",
+    ("src/semantic_capture.rs", "tick_with"): "delegate",
+    ("src/semantic_capture.rs", "tick_with_inner"): "delegate",
+    ("src/semantic_capture.rs", "validate_birth_candidate"): "domain",
+    ("src/semantic_capture.rs", "validate_current"): "domain",
+    ("src/semantic_capture.rs", "validate_current_with"): "delegate",
+    ("src/semantics.rs", "note_cgroup_sighting"): "self",
+    ("src/semantics.rs", "observe"): "self",
+    ("src/semantics.rs", "observe_process"): "self",
+    ("src/semantics.rs", "reject_history"): "self",
+    ("src/semantics.rs", "reject_unadmitted"): "self",
+    ("src/sink.rs", "private_description"): "domain",
+    ("src/sink.rs", "proc_self_fd_reopen"): "domain",
+    ("src/trace.rs", "on_event"): "domain",
+    ("src/trace.rs", "on_event_process"): "domain",
+    ("src/trace.rs", "on_event_process_with_executable"): "delegate",
+    ("src/uretprobe_hazard.rs", "target_seccomp_mode"): "domain",
 }
 
 
@@ -1070,6 +2109,118 @@ class FileModel:
         return self.enclosing_fn(lno).split(":")[0]
 
 
+def unanalyzed_roots(root):
+    """Extern crate names whose bodies are NOT in the parsed file set:
+    registry deps (no `path`) plus path deps outside the parsed scopes
+    (sibling `crates/shared/` lanes, out-of-tree paths). Names are
+    normalized (`-` -> `_`); `[target.*]` tables included."""
+    roots = set()
+
+    def parsed_dir(path):
+        rel = os.path.relpath(path, root)
+        if rel == "." or rel.startswith(".."):
+            return False
+        if rel == "src" or rel.startswith("src/"):
+            return True
+        if rel == LANE_DIR + "/src" or rel.startswith(LANE_DIR + "/src/"):
+            return True
+        if rel == "crates" or rel.startswith("crates/"):
+            rest = rel[len("crates/"):] if rel != "crates" else ""
+            if rest in ("shared", "devtools"):
+                return False
+            if rest.startswith("shared/") or rest.startswith("devtools/"):
+                return False
+            return True
+        return False
+
+    def walk_deps(node, base):
+        if isinstance(node, dict):
+            for key, val in node.items():
+                if key in ("dependencies", "dev-dependencies",
+                           "build-dependencies") and isinstance(val, dict):
+                    for name, spec in val.items():
+                        norm = name.replace("-", "_")
+                        p = spec.get("path") if isinstance(spec, dict) else None
+                        if p is None:
+                            roots.add(norm)
+                        elif not parsed_dir(os.path.normpath(
+                                os.path.join(base, p))):
+                            roots.add(norm)
+                else:
+                    walk_deps(val, base)
+
+    manifests = [os.path.join(root, "Cargo.toml")]
+    crates = os.path.join(root, "crates")
+    try:
+        tops = sorted(os.listdir(crates))
+    except OSError:
+        tops = []
+    for top in tops:
+        mf = os.path.join(crates, top, "Cargo.toml")
+        if os.path.isfile(mf):
+            manifests.append(mf)
+        sub = os.path.join(crates, top)
+        try:
+            subs = sorted(os.listdir(sub))
+        except OSError:
+            continue
+        for s in subs:
+            mf2 = os.path.join(sub, s, "Cargo.toml")
+            if os.path.isfile(mf2):
+                manifests.append(mf2)
+    for mf in manifests:
+        try:
+            with open(mf, "rb") as fh:
+                doc = tomllib.load(fh)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        walk_deps(doc, os.path.dirname(mf))
+    return roots
+
+
+def normalize_type(text):
+    """Concrete type name from a raw type slice, or None when
+    unfilterable (impl/dyn/fn/tuple/generic/never). Strips
+    references, lifetimes, smart-pointer wrappers that Deref
+    (`Box`/`Rc`/`Arc`/`Ref`/`RefMut`), generics and module paths.
+    Primitives pass through (`str`, `u32`); nothing in-tree matches
+    them, so they fall back to consensus (correct: std binds)."""
+    t = text
+    for _ in range(6):
+        m = re.match(r"^&\s*(?:'[a-zA-Z_]\w*\s*)?(?:mut\s*)?", t)
+        if m:
+            t = t[m.end():]
+            continue
+        m = re.match(r"^\*\s*(?:const|mut)\s*", t)
+        if m:
+            t = t[m.end():]
+            continue
+        break
+    if (re.match(r"^\s*(?:unsafe\s+)?(?:extern\s*(?:\"[^\"]*\"\s*)?)?fn\b", t)
+            or re.match(r"^\s*(?:impl|dyn)\b", t)
+            or re.match(r"^\s*for\s*<", t)):
+        return None
+    t = re.sub(r"\s+", "", t)
+    for _ in range(6):
+        m = re.match(r"^(?:\w+::)*(Box|Rc|Arc|Ref|RefMut)<(.*)>$", t)
+        if not m:
+            break
+        t = m.group(2)
+    cut = None
+    for i, ch in enumerate(t):
+        if ch == "<" and cut is None:
+            cut = i
+    base = t[:cut] if cut is not None else t
+    if not base or base[0] in "([!":
+        return None
+    name = base.split("::")[-1]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        return None
+    if name in ("Self", "self", "super", "crate"):
+        return None
+    return name
+
+
 def crate_inventory(root):
     """Public API of this crate as `mod::Item` / `mod::Type::Assoc` paths.
 
@@ -1266,249 +2417,6 @@ def strip_comments_keep_strings(text):
     return "".join(out)
 
 
-def balanced_call_args(masked_lines, raw_lines, lno0, open_idx, cap=60):
-    """Raw text between the parens of the call opening at masked
-    (lno0, open_idx). Returns (arg_text, end_lno0) or None if the call
-    does not balance within `cap` lines (fail-closed: unknown)."""
-    depth = 0
-    chars = []
-    ln = lno0
-    col = open_idx
-    while ln < len(masked_lines) and ln - lno0 < cap:
-        line = masked_lines[ln]
-        raw = raw_lines[ln] if ln < len(raw_lines) else ""
-        start = col
-        for k in range(start, len(line)):
-            c = line[k]
-            if c == "(":
-                depth += 1
-                if depth > 1 or ln > lno0 or k > open_idx:
-                    chars.append(raw[k] if k < len(raw) else c)
-                elif ln == lno0 and k == open_idx:
-                    pass  # the opening paren itself
-            elif c == ")":
-                depth -= 1
-                if depth == 0:
-                    return "".join(chars), ln
-                chars.append(raw[k] if k < len(raw) else c)
-            elif depth >= 1:
-                chars.append(raw[k] if k < len(raw) else c)
-        if depth >= 1:
-            chars.append("\n")
-        ln += 1
-        col = 0
-    return None
-
-
-def split_top_level(arg_text):
-    """Split raw arg text on top-level commas (masking a copy to find
-    them; offsets preserved so raw segments are exact)."""
-    masked = blank_strings_comments(arg_text)
-    segs, depth, cur = [], 0, 0
-    for i, c in enumerate(masked):
-        if c in "( [":
-            depth += 1
-        elif c in ") ]}":
-            depth = max(depth - 1, 0)
-        elif c == "," and depth == 0:
-            segs.append(arg_text[cur:i])
-            cur = i + 1
-    segs.append(arg_text[cur:])
-    return segs
-
-
-def fn_bound_vars(stripped_lines):
-    """Identifiers bound from MAY markers in one function body
-    (comment-stripped lines, strings kept), transitively over let/for
-    bindings and assignment. Over-approximates (safe: MAY verdicts and
-    unknown verdicts alike need rows; only the evidence differs)."""
-    bound = set()
-    stmts = []
-    buf: list[str] = []
-    for line in stripped_lines:
-        buf.append(line)
-        if ";" in line or len(buf) >= 8:
-            stmts.append(" ".join(buf))
-            buf = []
-    if buf:
-        stmts.append(" ".join(buf))
-    for _ in range(6):
-        grown = False
-        for stmt in stmts:
-            names = re.findall(r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)", stmt)
-            names += re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", stmt)
-            names += re.findall(r"([A-Za-z_]\w*)\s*=(?!=|>)", stmt)
-            if not names:
-                continue
-            marked = (
-                any(t in stmt for t in MAY_TOKENS)
-                or any(re.search(r"\b" + re.escape(b) + r"\b", stmt) for b in bound)
-            )
-            if marked:
-                for nm in names:
-                    if nm not in bound:
-                        bound.add(nm)
-                        grown = True
-        if not grown:
-            break
-    return bound
-
-
-# A parameter declaration selecting the read target: path-ish names or
-# types (wrappers), or the held receiver itself (checked separately).
-FLOW_PATHLIKE = re.compile(
-    r"Path|path|String|str|OsStr|CStr|name|file|File|dir|Dir|root|Root|Fd|fd")
-
-
-def fn_params(sig, name):
-    """Parameter declarations of `fn name` in a signature fragment:
-    name -> `name: type` text (`self` included)."""
-    mfn = re.search(r"fn\s+" + re.escape(name) + r"\s*(?:<[^;{}]*>)?\s*\(", sig)
-    if not mfn:
-        return {}
-    depth = 0
-    params: dict[str, str] = {}
-    cur: list[str] = []
-
-    def flush(text):
-        m2 = re.match(r"\s*(?:mut\s+)?([A-Za-z_]\w*)\s*:(.*)$", text, re.S)
-        if m2:
-            params[m2.group(1)] = m2.group(2)
-        if re.match(r"[\s&]*(?:mut\s+)?self\b", text):
-            params["self"] = "self"
-
-    for ch in sig[mfn.end() - 1:]:
-        if ch == "(":
-            depth += 1
-            continue
-        if ch == ")":
-            depth -= 1
-            if depth <= 0:
-                break
-            continue
-        if depth == 1 and ch == ",":
-            flush("".join(cur))
-            cur = []
-        elif depth >= 1:
-            cur.append(ch)
-    flush("".join(cur))
-    return params
-
-
-def seeded_bound(stripped_lines, seeds):
-    """Fixpoint: seeds plus identifiers assigned from them (let/assign)."""
-    bound = set(seeds)
-    stmts = []
-    buf: list[str] = []
-    for line in stripped_lines:
-        buf.append(line)
-        if ";" in line or len(buf) >= 8:
-            stmts.append(" ".join(buf))
-            buf = []
-    if buf:
-        stmts.append(" ".join(buf))
-    for _ in range(6):
-        grown = False
-        for stmt in stmts:
-            names = re.findall(r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)", stmt)
-            names += re.findall(r"([A-Za-z_]\w*)\s*=(?!=|>)", stmt)
-            if names and any(
-                re.search(r"\b" + re.escape(b) + r"\b", stmt) for b in bound
-            ):
-                for nm in names:
-                    if nm not in bound:
-                        bound.add(nm)
-                        grown = True
-        if not grown:
-            break
-    return bound
-
-
-def flows_into_calls(fm, start0, end1, bound, patterns, skip_pos=None):
-    """Bound identifiers reaching call arguments (or the `recv.` of a
-    `recv.name(args)` delegation call) for matches of `patterns`
-    (compiled, optional group 1 = receiver) on masked span lines.
-    `skip_pos` (lno0, paren idx) excludes the signature's own paren so
-    a fn named like a target never matches its definition."""
-    found = set()
-    for lno0 in range(start0, end1):
-        ml = fm.masked_lines[lno0]
-        for rx in patterns:
-            for m in rx.finditer(ml):
-                if skip_pos is not None and (lno0, m.end() - 1) == skip_pos:
-                    continue
-                got = balanced_call_args(fm.masked_lines, fm.lines, lno0, m.end() - 1)
-                args = strip_comments_keep_strings(got[0]) if got else ""
-                recv = ""
-                if rx.groups >= 1:
-                    try:
-                        recv = m.group(1) or ""
-                    except IndexError:
-                        recv = ""
-                    # A dotted receiver (`self.permit.x()`) projects a
-                    # different object, not the bound reader itself.
-                    if "." in recv:
-                        recv = ""
-                code = blank_strings_comments(recv + " " + args)
-                for pm in bound:
-                    if re.search(r"\b" + re.escape(pm) + r"\b", code):
-                        found.add(pm)
-    return found
-
-
-BARE_LITERAL = re.compile(r'\s*(?:[cb]|r#*)?"[^"\n]*"(?:#*)?\s*')
-
-
-def _one_call_evidence(fm, lno1, open_idx, role, bound):
-    got = balanced_call_args(fm.masked_lines, fm.lines, lno1 - 1, open_idx)
-    if got is None:
-        return "unknown"
-    text = strip_comments_keep_strings(got[0])
-    if role == "path0":
-        segs = split_top_level(text)
-        text = segs[0] if segs else text
-    if "proc_root" in text:
-        return "proc_root"
-    if "/proc" in text:
-        return "literal"
-    if "PROC_" in text:
-        return "const"
-    if BARE_LITERAL.fullmatch(text):
-        return "CLEAN"
-    code = blank_strings_comments(text)
-    if any(re.search(r"\b" + re.escape(b) + r"\b", code) for b in bound):
-        return "bound"
-    return "unknown"
-
-
-def api_evidence(masked_line, fm, lno1, tag, role, bound):
-    """Evidence for one line's API-call match(es). Returns the evidence
-    string or "CLEAN" (every match a bare marker-less literal: no
-    record). Unparseable and unmarked calls are `unknown` (fail-closed:
-    they need rows). Several same-tag matches on one line share one
-    record with the strongest non-CLEAN evidence (the row notes cover
-    each call)."""
-    if role == "held":
-        return "wrapper"
-    pat = dict(API_PATTERNS).get(tag)
-    if pat is None:
-        for wname, (wtag, _wrole) in WRAPPERS.items():
-            if wtag == tag:
-                pat = r"\b" + re.escape(wname) + r"\s*\("
-                break
-    if pat is None:
-        return "unknown"
-    evs = [
-        _one_call_evidence(fm, lno1, m.end() - 1, role, bound)
-        for m in re.finditer(pat, masked_line)
-    ]
-    if not evs:
-        return "unknown"
-    for ev in ("proc_root", "literal", "const", "bound", "unknown"):
-        if ev in evs:
-            return ev
-    return "CLEAN"
-
 
 def kind2_of(kind):
     """R3/KIND_TEST key: `exact:<label>` strips to the bare label;
@@ -1574,8 +2482,28 @@ def split_cells(line):
 
 
 def main():
-    emit_only = "--emit-records" in sys.argv[1:]
-    args = [a for a in sys.argv[1:] if a != "--emit-records"]
+    argv = list(sys.argv[1:])
+    emit_only = "--emit-records" in argv
+    argv = [a for a in argv if a != "--emit-records"]
+    facts_path = None
+    if "--facts" in argv:
+        i = argv.index("--facts")
+        if i + 1 >= len(argv):
+            print("usage: check-callers.py [--emit-records] [--facts PATH] "
+                  "[--dump-facts PATH] [ROOT]", file=sys.stderr)
+            sys.exit(2)
+        facts_path = argv[i + 1]
+        del argv[i:i + 2]
+    dump_facts = None
+    if "--dump-facts" in argv:
+        i = argv.index("--dump-facts")
+        if i + 1 >= len(argv):
+            print("usage: check-callers.py [--emit-records] [--facts PATH] "
+                  "[--dump-facts PATH] [ROOT]", file=sys.stderr)
+            sys.exit(2)
+        dump_facts = argv[i + 1]
+        del argv[i:i + 2]
+    args = argv
     root = args[0] if args else subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -1591,7 +2519,7 @@ def main():
         combined = "|".join(f"({e[1]})" for e in patterns)
         out = subprocess.run(
             ["grep", "-rn", "-E", combined, "--include=*.rs",
-             "--exclude-dir=shared", "src", "crates", "tests"],
+             "--exclude-dir=shared", "--exclude-dir=devtools", "src", "crates", "tests"],
             cwd=root, capture_output=True, text=True,
         )
         hits = []
@@ -1602,28 +2530,110 @@ def main():
             hits.append((parts[0], int(parts[1]), parts[2]))
         return hits
 
-    # Wrapper call patterns (same ERE-safe shape as API_PATTERNS).
-    WRAPPER_PATTERNS = [
-        (tag, r"\b" + name + r"\s*\(") for name, (tag, _role) in WRAPPERS.items()
-    ]
-    API_ALL = list(API_PATTERNS) + WRAPPER_PATTERNS
+    # --- syn extraction universe (API discovery, no text matching) ------
+    TOOL_DIRNAME = "crates/devtools/call-extract"
 
-    def run_api_grep():
-        combined = "|".join(f"({e[1]})" for e in API_ALL)
+    def tool_binary():
+        exe = os.path.join(root, TOOL_DIRNAME, "target/debug/call-extract")
+        srcs = []
+        for top in ("src",):
+            for dirpath, _, filenames in os.walk(
+                    os.path.join(root, TOOL_DIRNAME, top)):
+                for fn in filenames:
+                    if fn.endswith(".rs"):
+                        srcs.append(os.path.join(dirpath, fn))
+        srcs.append(os.path.join(root, TOOL_DIRNAME, "Cargo.toml"))
+        newest = max(os.path.getmtime(p) for p in srcs)
+        fresh = (os.path.isfile(exe) and os.access(exe, os.X_OK)
+                 and os.path.getmtime(exe) >= newest)
+        if not fresh:
+            b = subprocess.run(
+                ["cargo", "build", "--locked", "--offline"],
+                cwd=os.path.join(root, TOOL_DIRNAME),
+                capture_output=True, text=True)
+            if b.returncode != 0:
+                fail("call-extract build failed:\n" + b.stderr[-2000:])
+                return None
+        return exe
+
+    def rs_files_under(top):
         hits = []
-        for argv in (
-            ["grep", "-rn", "-E", combined, "--include=*.rs",
-             "--exclude-dir=shared", "src", "crates"],
-            ["grep", "-rn", "-E", combined, "--include=*.rs",
-             f"{LANE_DIR}/src"],
-        ):
-            out = subprocess.run(argv, cwd=root, capture_output=True, text=True)
-            for mline in out.stdout.splitlines():
-                parts = mline.split(":", 2)
-                if len(parts) < 3:
-                    continue
-                hits.append((parts[0], int(parts[1]), parts[2]))
+        base = os.path.join(root, top)
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames
+                           if d not in ("shared", "devtools", "target")]
+            for fn in filenames:
+                if fn.endswith(".rs"):
+                    hits.append(os.path.relpath(
+                        os.path.join(dirpath, fn), root))
         return hits
+
+    def product_files():
+        files = rs_files_under("src")
+        files += rs_files_under("crates")
+        files += rs_files_under(LANE_DIR + "/src")
+        return sorted(set(files))
+
+    def devtools_files():
+        return sorted(rs_files_under("crates/devtools"))
+
+    def lane_test_files():
+        return sorted(rs_files_under(LANE_DIR + "/tests"))
+
+    def run_facts(files):
+        # One extractor run over every in-scope file; the checker filters
+        # the whole-graph facts itself. `--facts PATH` replays a saved
+        # run (the sweep's rerun script only: mutants there never touch
+        # product sources, asserted by the script; the cargo test always
+        # extracts fresh).
+        if facts_path is not None:
+            try:
+                with open(facts_path, encoding="utf-8") as fh:
+                    raw = fh.read()
+            except OSError as e:
+                fail(f"--facts unreadable: {e}")
+                return None
+        else:
+            exe = tool_binary()
+            if exe is None:
+                return None
+            p = subprocess.run(
+                [exe, "--calls", "*", "--methods", "*"] + files,
+                cwd=root, capture_output=True, text=True)
+            if p.returncode != 0:
+                fail("call-extract failed:\n" + p.stderr[-2000:])
+                return None
+            raw = p.stdout
+        if dump_facts is not None and facts_path is None:
+            try:
+                with open(dump_facts, "w", encoding="utf-8") as _fh:
+                    _fh.write(raw)
+            except OSError as e:
+                fail(f"--dump-facts unwritable: {e}")
+                return None
+        try:
+            doc = json.loads(raw)
+        except ValueError as e:
+            fail(f"call-extract output is not JSON: {e}")
+            return None
+        if not isinstance(doc, dict) or doc.get("schema") != 1:
+            fail("call-extract schema != 1")
+            return None
+        got = {f["path"]: f for f in doc.get("files", [])}
+        missing = sorted(set(files) - set(got))
+        extra = sorted(set(got) - set(files))
+        if missing:
+            fail(f"call-extract omitted {len(missing)} files: {missing[:5]}")
+        if extra:
+            fail(f"call-extract added {len(extra)} files: {extra[:5]}")
+        for p in sorted(got):
+            err = got[p].get("error")
+            if err:
+                fail(f"call-extract error {p}: {err.get('code')}: "
+                     f"{err.get('detail', '')[:200]}")
+        if failures:
+            return None
+        return doc
 
     models: dict[str, FileModel] = {}
 
@@ -1669,23 +2679,6 @@ def main():
                 model(path).text).split("\n")
         return stripped_cache[path]
 
-    bound_cache: dict = {}
-
-    def fn_bound(path, lno):
-        fm = model(path)
-        best = None
-        for _name, start, end in fm.fn_spans:
-            if start <= lno <= end and (best is None or start >= best[0]):
-                best = (start, end)
-        if best is None:
-            return frozenset()
-        key = (path, best[0], best[1])
-        if key not in bound_cache:
-            sl = stripped_lines(path)
-            bound_cache[key] = frozenset(
-                fn_bound_vars(sl[best[0] - 1: best[1]]))
-        return bound_cache[key]
-
     records = set()
     for path, lno, text in run_grep(EXACT_PATTERNS):
         labels = attribute(EXACT_PATTERNS, path, text)
@@ -1704,39 +2697,247 @@ def main():
             if not re.search(pat, guard):
                 continue
             records.add((path, lno, sym, f"exact:{label}"))
-    api_role = {tag: "call" for tag, _ in API_PATTERNS}
-    WRAPPER_TAGS = {}
-    for _name, (_tag, _role) in WRAPPERS.items():
-        api_role[_tag] = _role
-        WRAPPER_TAGS[_tag] = _name
-    api_hit_files = set()
-    for path, lno, text in run_api_grep():
-        api_hit_files.add(path)
-        if is_noise(path, lno, text):
-            continue
-        if model(path).is_test_line(lno):
-            continue
-        fm = model(path)
-        masked = fm.masked_lines[lno - 1] if lno - 1 < len(fm.masked_lines) else ""
-        tags = [
-            tag for tag, pat in API_ALL
-            if re.search(pat, masked)
-        ]
-        if not tags:
-            continue  # grep hit inside a string/comment, not a call
-        sym = fm.enclosing_symbol(lno)
-        bound = fn_bound(path, lno)
-        for tag in tags:
-            # A wrapper's own `fn NAME` line is a definition, not a call.
-            if tag in WRAPPER_TAGS:
-                wname = WRAPPER_TAGS[tag]
-                if re.search(r"fn\s+" + re.escape(wname) + r"\b", text):
+    # --- syn record loop: one record per (line, tag) ---------------------
+    # Calls are discovered by resolved path (use-aliases and full paths
+    # included), never by spelling. A wrapper's own `fn NAME` never
+    # appears here (defs are not calls). Several same-tag calls on one
+    # line share one record with the strongest evidence (fix4 parity).
+    all_files = product_files() + devtools_files() + lane_test_files()
+    facts = run_facts(all_files)
+    prod_facts = {}
+    dev_facts = {}
+    test_facts = {}
+    if facts is not None:
+        for f in facts.get("files", []):
+            if f["path"].startswith("crates/devtools/"):
+                dev_facts[f["path"]] = f
+            elif f["path"].startswith(LANE_DIR + "/tests/"):
+                test_facts[f["path"]] = f
+            else:
+                prod_facts[f["path"]] = f
+
+    def markers_of(clean_text):
+        if "proc_root" in clean_text:
+            return "proc_root"
+        if "/proc" in clean_text:
+            return "literal"
+        if "PROC_" in clean_text:
+            return "const"
+        return None
+
+    bound_cache = {}
+
+    def syn_bound(path, fns_by_name, fn_name):
+        key = (path, fn_name)
+        if key in bound_cache:
+            return bound_cache[key]
+        lets = []
+        for fn in fns_by_name.get(fn_name, []):
+            lets += fn.get("lets", [])
+        qual = [(L["name"], strip_comments_keep_strings(
+            L.get("rhs_text", "")), set(L.get("rhs_idents", [])))
+            for L in lets]
+        bound = set()
+        changed = True
+        while changed:
+            changed = False
+            for name, rhs_clean, idents in qual:
+                if name in bound:
                     continue
-            ev = api_evidence(masked, fm, lno, tag, api_role[tag], bound)
-            if ev == "CLEAN":
+                if markers_of(rhs_clean) or (idents & bound):
+                    bound.add(name)
+                    changed = True
+        bound_cache[key] = bound
+        return bound
+
+    def syn_evidence(call, role, bound):
+        if role == "held":
+            return "wrapper"
+        args = call.get("args", [])
+        if role == "receiver":
+            rtext = strip_comments_keep_strings(
+                call.get("receiver_text") or "")
+            m = markers_of(rtext)
+            if m:
+                return m
+            if set(call.get("receiver_idents", [])) & bound:
+                return "bound"
+            return "unknown"
+        if role == "path0":
+            scope = args[:1]
+        elif role in ("argv1", "path0ufcs"):
+            scope = args[1:2]
+        else:
+            scope = args
+        clean = strip_comments_keep_strings(
+            " ".join(a.get("text", "") for a in scope))
+        m = markers_of(clean)
+        if m:
+            return m
+        if len(args) == 1 and args[0].get("is_bare_str"):
+            return "CLEAN"
+        idents = set()
+        for a in scope:
+            idents.update(a.get("idents", []))
+        if idents & bound:
+            return "bound"
+        return "unknown"
+
+    EV_STRONGEST = ("proc_root", "literal", "const", "bound",
+                    "unknown", "wrapper")
+
+    # §6a data, computed before the loop (the method-form wrapper rule
+    # needs it): names with a non-test def, and names with a self-taking
+    # non-test def.
+    has_def = set()
+    has_self = set()
+    for _path, _f in prod_facts.items():
+        for _d in _f.get("defs", []):
+            if _d.get("kind") != "fn":
                 continue
+            if not _d.get("has_body", True):
+                continue
+            if model(_path).is_test_line(_d["keyword_line"]):
+                continue
+            has_def.add(_d["name"])
+            if _d.get("params", [])[:1] == ["self"]:
+                has_self.add(_d["name"])
+
+    def tag_of(call):
+        # (tag, role) or None (not an inventory-class call). Resolved
+        # non-API paths are PROVEN non-members (the precision win over
+        # text matching); unproven tabled-name calls row fail-closed.
+        segs = call.get("segments") or []
+        final = segs[-1] if segs else ""
+        if call.get("form") == "method":
+            if final in METHOD_API:
+                tag, operand = METHOD_API[final]
+                return (tag, "call" if operand == "argv0" else "receiver")
+            if final in WRAPPERS:
+                if final in has_self:
+                    return (WRAPPERS[final][0], WRAPPERS[final][1])
+                return ("call:ambiguous", "call")
+            return None
+        res = call.get("resolved")
+        if res:
+            dotted = ".".join(res)
+            if dotted in RESOLVED_API:
+                tag = RESOLVED_API[dotted]
+                role = "argv1" if dotted in UFCS_ARGV1 else "call"
+                return (tag, role)
+            if res[-1] in WRAPPERS:
+                wtag, wrole = WRAPPERS[res[-1]]
+                if wrole == "path0" and res[-1] in has_self:
+                    wrole = "path0ufcs"  # UFCS: argv[0] is the object
+                return (wtag, wrole)
+            return None  # resolved elsewhere: proven non-API
+        if call.get("resolution") == "shadowed":
+            return None  # locally bound, no import/glob: proven non-API
+        if final in WRAPPERS:
+            if final in has_def:
+                wtag, wrole = WRAPPERS[final]
+                if wrole == "path0" and final in has_self:
+                    wrole = "path0ufcs"  # UFCS: argv[0] is the object
+                return (wtag, wrole)
+            return ("call:unresolved", "call")
+        if final in API_FINALS:
+            return ("call:unresolved", "call")
+        return None
+
+    if facts is not None:
+        keyed = {}
+        for path, f in prod_facts.items():
+            fm = model(path)
+            fns_by_name = {}
+            for fn in f.get("fns", []):
+                fns_by_name.setdefault(fn["name"], []).append(fn)
+            for call in f.get("calls", []):
+                tagged = tag_of(call)
+                if tagged is None:
+                    continue
+                tag, role = tagged
+                lno = call["line"]
+                if fm.is_test_line(lno):
+                    continue
+                sym = call.get("enclosing") or "<top>"
+                if sym != fm.enclosing_symbol(lno):
+                    fail(f"enclosing-symbol disagreement at "
+                         f"{path}:{lno}: tool={sym!r} text="
+                         f"{fm.enclosing_symbol(lno)!r}")
+                    continue
+                bound = syn_bound(path, fns_by_name, call.get("enclosing") or "")
+                ev = syn_evidence(call, role, bound)
+                if ev == "CLEAN":
+                    continue
+                key = (path, lno, sym, tag)
+                prev = keyed.get(key)
+                if prev is None or EV_STRONGEST.index(ev) < \
+                        EV_STRONGEST.index(prev):
+                    keyed[key] = ev
+            for mac in f.get("macros", []):
+                idents = set(mac.get("idents", []))
+                if not (idents & (API_FINALS | frozenset(WRAPPERS))):
+                    continue
+                lno = mac["line"]
+                if fm.is_test_line(lno):
+                    continue
+                sym = mac.get("enclosing") or "<top>"
+                if sym != fm.enclosing_symbol(lno):
+                    fail(f"enclosing-symbol disagreement at "
+                         f"{path}:{lno} (macro {mac.get('path')})")
+                    continue
+                # Opaque: operands unevaluated, never CLEAN, fail-closed.
+                key = (path, lno, sym, "call:opaque")
+                if key not in keyed:
+                    keyed[key] = "unknown"
+        for (path, lno, sym, tag), ev in keyed.items():
             records.add((path, lno, sym, f"{tag}:{ev}"))
     print(f"records: {len(records)} hit records", file=sys.stderr)
+
+    # --- 0b. devtools scope guard -------------------------------------------
+    # crates/devtools/ is outside product scope (explicit fix5 boundary
+    # exception): argv-driven offline tools need no rows, but every read
+    # call must be allowlisted in DEVTOOLS_READS, and marker-bearing
+    # args (/proc-domain) fail unconditionally. Same syn discovery as
+    # the product loop (tag_of over the same facts run).
+    dev_seen: dict = {}
+    if facts is not None:
+        for dpath, df in dev_facts.items():
+            dfm = model(dpath)
+            dfns = {}
+            for fn in df.get("fns", []):
+                dfns.setdefault(fn["name"], []).append(fn)
+            for call in df.get("calls", []):
+                tagged = tag_of(call)
+                if tagged is None:
+                    continue
+                dtag, drole = tagged
+                dlno = call["line"]
+                if dfm.is_test_line(dlno):
+                    continue
+                dsym = call.get("enclosing") or "<top>"
+                if dsym != dfm.enclosing_symbol(dlno):
+                    fail(f"enclosing-symbol disagreement at "
+                         f"{dpath}:{dlno} (devtools)")
+                    continue
+                dbound = syn_bound(dpath, dfns, call.get("enclosing") or "")
+                dev = syn_evidence(call, drole, dbound)
+                if dev == "CLEAN":
+                    continue
+                if dev in ("proc_root", "literal", "const", "bound"):
+                    fail(f"devtools read touches /proc-domain markers: "
+                         f"{dpath}:{dlno} `{dsym}` {dtag}:{dev}")
+                    continue
+                key = (dpath, dsym, dtag)
+                dev_seen[key] = dev_seen.get(key, 0) + 1
+    for key in sorted(dev_seen):
+        if key not in DEVTOOLS_READS:
+            fail(f"new devtools read not in DEVTOOLS_READS: {key[0]}:{key[1]}:{key[2]} "
+                 f"(judge it and allowlist, or row it)")
+    for key, (want, _reason) in DEVTOOLS_READS.items():
+        if dev_seen.get(key, 0) != want:
+            fail(f"DEVTOOLS_READS count drift for {key[0]}:{key[1]}:{key[2]}: "
+                 f"want {want}, found {dev_seen.get(key, 0)}")
 
     if emit_only:
         for p, lno, sym, kind in sorted(records):
@@ -2073,6 +3274,106 @@ def main():
                 fail(f"CALLERS.md:{rowno}: target `{target}` not allowed by R3 for `{k2}` "
                      f"at {p}:{lno} (sym `{sym}`)")
 
+    # --- 3f. MIRRORS.toml resolution ----------------------------------------
+    # Every row's old item and copy item must resolve to exactly one
+    # extractor def (scope-qualified paths match trailing segments);
+    # old items must be prod code, copies must live in the lane's
+    # tests. Content identity is the mirror lane's check
+    # (mirror-check.py over token hashes); this pins presence against
+    # renames, enforces the strict row schema, and checks delta ids
+    # against CALLERS.md.
+    MIRROR_KEYS = frozenset({
+        "old_file", "item", "copy_file", "copy_item", "live", "recorded",
+        "pinned", "deltas", "state",
+    })
+    mirrors_path = os.path.join(root, LANE_DIR, "MIRRORS.toml")
+    try:
+        with open(mirrors_path, "rb") as _mf:
+            mdoc = tomllib.load(_mf)
+    except (OSError, tomllib.TOMLDecodeError) as _e:
+        fail(f"cannot read {LANE_DIR}/MIRRORS.toml: {_e}")
+        mdoc = None
+    if mdoc is not None:
+        if mdoc.get("schema") != 1:
+            fail("MIRRORS.toml: schema != 1")
+        if mdoc.get("crate") != "scopekit-procfs":
+            fail("MIRRORS.toml: crate != scopekit-procfs")
+        mrows = mdoc.get("mirrors", [])
+        if not isinstance(mrows, list) or not mrows:
+            fail("MIRRORS.toml: no [[mirrors]] rows")
+            mrows = []
+
+        def resolve_defs(facts_map, path, item):
+            segs = item.split("::")
+            hits = []
+            f = facts_map.get(path)
+            if f is None:
+                return hits
+            for _d in f.get("defs", []):
+                dp = _d.get("path", [_d.get("name", "")])
+                if dp[-len(segs):] == segs:
+                    hits.append(_d)
+            return hits
+
+        for _i, _row in enumerate(mrows):
+            if not isinstance(_row, dict):
+                fail(f"MIRRORS.toml row {_i}: not a table")
+                continue
+            unknown = sorted(set(_row) - MIRROR_KEYS)
+            if unknown:
+                fail(f"MIRRORS.toml row {_i}: unknown keys {unknown}")
+                continue
+            _state = _row.get("state")
+            if _state not in ("mirrored", "switched"):
+                fail(f"MIRRORS.toml row {_i}: bad state {_state!r}")
+                continue
+            for _d in _row.get("deltas", []) or []:
+                if not re.search(r"\b" + re.escape(_d) + r"\b", callers_text):
+                    fail(f"MIRRORS.toml row {_i}: delta {_d!r} not in "
+                         f"CALLERS.md")
+            if facts is None:
+                continue
+            _old, _item = _row.get("old_file"), _row.get("item")
+            if not _old or not _item:
+                fail(f"MIRRORS.toml row {_i}: missing old_file/item")
+                continue
+            _hits = resolve_defs(prod_facts, _old, _item)
+            if len(_hits) != 1:
+                fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
+                     f"resolves {len(_hits)}x (want exactly once)")
+            elif model(_old).is_test_line(_hits[0]["keyword_line"]):
+                fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
+                     f"is test code")
+            if _row.get("live") is True:
+                if "copy_file" in _row or "copy_item" in _row:
+                    fail(f"MIRRORS.toml row {_i}: live row with a copy")
+                continue
+            if "recorded" in _row:
+                _rec = os.path.join(root, LANE_DIR, _row["recorded"])
+                if not os.path.isfile(_rec):
+                    fail(f"MIRRORS.toml row {_i}: recorded corpus missing")
+                if not re.fullmatch(r"sha256:[0-9a-f]{64}",
+                                    str(_row.get("pinned", ""))):
+                    fail(f"MIRRORS.toml row {_i}: bad pinned hash")
+                continue
+            _cf, _ci = _row.get("copy_file"), _row.get("copy_item")
+            if not _cf or not _ci:
+                fail(f"MIRRORS.toml row {_i}: copy row without copy_file/item")
+                continue
+            if _state == "switched":
+                continue
+            _cpath = os.path.normpath(f"{LANE_DIR}/{_cf}")
+            if not _cpath.startswith(LANE_DIR + "/"):
+                fail(f"MIRRORS.toml row {_i}: copy escapes the lane")
+                continue
+            if _cpath == _old:
+                fail(f"MIRRORS.toml row {_i}: copy is the old file itself")
+                continue
+            _chits = resolve_defs(test_facts, _cpath, _ci)
+            if len(_chits) != 1:
+                fail(f"MIRRORS.toml row {_i}: copy item {_cpath}:{_ci} "
+                     f"resolves {len(_chits)}x (want exactly once)")
+
     # --- 4. set equality on full tuples --------------------------------------
     cited = {}
     for p, lno, sym, kind, _t, _tt, _d, _o, _r, rowno in site_rows:
@@ -2115,154 +3416,421 @@ def main():
     for path in uncovered_test:
         fail(f"test-blanket UNCOVERED file: {path}")
 
-    # --- 6. wrapper staleness guards ------------------------------------------
-    # 6a: every tabled wrapper resolves to a prod definition whose body
-    # reads (path0 roles must contain a read call; held roles read via
-    # held fds, possibly through delegation).
-    api_any = re.compile("|".join(f"(?:{e[1]})" for e in API_ALL))
-    for wname, (_wtag, _wrole) in WRAPPERS.items():
-        defs = []
-        out = subprocess.run(
-            ["grep", "-rn", "-E", rf"fn\s+{_name}\b", "--include=*.rs",
-             "--exclude-dir=shared", "src", "crates"],
-            cwd=root, capture_output=True, text=True,
-        )
-        for mline in out.stdout.splitlines():
-            parts = mline.split(":", 2)
-            if len(parts) < 3:
-                continue
-            dp, dl = parts[0], int(parts[1])
-            if not model(dp).is_test_line(dl):
-                defs.append((dp, dl))
-        # Table members defined in the lane itself (none today) resolve
-        # under LANE_DIR instead.
-        out = subprocess.run(
-            ["grep", "-rn", "-E", rf"fn\s+{wname}\b", "--include=*.rs",
-             f"{LANE_DIR}/src"],
-            cwd=root, capture_output=True, text=True,
-        )
-        for mline in out.stdout.splitlines():
-            parts = mline.split(":", 2)
-            if len(parts) < 3:
-                continue
-            dp, dl = parts[0], int(parts[1])
-            if not model(dp).is_test_line(dl):
-                defs.append((dp, dl))
-        if not defs:
-            fail(f"wrapper `{wname}` has no prod definition (stale table?)")
-            continue
-        if _wrole != "path0":
-            continue
-        for dp, dl in defs:
-            fm = model(dp)
-            span = None
-            for _n, s, e in fm.fn_spans:
-                if s <= dl <= e and (span is None or s >= span[0]):
-                    span = (s, e)
-            body = "\n".join(fm.masked_lines[span[0] - 1: span[1]]) if span else ""
-            if not api_any.search(body):
-                fail(f"wrapper `{wname}` body at {dp}:{dl} has no read call (stale table?)")
-    # 6b: wrapper-candidate survey. Pass 1 flags prod fns whose
-    # parameter (transitively) reaches a read call's arguments.
-    # Pass 2 flags delegators: params reaching calls of tabled,
-    # ported, or held (self-flow) readers, args or receiver.
-    # Candidates are tabled (WRAPPERS) or pinned (UNTABLED_READERS).
-    def fn_flow(fpath, fm, fname, start, end, patterns):
-        sig = "\n".join(fm.masked_lines[start - 1: min(start + 29, end)])
-        mfn = re.search(r"fn\s+" + re.escape(fname) + r"\s*(?:<[^;{}]*>)?\s*\(", sig)
-        if not mfn:
-            return None
-        # Bodyless iff `;` precedes `{` after the parameter list closes.
-        depth = 0
-        close = None
-        for i in range(mfn.end() - 1, len(sig)):
-            if sig[i] == "(":
-                depth += 1
-            elif sig[i] == ")":
-                depth -= 1
-                if depth == 0:
-                    close = i
-                    break
-        if close is None:
-            return None
-        tail = sig[close + 1:]
-        semi = tail.find(";")
-        brace = tail.find("{")
-        if semi != -1 and (brace == -1 or semi < brace):
-            return None  # bodyless declaration (trait/extern decl)
-        cut = len(sig)
-        if brace != -1:
-            cut = close + 1 + brace
-        prm = fn_params(sig[:cut], fname)
-        if not prm:
-            return None
-        # Absolute position of the signature's own paren (never a call).
-        pre = sig[: mfn.end() - 1]
-        skip_pos = (start - 1 + pre.count("\n"),
-                    len(pre.rsplit("\n", 1)[-1]))
-        sl = stripped_lines(fpath)
-        bound = seeded_bound(sl[start - 1: end], set(prm))
-        flows = flows_into_calls(fm, start - 1, end, bound, patterns, skip_pos)
-        return prm, flows
+    # --- 6. wrapper staleness guards (facts-driven) -------------------------
+    # (§6b's survey runs first; §6a consumes its reader set.)
+    # 6b: reaching-params survey, two phases (fix4 shape, facts-driven,
+    # no name heuristics: positions decide). Pass 1 flags fns whose
+    # params reach a base-API selecting operand or a tabled wrapper's
+    # selecting argv. Pass 2 iterates delegators into flagged readers
+    # (multi-hop through helpers), args only; the receiver edge
+    # applies to tabled wrappers alone, whose names are unique.
+    # Delegation resolves by (name, arity, binding class) plus
+    # type-directed filtering: resolved paths match defs by trailing
+    # suffix (exact); method calls on bare `self`/param receivers
+    # match the receiver's normalized type against the impl self-type;
+    # unresolved multi-segment paths match written segments against
+    # defpath suffixes (module path or UFCS). Whatever disambiguation
+    # cannot narrow (single-segment paths, complex receivers, type
+    # mismatches from aliases/generics/extern items) falls back to
+    # CONSENSUS: every in-tree def with the key must be flagged, else
+    # the edge is dropped and the key counted as `mixed` (a bare union
+    # would poison ubiquitous std names like `contains`/`new`). Mixed
+    # keys and no-arg calls on param receivers to self-only readers
+    # are documented residuals: each names a callee that itself flags
+    # (its body reads) and is judged by its pin. Candidates are tabled
+    # (WRAPPERS) or pinned (UNTABLED_READERS).
+    def selecting_of(callee, form):
+        # (argv indices, receiver_selects) for a tabled wrapper, with
+        # the UFCS shift for self-taking wrappers in path form.
+        idx, recv = WRAPPER_SELECTING.get(callee, (frozenset({0}), False))
+        if form == "method":
+            return (set(idx), recv and callee in has_self)
+        if callee in has_self:
+            shifted = {i + 1 for i in idx}
+            if recv:
+                shifted.add(0)
+            return (shifted, False)
+        return (set(idx), False)
 
-    def is_candidate(flow):
-        if flow is None:
-            return False
-        prm, flows = flow
-        return any(
-            x == "self" or FLOW_PATHLIKE.search(x + " " + prm.get(x, ""))
-            for x in flows
-        )
+    def callee_name(call):
+        if call.get("form") == "method":
+            return (call.get("segments") or ["?"])[-1]
+        res = call.get("resolved")
+        if res:
+            return res[-1]
+        return ((call.get("segments") or ["?"])[-1])
 
-    api_rx = [re.compile(e[1]) for e in API_ALL]
-    flag1, self_flow_names = set(), set()
-    for fpath in sorted(api_hit_files):
-        if fpath.startswith(LANE_DIR + "/"):
-            continue
-        fm = model(fpath)
-        for _n, s, e in fm.fn_spans:
-            if fm.is_test_line(s):
+    def arg_idents_at(call, indices):
+        idents = set()
+        args = call.get("args", [])
+        for i in indices:
+            if 0 <= i < len(args):
+                idents.update(args[i].get("idents", []))
+        return idents
+
+    def base_idents(call):
+        # Selecting-operand idents of a BASE-API call, else None.
+        # Method `open` over-approximates project `.open` methods (fail-
+        # closed: an opener's caller selects via argv[0] whatever the
+        # receiver's type; each flagged fn is judged once).
+        if call.get("form") == "method":
+            m = (call.get("segments") or ["?"])[-1]
+            if m not in METHOD_API:
+                return None
+            _tag, operand = METHOD_API[m]
+            if operand == "receiver":
+                return set(call.get("receiver_idents", []))
+            return arg_idents_at(call, {0})
+        res = call.get("resolved")
+        if not res:
+            return None
+        dotted = ".".join(res)
+        if dotted not in RESOLVED_API:
+            return None
+        if dotted in UFCS_ARGV1:
+            pos = {1}
+        elif dotted in AT_ARGV01:
+            pos = {0, 1}
+        else:
+            pos = {0}
+        return arg_idents_at(call, pos)
+
+    if facts is not None:
+        units = {}
+        for _path, _f in prod_facts.items():
+            if _path.startswith(LANE_DIR + "/"):
                 continue
-            seg = "\n".join(fm.masked_lines[s - 1: e])
-            if not api_any.search(seg):
+            by_enc = {}
+            for _c in _f.get("calls", []):
+                by_enc.setdefault(_c.get("enclosing") or "", []).append(_c)
+            lets_by_name = {}
+            for _fn in _f.get("fns", []):
+                lets_by_name.setdefault(
+                    _fn["name"], []).extend(_fn.get("lets", []))
+            for _d in _f.get("defs", []):
+                if _d.get("kind") != "fn":
+                    continue
+                if model(_path).is_test_line(_d["keyword_line"]):
+                    continue
+                s, e = _d["span"]["start_line"], _d["span"]["end_line"]
+                own = [c for c in by_enc.get(_d["name"], [])
+                       if s <= c["line"] <= e]
+                uid = (_path, _d["keyword_line"], _d["name"])
+                params = _d.get("params", [])
+                units[uid] = {"params": params,
+                              "calls": own,
+                              "lets": lets_by_name.get(_d["name"], []),
+                              "name": _d["name"],
+                              "defpath": _d.get("path", [_d["name"]]),
+                              "has_body": _d.get("has_body", True),
+                              "arity": _d.get("arity", len(params)),
+                              "param_types": _d.get("param_types", []),
+                              "param_inputs": _d.get(
+                                  "param_inputs", list(range(len(params)))),
+                              "impl_self": _d.get("impl_self")}
+
+        closures = {}
+
+        def unit_closure(uid):
+            if uid in closures:
+                return closures[uid]
+            u = units[uid]
+            deriv = {p: {p} for p in u["params"]}
+            qual = [(L["name"], set(L.get("rhs_idents", [])))
+                    for L in u["lets"]]
+            changed = True
+            while changed:
+                changed = False
+                for name, idents in qual:
+                    src = set()
+                    for i in idents:
+                        if i in deriv:
+                            src |= deriv[i]
+                    if src and not src <= deriv.get(name, set()):
+                        deriv[name] = deriv.get(name, set()) | src
+                        changed = True
+            closures[uid] = deriv
+            return deriv
+
+        def reach_through(uid, sel):
+            deriv = unit_closure(uid)
+            out = set()
+            for i in sel:
+                if i in deriv:
+                    out |= deriv[i]
+            return out & set(units[uid]["params"])
+
+        reaching = {}
+        for uid, u in units.items():
+            reach = set()
+            for c in u["calls"]:
+                sel = base_idents(c)
+                if sel is not None:
+                    reach |= reach_through(uid, sel)
+                n = callee_name(c)
+                if n in WRAPPERS:
+                    idx, recv = selecting_of(n, c.get("form"))
+                    sel2 = arg_idents_at(c, idx)
+                    if recv:
+                        sel2 |= set(c.get("receiver_idents", []))
+                    reach |= reach_through(uid, sel2)
+            reaching[uid] = reach
+        # Pass 2: delegators into flagged readers, iterated to a
+        # bounded fixpoint (multi-hop chains through helpers, not just
+        # direct wrappers). Positions come from reaching sets, keyed
+        # (name, arity) (a call binds only same-arity defs). Resolved
+        # path calls match defs by trailing path suffix (exact: a
+        # resolved-extern call binds no in-tree def); unresolved and
+        # method calls use the (name, arity) union (fail-closed).
+        # Shadowed calls bind the local value and are skipped. Method
+        # calls use args only (no receiver edge: see the header note).
+        pass1 = {uid: set(r) for uid, r in reaching.items() if r}
+        # Targets split by binding class (Rust binding rules: a method
+        # call binds only self-taking defs; a single-segment path call
+        # binds only free defs (never a method); a multi-segment path
+        # binds either (module path or UFCS). Without the split,
+        # prelude `drop(x)` matches in-tree `drop(&self)` methods and
+        # every drop site flags.
+        # Unresolved calls additionally need CONSENSUS: every in-tree
+        # def with the callee's (name, arity, class) must be flagged,
+        # else the union poisons ubiquitous std names (`contains`,
+        # `new`, `insert`): one flagged project method would flag
+        # every std call site. Resolved calls match by suffix instead
+        # (exact). Mixed-def names (some flagged, some not) are a
+        # documented residual, counted below as `mixed`.
+        free_targets = {}
+        method_targets = {}
+        free_defcount = {}
+        method_defcount = {}
+        for uid, u in units.items():
+            if not u["has_body"]:
+                continue  # bodyless trait decl: binds no calls
+            key = (u["name"], u["arity"])
+            if u["params"][:1] == ["self"]:
+                method_defcount[key] = method_defcount.get(key, 0) + 1
+            else:
+                free_defcount[key] = free_defcount.get(key, 0) + 1
+
+        def add_target(uid, r):
+            u = units[uid]
+            key = (u["name"], u["arity"])
+            idx = set()
+            for i, p in enumerate(u["params"]):
+                if p in r and i < len(u["param_inputs"]):
+                    idx.add(u["param_inputs"][i])
+            entry = (u["defpath"], idx, uid)
+            if u["params"][:1] == ["self"]:
+                method_targets[key] = method_targets.get(key, []) + [entry]
+            else:
+                free_targets[key] = free_targets.get(key, []) + [entry]
+            return key
+
+        for uid, r in pass1.items():
+            add_target(uid, r)
+
+        mixed = set()
+
+        def consensus(cands, key, defcount):
+            if not cands:
+                return []
+            # Distinct uids: widening re-adds the same uid.
+            if len({u for (_dp, _ii, u) in cands}) < defcount.get(key, 0):
+                mixed.add(key)
+                return []
+            return cands
+
+        def receiver_type(uid, simple):
+            u = units[uid]
+            if simple == "self":
+                return u["impl_self"]
+            if simple in u["params"]:
+                i = u["params"].index(simple)
+                if i < len(u["param_inputs"]):
+                    ii = u["param_inputs"][i]
+                    if ii < len(u["param_types"]):
+                        return normalize_type(u["param_types"][ii])
+            return None
+
+        def pass2_idents(uid, call):
+            n = callee_name(call)
+            argc = len(call.get("args", []))
+            if call.get("form") == "method":
+                key = (n, argc + 1)
+                cands = method_targets.get(key, [])
+                simple = call.get("receiver_simple")
+                typed = []
+                if simple is not None:
+                    want = receiver_type(uid, simple)
+                    if want is not None:
+                        typed = [e for e in cands
+                                 if len(e[0]) >= 2 and e[0][-2] == want]
+                narrowed = bool(typed)
+                if not typed:
+                    # No type narrowing (complex receiver, unknown type,
+                    # or alias/generic/extern mismatch): consensus over
+                    # all candidates (fail-closed).
+                    cands = consensus(cands, key, method_defcount)
+                else:
+                    # The receiver type disambiguates: union over the
+                    # matching implementations (usually one; inherent +
+                    # trait impls at most), no consensus needed.
+                    cands = typed
+                idx = set()
+                for _dp, ii, _u in cands:
+                    idx |= ii
+                sel = arg_idents_at(
+                    call, {i - 1 for i in idx if i >= 1})
+                # Narrow receiver edge: a bare receiver flowing into a
+                # self-reaching implementation the call provably binds:
+                # either the receiver type picked it, or it is the only
+                # bodied in-tree def. Without that the edge would poison
+                # ubiquitous names.
+                if (simple is not None and 0 in idx
+                        and (narrowed or method_defcount.get(key, 0) == 1)):
+                    sel |= set(call.get("receiver_idents", []))
+                return sel
+            res = call.get("resolved")
+            segs = call.get("segments") or []
+            multi = len(segs) > 1
+            key = (n, argc)
+            if res:
+                cands = free_targets.get(key, [])
+                if multi:
+                    cands = cands + method_targets.get(key, [])
+                matched = [ii for (dp, ii, _u) in cands
+                           if dp == res[-len(dp):]]
+                if not matched:
+                    return set()  # resolved elsewhere: binds no target
+                idx = set()
+                for ii in matched:
+                    idx |= ii
+                return arg_idents_at(call, idx)
+            if multi:
+                # Module path or UFCS: suffix-match defpaths (union over
+                # matches, no consensus needed). No match binds extern
+                # or hidden code (resolved would have said so): skip.
+                cands = free_targets.get(key, []) + method_targets.get(key, [])
+                matched = [ii for (dp, ii, _u) in cands
+                           if dp[-len(segs):] == segs]
+                idx = set()
+                for ii in matched:
+                    idx |= ii
+                return arg_idents_at(call, idx)
+            cands = consensus(free_targets.get(key, []), key, free_defcount)
+            idx = set()
+            for _dp, ii, _u in cands:
+                idx |= ii
+            return arg_idents_at(call, idx)
+
+        def pass2_reaching(uid):
+            u = units[uid]
+            new = set()
+            for c in u["calls"]:
+                if c.get("resolution") == "shadowed":
+                    continue
+                new |= reach_through(uid, pass2_idents(uid, c))
+            return new & set(u["params"])
+
+        # Worklist: callers of newly flagged (name, arity) keys only.
+        callers_of_key = {}
+        for uid, u in units.items():
+            for c in u["calls"]:
+                if c.get("resolution") == "shadowed":
+                    continue
+                argc = len(c.get("args", []))
+                if c.get("form") == "method":
+                    argc += 1
+                callers_of_key.setdefault(
+                    (callee_name(c), argc), set()).add(uid)
+        flagged = dict(pass1)
+        pending = set(free_targets) | set(method_targets)
+        rounds = 0
+        while pending:
+            rounds += 1
+            if rounds > 100:
+                fail("§6b pass 2 did not converge in 100 rounds")
+                break
+            todo = set()
+            for k in pending:
+                todo |= callers_of_key.get(k, set())
+            pending = set()
+            # Rescan without a flagged-skip: an early narrow reaching
+            # set must widen when targets grow, otherwise the result
+            # depends on scan order (same fixpoint, different freeze).
+            for uid in sorted(todo):
+                new = pass2_reaching(uid)
+                if new - flagged.get(uid, set()):
+                    merged_reaching = flagged.get(uid, set()) | new
+                    flagged[uid] = merged_reaching
+                    key = add_target(uid, merged_reaching)
+                    pending.add(key)
+        readers = {(u[0], u[2]) for u in flagged}
+        print(f"wrapper-guard: units={len(units)} readers={len(readers)} "
+              f"pass1={len(pass1)} rounds={rounds} mixed={len(mixed)}",
+              file=sys.stderr)
+    else:
+        readers = set()
+    # 6a: every tabled wrapper resolves to prod definition(s) in exactly
+    # one file (attribution soundness: a second def elsewhere would
+    # mis-tag sites); path0 bodies must still reach a read: an
+    # inventory-class call, or a call to a tabled, pinned, flagged, or
+    # ported reader (delegation; by name, fail-closed). A body that
+    # stops reading is stale. Held wrappers read via held fds and need
+    # no body check. (fix4's body check was vacuous: the body span
+    # includes the `fn` line, which self-matched the wrapper's own
+    # pattern, so it could never fire.)
+    if facts is not None:
+        ported_names = {
+            e[0] for e in EXACT_PATTERNS
+            if re.fullmatch(r"[a-z_][a-z0-9_]*", e[0])
+        }
+        reader_names = (set(WRAPPERS)
+                        | {n for (_p, n) in UNTABLED_READERS}
+                        | {n for (_p, n) in readers}
+                        | ported_names)
+        wdefs = {}
+        for _path, _f in prod_facts.items():
+            for _d in _f.get("defs", []):
+                if _d.get("kind") != "fn" or _d["name"] not in WRAPPERS:
+                    continue
+                if not _d.get("has_body", True):
+                    continue  # a trait decl is not a definition
+                if model(_path).is_test_line(_d["keyword_line"]):
+                    continue
+                wdefs.setdefault(_d["name"], []).append((_path, _d))
+        for wname, (_wtag, _wrole) in WRAPPERS.items():
+            defs = wdefs.get(wname, [])
+            if not defs:
+                fail(f"wrapper `{wname}` has no prod definition (stale table?)")
                 continue
-            flow = fn_flow(fpath, fm, _n, s, e, api_rx)
-            if is_candidate(flow):
-                flag1.add((fpath, _n))
-                if "self" in flow[1]:
-                    self_flow_names.add(_n)
-    ported_names = {
-        e[0] for e in EXACT_PATTERNS
-        if re.fullmatch(r"[a-z_][a-z0-9_]*", e[0])
-    }
-    targets2 = sorted(set(WRAPPERS) | ported_names | self_flow_names)
-    deleg_rx = [
-        re.compile(r"(?:([A-Za-z_][\w.]*)\.\s*)?\b" + re.escape(t) + r"\s*\(")
-        for t in targets2
-    ]
-    # Delegators may live in files without direct API matches.
-    deleg_files = set()
-    out = subprocess.run(
-        ["grep", "-rln", "-E",
-         "|".join(rf"(\b{t}\s*\()" for t in targets2),
-         "--include=*.rs", "--exclude-dir=shared", "src", "crates"],
-        cwd=root, capture_output=True, text=True,
-    )
-    for ln in out.stdout.splitlines():
-        if ln and not ln.startswith(LANE_DIR + "/"):
-            deleg_files.add(ln)
-    flag2 = set()
-    for fpath in sorted(deleg_files):
-        fm = model(fpath)
-        for _n, s, e in fm.fn_spans:
-            if fm.is_test_line(s) or (fpath, _n) in flag1:
+            dfiles = sorted({p for p, _ in defs})
+            if len(dfiles) > 1:
+                fail(f"wrapper `{wname}` defined in {len(dfiles)} files "
+                     f"(ambiguous attribution): {dfiles}")
                 continue
-            seg = "\n".join(fm.masked_lines[s - 1: e])
-            if not any(rx.search(seg) for rx in deleg_rx):
+            if _wrole != "path0":
                 continue
-            if is_candidate(fn_flow(fpath, fm, _n, s, e, deleg_rx)):
-                flag2.add((fpath, _n))
-    readers = flag1 | flag2
+            for dp, dd in defs:
+                s, e = dd["span"]["start_line"], dd["span"]["end_line"]
+                body_reads = False
+                for c in prod_facts[dp].get("calls", []):
+                    if not (s <= c["line"] <= e):
+                        continue
+                    if c.get("enclosing") != wname:
+                        continue
+                    segs = c.get("segments") or []
+                    if segs and segs[-1] == wname:
+                        continue  # self-recursion is not reading
+                    if tag_of(c) is not None:
+                        body_reads = True
+                        break
+                    if callee_name(c) in reader_names:
+                        body_reads = True
+                        break
+                if not body_reads:
+                    fail(f"wrapper `{wname}` body at "
+                         f"{dp}:{dd['keyword_line']} has no read call "
+                         f"(stale table?)")
     tabled_names = set(WRAPPERS)
     bad_cat = sorted(
         f"{p}::{n}={c}" for (p, n), c in UNTABLED_READERS.items()
@@ -2275,12 +3843,54 @@ def main():
     gone_pins = sorted(
         (p, n) for (p, n) in UNTABLED_READERS
         if (p, n) not in readers and n not in tabled_names)
-    print(f"wrapper-guard: pass1={len(flag1)} pass2={len(flag2)} "
-          f"unpinned={len(new_readers)} stale={len(gone_pins)}", file=sys.stderr)
+    print(f"wrapper-guard: unpinned={len(new_readers)} "
+          f"stale={len(gone_pins)}", file=sys.stderr)
     for p, n in new_readers:
         fail(f"unpinned reader fn {p}::{n} (table it in WRAPPERS or pin in UNTABLED_READERS)")
     for p, n in gone_pins:
         fail(f"stale UNTABLED_READERS pin {p}::{n} (fn no longer reads?)")
+    # 6c: resolved-API-final survey. A resolved call with an API final
+    # that is neither a rowed API nor a tabled wrapper must resolve to
+    # analyzed code (in-tree parsed sources) or a pinned held/memory
+    # shape; anything else (third-party file readers, sibling shared
+    # crates outside the parsed set, new std shapes) is red: judge and
+    # extend, or row.
+    if facts is not None:
+        bad_roots = unanalyzed_roots(root)
+        both = list(prod_facts.items()) + list(dev_facts.items())
+        for _path, _f in both:
+            fm = model(_path)
+            for c in _f.get("calls", []):
+                if c.get("form") == "method":
+                    continue
+                res = c.get("resolved")
+                if not res:
+                    continue
+                final = res[-1]
+                if final not in API_FINALS and final not in WRAPPERS:
+                    continue
+                dotted = ".".join(res)
+                if dotted in RESOLVED_API:
+                    continue
+                if fm.is_test_line(c["line"]):
+                    continue
+                if res[0] in ("crate", "self", "Self", "super"):
+                    continue
+                if res[0] in ("std", "core", "alloc", "libc"):
+                    if dotted not in STD_HELD_API:
+                        fail(f"new std/libc API-final shape at "
+                             f"{_path}:{c['line']}: {dotted} (judge: pin "
+                             f"in STD_HELD_API, add to RESOLVED_API, or row)")
+                    continue
+                if final in WRAPPERS:
+                    if res[0] in bad_roots:
+                        fail(f"wrapper-named call resolves outside analyzed "
+                             f"code at {_path}:{c['line']}: {dotted}")
+                    continue
+                if res[0] in bad_roots:
+                    fail(f"third-party/sibling API-final call at "
+                         f"{_path}:{c['line']}: {dotted} (judge: extend "
+                         f"RESOLVED_API, or row)")
 
     # --- verdict ------------------------------------------------------------
     if failures:

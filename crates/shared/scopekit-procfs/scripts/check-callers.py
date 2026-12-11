@@ -3072,6 +3072,63 @@ def main():
             if err:
                 fail(f"call-extract error {p}: {err.get('code')}: "
                      f"{err.get('detail', '')[:200]}")
+        # Strict call-record shape: the producer emits form "path" or
+        # "method" only, and every downstream read assumes the field
+        # types below. Anything else is a typed refusal, never a
+        # silent path-like default.
+        for p in sorted(got):
+            calls = got[p].get("calls", [])
+            if not isinstance(calls, list):
+                fail(f"call-extract malformed calls in {p}")
+                continue
+            for c in calls:
+                if not isinstance(c, dict):
+                    fail(f"call-extract malformed call record in {p}")
+                    continue
+                if c.get("form") not in ("path", "method"):
+                    fail(f"call-extract malformed call form in {p}: "
+                         f"{c.get('form')!r}")
+                    continue
+                if type(c.get("line")) is not int \
+                        or type(c.get("col")) is not int:
+                    fail(f"call-extract malformed call position in {p}")
+                    continue
+                enc = c.get("enclosing")
+                if enc is not None and not isinstance(enc, str):
+                    fail(f"call-extract malformed call enclosing in {p}")
+                    continue
+                if not isinstance(c.get("segments"), list):
+                    fail(f"call-extract malformed call segments in {p}")
+                    continue
+                res = c.get("resolved")
+                if res is not None and not isinstance(res, list):
+                    fail(f"call-extract malformed call resolved in {p}")
+                    continue
+                if not isinstance(c.get("resolution"), str):
+                    fail(f"call-extract malformed call resolution in {p}")
+                    continue
+                args = c.get("args")
+                if not isinstance(args, list) or \
+                        any(not isinstance(a, dict)
+                            or not isinstance(a.get("text"), str)
+                            for a in args):
+                    fail(f"call-extract malformed call args in {p}")
+                    continue
+                rtext = c.get("receiver_text")
+                if rtext is not None and not isinstance(rtext, str):
+                    fail(f"call-extract malformed call receiver in {p}")
+                    continue
+                if not isinstance(c.get("receiver_idents"), list):
+                    fail(f"call-extract malformed call receiver in {p}")
+                    continue
+                rsimple = c.get("receiver_simple")
+                if rsimple is not None and not isinstance(rsimple, str):
+                    fail(f"call-extract malformed call receiver in {p}")
+                    continue
+                tc = c.get("test_context")
+                if tc is not None and type(tc) is not bool:
+                    fail(f"call-extract malformed call test_context in {p}")
+                    continue
         if failures:
             return None
         return doc

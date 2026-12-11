@@ -31,6 +31,19 @@ pub fn fdinfo_mnt_id(fdinfo: &str) -> Result<u64, ParseError> {
         .map_err(|_| ParseError::invalid("fdinfo mnt_id"))
 }
 
+/// The owning pid of an `fdinfo` text (`Pid:`): the first line with
+/// the prefix, trimmed and parsed as `u32`. Refuses when the line is
+/// missing or malformed — a dead task reads `Pid: -1`, which fails
+/// the parse and yields the refusal (callers read that as "loader
+/// already gone", never as a skip).
+pub fn fdinfo_pid(fdinfo: &str) -> Result<u32, ParseError> {
+    fdinfo
+        .lines()
+        .find_map(|line| line.strip_prefix("Pid:"))
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .ok_or_else(|| ParseError::invalid("fdinfo Pid"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +69,15 @@ mod tests {
         ))
         .unwrap();
         assert!(fdinfo_mnt_id(&text).is_ok());
+    }
+
+    #[test]
+    fn pid_needs_a_parsable_first_line() {
+        assert_eq!(fdinfo_pid("pos:\t0\nPid:\t42\n"), Ok(42));
+        assert!(fdinfo_pid("pos:\t0\n").is_err());
+        // A dead task reads `Pid: -1`: the refusal, never a skip.
+        assert!(fdinfo_pid("Pid:\t-1\n").is_err());
+        assert!(fdinfo_pid("Pid:\txx\n").is_err());
+        assert_eq!(fdinfo_pid("Pid:\t7\nPid:\t8\n"), Ok(7));
     }
 }

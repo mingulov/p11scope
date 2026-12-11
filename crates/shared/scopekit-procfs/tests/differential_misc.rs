@@ -55,6 +55,31 @@ mod oracle {
         cgroup.lines().find_map(|line| line.strip_prefix("0::"))
     }
 
+    // src/scope.rs:238 relative shape.
+    pub fn cgroup_v2_relative(text: &str) -> Option<&str> {
+        text.lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .map(|path| path.strip_prefix('/').unwrap_or(path))
+    }
+
+    // The shared fdinfo Pid acceptance of fanotify.rs and
+    // inventory_workload.rs (trim shape).
+    pub fn fdinfo_pid(fdinfo: &str) -> Option<u32> {
+        fdinfo
+            .lines()
+            .find_map(|line| line.strip_prefix("Pid:"))
+            .and_then(|value| value.trim().parse::<u32>().ok())
+    }
+
+    // inventory_workload.rs:472 split shape (first token, not trim).
+    pub fn fdinfo_pid_split(fdinfo: &str) -> Option<u32> {
+        fdinfo.lines().find_map(|line| {
+            line.strip_prefix("Pid:")
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|pid| pid.parse::<u32>().ok())
+        })
+    }
+
     // src/process.rs:1536 shape (openat nofollow; errno out).
     pub fn relative_proc_open(
         directory: BorrowedFd<'_>,
@@ -205,6 +230,70 @@ fn fdinfo_matches_strict_and_pins_the_trim_delta() {
 }
 
 #[test]
+fn fdinfo_pid_matches_trim_and_pins_the_split_delta() {
+    let mut inputs = vec![
+        "pos:\t0\nPid:\t42\n".to_string(),
+        "pos:\t0\n".to_string(),
+        String::new(),
+        "Pid:\t-1\n".to_string(),
+        "Pid:\txx\n".to_string(),
+        "Pid:\t5 extra\n".to_string(),
+        "Pid:\t 7 \n".to_string(),
+    ];
+    let mut rng = Rng(0x3c3c_3c3c_3c3c_3c3c);
+    for _ in 0..3000 {
+        let mut lines = Vec::new();
+        for _ in 0..rng.below(5) {
+            let prefix = ["Pid:\t", "Pid:", "Pid: ", "pos:\t"][rng.below(4)];
+            let value = match rng.below(7) {
+                0 => (rng.next() % 100000).to_string(),
+                1 => "-1".to_string(),
+                2 => "xx".to_string(),
+                3 => String::new(),
+                4 => format!("{} trailing", rng.next() % 100),
+                _ => format!(" {} ", rng.next() % 100),
+            };
+            lines.push(format!("{prefix}{value}"));
+        }
+        inputs.push(lines.join("\n"));
+    }
+    if let Ok(live) = std::fs::read_to_string(format!(
+        "/proc/self/fdinfo/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&std::io::stdin())
+    )) {
+        inputs.push(live);
+    }
+    for fdinfo in &inputs {
+        assert_eq!(
+            fdinfofs::fdinfo_pid(fdinfo).ok(),
+            oracle::fdinfo_pid(fdinfo),
+            "pid {fdinfo:?}"
+        );
+        // D6: on kernel-shaped text (one `Pid:` line, which the kernel
+        // always emits) the split shape agrees with the trim shape
+        // except for a leading token with trailing garbage, which only
+        // the split shape accepts. (Multi-line input also differs in
+        // search scope — the split shape scans past malformed lines —
+        // which non-kernel text alone exhibits.)
+        let pid_lines = fdinfo
+            .lines()
+            .filter(|line| line.starts_with("Pid:"))
+            .count();
+        if pid_lines <= 1 && oracle::fdinfo_pid_split(fdinfo) != oracle::fdinfo_pid(fdinfo) {
+            assert!(
+                fdinfo
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("Pid:"))
+                    .any(|rest| rest.split_whitespace().count() > 1),
+                "split-only accept needs trailing garbage: {fdinfo:?}"
+            );
+        }
+    }
+    assert_eq!(oracle::fdinfo_pid_split("Pid:\t5 extra\n"), Some(5));
+    assert!(fdinfofs::fdinfo_pid("Pid:\t5 extra\n").is_err());
+}
+
+#[test]
 fn ns_pid_shape_matches_exactly() {
     let mut inputs = vec![
         "pid:[4026531836]".to_string(),
@@ -300,6 +389,10 @@ fn cgroup_bounded_shape_matches_and_agrees_unbounded_when_small() {
         }
         if let Ok(text) = std::str::from_utf8(input) {
             assert_eq!(cgroupfs::cgroup_v2_path(text), oracle::cgroup_v2_line(text));
+            assert_eq!(
+                cgroupfs::cgroup_v2_relative(text),
+                oracle::cgroup_v2_relative(text)
+            );
         }
     }
 }

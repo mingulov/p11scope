@@ -67,6 +67,78 @@ pub fn parse_status_hwm_kb(status: &str) -> Option<u64> {
         .and_then(|value| value.parse().ok())
 }
 
+/// The observer's own `VmRSS`/`VmHWM` pair in kB: every `key: value`
+/// line contributes its first token to the matching slot, later lines
+/// overwrite earlier ones, and both slots must fill. `None` unless
+/// both parse. (The `self_rss_hwm_kb` shape: last-wins and paired,
+/// unlike the first-match [`parse_status_hwm_kb`].)
+pub fn status_rss_hwm_kb(status: &str) -> Option<(u64, u64)> {
+    let mut rss = None;
+    let mut hwm = None;
+    for line in status.lines() {
+        let Some((key, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(value) = rest
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        match key {
+            "VmRSS" => rss = Some(value),
+            "VmHWM" => hwm = Some(value),
+            _ => {}
+        }
+    }
+    Some((rss?, hwm?))
+}
+
+/// The effective capability mask (`CapEff:`, hex) of a status text:
+/// the first line with the prefix, trimmed, parsed base 16. `None`
+/// when the line is missing or malformed. One shape serves the three
+/// in-tree copies (`caps.rs`, `doctor.rs`, `uretprobe_hazard.rs`).
+pub fn status_cap_eff(status: &str) -> Option<u64> {
+    let hex = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))?;
+    u64::from_str_radix(hex.trim(), 16).ok()
+}
+
+/// The `Seccomp:` field's trimmed value of a status text, for callers
+/// that match modes as text (`"0"`/`"1"`/`"2"`). `None` when the line
+/// is missing. The mode enum and its fail-closed default stay with the
+/// caller.
+pub fn status_seccomp_value(status: &str) -> Option<&str> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp:"))
+        .map(str::trim)
+}
+
+/// The `Seccomp_filters:` count of a status text. `None` when the line
+/// is missing or malformed.
+pub fn status_seccomp_filters(status: &str) -> Option<u64> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp_filters:"))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// The `Threads:` count of a status text: the first line with the
+/// prefix, trimmed and parsed as `u32`. Refuses when the line is
+/// missing or malformed.
+pub fn status_threads(status: &str) -> Result<u32, ParseError> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Threads:"))
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .ok_or_else(|| ParseError::invalid("status Threads"))
+}
+
 /// Parses `read_bytes`/`write_bytes` from `/proc/self/io`. Both must be
 /// present and parse; any line without a colon refuses the whole sample
 /// (the in-tree early-`?` shape, pinned by the differential tests).
@@ -137,5 +209,56 @@ mod tests {
     fn tgid_of_a_live_status_is_this_process() {
         let text = std::fs::read_to_string("/proc/self/status").expect("live status");
         assert_eq!(status_tgid(&text).expect("live tgid"), std::process::id());
+    }
+
+    #[test]
+    fn cap_eff_parses_hex_or_nothing() {
+        assert_eq!(status_cap_eff("CapEff:\t0000000000000000\n"), Some(0));
+        assert_eq!(
+            status_cap_eff("CapEff:\t0000003fffffffff\n"),
+            Some(0x3fffffffff)
+        );
+        assert_eq!(status_cap_eff("CapEff:  ff\n"), Some(0xff));
+        assert_eq!(status_cap_eff("Name:\tx\n"), None);
+        assert_eq!(status_cap_eff("CapEff:\txx\n"), None);
+        assert_eq!(status_cap_eff("CapEff:\n"), None);
+        // First line wins.
+        assert_eq!(status_cap_eff("CapEff:\t1\nCapEff:\t2\n"), Some(1));
+    }
+
+    #[test]
+    fn seccomp_value_and_filters() {
+        assert_eq!(status_seccomp_value("Seccomp:\t2\n"), Some("2"));
+        assert_eq!(status_seccomp_value("Seccomp:\n"), Some(""));
+        assert_eq!(status_seccomp_value("Name:\tx\n"), None);
+        // Matched as text upstream: "00" is not "0".
+        assert_eq!(status_seccomp_value("Seccomp:\t00\n"), Some("00"));
+        assert_eq!(status_seccomp_filters("Seccomp_filters:\t3\n"), Some(3));
+        assert_eq!(status_seccomp_filters("Seccomp_filters:\txx\n"), None);
+        assert_eq!(status_seccomp_filters(""), None);
+    }
+
+    #[test]
+    fn threads_needs_the_prefixed_line() {
+        assert_eq!(status_threads("Threads:\t4\n"), Ok(4));
+        assert!(status_threads("Name:\tx\n").is_err());
+        assert!(status_threads("Threads:\txx\n").is_err());
+        assert!(status_threads("Threads:\t99999999999\n").is_err());
+    }
+
+    #[test]
+    fn rss_hwm_pair_is_last_wins_and_paired() {
+        let both = "VmRSS:\t100 kB\nVmHWM:\t200 kB\n";
+        assert_eq!(status_rss_hwm_kb(both), Some((100, 200)));
+        // Later lines overwrite.
+        assert_eq!(
+            status_rss_hwm_kb("VmRSS:\t1 kB\nVmRSS:\t2 kB\nVmHWM:\t3 kB\n"),
+            Some((2, 3))
+        );
+        // Both must fill; colonless and malformed lines skip.
+        assert_eq!(status_rss_hwm_kb("VmRSS:\t1 kB\n"), None);
+        assert_eq!(status_rss_hwm_kb("garbage\nVmHWM:\t2 kB\n"), None);
+        assert_eq!(status_rss_hwm_kb("VmRSS:\txx kB\nVmHWM:\t2 kB\n"), None);
+        assert_eq!(status_rss_hwm_kb(""), None);
     }
 }

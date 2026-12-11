@@ -137,6 +137,26 @@ mod oracle {
         resident_pages.checked_mul(page_kb)
     }
 
+    // src/discovery/engine.rs:10075 shape (dead word + field-20 threads).
+    pub fn engine_dead_and_threads(stat: &str) -> (bool, Option<u64>) {
+        let Some(end) = stat.rfind(')') else {
+            return (false, None);
+        };
+        let mut fields = stat[end + 1..].split_whitespace();
+        let dead = fields.next().is_some_and(stat_state_is_dead);
+        let threads = fields.nth(16).and_then(|field| field.parse::<u64>().ok());
+        (dead, threads)
+    }
+
+    // src/discovery/retained_member.rs:591 shape (birth + state char).
+    pub fn retained_pair(stat: &str) -> Option<(u64, char)> {
+        let end = stat.rfind(')')?;
+        let mut fields = stat[end + 1..].split_whitespace();
+        let state = fields.next()?.chars().next()?;
+        let birth = fields.nth(18)?.parse::<u64>().ok()?;
+        Some((birth, state))
+    }
+
     // src/attach/inventory/capture.rs:1938 field logic (error shape kept).
     pub fn leader_fields(stat: &str) -> io::Result<(char, u64, u64)> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "stat fields");
@@ -364,6 +384,18 @@ fn str_parsers_match_the_oracle_on_corpus_and_generated() {
                 let task_port =
                     (|| Some((fields.start_time?, fields.state_byte(), fields.flags_u32()?)))();
                 assert_eq!(task_oracle, task_port, "task {text:?}");
+                // Engine dead-word + thread-count mapping.
+                let (dead_oracle, threads_oracle) = oracle::engine_dead_and_threads(text);
+                assert_eq!(fields.state_is_dead(), dead_oracle, "engine dead {text:?}");
+                assert_eq!(
+                    fields.num_threads, threads_oracle,
+                    "engine threads {text:?}"
+                );
+                // Retained (birth, state char) mapping.
+                let retained_oracle = oracle::retained_pair(text);
+                let retained_port =
+                    (|| Some((fields.start_time?, fields.state_str()?.chars().next()?)))();
+                assert_eq!(retained_oracle, retained_port, "retained {text:?}");
             }
             Err(_) => {
                 // The byte parser refuses only when the framing is gone
@@ -373,6 +405,8 @@ fn str_parsers_match_the_oracle_on_corpus_and_generated() {
                 assert!(!oracle::stat_state_live_word(text));
                 assert_eq!(oracle::task_triple(text), None);
                 assert!(oracle::leader_fields(text).is_err());
+                assert_eq!(oracle::engine_dead_and_threads(text), (false, None));
+                assert_eq!(oracle::retained_pair(text), None);
             }
         }
     }

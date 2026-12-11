@@ -241,4 +241,172 @@ mod tests {
         let missing = ProcDir::open(Pid::new(u32::MAX));
         assert!(matches!(missing, Err(ProcError::Unproven(_))));
     }
+
+    /// A fixture proc root: a pid directory holding a regular file, a
+    /// subdirectory, a symlink to each, and nothing else; plus a
+    /// symlinked pid directory and a regular-file pid directory for
+    /// the root opener's own guards.
+    struct FixtureRoot {
+        root: PathBuf,
+    }
+
+    impl FixtureRoot {
+        fn create(tag: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let root = std::env::temp_dir()
+                .join(format!("scopekit-procfs-{}-{tag}-{id}", std::process::id()));
+            let pid = root.join("42");
+            std::fs::create_dir_all(pid.join("task")).expect("fixture pid dir");
+            std::fs::write(pid.join("stat"), b"42 (fixture) R 0\n").expect("fixture stat");
+            std::os::unix::fs::symlink("stat", pid.join("link-to-stat")).expect("fixture link");
+            std::os::unix::fs::symlink("task", pid.join("link-to-task")).expect("fixture link");
+            std::os::unix::fs::symlink("42", root.join("43")).expect("fixture pid link");
+            std::fs::write(root.join("44"), b"not a directory\n").expect("fixture pid file");
+            Self { root }
+        }
+
+        fn proc_root(&self) -> ProcRoot {
+            ProcRoot::new(self.root.clone())
+        }
+    }
+
+    impl Drop for FixtureRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// The `flags:` word of an fd's fdinfo, parsed as octal: the
+    /// kernel-observed open flags (`O_ACCMODE`, `O_CLOEXEC`, …).
+    fn fdinfo_flags(fd: BorrowedFd<'_>) -> u32 {
+        let text = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()))
+            .expect("fdinfo of held fd reads");
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("flags:"))
+            .expect("fdinfo carries flags");
+        u32::from_str_radix(line["flags:".len()..].trim(), 8).expect("flags parse as octal")
+    }
+
+    #[test]
+    fn open_entry_contract_regular_ok_symlink_refused_cloexec_set() {
+        let fixture = FixtureRoot::create("entry");
+        let dir = ProcDir::open_at_root(&fixture.proc_root(), Pid::new(42)).expect("open pid dir");
+        // A regular entry opens read-only and close-on-exec.
+        let file = dir.open_entry(c"stat").expect("regular entry opens");
+        let flags = fdinfo_flags(file.as_fd());
+        assert_eq!(flags & 0o3, 0, "not O_RDONLY: {flags:o}");
+        assert_ne!(flags & 0o2000000, 0, "O_CLOEXEC missing: {flags:o}");
+        // A symlink refuses with ELOOP even when its target exists: the
+        // O_NOFOLLOW guard. Kill check: dropping O_NOFOLLOW opens it.
+        let refused = dir.open_entry(c"link-to-stat").unwrap_err();
+        assert_eq!(
+            refused.raw_os_error(),
+            Some(libc::ELOOP),
+            "symlink must refuse ELOOP, got {refused}"
+        );
+        assert_eq!(
+            dir.open_entry(c"link-to-task").unwrap_err().raw_os_error(),
+            Some(libc::ELOOP)
+        );
+        // A missing entry refuses with ENOENT.
+        assert_eq!(
+            dir.open_entry(c"no-such-entry").unwrap_err().raw_os_error(),
+            Some(libc::ENOENT)
+        );
+    }
+
+    #[test]
+    fn open_entry_dir_contract_directory_only() {
+        let fixture = FixtureRoot::create("entrydir");
+        let dir = ProcDir::open_at_root(&fixture.proc_root(), Pid::new(42)).expect("open pid dir");
+        // A subdirectory opens, close-on-exec.
+        let sub = dir.open_entry_dir(c"task").expect("directory opens");
+        assert_ne!(
+            fdinfo_flags(sub.as_fd()) & 0o2000000,
+            0,
+            "O_CLOEXEC missing"
+        );
+        // A regular file refuses with ENOTDIR: the O_DIRECTORY guard.
+        // Kill check: dropping O_DIRECTORY opens it.
+        assert_eq!(
+            dir.open_entry_dir(c"stat").unwrap_err().raw_os_error(),
+            Some(libc::ENOTDIR),
+            "file must refuse ENOTDIR"
+        );
+        // A symlink to a directory refuses — never followed-then-opened.
+        // The errno is the kernel's refusal class for a nofollow directory
+        // open (ELOOP or ENOTDIR depending on check order); killing the
+        // O_NOFOLLOW flag opens it instead.
+        assert!(
+            matches!(
+                dir.open_entry_dir(c"link-to-task")
+                    .unwrap_err()
+                    .raw_os_error(),
+                Some(libc::ELOOP) | Some(libc::ENOTDIR)
+            ),
+            "symlink must refuse"
+        );
+    }
+
+    #[test]
+    fn open_entry_follow_follows_only_the_final_link() {
+        let fixture = FixtureRoot::create("follow");
+        let dir = ProcDir::open_at_root(&fixture.proc_root(), Pid::new(42)).expect("open pid dir");
+        // The follow variant resolves the link to the same file.
+        let followed = dir
+            .open_entry_follow(c"link-to-stat")
+            .expect("follow opens");
+        let direct = dir.open_entry(c"stat").expect("direct opens");
+        let ino_of = |fd: BorrowedFd<'_>| {
+            // SAFETY: fstat on a held descriptor.
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::fstat(fd.as_raw_fd(), &mut stat) }, 0);
+            (stat.st_dev, stat.st_ino)
+        };
+        assert_eq!(ino_of(followed.as_fd()), ino_of(direct.as_fd()));
+        assert_ne!(
+            fdinfo_flags(followed.as_fd()) & 0o2000000,
+            0,
+            "O_CLOEXEC missing"
+        );
+        // Kill check: adding O_NOFOLLOW to the follow path refuses ELOOP.
+        assert_eq!(
+            dir.open_entry(c"link-to-stat").unwrap_err().raw_os_error(),
+            Some(libc::ELOOP)
+        );
+    }
+
+    #[test]
+    fn pid_dir_open_rejects_symlinks_and_non_directories() {
+        let fixture = FixtureRoot::create("root");
+        // The held pid directory itself is close-on-exec.
+        let dir = ProcDir::open_at_root(&fixture.proc_root(), Pid::new(42)).expect("open pid dir");
+        assert_ne!(
+            fdinfo_flags(dir.as_fd()) & 0o2000000,
+            0,
+            "O_CLOEXEC missing"
+        );
+        // A symlinked pid directory refuses (ELOOP or ENOTDIR refusal
+        // class, never followed): the O_NOFOLLOW guard. Killing the flag
+        // opens it instead.
+        assert!(
+            matches!(
+                ProcDir::open_at_root(&fixture.proc_root(), Pid::new(43))
+                    .unwrap_err()
+                    .raw_os_error(),
+                Some(libc::ELOOP) | Some(libc::ENOTDIR)
+            ),
+            "symlinked pid dir must refuse"
+        );
+        // A regular-file pid directory refuses: the O_DIRECTORY guard.
+        assert_eq!(
+            ProcDir::open_at_root(&fixture.proc_root(), Pid::new(44))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(libc::ENOTDIR),
+            "file pid dir must refuse ENOTDIR"
+        );
+    }
 }

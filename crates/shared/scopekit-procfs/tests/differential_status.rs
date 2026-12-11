@@ -58,6 +58,63 @@ mod oracle {
         }
         Some((read_bytes?, write_bytes?))
     }
+
+    // The shared CapEff acceptance of caps.rs, doctor.rs and uretprobe_hazard.rs.
+    pub fn parse_cap_eff(status: &str) -> Option<u64> {
+        let hex = status
+            .lines()
+            .find_map(|line| line.strip_prefix("CapEff:"))?;
+        u64::from_str_radix(hex.trim(), 16).ok()
+    }
+
+    // uretprobe_hazard.rs mechanical part (the enum mapping stays upstream).
+    pub fn seccomp_value(status: &str) -> Option<&str> {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Seccomp:"))
+            .map(str::trim)
+    }
+
+    pub fn seccomp_filters(status: &str) -> Option<u64> {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Seccomp_filters:"))?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    // isolation.rs:876 shape.
+    pub fn status_threads(status: &str) -> Option<u32> {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Threads:"))
+            .and_then(|value| value.trim().parse::<u32>().ok())
+    }
+
+    // memory_counters.rs self_rss_hwm_kb shape (last-wins, paired).
+    pub fn rss_hwm_kb(status: &str) -> Option<(u64, u64)> {
+        let mut rss = None;
+        let mut hwm = None;
+        for line in status.lines() {
+            let Some((key, rest)) = line.split_once(':') else {
+                continue;
+            };
+            let Some(value) = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            match key {
+                "VmRSS" => rss = Some(value),
+                "VmHWM" => hwm = Some(value),
+                _ => {}
+            }
+        }
+        Some((rss?, hwm?))
+    }
 }
 
 struct Rng(u64);
@@ -92,7 +149,18 @@ fn gen_value(rng: &mut Rng) -> String {
 
 fn gen_status(rng: &mut Rng) -> String {
     let names = [
-        "Name:", "Tgid:", "Pid:", "NSpid:", "VmHWM:", "VmRSS:", "State:", "Uid:",
+        "Name:",
+        "Tgid:",
+        "Pid:",
+        "NSpid:",
+        "VmHWM:",
+        "VmRSS:",
+        "State:",
+        "Uid:",
+        "CapEff:",
+        "Seccomp:",
+        "Seccomp_filters:",
+        "Threads:",
     ];
     let mut lines = Vec::new();
     for _ in 0..rng.below(10) {
@@ -102,6 +170,10 @@ fn gen_status(rng: &mut Rng) -> String {
                 .map(|_| (rng.next() % 50000).to_string())
                 .collect::<Vec<_>>()
                 .join("\t")
+        } else if name == "CapEff:" && rng.below(2) == 0 {
+            format!("{:016x}", rng.next())
+        } else if name == "Seccomp:" && rng.below(2) == 0 {
+            ["0", "1", "2", "00", "3", ""][rng.below(6)].to_string()
         } else {
             gen_value(rng)
         };
@@ -175,6 +247,31 @@ fn status_fields_match_the_oracle() {
             procfs::parse_status_hwm_kb(status),
             oracle::parse_status_hwm_kb(status),
             "hwm {status:?}"
+        );
+        assert_eq!(
+            procfs::status_cap_eff(status),
+            oracle::parse_cap_eff(status),
+            "capeff {status:?}"
+        );
+        assert_eq!(
+            procfs::status_seccomp_value(status),
+            oracle::seccomp_value(status),
+            "seccomp {status:?}"
+        );
+        assert_eq!(
+            procfs::status_seccomp_filters(status),
+            oracle::seccomp_filters(status),
+            "filters {status:?}"
+        );
+        assert_eq!(
+            procfs::status_threads(status).ok(),
+            oracle::status_threads(status),
+            "threads {status:?}"
+        );
+        assert_eq!(
+            procfs::status_rss_hwm_kb(status),
+            oracle::rss_hwm_kb(status),
+            "rss/hwm {status:?}"
         );
     }
     // Container-init predicate over level vectors.

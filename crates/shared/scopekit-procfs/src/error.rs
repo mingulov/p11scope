@@ -191,6 +191,8 @@ mod tests {
     fn denied_reads_only_the_errno() {
         let denied = ProcError::Unproven(std::io::Error::from_raw_os_error(libc::EACCES));
         assert!(denied.denied());
+        let denied = ProcError::Unproven(std::io::Error::from_raw_os_error(libc::EPERM));
+        assert!(denied.denied());
         let missing = ProcError::Unproven(std::io::Error::from_raw_os_error(libc::ENOENT));
         assert!(!missing.denied());
         assert!(!ProcError::Limit(LimitKind::Entries { max: 1 }).denied());

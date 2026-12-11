@@ -176,10 +176,10 @@ pub fn parse_statm_rss_kb(statm: &str, page_kb: u64) -> Option<u64> {
 
 /// The stat fields the in-tree callers read, borrowed from the parsed
 /// line: the state word plus ppid (field 4), flags (field 9), utime and
-/// stime (fields 14/15) and start time (field 22). Each numeric field is
-/// `None` independently when it is missing or malformed (the
-/// `stat_pair_from_stat` fieldwise rule); only the `)` framing is
-/// all-or-nothing.
+/// stime (fields 14/15), thread count (field 20) and start time (field
+/// 22). Each numeric field is `None` independently when it is missing
+/// or malformed (the `stat_pair_from_stat` fieldwise rule); only the
+/// `)` framing is all-or-nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatFields<'a> {
     /// The state word (field 3), non-empty.
@@ -190,6 +190,8 @@ pub struct StatFields<'a> {
     pub flags: Option<u64>,
     pub utime: Option<u64>,
     pub stime: Option<u64>,
+    /// Thread count (field 20, `num_threads`).
+    pub num_threads: Option<u64>,
     pub start_time: Option<u64>,
 }
 
@@ -268,6 +270,7 @@ pub fn parse_stat(line: &[u8]) -> Result<StatFields<'_>, ParseError> {
         flags: number(6).and_then(|token| token.parse().ok()),
         utime: number(11).and_then(|token| token.parse().ok()),
         stime: number(12).and_then(|token| token.parse().ok()),
+        num_threads: number(17).and_then(|token| token.parse().ok()),
         start_time: number(19).and_then(|token| token.parse().ok()),
     })
 }
@@ -294,6 +297,11 @@ mod tests {
     fn flags_survive_a_comm_with_parens() {
         let tricky = "7 (a)b (c) S 3 7 7 0 -1 4210944 1 2 3 4 5 6 7 8 9 0 1 0 22 33 0";
         assert_eq!(stat_flags_from_stat_text(tricky), Some(4210944));
+        // A flags word past u32 refuses the u32 view but keeps the u64 one.
+        let big = tricky.replacen("4210944", "4294967297", 1);
+        assert_eq!(stat_flags_from_stat_text(&big), None);
+        assert_eq!(parse_stat(big.as_bytes()).unwrap().flags, Some(4294967297));
+        assert_eq!(parse_stat(big.as_bytes()).unwrap().flags_u32(), None);
         assert_eq!(stat_pair_from_stat(tricky), (Some(22), Some(3)));
         assert_eq!(
             start_time_from_stat("garbage").unwrap_err().kind(),
@@ -320,6 +328,7 @@ mod tests {
         assert_eq!(fields.flags, Some(4194304));
         assert_eq!(fields.flags_u32(), Some(4194304));
         assert_eq!((fields.utime, fields.stime), (Some(12), Some(34)));
+        assert_eq!(fields.num_threads, Some(5));
         assert_eq!(fields.start_time, Some(99999));
         assert!(fields.state_is_live_word());
         // A non-UTF-8 comm: the &str readers refuse the whole line,
@@ -331,6 +340,18 @@ mod tests {
         assert_eq!(hostile_fields.start_time, Some(777));
         hostile.truncate(hostile.iter().rposition(|b| *b == b')').unwrap());
         assert!(parse_stat(&hostile).is_err());
+        // A non-UTF-8 tail (not just comm) still yields ASCII fields.
+        let tail_bad = b"9 (ok) S 1\xff 9 9 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 777 0 0".to_vec();
+        let fields = parse_stat(&tail_bad).unwrap();
+        assert_eq!(fields.state, b"S");
+        assert_eq!(fields.start_time, Some(777));
+        assert_eq!(fields.ppid, None);
+    }
+
+    #[test]
+    fn flag_constants_match_sched_h() {
+        assert_eq!(PF_KTHREAD, 0x0020_0000);
+        assert_eq!(PF_EXITING, 0x0000_0004);
     }
 
     #[test]

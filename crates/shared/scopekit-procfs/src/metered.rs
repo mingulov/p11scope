@@ -786,7 +786,43 @@ mod tests {
                 .expect("admitted")
                 .is_err()
         );
+        // An injected EPERM proves the pid held, deterministically.
+        syscall_test::fail_nth(NativeOp::Kill, 0, libc::EPERM);
+        assert!(
+            !pid_absent(std::process::id(), &mut admit)
+                .expect("admitted")
+                .unwrap()
+        );
         syscall_test::disarm();
+    }
+
+    #[test]
+    fn unproven_routing_reads_only_the_errno() {
+        let denied = Unproven::new(std::io::Error::from_raw_os_error(libc::EPERM));
+        assert!(denied.denied());
+        assert!(!denied.entry_absent());
+        let denied = Unproven::new(std::io::Error::from_raw_os_error(libc::EACCES));
+        assert!(denied.denied());
+        let absent = Unproven::new(std::io::Error::from_raw_os_error(libc::ENOENT));
+        assert!(absent.entry_absent());
+        assert!(!absent.denied());
+        let other = Unproven::new(std::io::Error::from_raw_os_error(libc::EIO));
+        assert!(!other.denied());
+        assert!(!other.entry_absent());
+    }
+
+    #[test]
+    fn overlong_row_fails_closed() {
+        let mut admit = admit_all();
+        let dir = std::env::temp_dir().join(format!("scopekit-procfs-{}.row", std::process::id()));
+        let mut content = vec![b'r'; MAX_ROW_BYTES + 1];
+        content.push(b'\n');
+        std::fs::write(&dir, &content).expect("scratch row");
+        let error = find_line(dir.to_str().unwrap(), &mut admit, |_: &str| None::<()>)
+            .expect("admitted")
+            .unwrap_err();
+        assert_eq!(error.to_string(), "procfs row exceeds 64 KiB".to_string());
+        let _ = std::fs::remove_file(&dir);
     }
 
     #[test]
@@ -818,6 +854,12 @@ mod tests {
         record.extend_from_slice(b"\xff");
         assert_eq!(dirent_names(&record), vec![b"10".to_vec()]);
         assert!(dirent_names(b"short").is_empty());
+        // A record of exactly the header length (reclen 19) carries
+        // no name: the walk ends instead of yielding an empty entry.
+        // Kill check: accepting `reclen >= 19` yields one empty name.
+        let mut header_only = [0u8; 19];
+        header_only[16..18].copy_from_slice(&19u16.to_le_bytes());
+        assert!(dirent_names(&header_only).is_empty());
     }
 
     #[test]

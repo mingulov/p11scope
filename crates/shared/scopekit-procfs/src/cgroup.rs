@@ -32,6 +32,15 @@ pub fn cgroup_v2_path(cgroup: &str) -> Option<&str> {
     cgroup.lines().find_map(|line| line.strip_prefix("0::"))
 }
 
+/// The cgroup v2 path of a cgroup file text, relative to the v2
+/// mount: the `0::` line with its leading slash stripped (`0::/` is
+/// the mount itself, `Some("")`). `None` when no v2 line exists.
+/// (The `parse_cgroup_v2_relative` shape: relative, unlike the
+/// verbatim [`cgroup_v2_path`].)
+pub fn cgroup_v2_relative(cgroup: &str) -> Option<&str> {
+    cgroup_v2_path(cgroup).map(|path| path.strip_prefix('/').unwrap_or(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,6 +51,21 @@ mod tests {
         assert_eq!(cgroup_v2_path(text), Some("/system.slice/sshd.service"));
         assert_eq!(cgroup_v2_path("11:memory:/x\n"), None);
         assert_eq!(cgroup_v2_path(""), None);
+        // First v2 line wins.
+        assert_eq!(cgroup_v2_path("0::/a\n0::/b\n"), Some("/a"));
+        assert_eq!(cgroup_v2_relative("0::/a\n0::/b\n"), Some("a"));
+    }
+
+    #[test]
+    fn relative_strips_one_leading_slash() {
+        assert_eq!(
+            cgroup_v2_relative("0::/system.slice/x.service\n"),
+            Some("system.slice/x.service")
+        );
+        assert_eq!(cgroup_v2_relative("0::/\n"), Some(""));
+        assert_eq!(cgroup_v2_relative("0::\n"), Some(""));
+        assert_eq!(cgroup_v2_relative("0:://a\n"), Some("/a"));
+        assert_eq!(cgroup_v2_relative("11:memory:/x\n"), None);
     }
 
     #[test]

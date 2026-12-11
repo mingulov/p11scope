@@ -573,6 +573,55 @@ mod tests {
     }
 
     #[test]
+    fn reused_buffer_reads_exactly_what_a_fresh_one_would() {
+        // The reset guard: a reused buffer must not leak the previous
+        // pid's snapshot into the next read. Kill check: deleting the
+        // `bytes.clear()` in the reader fails this test.
+        let long = LINE.repeat(8);
+        let short = LINE.to_vec();
+        let mut budget = UnboundedMapsBudget;
+        let mut bufs = MapsReadBuffers::default();
+        read_maps_checked(
+            &long[..],
+            &mut budget,
+            MapsReadLimits::LIVE,
+            || None,
+            &mut bufs,
+        )
+        .unwrap();
+        assert_eq!(bufs.bytes(), &long[..]);
+        read_maps_checked(
+            &short[..],
+            &mut budget,
+            MapsReadLimits::LIVE,
+            || None,
+            &mut bufs,
+        )
+        .unwrap();
+        assert_eq!(bufs.bytes(), &short[..], "stale long snapshot leaked");
+        // Same through the parsing entry: a short table after a long one
+        // parses to one entry, never eight plus one.
+        let mut budget = UnboundedMapsBudget;
+        let mut bufs = MapsReadBuffers::default();
+        let first =
+            read_maps_or_refuse_with_buffers(&long[..], &mut budget, || None, &mut bufs).unwrap();
+        assert_eq!(first.len(), 8);
+        let second =
+            read_maps_or_refuse_with_buffers(&short[..], &mut budget, || None, &mut bufs).unwrap();
+        assert_eq!(second.len(), 1);
+        // And an empty snapshot after a full one reads empty.
+        read_maps_checked(
+            &[][..],
+            &mut budget,
+            MapsReadLimits::LIVE,
+            || None,
+            &mut bufs,
+        )
+        .unwrap();
+        assert!(bufs.bytes().is_empty());
+    }
+
+    #[test]
     fn trimmed_read_reports_cuts_and_keeps_whole_lines() {
         let mut budget = UnboundedMapsBudget;
         let (bytes, stops) = read_maps_with_limits(
@@ -690,6 +739,49 @@ mod tests {
                 "probe {line:?} @{addr:#x}"
             );
         }
+    }
+
+    #[test]
+    fn probe_reader_refuses_a_megabyte_without_newline() {
+        // The 1 MiB single-line cap: a megabyte without a newline is
+        // not a maps line. Kill check: raising the cap buffers on.
+        let mut budget = UnboundedProbeBudget;
+        let line = vec![b'x'; 1024 * 1024 + 1];
+        assert_eq!(
+            read_self_maps_key_for_reader(0x1000, &mut budget, &mut &line[..]),
+            None
+        );
+        // A well-formed line past the cap still refuses: without the
+        // cap this parses and matches.
+        let mut budget = UnboundedProbeBudget;
+        let mut huge = b"1000-2000 r-xp 0000 08:01 7 /".to_vec();
+        huge.extend(vec![b'p'; 2 * 1024 * 1024]);
+        huge.push(b'\n');
+        assert_eq!(
+            read_self_maps_key_for_reader(0x1000, &mut budget, &mut &huge[..]),
+            None
+        );
+    }
+
+    #[test]
+    fn probe_reader_parses_an_unterminated_trailing_line() {
+        // A final line without its newline still parses at EOF (the
+        // reader's trailing arm), instead of reading as no match.
+        // Kill check: returning None at EOF without parsing it.
+        let mut budget = UnboundedProbeBudget;
+        let line = b"1000-2000 r-xp 0000 08:01 7";
+        assert_eq!(
+            read_self_maps_key_for_reader(0x1000, &mut budget, &mut &line[..]),
+            Some(ObjectKey {
+                device: Device { major: 8, minor: 1 },
+                inode: 7,
+            })
+        );
+        let mut budget = UnboundedProbeBudget;
+        assert_eq!(
+            read_self_maps_key_for_reader(0x9000, &mut budget, &mut &line[..]),
+            None
+        );
     }
 
     #[test]

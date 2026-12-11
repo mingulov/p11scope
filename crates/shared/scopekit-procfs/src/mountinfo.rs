@@ -1111,6 +1111,12 @@ mod tests {
             mount_super_options("21 1 8:2 / /data rw - ext4 /dev/sdb\n", 21)
         });
         assert!(short.is_err());
+        // A row with MORE than 3 post-separator fields fails closed
+        // (no panic: the index exists, the shape refuses).
+        assert_eq!(
+            mount_super_options("21 1 8:2 / /data rw - ext4 /dev/sdb ro,nosuid extra\n", 21),
+            None
+        );
         assert_eq!(
             mount_super_options_for_tmpfs_device(
                 "30 1 0:26 / /run rw - tmpfs tmpfs rw,nosuid\n",
@@ -1161,6 +1167,25 @@ mod tests {
         // An escaping remainder refuses.
         assert!(lower_candidates_from_mountinfo(OVERLAY, Path::new("/mnt/ovl/../x")).is_empty());
         assert!(lower_candidates_from_mountinfo(ROW, merged).is_empty());
+        // A repeated layer joins once (dedup, not two candidates).
+        // Kill check: pushing without the known-check duplicates it.
+        let dup = OVERLAY.replace("/lo/a:/lo/b", "/lo/a:/lo/a");
+        assert_eq!(
+            lower_candidates_from_mountinfo(&dup, merged),
+            vec![PathBuf::from("/lo/a/sub/file")]
+        );
+        // An over-mount at the same mountpoint resolves to the later row.
+        // Kill check: keeping the first row on ties answers the old stack.
+        let over = format!("{OVERLAY}{OVERLAY}");
+        assert_eq!(
+            lower_candidates_from_mountinfo(&over, merged),
+            lower_candidates_from_mountinfo(OVERLAY, merged)
+        );
+        let other = "42 23 0:38 / /mnt/ovl rw - overlay overlay rw,lowerdir=/zz,upperdir=/uu\n";
+        assert_eq!(
+            lower_candidates_from_mountinfo(&format!("{OVERLAY}{other}"), merged),
+            vec![PathBuf::from("/zz/sub/file")]
+        );
     }
 
     #[test]
@@ -1231,6 +1256,163 @@ mod tests {
             read_mountinfo(incomplete, &mut budget).unwrap_err(),
             MountReadError::IncompleteUtf8
         ));
+    }
+
+    #[test]
+    fn byte_ceiling_fires_past_64mib() {
+        // Just under the entry ceiling (1M rows) but past the byte cap:
+        // ~70 MiB of valid rows refuse with ByteCeiling, not EntryCeiling.
+        let row = format!("{:>68}\n", "23 1 8:1 / /m rw - ext4 /d rw");
+        assert!(row.len() > 64);
+        let table = row.repeat(1_000_000);
+        assert!(table.len() as u64 > MAX_MOUNTINFO_BYTES);
+        let mut budget = UnboundedMountTableBudget::default();
+        let error =
+            read_mountinfo_with(table.as_bytes(), &mut budget, 1 << 20, |_| None).unwrap_err();
+        assert!(matches!(error, MountReadError::ByteCeiling), "{error}");
+    }
+
+    #[test]
+    fn entry_ceiling_fires_past_1m_rows() {
+        let table = "1 0 8:1 / / rw - ext4 /d rw\n".repeat(MAX_MOUNTINFO_ENTRIES + 64);
+        let mut budget = UnboundedMountTableBudget::default();
+        let error =
+            read_mountinfo_with(table.as_bytes(), &mut budget, 1 << 20, |_| None).unwrap_err();
+        assert!(matches!(error, MountReadError::EntryCeiling), "{error}");
+    }
+
+    #[test]
+    fn resume_across_a_split_multibyte_sequence() {
+        // A 2-byte char whose lead lands exactly on the 8 KiB byte-stride
+        // edge, with a budget that pays the chunk read but refuses the
+        // boundary byte-stride spend: the pass parks with the cursor
+        // before the continuation byte and the validator committed
+        // through the lead only (probe-before-commit). The resume then
+        // re-validates the continuation from the right state and the
+        // table completes. Kill check: committing the probe before the
+        // stride checks parks the validator ahead of the cursor, and the
+        // resume refuses the continuation as a bad lead.
+        let mut table = vec![b'x'; MOUNTINFO_BYTE_STRIDE - 1];
+        table.extend_from_slice("é\ntail\n".as_bytes());
+        struct Exact {
+            units: u64,
+        }
+        impl MountTableBudget for Exact {
+            fn spend(&mut self, units: u64) -> Result<(), &'static str> {
+                if units > self.units {
+                    return Err(MOUNTINFO_WORK_STOP);
+                }
+                self.units -= units;
+                Ok(())
+            }
+            fn stopped_reason(&self) -> Option<&'static str> {
+                None
+            }
+            fn record_io(&mut self, _bytes: usize) {}
+            fn remaining_window_io(&self) -> u64 {
+                u64::MAX
+            }
+            fn per_object_bytes(&self) -> u64 {
+                u64::MAX
+            }
+            fn note_io_stop(&mut self) {}
+        }
+        let mut progress = MountinfoProgress::default();
+        let mut reader = table.as_slice();
+        let mut first = Exact { units: 1 };
+        let step = read_mountinfo_resumable_with(
+            &mut reader,
+            &mut first,
+            table.len(),
+            |_: &mut Exact| None,
+            &mut progress,
+        )
+        .unwrap();
+        assert!(
+            matches!(step, MountinfoStep::Stopped(_)),
+            "expected a parked mid-sequence stop, got {step:?}"
+        );
+        let mut second = Exact { units: u64::MAX };
+        let step = read_mountinfo_resumable_with(
+            &mut reader,
+            &mut second,
+            table.len(),
+            |_: &mut Exact| None,
+            &mut progress,
+        )
+        .unwrap();
+        assert_eq!(
+            step,
+            MountinfoStep::Complete(String::from_utf8(table).unwrap())
+        );
+    }
+
+    #[test]
+    fn byte_stride_spends_land_on_exact_edges() {
+        // A counting budget pins the exact spend sequence: one spend per
+        // chunk read (including the EOF probe), one byte-stride spend
+        // per 8 KiB boundary crossed, one trailing-partial spend, plus
+        // the segment-edge boundary spend when a segment ends exactly on
+        // the edge. Kill checks: skipping the edge spend, or dropping
+        // the drain boundary spend.
+        struct Counting {
+            spends: Vec<u64>,
+        }
+        impl MountTableBudget for Counting {
+            fn spend(&mut self, units: u64) -> Result<(), &'static str> {
+                self.spends.push(units);
+                Ok(())
+            }
+            fn stopped_reason(&self) -> Option<&'static str> {
+                None
+            }
+            fn record_io(&mut self, _bytes: usize) {}
+            fn remaining_window_io(&self) -> u64 {
+                u64::MAX
+            }
+            fn per_object_bytes(&self) -> u64 {
+                u64::MAX
+            }
+            fn note_io_stop(&mut self) {}
+        }
+        // 8193 content bytes, no newline until the end: the scan crosses
+        // exactly one byte-stride boundary (at committed byte 8192).
+        let table = vec![b'y'; MOUNTINFO_BYTE_STRIDE + 1];
+        let mut budget = Counting { spends: Vec::new() };
+        let mut progress = MountinfoProgress::default();
+        let step = read_mountinfo_resumable_with(
+            &table[..],
+            &mut budget,
+            table.len(),
+            |_: &mut Counting| None,
+            &mut progress,
+        )
+        .unwrap();
+        assert!(matches!(step, MountinfoStep::Complete(_)));
+        assert_eq!(
+            budget.spends,
+            vec![1, 1, 1, 1],
+            "read + stride + trailing + eof probe"
+        );
+        // Exactly one stride, ending on the edge: the drain still pays
+        // the boundary byte stride on top of the trailing line.
+        let table = vec![b'z'; MOUNTINFO_BYTE_STRIDE];
+        let mut budget = Counting { spends: Vec::new() };
+        let mut progress = MountinfoProgress::default();
+        let step = read_mountinfo_resumable_with(
+            &table[..],
+            &mut budget,
+            table.len(),
+            |_: &mut Counting| None,
+            &mut progress,
+        )
+        .unwrap();
+        assert!(matches!(step, MountinfoStep::Complete(_)));
+        assert_eq!(
+            budget.spends,
+            vec![1, 1, 1, 1],
+            "read + trailing + edge boundary + eof probe"
+        );
     }
 
     #[test]

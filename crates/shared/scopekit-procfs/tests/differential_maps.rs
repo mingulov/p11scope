@@ -169,15 +169,6 @@ mod oracle {
                 chunk: Vec::new(),
             }
         }
-
-        pub fn dirty() -> Self {
-            // A reused buffer holding a previous pid's snapshot: the
-            // reader must truncate before filling.
-            Self {
-                bytes: b"ffff-eeee r-xp 0000 08:01 1 /prev.so\n".to_vec(),
-                chunk: vec![0xAA; 17],
-            }
-        }
     }
 
     pub fn read_maps_with_limits<R: Read, F: FnMut() -> Option<u64>, B: MapsReadBudget + ?Sized>(
@@ -500,6 +491,9 @@ fn parse_maps_matches_the_oracle() {
         b"1000-2000 r-xp 0000 08 1 /x\n".to_vec(),
         b"1000-2000 r-xp 0000 08:01 xx /x\n".to_vec(),
         b"1000-2000 r-xp 0000 08:01\n".to_vec(),
+        b"1000-1000 r-xp 0000 08:01 1 /x\n".to_vec(),
+        b"1000-2000 r-xp 0000 08:01 1  /double-space-path\n".to_vec(),
+        b"1000-2000 r-xp 0000 08:01 0\n".to_vec(),
     ];
     if let Ok(live) = std::fs::read("/proc/self/maps") {
         inputs.push(live);
@@ -536,6 +530,12 @@ fn parse_maps_matches_the_oracle() {
 
 #[test]
 fn executable_keys_match_on_device_and_inode() {
+    // An executable mapping with inode 0 is excluded on both sides.
+    let table = b"1000-2000 r-xp 0000 08:01 0\n2000-3000 r-xp 0000 08:01 9\n".to_vec();
+    let oracle_keys = oracle::executable_file_keys(&oracle::parse_maps(&table).unwrap());
+    let port_keys = procfs::executable_keys(&procfs::parse_maps(&table).unwrap());
+    assert_eq!(oracle_keys.len(), 1);
+    assert_eq!(port_keys.len(), 1);
     let mut rng = Rng(0x0bad_f00d_1234_5678);
     for _ in 0..500 {
         let mut table = Vec::new();
@@ -658,9 +658,25 @@ fn bounded_readers_match_the_oracle_under_scripts() {
                 (a, b) => panic!("ok/err split case {cases}: {a:?} vs {b:?}"),
             }
             // Checked read: refusal-or-ok must match (reason text compared).
+            // Both buffers arrive reused: each is seeded through a public
+            // read of a longer table first, so the compared read must
+            // reset rather than append (the F2 killing shape).
             use oracle::MapsReadBudget as _;
+            let seed = line.repeat(16);
             let mut oracle_budget = script.clone();
-            let mut oracle_bufs = oracle::Buffers::dirty();
+            let mut oracle_bufs = oracle::Buffers::fresh();
+            {
+                let mut seed_budget = Script::unbounded();
+                let _ = oracle::read_maps_bytes_with_buffers(
+                    &seed[..],
+                    &mut seed_budget,
+                    u64::MAX,
+                    usize::MAX,
+                    65536,
+                    || None,
+                    &mut oracle_bufs,
+                );
+            }
             let oracle_checked = (|| {
                 if oracle_budget.has_deadline()
                     && let Some(reason) = oracle_budget.check_deadline(None)
@@ -684,6 +700,16 @@ fn bounded_readers_match_the_oracle_under_scripts() {
             })();
             let mut port_budget = script;
             let mut port_bufs = reads::MapsReadBuffers::default();
+            {
+                let mut seed_budget = Script::unbounded();
+                let _ = reads::read_maps_checked(
+                    &seed[..],
+                    &mut seed_budget,
+                    reads::MapsReadLimits::LIVE,
+                    || None,
+                    &mut port_bufs,
+                );
+            }
             let port_checked = reads::read_maps_checked(
                 &table[..],
                 &mut port_budget,

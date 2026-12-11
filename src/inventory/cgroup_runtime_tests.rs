@@ -23,6 +23,9 @@ struct ObservedDriver<'a> {
     tick: Option<Box<dyn FnMut()>>,
     collections: Arc<AtomicUsize>,
     log: Rc<RefCell<Vec<String>>>,
+    /// Every collection job's worker control, in `collector` order: pins
+    /// which deadline (if any) each pass's worker ran under.
+    job_controls: Arc<std::sync::Mutex<Vec<CollectionControl>>>,
 }
 
 impl<'a> ObservedDriver<'a> {
@@ -95,6 +98,7 @@ impl<'a> ObservedDriver<'a> {
             tick: None,
             collections: Arc::new(AtomicUsize::new(0)),
             log: Rc::default(),
+            job_controls: Arc::default(),
         }
     }
 }
@@ -107,6 +111,9 @@ impl PassDriver<PidPin> for ObservedDriver<'_> {
     fn collector(&mut self) -> CollectJob {
         self.collections.fetch_add(1, Ordering::SeqCst);
         let job = self.inner.collector();
+        if let CollectJob::Cgroup { control, .. } = &job {
+            self.job_controls.lock().unwrap().push(control.clone());
+        }
         match (job, self.wrapper.take()) {
             (
                 CollectJob::Cgroup {
@@ -489,6 +496,84 @@ fn cgroup_short_timed_run_publishes_scanned_pass0() {
     assert!(
         driver.inner.coordinator.registry().edges().next().is_some(),
         "the scanned caller's module edge publishes"
+    );
+}
+
+/// Pass 0 runs deadline-free inside the worker (`without_deadline`) so a
+/// progressing pass completes past the run deadline — but the outer wait
+/// still applies the stall rule: a pass-0 worker that publishes no progress
+/// past the deadline abandons with the named gap instead of hanging the run.
+#[test]
+fn cgroup_pass0_without_deadline_still_abandons_a_stalled_worker() {
+    let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
+    let deadline = Instant::now() + Duration::from_millis(50);
+    let control = CollectionControl::new(Some(deadline));
+    let mut driver = ObservedDriver::new(&mut coordinator, control.clone());
+    let calls = driver.collections.clone();
+    let seen = driver.job_controls.clone();
+    let (wedge_tx, wedge_rx) = mpsc::channel::<()>();
+    driver.wrapper = Some(Box::new(move |job| {
+        Box::new(move || {
+            // The collect runs first so the release path returns a real
+            // value; the hold models a worker stalled past the deadline
+            // with no further progress.
+            let collected = job();
+            let _ = wedge_rx.recv();
+            collected
+        })
+    }));
+    let stop_requested = || false;
+    let mut loop_clock = clock(&stop_requested);
+    loop_clock.deadline = Some(deadline);
+    let mut pass_publications = 0;
+    let result = crate::inventory_capture::collection_stall_window_test::with_window(
+        Duration::from_millis(100),
+        || {
+            run_classic_finalizing::<PidPin, _, FacadeLane>(
+                &mut driver,
+                None,
+                &loop_clock,
+                None,
+                &mut |_, point| {
+                    if matches!(point, Publish::Pass { .. }) {
+                        pass_publications += 1;
+                    }
+                    Ok(())
+                },
+            )
+        },
+    );
+    // Release the wedge: the detached worker returns its held collection.
+    drop(wedge_tx);
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "one pass-0 collection ran");
+    assert_eq!(pass_publications, 0, "the stalled pass never publishes");
+    // The fork held: the run control kept the deadline while the pass-0
+    // job's worker control ran without one — and the outer wait abandoned
+    // it anyway after the no-progress window.
+    assert_eq!(
+        control.check(),
+        Err(CollectionStop::Deadline),
+        "the run control saw the deadline pass"
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "one pass-0 job ran");
+    assert_eq!(
+        seen[0].check(),
+        Ok(()),
+        "the pass-0 worker ran deadline-free"
+    );
+    let gaps = driver.inner.coordinator.registry().gaps();
+    assert!(
+        gaps.iter().any(|gap| gap.subject
+            == crate::inventory_capture::ABANDONED_COLLECTION_SUBJECT
+            && gap.reason
+                == "deadline exceeded during pass 0 collection; the worker published no \
+                    progress for 100ms, so this pass was abandoned"),
+        "the abandonment gap publishes: {:?}",
+        gaps.iter()
+            .map(|gap| (&gap.subject, &gap.reason))
+            .collect::<Vec<_>>()
     );
 }
 

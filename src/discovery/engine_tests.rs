@@ -53500,6 +53500,48 @@ fn never_scanned_selection_rep_survives_the_skip_set() {
     );
 }
 
+/// A mixed shape-group is represented by a decoded member while one
+/// exists — never by a never-scanned member. The decoded rep re-decodes
+/// (proving the provider again); the never-scanned peer then maps-matches
+/// or scans next pass instead of diverting the group's only slot. With no
+/// decoded member the group keeps fresh-first (see the newcomer test);
+/// stale groups keep lowest-pid rep either way. RED while selection
+/// diverts mixed reps to never-scanned members.
+#[test]
+#[ignore = "RED until the decoded-rep rule lands; the fix commit un-ignores it"]
+fn mixed_group_rep_prefers_a_decoded_member_over_never_scanned() {
+    fn map_entry(path: &str, inode: u64) -> MapEntry {
+        MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(path.as_bytes().to_vec()),
+        }
+    }
+    let stale = vec![map_entry("/usr/lib/libb.so", 222)];
+    let mixed = vec![map_entry("/usr/lib/liba.so", 111)];
+    let sweep: Vec<(u32, Vec<MapEntry>)> = vec![
+        (10, stale.clone()),
+        (11, stale.clone()),
+        (20, mixed.clone()),
+        (21, mixed.clone()),
+        (22, mixed.clone()),
+    ];
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20].into_iter().collect(),
+        decoded: [20].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_fresh_first_candidates(&sweep, 2, &tiers),
+        vec![20, 10],
+        "the mixed group is represented by its decoded member; the stale group keeps lowest pid"
+    );
+}
+
 /// Deep-scan selection never spends slots on kernel threads: they have no
 /// user address space to scan. A fixture /proc with 260 kernel threads at
 /// the lowest pids and 40 unmapped user processes at high pids still

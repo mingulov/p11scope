@@ -33,9 +33,14 @@ pub(crate) type MemberTask = (u32, Option<u64>);
 /// What one applied pass decided about one enumerated member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberOutcome {
-    /// Scanned to completion or maps-matched: joins examined memory
-    /// and clears any streak.
+    /// Maps-matched: joins examined memory and clears any streak.
+    /// Deep scans report [`Self::Decoded`] instead.
     Examined,
+    /// Deep-scanned (any scan outcome: the member underwent decoding):
+    /// joins decoded and examined memory and clears any streak. A
+    /// mixed shape-group is represented by a decoded member while one
+    /// exists, never by a never-scanned member.
+    Decoded,
     /// Its own scan ended early on a capture budget stop: stays
     /// fresh and accrues toward demotion.
     CutShortBudgetStop,
@@ -45,6 +50,15 @@ pub(crate) enum MemberOutcome {
     /// Not attempted this pass (unavailable, unreadable, exited,
     /// not selected): stays fresh without accruing.
     Unattempted,
+}
+
+impl MemberOutcome {
+    /// Definitive proof this pass (deep scan or maps-match) clears a
+    /// budget-stop demotion note; cut-short and unattempted outcomes
+    /// leave it standing.
+    pub(crate) fn clears_demotion(self) -> bool {
+        matches!(self, Self::Examined | Self::Decoded)
+    }
 }
 
 /// What one charge decided.
@@ -890,6 +904,11 @@ struct SweepResume {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ResumeCursor {
     examined: BTreeSet<MemberTask>,
+    /// Deep-scanned tasks: always a subset of [`Self::examined`]
+    /// (every decoded task counts as examined; maps-matched tasks do
+    /// not count as decoded). Cleared by the same events that clear
+    /// examined, so the invariant holds after every note.
+    decoded: BTreeSet<MemberTask>,
     fresh: BTreeSet<MemberTask>,
     streaks: BTreeMap<MemberTask, u32>,
     own_spend: BTreeMap<MemberTask, u64>,
@@ -916,6 +935,7 @@ impl ResumeCursor {
             if task.1.is_some() {
                 let superseded = |held: &MemberTask| held.0 == task.0 && held.1 != task.1;
                 self.examined.retain(|held| !superseded(held));
+                self.decoded.retain(|held| !superseded(held));
                 self.fresh.retain(|held| !superseded(held));
                 self.streaks.retain(|held, _| !superseded(held));
                 self.own_spend.retain(|held, _| !superseded(held));
@@ -930,8 +950,15 @@ impl ResumeCursor {
                     self.fresh.remove(task);
                     self.streaks.remove(task);
                 }
+                MemberOutcome::Decoded => {
+                    self.decoded.insert(*task);
+                    self.examined.insert(*task);
+                    self.fresh.remove(task);
+                    self.streaks.remove(task);
+                }
                 MemberOutcome::CutShortBudgetStop => {
                     self.examined.remove(task);
+                    self.decoded.remove(task);
                     let streak = self.streaks.entry(*task).or_insert(0);
                     *streak = streak.saturating_add(1);
                     if *streak >= BUDGET_STOP_DEMOTE_AFTER {
@@ -947,6 +974,7 @@ impl ResumeCursor {
                 }
                 MemberOutcome::CutShortOther => {
                     self.examined.remove(task);
+                    self.decoded.remove(task);
                     if self
                         .streaks
                         .get(task)
@@ -959,6 +987,7 @@ impl ResumeCursor {
                     // Stays never-attempted: out of every tier, so the
                     // next pass retries it before any retried member.
                     self.examined.remove(task);
+                    self.decoded.remove(task);
                     self.fresh.remove(task);
                 }
             }
@@ -1012,6 +1041,12 @@ impl ResumeCursor {
         self.examined.clone()
     }
 
+    /// Deep-scanned tasks, for tests.
+    #[cfg(test)]
+    pub(crate) fn decoded_for_test(&self) -> BTreeSet<MemberTask> {
+        self.decoded.clone()
+    }
+
     /// Budget-stop streaks, for tests.
     #[cfg(test)]
     pub(crate) fn streaks_for_test(&self) -> BTreeMap<MemberTask, u32> {
@@ -1047,6 +1082,7 @@ impl ResumeCursor {
     /// members): tiers track live pids only and stay bounded.
     pub(crate) fn prune_to_live(&mut self, live_pids: &BTreeSet<u32>) {
         self.examined.retain(|task| live_pids.contains(&task.0));
+        self.decoded.retain(|task| live_pids.contains(&task.0));
         self.fresh.retain(|task| live_pids.contains(&task.0));
         self.streaks.retain(|task, _| live_pids.contains(&task.0));
         self.own_spend.retain(|task, _| live_pids.contains(&task.0));
@@ -1083,6 +1119,9 @@ impl ResumeCursor {
         for task in self.examined.iter().filter(|task| live(task)) {
             tiers.examined.insert(task.0);
         }
+        for task in self.decoded.iter().filter(|task| live(task)) {
+            tiers.decoded.insert(task.0);
+        }
         for task in self.fresh.iter().filter(|task| live(task)) {
             tiers.retry.insert(task.0);
         }
@@ -1113,6 +1152,11 @@ impl ResumeCursor {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct MemberTiers {
     pub(crate) examined: BTreeSet<u32>,
+    /// Deep-scanned members: a subset of [`Self::examined`] (every
+    /// decoded member counts as examined; maps-matched members do not
+    /// count as decoded). A mixed shape-group is represented by a
+    /// decoded member while one exists, never by a never-scanned one.
+    pub(crate) decoded: BTreeSet<u32>,
     pub(crate) retry: BTreeSet<u32>,
     pub(crate) demoted: BTreeSet<u32>,
     pub(crate) spend: BTreeMap<u32, u64>,
@@ -2833,6 +2877,67 @@ mod tests {
 
     fn refusing_collection() -> CollectionWork {
         CollectionWork::new(|_| false)
+    }
+
+    /// Decoded memory stays within examined memory: deep scans join
+    /// both tiers, maps-matches join examined only, and the events that
+    /// clear examined (cut-short, unattempted, reuse) clear decoded too.
+    /// A later maps-match keeps an earlier deep proof.
+    #[test]
+    fn decoded_stays_within_examined_and_clears_with_it() {
+        let mut pass = detailed(100, 1024);
+        let scanned = (7, Some(70));
+        let matched = (8, Some(80));
+        pass.cursor_mut().note_member_outcomes(&[
+            (scanned, MemberOutcome::Decoded, 0),
+            (matched, MemberOutcome::Examined, 0),
+        ]);
+        assert_eq!(
+            pass.cursor().decoded_for_test(),
+            BTreeSet::from([scanned]),
+            "only deep scans join decoded memory"
+        );
+        assert!(
+            pass.cursor()
+                .examined_for_test()
+                .is_superset(&pass.cursor().decoded_for_test()),
+            "decoded stays within examined"
+        );
+        pass.cursor_mut()
+            .note_member_outcomes(&[(scanned, MemberOutcome::Examined, 0)]);
+        assert!(
+            pass.cursor().decoded_for_test().contains(&scanned),
+            "a later maps-match keeps the deep proof"
+        );
+        pass.cursor_mut()
+            .note_member_outcomes(&[(scanned, MemberOutcome::CutShortOther, 0)]);
+        assert!(
+            !pass.cursor().decoded_for_test().contains(&scanned)
+                && !pass.cursor().examined_for_test().contains(&scanned),
+            "cut-short clears both tiers"
+        );
+        pass.cursor_mut().note_member_outcomes(&[
+            (scanned, MemberOutcome::Decoded, 0),
+            (matched, MemberOutcome::Unattempted, 0),
+        ]);
+        assert!(pass.cursor().decoded_for_test().contains(&scanned));
+        assert!(!pass.cursor().examined_for_test().contains(&matched));
+        let tiers = pass
+            .cursor()
+            .tiers_for_selection(|pid| if pid == 7 { Some(70) } else { None });
+        assert_eq!(tiers.decoded, BTreeSet::from([7]));
+        assert!(tiers.examined.contains(&7));
+    }
+
+    /// Only definitive proof (deep scan or maps-match) clears a
+    /// budget-stop demotion note; stalls leave it standing.
+    #[test]
+    fn only_proof_clears_a_demotion_note() {
+        assert!(MemberOutcome::Decoded.clears_demotion());
+        assert!(MemberOutcome::Examined.clears_demotion());
+        assert!(!MemberOutcome::CutShortBudgetStop.clears_demotion());
+        assert!(!MemberOutcome::CutShortOther.clears_demotion());
+        assert!(!MemberOutcome::Unattempted.clears_demotion());
     }
 
     /// Owner 2 (admission refactor), renew/terminal table: every stop

@@ -1562,8 +1562,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             outcomes
                 .iter()
                 .filter(|(task, outcome, _)| {
-                    *outcome == crate::discovery::scan_pass::MemberOutcome::Examined
-                        && cursor.is_demoted(task)
+                    outcome.clears_demotion() && cursor.is_demoted(task)
                 })
                 .map(|(task, _, _)| task.0)
                 .collect()

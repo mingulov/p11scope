@@ -1692,7 +1692,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return MemberOutcome::Unattempted;
         }
         if !cut_short.contains(&process.pid) {
-            return MemberOutcome::Examined;
+            return MemberOutcome::Decoded;
         }
         MemberOutcome::CutShortOther
     }

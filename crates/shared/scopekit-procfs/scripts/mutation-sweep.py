@@ -658,8 +658,8 @@ M = [
      'copy_item = "oracle::mapped_path"\nstate = "switched"',
      ["still present", "mapped_path"]),
     ("M07", MIRRORS,
-     'copy_item = "oracle::parse_probed_maps_line"\nstate = "blocked"',
-     'copy_item = "oracle::parse_probed_maps_line"\nstate = "blocke"',
+     'copy_item = "oracle::parse_task_start"\nstate = "mirrored"',
+     'copy_item = "oracle::parse_task_start"\nstate = "blocke"',
      ["bad state", "blocke"]),
 ]
 

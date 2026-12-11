@@ -62,10 +62,13 @@ ERROR or lane-owned survivor); CI never writes.
 import argparse
 import ast
 import concurrent.futures
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -442,11 +445,16 @@ def induced_branch_spans(func_node, funcs):
     return dropped, labels
 
 
-def guard_head_id(source_lines, lineno):
-    """Content hash of a guard's first line (edit-stable except for the
-    guard's own text: rewording a guard orphans its disposition row)."""
-    head = " ".join(source_lines[lineno - 1].split())
-    return hashlib.sha1(head.encode("utf-8")).hexdigest()[:12]
+def guard_span_id(source_lines, lineno, end):
+    """Content hash of a guard's full normalized span (edit-stable
+    except for the guard's own text: rewording any guard line orphans
+    its baseline record, and reordering guards never transfers
+    verdicts, since identity no longer depends on source order)."""
+    span = "\n".join(
+        " ".join(line.split())
+        for line in source_lines[lineno - 1: end]
+    )
+    return hashlib.sha1(span.encode("utf-8")).hexdigest()[:12]
 
 
 def enumerate_guards(source):
@@ -486,12 +494,15 @@ def enumerate_guards(source):
     guards.sort(key=lambda g: (list(funcs).index(g[0]), g[1]))
     seen = {}
     for guard in guards:
-        func, lineno, _, kind = guard[0], guard[1], guard[2], guard[3]
-        head = guard_head_id(source_lines, lineno)
-        key = (func, kind, head)
+        func, lineno, end, kind = guard[0], guard[1], guard[2], guard[3]
+        span = guard_span_id(source_lines, lineno, end)
+        key = (func, kind, span)
         occurrence = seen.get(key, 0)
         seen[key] = occurrence + 1
-        guard[5] = f"{func}:{kind}:{head}:{occurrence}"
+        guard[5] = f"{func}:{kind}:{span}:{occurrence}"
+    ids = [guard[5] for guard in guards]
+    if len(set(ids)) != len(ids):
+        raise SweepError("duplicate guard IDs enumerated")
     info = {"labels": labels, "scope": scope, "roots": roots,
             "other_gate_spans": spans}
     return [tuple(guard) for guard in guards], info
@@ -522,11 +533,15 @@ def load_baseline():
     if not isinstance(generated, dict) or not isinstance(guards, dict):
         raise SweepError("baseline file lacks generated/guards objects")
     for gid, record in guards.items():
+        parts = gid.split(":")
         if (not isinstance(record, dict)
                 or record.get("status") not in BASELINE_STATUSES
                 or not isinstance(record.get("routing"), str)
                 or not isinstance(record.get("func"), str)
-                or not isinstance(record.get("lineno"), int)):
+                or not isinstance(record.get("lineno"), int)
+                or len(parts) < 4
+                or not parts[-1].isdigit()
+                or record.get("fingerprint") != parts[-2]):
             raise SweepError(f"malformed baseline record: {gid}")
     killed = sum(1 for r in guards.values() if r["status"] == "KILLED")
     survivors = sum(
@@ -540,7 +555,8 @@ def load_baseline():
 
 
 def baseline_from_results(results):
-    """Baseline payload for a full run's results (refusing ERRORs)."""
+    """Baseline payload for a full run's results (refusing ERRORs,
+    lane-owned survivors, and unknown statuses)."""
     guards = {}
     for guard, status, _ in results:
         func, lineno, _, _, routing, gid = guard
@@ -550,11 +566,15 @@ def baseline_from_results(results):
         if status == "SURVIVED" and routing == "lane-owned":
             raise SweepError(
                 f"refusing to baseline a lane-owned survivor: {gid}")
+        if status not in ("KILLED", "SURVIVED"):
+            raise SweepError(
+                f"refusing to baseline an unknown status: {gid}")
         guards[gid] = {
             "status": "KILLED" if status == "KILLED" else "SURVIVOR",
             "routing": routing,
             "func": func,
             "lineno": lineno,
+            "fingerprint": gid.split(":")[-2],
         }
     try:
         sha = subprocess.run(
@@ -602,8 +622,45 @@ def run(cmd, cwd, env, timeout):
             cwd=cwd, env=env,
         )
     except subprocess.TimeoutExpired:
-        return None, timeout
-    return proc.returncode, None
+        return None, ""
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+SELFTEST_OK = "self-test: OK"
+# _canary_emit.guarded_main collapses every in-flight checker failure
+# to this fixed line (pinned by the privacy suites); a self-test leg
+# that dies without it never reached a battery (import/collection
+# failure). The literal duplicates the emitter's contract: if it
+# drifts, kills misclassify as errors — loud, never a false kill.
+PRIVACY_FAILURE_PREFIX = "privacy canary failed: "
+UNITTEST_RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+
+
+def classify_leg(dialect, rc, output):
+    """Tri-state leg verdict: "pass", "kill", or "error".
+
+    A kill requires positive evidence that tests ran and a check
+    failed: the self-test's fixed failure line, or unittest's
+    "Ran N>=1" plus FAILED. Anything else nonzero — collection
+    errors, no tests ran, signals, timeouts, inconsistent
+    output — is an infrastructure error, never a kill.
+    """
+    if rc is None or rc < 0:
+        return "error"
+    if dialect == "selftest":
+        if rc == 0:
+            return "pass" if SELFTEST_OK in output else "error"
+        if PRIVACY_FAILURE_PREFIX in output:
+            return "kill"
+        return "error"
+    ran = UNITTEST_RAN.search(output)
+    if ran is None or int(ran.group(1)) == 0:
+        return "error"
+    if "FAILED" in output:
+        return "kill" if rc != 0 else "error"
+    if rc == 0 and re.search(r"^OK", output, re.M):
+        return "pass"
+    return "error"
 
 
 def stage_layout(checker_text, base):
@@ -643,8 +700,9 @@ def stage_layout(checker_text, base):
 def run_suites(checker_text, base, suites):
     """Run the committed canary suite against a checker text.
 
-    Returns (killed, detail): killed when some suite fails (rc != 0).
-    A timeout or harness error raises SweepError.
+    Returns (killed, detail): killed when some leg reports a failed
+    check (tri-state classify_leg, not bare rc). A timeout or
+    infrastructure failure raises SweepError.
     """
     work = stage_layout(checker_text, base)
     checker = work / "scripts" / "check-capture-evidence.py"
@@ -654,18 +712,19 @@ def run_suites(checker_text, base, suites):
             # cwd=ROOT: the self-test reads tree-relative producer
             # sources; the checker and fixture under test resolve via
             # __file__ to the temp layout.
-            rc, _ = run(
+            rc, output = run(
                 [sys.executable, "-I", str(checker), "--self-test"],
                 cwd=str(ROOT),
                 env={**os.environ, "TMPDIR": str(work)},
                 timeout=SUITE_TIMEOUT,
             )
-            if rc is None:
-                raise SweepError("self-test timed out")
-            results.append(("selftest", rc))
+            verdict = classify_leg("selftest", rc, output)
+            if verdict == "error":
+                raise SweepError(f"self-test leg failed to run: rc={rc}")
+            results.append(("selftest", rc, verdict))
         if suites in ("all", "canary"):
             for bits in (64, 32):
-                rc, _ = run(
+                rc, output = run(
                     [sys.executable, "-I", str(TESTFILE),
                      "--target-bits", str(bits), *CANARY_TEST_CLASSES],
                     cwd=str(ROOT),
@@ -673,13 +732,15 @@ def run_suites(checker_text, base, suites):
                          "P11SCOPE_CAPTURE_CHECKER_OVERRIDE": str(checker)},
                     timeout=SUITE_TIMEOUT,
                 )
-                if rc is None:
-                    raise SweepError(f"canary{bits} timed out")
-                results.append((f"canary{bits}", rc))
+                verdict = classify_leg("canary", rc, output)
+                if verdict == "error":
+                    raise SweepError(
+                        f"canary{bits} leg failed to run: rc={rc}")
+                results.append((f"canary{bits}", rc, verdict))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    failed = [name for name, rc in results if rc != 0]
-    detail = ",".join(f"{name}={rc}" for name, rc in results)
+    failed = [name for name, _, verdict in results if verdict == "kill"]
+    detail = ",".join(f"{name}={rc}" for name, rc, _ in results)
     return bool(failed), detail
 
 
@@ -718,7 +779,9 @@ def main(argv):
     if args.list:
         try:
             baseline, generated = load_baseline()
-        except SweepError:
+        except SweepError as error:
+            print(f"list: baseline unavailable ({error}); "
+                  "guards unmarked")
             baseline, generated = {}, {}
     by_routing = {}
     for guard in guards:
@@ -813,6 +876,13 @@ def main(argv):
         except SweepError as error:
             print(f"sweep broken: {error}")
             return 2
+        try:
+            old, _ = load_baseline()
+        except SweepError as error:
+            print(f"write: no old baseline to diff ({error})")
+        else:
+            for line in baseline_delta(old, payload["guards"]):
+                print(line)
         path = ROOT / BASELINE_FILE
         path.write_text(json.dumps(payload, indent=2) + "\n",
                         encoding="utf-8")
@@ -821,13 +891,60 @@ def main(argv):
               f"killed {counts['killed']}, "
               f"survivors {counts['survivors']} ----")
         return 0
-    # Verdicts against the committed baseline: a baseline kill that
-    # survives fails, a new survivor fails, a lane-owned survivor
-    # fails; new kills and gone guards pass with an info line.
+    return report_verdict(results, baseline, selected)
+
+
+def report_verdict(results, baseline, selected):
+    """Print the gate verdict for a full run's results (rc 1 on any
+    failure, else 0). Extracted so the verdict path is unit-pinned
+    without a full sweep (a missing return here fails the gate)."""
+    verdict = evaluate_results(results, baseline)
+    results.sort(key=lambda item: selected.index(item[0]))
+    print("----")
+    for note in verdict["notes"]:
+        print(note)
+    for failure in verdict["failures"]:
+        print(failure)
+    print(f"killed {verdict['killed']}/{len(results)}; "
+          f"survived {verdict['survived']}; "
+          f"errors {verdict['errors']}; "
+          f"failures {len(verdict['failures'])}")
+    return 1 if verdict["failures"] else 0
+
+
+def baseline_delta(old, new):
+    """Old-vs-new baseline lines for --write-baseline (loud, never
+    refusing: regenerating is the explicit owner act, but a
+    killed→survives regression must be visible, not masked)."""
+    lines = []
+    for gid in sorted(set(old) - set(new)):
+        lines.append(f"delta-gone {gid} "
+                     f"was-{old[gid]['status']}")
+    for gid in sorted(set(new) - set(old)):
+        lines.append(f"delta-new {gid} is-{new[gid]['status']}")
+    for gid in sorted(set(old) & set(new)):
+        was, is_now = old[gid]["status"], new[gid]["status"]
+        if was != is_now:
+            lines.append(f"delta-flip {gid} was-{was} is-{is_now}")
+    return lines
+
+
+RESULT_STATUSES = ("KILLED", "SURVIVED", "ERROR")
+
+
+def evaluate_results(results, baseline):
+    """Verdicts against the committed baseline: a baseline kill that
+    survives fails, a new survivor fails, a lane-owned survivor
+    fails, and any ERROR or unknown status fails; new kills and gone
+    guards pass with an info line."""
     failures = []
     notes = []
     for guard, status, detail in results:
         func, lineno, _, kind, routing, gid = guard
+        if status not in RESULT_STATUSES:
+            failures.append(
+                f"BAD-STATUS {func}:{lineno} {kind} [{status}]")
+            continue
         if status == "ERROR":
             failures.append(f"ERROR {func}:{lineno} {kind} ({detail})")
         elif status == "KILLED":
@@ -847,23 +964,50 @@ def main(argv):
     ran = {guard[5] for guard, _, _ in results}
     for gid in sorted(set(baseline) - ran):
         notes.append(f"gone-guard {gid}")
-    results.sort(key=lambda item: selected.index(item[0]))
-    print("----")
-    for note in notes:
-        print(note)
-    for failure in failures:
-        print(failure)
-    killed = sum(1 for _, status, _ in results if status == "KILLED")
-    survived = sum(
-        1 for _, status, _ in results if status == "SURVIVED")
-    print(f"killed {killed}/{len(results)}; survived {survived}; "
-          f"errors {errors}; failures {len(failures)}")
-    return 1 if failures else 0
+    return {
+        "failures": failures,
+        "notes": notes,
+        "killed": sum(1 for _, status, _ in results
+                      if status == "KILLED"),
+        "survived": sum(1 for _, status, _ in results
+                        if status == "SURVIVED"),
+        "errors": sum(1 for _, status, _ in results
+                      if status == "ERROR"),
+    }
 
 
 class GuardRemovalSweepTests(unittest.TestCase):
     def test_sweep_gate_is_green(self):
         self.assertEqual(main([]), 0)
+
+
+class ListCommandTests(unittest.TestCase):
+    def test_list_with_broken_baseline_warns_and_lists_unmarked(self):
+        # --list never rewrites and never masks: a broken baseline
+        # prints its error loudly, then lists guards unmarked.
+        real = load_baseline
+
+        def broken():
+            raise SweepError("no baseline here")
+
+        globals()["load_baseline"] = broken
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["--list"]), 0)
+        finally:
+            globals()["load_baseline"] = real
+        self.assertIn(
+            "list: baseline unavailable (no baseline here)",
+            out.getvalue())
+
+    def test_write_baseline_refuses_subset_runs(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(
+                main(["--write-baseline", "--guard", "0"]), 2)
+        self.assertIn("--write-baseline needs a full run",
+                      out.getvalue())
 
 
 class StageLayoutCleanupTests(unittest.TestCase):
@@ -881,6 +1025,341 @@ class StageLayoutCleanupTests(unittest.TestCase):
         finally:
             FIXTURE = saved
         self.assertEqual(set(base.iterdir()), before)
+
+
+_IDENTITY_SOURCE = '''\
+def matrix_fixture_probe(document):
+    return document
+
+
+def exact_matrix_observation(document):
+    assert document["ok"] is True
+
+
+def helper(document):
+    assert check(document,
+                 "one")
+    assert check(document,
+                 "two")
+
+
+def validate_canary(document):
+    helper(document)
+
+
+def validate_induced(lane, document):
+    if lane == "G4":
+        exact_matrix_observation(document)
+        helper(document)
+'''
+
+
+def _identity_source_with(body_one, body_two):
+    lines = _IDENTITY_SOURCE.splitlines(keepends=True)
+    lines[10] = body_one
+    lines[12] = body_two
+    return "".join(lines)
+
+
+def _span_texts(source):
+    guards, _ = enumerate_guards(source)
+    lines = source.splitlines(keepends=True)
+    return {
+        guard[5]: "\n".join(
+            " ".join(line.split())
+            for line in lines[guard[1] - 1: guard[2]]
+        )
+        for guard in guards
+    }
+
+
+class _fake_root:
+    """Point ROOT/BASELINE_FILE at a temp baseline file."""
+
+    def __init__(self, testcase, payload):
+        self.testcase = testcase
+        self.payload = payload
+
+    def __enter__(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.testcase.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "baseline.json"
+        path.write_text(json.dumps(self.payload), encoding="utf-8")
+        self.saved = (ROOT, BASELINE_FILE)
+        globals()["ROOT"] = Path(tmp.name)
+        globals()["BASELINE_FILE"] = "baseline.json"
+        return path
+
+    def __exit__(self, *exc):
+        globals()["ROOT"], globals()["BASELINE_FILE"] = self.saved
+        return False
+
+
+class GuardIdentityTests(unittest.TestCase):
+    def test_interior_rewrite_changes_identity(self):
+        before = _span_texts(_IDENTITY_SOURCE)
+        after = _span_texts(_identity_source_with(
+            '                 "one-rewritten")\n', '                 "two")\n'))
+        self.assertEqual(len(before), len(after))
+        self.assertNotEqual(set(before), set(after))
+        # Same first lines, so a head-hash scheme would alias them.
+        heads = {
+            text.split("\n")[0] for text in
+            list(before.values()) + list(after.values())
+        }
+        self.assertIn('assert check(document,', heads)
+
+    def test_reorder_preserves_statement_identity(self):
+        before = _span_texts(_IDENTITY_SOURCE)
+        swapped = _span_texts(_identity_source_with(
+            '                 "two")\n', '                 "one")\n'))
+        # Same multiset of IDs, and every ID still denotes the same
+        # statement: verdicts track statements, never positions. A
+        # head-hash-plus-position scheme transfers them here.
+        self.assertEqual(set(before), set(swapped))
+        for gid, text in before.items():
+            self.assertEqual(swapped[gid], text)
+
+    def test_identical_twins_disambiguated(self):
+        twins = _identity_source_with(
+            '                 "same")\n', '                 "same")\n')
+        guards, _ = enumerate_guards(twins)
+        ids = sorted(guard[5] for guard in guards
+                     if guard[0] == "helper")
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(set(ids)), 2)
+        self.assertTrue(ids[0].endswith(":0"))
+        self.assertTrue(ids[1].endswith(":1"))
+
+    def test_baseline_record_fingerprint_must_match_its_key(self):
+        baseline = {
+            "generated": {"from_sha": "x" * 40, "utc": "t",
+                          "guards": 1,
+                          "counts": {"killed": 0, "survivors": 1}},
+            "guards": {
+                "f:assert:abcdefabcdef12:0": {
+                    "status": "SURVIVOR", "routing": "platform",
+                    "func": "f", "lineno": 1,
+                    "fingerprint": "000000000000"},
+            },
+        }
+        with _fake_root(self, baseline):
+            with self.assertRaisesRegex(
+                    SweepError, "malformed baseline record"):
+                load_baseline()
+
+    def test_baseline_round_trip_through_load(self):
+        guard = ("f", 10, 10, "assert", "platform",
+                 "f:assert:abcdefabcdef12:0")
+        payload = baseline_from_results([(guard, "KILLED", "selftest=1")])
+        with _fake_root(self, payload):
+            loaded, generated = load_baseline()
+        self.assertEqual(
+            loaded["f:assert:abcdefabcdef12:0"]["status"], "KILLED")
+        self.assertEqual(
+            loaded["f:assert:abcdefabcdef12:0"]["fingerprint"],
+            "abcdefabcdef12")
+        self.assertEqual(generated["counts"]["killed"], 1)
+
+
+def _leg_matrix():
+    fail = ("x: OK\nRan 3 tests in 0.1s\n\n"
+            "FAILED (failures=1)\n")
+    errors = ("x: ok\nRan 3 tests in 0.1s\n\n"
+              "FAILED (errors=1)\n")
+    passed = ("x: OK\nRan 3 tests in 0.1s\n\nOK\n")
+    return [
+        # (dialect, rc, output, verdict)
+        ("selftest", 0, "a: OK\nself-test: OK\n", "pass"),
+        ("selftest", 0, "", "error"),
+        ("selftest", 1, "privacy canary failed: 1 hits in 1 "
+         "files; diagnostics withheld\n", "kill"),
+        ("selftest", 1, "Traceback (most recent call last):\n"
+         "ModuleNotFoundError: No module named 'x'\n", "error"),
+        ("selftest", -9, "", "error"),
+        ("selftest", None, "", "error"),
+        ("canary", 0, passed, "pass"),
+        ("canary", 1, fail, "kill"),
+        ("canary", 1, errors, "kill"),
+        ("canary", 1, "Traceback (most recent call last):\n"
+         "ModuleNotFoundError: No module named 'x'\n", "error"),
+        ("canary", 5, "Ran 0 tests in 0.0s\n\nNO TESTS RAN\n",
+         "error"),
+        ("canary", 0, "Ran 0 tests in 0.0s\n\nOK\n", "error"),
+        ("canary", -11, "", "error"),
+        ("canary", None, "", "error"),
+        ("canary", 0, fail, "error"),
+        ("canary", 1, passed, "error"),
+    ]
+
+
+class LegClassificationTests(unittest.TestCase):
+    def test_leg_matrix(self):
+        for dialect, rc, output, verdict in _leg_matrix():
+            with self.subTest(dialect=dialect, rc=rc):
+                self.assertEqual(
+                    classify_leg(dialect, rc, output), verdict)
+
+    def test_run_suites_wires_the_classifier(self):
+        script = iter([
+            (0, "a: OK\nself-test: OK\n"),
+            (1, "Ran 2 tests in 0.1s\n\nFAILED (failures=1)\n"),
+            (0, "Ran 2 tests in 0.1s\n\nOK\n"),
+        ])
+        real_run = globals()["run"]
+        globals()["run"] = lambda *a, **k: next(script)
+        try:
+            tmpdir = Path(os.environ.get("TMPDIR", "/tmp"))
+            tmpdir.mkdir(parents=True, exist_ok=True)
+            base = Path(tempfile.mkdtemp(
+                prefix="classifier-", dir=str(tmpdir)))
+            self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+            killed, detail = run_suites("pass\n", base, "all")
+        finally:
+            globals()["run"] = real_run
+        self.assertTrue(killed)
+        self.assertEqual(detail, "selftest=0,canary64=1,canary32=0")
+
+    def test_run_suites_raises_on_error_legs(self):
+        for legs in ([(1, "Traceback:\nModuleNotFoundError\n")],
+                      [(0, "Ran 0 tests in 0.0s\n\nOK\n")],
+                      [(None, "")]):
+            script = iter(legs)
+
+            def stub(*args, **kwargs):
+                try:
+                    return next(script)
+                except StopIteration:
+                    return (0, "Ran 1 test in 0.1s\n\nOK\n")
+
+            real_run = globals()["run"]
+            globals()["run"] = stub
+            try:
+                tmpdir = Path(os.environ.get("TMPDIR", "/tmp"))
+                tmpdir.mkdir(parents=True, exist_ok=True)
+                base = Path(tempfile.mkdtemp(
+                    prefix="classifier-", dir=str(tmpdir)))
+                self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+                with self.subTest(legs=legs):
+                    with self.assertRaises(SweepError):
+                        run_suites("pass\n", base, "selftest")
+            finally:
+                globals()["run"] = real_run
+
+
+def _verdict_guard(gid, routing="platform"):
+    return ("func", 1, 1, "assert", routing, gid)
+
+
+def _verdict_baseline(*records):
+    return {gid: {"status": status} for gid, status in records}
+
+
+class VerdictLogicTests(unittest.TestCase):
+    def test_killed_cells_pass(self):
+        baseline = _verdict_baseline(
+            ("k1", "KILLED"), ("k2", "SURVIVOR"))
+        results = [(_verdict_guard("k1"), "KILLED", "d"),
+                   (_verdict_guard("k2"), "KILLED", "d"),
+                   (_verdict_guard("k3"), "KILLED", "d")]
+        verdict = evaluate_results(results, baseline)
+        self.assertEqual(verdict["failures"], [])
+        self.assertEqual(verdict["notes"], ["new-kill k2"])
+        self.assertEqual(verdict["killed"], 3)
+
+    def test_baseline_survivor_still_passes(self):
+        baseline = _verdict_baseline(("s1", "SURVIVOR"))
+        results = [(_verdict_guard("s1"), "SURVIVED", "d")]
+        verdict = evaluate_results(results, baseline)
+        self.assertEqual(verdict["failures"], [])
+        self.assertEqual(verdict["survived"], 1)
+
+    def test_new_survivor_fails(self):
+        verdict = evaluate_results(
+            [(_verdict_guard("n1"), "SURVIVED", "d")], {})
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("NEW-SURVIVOR", verdict["failures"][0])
+
+    def test_rewritten_same_head_survivor_fails(self):
+        # F1's killing test at gate level: a new survivor that
+        # shares a first line with a baseline survivor (but not
+        # its span identity) is a stranger, never an heir.
+        baseline = _verdict_baseline(("f:assert:aaaa:0", "SURVIVOR"))
+        results = [(_verdict_guard("f:assert:bbbb:0"), "SURVIVED", "d")]
+        verdict = evaluate_results(results, baseline)
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("NEW-SURVIVOR", verdict["failures"][0])
+
+    def test_baseline_killed_now_survives_fails(self):
+        baseline = _verdict_baseline(("r1", "KILLED"))
+        results = [(_verdict_guard("r1"), "SURVIVED", "d")]
+        verdict = evaluate_results(results, baseline)
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("BASELINE-KILLED-NOW-SURVIVES",
+                      verdict["failures"][0])
+
+    def test_lane_survivor_fails_despite_baseline_row(self):
+        baseline = _verdict_baseline(("l1", "SURVIVOR"))
+        results = [(_verdict_guard("l1", "lane-owned"), "SURVIVED", "d")]
+        verdict = evaluate_results(results, baseline)
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("LANE-SURVIVOR", verdict["failures"][0])
+
+    def test_error_cells_fail_and_never_count_as_killed(self):
+        baseline = _verdict_baseline(("e1", "KILLED"))
+        results = [(_verdict_guard("e1"), "ERROR", "boom"),
+                   (_verdict_guard("e2"), "ERROR", "boom")]
+        verdict = evaluate_results(results, baseline)
+        self.assertEqual(len(verdict["failures"]), 2)
+        self.assertEqual(verdict["killed"], 0)
+        self.assertEqual(verdict["errors"], 2)
+
+    def test_unknown_status_fails_closed(self):
+        baseline = _verdict_baseline(("u1", "SURVIVOR"))
+        results = [(_verdict_guard("u1"), "BOGUS", "d")]
+        verdict = evaluate_results(results, baseline)
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("BAD-STATUS", verdict["failures"][0])
+        self.assertEqual(verdict["killed"], 0)
+        self.assertEqual(verdict["survived"], 0)
+        with self.assertRaisesRegex(SweepError, "unknown status"):
+            baseline_from_results(results)
+
+    def test_gone_guards_note(self):
+        baseline = _verdict_baseline(("g1", "KILLED"))
+        verdict = evaluate_results([], baseline)
+        self.assertEqual(verdict["failures"], [])
+        self.assertEqual(verdict["notes"], ["gone-guard g1"])
+
+    def test_report_verdict_returns_gate_rc(self):
+        # The verdict path returns 0 on a clean gate and 1 on any
+        # failure (a missing return fails test_sweep_gate_is_green
+        # after a full sweep; this pins the path in milliseconds).
+        guard = _verdict_guard("k1")
+        baseline = _verdict_baseline(("k1", "KILLED"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = report_verdict([(guard, "KILLED", "d")],
+                                baseline, [guard])
+        self.assertEqual(rc, 0)
+        self.assertIn("killed 1/1", out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = report_verdict([(guard, "SURVIVED", "d")],
+                                baseline, [guard])
+        self.assertEqual(rc, 1)
+        self.assertIn("failures 1", out.getvalue())
+
+    def test_baseline_delta_reports_flips(self):
+        old = {"a": {"status": "KILLED"}, "b": {"status": "SURVIVOR"},
+               "c": {"status": "KILLED"}}
+        new = {"a": {"status": "SURVIVOR"}, "b": {"status": "SURVIVOR"},
+               "d": {"status": "KILLED"}}
+        lines = baseline_delta(old, new)
+        self.assertIn("delta-flip a was-KILLED is-SURVIVOR", lines)
+        self.assertIn("delta-gone c was-KILLED", lines)
+        self.assertIn("delta-new d is-KILLED", lines)
+        self.assertEqual(len(lines), 3)
 
 
 # Sweep flags keep the direct CLI; anything else (bare, -v, unittest

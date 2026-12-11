@@ -424,6 +424,20 @@ def _sized_live(**overrides):
     return document
 
 
+def _uretprobe_with(override):
+    document = profile_doc()
+    document["evidence"]["uretprobe_override"] = override
+    return document
+
+
+def _uretprobe_missing(*keys):
+    override = {"flag": CHECKER.URETPROBE_OVERRIDE_FLAG,
+                "reason": "x"}
+    for key in keys:
+        del override[key]
+    return _uretprobe_with(override)
+
+
 def _folded_terminal(**overrides):
     fold = {"folded_lines": 2, "folded_rows": 1}
     fold.update(overrides)
@@ -717,6 +731,21 @@ OVERLAY_NEGATIVES = [
      lambda: _layer_with(forwarding="x")),
     ("layer_totals", "extra-key",
      lambda: _layer_with(note="x")),
+    ("uretprobe_override", "uretprobe-extra-key",
+     lambda: _uretprobe_with(
+         {"flag": CHECKER.URETPROBE_OVERRIDE_FLAG,
+          "reason": "x", "zz_extra": 1})),
+    ("uretprobe_override", "uretprobe-flag-wrong",
+     lambda: _uretprobe_with(
+         {"flag": "--wrong-flag", "reason": "x"})),
+    ("uretprobe_override", "uretprobe-reason-empty",
+     lambda: _uretprobe_with(
+         {"flag": CHECKER.URETPROBE_OVERRIDE_FLAG,
+          "reason": ""})),
+    ("uretprobe_override", "uretprobe-flag-missing",
+     lambda: _uretprobe_missing("flag")),
+    ("uretprobe_override", "uretprobe-reason-missing",
+     lambda: _uretprobe_missing("reason")),
 ]
 
 # Overlay mutants: neutering an overlay validator (allow-lists
@@ -734,6 +763,7 @@ OVERLAY_MUTANTS = (
     "trace",
     "manifest_replacement",
     "layer_totals",
+    "uretprobe_override",
 )
 
 NON_FLIP_NEGATIVES = {
@@ -745,6 +775,10 @@ NON_FLIP_NEGATIVES = {
                      "target-object-extra-key",
                      "ordinals-item-extra-key"},
     "manifest_replacement": {"replacement-missing"},
+    "uretprobe_override": {"uretprobe-flag-wrong",
+                           "uretprobe-reason-empty",
+                           "uretprobe-flag-missing",
+                           "uretprobe-reason-missing"},
 }
 
 # Test classes whose every test must assert at least once through
@@ -785,6 +819,10 @@ class OverlayTests(unittest.TestCase):
         ordinal = _ordinals_with({"table_file_offset": None,
                                   "ordinal": 3})
         CHECKER.require_typed_entry(ordinal)
+        armed = _uretprobe_with(
+            {"flag": CHECKER.URETPROBE_OVERRIDE_FLAG,
+             "reason": "confined-target review"})
+        CHECKER.require_typed_entry(armed)
 
     def test_overlay_negatives_refuse(self):
         for overlay, label, build in OVERLAY_NEGATIVES:
@@ -821,6 +859,7 @@ class OverlayTests(unittest.TestCase):
             "manifest_replacement": {"replacement"},
             "layer_totals": {"calls", "logical", "forwarding",
                              "extra-key"},
+            "uretprobe_override": {"flag", "reason", "extra-key"},
         }
         for overlay, wanted in stems.items():
             labels = " ".join(by_overlay[overlay])
@@ -877,6 +916,8 @@ class OverlayTests(unittest.TestCase):
                          CHECKER._MANIFEST_REPLACEMENT_FRAGMENT)
         self.assertEqual(root("layer_totals"),
                          CHECKER._LAYER_TOTALS_FRAGMENT)
+        self.assertEqual(root("uretprobe_override"),
+                         CHECKER._URETPROBE_OVERRIDE_FRAGMENT)
         self.assertEqual(
             CHECKER._LIVE_EVIDENCE_ADDITIVE_KEYS,
             frozenset(key for key, forms, _, _, _
@@ -931,6 +972,91 @@ class FormTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError,
                                             "evidence-boundary: "):
                     CHECKER.require_typed_entry(document)
+
+    def test_product_enums_refuse_non_variants(self):
+        # The product schema's closed vocabularies refuse
+        # non-variants the pre-fix5 boundary accepted as free
+        # strings (the old-vs-new enumeration's STRICTER class):
+        # one subTest per node, each through the entry.
+        stale_counter = {
+            "discontinuity": False, "failure": "x", "generation": 1,
+            "health": None, "mode": "timestamps",
+            "read_window": {"finished_ns": 20, "started_ns": 10},
+            "status": "stale",
+        }
+
+        def scope_filter(evidence):
+            evidence["attach_backend"]["scope_filter"] = "x"
+
+        def capture_reason(evidence):
+            evidence["object_capture"]["reason"] = "x"
+
+        def longest_stage(evidence):
+            evidence["scheduling"]["longest_op"]["stage"] = "x"
+
+        def pause(evidence):
+            evidence["pause_refused"] = "x"
+
+        def snapshot(evidence):
+            evidence["snapshot_failure"] = "x"
+
+        def counter_failure(evidence):
+            evidence["counter_collection"] = dict(stale_counter)
+
+        cases = (
+            ("scope-filter", scope_filter),
+            ("capture-reason", capture_reason),
+            ("longest-stage", longest_stage),
+            ("pause-refused", pause),
+            ("snapshot-failure", snapshot),
+            ("counter-failure", counter_failure),
+        )
+        for label, mutate in cases:
+            with self.subTest(node=label):
+                document = profile_doc()
+                mutate(document["evidence"])
+                with self.assertRaisesRegex(
+                        AssertionError, "evidence-boundary: "):
+                    CHECKER.require_typed_entry(document)
+
+    def test_counter_mode_drives_row_latency_shape(self):
+        # Product-schema conditional (document allOf): a timestamps
+        # counter collection requires every function row to carry
+        # the timestamps latency shape. The pre-fix5 boundary had
+        # no such rule (its schema does not know latency_ns at
+        # all); the boundary enforces the product conditional.
+        fresh_counter = {
+            "discontinuity": False, "failure": None, "generation": 1,
+            "health": {"contended": False, "saturated": False},
+            "mode": "timestamps",
+            "read_window": {"finished_ns": 20, "started_ns": 10},
+            "status": "fresh",
+        }
+        document = profile_with_row()
+        document["evidence"]["counter_collection"] = dict(fresh_counter)
+        with self.assertRaisesRegex(AssertionError,
+                                    "evidence-boundary: "):
+            CHECKER.require_typed_entry(document)
+        document["functions"][0]["latency_ns"] = {
+            "approximate": False, "p50": None, "p95": None,
+            "p99": None, "total": 10, "max": 10,
+        }
+        CHECKER.require_typed_entry(document)
+
+    def test_producer_nullable_rescan_calls_accepted(self):
+        # The producer emits calls: Option<u64> (render.rs:
+        # ExitRescanEntry, null when the count is unknown); the
+        # pre-fix5 hand rule wrongly required non-null. The
+        # boundary accepts the producer's null.
+        document = profile_doc()
+        document["evidence"].update(
+            exit_rescan_processes=1, exit_rescan_calls=None,
+            exit_rescan_list=[{
+                "pid": 1, "start_time": 1, "executable": "x",
+                "calls": None, "unscanned_mapping": False,
+            }],
+            exit_rescan_list_dropped=0)
+        CHECKER.require_typed_entry(document)
 
     def test_cross_form_documents_fail(self):
         # A v3 document is not terminal evidence (trace keys missing).
@@ -1720,11 +1846,15 @@ class MutationTests(unittest.TestCase):
         finally:
             module.require_historical_document = real_historical
 
+class PinTests(unittest.TestCase):
     def test_mutation_tests_assert_through_the_entry_point(self):
         # Every mutant proof in the proof classes asserts at least
         # once and calls require_typed_entry at least once: a
         # no-op mutant test (the vacuous form-mutant class) fails
-        # here instead of passing silently.
+        # here instead of passing silently. The pin lives outside
+        # the proof classes: it enforces the rule, so it cannot be
+        # one of the proofs it scans (its own bare reference to the
+        # entry is not a Call and must not satisfy the pin).
         self.assertTrue(callable(CHECKER.require_typed_entry))
         tree = ast.parse(
             Path(__file__).read_text(encoding="utf-8"))
@@ -1746,8 +1876,9 @@ class MutationTests(unittest.TestCase):
                     and node.func.attr.startswith("assert"))
                 entries = sum(
                     1 for node in ast.walk(method)
-                    if isinstance(node, ast.Attribute)
-                    and node.attr == "require_typed_entry")
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "require_typed_entry")
                 self.assertGreaterEqual(
                     asserts, 1, f"{name} asserts nothing")
                 self.assertGreaterEqual(

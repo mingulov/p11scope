@@ -2358,6 +2358,21 @@ _PREARM_LOADED_BY_FRAGMENT = {
 # schema leaves replacement an open object; the entries match its
 # identity triple against discovery rows.
 _MANIFEST_REPLACEMENT_FRAGMENT = _MODULE_REF_FRAGMENT
+# Uretprobe override (pre-fix5 uretprobe_override_row plus the
+# exact_terminal_verdict twin): the product schema pins the flag
+# const and the non-empty reason but leaves the object open, so an
+# extra key would reach leaf entries that never run the downstream
+# verdict check. The overlay restores the closed object; the const
+# twins the checker's own URETPROBE_OVERRIDE_FLAG, never a literal.
+_URETPROBE_OVERRIDE_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["flag", "reason"],
+    "properties": {
+        "flag": {"const": URETPROBE_OVERRIDE_FLAG},
+        "reason": {"type": "string", "minLength": 1},
+    },
+}
 # Lane rollup totals (pre-fix5 layer_totals): unmodeled by the
 # product schema (open top level); presence-conditional below.
 _LAYER_TOTAL_FRAGMENT = {
@@ -2954,6 +2969,9 @@ def _boundary_setup():
     validators["layer_totals"] = json_schema.Validator(
         _LAYER_TOTALS_FRAGMENT, path
     )
+    validators["uretprobe_override"] = json_schema.Validator(
+        _URETPROBE_OVERRIDE_FRAGMENT, path
+    )
     _BOUNDARY_VALIDATORS = validators
     return validators
 
@@ -3071,10 +3089,26 @@ def _overlay_manifest_replacement_errors(validators, evidence, root):
     return errors
 
 
+def _overlay_uretprobe_errors(validators, evidence, root):
+    """Uretprobe override violations (the schema's open object): null
+    stays valid, a present object must be exactly {flag, reason}."""
+    override = (
+        evidence.get("uretprobe_override")
+        if isinstance(evidence, dict) else None
+    )
+    if override is None:
+        return []
+    return _overlay_errors(
+        validators["uretprobe_override"],
+        override,
+        f"{root}.uretprobe_override",
+    )
+
+
 def _overlay_document_errors(validators, document):
     """Overlay violations for a full document: u64 ceilings, function
     rows, capture modules, discovery rows, manifest replacements,
-    layer totals, and slot_sizing. Safe access only (a malformed top
+    layer totals, uretprobe_override, and slot_sizing. Safe access only (a malformed top
     shape is already a schema error). Terminal-only keys on a live
     document die on the closed evidence node, mirroring
     exact_evidence_keys."""
@@ -3106,6 +3140,9 @@ def _overlay_document_errors(validators, document):
             validators, evidence, "$.evidence"
         )
         errors += _overlay_manifest_replacement_errors(
+            validators, evidence, "$.evidence"
+        )
+        errors += _overlay_uretprobe_errors(
             validators, evidence, "$.evidence"
         )
         if "slot_sizing" in evidence:
@@ -3150,6 +3187,7 @@ def require_terminal_evidence(evidence):
         errors += _overlay_discovery_errors(validators, evidence, "$")
         errors += _overlay_manifest_replacement_errors(
             validators, evidence, "$")
+        errors += _overlay_uretprobe_errors(validators, evidence, "$")
         if "slot_sizing" in evidence:
             errors += _overlay_errors(
                 validators["slot_sizing"],

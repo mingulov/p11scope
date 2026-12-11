@@ -1320,6 +1320,97 @@ owning lane with a reason.
 | `src/run.rs:1267` | `production_passwd_lookup` | `call:libc-getpwuid_r:unknown` | product passwd lookup by uid (userdb) | - | OUT |  |
 | `src/run.rs:1279` | `production_passwd_by_name` | `call:libc-getpwnam_r:unknown` | product passwd lookup by login name (userdb) | - | OUT |  |
 | `src/run.rs:1330` | `production_group_lookup` | `call:libc-getgrouplist:unknown` | product group-membership lookup (userdb) | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:772` | `read_handshake` | `call:libc-read:unknown` | ebpf handshake-pipe byte read on held fd | - | OUT |  |
+| `crates/shared/scopekit-procfs/src/metered.rs:254` | `read` | `call:libc-read:unknown` | `metered::MeteredFile::read` | - | IN | the port's own read (SELF) |
+| `src/attach/identity_iter.rs:707` | `read_run_counted` | `call:libc-read:unknown` | product counted run read from held fd | - | OUT |  |
+| `src/attach/identity_iter.rs:2175` | `spawn_exec_mapping_child` | `call:libc-read:unknown` | product exec-event word read from held pipe (spawn handshake) | - | OUT |  |
+| `src/attach/image_query.rs:384` | `read_iterator` | `call:libc-read:unknown` | product notify-fd control read on held fd | - | OUT |  |
+| `src/fanotify.rs:949` | `drain_group_closing_to_eagain` | `call:libc-read:unknown` | product group drain read to EAGAIN on held fd | - | OUT |  |
+| `src/fanotify.rs:2858` | `measure_fionread_unit` | `call:libc-read:unknown` | product FIONREAD probe read on held group fd | - | OUT |  |
+| `src/fanotify.rs:2985` | `shed_backlog_past_cap` | `call:libc-read:unknown` | product backlog-shed read on held fd | - | OUT |  |
+| `src/fanotify.rs:3034` | `drain_final_tail` | `call:libc-read:unknown` | product final-tail drain read on held fd | - | OUT |  |
+| `src/fanotify.rs:3417` | `drain_loop` | `call:libc-read:unknown` | product drain-loop read on held group fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2365` | `read_key_byte` | `call:libc-read:unknown` | product key-byte read on held tty fd | - | OUT |  |
+| `src/process/metered_io.rs:247` | `read` | `call:libc-read:unknown` | product held-fd read (metered native) | - | OUT |  |
+| `src/run.rs:2375` | `spawn_prepared` | `call:libc-read:unknown` | product release-pipe byte read (spawn handshake) | - | OUT |  |
+| `src/run.rs:2566` | `await_exec` | `call:libc-read:unknown` | product exec-event read on held fd (spawn handshake) | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:490` | `peek` | `call:libc-read:unknown` | cgroup peek read on held file | - | OUT |  |
+| `src/uretprobe_hazard.rs:825` | `probe_kernel_inner` | `call:libc-read:unknown` | product release-pipe byte read (probe handshake) | - | OUT |  |
+| `src/uretprobe_hazard.rs:866` | `probe_parent` | `call:libc-read:unknown` | product ready-pipe byte read (probe handshake) | - | OUT |  |
+| `crates/discover/src/isolation.rs:823` | `apply_seccomp` | `call:libc-prctl:unknown` | identity seccomp filter install (PR_SET_SECCOMP, MODE_FILTER); identity lane | - | OUT |  |
+| `crates/discover/src/isolation.rs:867` | `read_fence_context` | `call:libc-prctl:unknown` | identity no-new-privs query (PR_GET_NO_NEW_PRIVS); identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:128` | `clear_capabilities` | `call:libc-prctl:unknown` | identity ambient capability clear (PR_CAP_AMBIENT, CLEAR_ALL); identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:146` | `set_dumpable_zero` | `call:libc-prctl:unknown` | identity dumpable clear (PR_SET_DUMPABLE); identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:152` | `set_dumpable_zero` | `call:libc-prctl:unknown` | identity dumpable verify (PR_GET_DUMPABLE); identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:366` | `drop_privileges_and_open_self_memory` | `call:libc-prctl:unknown` | identity no-new-privs set (PR_SET_NO_NEW_PRIVS); identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:372` | `drop_privileges_and_open_self_memory` | `call:libc-prctl:unknown` | identity no-new-privs verify (PR_GET_NO_NEW_PRIVS); identity lane | - | OUT |  |
+| `src/attach/member_stop/watchdog.rs:377` | `watchdog_main` | `call:libc-prctl:unknown` | product no-new-privs set for watchdog (PR_SET_NO_NEW_PRIVS) | - | OUT |  |
+| `src/fixture_guard.rs:85` | `die_with_parent` | `call:libc-prctl:unknown` | product parent-death signal arm (PR_SET_PDEATHSIG, SIGKILL) | - | OUT |  |
+| `src/uretprobe_hazard.rs:1015` | `arm_deny_uretprobe` | `call:libc-prctl:unknown` | product no-new-privs set before seccomp (PR_SET_NO_NEW_PRIVS) | - | OUT |  |
+| `crates/discover/src/main.rs:167` | `close_fd` | `call:libc-close:unknown` | identity held-fd close; identity lane | - | OUT |  |
+| `crates/shared/scopekit-procfs/src/metered.rs:266` | `drop` | `call:libc-close:unknown` | `metered::MeteredFile` | - | IN | the port's own close (SELF) |
+| `src/attach/identity_iter.rs:2111` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe read-end close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2112` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe write-end close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2127` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe read-end close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2142` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product held-fd close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2158` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe write-end close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2166` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe write-end close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2181` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe read-end close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2194` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe read-end close (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2206` | `spawn_exec_mapping_child` | `call:libc-close:unknown` | product spawn-pipe read-end close (spawn handshake) | - | OUT |  |
+| `src/fanotify.rs:812` | `close_unread_tail` | `call:libc-close:unknown` | product unread-tail fd close | - | OUT |  |
+| `src/fanotify.rs:818` | `close_unread_tail` | `call:libc-close:unknown` | product pidfd close | - | OUT |  |
+| `src/process/metered_io.rs:259` | `drop` | `call:libc-close:unknown` | product held-fd close (metered native) | - | OUT |  |
+| `src/run.rs:1626` | `close_inherited_descriptors` | `call:libc-close:unknown` | product inherited-descriptor close | - | OUT |  |
+| `src/run.rs:1730` | `open_own_fd_enumeration` | `call:libc-close:unknown` | product fd close during own-fd enumeration | - | OUT |  |
+| `src/run.rs:1839` | `close_enumerated_range` | `call:libc-close:unknown` | product enumerated-fd close | - | OUT |  |
+| `src/run.rs:1870` | `close_sweep_range` | `call:libc-close:unknown` | product sweep-range fd close | - | OUT |  |
+| `src/uretprobe_hazard.rs:814` | `probe_kernel_inner` | `call:libc-close:unknown` | product ready-pipe read-end close (probe handshake) | - | OUT |  |
+| `src/uretprobe_hazard.rs:815` | `probe_kernel_inner` | `call:libc-close:unknown` | product release-pipe write-end close (probe handshake) | - | OUT |  |
+| `src/attach/member_stop/watchdog.rs:418` | `watchdog_main` | `call:libc-dup2:unknown` | product stdout redirect to null (watchdog) | - | OUT |  |
+| `src/inventory/dashboard.rs:2653` | `begin` | `call:libc-dup2:unknown` | product fd redirect onto dashboard fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2713` | `end` | `call:libc-dup2:unknown` | product saved-fd restore onto dashboard fd | - | OUT |  |
+| `crates/shared/scopekit-procfs/src/metered.rs:424` | `poll_ready_once` | `call:libc-poll:unknown` | `metered::poll_ready_once` | - | IN | the port's own poll (SELF) |
+| `src/attach/image_bank_proof.rs:2315` | `read_line` | `call:libc-poll:unknown` | product line-readiness poll on held fd | - | OUT |  |
+| `src/attach/member_stop/watchdog.rs:262` | `wait_ready` | `call:libc-poll:unknown` | product readiness poll on held fd (watchdog) | - | OUT |  |
+| `src/cgroup_stop_acceptance.rs:89` | `poll` | `call:libc-poll:unknown` | product stop-descriptor poll | - | OUT |  |
+| `src/fanotify.rs:864` | `pidfd_exited` | `call:libc-poll:unknown` | product pidfd exit poll | - | OUT |  |
+| `src/fanotify.rs:3338` | `drain_loop` | `call:libc-poll:unknown` | product drain-readiness poll on held fd | - | OUT |  |
+| `src/fanotify.rs:3450` | `drain_loop` | `call:libc-poll:unknown` | product final-drain poll on held fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2360` | `read_key_byte` | `call:libc-poll:unknown` | product key-readiness poll on held tty fd | - | OUT |  |
+| `src/inventory/events.rs:274` | `write_bounded` | `call:libc-poll:unknown` | product write-readiness poll on held fd | - | OUT |  |
+| `src/inventory/output.rs:169` | `write_document` | `call:libc-poll:unknown` | product write-readiness poll on held fd | - | OUT |  |
+| `src/process.rs:708` | `mount_table_changed` | `call:libc-poll:unknown` | product readiness poll (mount-table watch) | - | OUT |  |
+| `src/process.rs:2357` | `poll_pidfd_once` | `call:libc-poll:unknown` | product pidfd poll | - | OUT |  |
+| `src/process/metered_io.rs:417` | `poll_ready_once` | `call:libc-poll:unknown` | product readiness poll (metered native) | - | OUT |  |
+| `src/run.rs:2624` | `await_exec` | `call:libc-poll:unknown` | product exec-event poll (spawn handshake) | - | OUT |  |
+| `src/run.rs:8734` | `wait_until_ready` | `call:libc-poll:unknown` | product readiness poll (wait until ready) | - | OUT |  |
+| `src/run/root_fence_runtime.rs:33` | `ready` | `call:libc-poll:unknown` | product fence-readiness poll | - | OUT |  |
+| `src/sink.rs:1047` | `flush_bounded` | `call:libc-poll:unknown` | product flush-readiness poll on held fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2242` | `enter_fd` | `call:libc-isatty:unknown` | product tty check on held fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2507` | `fd_is_tty` | `call:libc-isatty:unknown` | product tty check on held fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2246` | `enter_fd` | `call:libc-tcgetattr:unknown` | product tty attribute save on held fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2253` | `enter_fd` | `call:libc-tcsetattr:unknown` | product raw tty mode set on held fd | - | OUT |  |
+| `src/inventory/dashboard.rs:2268` | `drop` | `call:libc-tcsetattr:unknown` | product tty attribute restore on held fd | - | OUT |  |
+| `src/sink.rs:130` | `write` | `call:libc-send:unknown` | product nonblocking socket write (MSG_DONTWAIT\|NOSIGNAL) | - | OUT |  |
+| `src/sink.rs:773` | `write_borrowed_diagnostic` | `call:libc-send:unknown` | product nonblocking diagnostic write (MSG_DONTWAIT\|NOSIGNAL) | - | OUT |  |
+| `src/sink.rs:835` | `write` | `call:libc-send:unknown` | product nonblocking socket write (MSG_DONTWAIT\|NOSIGNAL) | - | OUT |  |
+| `src/cgroup_stop_acceptance.rs:234` | `from_environment` | `call:libc-getsockopt:unknown` | product peer-credential query (SO_PEERCRED) | - | OUT |  |
+| `src/cgroup_stop_acceptance.rs:252` | `from_environment` | `call:libc-getsockopt:unknown` | product socket-type query (SO_TYPE) | - | OUT |  |
+| `src/run/root_fence_runtime.rs:117` | `accept_owned` | `call:libc-getsockopt:unknown` | product peer-credential query (SO_PEERCRED) | - | OUT |  |
+| `src/caps.rs:425` | `drop_to_keep` | `call:libc-syscall-prctl:unknown` | product ambient capability clear (PR_CAP_AMBIENT, CLEAR_ALL) | - | OUT |  |
+| `src/run.rs:1877` | `harden_owned_child` | `call:libc-syscall-prctl:unknown` | product no-new-privs set for child (PR_SET_NO_NEW_PRIVS) | - | OUT |  |
+| `src/run.rs:1879` | `harden_owned_child` | `call:libc-syscall-prctl:unknown` | product ambient capability clear for child (PR_CAP_AMBIENT, CLEAR_ALL) | - | OUT |  |
+| `src/run.rs:1931` | `harden_owned_child` | `call:libc-syscall-prctl:unknown` | product ambient capability clear for child (PR_CAP_AMBIENT, CLEAR_ALL) | - | OUT |  |
+| `src/run.rs:1976` | `harden_owned_child` | `call:libc-syscall-prctl:unknown` | product no-new-privs verify (PR_GET_NO_NEW_PRIVS) | - | OUT |  |
+| `src/run.rs:2045` | `arm_parent_death_continue` | `call:libc-syscall-prctl:unknown` | product parent-death signal arm (PR_SET_PDEATHSIG, SIGCONT) | - | OUT |  |
+| `src/run.rs:2077` | `die_with_test_parent` | `call:libc-syscall-prctl:unknown` | product parent-death signal arm (PR_SET_PDEATHSIG, SIGKILL) | - | OUT |  |
+| `src/uretprobe_hazard.rs:1018` | `arm_deny_uretprobe` | `call:libc-syscall-seccomp:unknown` | product seccomp filter install (SECCOMP_SET_MODE_FILTER) | - | OUT |  |
+| `crates/discover/src/main.rs:159` | `close_range_syscall` | `call:libc-syscall-close_range:unknown` | identity close-range over 3..MAX (fd sweep); identity lane | - | OUT |  |
+| `src/run.rs:1664` | `close` | `call:libc-syscall-close_range:unknown` | product close-range over first..last (fd sweep) | - | OUT |  |
+| `src/process.rs:2373` | `pidfd_send_signal` | `call:libc-syscall-pidfd_send_signal:unknown` | product pidfd signal send | - | OUT |  |
+| `crates/discover/src/isolation.rs:790` | `apply_landlock` | `call:libc-syscall-landlock_add_rule:unknown` | identity path-beneath rule add over held ruleset fd (LANDLOCK_RULE_PATH_BENEATH); identity lane | - | OUT |  |
+| `crates/discover/src/isolation.rs:807` | `apply_landlock` | `call:libc-syscall-landlock_restrict_self:unknown` | identity self-restriction over held ruleset fd; identity lane | - | OUT |  |
 
 ## 10. What the crate API covers (for the switch-over)
 

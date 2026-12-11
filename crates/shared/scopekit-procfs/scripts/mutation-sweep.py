@@ -879,6 +879,49 @@ fn sweep_s8_sys_comment_zz() {
 }
 '''
 
+# Fix-8 S2 probes: nested `#[cfg(test)]` attribution (F2 hole).
+# Wrapper items keep the attributed construct below depth 0, where
+# the old classifier marked only the next line. The block probe also
+# carries a product call after the block, which must stay product.
+S2_CFG_PROBES = '''
+mod sweep_cfg_wrap_mod_zz {
+    #[cfg(test)]
+    mod sweep_cfg_mod_zz {
+        fn sweep_cfg_mod_inner_zz() {
+            let _sweep = unsafe { libc::readlinkat(libc::AT_FDCWD, c"/proc/sweep_cfg_m".as_ptr(), std::ptr::null_mut(), 0) };
+        }
+    }
+}
+fn sweep_cfg_block_zz() {
+    #[cfg(test)]
+    unsafe {
+        let _sweep = libc::readlinkat(libc::AT_FDCWD, c"/proc/sweep_cfg_b".as_ptr(), std::ptr::null_mut(), 0);
+    }
+    let _sweep = unsafe { libc::faccessat(libc::AT_FDCWD, c"/proc/sweep_cfg_b2".as_ptr(), 0) };
+}
+mod sweep_cfg_wrap_impl_zz {
+    struct SweepCfgImplInner;
+    #[cfg(test)]
+    impl SweepCfgImplInner {
+        fn sweep_cfg_impl_inner_zz() {
+            let _sweep = unsafe { libc::readlinkat(libc::AT_FDCWD, c"/proc/sweep_cfg_i".as_ptr(), std::ptr::null_mut(), 0) };
+        }
+    }
+}
+'''
+
+# (sym, kind): no MISSING line may carry both (test-attributed).
+S2_CFG_ABSENT = [
+    ("sweep_cfg_mod_inner_zz", "call:libc-readlinkat:literal"),
+    ("sweep_cfg_block_zz", "call:libc-readlinkat:literal"),
+    ("sweep_cfg_impl_inner_zz", "call:libc-readlinkat:literal"),
+]
+
+# (sym, kind): MISSING required (product after the cfg block).
+S2_CFG_WANTS = [
+    ("sweep_cfg_block_zz", "call:libc-faccessat:literal"),
+]
+
 S2_TOP_WANTS = [
     ("sweep_b1_readlinkat_zz", "call:libc-readlinkat:literal"),
     ("sweep_b2_exists_zz", "call:exists:literal"),
@@ -996,7 +1039,8 @@ def batch_src2(root):
         anchor = "use crate::attach::{CapturePolicy, Scope, Session};\n"
         assert text.count(anchor) == 1, "S2 run.rs anchor moved"
         with open(fp, "w", encoding="utf-8") as fh:
-            fh.write(text.replace(anchor, anchor + S2_TOP_PROBES))
+            fh.write(text.replace(
+                anchor, anchor + S2_TOP_PROBES + S2_CFG_PROBES))
         # Fix-6 sibling-visibility probe (new crate under shared/).
         sib = os.path.join(work, "crates/shared/sweep_sib_zz/src/lib.rs")
         os.makedirs(os.path.dirname(sib), exist_ok=True)
@@ -1035,6 +1079,18 @@ def batch_src2(root):
                            and f"`{sym}`" in ln
                            for ln in out.splitlines()), \
                 f"batch S2: spurious MISSING for fail-only {sym}"
+        for sym, kind in S2_CFG_ABSENT:
+            assert not any(ln.startswith("  - MISSING row for ")
+                           and "src/run.rs" in ln and f"`{sym}`" in ln
+                           and f"`{kind}`" in ln
+                           for ln in out.splitlines()), \
+                f"batch S2: test-attributed call surfaced for {sym} {kind}"
+        for sym, kind in S2_CFG_WANTS:
+            assert any(ln.startswith("  - MISSING row for ")
+                       and "src/run.rs" in ln and f"`{sym}`" in ln
+                       and f"`{kind}`" in ln
+                       for ln in out.splitlines()), \
+                f"batch S2: no MISSING for product-after-block {sym} {kind}"
         n_unres = sum("libc.syscall(unresolved-number)" in ln
                       for ln in out.splitlines())
         assert n_unres == 5, \
@@ -1046,9 +1102,10 @@ def batch_src2(root):
                 f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 36 red + 4 absence (6 old + 16 top-level "
+        print("batch S2: 37 red + 7 absence (6 old + 16 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
-              "§6a stale + 3 green twins + 1 fail-only)", flush=True)
+              "§6a stale + 1 cfg-product + 3 green twins + 1 fail-only + "
+              "3 cfg-absence)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
                        cwd=root, capture_output=True, timeout=300)

@@ -1348,6 +1348,10 @@ const R071C_EVIDENCE_MAX_GAPS: usize = 4096;
 const R071C_EVIDENCE_MAX_IDENTITIES: usize = 4096;
 const R071C_EVIDENCE_MAX_UNBOUND_ROWS: usize = 4096;
 const R071C_EVIDENCE_OBSERVER_TAIL_BYTES: usize = 512 * 1024;
+/// The privileged runner's per-test evidence dir variable (exported
+/// for every test, uploaded with the shard artifact). One spelling
+/// site, pinned by `shortlived_stream_evidence_env_name_is_pinned`.
+const R071C_EVIDENCE_DIR_ENV: &str = "P11SCOPE_TASK4_EVIDENCE_DIR";
 
 /// Cap a JSON array value to `max` entries, returning (kept, total).
 fn cap_json_array_len(array: &mut Vec<serde_json::Value>, max: usize) -> (usize, usize) {
@@ -1491,10 +1495,12 @@ fn r071c_bucket_line(
 
 /// Write the bounded cell (c) failure-evidence bundle into `evdir`:
 /// the verdict numbers, the owned module slice it compares
-/// (departed_use + unbound_use), the owned live edges, the callers
-/// those reference, the full gap records, the driver child->pid->exe
-/// map, and a bounded observer tail. Best effort per file: failures
-/// print, never fail the cell (the verdict below already failed it).
+/// (departed_use + unbound_use), the owned live edges, the referenced
+/// live callers plus the folded departed identities as their own
+/// typed section, the gap records (owned-module gaps first, then
+/// ambient fill), the driver child->pid->exe map, and a bounded
+/// observer tail. Best effort per file: failures print, never fail
+/// the cell (the verdict below already failed it).
 #[allow(clippy::too_many_arguments)]
 fn write_r071c_failure_evidence(
     tag: &str,
@@ -1642,6 +1648,18 @@ fn write_r071c_failure_evidence(
         .collect();
     let callers_total = callers.len();
     let (callers_kept, _) = cap_json_array_len(&mut callers, R071C_EVIDENCE_MAX_CALLERS);
+    // Folded departed identities are not live caller rows (exited
+    // callers leave `callers[]` for `departed_use`): copy them as
+    // their own typed section so this file stays self-contained
+    // without pretending they are live records.
+    let mut identities = owned
+        .get("departed_use")
+        .and_then(|departed| departed.get("identities"))
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let identities_total = identities.len();
+    let (identities_kept, _) = cap_json_array_len(&mut identities, R071C_EVIDENCE_MAX_IDENTITIES);
     note(
         "r071c-callers.json",
         serde_json::to_string_pretty(&serde_json::json!({
@@ -1650,22 +1668,44 @@ fn write_r071c_failure_evidence(
             "kept": callers_kept,
             "wanted": wanted.into_iter().collect::<Vec<_>>(),
             "callers": callers,
+            "departed_identities_total": identities_total,
+            "departed_identities_kept": identities_kept,
+            "departed_identities": identities,
         }))
         .unwrap_or_default()
         .as_bytes(),
     );
-    let mut gaps = doc
+    let gaps_all = doc
         .get("gaps")
         .and_then(serde_json::Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let gaps_total = gaps.len();
-    let (gaps_kept, _) = cap_json_array_len(&mut gaps, R071C_EVIDENCE_MAX_GAPS);
+    // Relevance first: gaps naming the owned module (typed `module`
+    // field, e.g. its unidentified-caller witness gap) are the
+    // verdict-relevant rows an ambient flood must not crowd out; the
+    // report retains up to 8192+ rows, past this budget.
+    let (relevant, ambient): (Vec<serde_json::Value>, Vec<serde_json::Value>) = gaps_all
+        .into_iter()
+        .partition(|gap| gap.get("module").and_then(serde_json::Value::as_str) == Some(module_id));
+    let gaps_total = relevant.len() + ambient.len();
+    let relevant_total = relevant.len();
+    let mut gaps: Vec<serde_json::Value> =
+        relevant.into_iter().take(R071C_EVIDENCE_MAX_GAPS).collect();
+    let relevant_kept = gaps.len();
+    gaps.extend(
+        ambient
+            .into_iter()
+            .take(R071C_EVIDENCE_MAX_GAPS - relevant_kept),
+    );
+    let gaps_kept = gaps.len();
     note(
         "r071c-gaps.json",
         serde_json::to_string_pretty(&serde_json::json!({
             "total": gaps_total,
             "kept": gaps_kept,
+            "dropped": gaps_total - gaps_kept,
+            "relevant_total": relevant_total,
+            "relevant_kept": relevant_kept,
             "suppressed": doc.get("gaps_suppressed").cloned().unwrap_or(serde_json::Value::Null),
             "gaps": gaps,
         }))
@@ -1701,6 +1741,62 @@ fn write_r071c_failure_evidence(
     for entry in &wrote {
         println!("{tag} evidence: {entry}");
     }
+}
+
+/// Outcome of the cell (c) failure-evidence dispatch: the count was
+/// exact (nothing to write), the bundle was written, or the runner
+/// evidence dir was unset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum R071CEvidenceOutcome {
+    Exact,
+    Written,
+    DirUnset,
+}
+
+/// The cell (c) failure-evidence trigger, separated from process
+/// spawning so unit tests drive the same decision the privileged run
+/// takes: on a count mismatch with a runner evidence dir, write the
+/// bundle; on an exact count write nothing (not even the dir); without
+/// a dir report [`R071CEvidenceOutcome::DirUnset`] for the caller to
+/// explain. The cell passes
+/// `std::env::var_os(R071C_EVIDENCE_DIR_ENV)`; tests pass `Some`/`None`
+/// directly.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_r071c_failure_evidence(
+    tag: &str,
+    evdir: Option<&Path>,
+    doc: &serde_json::Value,
+    owned: &serde_json::Value,
+    module_id: &str,
+    driver_log: &Path,
+    observer_log: &Path,
+    children: u64,
+    expected: u64,
+    departed: u64,
+    departed_callers: u64,
+    live_sum: u64,
+) -> R071CEvidenceOutcome {
+    if departed + live_sum == expected {
+        return R071CEvidenceOutcome::Exact;
+    }
+    let Some(evdir) = evdir else {
+        return R071CEvidenceOutcome::DirUnset;
+    };
+    write_r071c_failure_evidence(
+        tag,
+        evdir,
+        doc,
+        owned,
+        module_id,
+        driver_log,
+        observer_log,
+        children,
+        expected,
+        departed,
+        departed_callers,
+        live_sum,
+    );
+    R071CEvidenceOutcome::Written
 }
 
 /// Cell (c) shape: a 1/s stream of short-lived callers (map, wait for
@@ -1964,25 +2060,27 @@ fn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {
         // Failure evidence first (best effort): the privileged runner
         // uploads `P11SCOPE_TASK4_EVIDENCE_DIR` with the shard artifact,
         // so the compared slices survive the run.
-        match std::env::var_os("P11SCOPE_TASK4_EVIDENCE_DIR") {
-            Some(dir) => write_r071c_failure_evidence(
-                TAG,
-                Path::new(&dir),
-                &doc,
-                owned,
-                &module_id,
-                &driver_log,
-                &obs.log,
-                children,
-                expected_total,
-                departed,
-                departed_callers,
-                live_sum,
-            ),
-            None => println!(
-                "{TAG} evidence: P11SCOPE_TASK4_EVIDENCE_DIR is unset, slices stay in {}",
+        let outcome = dispatch_r071c_failure_evidence(
+            TAG,
+            std::env::var_os(R071C_EVIDENCE_DIR_ENV)
+                .as_deref()
+                .map(Path::new),
+            &doc,
+            owned,
+            &module_id,
+            &driver_log,
+            &obs.log,
+            children,
+            expected_total,
+            departed,
+            departed_callers,
+            live_sum,
+        );
+        if outcome == R071CEvidenceOutcome::DirUnset {
+            println!(
+                "{TAG} evidence: {R071C_EVIDENCE_DIR_ENV} is unset, slices stay in {}",
                 workload.dir.path().display()
-            ),
+            );
         }
         let bucket = r071c_bucket(expected_total, counted, r071c_unbound_entries(owned));
         if bucket == "unbound_use" || bucket == "unbound_use_partial" {
@@ -2567,12 +2665,13 @@ fn cell_durations_fit_the_five_minute_budget() {
 
 /// A planted cell (c) report: departed 7499 of driver 7542, the
 /// missing 43 sitting in module-level `unbound_use` with one
-/// reason code, one host pid and one exe.
+/// reason code, one host pid and one exe. Schema-shaped: the folded
+/// caller lives only in `departed_use.identities[]` (exited callers
+/// leave top-level `callers[]`), and the witness gap carries no pid
+/// (its tgid publishes only as `pid_host` in `unbound_use`).
 fn planted_shortlived_mismatch_doc() -> serde_json::Value {
     serde_json::json!({
         "callers": [
-            {"id": "c1", "pid": 101,
-             "image": {"exe": {"path": "/pool/short_007"}}},
             {"id": "c2", "pid": 999,
              "image": {"exe": {"path": "/usr/bin/ambient"}}},
         ],
@@ -2609,7 +2708,7 @@ fn planted_shortlived_mismatch_doc() -> serde_json::Value {
                          "coverage": {"state": "done", "reason": "-"}}},
         ],
         "gaps": [
-            {"caller": null, "module": "m1", "pid": 1234,
+            {"caller": null, "module": "m1", "pid": null,
              "subject": "used by an unidentified caller image",
              "reason": "caller_exited", "repeats": 1},
         ],
@@ -2701,15 +2800,35 @@ fn shortlived_stream_failure_evidence_writes_every_slice() {
     let callers: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(evdir.join("r071c-callers.json")).unwrap())
             .unwrap();
-    assert_eq!(callers["total_callers"], serde_json::Value::from(2));
-    // Both the live-edged caller and the folded departed caller stay.
-    assert_eq!(callers["kept"], serde_json::Value::from(2));
+    assert_eq!(callers["total_callers"], serde_json::Value::from(1));
+    // Only the live-edged caller is a live record; the folded
+    // departed caller rides the typed identities section instead.
+    assert_eq!(callers["kept"], serde_json::Value::from(1));
+    assert_eq!(callers["wanted"], serde_json::json!(["c1", "c2"]));
+    assert_eq!(
+        callers["departed_identities_total"],
+        serde_json::Value::from(1)
+    );
+    assert_eq!(
+        callers["departed_identities"][0]["caller"],
+        serde_json::Value::from("c1")
+    );
+    assert_eq!(
+        callers["departed_identities"][0]["pid"],
+        serde_json::Value::from(101)
+    );
     let gaps: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(evdir.join("r071c-gaps.json")).unwrap())
             .unwrap();
     assert_eq!(
         gaps["gaps"][0]["subject"],
         serde_json::Value::from("used by an unidentified caller image")
+    );
+    // Witness gaps never carry a pid; the tgid publishes as pid_host.
+    assert!(gaps["gaps"][0]["pid"].is_null(), "{}", gaps["gaps"][0]);
+    assert_eq!(
+        owned_ev["unbound_use"]["executables"][0]["pid_host"],
+        serde_json::Value::from(1234)
     );
     let driver = std::fs::read_to_string(evdir.join("r071c-driver.log")).unwrap();
     assert!(driver.contains("pid=1234 exe=/pool/short_007"), "{driver}");
@@ -2728,11 +2847,14 @@ fn shortlived_stream_failure_evidence_stays_bounded() {
     assert_eq!(cap_json_array_len(&mut three, 4), (3, 3));
     assert_eq!(cap_json_array_len(&mut three, 2), (2, 3));
     // A loaded-runner flood of ambient records collapses to the caps
-    // with totals, through the real writer.
+    // with totals, through the real writer. The owned module's witness
+    // gap sits LAST, past the budget: relevance must still retain it.
     let mut doc = planted_shortlived_mismatch_doc();
-    let gaps: Vec<serde_json::Value> = (0..5000)
+    let owned_gap = doc["gaps"][0].clone();
+    let mut gaps: Vec<serde_json::Value> = (0..5000)
         .map(|n| serde_json::json!({"subject": "ambient", "repeats": 1, "pid": n}))
         .collect();
+    gaps.push(owned_gap);
     doc["gaps"] = serde_json::Value::from(gaps);
     let edges: Vec<serde_json::Value> = (0..5000)
         .map(|_| {
@@ -2769,15 +2891,25 @@ fn shortlived_stream_failure_evidence_stays_bounded() {
     let gaps: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(evdir.join("r071c-gaps.json")).unwrap())
             .unwrap();
-    assert_eq!(gaps["total"], serde_json::Value::from(5000));
+    assert_eq!(gaps["total"], serde_json::Value::from(5001));
     assert_eq!(
         gaps["kept"],
         serde_json::Value::from(R071C_EVIDENCE_MAX_GAPS)
     );
     assert_eq!(
-        gaps["gaps"].as_array().unwrap().len(),
-        R071C_EVIDENCE_MAX_GAPS
+        gaps["dropped"],
+        serde_json::Value::from(5001 - R071C_EVIDENCE_MAX_GAPS)
     );
+    assert_eq!(gaps["relevant_total"], serde_json::Value::from(1));
+    assert_eq!(gaps["relevant_kept"], serde_json::Value::from(1));
+    let kept = gaps["gaps"].as_array().unwrap();
+    assert_eq!(kept.len(), R071C_EVIDENCE_MAX_GAPS);
+    // The decisive module gap survives the flood, first in line.
+    assert_eq!(
+        kept[0]["subject"],
+        serde_json::Value::from("used by an unidentified caller image")
+    );
+    assert_eq!(kept[0]["module"], serde_json::Value::from("m1"));
     let edges: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(evdir.join("r071c-owned-edges.json")).unwrap(),
     )
@@ -2802,4 +2934,95 @@ fn shortlived_stream_failure_evidence_stays_bounded() {
         owned_ev["departed_use"]["evidence_identities_total"],
         serde_json::Value::from(5000)
     );
+}
+
+#[test]
+fn shortlived_stream_evidence_env_name_is_pinned() {
+    // The privileged runner exports exactly this name; any other
+    // spelling silently disables the whole bundle.
+    assert_eq!(R071C_EVIDENCE_DIR_ENV, "P11SCOPE_TASK4_EVIDENCE_DIR");
+}
+
+#[test]
+fn shortlived_stream_evidence_dispatch_writes_only_on_mismatch_with_dir() {
+    let doc = planted_shortlived_mismatch_doc();
+    let (owned, module_id) = inventory_owned_module(&doc, "owned", 11).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let driver_log = tmp.path().join("driver.log");
+    std::fs::write(&driver_log, "CHILD n=1 k=10 expected=43\n").unwrap();
+    let observer_log = tmp.path().join("observer.log");
+    std::fs::write(&observer_log, "p11scope: pass 0: line\n").unwrap();
+    // Mismatch + dir: the planted failure writes the bundle through
+    // the same dispatch the cell uses, with the real numbers.
+    let evdir = tmp.path().join("ev");
+    let outcome = dispatch_r071c_failure_evidence(
+        "R071T",
+        Some(&evdir),
+        &doc,
+        owned,
+        &module_id,
+        &driver_log,
+        &observer_log,
+        162,
+        7542,
+        7499,
+        163,
+        0,
+    );
+    assert_eq!(outcome, R071CEvidenceOutcome::Written);
+    let verdict: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(evdir.join("r071c-verdict.json")).unwrap())
+            .unwrap();
+    assert_eq!(verdict["bucket"], serde_json::Value::from("unbound_use"));
+    assert_eq!(verdict["missing"], serde_json::Value::from(43));
+    // Mismatch + no dir: nothing written, caller told to explain.
+    let outcome = dispatch_r071c_failure_evidence(
+        "R071T",
+        None,
+        &doc,
+        owned,
+        &module_id,
+        &driver_log,
+        &observer_log,
+        162,
+        7542,
+        7499,
+        163,
+        0,
+    );
+    assert_eq!(outcome, R071CEvidenceOutcome::DirUnset);
+    // Exact + dir: nothing written, not even the dir.
+    let evdir_exact = tmp.path().join("ev-exact");
+    let outcome = dispatch_r071c_failure_evidence(
+        "R071T",
+        Some(&evdir_exact),
+        &doc,
+        owned,
+        &module_id,
+        &driver_log,
+        &observer_log,
+        162,
+        7499,
+        7499,
+        163,
+        0,
+    );
+    assert_eq!(outcome, R071CEvidenceOutcome::Exact);
+    assert!(!evdir_exact.exists());
+    // Exact + no dir: the count is checked first.
+    let outcome = dispatch_r071c_failure_evidence(
+        "R071T",
+        None,
+        &doc,
+        owned,
+        &module_id,
+        &driver_log,
+        &observer_log,
+        162,
+        7499,
+        7499,
+        163,
+        0,
+    );
+    assert_eq!(outcome, R071CEvidenceOutcome::Exact);
 }

@@ -388,12 +388,13 @@ pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
 /// into one aggregate row: two incarnations of one owned child (an
 /// exec between them) retire one generation's slots and arm the
 /// next, and the aggregate table must show the function once with
-/// summed counts, not once per generation. Rows for different files
-/// or different counter modes stay apart: sharing a name never
-/// merges two modules, and counts never merge with timing rows.
-/// First-seen order is kept; a merged row keeps the first row's
-/// mode, authorization and module attribution alongside its identity
-/// fields, and sums every counter, bucket and return tally.
+/// summed counts, not once per generation. Rows for different files,
+/// different counter modes or different semantic authorization stay
+/// apart: sharing a name never merges two modules, counts never
+/// merge with timing rows, and unauthorized counts never publish
+/// under an authorized row. First-seen order is kept; a merged row
+/// keeps the first row's mode and module attribution alongside its
+/// identity fields, and sums every counter, bucket and return tally.
 pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
     #[derive(PartialEq, Eq, PartialOrd, Ord)]
     struct Key {
@@ -402,6 +403,7 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
         target: Option<((u64, u64), u64, Option<String>)>,
         file_offset: u64,
         mode: u8,
+        semantic_authorized: bool,
     }
     let mut index: BTreeMap<Key, usize> = BTreeMap::new();
     let mut merged: Vec<SlotReport> = Vec::with_capacity(reports.len());
@@ -415,6 +417,7 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
                 .map(|target| (target.dev, target.ino, target.sha256.clone())),
             file_offset: report.file_offset,
             mode: report.mode as u8,
+            semantic_authorized: report.semantic_authorized,
         };
         let Some(position) = index.get(&key).copied() else {
             index.insert(key, merged.len());
@@ -1716,7 +1719,6 @@ mod tests {
     /// and one without) stays two rows, so unauthorized counts are
     /// never published under an authorized row.
     #[test]
-    #[ignore = "wrong-data B72: 0.8.x urgent candidate"]
     fn merge_slot_reports_keeps_authorized_and_unauthorized_rows_apart() {
         let mut authorized =
             merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));

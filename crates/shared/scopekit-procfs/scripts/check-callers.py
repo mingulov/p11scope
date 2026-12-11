@@ -2385,27 +2385,68 @@ class FileModel:
             self.test_spans.append((i + 1, self._attr_extent(j)))
 
     def _attr_extent(self, j0):
-        """1-based end line of the item/statement starting at 0-based j0."""
+        """1-based end line of the item/statement starting at 0-based j0.
+
+        Delimiter scan over masked text (strings/comments blanked):
+        a `{` at relative depth zero opens a block body (extent runs
+        through the matching `}`); a `;` or `,` at relative depth zero
+        ends an item/statement/field/variant/arm. A closing delimiter
+        at relative zero (trailing field without comma) ends at its
+        line. Fallbacks mark minimally (single line): under-marking
+        surfaces as a loud MISSING row, over-marking would hide one.
+        """
         off = 0
         for k in range(j0):
             off += len(self.masked_lines[k]) + 1
-        obrace = self.masked.find("{", off)
-        osemi = self.masked.find(";", off)
-        if obrace != -1 and (osemi == -1 or obrace < osemi):
-            rel = 0
-            for b, ln in self._brace_toks:
-                if ln < j0:
-                    continue
-                if b == "{":
-                    rel += 1
-                else:
-                    rel -= 1
-                    if rel == 0:
-                        return ln + 1
-            return j0 + 1
-        if osemi != -1:
-            return self.masked.count("\n", 0, osemi) + 1
+        line = j0 + 1
+        paren = brack = brace = 0
+        i, n = off, len(self.masked)
+        while i < n:
+            c = self.masked[i]
+            if c == "\n":
+                line += 1
+            elif c == "(":
+                paren += 1
+            elif c == "[":
+                brack += 1
+            elif c == "{":
+                if paren == 0 and brack == 0 and brace == 0:
+                    return self._brace_close(line - 1)
+                brace += 1
+            elif c in ";,":
+                if paren == 0 and brack == 0 and brace == 0:
+                    return line
+            elif c == ")":
+                if paren == 0:
+                    return line
+                paren -= 1
+            elif c == "]":
+                if brack == 0:
+                    return line
+                brack -= 1
+            elif c == "}":
+                if brace == 0:
+                    return line
+                brace -= 1
+            i += 1
         return j0 + 1
+
+    def _brace_close(self, open_lno0):
+        """1-based line of the `}` matching the `{` at 0-based line.
+
+        Walks the shared brace token stream; falls back to the open
+        line itself when unbalanced (minimal marking)."""
+        rel = 0
+        for b, ln in self._brace_toks:
+            if ln < open_lno0:
+                continue
+            if b == "{":
+                rel += 1
+            else:
+                rel -= 1
+                if rel == 0:
+                    return ln + 1
+        return open_lno0 + 1
 
     def is_test_line(self, lno):
         if TEST_PATH.search(self.path):

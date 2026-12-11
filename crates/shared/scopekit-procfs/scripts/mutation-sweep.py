@@ -28,7 +28,9 @@ deltas: baseline+dump, D, D1F, A, D2F, D2G, D2H, M, S2, E, C);
 `--skip-src` skips batch S on a dirty tree. Exit 0 iff every mutant
 is red.
 """
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -946,6 +948,37 @@ def allowlist_mutants(cwd):
     cc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cc)
     assert cc.LIBC_NONFS_ALLOW, "allowlist empty: nothing to sweep"
+    # Every entry must have a live call site in the dumped facts: a
+    # siteless (preventive) pin can never be killed by its drop mutant,
+    # so it would pass the sweep silently. A future site fails closed
+    # by design, which is when it gets judged. Test lines are
+    # over-approximated here (counted as live); a test-only entry
+    # still fails loudly below via its absent marker.
+    assert FACTS and os.path.isfile(FACTS), \
+        "delta dump missing: run the green check first"
+    with open(FACTS, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    live = set()
+    for f in doc.get("files", []):
+        for c in f.get("calls", []):
+            if c.get("form") == "method":
+                continue
+            res = c.get("resolved") or []
+            if res[:1] != ["libc"]:
+                continue
+            if res == ["libc", "syscall"]:
+                args = c.get("args", [])
+                if args:
+                    m = re.search(r"SYS_[A-Za-z0-9_]+",
+                                  args[0].get("text", ""))
+                    if m:
+                        live.add("libc.syscall." + m.group(0))
+                continue
+            live.add(".".join(res))
+    for key in cc.LIBC_NONFS_ALLOW:
+        assert key in live, (
+            f"allowlist entry {key} has no live call site in the "
+            f"dumped facts: remove it (a future site fails closed)")
     out = []
     for i, key in enumerate(sorted(cc.LIBC_NONFS_ALLOW)):
         reason = cc.LIBC_NONFS_ALLOW[key]

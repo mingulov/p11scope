@@ -430,9 +430,6 @@ LIBC_NONFS_ALLOW = {
     "libc.syscall.SYS_setgroups": "identity, no paths",
     "libc.syscall.SYS_setresgid": "identity, no paths",
     "libc.syscall.SYS_setresuid": "identity, no paths",
-    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": "sandbox ruleset fd, no paths",
-    "libc.syscall.SYS_LANDLOCK_ADD_RULE": "sandbox rule over fds, no path operands",
-    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": "sandbox self-restriction, no paths",
 }
 
 # #: Project-owned wrappers of the read APIs, found in the extractor
@@ -4304,10 +4301,10 @@ def main():
                                 or syskey in LIBC_NONFS_ALLOW):
                             continue
                         show = syskey if syskey is not None else \
-                            "unresolved-number"
+                            "libc.syscall(unresolved-number)"
                         if fm.is_test_line(c["line"]):
                             continue
-                        fail(f"unlisted libc call libc.syscall({show}) at "
+                        fail(f"unlisted libc call {show} at "
                              f"{_path}:{c['line']} (judge: pin in "
                              f"LIBC_NONFS_ALLOW, or RESOLVED_API + row)")
                         continue

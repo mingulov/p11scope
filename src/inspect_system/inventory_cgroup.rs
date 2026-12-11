@@ -1453,6 +1453,9 @@ mod tests {
             crate::inventory_capture::CollectionOutcome::Abandoned(_) => {
                 panic!("a healthy collection completes without a stop or deadline")
             }
+            crate::inventory_capture::CollectionOutcome::SpawnFailed => {
+                panic!("the cgroup wait never refuses a spawn: it reports Spawn")
+            }
         };
         if stage == "final_pre_read" {
             let before = collection.work.budget.lock().unwrap().used.membership_bytes;

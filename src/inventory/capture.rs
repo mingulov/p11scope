@@ -2912,12 +2912,16 @@ pub(crate) enum CollectionAbandonCause {
     OperatorStop,
 }
 
-/// What a collection wait concluded: the worker's value, or an abandonment.
-/// An abandoned worker was detached (never joined while wedged) and keeps
-/// running; its late send fails silently once the wait is gone.
+/// What a collection wait concluded: the worker's value, an abandonment,
+/// or a refusal to start. An abandoned worker was detached (never joined
+/// while wedged) and keeps running; its late send fails silently once the
+/// wait is gone. A refused collection never started: its worker thread
+/// could not be spawned, so the job never ran anywhere (never inline on
+/// the loop thread, where a trigger landing mid-run could not abandon it).
 pub(crate) enum CollectionOutcome<T> {
     Completed(T),
     Abandoned(CollectionAbandonCause),
+    SpawnFailed,
 }
 
 /// The subject of the scope gap a run stages when it abandons a wedged
@@ -2943,6 +2947,21 @@ fn abandoned_collection_reason(
              progress for {bound:?}, so this pass was abandoned"
         ),
     }
+}
+
+/// The subject of the scope gap a run stages when a pass collection never
+/// started: no worker thread could be spawned, so the job never ran and the
+/// run published prior passes without it.
+pub(crate) const SPAWN_FAILED_COLLECTION_SUBJECT: &str =
+    "collection abandoned (worker spawn failed)";
+
+/// The spawn-refusal gap reason: the pass index and the consequence.
+/// Deterministic (no wall times, no OS error text) so twins pin it exactly.
+fn spawn_failed_collection_reason(pass: u64) -> String {
+    format!(
+        "pass {pass} collection never started: the worker thread could not be \
+         spawned, so this pass was abandoned"
+    )
 }
 
 /// The abandonment trigger active now, if any: an operator stop wins over a
@@ -3038,6 +3057,7 @@ fn collect_job_off_thread(
                     CollectionOutcome::Completed(CollectedPass::Legacy(collected.map(Box::new)))
                 }
                 CollectionOutcome::Abandoned(cause) => CollectionOutcome::Abandoned(cause),
+                CollectionOutcome::SpawnFailed => CollectionOutcome::SpawnFailed,
             }
         }
         CollectJob::Cgroup {
@@ -3061,6 +3081,9 @@ fn collect_job_off_thread(
                         CollectionOutcome::Completed(CollectedPass::Cgroup(collected.map(Box::new)))
                     }
                     CollectionOutcome::Abandoned(cause) => CollectionOutcome::Abandoned(cause),
+                    CollectionOutcome::SpawnFailed => {
+                        unreachable!("cgroup spawn failures surface as Completed(Err)")
+                    }
                 }
             }
             Err(failure) => CollectionOutcome::Completed(CollectedPass::Cgroup(Err(failure))),
@@ -3365,6 +3388,9 @@ pub(crate) fn collect_off_thread<T: Send + 'static>(
         CollectionOutcome::Completed(value) => value,
         CollectionOutcome::Abandoned(_) => {
             unreachable!("no stop or deadline can trigger abandonment")
+        }
+        CollectionOutcome::SpawnFailed => {
+            unreachable!("the unarmed wait inlines on spawn failure")
         }
     }
 }
@@ -4612,6 +4638,10 @@ where
     // A pass collection abandoned mid-loop (B1/B121): the terminal path
     // publishes its named gap instead of the zero-pass diagnostic (whose
     // generic text would contradict the abandonment's own record).
+    // Set when a pass collection neither completed nor was discarded: the
+    // worker was abandoned (wedged past a trigger), or no worker could be
+    // spawned at all. Either way the run staged that pass's own gap, so the
+    // terminal suppresses the generic zero-pass text and publishes the gap.
     let mut abandoned_collection = false;
     // The zero-pass diagnostic's inputs, hoisted out of the loop body:
     // completed passes, the first latch's cause, completed collections
@@ -4760,6 +4790,25 @@ where
                 );
                 let collected = match outcome {
                     CollectionOutcome::Completed(collected) => collected,
+                    CollectionOutcome::SpawnFailed => {
+                        // No worker ever existed: the pass collection never
+                        // started, so there is nothing to detach. Refuse with
+                        // a named gap and end the run with prior passes (never
+                        // run the job inline on the loop thread, where a
+                        // trigger landing mid-run could not abandon it).
+                        abandoned_collection = true;
+                        driver.host().note_scope_gap(
+                            SPAWN_FAILED_COLLECTION_SUBJECT.into(),
+                            spawn_failed_collection_reason(passes),
+                        );
+                        if let Some(control) = &control {
+                            latch_collection_stop(control, clock);
+                        } else {
+                            driver.host().stop_coordinator();
+                            stop_latched = true;
+                        }
+                        break;
+                    }
                     CollectionOutcome::Abandoned(cause) => {
                         // B1/B121: the worker wedged past a stop plus the
                         // grace, or past the deadline without progress for
@@ -7244,6 +7293,7 @@ mod wedged_collection_tests {
         progress: CollectionProgress,
         stall_window: Duration,
         timeout: Duration,
+        fail_spawn: bool,
     ) -> (bool, WedgeOutcome) {
         let done = Arc::new(AtomicBool::new(false));
         let record = Arc::new(std::sync::Mutex::new(None));
@@ -7279,25 +7329,34 @@ mod wedged_collection_tests {
                 };
                 // The stall-window override must be set on this thread: the
                 // no-progress window is thread-local and the run lives here.
+                // So must the spawn-failure injection: the wait reads it on
+                // this same thread before spawning the pass worker.
                 let outcome = collection_stall_window_test::with_window(stall_window, || {
-                    run_classic_finalizing(
-                        &mut driver,
-                        None::<NativeLane<WedgeLane>>,
-                        &clock,
-                        None,
-                        &mut |_, point| {
-                            match point {
-                                Publish::Pass { .. } => {
-                                    pass_markers.fetch_add(1, Ordering::SeqCst);
+                    let mut run = || {
+                        run_classic_finalizing(
+                            &mut driver,
+                            None::<NativeLane<WedgeLane>>,
+                            &clock,
+                            None,
+                            &mut |_, point| {
+                                match point {
+                                    Publish::Pass { .. } => {
+                                        pass_markers.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                    Publish::Stop { .. } => {
+                                        stop_markers.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                    Publish::Retiring { .. } => {}
                                 }
-                                Publish::Stop { .. } => {
-                                    stop_markers.fetch_add(1, Ordering::SeqCst);
-                                }
-                                Publish::Retiring { .. } => {}
-                            }
-                            Ok(())
-                        },
-                    )
+                                Ok(())
+                            },
+                        )
+                    };
+                    if fail_spawn {
+                        worker_spawn_test::fail_next(run)
+                    } else {
+                        run()
+                    }
                 });
                 *record.lock().unwrap() = Some(WedgeOutcome {
                     error: outcome.error.as_ref().map(|error| format!("{error:#}")),
@@ -7356,6 +7415,7 @@ mod wedged_collection_tests {
             CollectionProgress::new(),
             Duration::from_millis(100),
             Duration::from_secs(3),
+            false,
         );
         assert!(
             in_time,
@@ -7403,6 +7463,7 @@ mod wedged_collection_tests {
             CollectionProgress::new(),
             Duration::from_millis(100),
             Duration::from_secs(3),
+            false,
         );
         assert!(
             in_time,
@@ -7461,6 +7522,7 @@ mod wedged_collection_tests {
             CollectionProgress::new(),
             Duration::from_millis(100),
             Duration::from_secs(3),
+            false,
         );
         assert!(
             in_time,
@@ -7520,6 +7582,7 @@ mod wedged_collection_tests {
             // the wait open, never race the window.
             Duration::from_secs(5),
             Duration::from_secs(5),
+            false,
         );
         assert!(in_time, "the progressing run finishes");
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
@@ -7570,6 +7633,7 @@ mod wedged_collection_tests {
             // Unread on the stop path (the short grace rules instead).
             Duration::from_millis(100),
             Duration::from_secs(5),
+            false,
         );
         assert!(in_time, "the stop abandons the progressing worker");
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
@@ -7759,5 +7823,119 @@ mod wedged_collection_tests {
             matches!(outcome, CollectionOutcome::Completed(7)),
             "spawn failure without a trigger runs inline"
         );
+    }
+
+    #[test]
+    fn direct_spawn_failure_refuses_without_running_inline() {
+        // A spawn failure must never run the job inline on the loop
+        // thread: a trigger landing mid-inline-run could not abandon it.
+        // Refuse at once, even with no trigger pending at spawn time.
+        let (read_fd, write) = blocking_pipe();
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(AtomicBool::new(false));
+        // A stop lands mid-run: the refusal must not depend on the
+        // trigger being already pending when the spawn fails.
+        let stopper = std::thread::spawn({
+            let stop_flag = Arc::clone(&stop_flag);
+            move || {
+                std::thread::sleep(Duration::from_millis(50));
+                stop_flag.store(true, Ordering::SeqCst);
+            }
+        });
+        let outcome = collect_with_timeout(Duration::from_secs(3), {
+            let ran = Arc::clone(&ran);
+            let stop_flag = Arc::clone(&stop_flag);
+            move || {
+                worker_spawn_test::fail_next(move || {
+                    let stop_flag = Arc::clone(&stop_flag);
+                    collect_off_thread_with_deadline(
+                        move || {
+                            ran.store(true, Ordering::SeqCst);
+                            block_on_pipe(read_fd);
+                            7
+                        },
+                        Duration::from_millis(1),
+                        &mut || {},
+                        None,
+                        &move || stop_flag.load(Ordering::SeqCst),
+                        Duration::from_millis(50),
+                        Duration::from_millis(50),
+                        &CollectionProgress::new(),
+                    )
+                })
+            }
+        });
+        stopper.join().unwrap();
+        drop(write);
+        let outcome = outcome.expect("the wait stays bounded past a mid-run stop");
+        assert!(
+            matches!(outcome, CollectionOutcome::SpawnFailed),
+            "spawn failure refuses without running inline"
+        );
+        assert!(!ran.load(Ordering::SeqCst), "the wedged job never ran");
+    }
+
+    #[test]
+    fn spawn_failure_at_pass0_refuses_with_a_named_gap() {
+        // The run-loop twin: a pass-0 spawn failure publishes prior
+        // passes (none here) with the named spawn gap and ends the run
+        // with output; the job never runs anywhere.
+        let (_read_fd, write) = blocking_pipe();
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(AtomicBool::new(false));
+        let script = {
+            let ran = Arc::clone(&ran);
+            Arc::new(move || {
+                ran.store(true, Ordering::SeqCst);
+            })
+        };
+        let (in_time, outcome) = run_wedged(
+            script,
+            None,
+            stop_flag,
+            write,
+            CollectionProgress::new(),
+            Duration::from_millis(100),
+            Duration::from_secs(3),
+            true,
+        );
+        assert!(in_time, "the refused run finishes");
+        assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        assert_eq!(outcome.collects, 1);
+        assert_eq!(outcome.applies, 0, "the refused pass never applies");
+        assert_eq!(
+            outcome.commits, 1,
+            "the terminal commit publishes the spawn gap"
+        );
+        assert_eq!(outcome.pass_markers, 0);
+        assert_eq!(
+            outcome.stop_markers, 1,
+            "the terminal marker streams the gap"
+        );
+        assert_eq!(outcome.stops, 1, "the host stops exactly once");
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "the collection job never ran anywhere"
+        );
+        assert_eq!(
+            outcome.gaps,
+            vec![(
+                "collection abandoned (worker spawn failed)".to_string(),
+                "pass 0 collection never started: the worker thread could not be \
+                 spawned, so this pass was abandoned"
+                    .to_string()
+            )],
+        );
+    }
+
+    #[test]
+    fn plain_collect_runs_inline_on_spawn_failure() {
+        // The statically-unarmed wait keeps the inline fallback: with no
+        // deadline and a never-true stop, no trigger can ever arrive, so
+        // running here is exactly a direct call.
+        let outcome = worker_spawn_test::fail_next(|| {
+            collect_off_thread(|| 7, Duration::from_millis(1), &mut || {})
+        });
+        assert_eq!(outcome, 7, "the unarmed wait still runs inline");
     }
 }

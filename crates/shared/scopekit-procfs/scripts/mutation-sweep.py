@@ -598,10 +598,9 @@ D2 = [
      "                if True:\n"
      "                    continue\n",
      ["EXTRA", "call:opaque"]),
-    ("D06", CHECKER,
-     '    "libc.read",\n',
-     "",
-     ["unlisted libc call libc.read at", "call:libc-unknown"]),
+    # D06 retired: libc.read rows in RESOLVED_API now (signature
+    # rule), so the STD_HELD_API drop has no old-string; D79 (drop),
+    # 17 rows, and D95 (position) carry its killing power.
     ("D07", CHECKER,
      '    ("crates/devtools/call-extract/src/extract.rs", "extract_file", "call:read"): (\n'
      '        1, "reads argv-given source files only",\n'

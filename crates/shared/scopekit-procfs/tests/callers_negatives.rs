@@ -403,3 +403,112 @@ fn empty_p11_call_extract_refuses_without_building() {
         "an explicitly empty prebuilt path must not trigger a nested build"
     );
 }
+
+/// A prebuilt extractor stand-in: echoes every input file back with
+/// empty docs, except the one DEVTOOLS_READS call the checker
+/// demands (extract.rs:extract_file:call:read, count 1) at a line
+/// inside a real `fn extract_file` in the fake root.
+struct StubExtractor {
+    path: PathBuf,
+}
+
+impl StubExtractor {
+    fn create(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "p11-stubextract-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("stub dir");
+        let path = dir.join("call-extract");
+        std::fs::write(
+            &path,
+            concat!(
+                "#!/usr/bin/env python3\n",
+                "import json, sys\n",
+                "files = []\n",
+                "for p in sys.argv[5:]:\n",
+                "    calls = []\n",
+                "    if p.endswith('src/extract.rs'):\n",
+                "        calls = [{'line': 4, 'col': 1, 'enclosing': 'extract_file',\n",
+                "                  'form': 'call', 'segments': ['std', 'fs', 'read'],\n",
+                "                  'resolved': ['std', 'fs', 'read'],\n",
+                "                  'resolution': 'resolved', 'receiver_text': None,\n",
+                "                  'receiver_idents': [], 'receiver_simple': None,\n",
+                "                  'args': [{'text': 'argv_path',\n",
+                "                            'idents': ['argv_path'],\n",
+                "                            'is_bare_str': False}]}]\n",
+                "    files.append({'path': p, 'defs': [], 'fns': [],\n",
+                "                  'calls': calls, 'macros': [], 'error': None})\n",
+                "print(json.dumps({'schema': 1, 'files': files}))\n",
+            ),
+        )
+        .expect("write stub");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perm = std::fs::metadata(&path)
+                .expect("stub stat")
+                .permissions();
+            perm.set_mode(0o755);
+            std::fs::set_permissions(&path, perm).expect("chmod stub");
+        }
+        Self { path }
+    }
+}
+
+impl Drop for StubExtractor {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.path.parent().expect("stub dir"));
+    }
+}
+
+#[test]
+fn valid_p11_call_extract_is_accepted_without_building() {
+    let (script, _root) = script_and_root();
+    let fake = FakeRoot::create("valid");
+    let tool_src = fake
+        .root
+        .join("crates/devtools/call-extract/src");
+    std::fs::write(
+        tool_src.join("extract.rs"),
+        "fn extract_file() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n}\n",
+    )
+    .expect("fake extract.rs");
+    let stub = StubCargo::create("valid");
+    let extractor = StubExtractor::create("valid");
+    let out = Command::new("timeout")
+        .arg("900")
+        .arg("python3")
+        .arg("-I")
+        .arg(&script)
+        .arg("--emit-records")
+        .arg(&fake.root)
+        .env("PATH", stub.path_with_stub())
+        .env("P11_CALL_EXTRACT", &extractor.path)
+        .output()
+        .expect("run check-callers.py");
+    let combined = combined_of(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a valid prebuilt extractor must be accepted, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("# 0 records"),
+        "empty extraction must report zero records, got:\n{combined}"
+    );
+    assert!(
+        !combined.contains("FAIL"),
+        "acceptance must print no refusal, got:\n{combined}"
+    );
+    assert!(
+        !combined.contains("Traceback"),
+        "acceptance, not a traceback, got:\n{combined}"
+    );
+    assert!(
+        !stub.log.exists(),
+        "a valid prebuilt path must not trigger a nested build"
+    );
+}

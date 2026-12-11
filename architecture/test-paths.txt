@@ -39,7 +39,9 @@ src/first_use_probe/native.rs
 src/fixture_guard.rs
 src/run/root_fence_runtime.rs
 src/test_alloc.rs
+src/test_support/fn_prefix.rs
 src/test_support/isolation.rs
+src/test_support/item_pins.rs
 src/test_support/split_sources.rs
 src/test_support/split_sources/modmap.rs
 src/test_support/split_sources/scan.rs

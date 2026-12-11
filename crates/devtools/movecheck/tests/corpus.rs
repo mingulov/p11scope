@@ -127,6 +127,12 @@ edit_kinds! {
     FmtReflowMatchArms,
     FmtReflowMultilineString,
     FmtReflowMethod,
+    PathSiblingModRs,
+    PathNestedFlat,
+    PathNestedDepth2,
+    PathNestedModRs,
+    PathNestedTestsRoot,
+    PathLoaderTolerated,
     // Forbidden edits: `verify_files` must report violations.
     ChangedBody,
     ChangedString,
@@ -256,6 +262,13 @@ edit_kinds! {
     EncodedSpacedPath,
     PlainSpacedString,
     RefusalExternEncodedAttr,
+    PathSiblingFooRsMiss,
+    PathNestedMiss,
+    PathNestedPub,
+    PathNestedTestsOutShape,
+    PathNaturalNested,
+    PathPlantedChange,
+    PathNestedChildUse,
     // Refused constructs and errors.
     RefusalInlineInnerAttr,
     RefusalMalformedPath,
@@ -269,6 +282,11 @@ edit_kinds! {
     RefusalMacroDefStaysInRoot,
     RefusalVisPubInUnprovable,
     RefusalMacroDefSwap,
+    RefusalNestedSuper,
+    RefusalPathEscape,
+    RefusalPathOnInline,
+    RefusalPathOnItem,
+    RefusalPathInMacro,
 }
 
 /// Display name per kind. Deliberately exhaustive with no wildcard: adding
@@ -369,6 +387,12 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::FmtReflowMatchArms => "FmtReflowMatchArms",
         EditKind::FmtReflowMultilineString => "FmtReflowMultilineString",
         EditKind::FmtReflowMethod => "FmtReflowMethod",
+        EditKind::PathSiblingModRs => "PathSiblingModRs",
+        EditKind::PathNestedFlat => "PathNestedFlat",
+        EditKind::PathNestedDepth2 => "PathNestedDepth2",
+        EditKind::PathNestedModRs => "PathNestedModRs",
+        EditKind::PathNestedTestsRoot => "PathNestedTestsRoot",
+        EditKind::PathLoaderTolerated => "PathLoaderTolerated",
         EditKind::ChangedBody => "ChangedBody",
         EditKind::ChangedString => "ChangedString",
         EditKind::ChangedDoc => "ChangedDoc",
@@ -496,6 +520,13 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::EncodedSpacedPath => "EncodedSpacedPath",
         EditKind::PlainSpacedString => "PlainSpacedString",
         EditKind::RefusalExternEncodedAttr => "RefusalExternEncodedAttr",
+        EditKind::PathSiblingFooRsMiss => "PathSiblingFooRsMiss",
+        EditKind::PathNestedMiss => "PathNestedMiss",
+        EditKind::PathNestedPub => "PathNestedPub",
+        EditKind::PathNestedTestsOutShape => "PathNestedTestsOutShape",
+        EditKind::PathNaturalNested => "PathNaturalNested",
+        EditKind::PathPlantedChange => "PathPlantedChange",
+        EditKind::PathNestedChildUse => "PathNestedChildUse",
         EditKind::RefusalInlineInnerAttr => "RefusalInlineInnerAttr",
         EditKind::RefusalMalformedPath => "RefusalMalformedPath",
         EditKind::RefusalEmptyPath => "RefusalEmptyPath",
@@ -508,6 +539,11 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RefusalMacroDefStaysInRoot => "RefusalMacroDefStaysInRoot",
         EditKind::RefusalVisPubInUnprovable => "RefusalVisPubInUnprovable",
         EditKind::RefusalMacroDefSwap => "RefusalMacroDefSwap",
+        EditKind::RefusalNestedSuper => "RefusalNestedSuper",
+        EditKind::RefusalPathEscape => "RefusalPathEscape",
+        EditKind::RefusalPathOnInline => "RefusalPathOnInline",
+        EditKind::RefusalPathOnItem => "RefusalPathOnItem",
+        EditKind::RefusalPathInMacro => "RefusalPathInMacro",
     }
 }
 
@@ -939,11 +975,10 @@ fn counts() {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses, including the R4
-        // decl form a path-loaded root requires. Such splits are
-        // unverifiable until the loader is modeled.
-        path_loaded: &["src/parent.rs"], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the `#[path]` form a path-loaded
+        // root requires validates like the plain form elsewhere.
+        path_loaded: &["src/parent.rs"], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
         must_mention: None,
     },
     Case {
@@ -980,11 +1015,10 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses, including the R4
-        // decl form a path-loaded root requires. Such splits are
-        // unverifiable until the loader is modeled.
-        path_loaded: &["src/parent.rs"], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the `#[path]` form a path-loaded
+        // root requires validates like the plain form elsewhere.
+        path_loaded: &["src/parent.rs"], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -1021,11 +1055,10 @@ fn works() {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses, including the R4
-        // decl form a tests root requires. Such splits are
-        // unverifiable until the loader is modeled.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the `#[path]` form a tests root
+        // requires validates like the plain form elsewhere.
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: None,
     },
     Case {
@@ -2150,9 +2183,9 @@ fn helper() -> u32 {
             ("src/a.rs", "#[path = \"b.rs\"]\nmod b;\n\npub fn a() -> u32 {\n    1\n}\n"),
             ("src/b.rs", "pub fn b() -> u32 {\n    2\n}\n"),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
+        // The loader is modeled: naming an existing file from a new
+        // declaration is a module-structure change.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
         allowed: &[],
         must_mention: None,
     },
@@ -2781,9 +2814,9 @@ fn works() {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
+        // The loader is modeled: the beside-the-root target is
+        // outside the root's flat child directory and off the stem.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::HeaderInvalid, ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged]),
         allowed: &[],
         must_mention: None,
     },
@@ -2850,11 +2883,11 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
-        must_mention: None,
+        // The loader is modeled: the `#[path]` value resolves to the
+        // tied child, but an ordinary root requires the plain form.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("expected mod child;"),
     },
     Case {
         kind: EditKind::WrongFormPlainInTests, name: "plain-decl-in-tests-root",
@@ -2923,11 +2956,11 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &["src/parent.rs"], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
-        must_mention: None,
+        // The loader is modeled: the `#[path]` value resolves to the
+        // tied file, but its stem is not the declared name.
+        path_loaded: &["src/parent.rs"], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("resolving to"),
     },
     Case {
         kind: EditKind::CommentDroppedSafety, name: "dropped-safety-comment",
@@ -3355,9 +3388,9 @@ fn helper() -> u32 {
             ("src/a.rs", "#[path = \"other.rs\"]\nmod sub;\n\npub fn a() -> u32 {\n    1\n}\n"),
             ("src/other.rs", "pub fn o() -> u32 {\n    0\n}\n"),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
+        // The loader is modeled: retargeting a declaration onto an
+        // existing file is a module-structure change.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
         allowed: &[],
         must_mention: None,
     },
@@ -3913,10 +3946,11 @@ fn fb() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &["src/parent.rs"], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the `#[path]` sibling validates
+        // while the plain declaration in a path-loaded root misses
+        // beside the root and leaves its child undeclared.
+        path_loaded: &["src/parent.rs"], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader, AllowedKind::NewFileHeader, AllowedKind::RecipeModule],
         must_mention: None,
     },
     Case {
@@ -4021,11 +4055,10 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses, including the R4
-        // decl form a tests root requires. Such splits are
-        // unverifiable until the loader is modeled.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the `#[path]` form a tests root
+        // requires validates like the plain form elsewhere.
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: None,
     },
     Case {
@@ -4096,10 +4129,11 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the retargeted declaration resolves
+        // to the tied child, but an ordinary root requires plain form,
+        // and the base plain declaration has no twin.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged, ViolationKind::Missing]),
+        allowed: &[AllowedKind::NewFileHeader],
         must_mention: None,
     },
     Case {
@@ -4769,9 +4803,10 @@ pub(in crate::engine) fn secret() -> u32 {
 }
 "#),
         ],
-        // Round 3: the token scan refuses on the fixture's `#[path]`
-        // before the parent proof runs.
-        path_loaded: &["src/engine/parent.rs"], expect: Expect::Refusal("#[path]"),
+        // The loader is modeled: the `#[path]` declaration validates
+        // and the parent proof runs, refusing on the unprovable
+        // `#[path]`-loaded parent.
+        path_loaded: &["src/engine/parent.rs"], expect: Expect::Refusal("cannot prove the parent module"),
         allowed: &[],
         must_mention: None,
     },
@@ -4806,11 +4841,10 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses, including the R4
-        // decl form a path-loaded root requires. Such splits are
-        // unverifiable until the loader is modeled.
-        path_loaded: &["src/parent.rs"], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the multiline `#[path]` form a
+        // path-loaded root requires validates like the plain form.
+        path_loaded: &["src/parent.rs"], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: None,
     },
     Case {
@@ -5065,11 +5099,12 @@ pub(in crate) fn secret() -> u32 {
 }
 "#),
         ],
-        // Round 3: the token scan refuses on the fixture's `#[path]`
-        // before visibility is compared.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
-        must_mention: None,
+        // The loader is modeled: the `#[path]` declaration validates
+        // and the facade matches, but a tests root has no parent
+        // module, so the `pub(super)` widening is rejected.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::NewFileHeader, AllowedKind::RecipeModule, AllowedKind::Facade],
+        must_mention: Some("pub(super) -> pub(in crate)"),
     },
     Case {
         kind: EditKind::CommentAfterRawHashes, name: "raw-hash-comment-edit",
@@ -5113,9 +5148,9 @@ fn works() {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &[], expect: Expect::Refusal("#[path]"),
+        // The loader is modeled: the nested target is outside the
+        // root's flat child directory and off the stem.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::HeaderInvalid, ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged]),
         allowed: &[],
         must_mention: None,
     },
@@ -5149,10 +5184,10 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        // Round 3: any `#[path]` anywhere refuses before declarations
-        // are validated.
-        path_loaded: &["src/parent.rs"], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the `..` target resolves away from
+        // the tied child, which stays undeclared.
+        path_loaded: &["src/parent.rs"], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
         must_mention: None,
     },
     Case {
@@ -6346,7 +6381,7 @@ fn it_adds() {
     },
     // Round 3: any `#[path]` anywhere is refused.
     Case {
-        kind: EditKind::RefusalPathAnywhere, name: "path-anywhere-refused",
+        kind: EditKind::RefusalPathAnywhere, name: "path-misses-tied-child",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 fn helper() -> u32 {
@@ -6375,14 +6410,17 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &["src/parent.rs"], expect: Expect::Refusal("#[path]"),
-        allowed: &[],
+        // The loader is modeled: the value resolves away from the
+        // tied child, which stays undeclared.
+        path_loaded: &["src/parent.rs"], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
         must_mention: None,
     },
-    // Round 3: Devin's R4 trap with an absolute loader: lib.rs loads
+    // Devin's R4 trap with an absolute loader: lib.rs loads
     // the root from an absolute path, an unrelated sibling child.rs
-    // exists, and the split adds a plain `mod child;`. The shape scan
-    // refuses on the loader before any declaration is validated.
+    // exists, and the split adds a plain `mod child;`. The absolute
+    // value is unresolvable, so the query refuses on the loader
+    // before any declaration is validated.
     Case {
         kind: EditKind::RefusalPathAbsolute, name: "path-absolute-refused",
         base: &[
@@ -7996,6 +8034,641 @@ impl Fixture {
         allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
         must_mention: None,
     },
+    // A sibling `#[path]` value in a `mod.rs` root resolves beside the
+    // file, which is also the root's flat child directory.
+    Case {
+        kind: EditKind::PathSiblingModRs, name: "path-sibling-in-mod-rs",
+        base: &[("src/a/mod.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/a/mod.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "child.rs"]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/a/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/a/mod.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &["src/a/mod.rs"], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // A nested `#[path]` declaration resolves against the nested module
+    // directory (`src/parent/m/` here), so a parent-relative value names
+    // the flat child. Items move out of the inline module like a recipe.
+    Case {
+        kind: EditKind::PathNestedFlat, name: "path-nested-flat-child",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // The nested rule generalizes: every enclosing inline module appends
+    // one directory segment below the file's stem directory.
+    Case {
+        kind: EditKind::PathNestedDepth2, name: "path-nested-depth-two",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod a {
+    mod b {
+        fn helper() -> u32 {
+            1
+        }
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod a {
+    mod b {
+        #[path = "../../child.rs"]
+        mod child;
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // In a `mod.rs` parent the nested base is the file's own directory
+    // plus the inline chain (no stem segment).
+    Case {
+        kind: EditKind::PathNestedModRs, name: "path-nested-in-mod-rs",
+        base: &[("src/a/mod.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/a/mod.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/a/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/a/mod.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // A crate root (here a tests root) owns no stem directory either:
+    // the nested base is the root's directory plus the inline chain.
+    Case {
+        kind: EditKind::PathNestedTestsRoot, name: "path-nested-in-tests-root",
+        base: &[("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[test]
+    fn works() {
+        assert!(true);
+    }
+}
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#)],
+        head: &[
+            ("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../foo/child.rs"]
+    mod child;
+}
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#),
+            ("tests/foo/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: tests/foo.rs
+#[test]
+fn works() {
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // An unchanged `#[path]` loader elsewhere in the compared files
+    // (the `engine.rs` sibling shape) resolves and is tolerated while
+    // an unrelated plain split proves around it.
+    Case {
+        kind: EditKind::PathLoaderTolerated, name: "unchanged-path-loader-tolerated",
+        base: &[("src/discovery/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "inventory_coordinator.rs"]
+mod inventory_coordinator;
+
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/discovery/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "inventory_coordinator.rs"]
+mod inventory_coordinator;
+
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/discovery/engine/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/engine.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // A sibling `#[path]` value in a plain `foo.rs` file resolves beside
+    // the file (never under its stem directory), missing the tied child.
+    Case {
+        kind: EditKind::PathSiblingFooRsMiss, name: "path-sibling-in-foo-rs-misses",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "child.rs"]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("resolves to src/child.rs"),
+    },
+    // A nested value that resolves into the nested directory instead of
+    // the flat child misses the tied file; the detail pins the nested
+    // base directory.
+    Case {
+        kind: EditKind::PathNestedMiss, name: "path-nested-misses-child",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("src/parent/m/child.rs"),
+    },
+    // Nested children take the recipe facade rule: externally visible
+    // content without a root re-export narrows root paths.
+    Case {
+        kind: EditKind::PathNestedPub, name: "path-nested-pub-needs-facade",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn wide() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn wide() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("facade missing"),
+    },
+    // Extracting a nested inline module through a nested `#[path]`
+    // declaration (the tests-out shape at depth) is not modeled: the
+    // declaration validates but the contents do not correspond.
+    Case {
+        kind: EditKind::PathNestedTestsOutShape, name: "path-nested-tests-out-shape",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    mod child {
+        fn deep() -> u32 {
+            1
+        }
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn deep() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged, ViolationKind::EnvelopeChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // Children stay flat under the root's stem directory even for
+    // nested declarations: the natural nested target is misplaced.
+    Case {
+        kind: EditKind::PathNaturalNested, name: "path-natural-nested-misplaced",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/m/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::HeaderInvalid, ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: None,
+    },
+    // A planted body change inside a `#[path]`-form split is red like
+    // any other token change.
+    Case {
+        kind: EditKind::PathPlantedChange, name: "path-planted-body-change",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "parent/child.rs"]
+mod child;
+
+use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+fn helper() -> u32 {
+    2
+}
+"#),
+        ],
+        path_loaded: &["src/parent.rs"], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
+        must_mention: None,
+    },
+    // A nested child holds only the facade line: any other new `use`
+    // is a change.
+    Case {
+        kind: EditKind::PathNestedChildUse, name: "path-nested-child-use",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use std::collections::HashMap;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("not the facade line"),
+    },
+    // A nested move rebases the module path like a recipe move, so a
+    // `super` segment in a moved body refuses.
+    Case {
+        kind: EditKind::RefusalNestedSuper, name: "nested-super-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        super::top()
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    super::top()
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("super path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // A `#[path]` whose `..` climbs above the repository top has no
+    // in-tree target: typed refusal, never a pass.
+    Case {
+        kind: EditKind::RefusalPathEscape, name: "path-escape-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "../../escape.rs"]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("escapes"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // `#[path]` on an inline module names no file: the position is
+    // unresolvable and refuses.
+    Case {
+        kind: EditKind::RefusalPathOnInline, name: "path-on-inline-refused",
+        base: &[("src/a.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/a.rs", "#[path = \"x.rs\"]\nmod m {\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        path_loaded: &[], expect: Expect::Refusal("#[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // `#[path]` on a non-module item loads nothing: the position is
+    // unresolvable and refuses.
+    Case {
+        kind: EditKind::RefusalPathOnItem, name: "path-on-item-refused",
+        base: &[("src/a.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/a.rs", "#[path = \"x.rs\"]\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Refusal("#[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // A `#[path]` shape inside macro invocation tokens may expand to a
+    // loader at an unprovable position: it refuses.
+    Case {
+        kind: EditKind::RefusalPathInMacro, name: "path-in-macro-refused",
+        base: &[("src/a.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/a.rs", "my_macro! {\n    #[path = \"x.rs\"]\n    mod hidden;\n}\n\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Refusal("#[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -8043,7 +8716,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 233, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 251, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

@@ -487,6 +487,41 @@ fn cli_verify_multiline_loader_rejects_plain_decl() {
 }
 
 #[test]
+fn cli_verify_path_form_split_in_loaded_root_is_move_only() {
+    // A path-loaded root split with the `#[path]` declaration form
+    // proves move-only end to end: the reverse lookup marks the root
+    // loaded and the declaration resolves to the tied child.
+    let repo = Scratch::new("verify-pathform");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"engine/parent.rs\"]\nmod parent;\n"),
+    );
+    repo.write(
+        "src/engine/parent.rs",
+        &format!("{SPDX}fn helper() -> u32 {{\n    1\n}}\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/engine/parent.rs",
+        &format!(
+            "{SPDX}#[path = \"parent/child.rs\"]\nmod child;\n\npub fn top() -> u32 {{\n    2\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/engine/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/engine/parent.rs\nfn helper() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("split");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("MOVE-ONLY"), "{}", out.stdout);
+}
+
+#[test]
 fn cli_verify_absolute_loader_refuses_trap() {
     // Devin's abs-verify probe: the root is loaded through an absolute
     // `#[path]` in an unchanged file, an unrelated sibling child.rs
@@ -578,11 +613,11 @@ fn cli_kind_ignores_macro_without_loader_shape() {
 }
 
 #[test]
-fn cli_kind_refuses_inline_loader_in_module_file() {
+fn cli_kind_detects_inline_loader_in_module_file() {
     // Devin's probe shape: in `src/lib.rs`, `mod outer { #[path =
     // "engine/parent.rs"] mod parent; }` loads `src/outer/engine/parent.rs`
-    // by directory ownership, not beside `lib.rs`. The lookup does not
-    // model that rule and refuses instead of missing the root.
+    // by directory ownership, not beside `lib.rs`. The lookup models
+    // that rule and reports the root path-loaded.
     let repo = Scratch::new("kind-inline");
     repo.write(
         "src/lib.rs",
@@ -595,21 +630,17 @@ fn cli_kind_refuses_inline_loader_in_module_file() {
     repo.commit("base");
     let out = repo.run(&["kind", "src/outer/engine/parent.rs"]);
     assert_eq!(
-        out.code, 2,
+        out.code, 0,
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
-    assert!(
-        out.stderr.contains("inside an inline module"),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
 }
 
 #[test]
-fn cli_kind_refuses_inline_loader_in_mod_rs() {
-    // Same rule inside a `mod.rs` file, where the base directory differs
-    // again and is equally unmodeled.
+fn cli_kind_detects_inline_loader_in_mod_rs() {
+    // Same rule inside a `mod.rs` file, where the base directory is the
+    // file's own directory plus the inline chain.
     let repo = Scratch::new("kind-inline-modrs");
     repo.write(
         "src/outer/mod.rs",
@@ -622,15 +653,11 @@ fn cli_kind_refuses_inline_loader_in_mod_rs() {
     repo.commit("base");
     let out = repo.run(&["kind", "src/outer/inner/leaf.rs"]);
     assert_eq!(
-        out.code, 2,
+        out.code, 0,
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
-    assert!(
-        out.stderr.contains("inside an inline module"),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
 }
 
 #[test]

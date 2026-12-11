@@ -445,19 +445,29 @@ def induced_branch_spans(func_node, funcs):
     return dropped, labels
 
 
-def guard_span_id(source_lines, lineno, end):
-    """Content hash of a guard's full normalized span (edit-stable
-    except for the guard's own text: rewording any guard line orphans
-    its baseline record, and reordering guards never transfers
-    verdicts, since identity no longer depends on source order)."""
-    span = "\n".join(
-        " ".join(line.split())
-        for line in source_lines[lineno - 1: end]
-    )
-    return hashlib.sha1(span.encode("utf-8")).hexdigest()[:12]
+CHECKER_REL = "scripts/check-capture-evidence.py"
 
 
-def enumerate_guards(source):
+def guard_span_id(source_name, func, kind, span_bytes):
+    """Content hash of a guard's EXACT span bytes plus its file and
+    item path: no whitespace collapse, no normalisation. Any byte
+    change inside the span (indentation, spacing, string contents,
+    trailing whitespace) makes a NEW guard with no inherited
+    verdict; edits elsewhere (even ones shifting line numbers)
+    keep every guard's identity, since it never depends on
+    position. Byte-identical twins in one item still share a hash
+    and disambiguate by source-order occurrence (documented
+    limitation: inserting a new identical twin shifts later
+    occurrences, which fails the gate loudly on the shifted
+    guard until regen — misattribution, never a false green)."""
+    digest = hashlib.sha1()
+    for part in (source_name, "\x00", func, "\x00", kind, "\x00"):
+        digest.update(part.encode("utf-8"))
+    digest.update(span_bytes)
+    return digest.hexdigest()[:12]
+
+
+def enumerate_guards(source, source_name=CHECKER_REL):
     """Every guard in the closure scope, with routing and stable IDs.
 
     Returns (guards, info) where each guard is
@@ -465,7 +475,9 @@ def enumerate_guards(source):
     scope, roots, branch labels and other-gate spans. Routing is
     other-gate (inside a non-matrix lane branch), lane-owned (lane
     convention), or platform. Fails closed on dynamic dispatch and on
-    a vanished lane dispatch or seam."""
+    a vanished lane dispatch or seam. source_name is the logical
+    file identity salted into every guard hash (synthetic sources
+    pass their own name; staged checker copies keep CHECKER_REL)."""
     tree = ast.parse(source)
     source_lines = source.splitlines(keepends=True)
     funcs = {}
@@ -495,7 +507,8 @@ def enumerate_guards(source):
     seen = {}
     for guard in guards:
         func, lineno, end, kind = guard[0], guard[1], guard[2], guard[3]
-        span = guard_span_id(source_lines, lineno, end)
+        span_bytes = "".join(source_lines[lineno - 1: end]).encode("utf-8")
+        span = guard_span_id(source_name, func, kind, span_bytes)
         key = (func, kind, span)
         occurrence = seen.get(key, 0)
         seen[key] = occurrence + 1
@@ -1061,14 +1074,56 @@ def _identity_source_with(body_one, body_two):
     return "".join(lines)
 
 
+_CONDITION_SOURCE = '''\
+def matrix_fixture_probe(document):
+    return document
+
+
+def exact_matrix_observation(document):
+    assert document["ok"] is True
+
+
+def helper(document):
+    assert check(document, "a b")
+    assert check(document, "c")
+
+
+def validate_canary(document):
+    helper(document)
+
+
+def validate_induced(lane, document):
+    if lane == "G4":
+        exact_matrix_observation(document)
+        helper(document)
+'''
+
+
+def _condition_source_with(first):
+    lines = _CONDITION_SOURCE.splitlines(keepends=True)
+    lines[9] = first
+    return "".join(lines)
+
+
+def _identity_source_indented():
+    lines = _IDENTITY_SOURCE.splitlines(keepends=True)
+    lines[9:11] = ['    if True:\n',
+                   '        assert check(document,\n',
+                   '                     "one")\n']
+    return "".join(lines)
+
+
+def _helper_guards(source):
+    guards, _ = enumerate_guards(source, source_name="<synthetic>")
+    return sorted((guard for guard in guards if guard[0] == "helper"),
+                  key=lambda guard: guard[1])
+
+
 def _span_texts(source):
-    guards, _ = enumerate_guards(source)
+    guards, _ = enumerate_guards(source, source_name="<synthetic>")
     lines = source.splitlines(keepends=True)
     return {
-        guard[5]: "\n".join(
-            " ".join(line.split())
-            for line in lines[guard[1] - 1: guard[2]]
-        )
+        guard[5]: "".join(lines[guard[1] - 1: guard[2]])
         for guard in guards
     }
 
@@ -1107,7 +1162,7 @@ class GuardIdentityTests(unittest.TestCase):
             text.split("\n")[0] for text in
             list(before.values()) + list(after.values())
         }
-        self.assertIn('assert check(document,', heads)
+        self.assertIn('    assert check(document,', heads)
 
     def test_reorder_preserves_statement_identity(self):
         before = _span_texts(_IDENTITY_SOURCE)
@@ -1120,10 +1175,67 @@ class GuardIdentityTests(unittest.TestCase):
         for gid, text in before.items():
             self.assertEqual(swapped[gid], text)
 
+    def test_whitespace_inside_condition_string_loses_verdict(self):
+        # A survivor rewritten only inside a string literal ("a b"
+        # -> "a  b") is a NEW guard: the old baseline record does
+        # not transfer, and a surviving mutant fails as
+        # NEW-SURVIVOR instead of inheriting SURVIVOR.
+        before = _helper_guards(_CONDITION_SOURCE)
+        after = _helper_guards(_condition_source_with(
+            '    assert check(document, "a  b")\n'))
+        self.assertEqual(len(before), 2)
+        self.assertEqual(len(after), 2)
+        self.assertNotEqual(before[0][5], after[0][5])
+        self.assertEqual(before[1][5], after[1][5])
+        baseline = {before[0][5]: {"status": "SURVIVOR"}}
+        verdict = evaluate_results([(after[0], "SURVIVED", "d")],
+                                   baseline)
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("NEW-SURVIVOR", verdict["failures"][0])
+        self.assertIn(f"gone-guard {before[0][5]}", verdict["notes"])
+
+    def test_whitespace_inside_message_string_changes_identity(self):
+        before = _span_texts(_IDENTITY_SOURCE)
+        after = _span_texts(_identity_source_with(
+            '                 "o ne")\n', '                 "two")\n'))
+        self.assertEqual(len(before), len(after))
+        self.assertNotEqual(set(before), set(after))
+
+    def test_indentation_change_changes_identity(self):
+        # Moving a guard deeper (control-flow movement) changes its
+        # exact span bytes; the untouched sibling keeps its ID.
+        before = _helper_guards(_IDENTITY_SOURCE)
+        after = _helper_guards(_identity_source_indented())
+        self.assertEqual(len(before), 2)
+        self.assertEqual(len(after), 2)
+        self.assertNotEqual(before[0][5], after[0][5])
+        self.assertEqual(before[1][5], after[1][5])
+
+    def test_trailing_whitespace_changes_identity(self):
+        source = _IDENTITY_SOURCE.replace(
+            '    assert document["ok"] is True\n',
+            '    assert document["ok"] is True  \n')
+        before = _span_texts(_IDENTITY_SOURCE)
+        after = _span_texts(source)
+        self.assertEqual(len(before), len(after))
+        self.assertNotEqual(set(before), set(after))
+
+    def test_unrelated_edit_keeps_guard_identity(self):
+        # Identity never depends on position: a comment shifting
+        # every line number, and a reworded non-guard statement,
+        # keep all guard IDs (and their verdicts).
+        shifted = "# comment\n" + _IDENTITY_SOURCE
+        self.assertEqual(set(_span_texts(shifted)),
+                         set(_span_texts(_IDENTITY_SOURCE)))
+        reworded = _IDENTITY_SOURCE.replace(
+            "    return document\n", "    return (document)\n")
+        self.assertEqual(set(_span_texts(reworded)),
+                         set(_span_texts(_IDENTITY_SOURCE)))
+
     def test_identical_twins_disambiguated(self):
         twins = _identity_source_with(
             '                 "same")\n', '                 "same")\n')
-        guards, _ = enumerate_guards(twins)
+        guards, _ = enumerate_guards(twins, source_name="<synthetic>")
         ids = sorted(guard[5] for guard in guards
                      if guard[0] == "helper")
         self.assertEqual(len(ids), 2)

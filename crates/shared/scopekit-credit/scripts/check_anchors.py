@@ -531,6 +531,9 @@ def run_check(root, table_path):
         return (0, 0, {"spec": f"bad-spec {error}"})
     if not rows:
         return (0, len(spec.expected), {"table": "empty-table"})
+    layout = check_oracle_layout(root, os.path.dirname(os.path.abspath(table_path)))
+    if layout:
+        return (0, len(spec.expected), {"oracle": "; ".join(layout)})
     refusal = missing_tool_refusal(root)
     if refusal is not None:
         return (0, len(spec.expected), {"tool": refusal})
@@ -967,6 +970,71 @@ def check_shape_batch(callers_text, oracle_text, table_path):
     return caught == 2
 
 
+def check_oracle_batch(root, crate_dir):
+    """Kit layout plants fail on their leg (synthetic crate dirs)."""
+    import shutil
+    import tempfile
+
+    def layout(readme_rows, listed, files, real_root=False):
+        scratch = tempfile.mkdtemp(prefix="oracle-")
+        crate = os.path.join(scratch, "crates", "shared", "scopekit-credit")
+        os.makedirs(os.path.join(crate, "oracle", "src"))
+        if listed is not None:
+            entries = ", ".join(f"`{path}`" for path in listed)
+            with open(os.path.join(crate, "ORACLE.md"), "w", encoding="utf-8") as handle:
+                handle.write(f"Shim files (all scratch-only): {entries}.\n")
+        with open(os.path.join(crate, "oracle", "README.md"), "w", encoding="utf-8") as handle:
+            handle.write(
+                "".join(
+                    f"| `src/{path}` | `x.rs` | `m` | `x.rs::struct Y` |\n"
+                    for path in readme_rows
+                )
+            )
+        for path in files:
+            full = os.path.join(crate, "oracle", "src", path)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as handle:
+                handle.write("// shim\n")
+        if real_root:
+            os.makedirs(os.path.join(scratch, "scripts"), exist_ok=True)
+            with open(os.path.join(scratch, "scripts", "cargo.sh"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+        return scratch, crate
+
+    demo = "demo/oracle_demo.rs"
+    scenarios = [
+        ("clean", [demo], [demo], [demo], False, []),
+        ("missing-file", [demo], [demo], [], False, ["no oracle/src file"]),
+        ("extra-file", [demo], [demo], [demo, "stray/x.rs"], False, ["stray/x.rs"]),
+        ("list-stale", [demo], [demo, "stale/y.rs"], [demo], False, ["stale/y.rs"]),
+        ("readme-stale", [demo, "ghost/z.rs"], [demo], [demo], False, ["ghost/z.rs"]),
+        ("no-oraclemd-fixture", [demo], None, [demo], False, []),
+        ("no-oraclemd-real", [demo], None, [demo], True, ["ORACLE.md is missing"]),
+    ]
+    caught, total = 0, 0
+    for label, readme_rows, listed, files, real_root, wants in scenarios:
+        scratch, crate = layout(readme_rows, listed, files, real_root)
+        try:
+            problems = check_oracle_layout(scratch, crate)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        total += 1
+        joined = "\n".join(problems)
+        if not wants and not problems:
+            caught += 1
+        elif wants and all(want in joined for want in wants):
+            caught += 1
+        else:
+            print(f"self-test: MISSED oracle plant ({label}): {problems}")
+    if check_oracle_layout(root, crate_dir):
+        print(f"self-test: MISSED oracle clean control: {crate_dir}")
+    else:
+        caught += 1
+        total += 1
+    print(f"self-test: batch oracle: {total} plants, {caught} caught with reason")
+    return caught == total
+
+
 def check_twin_batch(index, root, spec, mutated, companion_refs, twin_refs):
     """Twin swaps: every companion must fail; twin defs may hold."""
     failures = evaluate_rows(index, root, mutated)
@@ -1069,6 +1137,7 @@ def cmd_self_test(root, table_path):
     green &= check_batch(index, root, spec, mutated, planted, "verbatim")
     green &= check_coverage_batch(index, root, rows, expected)
     green &= check_shape_batch(callers_text, oracle_text, table_path)
+    green &= check_oracle_batch(root, os.path.dirname(os.path.abspath(table_path)))
     total = sum(1 for _ in rows)
     print(f"self-test: {'clean' if green else 'FAILED'} ({total} rows)")
     return 0 if green else 1
@@ -1559,6 +1628,90 @@ def parse_bullets_7(lines, spec):
             sites.append(parse_site_span(span))
     for index, (kind, file, item) in enumerate(sites):
         spec.expected.append((f"7-{excel_letters(index)}", kind, file, item))
+
+
+def oracle_readme_kit_paths(oracle_text):
+    """Kit-relative shim paths from the README application table."""
+    paths, problems = [], []
+    for lineno, line in enumerate(oracle_text.splitlines(), 1):
+        if not line.startswith("| `src/"):
+            continue
+        cells = split_cells(line)
+        kit = cells[1].strip().strip("`") if len(cells) > 1 else ""
+        if not kit.startswith("src/") or not kit.endswith(".rs"):
+            problems.append(f"oracle/README.md:{lineno}: bad kit path: `{kit}`")
+            continue
+        paths.append(kit[len("src/"):])
+    return paths, problems
+
+
+def oracle_md_shim_list(text):
+    """Kit-relative shim paths from the ORACLE.md shim paragraph."""
+    lines = text.splitlines()
+    try:
+        start = next(
+            index for index, line in enumerate(lines)
+            if "Shim files (all scratch-only):" in line
+        )
+    except StopIteration:
+        return None
+    paths, problems = [], []
+    for lineno, line in enumerate(lines[start:], start + 1):
+        if not line.strip():
+            break
+        for span in backticked_spans(line):
+            if span.endswith(".rs"):
+                paths.append(span)
+            else:
+                problems.append(
+                    f"ORACLE.md:{lineno}: not a shim path: `{span}`"
+                )
+    return paths, problems
+
+
+def check_oracle_layout(root, crate_dir):
+    """Three-way kit consistency: ORACLE.md list, README table, files.
+
+    Returns a list of problem strings (empty when consistent). Crate
+    dirs without ORACLE.md (minimal fixtures) skip the check; on a
+    real root a missing ORACLE.md is itself a problem.
+    """
+    problems = []
+    oracle_md = os.path.join(crate_dir, "ORACLE.md")
+    if not os.path.isfile(oracle_md):
+        if os.path.isfile(os.path.join(root, "scripts", "cargo.sh")):
+            problems.append("ORACLE.md is missing")
+        return problems
+    with open(oracle_md, encoding="utf-8") as handle:
+        listed = oracle_md_shim_list(handle.read())
+    if listed is None:
+        return ["ORACLE.md: shim-files paragraph not found"]
+    listed_paths, problems = listed
+    readme_path = os.path.join(crate_dir, "oracle", "README.md")
+    try:
+        with open(readme_path, encoding="utf-8") as handle:
+            table_paths, table_problems = oracle_readme_kit_paths(handle.read())
+    except OSError:
+        return problems + ["oracle/README.md is missing"]
+    problems += table_problems
+    src_dir = os.path.join(crate_dir, "oracle", "src")
+    files = []
+    for dirpath, _dirnames, filenames in os.walk(src_dir):
+        for name in filenames:
+            if name.endswith(".rs"):
+                files.append(
+                    os.path.relpath(os.path.join(dirpath, name), src_dir)
+                )
+    listed_set, table_set, file_set = set(listed_paths), set(table_paths), set(files)
+    for missing in sorted(table_set - listed_set):
+        problems.append(f"README table names `{missing}`, ORACLE.md list does not")
+    for missing in sorted(listed_set - table_set):
+        problems.append(f"ORACLE.md list names `{missing}`, README table does not")
+    for missing in sorted(table_set - file_set):
+        problems.append(f"README table names `{missing}`, no oracle/src file")
+    for missing in sorted(file_set - table_set):
+        problems.append(f"oracle/src has `{missing}`, README table does not")
+    return problems
 
 
 def parse_oracle_items(oracle_text, spec):

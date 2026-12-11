@@ -31,7 +31,7 @@ Shim files (all scratch-only): `oracle_common.rs`,
 `inventory/semantics/joint/oracle_machine.rs`,
 `scope/oracle_cgroup.rs`, `discovery/oracle_scan_pass.rs`,
 `inventory/oracle_provider_info.rs`, `process/oracle_metered_io.rs`,
-`inventory/diff/oracle_input.rs`, `oracle_run_ready.rs`,
+`inventory/diff/oracle_input.rs`, `run/oracle_run_ready.rs`,
 `inventory/oracle_cert.rs`.
 
 Run: `cargo test -p p11scope --lib oracle_ -- --nocapture` in scratch

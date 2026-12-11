@@ -8906,7 +8906,7 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Refusal("malformed #[path]"),
+        path_loaded: &[], expect: Expect::Refusal("malformed #[path] (non-string)"),
         allowed: &[],
         must_mention: None,
     },
@@ -9000,7 +9000,7 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Refusal("malformed #[path]"),
+        path_loaded: &[], expect: Expect::Refusal("malformed #[path] (empty)"),
         allowed: &[],
         must_mention: None,
     },

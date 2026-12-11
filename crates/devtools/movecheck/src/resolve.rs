@@ -529,7 +529,12 @@ mod tests {
                 "fn f() {\n    my_macro! {\n        #[path = \"x.rs\"]\n    }\n}\n",
                 Some("inside macro tokens"),
             ),
-            ("#[path = 42]\nmod m;\n", Some("malformed #[path]")),
+            ("#[path = 42]\nmod m;\n", Some("malformed #[path] (non-string)")),
+            ("#[path]\nmod m;\n", Some("malformed #[path] (non-string)")),
+            (
+                "#[path = SOME_CONST]\nmod m;\n",
+                Some("malformed #[path] (non-string)"),
+            ),
             ("#[path = \"\"]\nmod m;\n", Some("malformed #[path]")),
             (
                 "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod m;\n",

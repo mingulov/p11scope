@@ -826,9 +826,14 @@ S2_TOP_WANTS = [
     ("sweep_p7b_readdir_zz", "call:read_dir:unknown"),
     ("sweep_s1_sys_arith_zz", "call:libc-unknown:unknown"),
     ("sweep_s2_sys_prefix_zz", "call:libc-unknown:unknown"),
-    ("sweep_s3_sys_string_zz", "call:libc-unknown:unknown"),
     ("sweep_s4_sys_cast_zz", "call:libc-unknown:unknown"),
     ("sweep_s5_sys_numeric_zz", "call:libc-unknown:unknown"),
+]
+
+# Fail-line-only: a bare string literal is CLEAN (no record, hence no
+# MISSING) but §6c still names it unresolved (counted below).
+S2_TOP_FAIL_ONLY = [
+    "sweep_s3_sys_string_zz",
 ]
 
 S2_TOP_ABSENT_MISSING = [
@@ -955,6 +960,11 @@ def batch_src2(root):
                            and f"`{sym}`" in ln
                            for ln in out.splitlines()), \
                 f"batch S2: spurious MISSING for green twin {sym}"
+        for sym in S2_TOP_FAIL_ONLY:
+            assert not any(ln.startswith("  - MISSING row for ")
+                           and f"`{sym}`" in ln
+                           for ln in out.splitlines()), \
+                f"batch S2: spurious MISSING for fail-only {sym}"
         n_unres = sum("libc.syscall(unresolved-number)" in ln
                       for ln in out.splitlines())
         assert n_unres == 5, \
@@ -966,9 +976,9 @@ def batch_src2(root):
                 f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 37 red + 3 green twins (6 old + 17 top-level "
+        print("batch S2: 36 red + 4 absence (6 old + 16 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
-              "§6a stale)", flush=True)
+              "§6a stale + 3 green twins + 1 fail-only)", flush=True)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
                        cwd=root, capture_output=True)

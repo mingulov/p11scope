@@ -1479,7 +1479,6 @@ fn s2s3_stale_origin_and_dependency_fences_unreadable_inputs_stay_unknown() {
 /// `OutputUnreadable` gap — like a truncated result does — instead of
 /// dropping the find silently with a complete-looking observation.
 #[test]
-#[ignore = "wrong-data B118: 0.8.x urgent candidate"]
 fn unreadable_find_reports_an_output_gap() {
     let mut h = Hist::qualified();
     let _open = h.run(1, open_in(slot(SLOT1)), 2, ok().session_out(SA));
@@ -1497,6 +1496,76 @@ fn unreadable_find_reports_an_output_gap() {
             }
         )),
         "an unreadable find must name its lost output: {:?}",
+        effects.effects
+    );
+}
+
+/// A `C_FindObjects` result that was never captured names nothing: no
+/// output was attempted, so no output gap is filed.
+#[test]
+fn not_captured_find_stays_silent() {
+    let mut h = Hist::qualified();
+    let _open = h.run(1, open_in(slot(SLOT1)), 2, ok().session_out(SA));
+    let find = h.begin(7, call("C_FindObjects").on(SA));
+    let mut done = ok();
+    done.found = FindResult::NotCaptured;
+    h.done(find, 8, done);
+    let effects = h.settle(8);
+    assert!(first_observed(&effects, find).is_empty());
+    assert!(
+        !effects.effects.iter().any(|effect| matches!(
+            effect,
+            ObjectEffect::Gap {
+                reason: ObjectGap::OutputUnreadable
+            }
+        )),
+        "a never-captured find files no output gap: {:?}",
+        effects.effects
+    );
+}
+
+/// A truncated `C_FindObjects` result keeps its eight handles and names
+/// the dropped remainder with an `OutputUnreadable` gap.
+#[test]
+fn truncated_find_reports_an_output_gap() {
+    let mut h = Hist::qualified();
+    let _open = h.run(1, open_in(slot(SLOT1)), 2, ok().session_out(SA));
+    let many = [H1, H2, H3, H4, H5, H6, H7, H8, H9];
+    let truncated = h.run(9, call("C_FindObjects").on(SA), 10, ok().found(&many));
+    let effects = h.settle(10);
+    assert_eq!(first_observed(&effects, truncated).len(), 8);
+    assert!(
+        effects.effects.iter().any(|effect| matches!(
+            effect,
+            ObjectEffect::Gap {
+                reason: ObjectGap::OutputUnreadable
+            }
+        )),
+        "a truncated find must name its dropped remainder: {:?}",
+        effects.effects
+    );
+}
+
+/// A `C_OpenSession` whose returned handle is unreadable opens no
+/// session and leaves the call attributed unknown with an
+/// `OutputUnreadable` gap instead of a silent no-op.
+#[test]
+fn unreadable_open_output_reports_an_output_gap() {
+    let mut h = Hist::qualified();
+    let open = h.begin(1, open_in(slot(SLOT1)));
+    let mut done = ok();
+    done.session_out = HandleInput::Unreadable;
+    h.done(open, 2, done);
+    let effects = h.settle(2);
+    assert!(
+        effects.effects.iter().any(|effect| matches!(
+            effect,
+            ObjectEffect::Unresolved {
+                call,
+                reason: ObjectGap::OutputUnreadable
+            } if *call == open
+        )),
+        "an unreadable open output must stay call-attributed unknown: {:?}",
         effects.effects
     );
 }

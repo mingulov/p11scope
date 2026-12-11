@@ -883,7 +883,6 @@ mod corrective_tests {
     /// make the completion ambiguous: it is refused as an orphan with
     /// both records kept — never applied to the first match.
     #[test]
-    #[ignore = "wrong-data B118: 0.8.x urgent candidate"]
     fn ambiguous_async_completion_refuses_instead_of_completing_first() {
         let p = plan(&[
             "C_OpenSession",
@@ -920,6 +919,47 @@ mod corrective_tests {
             2,
             "an ambiguous completion keeps both records"
         );
+        assert_eq!(state.semantic_evidence().async_orphans, 1);
+        assert!(
+            state.mechanisms().is_empty(),
+            "an ambiguous completion publishes neither operation"
+        );
+    }
+
+    /// A live pending operation and a detached id of one function owned
+    /// by one session make a completion just as ambiguous as two
+    /// detached ids: it is refused as an orphan with both records kept
+    /// — never applied pending-first.
+    #[test]
+    fn pending_and_detached_completion_refuses_instead_of_completing_pending() {
+        let p = plan(&[
+            "C_OpenSession",
+            "C_SignInit",
+            "C_AsyncGetID",
+            "C_AsyncComplete",
+        ]);
+        let sign_init = crate::kinds::function_id("C_SignInit").unwrap();
+        let mut state = State::new(&p);
+        state.observe(&open(&p, 7, 3));
+        state.observe(&mechanism(&p, "C_SignInit", 7, 0x101, CkRv::PENDING.0));
+        let mut id = event(&p, "C_AsyncGetID", 7, CkRv::OK.0);
+        id.target_function = sign_init;
+        id.async_value = 42;
+        state.observe(&id);
+        state.observe(&mechanism(&p, "C_SignInit", 7, 0x102, CkRv::PENDING.0));
+        assert_eq!(state.detached.len(), 1);
+        assert_eq!(state.pending_at_end(), 2);
+
+        let mut complete = event(&p, "C_AsyncComplete", 7, CkRv::OK.0);
+        complete.target_function = sign_init;
+        complete.async_value = CkRv::OK.0;
+        state.observe(&complete);
+        assert_eq!(
+            state.pending_at_end(),
+            2,
+            "an ambiguous completion keeps the pending and detached records"
+        );
+        assert_eq!(state.detached.len(), 1);
         assert_eq!(state.semantic_evidence().async_orphans, 1);
         assert!(
             state.mechanisms().is_empty(),
@@ -4163,32 +4203,51 @@ impl State {
                     return;
                 }
                 let key = (process, session, ev.target_function);
-                if let Some(pending) = self.pending.remove(&key) {
-                    self.complete_pending(process, ev, pending);
-                    return;
-                }
-                let detached_key = self.detached.iter().find_map(|(key, value)| {
+                // Exactly-one eligibility: the pending record plus the
+                // detached ids this session owns for the function. A
+                // completion names only the function, so zero or several
+                // eligible records orphan with every record kept — like a
+                // tombstoned key, an ambiguous completion cannot prove
+                // which operation finished.
+                let pending_hit = self.pending.contains_key(&key);
+                let mut matches = self.detached.iter().filter_map(|(key, value)| {
                     (value.owner == Some((process, session))
                         && value.pending.meta.function_id == Some(ev.target_function))
                     .then_some(*key)
                 });
-                let Some(detached_key) = detached_key else {
-                    self.evidence.async_orphans = self.evidence.async_orphans.saturating_add(1);
-                    return;
-                };
-                // A tombstoned key names two independent operations; this
-                // completion cannot prove which one finished, so it is refused
-                // and the tombstone stays for the other claimant.
-                if self.detached[&detached_key].collided {
-                    self.evidence.async_orphans = self.evidence.async_orphans.saturating_add(1);
-                    return;
+                let first = matches.next();
+                let second = matches.next();
+                match (pending_hit, first, second) {
+                    (true, None, _) => {
+                        let pending = self
+                            .pending
+                            .remove(&key)
+                            .expect("eligible pending record");
+                        self.complete_pending(process, ev, pending);
+                    }
+                    (false, Some(detached_key), None) => {
+                        // A tombstoned key names two independent
+                        // operations; this completion cannot prove which
+                        // one finished, so it is refused and the tombstone
+                        // stays for the other claimant.
+                        if self.detached[&detached_key].collided {
+                            self.evidence.async_orphans =
+                                self.evidence.async_orphans.saturating_add(1);
+                            return;
+                        }
+                        let pending = self.detached.remove(&detached_key).map(|d| d.pending);
+                        let Some(pending) = pending else {
+                            self.evidence.async_orphans =
+                                self.evidence.async_orphans.saturating_add(1);
+                            return;
+                        };
+                        self.complete_pending(process, ev, pending);
+                    }
+                    _ => {
+                        self.evidence.async_orphans =
+                            self.evidence.async_orphans.saturating_add(1);
+                    }
                 }
-                let pending = self.detached.remove(&detached_key).map(|d| d.pending);
-                let Some(pending) = pending else {
-                    self.evidence.async_orphans = self.evidence.async_orphans.saturating_add(1);
-                    return;
-                };
-                self.complete_pending(process, ev, pending);
             }
             lifecycle::ASYNC_GET_ID if ev.rv == CkRv::OK.0 => {
                 let key = (process, session, ev.target_function);

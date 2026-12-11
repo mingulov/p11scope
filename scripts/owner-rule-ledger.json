@@ -6,6 +6,8 @@
   "crates/devtools/call-extract/README.md",
   "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/base/third-party/README.md",
   "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/head/third-party/README.md",
+  "crates/shared/scopekit-credit/README.md",
+  "crates/shared/scopekit-credit/oracle/README.md",
   "deploy/Dockerfile.holder",
   "deploy/Dockerfile.knative-holder",
   "deploy/Dockerfile.observer",
@@ -2236,6 +2238,30 @@
    "sha256": "72c8e4d37f40da212c5c62bcdd509e685d92dd3629a7007e22a8bba414e47dda",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "crates/shared/scopekit-credit/README.md",
+   "line": 9,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "`tests/differential.rs` with `tests/support/` holds the differential tests and their transcriptions; `tests/corpus/` holds the recorded vectors (backed by the independent oracle, see `ORACLE.md`; re-record with `SCOPEKIT_RECORD=1` only for input changes, then re-run the oracle); `tests/api_guards.rs` holds structural guards; `MUTATION.md` maps every guard to its killing test and records the executed sweep.",
+   "sha256": "f69fc259f9a4aa3d78b4f5dc96d6ee72e5927d4443924d0b6551b0282109f30c",
+   "category": "not-advice",
+   "reason": "test evidence and procedure",
+   "count": 1
+  },
+  {
+   "file": "crates/shared/scopekit-credit/oracle/README.md",
+   "line": 16,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "| File | Declare in | Declaration line | |---|---|---| | `src/oracle_common.rs` | `src/lib.rs` | `#[cfg(test)]` + `mod oracle_common;` | | `src/semantics_objects/oracle_slices.rs` | `src/semantics_objects.rs` | `#[cfg(test)]` + `#[path = \"semantics_objects/oracle_slices.rs\"] mod oracle_slices;` | | `src/attach/inventory/oracle_capture.rs` | `src/attach/inventory/capture.rs` | `#[cfg(test)]` + `#[path = \"oracle_capture.rs\"] mod oracle_capture;` | | `src/attach/inventory/oracle_activation.rs` | `src/attach/inventory/activation.rs` | `#[cfg(all(test, not(feature = \"stub-object-attributes\")))]` + `#[path = \"oracle_activation.rs\"] mod oracle_activation;` | | `src/process/oracle_leader_exit.rs` | `src/process/leader_exit.rs` | `#[cfg(test)]` + `#[path = \"oracle_leader_exit.rs\"] mod oracle_leader_exit;` | | `src/discovery/oracle_count_eligibility.rs` | `src/discovery/inventory_count_eligibility.rs` | `#[cfg(test)]` + `#[path = \"oracle_count_eligibility.rs\"] mod oracle_count_eligibility;` | | `src/discovery/oracle_coordinator.rs` | `src/discovery/inventory_coordinator.rs` | `#[cfg(test)]` + `#[path = \"oracle_coordinator.rs\"] mod oracle_coordinator;` | | `src/inventory/semantics/joint/oracle_machine.rs` | `src/inventory/semantics/joint/machine.rs` | `#[cfg(test)]` + `#[path = \"oracle_machine.rs\"] mod oracle_machine;` | | `src/scope/oracle_cgroup.rs` | `src/scope/inventory_cgroup.rs` | `#[cfg(test)]` + `#[path = \"oracle_cgroup.rs\"] mod oracle_cgroup;` | | `src/discovery/oracle_scan_pass.rs` | `src/discovery/scan_pass.rs` | `#[cfg(test)]` + `#[path = \"oracle_scan_pass.rs\"] mod oracle_scan_pass;` | | `src/inventory/oracle_provider_info.rs` | `src/inventory/provider_info.rs` | `#[cfg(test)]` + `#[path = \"oracle_provider_info.rs\"] mod oracle_provider_info;` | | `src/process/oracle_metered_io.rs` | `src/process/metered_io.rs` | `#[cfg(test)]` + `#[path = \"oracle_metered_io.rs\"] mod oracle_metered_io;` | | `src/inventory/diff/oracle_input.rs` | `src/inventory/diff/input.rs` | `#[cfg(test)]` + `#[path = \"oracle_input.rs\"] mod oracle_input;` | | `src/run/oracle_run_ready.rs` | `src/run/account_tick.rs` | `#[cfg(test)]` + `#[path = \"oracle_run_ready.rs\"] mod oracle_run_ready;` | | `src/inventory/oracle_cert.rs` | `src/inventory/mod.rs` | `#[cfg(test)]` + `#[path = \"oracle_cert.rs\"] mod oracle_cert;` |",
+   "sha256": "f00083643c9c94d2e04291dd86b06de617a13247a8ca0d7e7965461f3bb6dc70",
+   "category": "not-advice",
+   "reason": "test evidence and procedure",
    "count": 1
   },
   {

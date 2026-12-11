@@ -6,9 +6,11 @@
 //! path calls with `use`-alias expansion (including block-level imports),
 //! method calls by receiver-agnostic name, per-argument source text with
 //! referenced identifiers, per-function binding facts, function
-//! definitions, and unparsed macro bodies carrying interesting idents.
-//! The checker consumes only this JSON for API-call recognition; it
-//! performs no spelling matching of its own.
+//! definitions, unparsed macro bodies carrying interesting idents, and
+//! per-site test/product attribution with test line spans.
+//! The checker consumes only this JSON for API-call recognition and
+//! test/product attribution; it performs no spelling matching of its
+//! own.
 
 pub mod extract;
 pub mod model;

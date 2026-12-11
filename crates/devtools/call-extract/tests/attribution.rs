@@ -8,13 +8,16 @@
 //! context: calls inside are product unless the invocation itself
 //! carries `cfg(test)`.
 
-use p11scope_call_extract::extract::{Config, extract_source};
 use p11scope_call_extract::FileDoc;
+use p11scope_call_extract::extract::{Config, extract_source};
 use std::collections::HashSet;
 
 fn config() -> Config {
     Config {
-        path_names: ["*"].into_iter().map(str::to_string).collect::<HashSet<_>>(),
+        path_names: ["*"]
+            .into_iter()
+            .map(str::to_string)
+            .collect::<HashSet<_>>(),
         method_names: ["*"].into_iter().map(str::to_string).collect(),
     }
 }
@@ -184,7 +187,11 @@ fn inner_cfg_inside_macro_body_is_ignored() {
 fn file_inner_cfg_test_marks_all_calls() {
     let doc = doc_of("#![cfg(test)]\nfn f() {\nstd::fs::read(\"x\");\n}\n");
     assert_eq!(line_ctx(&doc, 3), vec![true]);
-    assert!(doc.test_spans.iter().any(|s| s.start_line == 1 && s.end_line >= 4));
+    assert!(
+        doc.test_spans
+            .iter()
+            .any(|s| s.start_line == 1 && s.end_line >= 4)
+    );
 }
 
 #[test]
@@ -214,18 +221,15 @@ fn opaque_macro_carries_context() {
 
 #[test]
 fn product_call_after_cfg_block_stays_product() {
-    let doc = doc_of(
-        "fn f() {\n#[cfg(test)]\n{\nstd::fs::read(\"y\");\n}\nstd::fs::read(\"x\");\n}\n",
-    );
+    let doc =
+        doc_of("fn f() {\n#[cfg(test)]\n{\nstd::fs::read(\"y\");\n}\nstd::fs::read(\"x\");\n}\n");
     assert_eq!(line_ctx(&doc, 4), vec![true]);
     assert_eq!(line_ctx(&doc, 6), vec![false]);
 }
 
 #[test]
 fn cfg_test_impl_marks_methods() {
-    let doc = doc_of(
-        "struct S;\n#[cfg(test)]\nimpl S {\nfn m() {\nstd::fs::read(\"x\");\n}\n}\n",
-    );
+    let doc = doc_of("struct S;\n#[cfg(test)]\nimpl S {\nfn m() {\nstd::fs::read(\"x\");\n}\n}\n");
     assert_eq!(line_ctx(&doc, 5), vec![true]);
     assert_eq!(def_ctx(&doc, "m"), vec![true]);
 }
@@ -238,9 +242,19 @@ fn nested_fn_in_test_fn_is_test() {
 
 #[test]
 fn test_spans_cover_cfg_item_lines() {
-    let doc = doc_of("#[cfg(test)]\nfn f() {\nstd::fs::read(\"x\");\n}\nfn g() {\nstd::fs::read(\"y\");\n}\n");
-    assert!(doc.test_spans.iter().any(|s| s.start_line == 1 && s.end_line == 4));
-    assert!(!doc.test_spans.iter().any(|s| s.start_line <= 6 && 6 <= s.end_line));
+    let doc = doc_of(
+        "#[cfg(test)]\nfn f() {\nstd::fs::read(\"x\");\n}\nfn g() {\nstd::fs::read(\"y\");\n}\n",
+    );
+    assert!(
+        doc.test_spans
+            .iter()
+            .any(|s| s.start_line == 1 && s.end_line == 4)
+    );
+    assert!(
+        !doc.test_spans
+            .iter()
+            .any(|s| s.start_line <= 6 && 6 <= s.end_line)
+    );
 }
 
 #[test]

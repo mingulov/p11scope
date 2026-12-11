@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Syn-based call extraction: resolved call paths, argument facts,
-//! per-function bindings, definitions, and opaque macro bodies.
+//! per-function bindings, definitions, opaque macro bodies, and
+//! test/product attribution.
 //!
 //! Soundness notes (fail-closed throughout): bindings are tracked flat
 //! per function with line ordering (a later binding never shadows);
@@ -11,6 +12,15 @@
 //! idents; files that fail to parse produce a typed error the checker
 //! must refuse on. Calls inside type annotations are not walked
 //! (const-evaluated positions cannot perform reads).
+//!
+//! Attribution: a call/def/macro is test-gated when any ancestor
+//! item/module/impl/fn/statement/expression carries `cfg(P)` with P
+//! true only under `test`, or (functions only) `#[test]`.
+//! Macro-invocation items reset the context (expansion is opaque):
+//! calls inside are product unless the invocation itself is
+//! test-gated. Anything unclear (unknown predicates, `cfg_attr`,
+//! malformed lists, verbatim nodes) is product: an extra row is
+//! safe, a hidden product site is not.
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,6 +51,11 @@ impl Lines {
             }
         }
         Self { starts }
+    }
+
+    /// 1-based last line number (one per `\n`, plus the tail).
+    fn count(&self) -> usize {
+        self.starts.len()
     }
 
     /// Slice source between two (line, col) points (1-based lines,
@@ -302,6 +317,186 @@ fn path_segments(path: &syn::Path) -> Vec<String> {
         .collect()
 }
 
+/// True when attributes gate the node to test-only builds: any
+/// `cfg(P)` with P true only under `test`, or (functions only)
+/// `#[test]`. `cfg_attr` never gates (the item still compiles in
+/// product builds); unknown predicates and malformed lists are
+/// product (fail-closed).
+fn attrs_test_only(attrs: &[syn::Attribute], is_fn: bool) -> bool {
+    attrs.iter().any(|attr| {
+        if is_fn && attr.path().is_ident("test") {
+            return true;
+        }
+        cfg_implies_test(attr)
+    })
+}
+
+/// True when `attr` is `cfg(P)` with P true only under `test`.
+fn cfg_implies_test(attr: &syn::Attribute) -> bool {
+    if !attr.path().is_ident("cfg") {
+        return false;
+    }
+    let Ok(list) = attr.meta.require_list() else {
+        return false;
+    };
+    let Ok(pred) = syn::parse2::<syn::Meta>(list.tokens.clone()) else {
+        return false;
+    };
+    implies_test(&pred)
+}
+
+/// Comma-separated `cfg` predicates, if well-formed.
+fn cfg_preds(tokens: &proc_macro2::TokenStream) -> Option<Vec<syn::Meta>> {
+    let parse = |input: syn::parse::ParseStream| {
+        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated(input)
+    };
+    parse
+        .parse2(tokens.clone())
+        .ok()
+        .map(|punct| punct.into_iter().collect())
+}
+
+/// True when P true entails a test build. `all` needs one
+/// test-implying member; `any` needs every member to imply test;
+/// `not` swaps to the dual. Unknown atoms (features, targets,
+/// versions) imply neither side.
+fn implies_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::NameValue(_) => false,
+        syn::Meta::List(list) => {
+            if list.path.is_ident("all") {
+                cfg_preds(&list.tokens).is_some_and(|ps| ps.iter().any(implies_test))
+            } else if list.path.is_ident("any") {
+                cfg_preds(&list.tokens)
+                    .is_some_and(|ps| !ps.is_empty() && ps.iter().all(implies_test))
+            } else if list.path.is_ident("not") {
+                cfg_preds(&list.tokens).is_some_and(|ps| ps.len() == 1 && implies_nottest(&ps[0]))
+            } else {
+                false
+            }
+        }
+    }
+}
+
+/// True when P true entails a product (non-test) build: the dual of
+/// [`implies_test`], so `not` nests evaluate exactly.
+fn implies_nottest(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(_) | syn::Meta::NameValue(_) => false,
+        syn::Meta::List(list) => {
+            if list.path.is_ident("all") {
+                cfg_preds(&list.tokens).is_some_and(|ps| ps.iter().any(implies_nottest))
+            } else if list.path.is_ident("any") {
+                cfg_preds(&list.tokens)
+                    .is_some_and(|ps| !ps.is_empty() && ps.iter().all(implies_nottest))
+            } else if list.path.is_ident("not") {
+                cfg_preds(&list.tokens).is_some_and(|ps| ps.len() == 1 && implies_test(&ps[0]))
+            } else {
+                false
+            }
+        }
+    }
+}
+
+/// (attributes, span, is_fn) of an item. Verbatim and future items
+/// carry nothing (fail-closed: product).
+fn item_gating(item: &syn::Item) -> (&[syn::Attribute], proc_macro2::Span, bool) {
+    match item {
+        syn::Item::Const(node) => (&node.attrs, node.span(), false),
+        syn::Item::Enum(node) => (&node.attrs, node.span(), false),
+        syn::Item::ExternCrate(node) => (&node.attrs, node.span(), false),
+        syn::Item::Fn(node) => (&node.attrs, node.span(), true),
+        syn::Item::ForeignMod(node) => (&node.attrs, node.span(), false),
+        syn::Item::Impl(node) => (&node.attrs, node.span(), false),
+        syn::Item::Macro(node) => (&node.attrs, node.span(), false),
+        syn::Item::Mod(node) => (&node.attrs, node.span(), false),
+        syn::Item::Static(node) => (&node.attrs, node.span(), false),
+        syn::Item::Struct(node) => (&node.attrs, node.span(), false),
+        syn::Item::Trait(node) => (&node.attrs, node.span(), false),
+        syn::Item::TraitAlias(node) => (&node.attrs, node.span(), false),
+        syn::Item::Type(node) => (&node.attrs, node.span(), false),
+        syn::Item::Union(node) => (&node.attrs, node.span(), false),
+        syn::Item::Use(node) => (&node.attrs, node.span(), false),
+        syn::Item::Verbatim(_) => (&[], item.span(), false),
+        _ => (&[], item.span(), false),
+    }
+}
+
+/// (attributes, span, is_fn) of an impl item.
+fn impl_item_gating(item: &syn::ImplItem) -> (&[syn::Attribute], proc_macro2::Span, bool) {
+    match item {
+        syn::ImplItem::Const(node) => (&node.attrs, node.span(), false),
+        syn::ImplItem::Fn(node) => (&node.attrs, node.span(), true),
+        syn::ImplItem::Type(node) => (&node.attrs, node.span(), false),
+        syn::ImplItem::Macro(node) => (&node.attrs, node.span(), false),
+        syn::ImplItem::Verbatim(_) => (&[], item.span(), false),
+        _ => (&[], item.span(), false),
+    }
+}
+
+/// (attributes, span, is_fn) of a trait item.
+fn trait_item_gating(item: &syn::TraitItem) -> (&[syn::Attribute], proc_macro2::Span, bool) {
+    match item {
+        syn::TraitItem::Const(node) => (&node.attrs, node.span(), false),
+        syn::TraitItem::Fn(node) => (&node.attrs, node.span(), true),
+        syn::TraitItem::Type(node) => (&node.attrs, node.span(), false),
+        syn::TraitItem::Macro(node) => (&node.attrs, node.span(), false),
+        syn::TraitItem::Verbatim(_) => (&[], item.span(), false),
+        _ => (&[], item.span(), false),
+    }
+}
+
+/// Outer attributes of an expression. Consulted only for the
+/// outermost expression of a statement (where the language allows
+/// gating attributes); nested expressions never gate.
+#[allow(clippy::too_many_lines)]
+fn expr_attrs(expr: &syn::Expr) -> &[syn::Attribute] {
+    match expr {
+        syn::Expr::Array(node) => &node.attrs,
+        syn::Expr::Assign(node) => &node.attrs,
+        syn::Expr::Async(node) => &node.attrs,
+        syn::Expr::Await(node) => &node.attrs,
+        syn::Expr::Binary(node) => &node.attrs,
+        syn::Expr::Block(node) => &node.attrs,
+        syn::Expr::Break(node) => &node.attrs,
+        syn::Expr::Call(node) => &node.attrs,
+        syn::Expr::Cast(node) => &node.attrs,
+        syn::Expr::Closure(node) => &node.attrs,
+        syn::Expr::Const(node) => &node.attrs,
+        syn::Expr::Continue(node) => &node.attrs,
+        syn::Expr::Field(node) => &node.attrs,
+        syn::Expr::ForLoop(node) => &node.attrs,
+        syn::Expr::Group(node) => &node.attrs,
+        syn::Expr::If(node) => &node.attrs,
+        syn::Expr::Index(node) => &node.attrs,
+        syn::Expr::Infer(node) => &node.attrs,
+        syn::Expr::Let(node) => &node.attrs,
+        syn::Expr::Lit(node) => &node.attrs,
+        syn::Expr::Loop(node) => &node.attrs,
+        syn::Expr::Macro(node) => &node.attrs,
+        syn::Expr::Match(node) => &node.attrs,
+        syn::Expr::MethodCall(node) => &node.attrs,
+        syn::Expr::Paren(node) => &node.attrs,
+        syn::Expr::Path(node) => &node.attrs,
+        syn::Expr::Range(node) => &node.attrs,
+        syn::Expr::RawAddr(node) => &node.attrs,
+        syn::Expr::Reference(node) => &node.attrs,
+        syn::Expr::Repeat(node) => &node.attrs,
+        syn::Expr::Return(node) => &node.attrs,
+        syn::Expr::Struct(node) => &node.attrs,
+        syn::Expr::Try(node) => &node.attrs,
+        syn::Expr::TryBlock(node) => &node.attrs,
+        syn::Expr::Tuple(node) => &node.attrs,
+        syn::Expr::Unary(node) => &node.attrs,
+        syn::Expr::Unsafe(node) => &node.attrs,
+        syn::Expr::While(node) => &node.attrs,
+        syn::Expr::Yield(node) => &node.attrs,
+        syn::Expr::Verbatim(_) => &[],
+        _ => &[],
+    }
+}
+
 /// Macro tokens re-parsed as code, opaque, or skipped.
 enum Reparsed {
     Expr(syn::Expr),
@@ -376,6 +571,17 @@ struct FileWalker<'a> {
     /// Enclosing `impl` self-type stack (`None` inside traits, which
     /// resolve to implementors, and outside any impl).
     impl_stack: Vec<Option<String>>,
+    /// Test context stack: each attributed ancestor pushes (parent
+    /// || own); macro-invocation items push their own gating fresh.
+    test_ctx: Vec<bool>,
+    /// Depth inside macro-invocation-item bodies, where inner
+    /// attributes are ignored (expansion is opaque: only the
+    /// invocation's own gating counts).
+    in_item_macro: usize,
+    /// Line spans of test-gated constructs (exact-layer lookup).
+    test_spans: Vec<SpanDoc>,
+    /// Whole-file gating from `#![cfg(test)]`.
+    file_test: bool,
 }
 
 impl<'a> FileWalker<'a> {
@@ -394,7 +600,40 @@ impl<'a> FileWalker<'a> {
             fn_spans: HashMap::new(),
             fn_params: HashMap::new(),
             impl_stack: Vec::new(),
+            test_ctx: Vec::new(),
+            in_item_macro: 0,
+            test_spans: Vec::new(),
+            file_test: false,
         }
+    }
+
+    fn current_test(&self) -> bool {
+        self.test_ctx.last().copied().unwrap_or(self.file_test)
+    }
+
+    /// Own gating of an attributed node; forced false inside
+    /// macro-invocation bodies (only the invocation's own attrs
+    /// count there).
+    fn own_test(&self, attrs: &[syn::Attribute], is_fn: bool) -> bool {
+        if self.in_item_macro > 0 {
+            return false;
+        }
+        attrs_test_only(attrs, is_fn)
+    }
+
+    /// Record a test-gated span, starting at the first attribute
+    /// line (attributes precede the node; the lines between hold no
+    /// code, only attributes and blanks).
+    fn push_test_span(&mut self, attrs: &[syn::Attribute], span: proc_macro2::Span) {
+        let start_line = attrs
+            .first()
+            .map(|attr| attr.pound_token.span().start().line)
+            .unwrap_or_else(|| span.start().line);
+        let end_line = span.end().line;
+        self.test_spans.push(SpanDoc {
+            start_line,
+            end_line,
+        });
     }
 
     fn enclosing_name(&self) -> Option<String> {
@@ -509,6 +748,7 @@ impl<'a> FileWalker<'a> {
             receiver_idents: Vec::new(),
             receiver_simple: None,
             args: args.iter().map(|arg| self.arg_doc(arg)).collect(),
+            test_context: self.current_test(),
         });
     }
 
@@ -550,6 +790,7 @@ impl<'a> FileWalker<'a> {
             receiver_idents,
             receiver_simple,
             args: args.iter().map(|arg| self.arg_doc(arg)).collect(),
+            test_context: self.current_test(),
         });
     }
 
@@ -621,6 +862,7 @@ impl<'a> FileWalker<'a> {
             enclosing: self.enclosing_name(),
             path: path_segments(path).join("::"),
             idents,
+            test_context: self.current_test(),
         });
     }
 
@@ -645,6 +887,63 @@ struct Walker<'a, 'b> {
 }
 
 impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
+    fn visit_item(&mut self, node: &'ast syn::Item) {
+        if let syn::Item::Macro(mac) = node {
+            // Macro-invocation items reset the context (expansion is
+            // opaque): calls inside are product unless the invocation
+            // itself is test-gated. Inner attributes are ignored.
+            let own = attrs_test_only(&mac.attrs, false);
+            if own {
+                self.file.push_test_span(&mac.attrs, node.span());
+            }
+            self.file.test_ctx.push(own);
+            self.file.in_item_macro += 1;
+            self.walk_macro(&mac.mac);
+            self.file.in_item_macro -= 1;
+            self.file.test_ctx.pop();
+            return;
+        }
+        let (attrs, span, is_fn) = item_gating(node);
+        self.gated(attrs, span, is_fn, |me| {
+            syn::visit::visit_item(me, node);
+        });
+    }
+
+    fn visit_impl_item(&mut self, node: &'ast syn::ImplItem) {
+        let (attrs, span, is_fn) = impl_item_gating(node);
+        self.gated(attrs, span, is_fn, |me| {
+            syn::visit::visit_impl_item(me, node);
+        });
+    }
+
+    fn visit_trait_item(&mut self, node: &'ast syn::TraitItem) {
+        let (attrs, span, is_fn) = trait_item_gating(node);
+        self.gated(attrs, span, is_fn, |me| {
+            syn::visit::visit_trait_item(me, node);
+        });
+    }
+
+    fn visit_stmt(&mut self, node: &'ast syn::Stmt) {
+        match node {
+            syn::Stmt::Local(local) => self.gated(&local.attrs, local.span(), false, |me| {
+                syn::visit::visit_stmt(me, node);
+            }),
+            syn::Stmt::Macro(mac) => self.gated(&mac.attrs, mac.span(), false, |me| {
+                syn::visit::visit_stmt(me, node);
+            }),
+            // `#[cfg(test)]` on a statement expression lives on the
+            // outer expression node; nested expressions never gate.
+            syn::Stmt::Expr(expr, _) => {
+                self.gated(expr_attrs(expr), expr.span(), false, |me| {
+                    syn::visit::visit_stmt(me, node);
+                });
+            }
+            syn::Stmt::Item(_) => {
+                syn::visit::visit_stmt(self, node);
+            }
+        }
+    }
+
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         self.file.scopes.record_mod(&node.ident.to_string());
         if let Some((_, items)) = &node.content {
@@ -806,12 +1105,6 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
         self.walk_macro(&node.mac);
     }
 
-    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
-        // Definitions (`macro_rules!`) and invocations alike: templates
-        // that hide API calls must surface for hand judgment.
-        self.walk_macro(&node.mac);
-    }
-
     fn visit_local(&mut self, node: &'ast syn::Local) {
         if let Some(init) = &node.init {
             self.visit_expr(&init.expr);
@@ -912,6 +1205,26 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
 }
 
 impl Walker<'_, '_> {
+    /// Run `f` under this node's test context (parent || own),
+    /// recording a span when the node itself is test-gated.
+    fn gated<R>(
+        &mut self,
+        attrs: &[syn::Attribute],
+        span: proc_macro2::Span,
+        is_fn: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let own = self.file.own_test(attrs, is_fn);
+        if own {
+            self.file.push_test_span(attrs, span);
+        }
+        let gated = self.file.current_test() || own;
+        self.file.test_ctx.push(gated);
+        let out = f(self);
+        self.file.test_ctx.pop();
+        out
+    }
+
     /// Pre-collect module-level imports, submodules, and item names so
     /// order within the module never matters (items hoist).
     fn collect_module(&mut self, items: &[syn::Item]) {
@@ -1054,6 +1367,7 @@ impl Walker<'_, '_> {
             param_types: Vec::new(),
             param_inputs: Vec::new(),
             impl_self: self.file.impl_stack.last().and_then(|x| x.clone()),
+            test_context: self.file.current_test(),
         });
     }
 
@@ -1080,6 +1394,7 @@ impl Walker<'_, '_> {
             param_types,
             param_inputs,
             impl_self: self.file.impl_stack.last().and_then(|x| x.clone()),
+            test_context: self.file.current_test(),
         });
         self.file.fn_spans.insert(
             name.clone(),
@@ -1148,6 +1463,13 @@ fn self_type_name(ty: &syn::Type) -> Option<String> {
 fn extract_parsed(path: &str, src: &str, file: &syn::File, config: &Config) -> FileDoc {
     let lines = Lines::new(src);
     let mut walker = FileWalker::new(&lines, src, config);
+    walker.file_test = attrs_test_only(&file.attrs, false);
+    if walker.file_test {
+        walker.test_spans.push(SpanDoc {
+            start_line: 1,
+            end_line: lines.count(),
+        });
+    }
     {
         let mut visit = Walker { file: &mut walker };
         visit.collect_module(&file.items);
@@ -1181,6 +1503,7 @@ fn extract_parsed(path: &str, src: &str, file: &syn::File, config: &Config) -> F
         fns,
         calls: walker.calls,
         macros: walker.macros,
+        test_spans: walker.test_spans,
         error: None,
     }
 }
@@ -1195,6 +1518,7 @@ pub fn extract_source(path: &str, src: &str, config: &Config) -> FileDoc {
             fns: Vec::new(),
             calls: Vec::new(),
             macros: Vec::new(),
+            test_spans: Vec::new(),
             error: Some(ErrorDoc {
                 code: "parse-error".to_string(),
                 detail: error.to_string(),
@@ -1215,6 +1539,7 @@ pub fn extract_file(path: &std::path::Path, config: &Config) -> FileDoc {
                 fns: Vec::new(),
                 calls: Vec::new(),
                 macros: Vec::new(),
+                test_spans: Vec::new(),
                 error: Some(ErrorDoc {
                     code: "read-error".to_string(),
                     detail: error.to_string(),
@@ -1230,6 +1555,7 @@ pub fn extract_file(path: &std::path::Path, config: &Config) -> FileDoc {
             fns: Vec::new(),
             calls: Vec::new(),
             macros: Vec::new(),
+            test_spans: Vec::new(),
             error: Some(ErrorDoc {
                 code: "decode-error".to_string(),
                 detail: "file is not valid UTF-8".to_string(),

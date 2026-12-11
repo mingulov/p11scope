@@ -194,7 +194,7 @@ impl Resolver {
         if root == "crate" || root == "self" || root == "super" || root == "Self" {
             return Resolved::Path(segments.to_vec());
         }
-        if ["std", "core", "alloc", "libc"].contains(&root.as_str()) {
+        if ["std", "core", "alloc", "libc", "nix"].contains(&root.as_str()) {
             return Resolved::Path(segments.to_vec());
         }
         if segments.len() == 1 {

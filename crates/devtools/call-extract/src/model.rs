@@ -21,6 +21,8 @@ pub struct SpanDoc {
 /// per input (`"self"` for the receiver). `impl_self` is the
 /// enclosing `impl` self-type name, if directly inside one
 /// (never a trait name: trait defaults resolve to implementors).
+/// `test_context` is true when any ancestor item/module/impl/fn
+/// is test-gated (`cfg(test)`-only, `#[test]` on fns).
 #[derive(Debug, Clone, Serialize)]
 pub struct DefDoc {
     pub name: String,
@@ -34,6 +36,7 @@ pub struct DefDoc {
     pub param_types: Vec<String>,
     pub param_inputs: Vec<usize>,
     pub impl_self: Option<String>,
+    pub test_context: bool,
 }
 
 /// One call argument: exact source text, referenced variable idents
@@ -54,6 +57,10 @@ pub struct ArgDoc {
 /// (including `self`); anything else (calls, field chains, index)
 /// leaves it None, since only bare idents carry a known type.
 /// Resolution `shadowed`/`ambiguous`/`unresolved` never resolve.
+/// `test_context` is true when any ancestor
+/// item/module/impl/fn/statement/expression is test-gated
+/// (`cfg(test)`-only, `#[test]` on fns); macro-invocation items
+/// reset the context to the invocation's own gating.
 #[derive(Debug, Clone, Serialize)]
 pub struct CallDoc {
     pub line: usize,
@@ -67,6 +74,7 @@ pub struct CallDoc {
     pub receiver_idents: Vec<String>,
     pub receiver_simple: Option<String>,
     pub args: Vec<ArgDoc>,
+    pub test_context: bool,
 }
 
 /// One `let`/`for`/assignment binding with its right-hand side.
@@ -88,12 +96,14 @@ pub struct FnDoc {
 
 /// A macro invocation whose tokens did not re-parse, carrying idents
 /// of interest. The checker judges these by hand (fail-closed).
+/// `test_context` follows the same ancestor rule as calls.
 #[derive(Debug, Clone, Serialize)]
 pub struct MacroDoc {
     pub line: usize,
     pub enclosing: Option<String>,
     pub path: String,
     pub idents: Vec<String>,
+    pub test_context: bool,
 }
 
 /// Typed per-file failure. Callers must fail loudly, never skip.
@@ -103,7 +113,9 @@ pub struct ErrorDoc {
     pub detail: String,
 }
 
-/// One extracted file.
+/// One extracted file. `test_spans` lists the line spans of
+/// test-gated constructs (the exact layer's test lookup; call
+/// records carry their own `test_context`).
 #[derive(Debug, Clone, Serialize)]
 pub struct FileDoc {
     pub path: String,
@@ -111,5 +123,6 @@ pub struct FileDoc {
     pub fns: Vec<FnDoc>,
     pub calls: Vec<CallDoc>,
     pub macros: Vec<MacroDoc>,
+    pub test_spans: Vec<SpanDoc>,
     pub error: Option<ErrorDoc>,
 }

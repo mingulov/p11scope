@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::MoveError;
 use crate::collect::{
-    Container, ItemKind, ModDecl, NormItem, VisDetail, chain_key, collect_file, show_chain,
+    Container, EnvelopeFrame, ItemKind, ModDecl, NormItem, VisDetail, chain_key, collect_file,
+    show_chain,
 };
 
 /// Schema id of the JSON report.
@@ -426,6 +427,10 @@ struct State<'o> {
     helper_named: HashSet<(String, String, String)>,
     /// (root, child) recipe pairs.
     recipe_pairs: HashSet<(String, String)>,
+    /// Nested recipe pairs with the declaration chain canons (outermost
+    /// first): a subset of [`State::recipe_pairs`] whose base chains
+    /// strip the chain to the head chain.
+    nested_chains: HashMap<(String, String), Vec<String>>,
     /// (root, child) tests-out pairs with the extracted envelope canon.
     testsout_pairs: HashMap<(String, String), String>,
     /// (root, child) pairs named by a head declaration.
@@ -480,6 +485,7 @@ impl<'o> State<'o> {
             helper_super: HashSet::new(),
             helper_named: HashSet::new(),
             recipe_pairs: HashSet::new(),
+            nested_chains: HashMap::new(),
             testsout_pairs: HashMap::new(),
             named_children: HashSet::new(),
             allowed: Vec::new(),
@@ -586,17 +592,19 @@ impl<'o> State<'o> {
         head_files: &[Collected],
     ) -> Result<(), MoveError> {
         let base_rels: HashSet<&str> = base_files.iter().map(|file| file.rel.as_str()).collect();
-        let mut seen: HashSet<(String, String)> = HashSet::new();
+        let mut seen: HashSet<(String, String, String)> = HashSet::new();
         for file in head_files {
             if !base_rels.contains(file.rel.as_str()) {
                 continue;
             }
             let decls = file.mod_decls.clone();
             for decl in &decls {
-                // A declaration inside an inline module is not a root
-                // recipe declaration: it compares through the generic
-                // matcher (a new one is `ModChanged`), never here.
-                if !decl.chain.is_empty() {
+                // A plain declaration inside an inline module resolves by
+                // the unmodeled module-directory rule: it compares through
+                // the generic matcher (a new one is `ModChanged`), never
+                // here. A nested `#[path]` declaration resolves against
+                // its nested base and validates below.
+                if !decl.chain.is_empty() && decl.path_values.is_empty() {
                     continue;
                 }
                 self.validate_decl(&file.rel, decl, base_files, head_files, &mut seen)?;
@@ -611,20 +619,22 @@ impl<'o> State<'o> {
         decl: &ModDecl,
         base_files: &[Collected],
         head_files: &[Collected],
-        seen: &mut HashSet<(String, String)>,
+        seen: &mut HashSet<(String, String, String)>,
     ) -> Result<(), MoveError> {
         // An unchanged declaration compares through the generic matcher.
         if base_has_decl(base_files, root, decl) {
             return Ok(());
         }
-        // A second new declaration of one name never compiles (E0259).
-        if !seen.insert((root.to_owned(), decl.name.clone())) {
+        // A second new declaration of one name in one scope never
+        // compiles (E0259); the same name in another inline module is a
+        // separate scope.
+        if !seen.insert((root.to_owned(), chain_key(&decl.chain), decl.name.clone())) {
             self.violate(
                 ViolationKind::ModChanged,
                 format!("mod {} @ {root}:{}", decl.name, decl.line),
                 "duplicate declaration".to_owned(),
             );
-            let _ = self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
             return Ok(());
         }
         let target = decl_target(root, decl, &self.opts.path_loaded)?;
@@ -640,7 +650,7 @@ impl<'o> State<'o> {
                     format!("mod {} @ {root}:{}", decl.name, decl.line),
                     format!("declaration resolves to {target}, not the child {intended}"),
                 );
-                let _ = self.consume_head_decl(root, &decl.name);
+                let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
                 return Ok(());
             }
             // A new declaration that names no new child (lone, or naming
@@ -655,7 +665,7 @@ impl<'o> State<'o> {
                 format!("mod {} @ {root}:{}", decl.name, decl.line),
                 format!("declaration names {target}, not a child of this root"),
             );
-            let _ = self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
             return Ok(());
         }
         if !self
@@ -667,7 +677,15 @@ impl<'o> State<'o> {
                 format!("mod {} @ {root}:{}", decl.name, decl.line),
                 format!("duplicate declaration of {target}"),
             );
-            let _ = self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
+            return Ok(());
+        }
+        // A nested `#[path]` declaration always takes the recipe shape:
+        // the inline module stays and the child descends one module
+        // level. Extracting a nested inline module (tests-out at depth)
+        // is not modeled and falls out as non-corresponding.
+        if !decl.chain.is_empty() {
+            self.validate_recipe_decl(root, decl, &target);
             return Ok(());
         }
         // Tests-out shape: the base root holds an inline module of this
@@ -682,7 +700,7 @@ impl<'o> State<'o> {
                     format!("mod {} @ {root}:{}", decl.name, decl.line),
                     "extracted declaration envelope differs from the inline module".to_owned(),
                 );
-                let _ = self.consume_head_decl(root, &decl.name);
+                let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
             }
             return Ok(());
         }
@@ -702,10 +720,10 @@ impl<'o> State<'o> {
                 site,
                 format!("expected {expected}"),
             );
-            let _ = self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
             return;
         }
-        let twin = self.consume_head_decl(root, &decl.name);
+        let twin = self.consume_head_decl(root, &decl.name, &decl.chain);
         let Some(twin) = twin else {
             // Cannot happen: every declaration record has its item. Fail
             // closed without recording a pair the matcher would trust.
@@ -724,7 +742,8 @@ impl<'o> State<'o> {
     }
 
     /// Checks for a recipe declaration: private, no attribute except an
-    /// R4 `#[path]`, and the R4 form for its root.
+    /// R4 `#[path]`, and the R4 form for its root. Nested declarations
+    /// additionally record their chain, which correspondence strips.
     fn validate_recipe_decl(&mut self, root: &str, decl: &ModDecl, target: &str) {
         let site = format!("mod {} @ {root}:{}", decl.name, decl.line);
         if !decl.vis_private {
@@ -733,7 +752,7 @@ impl<'o> State<'o> {
                 site,
                 "recipe declaration is not private".to_owned(),
             );
-            let _ = self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
             return;
         }
         if decl.has_other_attrs {
@@ -742,13 +761,19 @@ impl<'o> State<'o> {
                 site,
                 "recipe declaration carries an attribute other than #[path]".to_owned(),
             );
-            let _ = self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
             return;
         }
         let (expected, form) = decl_form_ok(root, decl, target, &self.opts.path_loaded);
         if form {
             self.recipe_pairs
                 .insert((root.to_owned(), target.to_owned()));
+            if !decl.chain.is_empty() {
+                self.nested_chains.insert(
+                    (root.to_owned(), target.to_owned()),
+                    decl.chain.iter().map(|frame| frame.canon.clone()).collect(),
+                );
+            }
             self.allow(
                 AllowedKind::RecipeModule,
                 site,
@@ -761,7 +786,7 @@ impl<'o> State<'o> {
                 format!("expected {expected}"),
             );
         }
-        let _ = self.consume_head_decl(root, &decl.name);
+        let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
     }
 
     /// Every tied child must be named by its root's declarations.
@@ -786,15 +811,20 @@ impl<'o> State<'o> {
         }
     }
 
-    /// Consume the root-level head declaration item for (`root`, `name`),
-    /// returning its index when present.
-    fn consume_head_decl(&mut self, root: &str, name: &str) -> Option<usize> {
+    /// Consume the head declaration item for (`root`, `name`) at the
+    /// declaration's chain, returning its index when present.
+    fn consume_head_decl(
+        &mut self,
+        root: &str,
+        name: &str,
+        chain: &[EnvelopeFrame],
+    ) -> Option<usize> {
         for (index, item) in self.head_items.iter().enumerate() {
             if !self.head_consumed[index]
                 && item.file == root
                 && item.kind == ItemKind::Mod
                 && item.name == name
-                && item.chain.is_empty()
+                && chain_key(&item.chain) == chain_key(chain)
             {
                 self.head_consumed[index] = true;
                 return Some(index);
@@ -825,9 +855,10 @@ impl<'o> State<'o> {
     }
 
     /// True when the two positions correspond: the same file with the same
-    /// envelope chain, a recipe child with the same chain, or a tests-out
-    /// extraction (the base chain minus the extracted module, whose
-    /// envelope equals the declaration's).
+    /// envelope chain, a recipe child with the same chain, a nested recipe
+    /// child with the base chain minus the declaration chain, or a
+    /// tests-out extraction (the base chain minus the extracted module,
+    /// whose envelope equals the declaration's).
     fn corresponds(&self, base_item: &NormItem, head_item: &NormItem) -> Option<MatchKind> {
         let base_chain = chain_key(&base_item.chain);
         let head_chain = chain_key(&head_item.chain);
@@ -836,6 +867,11 @@ impl<'o> State<'o> {
         }
         let pair = (base_item.file.clone(), head_item.file.clone());
         if self.recipe_pairs.contains(&pair) && base_chain == head_chain {
+            return Some(MatchKind::Recipe);
+        }
+        if let Some(canons) = self.nested_chains.get(&pair)
+            && chain_strips_to(&base_item.chain, canons, &head_item.chain)
+        {
             return Some(MatchKind::Recipe);
         }
         if let Some(extracted) = self.testsout_pairs.get(&pair)
@@ -2232,26 +2268,20 @@ fn required_facade_vis(child: &str, entries: &[CoverEntry]) -> Result<RequiredVi
     Ok(RequiredVis::Private)
 }
 
-/// Refuse unmodeled token shapes in every compared file: any `#[path]`
-/// attribute (loader resolution is not modeled), and any `macro_rules!`
-/// definition shape at any depth (textual scope depends on order and
-/// identity, neither of which is compared; expansions are never
-/// compared).
+/// Refuse unmodeled shapes in every compared file: any `#[path]` that
+/// cannot resolve (bad values and positions, per [`crate::resolve`]),
+/// and any `macro_rules!` definition shape at any depth (textual scope
+/// depends on order and identity, neither of which is compared;
+/// expansions are never compared).
 fn scan_compared_files(base: &[FileContent], head: &[FileContent]) -> Result<(), MoveError> {
-    use crate::scan::{macro_def_line, path_attr_line};
+    use crate::scan::macro_def_line;
     for file in base.iter().chain(head) {
+        crate::resolve::check_path_attrs(&file.rel, &file.text)?;
         let stream: proc_macro2::TokenStream =
             file.text.parse().map_err(|error| MoveError::Parse {
                 file: file.rel.clone(),
                 message: format!("cannot lex for token scan: {error}"),
             })?;
-        if let Some(line) = path_attr_line(&stream) {
-            return Err(MoveError::Unsupported {
-                file: file.rel.clone(),
-                line,
-                kind: "`#[path]` attribute in a compared file (loader unmodeled)".to_owned(),
-            });
-        }
         if let Some(line) = macro_def_line(&stream) {
             return Err(MoveError::Unsupported {
                 file: file.rel.clone(),
@@ -2383,6 +2413,18 @@ fn intended_child(children: &HashMap<String, String>, root: &str, name: &str) ->
     found
 }
 
+/// True when the base chain is the declaration chain (`canons`,
+/// outermost first) followed by the head chain: the nested-move
+/// correspondence. Lengths are pinned so canon joins cannot collide.
+fn chain_strips_to(base: &[EnvelopeFrame], canons: &[String], head: &[EnvelopeFrame]) -> bool {
+    base.len() == canons.len() + head.len()
+        && base
+            .iter()
+            .zip(canons.iter())
+            .all(|(frame, canon)| frame.container == Container::Mod && &frame.canon == canon)
+        && chain_key(&base[canons.len()..]) == chain_key(head)
+}
+
 /// True when the base root holds an unchanged declaration at the same
 /// nesting level.
 fn base_has_decl(base_files: &[Collected], root: &str, decl: &ModDecl) -> bool {
@@ -2422,10 +2464,13 @@ fn base_inline_envelope(base_files: &[Collected], root: &str, name: &str) -> Opt
     })
 }
 
-/// The file a declaration names: the `#[path]` value against the root's
-/// directory, or the plain position (beside a `mod.rs` or `#[path]`-loaded
-/// root, else under the root's stem directory). Malformed or duplicated
-/// `#[path]` values refuse: the target cannot be verified.
+/// The file a declaration names: the `#[path]` value resolved against
+/// the declaring file and its inline chain ([`crate::resolve`]), or the
+/// plain position (beside a `mod.rs` or `#[path]`-loaded root, else under
+/// the root's stem directory). Malformed, duplicated or unresolvable
+/// `#[path]` values refuse: the target cannot be verified. Compared files
+/// pass [`crate::resolve::check_path_attrs`] before validation, so the
+/// refusal arms below backstop the same typed refusals.
 fn decl_target(
     root: &str,
     decl: &ModDecl,
@@ -2436,7 +2481,14 @@ fn decl_target(
     }
     if let Some(value) = decl.path_values.first() {
         return match value {
-            Ok(path) => Ok(clean_path(&join_dir(&dirname(root), path))),
+            Ok(path) => {
+                let chain: Vec<String> =
+                    decl.chain.iter().map(|frame| frame.name.clone()).collect();
+                match crate::resolve::resolve_target(root, &chain, path) {
+                    Ok(resolved) => Ok(resolved.target),
+                    Err(error) => Err(refusal(root, decl.line, &error.kind(path))),
+                }
+            }
             Err(reason) => Err(refusal(
                 root,
                 decl.line,
@@ -2453,24 +2505,27 @@ fn decl_target(
 }
 
 /// Check a validated declaration's R4 form: `#[path]` exactly when the
-/// root is a test root or `#[path]`-loaded, and the resolved target must
-/// equal the exact flat child path (the `#[path]` value after lexical
-/// normalization, so a nested or `..`-rewritten value fails even when it
-/// names a tied file). Returns the expected form and whether it holds.
+/// declaration is nested or the root is a test root or `#[path]`-loaded
+/// (nested plain declarations resolve by the unmodeled module-directory
+/// rule), and the resolved target must equal the exact flat child path.
+/// The displayed `#[path]` value is relative to the declaration's base
+/// directory, so a nested declaration expects a `..`-rewritten value.
+/// Returns the expected form and whether it holds.
 fn decl_form_ok(
     root: &str,
     decl: &ModDecl,
     target: &str,
     path_loaded: &HashSet<String>,
 ) -> (String, bool) {
-    let dir = dirname(root);
-    let prefix = if dir.is_empty() {
+    let chain: Vec<String> = decl.chain.iter().map(|frame| frame.name.clone()).collect();
+    let base = crate::resolve::decl_base(root, &chain);
+    let prefix = if base.is_empty() {
         String::new()
     } else {
-        format!("{dir}/")
+        format!("{base}/")
     };
     let relative = target.strip_prefix(prefix.as_str()).unwrap_or(target);
-    let needs_path = is_tests_root(root) || path_loaded.contains(root);
+    let needs_path = !decl.chain.is_empty() || is_tests_root(root) || path_loaded.contains(root);
     let expected = if needs_path {
         format!("#[path = \"{relative}\"] mod {};", decl.name)
     } else {

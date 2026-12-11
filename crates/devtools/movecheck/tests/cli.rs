@@ -661,6 +661,29 @@ fn cli_kind_detects_inline_loader_in_mod_rs() {
 }
 
 #[test]
+fn cli_kind_refuses_escaping_loader() {
+    // A `..` that climbs above the repository top has no in-tree target:
+    // the reverse lookup refuses instead of mapping it somewhere plausible.
+    let repo = Scratch::new("kind-escape");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"../../escape.rs\"]\nmod escape;\n"),
+    );
+    repo.write(
+        "src/a.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/a.rs"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("escapes"), "{}", out.stderr);
+}
+
+#[test]
 fn cli_handles_colon_filenames() {
     // NUL-separated listing keeps colon names unambiguous.
     let repo = Scratch::new("kind-colon");

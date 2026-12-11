@@ -16,7 +16,7 @@ use quote::ToTokens;
 use syn::visit::Visit;
 
 use crate::MoveError;
-use crate::moves::{FileContent, clean_path};
+use crate::moves::FileContent;
 
 /// Base and head contents of one revision range.
 #[derive(Debug, Default)]
@@ -151,7 +151,15 @@ pub fn path_loaded_map(
             message: error.to_string(),
         })?;
         for hit in mod_path_hits(&parsed, file, head_rev)? {
-            resolve_path_value(file, &hit.value, &basenames, &mut loaded);
+            crate::resolve::resolve_target(file, &hit.chain, &hit.value)
+                .map(|resolved| {
+                    resolve_target_hit(&resolved.target, &basenames, &mut loaded);
+                })
+                .map_err(|error| MoveError::Unsupported {
+                    file: format!("{head_rev}:{file}"),
+                    line: hit.line,
+                    kind: error.kind(&hit.value),
+                })?;
         }
     }
     Ok(loaded)
@@ -175,19 +183,22 @@ fn ls_rs_files(top: &std::path::Path, rev: &str) -> Result<Vec<String>, MoveErro
 struct PathHit {
     /// The literal value.
     value: String,
+    /// Enclosing inline modules, outermost first.
+    chain: Vec<String>,
+    /// The declaration line for refusal sites.
+    line: usize,
 }
 
 /// Every load of a parsed file: literal `#[path]` values on declarations
-/// outside inline modules, plus literal `path =` values inside `cfg_attr`
-/// (any cfg may be active). A loader inside an inline module owns a
-/// subdirectory the lookup does not model, and a loader shape inside
-/// macro tokens may expand anywhere: both refuse rather than resolve
-/// against the wrong directory.
+/// at any inline depth, plus literal `path =` values inside `cfg_attr`
+/// (any cfg may be active). A loader shape inside macro tokens may expand
+/// anywhere and refuses rather than resolving against the wrong
+/// directory.
 fn mod_path_hits(parsed: &syn::File, file: &str, rev: &str) -> Result<Vec<PathHit>, MoveError> {
     let mut collector = PathCollector {
         hits: Vec::new(),
         error: None,
-        inline_depth: 0,
+        inline_stack: Vec::new(),
     };
     collector.visit_file(parsed);
     match collector.error {
@@ -203,11 +214,10 @@ fn mod_path_hits(parsed: &syn::File, file: &str, rev: &str) -> Result<Vec<PathHi
 struct PathCollector {
     hits: Vec<PathHit>,
     error: Option<(usize, String)>,
-    /// Enclosing inline modules. Blocks are transparent to module paths,
-    /// so only inline modules count: a loader at depth 0 resolves against
-    /// the declaring file's directory, while a loader deeper in owns a
-    /// subdirectory the lookup does not model and refuses.
-    inline_depth: usize,
+    /// Enclosing inline modules, outermost first. Blocks are transparent
+    /// to module paths, so only inline modules count: each resolves its
+    /// loaders against one more directory segment.
+    inline_stack: Vec<String>,
 }
 
 impl<'ast> Visit<'ast> for PathCollector {
@@ -218,16 +228,12 @@ impl<'ast> Visit<'ast> for PathCollector {
         if node.content.is_none() {
             match mod_decl_paths(node) {
                 Ok(values) => {
-                    if !values.is_empty() && self.inline_depth > 0 {
-                        self.error = Some((
-                            node.mod_token.span.start().line,
-                            "`#[path]` loader inside an inline module; target directory unprovable"
-                                .to_owned(),
-                        ));
-                        return;
-                    }
                     for value in values {
-                        self.hits.push(PathHit { value });
+                        self.hits.push(PathHit {
+                            value,
+                            chain: self.inline_stack.clone(),
+                            line: node.mod_token.span.start().line,
+                        });
                     }
                 }
                 Err(message) => {
@@ -237,9 +243,9 @@ impl<'ast> Visit<'ast> for PathCollector {
             }
             return;
         }
-        self.inline_depth += 1;
+        self.inline_stack.push(node.ident.to_string());
         syn::visit::visit_item_mod(self, node);
-        self.inline_depth -= 1;
+        self.inline_stack.pop();
     }
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
@@ -391,27 +397,20 @@ fn macro_attr_paths_into(tokens: &proc_macro2::TokenStream, out: &mut Vec<String
     }
 }
 
-/// Resolve one `path = "…"` value against the declaring file's directory;
-/// mark roots it names as loaded.
-fn resolve_path_value(
-    file: &str,
-    value: &str,
+/// Mark roots named by one resolved `#[path]` target as loaded. The
+/// basename prefilter keeps the common no-match skip; only full target
+/// equality marks a root.
+fn resolve_target_hit(
+    target: &str,
     basenames: &HashMap<&str, Vec<&str>>,
     loaded: &mut HashSet<String>,
 ) {
-    let Some(base) = value.rsplit('/').next() else {
+    let Some(base) = target.rsplit('/').next() else {
         return;
     };
     let Some(roots) = basenames.get(base) else {
         return;
     };
-    let dir = file.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
-    let joined = if dir.is_empty() {
-        value.to_owned()
-    } else {
-        format!("{dir}/{value}")
-    };
-    let target = clean_path(&joined);
     for root in roots {
         if target == *root {
             loaded.insert((*root).to_owned());
@@ -632,27 +631,23 @@ mod tests {
     }
 
     #[test]
-    fn mod_path_hits_refuse_inline_and_macro_loaders() {
-        // A loader inside an inline module owns a subdirectory the lookup
-        // does not model.
+    fn mod_path_hits_collect_inline_chains_and_refuse_macro_loaders() {
+        // A loader inside an inline module resolves against its chain.
         let parsed: syn::File =
             syn::parse_file("mod outer {\n    #[path = \"nested.rs\"]\n    mod nested;\n}\n")
                 .unwrap();
-        let error = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap_err();
-        assert!(
-            error.to_string().contains("inside an inline module"),
-            "{error}"
-        );
+        let hits = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].value, "nested.rs");
+        assert_eq!(hits[0].chain, vec!["outer".to_owned()]);
         // So does a `cfg_attr` loader there.
         let parsed: syn::File = syn::parse_file(
             "mod outer {\n    #[cfg_attr(unix, path = \"nested.rs\")]\n    mod nested;\n}\n",
         )
         .unwrap();
-        let error = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap_err();
-        assert!(
-            error.to_string().contains("inside an inline module"),
-            "{error}"
-        );
+        let hits = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].chain, vec!["outer".to_owned()]);
         // A loader shape inside macro tokens may expand anywhere.
         let parsed: syn::File =
             syn::parse_file("macro_rules! loader {\n    () => { #[path = \"m.rs\"] mod m; };\n}\n")
@@ -665,38 +660,49 @@ mod tests {
         // A bare declaration inside an inline module loads nothing.
         let parsed: syn::File = syn::parse_file("mod outer {\n    mod plain;\n}\n").unwrap();
         assert!(mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap().is_empty());
-        // Depth is restored after an inline module: a later top-level
-        // loader still resolves instead of refusing.
+        // The chain is restored after an inline module: a later
+        // top-level loader carries the empty chain.
         let parsed: syn::File =
             syn::parse_file("mod outer {\n    mod plain;\n}\n#[path = \"top.rs\"]\nmod top;\n")
                 .unwrap();
-        let values: Vec<String> = mod_path_hits(&parsed, "lib.rs", "HEAD")
-            .unwrap()
-            .into_iter()
-            .map(|hit| hit.value)
-            .collect();
-        assert_eq!(values, vec!["top.rs"]);
+        let hits = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].value, "top.rs");
+        assert!(hits[0].chain.is_empty());
     }
 
     #[test]
-    fn resolve_path_value_joins_and_cleans() {
+    fn resolve_target_hit_marks_full_matches() {
         let basenames: HashMap<&str, Vec<&str>> =
             [("mapped.rs", vec!["src/mapped.rs"])].into_iter().collect();
         let mut loaded = HashSet::new();
-        resolve_path_value("src/lib.rs", "mapped.rs", &basenames, &mut loaded);
+        resolve_target_hit("src/mapped.rs", &basenames, &mut loaded);
         assert!(loaded.contains("src/mapped.rs"));
-        // Basename misses and off-target resolutions mark nothing.
+        // Basename misses and off-target resolutions mark nothing: only
+        // full target equality marks a root.
         let mut loaded = HashSet::new();
-        resolve_path_value("src/lib.rs", "other.rs", &basenames, &mut loaded);
-        resolve_path_value("other/lib.rs", "mapped.rs", &basenames, &mut loaded);
+        resolve_target_hit("src/other.rs", &basenames, &mut loaded);
+        resolve_target_hit("other/mapped.rs", &basenames, &mut loaded);
         assert!(loaded.is_empty());
-        // `..` resolves lexically.
-        let mut loaded = HashSet::new();
-        resolve_path_value("src/deep/lib.rs", "../mapped.rs", &basenames, &mut loaded);
-        assert!(loaded.contains("src/mapped.rs"));
-        let mut loaded = HashSet::new();
-        resolve_path_value("other/lib.rs", "../src/mapped.rs", &basenames, &mut loaded);
-        assert!(loaded.contains("src/mapped.rs"));
+    }
+
+    #[test]
+    fn path_hits_carry_inline_chains() {
+        let parsed: syn::File = syn::parse_file(
+            "mod outer {\n    #[path = \"engine/parent.rs\"]\n    mod parent;\n}\n",
+        )
+        .expect("fixture parses");
+        let hits = mod_path_hits(&parsed, "src/lib.rs", "HEAD").expect("no refusal");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].value, "engine/parent.rs");
+        assert_eq!(hits[0].chain, vec!["outer".to_owned()]);
+        // Blocks stay transparent: no chain segment.
+        let parsed: syn::File =
+            syn::parse_file("fn f() {\n    #[path = \"m.rs\"]\n    mod m;\n}\n")
+                .expect("fixture parses");
+        let hits = mod_path_hits(&parsed, "src/a.rs", "HEAD").expect("no refusal");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].chain.is_empty());
     }
 
     #[test]

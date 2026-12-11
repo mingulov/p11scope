@@ -8400,7 +8400,8 @@ pub fn wide() -> u32 {
     },
     // Extracting a nested inline module through a nested `#[path]`
     // declaration (the tests-out shape at depth) is not modeled: the
-    // declaration validates but the contents do not correspond.
+    // declaration validates but the contents do not correspond, so the
+    // base inline shell is missing and its item moved nowhere.
     Case {
         kind: EditKind::PathNestedTestsOutShape, name: "path-nested-tests-out-shape",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -8437,7 +8438,7 @@ fn deep() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged, ViolationKind::EnvelopeChanged]),
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::Missing]),
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: None,
     },

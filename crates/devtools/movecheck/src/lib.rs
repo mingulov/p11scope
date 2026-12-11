@@ -10,11 +10,13 @@
 //! Anything the collector does not model refuses with
 //! [`MoveError::Unsupported`], never a skip.
 //!
-//! There is no module resolver in this crate. The file set comes from
-//! `git diff --name-status`, and a new child file is tied to its split root
-//! by its `split-from` header. The only question asked of the module system
-//! is whether a root is `#[path]`-loaded (one boolean per root, answered by
-//! a reverse `git grep`), which decides the required declaration form.
+//! The file set comes from `git diff --name-status`, and a new child
+//! file is tied to its split root by its `split-from` header. Module
+//! loading is modeled in [`resolve`]: every `#[path]` value resolves
+//! against its declaring file and inline-module chain exactly as rustc
+//! joins it, and anything unresolvable refuses. Whether a root is itself
+//! `#[path]`-loaded (one boolean per root, answered by a reverse parse of
+//! every file at the revision) decides the required declaration form.
 //!
 //! Subcommand helpers: [`items`] (per-file inventory for cut planning),
 //! [`kind`] (the declaration row that applies to a file), [`git`] (revision
@@ -26,6 +28,7 @@ pub mod git;
 pub mod items;
 pub mod kind;
 pub mod moves;
+pub mod resolve;
 pub mod scan;
 
 use std::fmt;

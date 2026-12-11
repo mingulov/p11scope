@@ -2389,12 +2389,21 @@ class FileModel:
 
         Delimiter scan over masked text (strings/comments blanked):
         a `{` at relative depth zero opens a block body (extent runs
-        through the matching `}`); a `;` or `,` at relative depth zero
-        ends an item/statement/field/variant/arm. A closing delimiter
-        at relative zero (trailing field without comma) ends at its
-        line. Fallbacks mark minimally (single line): under-marking
-        surfaces as a loud MISSING row, over-marking would hide one.
+        through the matching `}`); a `;` at relative depth zero ends
+        an item/statement. A `,` ends a field/variant/arm, but never
+        an item: generic lists (`fn f<'a, T>`) carry top-level commas
+        that angle depth cannot see, so item-leading lines only end at
+        `{` or `;`. A closing delimiter at relative zero (trailing
+        field without comma) ends at its line. Fallbacks mark
+        minimally (single line): under-marking surfaces as a loud
+        MISSING row, over-marking would hide one.
         """
+        item_start = re.match(
+            r"(pub(\([^)]*\))?\s+)?(unsafe\s+)?(async\s+)?(const\s+)?"
+            r"(extern\s+(\"[^\"]*\"\s+)?)?"
+            r"(mod|fn|struct|enum|trait|impl|union|type|const|static|"
+            r"use|extern|macro_rules!|macro)\b",
+            self.masked_lines[j0].strip())
         off = 0
         for k in range(j0):
             off += len(self.masked_lines[k]) + 1
@@ -2413,7 +2422,7 @@ class FileModel:
                 if paren == 0 and brack == 0 and brace == 0:
                     return self._brace_close(line - 1)
                 brace += 1
-            elif c in ";,":
+            elif c == ";" or (c == "," and not item_start):
                 if paren == 0 and brack == 0 and brace == 0:
                     return line
             elif c == ")":

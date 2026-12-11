@@ -64,6 +64,13 @@ def apply(path, old, new, count=1):
 
 
 BACKUP_DIR = os.path.join(tempfile.gettempdir(), "mutsweep-backup")
+BACKUP_META = os.path.join(BACKUP_DIR, "HEAD")
+
+
+def backup_head(cwd):
+    out = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True)
+    return out.stdout.strip()
 
 
 def batch(name, mutants, cwd):
@@ -76,6 +83,8 @@ def batch(name, mutants, cwd):
     extract fresh in their own worktree.
     """
     os.makedirs(BACKUP_DIR, exist_ok=True)
+    with open(BACKUP_META, "w", encoding="utf-8") as fh:
+        fh.write(backup_head(cwd))
     backups = {}
     for _id, rel, _o, _n, _m in mutants:
         assert rel.startswith(LANE + "/scripts/") or rel in (CALLERS, MIRRORS), \
@@ -548,6 +557,8 @@ def batch_cargo(root):
          ["retained_bound_refusals_match_the_oracle", "FAILED"]),
     ]
     os.makedirs(BACKUP_DIR, exist_ok=True)
+    with open(BACKUP_META, "w", encoding="utf-8") as fh:
+        fh.write(backup_head(root))
     for _id, rel, old, new, markers in mutants:
         p = os.path.join(root, rel)
         with open(p, encoding="utf-8") as fh:
@@ -577,6 +588,17 @@ def batch_cargo(root):
 def main():
     cwd = root()
     delta_only = "--delta-only" in sys.argv[1:]
+    # Crash recovery: backups are keyed by HEAD. If HEAD moved since the
+    # backup (committed work, not mutants), or the backups predate the
+    # keying, they are stale and must be discarded, never restored over
+    # the new content.
+    meta_head = None
+    if os.path.isfile(BACKUP_META):
+        with open(BACKUP_META, encoding="utf-8") as fh:
+            meta_head = fh.read().strip()
+    if os.path.isdir(BACKUP_DIR) and meta_head != backup_head(cwd):
+        print("discarding stale sweep backups (HEAD moved since)")
+        shutil.rmtree(BACKUP_DIR, ignore_errors=True)
     for rel in (CALLERS, CHECKER, MIRRORS):
         bp = os.path.join(BACKUP_DIR, rel.replace("/", "_"))
         if os.path.isfile(bp):

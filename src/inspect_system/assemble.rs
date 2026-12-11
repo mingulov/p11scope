@@ -220,6 +220,11 @@ pub(crate) struct Catalog {
     pub objects: Vec<CatalogObject>,
     pub relationships: Vec<Relationship>,
     pub admission: AdmissionSummary,
+    /// The admission rule this catalog's verdicts were lowered under:
+    /// aimed captures admit first-come, unaimed ones keep the shared
+    /// reserve. Stamped by [`assemble`] from its scope argument; the
+    /// JSON `admission.scope` reports it verbatim.
+    pub admission_scope: AdmissionScope,
     pub skipped: Vec<PidGap>,
     pub notes: Vec<PidGap>,
     pub explanation: Option<String>,
@@ -1447,6 +1452,7 @@ pub(super) fn assemble(
         objects,
         relationships,
         admission,
+        admission_scope,
         skipped,
         notes,
         explanation,

@@ -111,7 +111,10 @@ pub(super) fn render_json(catalog: &Catalog) -> serde_json::Value {
         "relationships": relationships,
         "admission": {
             "policy": "detailed",
-            "scope": "shared",
+            "scope": match catalog.admission_scope {
+                AdmissionScope::Named => "named",
+                AdmissionScope::Shared => "shared",
+            },
             "scan_only": true,
             "note": SCAN_ONLY_NOTE,
             "uncorroborated_candidates": catalog.admission.uncorroborated_candidates,

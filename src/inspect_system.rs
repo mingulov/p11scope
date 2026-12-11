@@ -2922,6 +2922,7 @@ int main(int argc, char **argv) {
                 refused,
                 unresolved,
             },
+            admission_scope: AdmissionScope::Shared,
             skipped: Vec::new(),
             notes: Vec::new(),
             excluded: Vec::new(),
@@ -3596,6 +3597,33 @@ int main(int argc, char **argv) {
                 vline.contains("partial (heuristic)"),
                 "verbose pairs the machine class, got: {vline}"
             );
+        }
+
+        #[test]
+        fn inspect_system_json_reports_the_scope_the_catalog_was_scoped_with() {
+            // The admission rule is a collection fact, not a render
+            // default: the catalog carries the scope `assemble` ran
+            // under, and JSON reports it verbatim.
+            let aimed = scoped_catalog(
+                heuristic_provider(1, 32),
+                AdmissionPolicy::detailed(),
+                &[PathBuf::from(PATH)],
+            );
+            assert_eq!(
+                aimed.admission_scope,
+                crate::plan::AdmissionScope::Named
+            );
+            assert_eq!(render_json(&aimed)["admission"]["scope"], "named");
+            let unaimed = scoped_catalog(
+                heuristic_provider(1, 32),
+                AdmissionPolicy::detailed(),
+                &[],
+            );
+            assert_eq!(
+                unaimed.admission_scope,
+                crate::plan::AdmissionScope::Shared
+            );
+            assert_eq!(render_json(&unaimed)["admission"]["scope"], "shared");
         }
 
         fn capped_gaps(catalog: &Catalog) -> Vec<&PidGap> {
@@ -8680,6 +8708,7 @@ mod wrongdata_b196_scope_tests {
                 refused: 0,
                 unresolved: 0,
             },
+            admission_scope: AdmissionScope::Named,
             skipped: Vec::new(),
             notes: Vec::new(),
             explanation: None,
@@ -8691,7 +8720,6 @@ mod wrongdata_b196_scope_tests {
     }
 
     #[test]
-    #[ignore = "wrong-data B196: 0.8.x urgent candidate"]
     fn inspect_system_json_reports_named_scope_for_aimed_captures() {
         let hints = vec![PathBuf::from("/opt/provider.so")];
         assert_eq!(
@@ -8704,8 +8732,8 @@ mod wrongdata_b196_scope_tests {
             AdmissionScope::Named,
             "the pid-collect path is always aimed"
         );
-        // `render_json` takes only the catalog, which carries no scope,
-        // so every aimed catalog renders "shared" today.
+        // The catalog carries the scope its collection ran under, so
+        // an aimed catalog renders "named".
         let document = render_json(&empty_catalog());
         assert_eq!(
             document["admission"]["scope"], "named",

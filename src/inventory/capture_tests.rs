@@ -1410,6 +1410,7 @@ impl Scene {
                 refused: 0,
                 unresolved: 0,
             },
+            admission_scope: crate::plan::AdmissionScope::Shared,
             skipped: Vec::new(),
             notes: Vec::new(),
             explanation: None,

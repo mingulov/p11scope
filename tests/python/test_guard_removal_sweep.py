@@ -526,35 +526,77 @@ BASELINE_FILE = "tests/python/guard_sweep_baseline.json"
 BASELINE_STATUSES = ("KILLED", "SURVIVOR")
 
 
+def _no_duplicate_object(pairs):
+    """Strict JSON object: any repeated key fails closed."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise SweepError(f"duplicate baseline key: {key}")
+        obj[key] = value
+    return obj
+
+
+def _is_int(value):
+    """True only for a real int (a bool is never a count)."""
+    return type(value) is int
+
+
 def load_baseline():
     """Committed verdict baseline: ({guard_id: record}, generated).
 
-    Fails closed (SweepError) when the file is missing, malformed, or
-    its counts do not reconcile with its records."""
+    Fails closed (SweepError) when the file is missing, unreadable,
+    not strict JSON (duplicate keys refused at every level), has
+    unknown fields or wrong types, or its counts do not reconcile
+    with its records."""
     path = ROOT / BASELINE_FILE
     if not path.is_file():
         raise SweepError(f"baseline file is missing: {BASELINE_FILE}")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
         raise SweepError(
             f"baseline file is unreadable: {error}") from error
-    if not isinstance(payload, dict):
-        raise SweepError("baseline file is not an object")
-    generated = payload.get("generated")
-    guards = payload.get("guards")
-    if not isinstance(generated, dict) or not isinstance(guards, dict):
-        raise SweepError("baseline file lacks generated/guards objects")
+    try:
+        payload = json.loads(text,
+                             object_pairs_hook=_no_duplicate_object)
+    except SweepError:
+        raise
+    except ValueError as error:
+        raise SweepError(
+            f"baseline file is not valid JSON: {error}") from error
+    if not isinstance(payload, dict) or set(payload) != {
+            "generated", "guards"}:
+        raise SweepError(
+            "baseline file is not a {generated, guards} object")
+    generated = payload["generated"]
+    guards = payload["guards"]
+    if not isinstance(generated, dict) or set(generated) != {
+            "from_sha", "utc", "guards", "counts"}:
+        raise SweepError("baseline generated block is malformed")
+    if not isinstance(guards, dict):
+        raise SweepError("baseline guards block is malformed")
+    counts = generated["counts"]
+    if (not isinstance(counts, dict)
+            or set(counts) != {"killed", "survivors"}
+            or not isinstance(generated["from_sha"], str)
+            or not isinstance(generated["utc"], str)
+            or not _is_int(generated["guards"])
+            or not _is_int(counts["killed"])
+            or not _is_int(counts["survivors"])):
+        raise SweepError("baseline generated block is malformed")
     for gid, record in guards.items():
         parts = gid.split(":")
         if (not isinstance(record, dict)
-                or record.get("status") not in BASELINE_STATUSES
-                or not isinstance(record.get("routing"), str)
-                or not isinstance(record.get("func"), str)
-                or not isinstance(record.get("lineno"), int)
+                or set(record) != {"status", "routing", "func",
+                                   "lineno", "fingerprint"}
+                or record["status"] not in BASELINE_STATUSES
+                or not isinstance(record["routing"], str)
+                or not isinstance(record["func"], str)
+                or not _is_int(record["lineno"])
+                or not isinstance(record["fingerprint"], str)
                 or len(parts) < 4
                 or not parts[-1].isdigit()
-                or record.get("fingerprint") != parts[-2]):
+                or record["fingerprint"] != parts[-2]):
             raise SweepError(f"malformed baseline record: {gid}")
     killed = sum(1 for r in guards.values() if r["status"] == "KILLED")
     survivors = sum(
@@ -948,8 +990,9 @@ RESULT_STATUSES = ("KILLED", "SURVIVED", "ERROR")
 def evaluate_results(results, baseline):
     """Verdicts against the committed baseline: a baseline kill that
     survives fails, a new survivor fails, a lane-owned survivor
-    fails, and any ERROR or unknown status fails; new kills and gone
-    guards pass with an info line."""
+    fails, and any ERROR or unknown status fails; a
+    baseline-survivor-to-kill flip and a gone guard pass with an
+    info line, and a new guard that kills passes silently."""
     failures = []
     notes = []
     for guard, status, detail in results:
@@ -1010,9 +1053,11 @@ class ListCommandTests(unittest.TestCase):
                 self.assertEqual(main(["--list"]), 0)
         finally:
             globals()["load_baseline"] = real
+        body = out.getvalue()
         self.assertIn(
-            "list: baseline unavailable (no baseline here)",
-            out.getvalue())
+            "list: baseline unavailable (no baseline here)", body)
+        self.assertIn("derive_matrix_manifest_records", body)
+        self.assertRegex(body, r"/-\] :: ")
 
     def test_write_baseline_refuses_subset_runs(self):
         out = io.StringIO()
@@ -1021,6 +1066,60 @@ class ListCommandTests(unittest.TestCase):
                 main(["--write-baseline", "--guard", "0"]), 2)
         self.assertIn("--write-baseline needs a full run",
                       out.getvalue())
+
+
+class MainWiringTests(unittest.TestCase):
+    # The main -> report_verdict wiring is pinned without a full
+    # sweep: stubbed legs over a 2-guard synthetic enumeration
+    # assert the gate rc in milliseconds.
+    GUARDS = (
+        ("f", 1, 1, "assert", "platform",
+         "f:assert:abcdefabcdef12:0"),
+        ("f", 2, 2, "assert", "platform",
+         "f:assert:abcdefabcdef13:0"),
+    )
+
+    def _run_main(self, per_guard):
+        calls = []
+
+        def fake_enumerate(source, source_name=CHECKER_REL):
+            return (list(self.GUARDS),
+                    {"scope": {"f"}, "labels": []})
+
+        def fake_baseline():
+            return ({guard[5]: {"status": "KILLED"}
+                     for guard in self.GUARDS}, {})
+
+        def fake_run(checker_text, base, suites):
+            calls.append(checker_text)
+            if len(calls) == 1:
+                return (False, "selftest=0,canary64=0,canary32=0")
+            return per_guard
+
+        saved = {name: globals()[name] for name in (
+            "enumerate_guards", "load_baseline", "run_suites")}
+        globals()["enumerate_guards"] = fake_enumerate
+        globals()["load_baseline"] = fake_baseline
+        globals()["run_suites"] = fake_run
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = main([])
+        finally:
+            globals().update(saved)
+        return rc, out.getvalue()
+
+    def test_main_returns_1_on_baseline_killed_now_survives(self):
+        rc, body = self._run_main(
+            (False, "selftest=0,canary64=0,canary32=0"))
+        self.assertEqual(rc, 1)
+        self.assertIn("BASELINE-KILLED-NOW-SURVIVES", body)
+
+    def test_main_returns_0_on_a_clean_gate(self):
+        rc, body = self._run_main(
+            (True, "selftest=1,canary64=0,canary32=0"))
+        self.assertEqual(rc, 0)
+        self.assertIn("killed 2/2", body)
 
 
 class StageLayoutCleanupTests(unittest.TestCase):
@@ -1131,15 +1230,18 @@ def _span_texts(source):
 class _fake_root:
     """Point ROOT/BASELINE_FILE at a temp baseline file."""
 
-    def __init__(self, testcase, payload):
+    def __init__(self, testcase, payload, raw=False):
         self.testcase = testcase
         self.payload = payload
+        self.raw = raw
 
     def __enter__(self):
         tmp = tempfile.TemporaryDirectory()
         self.testcase.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / "baseline.json"
-        path.write_text(json.dumps(self.payload), encoding="utf-8")
+        text = (self.payload if self.raw
+                else json.dumps(self.payload))
+        path.write_text(text, encoding="utf-8")
         self.saved = (ROOT, BASELINE_FILE)
         globals()["ROOT"] = Path(tmp.name)
         globals()["BASELINE_FILE"] = "baseline.json"
@@ -1272,6 +1374,111 @@ class GuardIdentityTests(unittest.TestCase):
             loaded["f:assert:abcdefabcdef12:0"]["fingerprint"],
             "abcdefabcdef12")
         self.assertEqual(generated["counts"]["killed"], 1)
+
+
+def _strict_record(status="KILLED", **over):
+    record = {"status": status, "routing": "platform", "func": "f",
+              "lineno": 10, "fingerprint": "abcdefabcdef12"}
+    record.update(over)
+    return record
+
+
+def _strict_payload(records):
+    killed = sum(1 for record in records.values()
+                 if record["status"] == "KILLED")
+    return {
+        "generated": {
+            "from_sha": "x" * 40, "utc": "t",
+            "guards": len(records),
+            "counts": {"killed": killed,
+                       "survivors": len(records) - killed},
+        },
+        "guards": records,
+    }
+
+
+class BaselineLoadingTests(unittest.TestCase):
+    def test_duplicate_killed_then_survivor_row_is_refused(self):
+        # The duplicate SURVIVOR row must not silently win over
+        # the KILLED row: strict loading refuses the file.
+        killed = json.dumps(_strict_record("KILLED"))
+        survivor = json.dumps(_strict_record("SURVIVOR"))
+        text = ('{"generated": {"from_sha": "' + "x" * 40 + '", '
+                '"utc": "t", "guards": 1, '
+                '"counts": {"killed": 0, "survivors": 1}}, '
+                '"guards": {"f:assert:abcdefabcdef12:0": '
+                + killed + ', "f:assert:abcdefabcdef12:0": '
+                + survivor + "}}")
+        with _fake_root(self, text, raw=True):
+            with self.assertRaisesRegex(
+                    SweepError, "duplicate baseline key"):
+                load_baseline()
+
+    def test_duplicate_keys_in_nested_objects_are_refused(self):
+        text = ('{"generated": {"from_sha": "' + "x" * 40 + '", '
+                '"utc": "t", "guards": 0, '
+                '"counts": {"killed": 0, "survivors": 0}, '
+                '"counts": {"killed": 0, "survivors": 0}}, '
+                '"guards": {}}')
+        with _fake_root(self, text, raw=True):
+            with self.assertRaisesRegex(
+                    SweepError, "duplicate baseline key"):
+                load_baseline()
+        record = json.dumps(_strict_record())[:-1] + (
+            ', "status": "SURVIVOR"}')
+        text = ('{"generated": {"from_sha": "' + "x" * 40 + '", '
+                '"utc": "t", "guards": 1, '
+                '"counts": {"killed": 0, "survivors": 1}}, '
+                '"guards": {"f:assert:abcdefabcdef12:0": '
+                + record + "}}")
+        with _fake_root(self, text, raw=True):
+            with self.assertRaisesRegex(
+                    SweepError, "duplicate baseline key"):
+                load_baseline()
+
+    def test_unknown_fields_are_refused(self):
+        records = {"f:assert:abcdefabcdef12:0": _strict_record(
+            note="hand-added")}
+        with _fake_root(self, _strict_payload(records)):
+            with self.assertRaisesRegex(
+                    SweepError, "malformed baseline record"):
+                load_baseline()
+        payload = _strict_payload(
+            {"f:assert:abcdefabcdef12:0": _strict_record()})
+        payload["generated"]["extra"] = 1
+        with _fake_root(self, payload):
+            with self.assertRaisesRegex(
+                    SweepError, "generated block is malformed"):
+                load_baseline()
+
+    def test_wrong_types_are_refused(self):
+        bad_records = [
+            _strict_record(lineno="10"),
+            _strict_record(lineno=True),
+            _strict_record(status="killed"),
+            _strict_record(fingerprint=12),
+            _strict_record(routing=None),
+        ]
+        for index, record in enumerate(bad_records):
+            with self.subTest(index=index):
+                records = {"f:assert:abcdefabcdef12:0": record}
+                with _fake_root(self, _strict_payload(records)):
+                    with self.assertRaises(SweepError):
+                        load_baseline()
+        payload = _strict_payload(
+            {"f:assert:abcdefabcdef12:0": _strict_record()})
+        payload["generated"]["counts"]["killed"] = "1"
+        with _fake_root(self, payload):
+            with self.assertRaisesRegex(
+                    SweepError, "generated block is malformed"):
+                load_baseline()
+
+    def test_committed_baseline_loads_strict(self):
+        # The real baseline file satisfies the strict loader:
+        # 800 records reconciling with the generated counts.
+        guards, generated = load_baseline()
+        self.assertEqual(len(guards), 800)
+        self.assertEqual(generated["guards"], 800)
 
 
 def _leg_matrix():

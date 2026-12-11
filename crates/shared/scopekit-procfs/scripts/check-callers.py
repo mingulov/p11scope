@@ -286,10 +286,18 @@ RESOLVED_API = {
     "libc.fchmod": "call:libc-fchmod",
     "libc.fchown": "call:libc-fchown",
     "libc.ftruncate": "call:libc-ftruncate",
+    "libc.mmap": "call:libc-mmap",
+    "libc.ioctl": "call:libc-ioctl",
+    "libc.fcntl": "call:libc-fcntl",
+    "libc.write": "call:libc-write",
+    "libc.getpwnam_r": "call:libc-getpwnam_r",
+    "libc.getpwuid_r": "call:libc-getpwuid_r",
+    "libc.getgrouplist": "call:libc-getgrouplist",
     "libc.syscall.SYS_openat2": "call:libc-syscall-openat2",
     "libc.syscall.SYS_statx": "call:libc-syscall-statx",
     "libc.syscall.SYS_getdents64": "call:libc-syscall-getdents64",
     "libc.syscall.SYS_renameat2": "call:libc-syscall-renameat2",
+    "libc.syscall.SYS_bpf": "call:libc-syscall-bpf",
 }
 UFCS_ARGV1 = frozenset({"std.fs.OpenOptions.open"})
 # #: `*at` APIs select two ways: argv0 holds the directory fd (which
@@ -329,6 +337,14 @@ API_SELECTING = {
     "libc.fchmod": frozenset(),
     "libc.fchown": frozenset(),
     "libc.ftruncate": frozenset(),
+    "libc.mmap": frozenset(),
+    "libc.ioctl": frozenset(),
+    "libc.fcntl": frozenset(),
+    "libc.write": frozenset(),
+    "libc.getpwnam_r": frozenset(),
+    "libc.getpwuid_r": frozenset(),
+    "libc.getgrouplist": frozenset(),
+    "libc.syscall.SYS_bpf": frozenset(),
 }
 
 # #: Pinned held/memory shapes: resolved API-final paths rooted at
@@ -343,16 +359,21 @@ STD_HELD_API = frozenset({
     "std.ptr.read",
 })
 
-# #: Pinned non-filesystem libc calls (dotted resolved path -> reason).
-# Every resolved `libc::*` call outside RESOLVED_API, STD_HELD_API and
-# this table is fail-closed red: a `call:libc-unknown` record (hence a
+# #: Pinned libc calls with no filesystem split consequence (dotted
+# resolved path -> reason; the table name is historical). Every
+# resolved `libc::*` call outside RESOLVED_API, STD_HELD_API and this
+# table is fail-closed red: a `call:libc-unknown` record (hence a
 # MISSING row) plus an `unlisted libc call` failure naming the site.
 # `libc::syscall` dispatches on its argv0 `SYS_*` number
 # (`libc.syscall.SYS_*` keys); a syscall whose number is not a `SYS_*`
-# ident is red the same way. Only genuinely non-filesystem functions
-# pin here (no path operand, no filesystem state observed or altered);
-# every filesystem function rows in RESOLVED_API instead, reads and
-# mutations alike.
+# ident is red the same way. Only calls that select no filesystem
+# path and observe no file bytes, file metadata, directory content,
+# or userdb state pin here: pure compute,
+# process/thread/signal/identity/clock/limits control, and opaque
+# fd-lifecycle/readiness ops whose fd operands select nothing.
+# Path-taking, fs-observing or fs-mutating, command-multiplexed with
+# fs-capable members, and userdb-reading calls row in RESOLVED_API
+# instead, reads and mutations alike.
 LIBC_NONFS_ALLOW = {
     "libc.WEXITSTATUS": "pure wait-status decode, no syscall",
     "libc.WIFEXITED": "pure wait-status decode, no syscall",
@@ -366,8 +387,6 @@ LIBC_NONFS_ALLOW = {
     "libc.clock_gettime": "clock read, no fd or path",
     "libc.close": "fd lifecycle, no path operand",
     "libc.dup2": "fd duplication, no path operand",
-    "libc.fcntl": "fd flags and locks, no path operand",
-    "libc.ioctl": "fd control, no path operand",
     "libc.poll": "fd readiness, no path operand",
     "libc.pipe": "fd plumbing, no path operand",
     "libc.pipe2": "fd plumbing, no path operand",
@@ -376,7 +395,6 @@ LIBC_NONFS_ALLOW = {
     "libc.tcsetattr": "tty control on a held fd",
     "libc.send": "socket write, no path operand",
     "libc.getsockopt": "socket option, no path operand",
-    "libc.mmap": "memory mapping of an already-selected fd",
     "libc.munmap": "memory unmapping, no fd or path",
     "libc.fork": "process spawn, no fd or path",
     "libc.pause": "signal wait, no fd or path",
@@ -393,9 +411,6 @@ LIBC_NONFS_ALLOW = {
     "libc.getresuid": "identity, no fd or path",
     "libc.getresgid": "identity, no fd or path",
     "libc.getgroups": "identity, no fd or path",
-    "libc.getgrouplist": "identity, no fd or path",
-    "libc.getpwnam_r": "userdb lookup by login name, no path",
-    "libc.getpwuid_r": "userdb lookup by uid, no path",
     "libc.setgroups": "identity, no fd or path",
     "libc.setresuid": "identity, no fd or path",
     "libc.setresgid": "identity, no fd or path",
@@ -410,9 +425,7 @@ LIBC_NONFS_ALLOW = {
     "libc.major": "pure dev_t math, no syscall",
     "libc.minor": "pure dev_t math, no syscall",
     "libc.makedev": "pure dev_t math, no syscall",
-    "libc.write": "held-fd write, never a path (sibling of pinned libc.read)",
     "libc.fanotify_init": "monitoring-fd setup; marks select, not this call",
-    "libc.syscall.SYS_bpf": "BPF object syscalls, no paths",
     "libc.syscall.SYS_capget": "capabilities, no paths",
     "libc.syscall.SYS_capset": "capabilities, no paths",
     "libc.syscall.SYS_close_range": "fd lifecycle, no paths",

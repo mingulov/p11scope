@@ -1264,6 +1264,69 @@ owning lane with a reason.
 | `src/uretprobe_hazard.rs:621` | `current` | `call:read_to_string:literal` | product paranoid knob reads; hazard verdicts stay | - | OUT |  |
 | `src/uretprobe_hazard.rs:960` | `own_text_file_offset` | `call:read:literal` | product maps read stays; parse switches (exact row) | - | OUT |  |
 | `src/userns.rs:118` | `read_own_userns_link` | `call:read_link:literal` | product ns link read stays; parse switches (exact row) | - | OUT |  |
+| `crates/manifest/src/identity.rs:586` | `kernel_maps_key_for` | `call:libc-mmap:unknown` | identity maps-key file mapping (MAP_PRIVATE off held fd); identity lane | - | OUT |  |
+| `src/attach/identity_iter.rs:1740` | `reserve` | `call:libc-mmap:unknown` | product anonymous address-space reservation (PROT_NONE, no fd) | - | OUT |  |
+| `src/attach/identity_iter.rs:1794` | `map_slot` | `call:libc-mmap:unknown` | product file-backed slot mapping (MAP_FIXED off held fd) | - | OUT |  |
+| `src/attach/identity_iter.rs:1818` | `release_slot` | `call:libc-mmap:unknown` | product slot release via anonymous fixed remap (no fd) | - | OUT |  |
+| `src/attach/identity_iter.rs:2134` | `spawn_exec_mapping_child` | `call:libc-mmap:unknown` | product exec mapping of held fd for child (MAP_PRIVATE, PROT_EXEC) | - | OUT |  |
+| `src/attach/image_query.rs:785` | `new` | `call:libc-mmap:unknown` | product shared file mapping off held map fd | - | OUT |  |
+| `src/attach/instance.rs:1337` | `calibrate` | `call:libc-mmap:unknown` | product private file mapping for calibration off held fd | - | OUT |  |
+| `src/attach/instance.rs:2276` | `raise_mmapped_fault` | `call:libc-mmap:unknown` | product shared file mapping for fault probe off held fd | - | OUT |  |
+| `src/attach/instance.rs:2380` | `fetch_add_mmapped_attach` | `call:libc-mmap:unknown` | product shared file mapping for attach counter off held fd | - | OUT |  |
+| `src/attach/prearm_witness.rs:866` | `start_with` | `call:libc-mmap:unknown` | product private file mapping off held fd | - | OUT |  |
+| `src/attach/selected_detailed.rs:384` | `with_cell` | `call:libc-mmap:unknown` | product shared mapping off held cell fd | - | OUT |  |
+| `src/attach/stop_gate.rs:75` | `from_map_fd` | `call:libc-mmap:unknown` | product shared mapping off held map fd | - | OUT |  |
+| `src/discovery/identity.rs:1758` | `self_mapped_file` | `call:libc-mmap:unknown` | identity private self-mapping off held fd; identity lane | - | OUT |  |
+| `src/discovery/unbound_exe.rs:157` | `maps_identity_of_open_file` | `call:libc-mmap:unknown` | identity private mapping of open file for identity; identity lane | - | OUT |  |
+| `src/inspect_system.rs:4894` | `supports_exec_map` | `call:libc-mmap:unknown` | product exec-mapping probe off held file (capability check) | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:91` | `bpf` | `call:libc-syscall-bpf:unknown` | ebpf raw bpf() wrapper over runtime command | - | OUT |  |
+| `src/attach.rs:937` | `freeze_map_data` | `call:libc-syscall-bpf:unknown` | ebpf map freeze (BPF_MAP_FREEZE) | - | OUT |  |
+| `src/attach.rs:1033` | `bpf_map_element_syscall` | `call:libc-syscall-bpf:unknown` | ebpf map element ops over runtime command | - | OUT |  |
+| `src/attach.rs:1077` | `program_array_id` | `call:libc-syscall-bpf:unknown` | ebpf program-array lookup (BPF_MAP_LOOKUP_ELEM) | - | OUT |  |
+| `src/attach.rs:1441` | `bpf_loop_prog_load` | `call:libc-syscall-bpf:unknown` | ebpf loop program load (BPF_PROG_LOAD) | - | OUT |  |
+| `src/attach.rs:1475` | `bpf_loop_prog_load_with_log` | `call:libc-syscall-bpf:unknown` | ebpf loop program load with verifier log (BPF_PROG_LOAD) | - | OUT |  |
+| `src/attach/identity_iter.rs:909` | `bpf` | `call:libc-syscall-bpf:unknown` | ebpf raw bpf() wrapper over runtime command | - | OUT |  |
+| `src/attach/image_bank_proof.rs:1264` | `live_ids` | `call:libc-syscall-bpf:unknown` | ebpf live-id query over runtime command | - | OUT |  |
+| `src/attach/image_query.rs:366` | `task_link` | `call:libc-syscall-bpf:unknown` | ebpf task link create (BPF_LINK_CREATE) | - | OUT |  |
+| `src/attach/instance.rs:2591` | `prog_stats` | `call:libc-syscall-bpf:unknown` | ebpf program stats query (BPF_OBJ_GET_INFO_BY_FD) | - | OUT |  |
+| `src/attach/inventory/callers.rs:458` | `bpf_map_batch_syscall` | `call:libc-syscall-bpf:unknown` | ebpf map batch ops over runtime command | - | OUT |  |
+| `src/attach/member_stop.rs:161` | `bpf_call` | `call:libc-syscall-bpf:unknown` | ebpf member-stop bpf calls over runtime command | - | OUT |  |
+| `src/attach/prearm_witness.rs:1135` | `witness_prog_misses` | `call:libc-syscall-bpf:unknown` | ebpf witness program info query (BPF_OBJ_GET_INFO_BY_FD) | - | OUT |  |
+| `src/attach/identity_iter.rs:1135` | `validated_map_fd` | `call:libc-fcntl:unknown` | product access-mode check on held map fd (F_GETFL) | - | OUT |  |
+| `src/attach/identity_iter.rs:2621` | `open_pidfd` | `call:libc-fcntl:unknown` | product fd duplication with cloexec (F_DUPFD_CLOEXEC) | - | OUT |  |
+| `src/attach/image_query.rs:1013` | `read_fd_access_mode` | `call:libc-fcntl:unknown` | product access-mode read on held fd (F_GETFL) | - | OUT |  |
+| `src/cgroup_stop_acceptance.rs:224` | `from_environment` | `call:libc-fcntl:unknown` | product descriptor-flags read on env fd (F_GETFD) | - | OUT |  |
+| `src/cgroup_stop_acceptance.rs:228` | `from_environment` | `call:libc-fcntl:unknown` | product cloexec set on env fd (F_SETFD) | - | OUT |  |
+| `src/discovery/identity.rs:9827` | `file_share_release_requires_actual_live_alias` | `call:libc-fcntl:unknown` | product descriptor-flags read on held fd (F_GETFD) | - | OUT |  |
+| `src/discovery/identity.rs:9833` | `file_share_release_requires_actual_live_alias` | `call:libc-fcntl:unknown` | product descriptor-flags re-read on held fd (F_GETFD) | - | OUT |  |
+| `src/fanotify.rs:283` | `prove_with_loader` | `call:libc-fcntl:unknown` | product access-mode read on held file (F_GETFL) | - | OUT |  |
+| `src/fanotify.rs:286` | `prove_with_loader` | `call:libc-fcntl:unknown` | product nonblocking set on held file (F_SETFL) | - | OUT |  |
+| `src/fanotify.rs:851` | `set_cloexec` | `call:libc-fcntl:unknown` | product cloexec set on held fd (F_SETFD) | - | OUT |  |
+| `src/inventory/dashboard.rs:2624` | `begin` | `call:libc-fcntl:unknown` | product fd duplication with cloexec (F_DUPFD_CLOEXEC) | - | OUT |  |
+| `src/inventory/dashboard.rs:2640` | `begin` | `call:libc-fcntl:unknown` | product pipe capacity raise on held pipe (F_SETPIPE_SZ) | - | OUT |  |
+| `src/run.rs:1619` | `close_inherited_descriptors` | `call:libc-fcntl:unknown` | product cloexec set while closing inherited fds (F_SETFD) | - | OUT |  |
+| `src/run.rs:1729` | `open_own_fd_enumeration` | `call:libc-fcntl:unknown` | product descriptor-flags probe on candidate fd (F_GETFD) | - | OUT |  |
+| `src/run.rs:2998` | `set_nonblocking` | `call:libc-fcntl:unknown` | product flag read for nonblocking set (F_GETFL) | - | OUT |  |
+| `src/run.rs:3003` | `set_nonblocking` | `call:libc-fcntl:unknown` | product nonblocking set on held fd (F_SETFL) | - | OUT |  |
+| `src/sink.rs:662` | `dup_cloexec` | `call:libc-fcntl:unknown` | product fd duplication with cloexec (F_DUPFD_CLOEXEC) | - | OUT |  |
+| `src/sink.rs:746` | `fd_is_nonblocking` | `call:libc-fcntl:unknown` | product nonblocking query on held fd (F_GETFL) | - | OUT |  |
+| `src/sink.rs:874` | `new` | `call:libc-fcntl:unknown` | product flag read on sink fd (F_GETFL) | - | OUT |  |
+| `src/sink.rs:879` | `new` | `call:libc-fcntl:unknown` | product flag set on sink fd (F_SETFL) | - | OUT |  |
+| `src/fanotify.rs:2774` | `queued_event_bytes` | `call:libc-ioctl:unknown` | product queued-bytes query on held fd (FIONREAD) | - | OUT |  |
+| `src/inventory/dashboard.rs:336` | `from_fd` | `call:libc-ioctl:unknown` | product terminal-size query on held fd (TIOCGWINSZ) | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:716` | `probe_pid_filter_with` | `call:libc-write:unknown` | product probe report write to held fd | - | OUT |  |
+| `src/attach/identity_iter.rs:2151` | `spawn_exec_mapping_child` | `call:libc-write:unknown` | product child-pipe write (spawn handshake) | - | OUT |  |
+| `src/attach/identity_iter.rs:2270` | `spawn_pause_children` | `call:libc-write:unknown` | product readiness-pipe write (spawn handshake) | - | OUT |  |
+| `src/run.rs:2529` | `release_until_with_pending` | `call:libc-write:unknown` | product release-signal byte write to held fd | - | OUT |  |
+| `src/run.rs:3015` | `child_exec_failure_errno` | `call:libc-write:unknown` | product exec-failure errno write to held fd | - | OUT |  |
+| `src/sink.rs:762` | `write_borrowed_diagnostic` | `call:libc-write:unknown` | product diagnostic write to borrowed fd | - | OUT |  |
+| `src/sink.rs:850` | `write` | `call:libc-write:unknown` | product sink write to held fd | - | OUT |  |
+| `src/uretprobe_hazard.rs:820` | `probe_kernel_inner` | `call:libc-write:unknown` | product probe handshake byte write to held fd | - | OUT |  |
+| `src/output.rs:1298` | `account_primary_gid` | `call:libc-getpwuid_r:unknown` | product primary-gid lookup for account output (userdb) | - | OUT |  |
+| `src/output.rs:2349` | `account_name` | `call:libc-getpwuid_r:unknown` | product account-name lookup for output (userdb) | - | OUT |  |
+| `src/run.rs:1267` | `production_passwd_lookup` | `call:libc-getpwuid_r:unknown` | product passwd lookup by uid (userdb) | - | OUT |  |
+| `src/run.rs:1279` | `production_passwd_by_name` | `call:libc-getpwnam_r:unknown` | product passwd lookup by login name (userdb) | - | OUT |  |
+| `src/run.rs:1330` | `production_group_lookup` | `call:libc-getgrouplist:unknown` | product group-membership lookup (userdb) | - | OUT |  |
 
 ## 10. What the crate API covers (for the switch-over)
 

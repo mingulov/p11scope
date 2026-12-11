@@ -538,7 +538,7 @@ D2F = [
      ["unpinned reader", "metered_io.rs::fstat"]),
     ("D53", CHECKER,
      '    "libc.syscall.SYS_getdents64": frozenset(),\n',
-     '    "libc.syscall.SYS_getdents64": frozenset({0}),\n',
+     '    "libc.syscall.SYS_getdents64": frozenset({1}),\n',
      ["unpinned reader", "run.rs::close_enumerated_range"]),
     ("D54", CHECKER,
      '    "libc.syscall.SYS_renameat2": frozenset({2, 4}),\n',

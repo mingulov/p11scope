@@ -1304,7 +1304,9 @@ fn census_allowance_typed<E>(
 
 /// A partial count never becomes an allowance. `within` also represents a
 /// unavailable clock or expired enclosing budget in injected callers.
-/// Legacy `String` rendering of [`census_allowance_typed`].
+/// Legacy `String` rendering of [`census_allowance_typed`], kept for
+/// the refusal-text compatibility test.
+#[cfg(test)]
 fn census_allowance<E>(
     soft: usize,
     entries: impl Iterator<Item = Result<(), E>>,

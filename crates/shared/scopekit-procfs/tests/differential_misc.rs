@@ -1,0 +1,380 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Differential tests: `fdinfo`, `cgroup`, `ns` and `proc_dir` against
+//! frozen copies of the in-tree logic at base `85a4fb307`.
+
+use scopekit_procfs::{cgroup as cgroupfs, fdinfo as fdinfofs, ns as nsfs, proc_dir as procdir};
+
+mod oracle {
+    use std::ffi::{CStr, CString};
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+
+    // crates/manifest/src/identity.rs:163 shape (strict prefix, text out).
+    pub fn fd_mount_id_text(fdinfo: &str) -> Result<String, String> {
+        fdinfo
+            .lines()
+            .find_map(|line| line.strip_prefix("mnt_id:\t"))
+            .map(str::to_string)
+            .ok_or_else(|| "fd mount identity is missing".to_string())
+    }
+
+    // src/fanotify.rs:1636 shape (lenient prefix + trim + parse).
+    pub fn fanotify_mnt_id(text: &str) -> Option<u64> {
+        text.lines().find_map(|line| {
+            line.strip_prefix("mnt_id:")
+                .and_then(|value| value.trim().parse().ok())
+        })
+    }
+
+    // src/pidns.rs:83
+    pub fn parse_pid_ns_link(link: &str) -> Option<u64> {
+        let digits = link.strip_prefix("pid:[")?.strip_suffix(']')?;
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    }
+
+    // src/app_hint.rs:762 shape (bounded take + read_to_string).
+    pub fn read_cgroup_text_bounded<R: Read>(reader: R) -> Option<String> {
+        let mut text = String::new();
+        reader.take(65536).read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+
+    // src/discovery/caller_registry.rs:501 shape (unbounded).
+    pub fn read_cgroup_text_unbounded<R: Read>(mut reader: R) -> Option<String> {
+        let mut text = String::new();
+        reader.read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+
+    // src/app_hint.rs:574 extraction.
+    pub fn cgroup_v2_line(cgroup: &str) -> Option<&str> {
+        cgroup.lines().find_map(|line| line.strip_prefix("0::"))
+    }
+
+    // src/process.rs:1536 shape (openat nofollow; errno out).
+    pub fn relative_proc_open(
+        directory: BorrowedFd<'_>,
+        path: &CStr,
+    ) -> Result<OwnedFd, std::io::Error> {
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                path.as_ptr(),
+                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    // src/discovery/retained_member.rs:504 shape.
+    pub fn open_proc_dir(path: &std::path::Path) -> Result<OwnedFd, std::io::Error> {
+        let path = CString::new(path.as_os_str().as_encoded_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))?;
+        let fd = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    // src/process/leader_exit.rs:177 shape (take + bound + UTF-8, () error).
+    pub fn read_relative_text<R: Read>(reader: R, limit: u64) -> Result<String, ()> {
+        let mut bytes = Vec::new();
+        reader
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ())?;
+        if bytes.len() as u64 > limit {
+            return Err(());
+        }
+        String::from_utf8(bytes).map_err(|_| ())
+    }
+
+    // src/process.rs:1637 loop core (deadline/liveness elided: the byte
+    // bound rule only).
+    pub fn read_retained_loop<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, ()> {
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 8192];
+        loop {
+            let count = reader.read(&mut buffer).map_err(|_| ())?;
+            if count == 0 {
+                return Ok(bytes);
+            }
+            if count > max_bytes.saturating_sub(bytes.len()) {
+                return Err(());
+            }
+            bytes.extend_from_slice(&buffer[..count]);
+        }
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+#[test]
+fn fdinfo_matches_strict_and_pins_the_trim_delta() {
+    let mut inputs = vec![
+        "pos:\t0\nflags:\t0100000\nmnt_id:\t23\nino:\t42\n".to_string(),
+        "pos:\t0\n".to_string(),
+        String::new(),
+        "mnt_id:\txx\n".to_string(),
+        "mnt_id:\t7\nmnt_id:\t8\n".to_string(),
+        // The D2 divergence inputs: the strict shape refuses, the trim
+        // shape accepts (kernel text never looks like this).
+        "mnt_id:  23\n".to_string(),
+        "mnt_id:23\n".to_string(),
+        "mnt_id:\t 23 \n".to_string(),
+    ];
+    let mut rng = Rng(0x1bad_b002_1bad_b002);
+    for _ in 0..3000 {
+        let mut lines = Vec::new();
+        for _ in 0..rng.below(6) {
+            let prefix =
+                ["mnt_id:\t", "mnt_id:", "mnt_id: ", "pos:\t", "mnt_id:\t\t"][rng.below(5)];
+            let value = match rng.below(6) {
+                0 => (rng.next() % 100000).to_string(),
+                1 => "xx".to_string(),
+                2 => String::new(),
+                3 => format!(" {} ", rng.next() % 100),
+                _ => u64::MAX.to_string(),
+            };
+            lines.push(format!("{prefix}{value}"));
+        }
+        inputs.push(lines.join("\n"));
+    }
+    if let Ok(live) = std::fs::read_to_string(format!(
+        "/proc/self/fdinfo/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&std::io::stdin())
+    )) {
+        inputs.push(live);
+    }
+    for fdinfo in &inputs {
+        // Same acceptance; the typed error keeps its own message.
+        match (
+            fdinfofs::fdinfo_mnt_id_text(fdinfo).map(str::to_owned),
+            oracle::fd_mount_id_text(fdinfo),
+        ) {
+            (Ok(a), Ok(b)) => assert_eq!(a, b, "strict text {fdinfo:?}"),
+            (Err(_), Err(_)) => {}
+            (a, b) => panic!("strict split on {fdinfo:?}: {a:?} vs {b:?}"),
+        }
+        // The strict parse agrees with the trim shape wherever the
+        // strict shape accepts on kernel-shaped text (one `mnt_id:`
+        // line; the kernel emits exactly one). Multi-line adversarial
+        // input can order the two first-matches differently, which is
+        // the documented D2 divergence, not a parity break.
+        let mnt_lines = fdinfo
+            .lines()
+            .filter(|line| line.starts_with("mnt_id:"))
+            .count();
+        if mnt_lines <= 1
+            && let Ok(strict) = fdinfofs::fdinfo_mnt_id(fdinfo)
+        {
+            assert_eq!(oracle::fanotify_mnt_id(fdinfo), Some(strict), "{fdinfo:?}");
+        }
+    }
+    // D2, pinned: the trim shape is strictly more lenient.
+    assert_eq!(oracle::fanotify_mnt_id("mnt_id:  23\n"), Some(23));
+    assert!(fdinfofs::fdinfo_mnt_id("mnt_id:  23\n").is_err());
+}
+
+#[test]
+fn ns_pid_shape_matches_exactly() {
+    let mut inputs = vec![
+        "pid:[4026531836]".to_string(),
+        "pid:[]".to_string(),
+        "pid:[12x]".to_string(),
+        "mnt:[4026531836]".to_string(),
+        String::new(),
+        "pid:[99999999999999999999999]".to_string(),
+        "pid:[1]]".to_string(),
+        "xpid:[1]".to_string(),
+    ];
+    let mut rng = Rng(0x5a5a_5a5a_5a5a_5a5a);
+    for _ in 0..3000 {
+        let kind = ["pid", "mnt", "net", "", "pid ", "PID"][rng.below(6)];
+        let digits: String = (0..rng.below(22))
+            .map(|_| (b'0' + rng.below(12) as u8) as char)
+            .collect();
+        let mut link = format!("{kind}:[{digits}]");
+        match rng.below(6) {
+            1 => {
+                link.pop();
+            }
+            2 => link.push(']'),
+            3 => link = digits.clone(),
+            _ => {}
+        }
+        inputs.push(link);
+    }
+    for link in &inputs {
+        assert_eq!(
+            nsfs::parse_pid_ns_link(link),
+            oracle::parse_pid_ns_link(link),
+            "{link:?}"
+        );
+        // The generalized kind parse re-parses its own rendering.
+        if let Some((kind, ino)) = nsfs::parse_ns_link(link) {
+            assert!(!kind.is_empty());
+            assert_eq!(
+                nsfs::parse_ns_link(&format!("{kind}:[{ino}]")),
+                Some((kind, ino))
+            );
+        }
+    }
+}
+
+#[test]
+fn cgroup_bounded_shape_matches_and_agrees_unbounded_when_small() {
+    let mut inputs: Vec<Vec<u8>> = vec![
+        b"11:memory:/user.slice\n0::/system.slice/sshd.service\n".to_vec(),
+        b"".to_vec(),
+        b"11:memory:/x\n".to_vec(),
+        vec![0xff, 0xfe],
+        "0::/".to_string().into_bytes(),
+    ];
+    let mut rng = Rng(0x7777_0000_7777_0000);
+    for _ in 0..1000 {
+        let mut text = String::new();
+        for _ in 0..rng.below(4) {
+            if rng.below(2) == 0 {
+                text.push_str(&format!(
+                    "0::{}\n",
+                    ["/a", "/system.slice/x.service", ""][rng.below(3)]
+                ));
+            } else {
+                text.push_str(&format!("{}:memory:/s\n", rng.next() % 12));
+            }
+        }
+        inputs.push(text.into_bytes());
+    }
+    // An over-bound input.
+    inputs.push(
+        b"0::/"
+            .to_vec()
+            .into_iter()
+            .chain(vec![b'x'; 70000])
+            .collect(),
+    );
+    for input in &inputs {
+        let bounded_oracle = oracle::read_cgroup_text_bounded(&input[..]);
+        let port = cgroupfs::read_cgroup_text(&input[..]);
+        assert_eq!(
+            bounded_oracle.is_some(),
+            port.is_ok(),
+            "len {}",
+            input.len()
+        );
+        if let (Some(a), Ok(b)) = (bounded_oracle, port) {
+            assert_eq!(a, b);
+            // Small files: the unbounded reader agrees too (D3).
+            if input.len() <= 65536 {
+                assert_eq!(oracle::read_cgroup_text_unbounded(&input[..]), Some(a));
+            }
+        }
+        if let Ok(text) = std::str::from_utf8(input) {
+            assert_eq!(cgroupfs::cgroup_v2_path(text), oracle::cgroup_v2_line(text));
+        }
+    }
+}
+
+#[test]
+fn proc_dir_opens_and_reads_match_the_oracle() {
+    use std::os::fd::AsRawFd;
+    // Held-dir opens: oracle and port open the same fds-or-errnos.
+    for pid in [std::process::id(), 1, u32::MAX] {
+        let path = std::path::PathBuf::from(format!("/proc/{pid}"));
+        let oracle_fd = oracle::open_proc_dir(&path).map(|fd| {
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::fstat(fd.as_raw_fd(), &mut stat) }, 0);
+            (stat.st_dev, stat.st_ino)
+        });
+        let port_fd = procdir::ProcDir::open(procdir::Pid::new(pid)).map(|dir| {
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            assert_eq!(
+                unsafe { libc::fstat(dir.as_fd().as_raw_fd(), &mut stat) },
+                0
+            );
+            (stat.st_dev, stat.st_ino)
+        });
+        match (oracle_fd, port_fd) {
+            (Ok(a), Ok(b)) => assert_eq!(a, b),
+            (Err(a), Err(b)) => assert_eq!(a.raw_os_error(), b.raw_os_error(), "errno for {pid}"),
+            (a, b) => panic!("open split for {pid}: {a:?} vs {b:?}"),
+        }
+    }
+    // Entry opens + bounded reads over scripted contents.
+    let me = procdir::ProcDir::open(procdir::Pid::new(std::process::id())).unwrap();
+    for name in [c"stat", c"status", c"mountinfo", c"no-such-entry"] {
+        let oracle_open = oracle::relative_proc_open(me.as_fd(), name).map(|_| ());
+        let port_open = me.open_entry(name).map(|_| ());
+        assert_eq!(oracle_open.is_ok(), port_open.is_ok(), "open {name:?}");
+        if port_open.is_ok() {
+            let oracle_text = oracle::read_relative_text(
+                std::fs::File::from(oracle::relative_proc_open(me.as_fd(), name).unwrap()),
+                1 << 20,
+            );
+            let port_text = procdir::read_limited_text(
+                std::fs::File::from(me.open_entry(name).unwrap()),
+                1 << 20,
+            );
+            assert_eq!(oracle_text.is_ok(), port_text.is_ok(), "read {name:?}");
+            if let (Ok(a), Ok(b)) = (oracle_text, port_text) {
+                // Live entries move between reads (stat/state fields,
+                // mount churn); only the shape compares here — exact
+                // bytes are pinned on scripted readers below.
+                assert!(!a.is_empty() && !b.is_empty(), "live {name:?} reads");
+            }
+        }
+    }
+    // Bound rules over scripted readers.
+    let mut rng = Rng(0xabcd_abcd_abcd_abcd);
+    for _ in 0..2000 {
+        let len = rng.below(40);
+        let mut data: Vec<u8> = (0..len).map(|_| rng.below(256) as u8).collect();
+        if rng.below(3) > 0 {
+            data = b"ok ".to_vec().into_iter().chain(data).collect();
+        }
+        let limit = [0u64, 1, 3, 8, 100][rng.below(5)];
+        let oracle_out = oracle::read_relative_text(&data[..], limit).map_err(|_| ());
+        let port_out = procdir::read_limited_text(&data[..], limit).map_err(|_| ());
+        assert_eq!(
+            oracle_out.is_ok(),
+            port_out.is_ok(),
+            "limit {limit} len {len}"
+        );
+        if let (Ok(a), Ok(b)) = (oracle_out, port_out) {
+            assert_eq!(a, b);
+        }
+        let bound = [0usize, 1, 3, 8, 100][rng.below(5)];
+        let oracle_bound = oracle::read_retained_loop(&data[..], bound).map_err(|_| ());
+        let port_bound = procdir::read_bounded_to_end(&data[..], bound).map_err(|_| ());
+        assert_eq!(oracle_bound, port_bound, "bound {bound} len {len}");
+    }
+}

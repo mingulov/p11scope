@@ -1,8 +1,11 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! CALLERS.md closure: the committed inventory script must confirm that
-//! every in-tree production `/proc` reader/parser is inventoried and
-//! every cited site exists. A new reader without a row fails here.
+//! every in-tree production `/proc` reader/parser line has exactly one
+//! inventory row with the same (path, line, symbol, kind) tuple, that
+//! every row matches a real hit, and that every row's classification
+//! obeys the strict grammar. A new reader without a row fails here,
+//! even in a function that already has rows.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -29,4 +32,19 @@ fn callers_inventory_closed() {
         output.status.success(),
         "CALLERS.md closure check failed:\n{stdout}\n{stderr}"
     );
+    assert!(
+        stdout.contains("OK: inventory closed"),
+        "closure check must print its OK verdict:\n{stdout}\n{stderr}"
+    );
+    // The test itself asserts set equality: the script reports hit-record
+    // and cited-tuple counts, which must be equal and nonzero.
+    let eq = stdout
+        .lines()
+        .find_map(|l| {
+            let (a, b) = l.strip_prefix("equality: ")?.split_once(" hit records, ")?;
+            let b = b.strip_suffix(" cited tuples")?;
+            Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
+        })
+        .expect("closure check must print equality counts");
+    assert!(eq.0 > 0 && eq.0 == eq.1, "hit records == cited tuples, got {eq:?}");
 }

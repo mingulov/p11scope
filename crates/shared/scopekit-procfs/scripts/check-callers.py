@@ -1,32 +1,38 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""CALLERS.md closure check for scopekit-procfs (fix round 2, F1 class).
+"""CALLERS.md closure check for scopekit-procfs (fix round 3: line-exact).
 
-Verifies that the caller inventory lists every in-tree production
-`/proc` reader/parser and cites only real sites:
+Every in-tree production `/proc` reader/parser line is a machine record;
+every record has exactly one inventory row; every row matches a record.
+No function-granular anchoring: a second read on a new line in an already
+inventoried function is a new record and fails without its own row.
 
-1. HYGIENE: no worktree changes outside `crates/shared/scopekit-procfs/`
-   (CALLERS.md line numbers are base-relative; the lane forbids touching
-   product source, so the worktree must match base there).
-2. MARKERS EXIST: every `` `path:line` `` marker in CALLERS.md §§1-8
-   resolves (path exists, line in range). Catches wrong paths.
-3. EXACT (strict both ways, stable sort): for every replaced symbol or
-   ported shape in EXACT_PATTERNS, the production grep hits must equal
-   the markers cited on PORTED/SERVED/SHAPE rows. Missing hits are
-   uninventoried call sites; extra markers are invented rows.
-4. COVERAGE: every production hit of the broad FUZZY_PATTERNS battery
-   must share its enclosing function with at least one marker (any
-   non-TEST disposition). Catches readers no exact pattern names
-   (opendir censuses, indirect link closures, mem/map_files/root opens…).
-5. TEST BLANKET: every file with test-classified battery hits must match
-   a TEST-row file pattern, unless all its test hits sit in inline test
-   spans (reported for eyeball).
+Hit universe = EXACT_PATTERNS matches + COVER-token matches on production
+lines (`src/`, `crates/`, `tests/`, minus `crates/shared/`; comments, `use`
+lines and test spans excluded). One record per (line, match):
+(path, line, enclosing-symbol, kind) with kind `exact:<label>` or
+`cover:<token>` / `cover:ident:<name>`.
 
-Disposition tokens are the row's last cell, first word: PORTED, SERVED,
-SHAPE, STAYS, OUT, TEST, NOT. Rows the parser cannot classify fail loudly.
+Row grammar (strict, §§1-8 site rows, exactly 6 cells):
+  | `path:line` | `symbol` | `kind` | target | DISP[ reason] | notes |
+- site: exactly one backticked `path:line` marker.
+- symbol: backticked enclosing symbol (`<top>` or ident); the checker
+  recomputes it for the cited line and requires equality.
+- kind: backticked record kind; set equality on the full tuple means a
+  wrong kind is both a missing record and an extra row.
+- target: backticked `mod::Item[::Assoc]` that must exist in this crate
+  (PORTED/SERVED/SHAPE), or bare `-` (STAYS/OUT/NOT).
+- disposition: first word PORTED/SERVED/SHAPE/STAYS/OUT/NOT;
+  STAYS/OUT/NOT require a non-empty reason and target `-`.
+- notes: free text (may be empty). Literal `|` must be escaped `\\|`.
+TEST blanket rows keep the 3-cell glob shape with TEST disposition;
+bare paths must exist. TEST site rows are rejected (test lines are
+blanket-covered, never inventoried per hit).
 
-Usage: check-callers.py [REPO_ROOT]   (default: git toplevel)
-Exit 0 iff every check passes. Deterministic output (stable sorts).
+Checks: hygiene, existence, grammar, duplicate tuples, set equality both
+ways, crate-target membership, test blanket. Exit 0 iff all pass.
+`--emit-records` prints the hit universe as TSV and exits 0.
+Deterministic output (stable sorts).
 """
 import fnmatch
 import os
@@ -36,17 +42,16 @@ import sys
 
 LANE_DIR = "crates/shared/scopekit-procfs"
 CALLERS = f"{LANE_DIR}/CALLERS.md"
+CRATE_SRC = f"{LANE_DIR}/src"
 
 # Sections parsed as inventory (§1-§8; method/deltas/findings/API ignored).
 INVENTORY_SECTIONS = {1, 2, 3, 4, 5, 6, 7, 8}
 
+DISPOSITIONS = ("PORTED", "SERVED", "SHAPE", "STAYS", "OUT", "NOT")
+
 # ---------------------------------------------------------------------------
 # Exact layer: replaced symbols + ported shapes.
-# Each entry: (label, regex). A hit is `path:line` of a matching
-# production line (comments, `use` lines and test spans excluded).
-# Types/traits/consts use def-anchored patterns; their uses are covered
-# by the enclosing-function rule. Enum-variant paths are included only
-# for in-tree enums the crate ports (MountinfoStep, LinkRead, NativeOp).
+# Each entry: (label, regex[, path-scope]). One record per matching label.
 # ---------------------------------------------------------------------------
 EXACT_PATTERNS = [
     # stat module
@@ -125,6 +130,7 @@ EXACT_PATTERNS = [
     ("MountinfoProgress-use", r"MountinfoProgress::(default|bytes_read|held_bytes)|\.bytes_read\(\)|\.held_bytes\(\)"),
     ("Mountinfo-types-def", r"(struct|enum)\s+(MountinfoProgress|MountinfoStep|MountinfoUtf8|MountinfoBound)\b"),
     ("MountinfoStep-variant", r"MountinfoStep::(Complete|LegReached|Stopped)\b"),
+    ("MountinfoBound-variant", r"MountinfoBound::(OneShot|Resumable)\b"),
     ("mountinfo-consts-def", r"\bMAX_MOUNTINFO_BYTES\s*[:=]|\bMAX_MOUNTINFO_ENTRIES\s*[:=]|\bMOUNTINFO_STRIDE\s*[:=]|\bMOUNTINFO_BYTE_STRIDE\s*[:=]|\bREAD_CHUNK\s*[:=]|\bMOUNTINFO_CEILING_REASON\s*[:=]|\bMOUNTINFO_ENTRY_CEILING_REASON\s*[:=]"),
     # metered module
     ("MeteredFile-open", r"MeteredFile::(open|directory)\b"),
@@ -132,7 +138,7 @@ EXACT_PATTERNS = [
     ("read_record", r"\bread_record\b"),
     ("readlink_once", r"\breadlink_once\b"),
     ("poll_ready_once", r"\bpoll_ready_once\b"),
-    ("metered-fstat", r"metered_io::fstat|fn\s+fstat\b"),
+    ("metered-fstat", r"metered_io::fstat\b|fn\s+fstat\b"),
     ("pread_once", r"\bpread_once\b"),
     ("fstatfs", r"metered_io::fstatfs|fn\s+fstatfs\b"),
     ("stat_path", r"\bstat_path\b"),
@@ -168,29 +174,47 @@ EXACT_PATTERNS = [
     ("read_relative", r"\bread_relative\b"),
     ("read_relative_io", r"\bread_relative_io\b"),
 ]
+EXACT_LABELS = {e[0] for e in EXACT_PATTERNS}
 
 # ---------------------------------------------------------------------------
-# Coverage layer: every production line that NAMES a /proc-/sys-domain object
-# must share its enclosing function with a cited marker. Paths are the ground
-# truth of /proc-domain work: a genuine reader names its object via a literal,
-# a format!, or a tracked constructor (the last is exact-covered). Generic
-# readers taking a passed-in path are not /proc readers. Comment/doc lines
-# and `use` lines are excluded up front; MESSAGE_EXCLUSIONS names the
-# reviewed noise classes with reasons.
+# Coverage layer: domain tokens naming /proc-/sys-domain objects.
+# (name, literal). Order = tie-break for equal-length matches on one
+# literal (entries before roots). Attribution: longest token per
+# non-prose literal wins; idents attribute by matched name.
 # ---------------------------------------------------------------------------
-_COVER_TOKENS = "|".join([
-    r"/proc", r"/sys", r"fdinfo", r"mountinfo", r"meminfo", r"/task/", r"/maps",
-    r"/status", r"/stat", r"/cmdline", r"/comm", r"/exe", r"/cgroup", r"/mounts",
-    r"self/maps", r"self/status", r"self/stat", r"self/task", r"self/mountinfo",
-    r"smaps", r"wchan", r"schedstat", r"mountstats", r"diskstats",
-])
+COVER_TOKENS = [
+    ("self-mountinfo", "self/mountinfo"),
+    ("mountstats", "mountstats"),
+    ("diskstats", "diskstats"),
+    ("schedstat", "schedstat"),
+    ("mountinfo", "mountinfo"),
+    ("self-maps", "self/maps"),
+    ("self-status", "self/status"),
+    ("self-stat", "self/stat"),
+    ("self-task", "self/task"),
+    ("meminfo", "meminfo"),
+    ("cgroup", "/cgroup"),
+    ("cmdline", "/cmdline"),
+    ("mounts", "/mounts"),
+    ("status", "/status"),
+    ("fdinfo", "fdinfo"),
+    ("task", "/task/"),
+    ("maps", "/maps"),
+    ("comm", "/comm"),
+    ("stat", "/stat"),
+    ("proc", "/proc"),
+    ("smaps", "smaps"),
+    ("wchan", "wchan"),
+    ("sys", "/sys"),
+    ("exe", "/exe"),
+]
+_COVER_TOKENS = "|".join(re.escape(t) for _, t in COVER_TOKENS)
 COVER_QUOTED = re.compile(r'"[^"\n]*?(?:' + _COVER_TOKENS + r")")
 COVER_IDENT = re.compile(
     r"\b(self_maps|self_status|proc_dir|ProcDir|read_proc_\w+|parse_proc_\w+|"
     r"proc_path|proc_pid_dir|maps_path|status_path|stat_path)\b")
 
-# Fuzzy layer: retained for the TEST-blanket scan only (test files use inline
-# readers the exact list misses; attribution there is whole-file via globs).
+# Fuzzy layer: TEST-blanket scan only (whole-file globs for test files).
 FUZZY_PATTERNS = [
     ("proc-literal", r'"/proc'),
     ("proc-root-param", r"proc_root|ProcRoot|proc-root"),
@@ -217,7 +241,7 @@ def strip_line_comment(text):
     return text
 
 
-# Reviewed noise exclusions for the fuzzy layer (pattern, reason).
+# Reviewed noise exclusions (pattern, reason).
 # (Comment/doc lines and `use` lines are already excluded by is_noise.)
 MESSAGE_EXCLUSIONS = [
     (r"\.contains\(.*/proc", "message assertions about paths, not reads"),
@@ -229,6 +253,75 @@ MESSAGE_EXCLUSIONS = [
 ]
 
 TEST_PATH = re.compile(r"test|/tests/|^tests/|d4_.*_cells\.rs$|test_subject\.rs$")
+
+
+def blank_strings_comments(text):
+    """Copy of text with string/char-literal and comment chars blanked
+    (newlines kept), so structural regexes never match inside them."""
+    out = list(text)
+    i, n = 0, len(text)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        c = text[i]
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = i
+            while j < n and text[j] != "\n":
+                j += 1
+            blank(i, j)
+            i = j
+        elif c == "/" and i + 1 < n and text[i + 1] == "*":
+            depth_c = 1
+            j = i + 2
+            while j < n and depth_c:
+                if text[j] == "/" and j + 1 < n and text[j + 1] == "*":
+                    depth_c += 1
+                    j += 2
+                elif text[j] == "*" and j + 1 < n and text[j + 1] == "/":
+                    depth_c -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                if text[j] == "\\":
+                    j += 1
+                j += 1
+            blank(i, min(j + 1, n))
+            i = min(j + 1, n)
+        elif c == "r" and i + 1 < n and text[i + 1] in "#\"":
+            j = i + 1
+            hashes = 0
+            while j < n and text[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and text[j] == '"':
+                j += 1
+                closer = '"' + "#" * hashes
+                k = text.find(closer, j)
+                end = n if k == -1 else k + len(closer)
+                blank(i, end)
+                i = end
+            else:
+                i += 1
+        elif c == "'" and i + 2 < n and (text[i + 2] == "'" or text[i + 1] == "\\"):
+            j = i + 1
+            while j < n and text[j] != "'":
+                if text[j] == "\\":
+                    j += 1
+                j += 1
+            blank(i, min(j + 1, n))
+            i = min(j + 1, n)
+        else:
+            i += 1
+    return "".join(out)
 
 
 def tokenize(text):
@@ -302,6 +395,10 @@ class FileModel:
         with open(os.path.join(root, path), encoding="utf-8", errors="replace") as fh:
             self.text = fh.read()
         self.lines = self.text.split("\n")
+        # Masked twin: strings/comments blanked, so structural matches
+        # (fn spans, use spans, depth-0 items) never fire inside them.
+        self.masked = blank_strings_comments(self.text)
+        self.masked_lines = self.masked.split("\n")
         toks = list(tokenize(self.text))
         self.depth_at = [0] * (len(self.lines) + 1)
         d, ti = 0, 0
@@ -314,7 +411,7 @@ class FileModel:
         self.test_spans = []
         items = []
         pending_cfg = False
-        for i, line in enumerate(self.lines):
+        for i, line in enumerate(self.masked_lines):
             stripped = line.strip()
             if self.depth_at[i] != 0:
                 continue
@@ -345,21 +442,21 @@ class FileModel:
         # `use` statement spans (possibly multi-line): imports are not reads.
         self.use_spans = []
         for m in re.finditer(
-            r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\b[^;]*;", self.text
+            r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\b[^;]*;", self.masked
         ):
-            start = self.text.count("\n", 0, m.start()) + 1
-            end = self.text.count("\n", 0, m.end()) + 1
+            start = self.masked.count("\n", 0, m.start()) + 1
+            end = self.masked.count("\n", 0, m.end()) + 1
             self.use_spans.append((start, end))
-        # enclosing-fn index: fn spans at any depth (comment lines excluded
-        # so doc examples cannot shadow the real enclosing function)
+        # enclosing-fn index: fn spans at any depth.
         self.fn_spans = []  # (name, start1, end1)
-        for m in re.finditer(r"fn\s+([A-Za-z0-9_]+)\s*(?:<[^;{}]*>)?\s*\(", self.text):
-            lno = self.text.count("\n", 0, m.start())
-            if self.lines[lno].strip().startswith("//"):
-                continue
+        for m in re.finditer(r"fn\s+([A-Za-z0-9_]+)\s*(?:<[^;{}]*>)?\s*\(", self.masked):
+            lno = self.masked.count("\n", 0, m.start())
             self.fn_spans.append((m.group(1), lno + 1, None))
-        # resolve ends: next fn start with depth <= this fn's depth, else EOF region
+        # resolve ends: the closing brace caps every span (a top-level item
+        # after a method body must not inherit the method's span), falling
+        # back to next-fn-start for brace-less declarations.
         ordered = sorted(self.fn_spans, key=lambda s: s[1])
+        braces = [(ln, b) for b, ln in toks]
         resolved = []
         for idx, (name, start, _) in enumerate(ordered):
             start_depth = self.depth_at[start - 1] if start - 1 < len(self.depth_at) else 0
@@ -369,24 +466,41 @@ class FileModel:
                 if self.depth_at[other_start - 1] <= start_depth:
                     end = other_start - 1
                     break
+            # brace cap: match the first `{` at/after the fn line.
+            opens = [ln for ln, b in braces if b == "{" and ln >= start - 1]
+            if opens:
+                depth = start_depth
+                for ln, b in sorted(braces):
+                    if ln < opens[0]:
+                        continue
+                    depth += 1 if b == "{" else -1
+                    if depth <= start_depth:
+                        end = min(end, ln + 1)
+                        break
+            # depth-drop cap: a span never outlives its enclosing block
+            # (trait-decl spans end when the trait closes).
+            for k in range(start, len(self.depth_at)):
+                if self.depth_at[k] < start_depth:
+                    end = min(end, k)
+                    break
             resolved.append((name, start, end))
         self.fn_spans = resolved
         # `#[cfg(test)]` statements nested inside functions (depth-0 items
         # are handled above): the attributed statement is test code. A
         # nested `fn` attributes its whole span; anything else attributes
         # the next non-blank line only.
-        for i, line in enumerate(self.lines):
+        for i, line in enumerate(self.masked_lines):
             if not line.strip().startswith("#[cfg(test)]"):
                 continue
             self.test_spans.append((i + 1, i + 1))
             if self.depth_at[i] == 0:
                 continue
             j = i + 1
-            while j < len(self.lines) and not self.lines[j].strip():
+            while j < len(self.masked_lines) and not self.masked_lines[j].strip():
                 j += 1
-            if j >= len(self.lines):
+            if j >= len(self.masked_lines):
                 continue
-            mfn = re.match(r"(pub(\([^)]*\))?\s+)?fn\s+([A-Za-z0-9_]+)", self.lines[j].strip())
+            mfn = re.match(r"(pub(\([^)]*\))?\s+)?fn\s+([A-Za-z0-9_]+)", self.masked_lines[j].strip())
             if mfn:
                 for _name, start, end in self.fn_spans:
                     if start == j + 1:
@@ -411,99 +525,183 @@ class FileModel:
             return f"{best[0]}:{best[1]}-{best[2]}"
         return f"<top>:{lno}"
 
+    def enclosing_symbol(self, lno):
+        return self.enclosing_fn(lno).split(":")[0]
+
+
+def crate_inventory(root):
+    """Public API of this crate as `mod::Item` / `mod::Type::Assoc` paths.
+
+    Line-based over masked text with brace-depth tracking: top-level
+    `pub` items, inherent-`impl` assoc fns/consts, enum variants, and
+    pub struct fields. `#[cfg(test)]` items are excluded.
+    """
+    items = set()
+    lib = os.path.join(root, CRATE_SRC, "lib.rs")
+    try:
+        lib_text = open(lib, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return items
+    mods = re.findall(r"(?m)^pub\s+mod\s+([A-Za-z0-9_]+)\s*;", lib_text)
+    for mod in mods:
+        path = os.path.join(root, CRATE_SRC, f"{mod}.rs")
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        masked = blank_strings_comments(text)
+        lines = masked.split("\n")
+        toks = list(tokenize(text))
+        depth_at = [0] * (len(lines) + 1)
+        d, ti = 0, 0
+        for ln in range(len(lines)):
+            while ti < len(toks) and toks[ti][1] < ln:
+                d += 1 if toks[ti][0] == "{" else -1
+                ti += 1
+            depth_at[ln] = max(d, 0)
+        # cfg(test) gating: attribute line marks the next item line, and
+        # a gated `mod` poisons its whole span (test-only helpers with
+        # `pub` items, e.g. `syscall_test`, must not be valid targets).
+        gated = set()
+        for i, line in enumerate(lines):
+            if not line.strip().startswith("#[cfg(test)]"):
+                continue
+            j = i + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            gated.add(j)
+            if re.match(r"(pub\s+)?mod\s+[A-Za-z0-9_]*", lines[j].strip()):
+                if "{" not in lines[j]:
+                    continue  # `mod foo;` file decl: no inline span
+                open_ln = j
+                inner = depth_at[open_ln] + 1
+                for k in range(j, len(lines)):
+                    if k > open_ln and depth_at[k] < inner:
+                        break
+                    gated.add(k)
+        # inherent impl spans: (type, start0, end0); trait impls skipped.
+        impls = []
+        for m in re.finditer(r"(?m)^impl\s*(?:<[^>]*>\s*)?([A-Za-z_][A-Za-z0-9_]*)", masked):
+            lno = masked.count("\n", 0, m.start())
+            if " for " in lines[lno].split("{")[0]:
+                continue  # trait impl: no pub assoc items
+            brace = masked.find("{", m.start())
+            if brace == -1:
+                continue
+            open_ln = masked.count("\n", 0, brace)
+            base = depth_at[open_ln + 1] if open_ln + 1 < len(depth_at) else 1
+            end = len(lines) - 1
+            for k in range(open_ln + 1, len(lines)):
+                if depth_at[k] < base:
+                    end = k - 1
+                    break
+            impls.append((m.group(1), open_ln, end))
+        # enum spans for variants: (name, body_start0, end0).
+        enums = []
+        for m in re.finditer(r"(?m)^pub\s+enum\s+([A-Za-z_][A-Za-z0-9_]*)", masked):
+            lno = masked.count("\n", 0, m.start())
+            brace = masked.find("{", m.start())
+            if brace == -1:
+                continue
+            open_ln = masked.count("\n", 0, brace)
+            base = depth_at[open_ln + 1] if open_ln + 1 < len(depth_at) else 1
+            end = len(lines) - 1
+            for k in range(open_ln + 1, len(lines)):
+                if depth_at[k] < base:
+                    end = k - 1
+                    break
+            enums.append((m.group(1), open_ln, end, base))
+        for i, line in enumerate(lines):
+            if i in gated:
+                continue
+            stripped = line.strip()
+            m = re.match(
+                r"pub\s+(?:unsafe\s+)?(fn|struct|enum|const|static|trait|type)\s+"
+                r"([A-Za-z_][A-Za-z0-9_]*)", stripped)
+            if not m:
+                continue
+            name = m.group(2)
+            if depth_at[i] != 0:
+                continue  # nested (test mods, fn bodies): not public API
+            items.add(f"{mod}::{name}")
+        for typ, start, end in impls:
+            for i in range(start + 1, end + 1):
+                if i in gated:
+                    continue
+                m = re.match(
+                    r"pub\s+(?:unsafe\s+)?(fn|const|static|type)\s+"
+                    r"([A-Za-z_][A-Za-z0-9_]*)", lines[i].strip())
+                if m:
+                    items.add(f"{mod}::{typ}::{m.group(2)}")
+        # pub struct fields: `mod::Struct::field` (braced structs only).
+        for m in re.finditer(r"(?m)^pub\s+struct\s+([A-Za-z_][A-Za-z0-9_]*)", masked):
+            brace = masked.find("{", m.start())
+            semi = masked.find(";", m.start())
+            if brace == -1 or (semi != -1 and semi < brace):
+                continue  # tuple/unit struct: no named fields
+            open_ln = masked.count("\n", 0, brace)
+            base = depth_at[open_ln + 1] if open_ln + 1 < len(depth_at) else 1
+            end = len(lines) - 1
+            for k in range(open_ln + 1, len(lines)):
+                if depth_at[k] < base:
+                    end = k - 1
+                    break
+            for i in range(open_ln + 1, end + 1):
+                if depth_at[i] != base or i in gated:
+                    continue
+                f = re.match(r"pub\s+([a-z_][A-Za-z0-9_]*)\s*:", lines[i].strip())
+                if f:
+                    items.add(f"{mod}::{m.group(1)}::{f.group(1)}")
+        for enum, _start, end, base in enums:
+            for i in range(_start + 1, end + 1):
+                if depth_at[i] != base or i in gated:
+                    continue
+                m = re.match(r"([A-Z][A-Za-z0-9_]*)\s*(?:\(|\{|,|=|$)", lines[i].strip())
+                if m:
+                    items.add(f"{mod}::{enum}::{m.group(1)}")
+    return items
+
+
+def split_cells(line):
+    """Split a markdown table row on unescaped pipes."""
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+
+
+def cover_records_for(code):
+    """Coverage kinds attributable to one code line (no spaces = path, not
+    prose). Returns a set of `cover:<token>` / `cover:ident:<name>`."""
+    recs = set()
+    for lit in re.findall(r'"[^"\n]*"', code):
+        if " " in lit:
+            continue  # message prose, not a path
+        cands = [(name, tok) for name, tok in COVER_TOKENS if tok in lit]
+        if cands:
+            best = sorted(cands, key=lambda t: (-len(t[1]), COVER_TOKENS.index(t)))[0]
+            recs.add(f"cover:{best[0]}")
+    wo_lits = re.sub(r'"[^"\n]*"', '""', code)
+    if '"' in wo_lits:
+        # Unterminated quote: multi-line literal fragment; prose iff spaced.
+        frag = wo_lits.rsplit('"', 1)[1]
+        if " " not in frag:
+            cands = [(name, tok) for name, tok in COVER_TOKENS if tok in frag]
+            if cands:
+                best = sorted(cands, key=lambda t: (-len(t[1]), COVER_TOKENS.index(t)))[0]
+                recs.add(f"cover:{best[0]}")
+    for m in COVER_IDENT.finditer(code):
+        recs.add(f"cover:ident:{m.group(1)}")
+    return recs
+
 
 def main():
-    root = sys.argv[1] if len(sys.argv) > 1 else subprocess.run(
+    emit_only = "--emit-records" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--emit-records"]
+    root = args[0] if args else subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
     ).stdout.strip()
     failures = []
 
     def fail(msg):
         failures.append(msg)
-
-    # --- 0. base SHA + hygiene -------------------------------------------
-    callers_path = os.path.join(root, CALLERS)
-    try:
-        callers_text = open(callers_path).read()
-    except OSError:
-        print(f"FATAL: cannot read {CALLERS}")
-        return 2
-    mbase = re.search(r"Base:\s*`([0-9a-f]{7,40})`", callers_text)
-    base = mbase.group(1) if mbase else None
-    print(f"base: {base or 'UNPARSED'}")
-    if not base:
-        fail("CALLERS.md header does not state Base: `<40-hex>`")
-    status = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True
-    )
-    outside = [
-        line for line in status.stdout.splitlines()
-        if line and not line[3:].startswith(LANE_DIR + "/")
-    ]
-    # Cargo.toml/Cargo.lock deltas are the lane's committed member line;
-    # anything else outside the lane breaks base-pinning.
-    outside = [l for l in outside if l[3:] not in ("Cargo.toml", "Cargo.lock")]
-    if outside:
-        fail(f"worktree dirt outside {LANE_DIR}/ breaks base-pinning: {outside[:5]}")
-    else:
-        print("hygiene: worktree matches base outside lane")
-
-    # --- 1. parse CALLERS.md markers --------------------------------------
-    markers = []  # (path, line|None, disposition, rowno)
-    section = 0
-    for rowno, line in enumerate(callers_text.split("\n"), start=1):
-        msect = re.match(r"## (\d+)\.", line)
-        if msect:
-            section = int(msect.group(1))
-            continue
-        if section not in INVENTORY_SECTIONS or not line.startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 3 or cells[0].lower() == "site" or set(cells[0]) <= set("-: "):
-            continue
-        disp = cells[-1].split()[0].rstrip(":,;") if cells[-1].split() else ""
-        if disp not in ("PORTED", "SERVED", "SHAPE", "STAYS", "OUT", "TEST", "NOT"):
-            fail(f"CALLERS.md:{rowno}: unparseable disposition {cells[-1][:40]!r}")
-            continue
-        found = re.findall(r"`([^`]+)`", cells[0])
-        if not found:
-            fail(f"CALLERS.md:{rowno}: no machine site marker in first cell")
-            continue
-        for mark in found:
-            if mark.count(":") >= 1 and mark.rsplit(":", 1)[1].isdigit():
-                p, lno = mark.rsplit(":", 1)
-                if not re.match(r"^(?:src|crates|tests)/[^*?\s]+$", p):
-                    fail(f"CALLERS.md:{rowno}: bad path in marker {mark!r}")
-                    continue
-                markers.append((p, int(lno), disp, rowno))
-            elif "*" in mark or "?" in mark:
-                if disp != "TEST":
-                    fail(f"CALLERS.md:{rowno}: glob marker needs TEST disposition")
-                    continue
-                markers.append((mark, None, disp, rowno))
-            elif re.match(r"^(?:src|crates|tests)/\S+$", mark):
-                if disp not in ("TEST", "OUT"):
-                    fail(f"CALLERS.md:{rowno}: bare path marker needs TEST/OUT disposition")
-                    continue
-                markers.append((mark, None, disp, rowno))
-            else:
-                fail(f"CALLERS.md:{rowno}: unparseable marker {mark!r}")
-                continue
-    print(f"markers: {len(markers)}")
-
-    # --- 2. existence -------------------------------------------------------
-    for path, lno, _disp, rowno in markers:
-        full = os.path.join(root, path)
-        if "*" in path or "?" in path:
-            continue
-        if not os.path.isfile(full):
-            fail(f"CALLERS.md:{rowno}: cited path does not exist: {path}")
-            continue
-        if lno is not None:
-            with open(full, encoding="utf-8", errors="replace") as fh:
-                nlines = sum(1 for _ in fh)
-            if lno < 1 or lno > nlines:
-                fail(f"CALLERS.md:{rowno}: line {lno} out of range for {path} ({nlines})")
 
     # --- grep universe ------------------------------------------------------
     def run_grep(patterns):
@@ -523,47 +721,24 @@ def main():
             hits.append((parts[0], int(parts[1]), parts[2]))
         return hits
 
-    def run_coverage():
-        pre = ("(/proc|/sys|fdinfo|mountinfo|meminfo|/task/|/maps|/status|"
-               "/stat|/cmdline|/comm|/exe|/cgroup|/mounts|smaps|wchan|"
-               "schedstat|mountstats|diskstats|self_maps|self_status|proc_dir|"
-               "ProcDir|read_proc_|parse_proc_|proc_path|proc_pid_dir|"
-               "maps_path|status_path|stat_path)")
+    def run_cover_grep():
+        pre = "(" + "|".join(
+            ["(/proc|/sys|fdinfo|mountinfo|meminfo|/task/|/maps|/status|"
+             "/stat|/cmdline|/comm|/exe|/cgroup|/mounts|smaps|wchan|"
+             "schedstat|mountstats|diskstats|self_maps|self_status|proc_dir|"
+             "ProcDir|read_proc_|parse_proc_|proc_path|proc_pid_dir|"
+             "maps_path|status_path|stat_path)"]
+        ) + ")"
         out = subprocess.run(
             ["grep", "-rn", "-E", pre, "--include=*.rs",
              "--exclude-dir=shared", "src", "crates", "tests"],
             cwd=root, capture_output=True, text=True,
         )
-        token_re = re.compile(_COVER_TOKENS)
         hits = []
         for mline in out.stdout.splitlines():
             parts = mline.split(":", 2)
             if len(parts) < 3:
                 continue
-            code = strip_line_comment(parts[2])
-            if re.search(r"#\[path\s*=", code):
-                continue  # `#[path]` source mapping, never a /proc object
-            if COVER_IDENT.search(code):
-                hits.append((parts[0], int(parts[1]), parts[2]))
-                continue
-            if not COVER_QUOTED.search(code):
-                continue
-            # Message literals name /proc in prose ("cannot read /proc/..");
-            # real path literals never contain a space. A line counts unless
-            # EVERY token-bearing literal on it is prose (a `read` plus an
-            # `.expect(".. readable")` still counts via the path literal).
-            # A line ending in `\` with an unterminated quote continues a
-            # multi-line literal; its visible fragment decides the same way.
-            lits = re.findall(r'"[^"\n]*"', code)
-            token_lits = [lit for lit in lits if token_re.search(lit)]
-            if token_lits and all(" " in lit for lit in token_lits):
-                continue
-            if not token_lits:
-                wo_lits = re.sub(r'"[^"\n]*"', '""', code)
-                if '"' in wo_lits and code.rstrip().endswith("\\"):
-                    frag = wo_lits.rsplit('"', 1)[1]
-                    if " " in frag and token_re.search(frag):
-                        continue
             hits.append((parts[0], int(parts[1]), parts[2]))
         return hits
 
@@ -600,23 +775,10 @@ def main():
                 pass
         return labels
 
-    # --- coverage hits (needed by both the exact-extra rule and layer 4) ---
-    cover_hits = run_coverage()
-    fuzzy_prod = []
-    for path, lno, text in cover_hits:
-        if is_noise(path, lno, text):
-            continue
-        if any(re.search(pat, text) for pat, _ in MESSAGE_EXCLUSIONS):
-            continue
-        if model(path).is_test_line(lno):
-            continue
-        fuzzy_prod.append((path, lno, text))
-    cover_set = {(p, l) for p, l, _t in fuzzy_prod}
-
-    # --- 3. exact layer -----------------------------------------------------
-    exact_hits = run_grep(EXACT_PATTERNS)
-    exact_prod = []  # (path, line, labels)
-    for path, lno, text in exact_hits:
+    # --- hit universe: one record per (line, match) --------------------------
+    # record = (path, line, symbol, kind); kind is exact:<label> or cover:*.
+    records = set()
+    for path, lno, text in run_grep(EXACT_PATTERNS):
         labels = attribute(EXACT_PATTERNS, path, text)
         if not labels:
             continue
@@ -625,72 +787,220 @@ def main():
             continue
         if model(path).is_test_line(lno):
             continue
-        exact_prod.append((path, lno, labels))
-    cited_pss = sorted({(p, l) for p, l, d, _ in markers
-                        if d in ("PORTED", "SERVED", "SHAPE") and l is not None})
-    cited_any = sorted({(p, l) for p, l, d, _ in markers
-                        if d != "TEST" and l is not None})
-    hit_set = sorted({(p, l) for p, l, _ in exact_prod})
-    missing = [h for h in hit_set if h not in set(cited_any)]
-    # A PORTED/SERVED/SHAPE marker must ground in a machine hit of either
-    # layer: an exact hit, or a coverage hit it anchors (SHAPE/SERVED
-    # anchors on raw reads). Ungrounded PSS markers are vacuous claims.
-    extra = [c for c in cited_pss if c not in set(hit_set) and c not in cover_set]
-    print(f"exact: {len(hit_set)} prod hits, {len(cited_pss)} PORTED/SERVED/SHAPE markers")
-    for path, lno in missing:
-        labels = sorted({l for p, l2, ls in exact_prod if (p, l2) == (path, lno) for l in ls})
-        fail(f"exact MISSING row for {path}:{lno} [{','.join(labels)}]")
-    for path, lno in extra:
-        fail(f"exact EXTRA marker with no in-tree hit: {path}:{lno}")
+        sym = model(path).enclosing_symbol(lno)
+        for label in labels:
+            records.add((path, lno, sym, f"exact:{label}"))
+    for path, lno, text in run_cover_grep():
+        if is_noise(path, lno, text):
+            continue
+        if any(re.search(pat, text) for pat, _ in MESSAGE_EXCLUSIONS):
+            continue
+        if model(path).is_test_line(lno):
+            continue
+        code = strip_line_comment(text)
+        if re.search(r"#\[path\s*=", code):
+            continue  # `#[path]` source mapping, never a /proc object
+        kinds = cover_records_for(code)
+        if not kinds:
+            continue
+        sym = model(path).enclosing_symbol(lno)
+        for kind in kinds:
+            records.add((path, lno, sym, kind))
 
-    # --- 4. coverage layer --------------------------------------------------
-    fuzzy_hits = run_grep(FUZZY_PATTERNS)  # TEST blanket only
-    uncovered = []
-    fns_with_markers: dict[str, set] = {}
-    for p, lno, _d, _r in markers:
-        if lno is None:
-            continue
-        try:
-            fn = model(p).enclosing_fn(lno)
-        except OSError:
-            continue
-        fns_with_markers.setdefault(p, set()).add(fn.split(":")[0])
-    for path, lno, text in fuzzy_prod:
-        fn = model(path).enclosing_fn(lno).split(":")[0]
-        if fn not in fns_with_markers.get(path, set()):
-            uncovered.append((path, lno, fn, text.strip()[:100]))
-    print(f"coverage: {len(cover_hits)} domain lines, {len(uncovered)} uncovered fns' hits")
-    for path, lno, fn, text in sorted(uncovered):
-        fail(f"coverage UNCOVERED {path}:{lno} in {fn}(): {text}")
-    # STAYS/OUT/NOT markers must anchor to a function containing a hit.
-    anchored = set()
-    for path, lno, _ in exact_prod:
-        try:
-            anchored.add((path, model(path).enclosing_fn(lno).split(":")[0]))
-        except OSError:
-            pass
-    for path, lno, _text in fuzzy_prod:
-        anchored.add((path, model(path).enclosing_fn(lno).split(":")[0]))
-    for p, lno, d, rowno in markers:
-        if d not in ("STAYS", "OUT", "NOT") or lno is None:
-            continue
-        try:
-            fn = model(p).enclosing_fn(lno).split(":")[0]
-        except OSError:
-            continue  # existence check already reported it
-        if (p, fn) not in anchored:
-            fail(f"anchor UNGROUNDED {d} marker {p}:{lno} (no hit in {fn}())")
+    if emit_only:
+        for p, lno, sym, kind in sorted(records):
+            print(f"{p}\t{lno}\t{sym}\t{kind}")
+        print(f"# {len(records)} records", file=sys.stderr)
+        return 0
 
-    # --- 5. test blanket ----------------------------------------------------
-    test_pats = [p for p, lno, d, _ in markers if d == "TEST" and lno is None]
-    for p, lno, d, rowno in markers:
-        if d != "TEST" or lno is None:
+    # --- 0. base SHA + hygiene -------------------------------------------
+    callers_path = os.path.join(root, CALLERS)
+    try:
+        callers_text = open(callers_path).read()
+    except OSError:
+        print(f"FATAL: cannot read {CALLERS}")
+        return 2
+    mbase = re.search(r"Base:\s*`([0-9a-f]{7,40})`", callers_text)
+    base = mbase.group(1) if mbase else None
+    print(f"base: {base or 'UNPARSED'}")
+    if not base:
+        fail("CALLERS.md header does not state Base: `<40-hex>`")
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True
+    )
+    outside = [
+        line for line in status.stdout.splitlines()
+        if line and not line[3:].startswith(LANE_DIR + "/")
+    ]
+    # Cargo.toml/Cargo.lock deltas are the lane's committed member line;
+    # anything else outside the lane breaks base-pinning.
+    outside = [l for l in outside if l[3:] not in ("Cargo.toml", "Cargo.lock")]
+    if outside:
+        fail(f"worktree dirt outside {LANE_DIR}/ breaks base-pinning: {outside[:5]}")
+    else:
+        print("hygiene: worktree matches base outside lane")
+
+    # --- 1. parse + grammar-check CALLERS.md rows ---------------------------
+    # site_rows: (path, line, symbol, kind, target|None, disp, reason, rowno)
+    site_rows = []
+    test_pats = []
+    section = 0
+    for rowno, line in enumerate(callers_text.split("\n"), start=1):
+        msect = re.match(r"## (\d+)\.", line)
+        if msect:
+            section = int(msect.group(1))
+            continue
+        if section not in INVENTORY_SECTIONS or not line.startswith("|"):
+            continue
+        cells = split_cells(line)
+        if len(cells) < 3 or cells[0].lower() == "site" or set(cells[0]) <= set("-: "):
+            continue
+        first_spans = re.findall(r"`([^`]+)`", cells[0])
+        if not first_spans:
+            fail(f"CALLERS.md:{rowno}: no machine site marker in first cell")
+            continue
+        has_site = any(":" in s and s.rsplit(":", 1)[1].isdigit() for s in first_spans)
+        if not has_site:
+            # TEST blanket row: 3 cells, globs/bare paths only, TEST disp.
+            if len(cells) != 3:
+                fail(f"CALLERS.md:{rowno}: blanket row needs exactly 3 cells")
+                continue
+            disp = cells[-1].split()[0].rstrip(":,;") if cells[-1].split() else ""
+            if disp != "TEST":
+                fail(f"CALLERS.md:{rowno}: non-site row needs TEST disposition")
+                continue
+            for mark in first_spans:
+                if not re.match(r"^(?:src|crates|tests)/\S+$", mark) and "*" not in mark and "?" not in mark:
+                    fail(f"CALLERS.md:{rowno}: bad blanket marker {mark!r}")
+                    continue
+                test_pats.append(mark)
+            continue
+        # Site row: strict 6-cell grammar.
+        if len(cells) != 6:
+            fail(f"CALLERS.md:{rowno}: site row needs exactly 6 cells, has {len(cells)}")
+            continue
+        site_spans = re.findall(r"`([^`]+)`", cells[0])
+        if len(site_spans) != 1 or cells[0].strip() != f"`{site_spans[0]}`":
+            fail(f"CALLERS.md:{rowno}: site cell must be exactly one `path:line` marker")
+            continue
+        mark = site_spans[0]
+        if mark.count(":") < 1 or not mark.rsplit(":", 1)[1].isdigit():
+            fail(f"CALLERS.md:{rowno}: bad site marker {mark!r}")
+            continue
+        p, lno = mark.rsplit(":", 1)
+        if not re.match(r"^(?:src|crates|tests)/[^*?\s]+$", p):
+            fail(f"CALLERS.md:{rowno}: bad path in marker {mark!r}")
+            continue
+        lno = int(lno)
+        sym_spans = re.findall(r"`([^`]+)`", cells[1])
+        if len(sym_spans) != 1 or cells[1].strip() != f"`{sym_spans[0]}`":
+            fail(f"CALLERS.md:{rowno}: symbol cell must be exactly one `symbol` marker")
+            continue
+        sym = sym_spans[0]
+        if sym != "<top>" and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", sym):
+            fail(f"CALLERS.md:{rowno}: bad symbol {sym!r}")
+            continue
+        kind_spans = re.findall(r"`([^`]+)`", cells[2])
+        if len(kind_spans) != 1 or cells[2].strip() != f"`{kind_spans[0]}`":
+            fail(f"CALLERS.md:{rowno}: kind cell must be exactly one `kind` marker")
+            continue
+        kind = kind_spans[0]
+        if not (re.match(r"^exact:[A-Za-z0-9_:.\-]+$", kind)
+                or re.match(r"^cover:[a-z][a-z0-9\-]*$", kind)
+                or re.match(r"^cover:ident:[A-Za-z_][A-Za-z0-9_]*$", kind)):
+            fail(f"CALLERS.md:{rowno}: bad kind {kind!r}")
+            continue
+        if kind.startswith("exact:") and kind[6:] not in EXACT_LABELS:
+            fail(f"CALLERS.md:{rowno}: unknown exact label {kind[6:]!r}")
+            continue
+        tcell = cells[3].strip()
+        target = None
+        if tcell != "-":
+            tspans = re.findall(r"`([^`]+)`", tcell)
+            if len(tspans) != 1 or tcell != f"`{tspans[0]}`":
+                fail(f"CALLERS.md:{rowno}: target cell must be `mod::Item[::Assoc]` or `-`")
+                continue
+            target = tspans[0]
+            if not re.match(r"^[a-z_][a-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*){1,2}$", target):
+                fail(f"CALLERS.md:{rowno}: bad target path {target!r}")
+                continue
+        words = cells[4].split()
+        disp = words[0].rstrip(":,;") if words else ""
+        if disp == "TEST":
+            fail(f"CALLERS.md:{rowno}: TEST site rows rejected; test coverage via blanket globs")
+            disp = None
+        elif disp not in DISPOSITIONS:
+            fail(f"CALLERS.md:{rowno}: unparseable disposition {cells[4][:40]!r}")
+            disp = None
+        reason = cells[4][len(words[0]):].strip() if words else ""
+        # Target/disposition/reason violations fail loudly but still cite
+        # the tuple, so the equality check stays precise (no phantom
+        # MISSING for a row that exists with a bad classification).
+        if disp in ("PORTED", "SERVED", "SHAPE"):
+            if target is None:
+                fail(f"CALLERS.md:{rowno}: {disp} row needs a crate target, not `-`")
+        elif disp is not None:
+            if target is not None:
+                fail(f"CALLERS.md:{rowno}: {disp} row needs `-` target with a reason")
+            if not reason:
+                fail(f"CALLERS.md:{rowno}: {disp} row needs a non-empty reason")
+        site_rows.append((p, lno, sym, kind, target, disp, reason, rowno))
+    print(f"rows: {len(site_rows)} site rows, {len(test_pats)} blanket patterns")
+
+    # --- 2. existence + symbol recomputation --------------------------------
+    for p, lno, sym, kind, _t, _d, _r, rowno in site_rows:
+        full = os.path.join(root, p)
+        if not os.path.isfile(full):
+            fail(f"CALLERS.md:{rowno}: cited path does not exist: {p}")
+            continue
+        with open(full, encoding="utf-8", errors="replace") as fh:
+            nlines = sum(1 for _ in fh)
+        if lno < 1 or lno > nlines:
+            fail(f"CALLERS.md:{rowno}: line {lno} out of range for {p} ({nlines})")
             continue
         try:
-            if not model(p).is_test_line(lno):
-                fail(f"CALLERS.md:{rowno}: TEST marker on production line: {p}:{lno}")
+            actual = model(p).enclosing_symbol(lno)
         except OSError:
-            pass  # existence check already reported it
+            continue
+        if actual != sym:
+            fail(f"CALLERS.md:{rowno}: symbol mismatch at {p}:{lno}: row says `{sym}`, tree has `{actual}`")
+
+    # --- 3. crate-target membership ------------------------------------------
+    inventory = crate_inventory(root)
+    print(f"crate: {len(inventory)} public items")
+    if not inventory:
+        fail("crate inventory empty: cannot validate targets")
+    for p, lno, _s, _k, target, disp, _r, rowno in site_rows:
+        if target is None:
+            continue
+        mod = target.split("::")[0]
+        if not os.path.isfile(os.path.join(root, CRATE_SRC, f"{mod}.rs")):
+            fail(f"CALLERS.md:{rowno}: target module {mod!r} is not this crate's ({p}:{lno})")
+        elif target not in inventory:
+            fail(f"CALLERS.md:{rowno}: bogus target `{target}` ({p}:{lno} {disp})")
+
+    # --- 4. set equality on full tuples --------------------------------------
+    cited = {}
+    for p, lno, sym, kind, _t, _d, _r, rowno in site_rows:
+        key = (p, lno, sym, kind)
+        if key in cited:
+            fail(f"CALLERS.md:{rowno}: duplicate row for {p}:{lno} `{sym}` `{kind}` "
+                 f"(first at :{cited[key]})")
+        else:
+            cited[key] = rowno
+    missing = sorted(set(records) - set(cited))
+    extra = sorted(set(cited) - set(records))
+    print(f"equality: {len(records)} hit records, {len(cited)} cited tuples")
+    for p, lno, sym, kind in missing:
+        fail(f"MISSING row for {p}:{lno} `{sym}` `{kind}` "
+             f"|| skeleton: | `{p}:{lno}` | `{sym}` | `{kind}` | `TARGET`/`-` | DISP reason | notes |")
+    for p, lno, sym, kind in extra:
+        fail(f"CALLERS.md:{cited[(p, lno, sym, kind)]}: EXTRA row with no in-tree hit: "
+             f"{p}:{lno} `{sym}` `{kind}`")
+
+    # --- 5. test blanket ------------------------------------------------------
+    fuzzy_hits = run_grep(FUZZY_PATTERNS)
+    exact_hits = run_grep(EXACT_PATTERNS)
     test_files: dict[str, int] = {}
     inline_spans = 0
     for path, lno, _text in fuzzy_hits + [(p, l, "") for p, l, _ in exact_hits]:

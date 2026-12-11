@@ -14,10 +14,11 @@
 //! (const-evaluated positions cannot perform reads).
 //!
 //! Attribution: a call/def/macro is test-gated when any ancestor
-//! item/module/impl/fn/statement/match-arm/field/array-or-tuple-
-//! element carries `cfg(P)` with P true only under `test`, or
-//! (functions only) `#[test]` (arm/field/element stripping verified
-//! against rustc by probe). Macro-invocation items reset the
+//! item/module/impl/fn/statement/match-arm/field/element/argument
+//! carries `cfg(P)` with P true only under `test`, or (functions
+//! only) `#[test]` (arm/field/element/argument stripping verified
+//! against rustc by probe; parameters gate nothing: they hold no
+//! calls). Macro-invocation items reset the
 //! context (expansion is opaque): calls inside are product unless
 //! the invocation itself is test-gated. Anything unclear (unknown
 //! predicates, `cfg_attr`, malformed lists, verbatim nodes) is
@@ -448,9 +449,35 @@ fn trait_item_gating(item: &syn::TraitItem) -> (&[syn::Attribute], proc_macro2::
     }
 }
 
-/// Outer attributes of an expression. Consulted only for the
-/// outermost expression of a statement (where the language allows
-/// gating attributes); nested expressions never gate.
+/// Gating attributes leading an expression in a strippable
+/// position (statement, argument, element). syn hangs leading
+/// attributes on the leftmost operand of `as`/binary/range/assign
+/// expressions, so descend the left spine; anything found there is
+/// exactly the leading attribute set (inner list-position
+/// attributes live on their own nodes, never on this spine).
+fn stmt_expr_attrs(mut expr: &syn::Expr) -> &[syn::Attribute] {
+    loop {
+        let outer = expr_attrs(expr);
+        if !outer.is_empty() {
+            return outer;
+        }
+        match expr {
+            syn::Expr::Cast(node) => expr = node.expr.as_ref(),
+            syn::Expr::Binary(node) => expr = node.left.as_ref(),
+            syn::Expr::Assign(node) => expr = node.left.as_ref(),
+            syn::Expr::Range(node) => match node.start.as_deref() {
+                Some(start) => expr = start,
+                None => return &[],
+            },
+            _ => return &[],
+        }
+    }
+}
+
+/// Outer attributes of an expression. Consulted only through
+/// [`stmt_expr_attrs`], for the outermost expression of a
+/// statement/argument/element (where the language allows gating
+/// attributes); nested expressions never gate.
 #[allow(clippy::too_many_lines)]
 fn expr_attrs(expr: &syn::Expr) -> &[syn::Attribute] {
     match expr {
@@ -935,7 +962,7 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
             // `#[cfg(test)]` on a statement expression lives on the
             // outer expression node; nested expressions never gate.
             syn::Stmt::Expr(expr, _) => {
-                self.gated(expr_attrs(expr), expr.span(), false, |me| {
+                self.gated(stmt_expr_attrs(expr), expr.span(), false, |me| {
                     syn::visit::visit_stmt(me, node);
                 });
             }
@@ -1065,8 +1092,12 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
         }
         // The callee itself may hide a body (immediately invoked closure).
         self.visit_expr(&node.func);
+        // `#[cfg]` strips call arguments (verified by probe), so
+        // each argument carries its own gating.
         for arg in &node.args {
-            self.visit_expr(arg);
+            self.gated(stmt_expr_attrs(arg), arg.span(), false, |me| {
+                me.visit_expr(arg);
+            });
         }
     }
 
@@ -1079,7 +1110,9 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
         );
         self.visit_expr(&node.receiver);
         for arg in &node.args {
-            self.visit_expr(arg);
+            self.gated(stmt_expr_attrs(arg), arg.span(), false, |me| {
+                me.visit_expr(arg);
+            });
         }
     }
 
@@ -1181,7 +1214,7 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
     fn visit_expr_array(&mut self, node: &'ast syn::ExprArray) {
         // `#[cfg]` strips array elements (verified by probe).
         for elem in &node.elems {
-            self.gated(expr_attrs(elem), elem.span(), false, |me| {
+            self.gated(stmt_expr_attrs(elem), elem.span(), false, |me| {
                 me.visit_expr(elem);
             });
         }
@@ -1190,7 +1223,7 @@ impl<'ast> syn::visit::Visit<'ast> for Walker<'_, '_> {
     fn visit_expr_tuple(&mut self, node: &'ast syn::ExprTuple) {
         // `#[cfg]` strips tuple elements (verified by probe).
         for elem in &node.elems {
-            self.gated(expr_attrs(elem), elem.span(), false, |me| {
+            self.gated(stmt_expr_attrs(elem), elem.span(), false, |me| {
                 me.visit_expr(elem);
             });
         }

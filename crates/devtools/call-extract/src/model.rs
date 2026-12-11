@@ -58,7 +58,7 @@ pub struct ArgDoc {
 /// leaves it None, since only bare idents carry a known type.
 /// Resolution `shadowed`/`ambiguous`/`unresolved` never resolve.
 /// `test_context` is true when any ancestor item/module/impl/fn/
-/// statement/match-arm/field/element is test-gated
+/// statement/match-arm/field/element/argument is test-gated
 /// (`cfg(test)`-only, `#[test]` on fns); macro-invocation items
 /// reset the context to the invocation's own gating.
 #[derive(Debug, Clone, Serialize)]

@@ -348,3 +348,15 @@ fn param_cfg_does_not_leak() {
     assert_eq!(line_ctx(&doc, 2), vec![false]);
     assert_eq!(line_ctx(&doc, 5), vec![false]);
 }
+
+#[test]
+fn gated_binary_stmt_marks_calls_test() {
+    // syn hangs a statement's leading attributes on the leftmost
+    // operand of `as`/binary expressions; the walk descends the
+    // left spine to find them.
+    let doc = doc_of(
+        "fn f() {\n#[cfg(test)]\nstd::fs::read(\"y\").len() as u32 + std::fs::read(\"z\").len() as u32;\nstd::fs::read(\"x\");\n}\n",
+    );
+    assert_eq!(line_ctx(&doc, 3), vec![true, true, true, true]);
+    assert_eq!(line_ctx(&doc, 4), vec![false]);
+}

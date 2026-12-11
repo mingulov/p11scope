@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Size exceptions owned by lane v081-m2-a-credit (scopekit-credit join).
+# Size exception owned by lane v081-m2-a-credit (scopekit-credit join).
 schema = "p11scope-size-exception/2"
-
-[[exception]]
 path = "crates/shared/scopekit-credit/src/metered.rs"
 max_lines = 1656
 reason = "beside-crate Metered/Table/Step/Walk/Cursor twins with per-variant unit tests; splits at the observer switch-over"

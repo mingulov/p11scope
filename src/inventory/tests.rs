@@ -14941,11 +14941,14 @@ fn joint_service_runs_during_slow_scan_and_staged_retry() {
 /// and demand that classic and dashboard output still return with the named
 /// gap instead of hanging behind the held lock.
 ///
-/// Runs a full system inventory with the identity state held, on an owned
-/// thread bounded by timeouts: whether the run finished before the release,
-/// its exit result, and its rendered report bytes. The release is the
-/// positive control (the hang is the output lock, not the fixture).
-fn run_inventory_with_identity_state_held(dashboard: bool) -> (bool, anyhow::Result<i32>, Vec<u8>) {
+/// Runs a full system inventory with the identity state optionally held, on
+/// an owned thread bounded by timeouts: whether the run finished before the
+/// release, its exit result, and its rendered report bytes. The release is
+/// the positive control (the hang is the output lock, not the fixture).
+fn run_inventory_with_identity_state(
+    dashboard: bool,
+    hold: bool,
+) -> (bool, anyhow::Result<i32>, Vec<u8>) {
     use std::os::fd::FromRawFd as _;
     use std::sync::{
         Arc,
@@ -14958,27 +14961,32 @@ fn run_inventory_with_identity_state_held(dashboard: bool) -> (bool, anyhow::Res
             Box::new(crate::inspect_system::LiveIdentityChecks),
         ),
     ));
-    let (release_tx, release_rx) = mpsc::channel::<()>();
     let held = Arc::new(AtomicBool::new(false));
-    let holder = std::thread::spawn({
-        let shared = Arc::clone(&shared);
-        let held = Arc::clone(&held);
-        move || {
-            let _guard = shared.lock().unwrap();
-            held.store(true, Ordering::SeqCst);
-            let _ = release_rx.recv();
-        }
+    let holder = hold.then(|| {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let handle = std::thread::spawn({
+            let shared = Arc::clone(&shared);
+            let held = Arc::clone(&held);
+            move || {
+                let _guard = shared.lock().unwrap();
+                held.store(true, Ordering::SeqCst);
+                let _ = release_rx.recv();
+            }
+        });
+        (handle, release_tx)
     });
-    for _ in 0..500 {
-        if held.load(Ordering::SeqCst) {
-            break;
+    if hold {
+        for _ in 0..500 {
+            if held.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        assert!(
+            held.load(Ordering::SeqCst),
+            "the holder takes the lock immediately"
+        );
     }
-    assert!(
-        held.load(Ordering::SeqCst),
-        "the holder takes the lock immediately"
-    );
     let (done_tx, done_rx) = mpsc::channel();
     let worker = std::thread::spawn({
         let shared = Arc::clone(&shared);
@@ -15073,7 +15081,10 @@ fn run_inventory_with_identity_state_held(dashboard: bool) -> (bool, anyhow::Res
     });
     let first = done_rx.recv_timeout(std::time::Duration::from_secs(30));
     let in_time = first.is_ok();
-    drop(release_tx);
+    if let Some((holder, release_tx)) = holder {
+        drop(release_tx);
+        holder.join().expect("the holder joins after the release");
+    }
     let outcome = first
         .ok()
         .or_else(|| {
@@ -15082,7 +15093,6 @@ fn run_inventory_with_identity_state_held(dashboard: bool) -> (bool, anyhow::Res
                 .ok()
         })
         .expect("releasing the held state must free the run");
-    holder.join().expect("the holder joins after the release");
     worker
         .join()
         .expect("the run thread joins after the release");
@@ -15090,7 +15100,7 @@ fn run_inventory_with_identity_state_held(dashboard: bool) -> (bool, anyhow::Res
 }
 
 fn assert_identity_output_survives_held_identity_state(dashboard: bool) {
-    let (in_time, result, bytes) = run_inventory_with_identity_state_held(dashboard);
+    let (in_time, result, bytes) = run_inventory_with_identity_state(dashboard, true);
     assert!(
         in_time,
         "output must return while the identity state is still held"
@@ -15107,6 +15117,25 @@ fn assert_identity_output_survives_held_identity_state(dashboard: bool) {
     );
 }
 
+fn assert_identity_output_keeps_free_identity_state(dashboard: bool) {
+    let (in_time, result, bytes) = run_inventory_with_identity_state(dashboard, false);
+    assert!(in_time, "the healthy run finishes");
+    let code = result.expect("the run succeeds");
+    assert_eq!(code, 0);
+    let document: serde_json::Value = serde_json::from_slice(&bytes).expect("a rendered report");
+    assert_eq!(
+        document["observation"]["identity"]["backend"], "userspace",
+        "the free state's summary renders"
+    );
+    let gaps = document["gaps"].as_array().cloned().unwrap_or_default();
+    assert!(
+        gaps.iter().all(
+            |gap| gap["subject"] != crate::inspect_system::IDENTITY_SUMMARY_UNAVAILABLE_SUBJECT
+        ),
+        "no spurious unavailable gap on a healthy run: {gaps:?}"
+    );
+}
+
 #[test]
 fn classic_output_returns_while_identity_state_is_held() {
     assert_identity_output_survives_held_identity_state(false);
@@ -15115,4 +15144,14 @@ fn classic_output_returns_while_identity_state_is_held() {
 #[test]
 fn dashboard_output_returns_while_identity_state_is_held() {
     assert_identity_output_survives_held_identity_state(true);
+}
+
+#[test]
+fn classic_output_keeps_free_identity_state() {
+    assert_identity_output_keeps_free_identity_state(false);
+}
+
+#[test]
+fn dashboard_output_keeps_free_identity_state() {
+    assert_identity_output_keeps_free_identity_state(true);
 }

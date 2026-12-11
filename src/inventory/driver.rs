@@ -176,6 +176,21 @@ impl ClassicDriver<'_> {
         }
     }
 
+    /// Snapshot the identity summary for the final output without blocking,
+    /// committing the summary-unavailable gap when the lock is held so the
+    /// presentation below renders it. No commit on a clean snapshot (or
+    /// with no identity state), so healthy runs keep their commit count.
+    pub(super) fn snapshot_identity_summary_for_final(
+        &mut self,
+        shared: Option<&crate::inspect_system::IdentityShared>,
+    ) -> Option<crate::inspect_system::IdentitySummary> {
+        let snapshot = shared.and_then(|shared| self.coordinator.snapshot_identity_summary(shared));
+        if snapshot.is_none() && shared.is_some() {
+            let _ = self.commit(false);
+        }
+        snapshot
+    }
+
     /// The scan tail's scan-only terminal commits, shared by the classic
     /// and dashboard finals: close the pre-arm watches (or publish the
     /// terminal newcomer/seal disclosures). Runs only while no stop

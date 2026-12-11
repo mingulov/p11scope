@@ -311,12 +311,11 @@ pub(super) fn run_with_terminal_budget(
             // There is no native lane to retire, but available diagnostics
             // still describe the failed startup after primary report attempts.
             if diagnostics.is_some() {
-                let identity_summary = identity_shared.as_ref().map(|shared| {
-                    shared
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner())
-                        .summary()
-                });
+                // No collection ran on this path, so the lock is free; the
+                // snapshot still never blocks, like every output read.
+                let identity_summary = identity_shared
+                    .as_ref()
+                    .and_then(|shared| coordinator.snapshot_identity_summary(shared));
                 let outcome = finish_failed_startup(
                     &mut coordinator,
                     &scope_label,
@@ -619,6 +618,10 @@ pub(super) fn run_with_terminal_budget(
     // extra, and a pending publication still keeps its prior view. The
     // dispatcher owns the stopped gate (tested per shape); the reclaim
     // leg inside runs on every lane.
+    // Snapshot the identity summary before the terminal commit: a detached
+    // worker may hold its lock, and output below must never wait on it.
+    // The snapshot (or its gap) commits with the disclosures.
+    let identity_summary = driver.snapshot_identity_summary_for_final(identity_shared.as_ref());
     driver.commit_terminal_disclosures_for_final(stopped.is_some(), capture_error.is_some());
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
@@ -717,12 +720,6 @@ pub(super) fn run_with_terminal_budget(
         capture_error.is_some(),
         diagnostics.is_some() && stop(),
     );
-    let identity_summary = identity_shared.as_ref().map(|shared| {
-        shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .summary()
-    });
     let outcome = crate::inventory_capture::finish_native(
         stopped,
         |summary| {

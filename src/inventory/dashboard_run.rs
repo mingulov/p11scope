@@ -1202,6 +1202,10 @@ pub(super) fn run_dashboard(
     // The unseated-seal leg is a no-op today (the dashboard never arms
     // the seal), but the shared finish stays correct if it ever does.
     // As on the classic path, the dispatcher owns the stopped gate.
+    // Snapshot the identity summary before the terminal commit: a detached
+    // worker may hold its lock, and output below must never wait on it.
+    // The snapshot (or its gap) commits with the disclosures.
+    let identity_summary = driver.snapshot_identity_summary_for_final(identity_shared.as_ref());
     driver.commit_terminal_disclosures_for_final(stopped.is_some(), capture_error.is_some());
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
@@ -1298,12 +1302,6 @@ pub(super) fn run_dashboard(
         diagnostics.is_some() && ending(),
     );
     let display_notices = std::cell::RefCell::new(&mut display);
-    let identity_summary = identity_shared.as_ref().map(|shared| {
-        shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .summary()
-    });
     let outcome = crate::inventory_capture::finish_native(
         stopped,
         |summary| {

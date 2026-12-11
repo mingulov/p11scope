@@ -192,6 +192,32 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         });
     }
 
+    /// Snapshot the identity summary for output without blocking: a detached
+    /// collection worker may hold the lock across session creation
+    /// indefinitely, and the report path must never wait on it. A poisoned
+    /// lock recovers its inner state, as before. When the lock is held,
+    /// stages the summary-unavailable gap and yields no snapshot; output
+    /// then omits the summary and the gap discloses why. Call after the run
+    /// loop, before the terminal commit, so the gap (if any) renders.
+    /// Post-loop no worker starts, so a free lock stays free: every output
+    /// omission has its gap, and a healthy run snapshots identically.
+    pub(crate) fn snapshot_identity_summary(
+        &mut self,
+        shared: &crate::inspect_system::IdentityShared,
+    ) -> Option<crate::inspect_system::IdentitySummary> {
+        match shared.try_lock() {
+            Ok(guard) => Some(guard.summary()),
+            Err(std::sync::TryLockError::Poisoned(poison)) => Some(poison.into_inner().summary()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.note_scope_gap(
+                    crate::inspect_system::IDENTITY_SUMMARY_UNAVAILABLE_SUBJECT.into(),
+                    crate::inspect_system::identity_summary_unavailable_reason(),
+                );
+                None
+            }
+        }
+    }
+
     /// Stage the pass-heap reclaim stall gap at the terminal commit
     /// when the reclaim worker was busy or still holds transients (a
     /// close blocked, e.g. on a stopped FUSE daemon). True when a gap

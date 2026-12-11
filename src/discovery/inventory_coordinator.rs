@@ -5515,6 +5515,40 @@ pub(crate) mod tests {
         );
     }
 
+    /// A poisoned identity lock still yields its summary: the worker died
+    /// holding it (nothing to wait for), so output recovers the state with
+    /// no gap instead of refusing.
+    #[test]
+    fn identity_snapshot_recovers_a_poisoned_lock_without_a_gap() {
+        let mut coordinator = coordinator();
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::inspect_system::IdentityRunShared::new(
+                crate::cli::IdentityBackendSelection::Auto,
+                Box::new(crate::inspect_system::LiveIdentityChecks),
+            ),
+        ));
+        let poisoned = std::sync::Arc::clone(&shared);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = poisoned.lock().unwrap();
+            panic!("poison the identity lock");
+        }));
+        let snapshot = coordinator.snapshot_identity_summary(&shared);
+        assert!(
+            snapshot.is_some_and(|summary| matches!(
+                summary.backend,
+                crate::inspect_system::IdentityBackend::Userspace
+            )),
+            "the recovered state still snapshots"
+        );
+        assert!(
+            coordinator
+                .registry()
+                .staged_scope_gaps_for_test()
+                .is_empty(),
+            "no gap when the summary recovered"
+        );
+    }
+
     /// The retained decoder snapshot defaults to unknown; each note
     /// overwrites, so the tails always read the last released lane.
     #[test]

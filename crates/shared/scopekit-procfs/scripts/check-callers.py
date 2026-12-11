@@ -2898,7 +2898,9 @@ def main():
         # point the closure at it) wins over the nested build; a set
         # but unusable path is a loud refusal, never a silent rebuild.
         prebuilt = os.environ.get("P11_CALL_EXTRACT")
-        if prebuilt:
+        # Set-but-empty counts as set: a loud refusal, never a silent
+        # nested build.
+        if prebuilt is not None:
             if os.path.isfile(prebuilt) and os.access(prebuilt, os.X_OK):
                 return prebuilt
             fail(f"call-extract refused: P11_CALL_EXTRACT={prebuilt!r} "

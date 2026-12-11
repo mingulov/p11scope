@@ -908,13 +908,15 @@ mod sweep_cfg_wrap_impl_zz {
         }
     }
 }
-fn sweep_cfg_field_zz() {
+fn sweep_cfg_field_wrap_zz() -> u32 {
     struct SweepCfgField { fault: u32, other: u32 }
-    let _sweep = SweepCfgField {
+    SweepCfgField {
         #[cfg(test)]
         fault: 0,
         other: 1,
-    };
+    }.other
+}
+fn sweep_cfg_field_after_zz() {
     let _sweep = unsafe { libc::faccessat(libc::AT_FDCWD, c"/proc/sweep_cfg_f2".as_ptr(), 0) };
 }
 '''
@@ -929,7 +931,7 @@ S2_CFG_ABSENT = [
 # (sym, kind): MISSING required (product after the cfg block/field).
 S2_CFG_WANTS = [
     ("sweep_cfg_block_zz", "call:libc-faccessat:literal"),
-    ("sweep_cfg_field_zz", "call:libc-faccessat:literal"),
+    ("sweep_cfg_field_after_zz", "call:libc-faccessat:literal"),
 ]
 
 S2_TOP_WANTS = [

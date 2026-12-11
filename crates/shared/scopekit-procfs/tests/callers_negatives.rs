@@ -138,6 +138,10 @@ fn bogus_p11_call_extract_refuses() {
             "{tag}: refusal must carry the typed prefix, got:\n{combined}"
         );
         assert!(
+            combined.contains(&format!("'{}'", path.display())),
+            "{tag}: refusal must name the bogus path, got:\n{combined}"
+        );
+        assert!(
             !combined.contains("cannot run"),
             "{tag}: must fail at preflight, not at exec, got:\n{combined}"
         );
@@ -393,6 +397,10 @@ fn empty_p11_call_extract_refuses_without_building() {
     assert!(
         combined.contains("FAIL"),
         "refusal lines must print, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("P11_CALL_EXTRACT=''"),
+        "refusal must name the empty path, got:\n{combined}"
     );
     assert!(
         !combined.contains("Traceback"),

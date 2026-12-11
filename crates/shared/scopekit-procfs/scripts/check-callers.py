@@ -3357,19 +3357,21 @@ def main():
                     fail(f"MIRRORS.toml row {_i}: bad pinned hash")
                 continue
             _cf, _ci = _row.get("copy_file"), _row.get("copy_item")
+            # Each violation reported independently (no early skip past
+            # a sibling check on the same row).
+            _cpath = os.path.normpath(f"{LANE_DIR}/{_cf}") if _cf else None
+            if _cf and (os.path.isabs(_cf) or not _cpath.startswith(LANE_DIR + "/")):
+                fail(f"MIRRORS.toml row {_i}: copy escapes the lane")
+            if _cf and _cpath == _old:
+                fail(f"MIRRORS.toml row {_i}: copy is the old file itself")
             if not _cf or not _ci:
                 fail(f"MIRRORS.toml row {_i}: copy row without copy_file/item")
                 continue
-            if _state == "switched":
-                continue
-            _cpath = os.path.normpath(f"{LANE_DIR}/{_cf}")
-            if not _cpath.startswith(LANE_DIR + "/"):
-                fail(f"MIRRORS.toml row {_i}: copy escapes the lane")
-                continue
-            if _cpath == _old:
-                fail(f"MIRRORS.toml row {_i}: copy is the old file itself")
-                continue
             _chits = resolve_defs(test_facts, _cpath, _ci)
+            if _state == "switched":
+                if _chits:
+                    fail(f"MIRRORS.toml row {_i}: switched copy still present")
+                continue
             if len(_chits) != 1:
                 fail(f"MIRRORS.toml row {_i}: copy item {_cpath}:{_ci} "
                      f"resolves {len(_chits)}x (want exactly once)")

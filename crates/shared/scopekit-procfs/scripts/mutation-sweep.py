@@ -365,6 +365,10 @@ M = [
      'copy_item = "oracle::parse_maps"\n',
      "",
      ["without copy"]),
+    ("M06", MIRRORS,
+     'copy_item = "oracle::mapped_path"\nstate = "mirrored"',
+     'copy_item = "oracle::mapped_path"\nstate = "switched"',
+     ["still present", "mapped_path"]),
 ]
 
 M24_DUP_LINE = "| `crates/manifest/src/maps.rs:82` | `parse_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \\| maps::parse_maps |\n"

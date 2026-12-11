@@ -4521,7 +4521,8 @@ fn key_ops_without_own_config_inner(
 /// tracking while unrelated providers come and go. A stable mt_sign
 /// workload starts FIRST; a churn thread keeps short-lived processes
 /// loading fresh copies of the provider (new inodes, never signing,
-/// killed after about three seconds, two or three alive at a time). Before
+/// killed after ten seconds, about eight alive at a time: each copy
+/// spans about two scan passes, so admission is the norm). Before
 /// the per-provider settle, every arrival or departure restarted one
 /// whole-set run and the seal never seated; now the stayed provider seats
 /// it. Strict: the observer's waiting line must show provider changes
@@ -4529,6 +4530,9 @@ fn key_ops_without_own_config_inner(
 /// still runs, the report must list churn copies, and the stable
 /// workload's key rows must populate, and the churn copies that came and
 /// went after the seat must be named under `key tracking pending`.
+/// After the seat the cell waits for the event stream to show three
+/// observed churn copies before it opens the gate, so the report
+/// assertion reads a checked precondition, never a race.
 /// Prints KEYOPS_CHURN lines. Root BPF lane, serial, about two minutes.
 /// Each churn copy is deleted as soon as its loader dies, all through the
 /// settle, the seat and the attach: the start mint pins only the
@@ -4589,11 +4593,11 @@ fn spawn_provider_churn(
                     .context("spawning a churn loader")?;
                 alive.push_back((child, Instant::now(), copy));
                 spawned += 1;
-                next = Instant::now() + Duration::from_millis(1200);
+                next = Instant::now() + CHURN_SPAWN_INTERVAL;
             }
             while alive
                 .front()
-                .is_some_and(|(_, born, _)| born.elapsed() >= Duration::from_secs(3))
+                .is_some_and(|(_, born, _)| born.elapsed() >= CHURN_LOADER_LIFETIME)
             {
                 let (mut child, _, copy) = alive.pop_front().expect("front checked");
                 let _ = child.kill();
@@ -4639,6 +4643,222 @@ fn churn_waiting_changes(observer_text: &str) -> (usize, usize) {
         }
     }
     (lines, changes)
+}
+
+/// Distinct churn provider paths in an observer event stream: the
+/// `edge_observed` records whose module path names a churn copy (the
+/// same `/churn/churn-` predicate the report assertion uses). The
+/// typed precondition the churn cell waits on before it opens the
+/// workload gate: modules are cumulative, so observed copies stay
+/// listed in the final report.
+fn churn_modules_in_stream(text: &str) -> std::collections::BTreeSet<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let record: serde_json::Value = match serde_json::from_str(line) {
+            Ok(record) => record,
+            Err(_) => continue,
+        };
+        if record.get("kind").and_then(serde_json::Value::as_str) != Some("edge_observed") {
+            continue;
+        }
+        let path = record
+            .pointer("/event/identity_context/module/path")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        if path.contains("/churn/churn-") {
+            seen.insert(path.to_string());
+        }
+    }
+    seen
+}
+
+#[test]
+fn churn_modules_in_stream_collects_distinct_churn_paths() {
+    let stream = concat!(
+        "{\"kind\":\"started\",\"at_ns\":1,\"event\":{}}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":2,\"event\":{\"identity_context\":",
+        "{\"caller\":{\"pid\":11},\"module\":{\"path\":\"/tmp/x/churn/churn-1.so\"}}}}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":3,\"event\":{\"identity_context\":",
+        "{\"caller\":{\"pid\":12},\"module\":{\"path\":\"/usr/lib64/pkcs11/libsofthsm2.so\"}}}}\n",
+        "{\"kind\":\"caller_event\",\"at_ns\":4,\"event\":{\"event\":\"admitted\"}}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":5,\"event\":{\"identity_context\":",
+        "{\"caller\":{\"pid\":13},\"module\":{\"path\":\"/tmp/x/churn/churn-2.so\"}}}}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":6,\"event\":{\"identity_context\":",
+        "{\"caller\":{\"pid\":13},\"module\":{\"path\":\"/tmp/x/churn/churn-2.so\"}}}}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":7,\"event\":{\"identity_context\":",
+        "{\"caller\":{\"pid\":14},\"module\":{\"path\":\"/tmp/x/churn/churn-9.so\"}}}}\n",
+    );
+    let got = churn_modules_in_stream(stream);
+    let want: std::collections::BTreeSet<String> = [
+        "/tmp/x/churn/churn-1.so",
+        "/tmp/x/churn/churn-2.so",
+        "/tmp/x/churn/churn-9.so",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn churn_modules_in_stream_skips_malformed_and_pathless_records() {
+    let stream = concat!(
+        "not json\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":2}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":3,\"event\":{\"identity_context\":{}}}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":4,\"event\":{\"identity_context\":",
+        "{\"caller\":{\"pid\":11},\"module\":{\"path\":null}}}}\n",
+        "{\"kind\":\"edge_observed\",\"at_ns\":5,\"event\":{\"identity_context\":",
+        "{\"caller\":{\"pid\":12},\"module\":{}}}}\n",
+        "{\"kind\":\"gap_recorded\",\"at_ns\":6,\"event\":{\"subject\":\"key tracking pending\",",
+        "\"reason\":\"/tmp/x/churn/churn-3.so: arrived after the seal\"}}\n",
+        "{\"kind\":\"pass_committed\",\"at_ns\":7,\"event\":{\"pass\":0}}\n",
+        // Only edge_observed counts, even if another kind ever carries
+        // a module path: the kind gate is load-bearing, not defensive.
+        "{\"kind\":\"caller_event\",\"at_ns\":8,\"event\":{\"identity_context\":",
+        "{\"module\":{\"path\":\"/tmp/x/churn/churn-4.so\"}}}}\n",
+        "\n",
+    );
+    assert!(churn_modules_in_stream(stream).is_empty());
+    assert!(churn_modules_in_stream("").is_empty());
+}
+
+/// The churn-module wait's three arms, over synthetic inputs: a log
+/// that already shows three copies returns at once, an exited
+/// observer fails naming the count it saw, and an empty log with a
+/// live observer fails on the budget. `true`/`sleep` stand in for
+/// the observer child; no privilege needed.
+#[test]
+fn key_ops_churn_wait_modules_arms() -> Result<()> {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("events.jsonl");
+    let observer_out = dir.path().join("observer.out");
+    let out = dir.path().join("inv.json");
+    // Ready: three distinct churn edges already in the log.
+    {
+        let mut file = std::fs::File::create(&log)?;
+        for (n, copy) in ["churn-1.so", "churn-2.so", "churn-9.so"]
+            .iter()
+            .enumerate()
+        {
+            writeln!(
+                file,
+                "{{\"kind\":\"edge_observed\",\"at_ns\":{},\"event\":{{\"identity_context\":{{\"module\":{{\"path\":\"/tmp/x/churn/{copy}\"}}}}}}}}",
+                n + 1
+            )?;
+        }
+        drop(file);
+        let mut observer = Command::new("sleep").arg("30").spawn()?;
+        let seen = key_ops_churn_wait_modules(
+            &log,
+            &mut observer,
+            &observer_out,
+            &out,
+            CHURN_OBSERVED_MODULES,
+            Duration::from_secs(5),
+        )?;
+        assert_eq!(seen.len(), 3);
+        let _ = observer.kill();
+        let _ = observer.wait();
+    }
+    // Exited observer: fails at once naming the count it saw.
+    {
+        std::fs::write(&log, "")?;
+        let mut observer = Command::new("true").spawn()?;
+        observer.wait()?;
+        let error = key_ops_churn_wait_modules(
+            &log,
+            &mut observer,
+            &observer_out,
+            &out,
+            CHURN_OBSERVED_MODULES,
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("observer exited") && text.contains("0 of 3"),
+            "unexpected exit-arm error: {text}"
+        );
+    }
+    // Live observer, empty log: fails on the budget.
+    {
+        let mut observer = Command::new("sleep").arg("30").spawn()?;
+        let error = key_ops_churn_wait_modules(
+            &log,
+            &mut observer,
+            &observer_out,
+            &out,
+            CHURN_OBSERVED_MODULES,
+            Duration::from_millis(100),
+        )
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("saw only 0 of 3"),
+            "unexpected budget-arm error: {text}"
+        );
+        let _ = observer.kill();
+        let _ = observer.wait();
+    }
+    Ok(())
+}
+
+/// Churn copies the observer must show in its event stream before the
+/// cell opens the workload gate: the report lists every observed copy
+/// (modules are cumulative), so the wait is the typed precondition
+/// for the `churn_modules >= 3` assertion below.
+const CHURN_OBSERVED_MODULES: usize = 3;
+
+/// How long one churn loader stays mapped before the churn thread
+/// kills it and deletes its copy: comfortably above a slow pass
+/// (~3-5s on a quiet host), so each copy spans about two reconcile
+/// points and admission is the norm, not a lucky straddle. The spawn
+/// cadence stays 1.2s, so the steady-state deletion rate (the race
+/// the cell proves against the seal) is unchanged.
+const CHURN_LOADER_LIFETIME: Duration = Duration::from_secs(10);
+
+/// A fresh churn loader every 1.2s (about eight alive at a time with
+/// a ten-second lifetime).
+const CHURN_SPAWN_INTERVAL: Duration = Duration::from_millis(1200);
+
+/// Wait until the observer's event stream shows `want` distinct churn
+/// copies as `edge_observed` records (see [`churn_modules_in_stream`]):
+/// the typed precondition for the report's churn-modules assertion.
+/// Fails after `budget`, or when the observer exits first, naming how
+/// many copies the observer saw, so a product-side observation gap
+/// fails honestly instead of racing the report.
+fn key_ops_churn_wait_modules(
+    event_log: &Path,
+    child: &mut Child,
+    observer_out: &Path,
+    out: &Path,
+    want: usize,
+    budget: Duration,
+) -> Result<std::collections::BTreeSet<String>> {
+    let deadline = Instant::now() + budget;
+    loop {
+        let text = std::fs::read_to_string(event_log).unwrap_or_default();
+        let seen = churn_modules_in_stream(&text);
+        if seen.len() >= want {
+            return Ok(seen);
+        }
+        if let Some(status) = child.try_wait()? {
+            anyhow::bail!(
+                "the observer exited with {status} after observing {} of {want} churn copies: {}",
+                seen.len(),
+                observer_evidence(observer_out, out, &format!("exited {status}"))
+            );
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the observer saw only {} of {want} churn copies: {}",
+            seen.len(),
+            observer_evidence(observer_out, out, "still running")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn key_ops_through_churn_inner(
@@ -4727,6 +4947,24 @@ fn key_ops_through_churn_inner(
         println!("{tag} seated through churn: waiting lines {waiting}, provider changes {changes}");
         let transcript = std::fs::read_to_string(&workload_out)?;
         mt_key_wait_matched(&event_log, &transcript, pid)?;
+        let observed = key_ops_churn_wait_modules(
+            &event_log,
+            &mut child,
+            &observer_out,
+            &out,
+            CHURN_OBSERVED_MODULES,
+            Duration::from_secs(60),
+        )?;
+        let mut names: Vec<&str> = observed
+            .iter()
+            .filter_map(|path| path.rsplit('/').next())
+            .collect();
+        names.sort();
+        println!(
+            "{tag} observer saw {} churn copies: {}",
+            observed.len(),
+            names.join(",")
+        );
         std::fs::write(&gate, b"open\n")?;
         target.wait_for("LEDGER ", Duration::from_secs(120))?;
         let transcript = std::fs::read_to_string(&workload_out)?;

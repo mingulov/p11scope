@@ -327,11 +327,15 @@ pub(super) fn maps_is_empty(proc_root: &Path, pid: u32) -> bool {
 
 /// Freshness-tiered deep-scan selection for multi-pass inventory: groups
 /// holding at least one never-scanned pid come first (rarity-ordered),
-/// then all-scanned groups (rarity-ordered), each represented by its
-/// lowest never-scanned member. A newcomer group ranked below the
-/// pure-rarity cut is still selected once earlier passes scanned the
-/// incumbents, so a stable sweep cannot starve it across passes. With
-/// nothing scanned this agrees with rarity selection exactly.
+/// then all-scanned groups (rarity-ordered). A mixed group is represented
+/// by a decoded member while one exists, never by a never-scanned member:
+/// the decoded rep re-decodes (proving the provider again) while a
+/// never-scanned rep would divert the group's only slot. With no decoded
+/// member the group keeps fresh-first, and stale groups keep lowest-pid
+/// rep (coinciding with the skip survivor when stable). A newcomer group
+/// ranked below the pure-rarity cut is still selected once earlier passes
+/// scanned the incumbents, so a stable sweep cannot starve it across
+/// passes. With nothing scanned this agrees with rarity selection exactly.
 /// Under-cap members order by the pass cursor: never-attempted first,
 /// then cut-short retries, then demoted members, then examined ones —
 /// so a budget cut lands on already-examined members first and the
@@ -345,6 +349,7 @@ pub(crate) fn select_fresh_first_candidates(
         return tiers.order_under_cap(&sweep.iter().map(|(pid, _)| *pid).collect::<Vec<_>>());
     }
     let scanned = tiers.scanned_equivalent();
+    let decoded = &tiers.decoded;
     // Same exact-maps grouping and census as rarity selection.
     let mut groups: BTreeMap<BTreeSet<ObjectKey>, Vec<u32>> = BTreeMap::new();
     let mut unmapped: Vec<u32> = Vec::new();
@@ -389,11 +394,20 @@ pub(crate) fn select_fresh_first_candidates(
         .into_iter()
         .chain(stale_groups)
         .map(|(_, members)| {
-            members
-                .iter()
-                .copied()
-                .find(|pid| !scanned.contains(pid))
-                .unwrap_or(members[0])
+            let decoded_rep = members.iter().copied().find(|pid| decoded.contains(pid));
+            let fresh_rep = members.iter().copied().find(|pid| !scanned.contains(pid));
+            match (decoded_rep, fresh_rep) {
+                // Mixed group with a proven decoder: the decoded
+                // member represents, never a never-scanned one.
+                (Some(rep), Some(_)) => rep,
+                // Fresh group, or mixed with no decoded member yet:
+                // the never-scanned member scans (the skip set lets
+                // never-scanned members through).
+                (_, Some(fresh)) => fresh,
+                // Stale group: lowest pid, coinciding with the skip
+                // survivor when stable for every-pass re-proof.
+                (_, None) => members[0],
+            }
         })
         .chain(fresh_unmapped)
         .chain(stale_unmapped)

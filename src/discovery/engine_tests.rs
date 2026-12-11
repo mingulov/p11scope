@@ -53505,10 +53505,8 @@ fn never_scanned_selection_rep_survives_the_skip_set() {
 /// (proving the provider again); the never-scanned peer then maps-matches
 /// or scans next pass instead of diverting the group's only slot. With no
 /// decoded member the group keeps fresh-first (see the newcomer test);
-/// stale groups keep lowest-pid rep either way. RED while selection
-/// diverts mixed reps to never-scanned members.
+/// stale groups keep lowest-pid rep either way.
 #[test]
-#[ignore = "RED until the decoded-rep rule lands; the fix commit un-ignores it"]
 fn mixed_group_rep_prefers_a_decoded_member_over_never_scanned() {
     fn map_entry(path: &str, inode: u64) -> MapEntry {
         MapEntry {

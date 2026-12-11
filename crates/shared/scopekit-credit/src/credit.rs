@@ -3,11 +3,12 @@
 //! The work credit: an allowance debited before slow work.
 //!
 //! The canonical order is units first, then the deadline: a spent credit
-//! refuses without sampling the clock. Every in-tree gate but one reads
+//! refuses without sampling the clock. Every in-tree gate but two reads
 //! in this order (`visit`, `ScrubBudget`, the retained loop, the cadence
 //! `*budget == 0 || now >= deadline`, `JointWorkBudget::available`); the
-//! one exception (`LeaderExitReadBudget::spend`, time first) reaches the
-//! same verdicts and differs only in instrumented-clock sample counts.
+//! two exceptions (`LeaderExitReadBudget::spend` and
+//! `InfoRetryBudget::poll`, time first) reach the same verdicts and
+//! differ only in instrumented-clock sample counts.
 //! See `CALLERS.md` for the per-site map.
 //!
 //! Boundedness is structural, not a large number: [`Credit::unpaced`]

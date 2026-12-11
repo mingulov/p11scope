@@ -58,8 +58,13 @@ def split_fields(outcome):
 
 
 def main(argv):
+    if len(argv) != 3 or argv[1] not in ("--check", "--write"):
+        print(
+            "usage: merge_oracle.py (--check|--write) <oracle-capture.txt>",
+            file=sys.stderr,
+        )
+        return 2
     mode, oracle_path = argv[1], Path(argv[2])
-    assert mode in ("--check", "--write"), mode
     root = Path(__file__).resolve().parent.parent
     corpus_dir = root / "tests" / "corpus"
     # Parallel libtest output merges `test ...` status text onto oracle

@@ -13,6 +13,7 @@ runs); `--skip-src` skips batch S on a dirty tree. Exit 0 iff every
 mutant is red.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -287,6 +288,10 @@ def batch_dup(cwd):
 
 
 def batch_src(root):
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True)
+    assert status.stdout.strip() == "", \
+        f"batch S needs a clean tree (commit first): {status.stdout.strip()[:200]}"
     import sys as _sys
     _sys.path.insert(0, os.path.join(root, f"{LANE}/scripts"))
     import importlib.util
@@ -294,9 +299,6 @@ def batch_src(root):
         "cc", os.path.join(root, CHECKER))
     cc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cc)
-    status = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True)
-    assert status.stdout.strip() == "", "batch S needs a clean tree (commit first)"
     work = tempfile.mkdtemp(prefix="mutsweep-")
     subprocess.run(["git", "worktree", "add", "--detach", work, "HEAD"],
                    cwd=root, check=True, capture_output=True, text=True)
@@ -334,6 +336,9 @@ def batch_src(root):
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work],
                        cwd=root, capture_output=True)
+        # Importing the checker writes __pycache__; leave no dirt.
+        shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),
+                      ignore_errors=True)
 
 
 def main():
@@ -361,6 +366,7 @@ def main():
         print("sweep: src batch skipped (--skip-src)")
         return
     batch_src(cwd)
+    shutil.rmtree(BACKUP_DIR, ignore_errors=True)
     print("sweep: all mutants red")
 
 

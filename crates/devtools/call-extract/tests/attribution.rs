@@ -316,3 +316,35 @@ fn cfg_def_field_emits_span() {
             .any(|s| s.start_line == 3 && s.end_line == 4)
     );
 }
+
+#[test]
+fn cfg_call_arg_gates_calls() {
+    // rustc strips cfg-gated call arguments (probe: a gated extra
+    // argument compiles against a shorter signature in product
+    // mode), so calls inside a gated argument are test.
+    let doc = doc_of(
+        "fn take(a: u32, b: u32) {}\nfn f() {\ntake(\n#[cfg(test)]\nstd::fs::read(\"y\").len() as u32,\nstd::fs::read(\"x\").len() as u32,\n);\n}\n",
+    );
+    assert_eq!(line_ctx(&doc, 5), vec![true, true]);
+    assert_eq!(line_ctx(&doc, 6), vec![false, false]);
+}
+
+#[test]
+fn cfg_method_arg_gates_calls() {
+    let doc = doc_of(
+        "struct O;\nimpl O {\nfn m(&self, a: u32, b: u32) {}\n}\nfn f(o: O) {\no.m(\n#[cfg(test)]\nstd::fs::read(\"y\").len() as u32,\nstd::fs::read(\"x\").len() as u32,\n);\n}\n",
+    );
+    assert_eq!(line_ctx(&doc, 8), vec![true, true]);
+    assert_eq!(line_ctx(&doc, 9), vec![false, false]);
+}
+
+#[test]
+fn param_cfg_does_not_leak() {
+    // A parameter-level `#[cfg(test)]` gates the parameter only:
+    // the body and following items stay product.
+    let doc = doc_of(
+        "fn f(a: u32, #[cfg(test)] b: u32) {\nstd::fs::read(\"x\");\n}\nfn g() {\nstd::fs::read(\"y\");\n}\n",
+    );
+    assert_eq!(line_ctx(&doc, 2), vec![false]);
+    assert_eq!(line_ctx(&doc, 5), vec![false]);
+}

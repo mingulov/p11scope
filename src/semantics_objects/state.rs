@@ -4181,18 +4181,17 @@ impl ModelState {
             self.unresolved(effects, token, reason);
             return;
         }
-        let (handles, truncated) =
-            match call.completion.as_ref().expect("completion").found {
-                FindResult::Handles { handles, truncated } => (handles, truncated),
-                // An unreadable find attempted its output and lost it, so
-                // it names the gap like a truncated result does; a find
-                // whose output was never captured stays silent.
-                FindResult::Unreadable => {
-                    self.gap_effect(effects, ObjectGap::OutputUnreadable);
-                    return;
-                }
-                FindResult::NotCaptured => return,
-            };
+        let (handles, truncated) = match call.completion.as_ref().expect("completion").found {
+            FindResult::Handles { handles, truncated } => (handles, truncated),
+            // An unreadable find attempted its output and lost it, so
+            // it names the gap like a truncated result does; a find
+            // whose output was never captured stays silent.
+            FindResult::Unreadable => {
+                self.gap_effect(effects, ObjectGap::OutputUnreadable);
+                return;
+            }
+            FindResult::NotCaptured => return,
+        };
         if truncated {
             self.gap_effect(effects, ObjectGap::OutputUnreadable);
         }

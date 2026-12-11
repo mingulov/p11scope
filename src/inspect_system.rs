@@ -3609,20 +3609,11 @@ int main(int argc, char **argv) {
                 AdmissionPolicy::detailed(),
                 &[PathBuf::from(PATH)],
             );
-            assert_eq!(
-                aimed.admission_scope,
-                crate::plan::AdmissionScope::Named
-            );
+            assert_eq!(aimed.admission_scope, crate::plan::AdmissionScope::Named);
             assert_eq!(render_json(&aimed)["admission"]["scope"], "named");
-            let unaimed = scoped_catalog(
-                heuristic_provider(1, 32),
-                AdmissionPolicy::detailed(),
-                &[],
-            );
-            assert_eq!(
-                unaimed.admission_scope,
-                crate::plan::AdmissionScope::Shared
-            );
+            let unaimed =
+                scoped_catalog(heuristic_provider(1, 32), AdmissionPolicy::detailed(), &[]);
+            assert_eq!(unaimed.admission_scope, crate::plan::AdmissionScope::Shared);
             assert_eq!(render_json(&unaimed)["admission"]["scope"], "shared");
         }
 

@@ -4219,10 +4219,7 @@ impl State {
                 let second = matches.next();
                 match (pending_hit, first, second) {
                     (true, None, _) => {
-                        let pending = self
-                            .pending
-                            .remove(&key)
-                            .expect("eligible pending record");
+                        let pending = self.pending.remove(&key).expect("eligible pending record");
                         self.complete_pending(process, ev, pending);
                     }
                     (false, Some(detached_key), None) => {
@@ -4244,8 +4241,7 @@ impl State {
                         self.complete_pending(process, ev, pending);
                     }
                     _ => {
-                        self.evidence.async_orphans =
-                            self.evidence.async_orphans.saturating_add(1);
+                        self.evidence.async_orphans = self.evidence.async_orphans.saturating_add(1);
                     }
                 }
             }

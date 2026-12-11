@@ -133,6 +133,7 @@ edit_kinds! {
     PathNestedModRs,
     PathNestedTestsRoot,
     PathLoaderTolerated,
+    PathNestedShadowed,
     // Forbidden edits: `verify_files` must report violations.
     ChangedBody,
     ChangedString,
@@ -269,6 +270,8 @@ edit_kinds! {
     PathNaturalNested,
     PathPlantedChange,
     PathNestedChildUse,
+    PathSameNameTwoScopes,
+    PathNestedWrongInline,
     // Refused constructs and errors.
     RefusalInlineInnerAttr,
     RefusalMalformedPath,
@@ -284,6 +287,7 @@ edit_kinds! {
     RefusalMacroDefSwap,
     RefusalNestedSuper,
     RefusalPathEscape,
+    RefusalPathEscapeStays,
     RefusalPathOnInline,
     RefusalPathOnItem,
     RefusalPathInMacro,
@@ -393,6 +397,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::PathNestedModRs => "PathNestedModRs",
         EditKind::PathNestedTestsRoot => "PathNestedTestsRoot",
         EditKind::PathLoaderTolerated => "PathLoaderTolerated",
+        EditKind::PathNestedShadowed => "PathNestedShadowed",
         EditKind::ChangedBody => "ChangedBody",
         EditKind::ChangedString => "ChangedString",
         EditKind::ChangedDoc => "ChangedDoc",
@@ -527,6 +532,8 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::PathNaturalNested => "PathNaturalNested",
         EditKind::PathPlantedChange => "PathPlantedChange",
         EditKind::PathNestedChildUse => "PathNestedChildUse",
+        EditKind::PathSameNameTwoScopes => "PathSameNameTwoScopes",
+        EditKind::PathNestedWrongInline => "PathNestedWrongInline",
         EditKind::RefusalInlineInnerAttr => "RefusalInlineInnerAttr",
         EditKind::RefusalMalformedPath => "RefusalMalformedPath",
         EditKind::RefusalEmptyPath => "RefusalEmptyPath",
@@ -541,6 +548,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RefusalMacroDefSwap => "RefusalMacroDefSwap",
         EditKind::RefusalNestedSuper => "RefusalNestedSuper",
         EditKind::RefusalPathEscape => "RefusalPathEscape",
+        EditKind::RefusalPathEscapeStays => "RefusalPathEscapeStays",
         EditKind::RefusalPathOnInline => "RefusalPathOnInline",
         EditKind::RefusalPathOnItem => "RefusalPathOnItem",
         EditKind::RefusalPathInMacro => "RefusalPathInMacro",
@@ -8480,7 +8488,7 @@ fn helper() -> u32 {
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::HeaderInvalid, ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged]),
         allowed: &[],
-        must_mention: None,
+        must_mention: Some(r#"#[path = \"child.rs\"]"#),
     },
     // A planted body change inside a `#[path]`-form split is red like
     // any other token change.
@@ -8660,6 +8668,196 @@ fn helper() -> u32 {
         allowed: &[],
         must_mention: None,
     },
+    // The same declaration name at the top level and inside an inline
+    // module are separate scopes: each validates, and the second naming
+    // of one file is the duplicate, not a scope collision.
+    Case {
+        kind: EditKind::PathSameNameTwoScopes, name: "same-decl-name-two-scopes",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+}
+
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod n;
+
+mod m {
+    #[path = "../n.rs"]
+    mod n;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/n.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("duplicate declaration of src/parent/n.rs"),
+    },
+    // A nested declaration takes the recipe shape even when a root-level
+    // inline module of the same name stays: the inline is a different
+    // scope, not the extraction source.
+    Case {
+        kind: EditKind::PathNestedShadowed, name: "nested-decl-shadowed-by-inline",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    fn unrelated() -> u32 {
+        0
+    }
+}
+
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    fn unrelated() -> u32 {
+        0
+    }
+}
+
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // The nested correspondence strips the declaration's own chain: items
+    // from a different inline module do not correspond to the child.
+    Case {
+        kind: EditKind::PathNestedWrongInline, name: "path-nested-wrong-inline",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+}
+
+mod other {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+mod other {
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // An escaping `#[path]` refuses even when its loader is unchanged and
+    // the move around it is pure.
+    Case {
+        kind: EditKind::RefusalPathEscapeStays, name: "path-escape-in-unchanged-loader",
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "../../escape.rs"]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "../../escape.rs"]
+mod loaded;
+"#),
+            ("src/loaded.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/loaded/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/loaded.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("escapes"),
+        allowed: &[],
+        must_mention: None,
+    },
     // A `#[path]` shape inside macro invocation tokens may expand to a
     // loader at an unprovable position: it refuses.
     Case {
@@ -8717,7 +8915,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 251, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 255, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

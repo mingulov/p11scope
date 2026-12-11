@@ -305,26 +305,14 @@ impl<'ast> Visit<'ast> for PathWalk<'_> {
         }
     }
 
-    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
-        if self.error.is_some() {
-            return;
-        }
-        // Macro tokens are opaque: a loader shape inside may expand at
-        // any module position, so its directory is unprovable.
-        if let Some(line) = crate::scan::path_attr_line(&node.mac.tokens) {
-            self.refuse(
-                line,
-                "`#[path]` shape inside macro tokens (expansion position unprovable)".to_owned(),
-            );
-            return;
-        }
-        syn::visit::visit_item_macro(self, node);
-    }
-
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         if self.error.is_some() {
             return;
         }
+        // Macro tokens are opaque, at every macro position (item macros
+        // arrive here through the default item visitor): a loader shape
+        // inside may expand at any module position, so its directory is
+        // unprovable.
         if let Some(line) = crate::scan::path_attr_line(&node.tokens) {
             self.refuse(
                 line,
@@ -458,6 +446,7 @@ mod tests {
             ("crates/x/tests/cli.rs", &["m"], "crates/x/tests/m"),
             ("src/bin/tool.rs", &["m"], "src/bin/m"),
             ("src/parent.rs", &["a", "b"], "src/parent/a/b"),
+            ("child.rs", &["m"], "child/m"),
         ];
         for (index, (file, chain, want)) in rows.iter().enumerate() {
             assert_eq!(

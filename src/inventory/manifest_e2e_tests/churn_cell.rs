@@ -413,11 +413,12 @@ fn churn_modules_in_stream_skips_malformed_and_pathless_records() {
     assert!(churn_modules_in_stream("").is_empty());
 }
 
-/// The churn-module wait's three arms, over synthetic inputs: a log
-/// that already shows three copies returns at once, an exited
-/// observer fails naming the count it saw, and an empty log with a
-/// live observer fails on the budget. `true`/`sleep` stand in for
-/// the observer child; no privilege needed.
+/// The churn-module wait's arms, over synthetic inputs: a log that
+/// already shows three copies returns at once, an exited observer
+/// fails naming the count it saw (zero and nonzero), and a log
+/// below threshold with a live observer fails on the budget (zero
+/// and nonzero). `true`/`sleep` stand in for the observer child; no
+/// privilege needed.
 #[test]
 fn key_ops_churn_wait_modules_arms() -> Result<()> {
     use std::io::Write as _;
@@ -488,6 +489,52 @@ fn key_ops_churn_wait_modules_arms() -> Result<()> {
         assert!(
             text.contains("saw only 0 of 3"),
             "unexpected budget-arm error: {text}"
+        );
+        let _ = observer.kill();
+        let _ = observer.wait();
+    }
+    // Nonzero seen: a partial log names its count on both arms, so a
+    // rendering that dropped the count (or hardcoded zero) fails here.
+    {
+        let mut file = std::fs::File::create(&log)?;
+        for (n, copy) in ["churn-1.so", "churn-2.so"].iter().enumerate() {
+            writeln!(
+                file,
+                "{{\"kind\":\"edge_observed\",\"at_ns\":{},\"event\":{{\"identity_context\":{{\"module\":{{\"path\":\"/tmp/x/churn/{copy}\"}}}}}}}}",
+                n + 1
+            )?;
+        }
+        drop(file);
+        let mut observer = Command::new("true").spawn()?;
+        observer.wait()?;
+        let error = key_ops_churn_wait_modules(
+            &log,
+            &mut observer,
+            &observer_out,
+            &out,
+            CHURN_OBSERVED_MODULES,
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("observer exited") && text.contains("2 of 3"),
+            "unexpected nonzero exit-arm error: {text}"
+        );
+        let mut observer = Command::new("sleep").arg("30").spawn()?;
+        let error = key_ops_churn_wait_modules(
+            &log,
+            &mut observer,
+            &observer_out,
+            &out,
+            CHURN_OBSERVED_MODULES,
+            Duration::from_millis(100),
+        )
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("saw only 2 of 3"),
+            "unexpected nonzero budget-arm error: {text}"
         );
         let _ = observer.kill();
         let _ = observer.wait();

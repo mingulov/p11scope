@@ -217,6 +217,17 @@ pub(crate) fn sweep_maps_serial<R, O, C>(
     O: Fn(u32) -> std::io::Result<R>,
     C: Fn() -> Option<u64>,
 {
+    // A stop known before the sweep opens nothing: the scan already
+    // ended, so every pid records the stop instead of a doomed open (on
+    // a wedged filesystem the open itself could hang the sweep past
+    // it). Stops raised mid-sweep keep the read path: an open that fails
+    // fast still reports its own error.
+    if let Some(reason) = budget.stopped_reason() {
+        for &pid in pids {
+            record(pid, Err(reason.to_string()));
+        }
+        return;
+    }
     let mut bufs = MapsReadBuffers::default();
     for &pid in pids {
         let result = open(pid)
@@ -341,6 +352,20 @@ where
     O: Fn(u32) -> std::io::Result<R>,
     C: Fn() -> Option<u64>,
 {
+    // A stop known before the sweep opens nothing (see the serial path):
+    // each shard's shadow starts as the pre-sweep budget, so this entry
+    // check sees exactly the pre-sweep stop. Pids never opened replay as
+    // unopened pids carrying the stop — exactly the serial rows, with no
+    // transcripts to replay. Stops raised mid-shard keep the read path.
+    if let Some(reason) = shadow.stop {
+        return pids
+            .iter()
+            .map(|&pid| ShardRead {
+                pid,
+                outcome: ShardOutcome::OpenFailed(reason.to_string()),
+            })
+            .collect();
+    }
     let mut bufs = MapsReadBuffers::default();
     pids.iter()
         .map(|&pid| {

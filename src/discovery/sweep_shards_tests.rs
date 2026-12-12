@@ -121,6 +121,12 @@ fn run(
 ) -> Run {
     let served: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
     let threads = Mutex::new(HashSet::new());
+    // The run thread counts even when a known stop skips every open: the
+    // sweep still ran (recording the stop per pid) on this one thread.
+    threads
+        .lock()
+        .unwrap()
+        .insert(std::thread::current().id());
     let pids: Vec<u32> = world.keys().copied().collect();
     let open = |pid: u32| -> std::io::Result<FakeReader> {
         CURRENT.with(|current| current.set(pid));
@@ -871,6 +877,72 @@ fn slow_sharded_maps_reads_are_progress_not_a_stall() {
         progress.get() >= 10,
         "the ten live reads publish (replay only adds): {}",
         progress.get()
+    );
+}
+
+/// A sweep with a known stop opens nothing: every pid records the stop
+/// without touching the filesystem — including pids whose files are
+/// missing (the skip runs before the open). Serial and sharded paths
+/// record identical rows.
+#[test]
+fn sweep_with_a_known_stop_opens_no_pid() {
+    const STOP: &str = "the scan already stopped";
+    let mut paths = Vec::new();
+    for shards in [1, 4] {
+        let world = world(&pids(12));
+        let pids: Vec<u32> = world.keys().copied().collect();
+        let served: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+        let opens = AtomicU64::new(0);
+        let open = |pid: u32| -> std::io::Result<FakeReader> {
+            opens.fetch_add(1, Ordering::SeqCst);
+            CURRENT.with(|current| current.set(pid));
+            match &world[&pid] {
+                Maps::Missing => Err(std::io::Error::from_raw_os_error(libc::ENOENT)),
+                Maps::Text {
+                    bytes,
+                    chunk,
+                    fail_after,
+                } => Ok(FakeReader {
+                    bytes: bytes.clone(),
+                    offset: 0,
+                    chunk: *chunk,
+                    reads: 0,
+                    fail_after: *fail_after,
+                    served,
+                }),
+            }
+        };
+        let broken = HashSet::new();
+        let now = clock(&broken);
+        let mut budget = legacy(1 << 30)();
+        budget.pass_owner().set_scan_stop(STOP);
+        let mut results = Vec::new();
+        sweep_maps(
+            &pids,
+            &mut budget,
+            shards,
+            MapsReadLimits::LIVE,
+            &open,
+            &now,
+            &mut |pid, result| results.push((pid, result)),
+        );
+        assert_eq!(
+            opens.load(Ordering::SeqCst),
+            0,
+            "{shards} shards: a known stop must open nothing"
+        );
+        assert_eq!(results.len(), pids.len(), "one row per pid");
+        assert!(
+            results
+                .iter()
+                .all(|(_, result)| matches!(result, Err(reason) if reason == STOP)),
+            "{shards} shards: every row carries the stop: {results:?}"
+        );
+        paths.push(results);
+    }
+    assert_eq!(
+        paths[1], paths[0],
+        "sharded skips record exactly the serial rows"
     );
 }
 

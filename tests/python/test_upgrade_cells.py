@@ -1331,6 +1331,7 @@ class UpgradeGate6Harness:
                 properties.update(
                     {
                         "p11scope:source_schema": "p11scope/observed-profile/v3",
+                        "p11scope:scope": "pid",
                         "p11scope:window": window,
                         "p11scope:profile_note": (
                             "profile input: mechanisms are capture-global, without "

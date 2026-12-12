@@ -541,6 +541,7 @@ def cbom_profile_errors(document, profile) -> list[str]:
     start = capture.get("start")
     end = capture.get("end")
     window = f"{start}..{end} (capture wall clock)" if nonempty_string(start) and nonempty_string(end) else ""
+    scope = capture.get("scope")
     modules = capture.get("modules") if isinstance(capture.get("modules"), list) else []
     mechanisms = profile.get("mechanisms") if isinstance(profile.get("mechanisms"), list) else []
     mechanism_ids = {
@@ -559,8 +560,12 @@ def cbom_profile_errors(document, profile) -> list[str]:
         "p11scope:keys": "0",
         "p11scope:object_observations": "absent",
     }
+    if nonempty_string(scope):
+        expected["p11scope:scope"] = scope
     errors = []
-    compare_cbom_properties(document, expected, errors)
+    props = compare_cbom_properties(document, expected, errors)
+    if not nonempty_string(scope) and "p11scope:scope" in props:
+        errors.append("cbom property 'p11scope:scope' is present for a scope-free source")
     if not errors:
         errors.extend(product_schema_errors(document, CBOM_SCHEMA_FILE, "cbom"))
     errors.extend(cbom_positive_errors(document, profile_input=True))

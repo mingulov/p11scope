@@ -1172,8 +1172,8 @@ MUTATIONS = [
     {
         "site": "cbom profile product-schema shape call",
         "file": "scripts/upgrade_artifact_validation.py",
-        "old": "    compare_cbom_properties(document, expected, errors)\n    if not errors:\n        errors.extend(product_schema_errors(document, CBOM_SCHEMA_FILE, \"cbom\"))",
-        "new": "    compare_cbom_properties(document, expected, errors)\n    if False:\n        errors.extend(product_schema_errors(document, CBOM_SCHEMA_FILE, \"cbom\"))",
+        "old": "    props = compare_cbom_properties(document, expected, errors)\n    if not nonempty_string(scope) and \"p11scope:scope\" in props:\n        errors.append(\"cbom property 'p11scope:scope' is present for a scope-free source\")\n    if not errors:\n        errors.extend(product_schema_errors(document, CBOM_SCHEMA_FILE, \"cbom\"))",
+        "new": "    props = compare_cbom_properties(document, expected, errors)\n    if not nonempty_string(scope) and \"p11scope:scope\" in props:\n        errors.append(\"cbom property 'p11scope:scope' is present for a scope-free source\")\n    if False:\n        errors.extend(product_schema_errors(document, CBOM_SCHEMA_FILE, \"cbom\"))",
         "killer": PROFILE_FLOW_KILLER,
     },
     {

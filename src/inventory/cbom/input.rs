@@ -1300,6 +1300,7 @@ fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
     out.object_observations = "absent".to_string();
     let capture = value.get("capture");
     if let Some(capture) = capture {
+        out.scope_note = capture.get("scope").and_then(str_of).map(str::to_string);
         let start = capture.get("start").and_then(str_of);
         let end = capture.get("end").and_then(str_of);
         if let (Some(start), Some(end)) = (start, end) {

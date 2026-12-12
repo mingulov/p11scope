@@ -6,8 +6,9 @@
 # The config matrix lives in split-proof.yml until v073-regtools lands
 # architecture/check-configs.toml. Run from the repository root.
 # SPLIT_CARGO, SPLIT_TOOLCHAIN and SPLIT_TARGET_DIR adapt to the runner;
-# SPLIT_EXTRA_FILES and SPLIT_LEDGER_TOOL are local red-proof hooks,
-# refused when GITHUB_ACTIONS=true.
+# SPLIT_REFUSALS_PIN carries the workflow's allowlist epoch hash (required
+# by movecheck). SPLIT_EXTRA_FILES and SPLIT_LEDGER_TOOL are local red-proof
+# hooks, refused when GITHUB_ACTIONS=true.
 set -eu
 export LC_ALL=C
 if [ "${GITHUB_ACTIONS:-}" = "true" ] && { [ -n "${SPLIT_EXTRA_FILES:-}" ] || [ -n "${SPLIT_LEDGER_TOOL:-}" ]; }; then
@@ -138,44 +139,51 @@ cmd_movecheck() { # every lane commit that claims a split verifies move-only
     if [ $# -gt 0 ]; then echo "usage: $0 movecheck [--base REF]" >&2; exit 2; fi
     git rev-parse --verify --quiet "$ref" >/dev/null || { echo "split-proof movecheck: base $ref is not available (fetch it first)" >&2; exit 1; }
     base=$(git merge-base HEAD "$ref") || { echo "split-proof movecheck: no merge base of HEAD with $ref" >&2; exit 1; }
-    run_cargo "build --locked --offline --manifest-path crates/devtools/movecheck/Cargo.toml"
-    bin=$CARGO_TARGET_DIR/debug/movecheck
-    [ -x "$bin" ] || { echo "split-proof movecheck: $bin is not executable after the build" >&2; exit 1; }
-    # A commit claims a split when it adds a .rs file whose third line opens
-    # a split-from header; movecheck then validates the header strictly, so
-    # the claim test stays a prefix (any header shape verifies, malformed
-    # ones fail). Commits that claim nothing are listed and skipped: the gate
-    # proves splits move-only the way the split lanes ran the tool (one
-    # base..head check per split commit), not that every lane edit is a move.
-    # Merges adding .rs files fail closed: lanes stay linear.
+    # A commit claims a split when it adds a .rs file whose third line is a
+    # valid split-from header, or renames one with edits; movecheck then
+    # validates strictly. Commits that claim nothing are listed and skipped:
+    # the gate proves splits move-only the way the split lanes ran the tool
+    # (one base..head check per split commit), not that every lane edit is
+    # a move. Missing or malformed headers on split-shaped adds, merges
+    # touching Rust, and any repository inspection error fail closed.
     # Already-merged splits the tool refuses stay exact-matched in the
-    # allowlist (full SHA, refusal kind, lane proof); violations, unlisted
-    # refusals, kind mismatches, stale rows and obsolete rows all fail.
+    # allowlist (full SHA, refusal kind, lane proof) pinned by content hash;
+    # violations, unlisted refusals, kind mismatches, stale rows, obsolete
+    # rows and allowlist growth all fail.
     TAB=$(printf '\t')
     allow=architecture/movecheck-refusals.tsv
+    epoch_rows=22
+    pin=${SPLIT_REFUSALS_PIN:-}
+    case "$pin" in '') echo "split-proof movecheck: SPLIT_REFUSALS_PIN is not set (the workflow pins the allowlist hash)" >&2; exit 1 ;; esac
+    case "$pin" in *[!0-9a-f]*|'') echo "split-proof movecheck: SPLIT_REFUSALS_PIN is not hex" >&2; exit 1 ;; esac
+    [ "${#pin}" -eq 64 ] || { echo "split-proof movecheck: SPLIT_REFUSALS_PIN is not a sha256 hex digest" >&2; exit 1; }
+    [ -f "$allow" ] || { echo "split-proof movecheck: no $allow" >&2; exit 1; }
+    gothash=$(sha256sum <"$allow" | cut -d' ' -f1)
+    [ "$gothash" = "$pin" ] || { echo "split-proof movecheck: $allow differs from the pinned epoch (want $pin, got $gothash); removals update the pin in split-proof.yml in the same commit" >&2; exit 1; }
     : >"$WORK/rows"
-    if [ -f "$allow" ]; then
-        tr -d '\r' <"$allow" >"$WORK/allow"
-        while IFS= read -r line || [ -n "$line" ]; do
-            case "$line" in ''|'#'*) continue ;; esac
-            sha=${line%%"$TAB"*}
-            rest=${line#*"$TAB"}
-            kind=${rest%%"$TAB"*}
-            proof=${rest#*"$TAB"}
-            case "$rest" in "$line") echo "split-proof movecheck: malformed row (want sha<tab>kind<tab>proof): $line" >&2; exit 1 ;; esac
-            case "$proof" in "$rest") echo "split-proof movecheck: malformed row (want sha<tab>kind<tab>proof): $line" >&2; exit 1 ;; esac
-            case "$proof" in *"$TAB"*) echo "split-proof movecheck: malformed row (want sha<tab>kind<tab>proof): $line" >&2; exit 1 ;; esac
-            case "$sha" in *[!0-9a-f]*|'') echo "split-proof movecheck: malformed row SHA: $line" >&2; exit 1 ;; esac
-            [ "${#sha}" -eq 40 ] || { echo "split-proof movecheck: row SHA is not full-length: $line" >&2; exit 1; }
-            [ -n "$kind" ] || { echo "split-proof movecheck: row has an empty kind: $line" >&2; exit 1; }
-            [ -n "$proof" ] || { echo "split-proof movecheck: row has an empty proof: $line" >&2; exit 1; }
-            printf '%s\n' "$line" >>"$WORK/rows"
-        done <"$WORK/allow"
-        dup=$(cut -f1 "$WORK/rows" | sort | uniq -d)
-        [ -z "$dup" ] || { echo "split-proof movecheck: duplicate row(s): $dup" >&2; exit 1; }
-    else
-        echo "split-proof movecheck: no $allow; no refusals allowed"
-    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ''|'#'*) continue ;; esac
+        sha=${line%%"$TAB"*}
+        rest=${line#*"$TAB"}
+        kind=${rest%%"$TAB"*}
+        proof=${rest#*"$TAB"}
+        case "$rest" in "$line") echo "split-proof movecheck: malformed row (want sha<tab>kind<tab>proof): $line" >&2; exit 1 ;; esac
+        case "$proof" in "$rest") echo "split-proof movecheck: malformed row (want sha<tab>kind<tab>proof): $line" >&2; exit 1 ;; esac
+        case "$proof" in *"$TAB"*) echo "split-proof movecheck: malformed row (want sha<tab>kind<tab>proof): $line" >&2; exit 1 ;; esac
+        case "$sha" in *[!0-9a-f]*|'') echo "split-proof movecheck: malformed row SHA: $line" >&2; exit 1 ;; esac
+        [ "${#sha}" -eq 40 ] || { echo "split-proof movecheck: row SHA is not full-length: $line" >&2; exit 1; }
+        [ -n "$kind" ] || { echo "split-proof movecheck: row has an empty kind: $line" >&2; exit 1; }
+        ppath=${proof%:*}; pline=${proof##*:}
+        [ -n "$ppath" ] && [ "$ppath" != "$proof" ] || { echo "split-proof movecheck: row proof is not path:line: $line" >&2; exit 1; }
+        case "$pline" in ''|*[!0-9]*) echo "split-proof movecheck: row proof is not path:line: $line" >&2; exit 1 ;; esac
+        [ "$pline" -gt 0 ] || { echo "split-proof movecheck: row proof is not path:line: $line" >&2; exit 1; }
+        printf '%s\n' "$line" >>"$WORK/rows"
+    done <"$allow"
+    dup=$(cut -f1 "$WORK/rows" | sort | uniq -d)
+    [ -z "$dup" ] || { echo "split-proof movecheck: duplicate row(s): $dup" >&2; exit 1; }
+    rows=$(grep -c . "$WORK/rows" || true)
+    [ "$rows" -le "$epoch_rows" ] || { echo "split-proof movecheck: allowlist grew to $rows rows (epoch is $epoch_rows); rows may only be removed" >&2; exit 1; }
+    echo "split-proof movecheck: allowlist rows=$rows pin=sha256:$(printf '%s' "$pin" | cut -c1-12)... ok"
     git rev-list --reverse "$base..HEAD" >"$WORK/lane"
     total=$(grep -c . "$WORK/lane" || true)
     claims=0; verified=0; allowed=0; skipped=0; failed=0
@@ -184,26 +192,71 @@ cmd_movecheck() { # every lane commit that claims a split verifies move-only
         sha=${line%%"$TAB"*}
         grep -q -x -F -e "$sha" "$WORK/lane" || { echo "split-proof movecheck: stale row: $sha is not in the checked range $base..HEAD" >&2; failed=$((failed + 1)); }
     done <"$WORK/rows"
+    run_cargo "build --locked --offline --manifest-path crates/devtools/movecheck/Cargo.toml"
+    bin=$CARGO_TARGET_DIR/debug/movecheck
+    [ -x "$bin" ] || { echo "split-proof movecheck: $bin is not executable after the build" >&2; exit 1; }
     while IFS= read -r c || [ -n "$c" ]; do
         [ -n "$c" ] || continue
         short=$(git rev-parse --short "$c")
-        if git rev-parse --verify --quiet "$c^2" >/dev/null; then
-            if [ -n "$(git diff --name-only --diff-filter=A "$c^1" "$c" -- '*.rs')" ]; then
-                echo "split-proof movecheck: merge $short adds .rs files; keep the lane linear (rebase instead)" >&2
+        if git rev-parse --verify --quiet "$c^2" >/dev/null 2>&1; then
+            if added=$(git diff --name-only "$c^1" "$c" -- '*.rs' 2>"$WORK/merge.err"); then
+                if [ -n "$added" ]; then
+                    echo "split-proof movecheck: merge $short touches .rs files; keep the lane linear (rebase instead)" >&2
+                    failed=$((failed + 1))
+                fi
+            else
+                echo "split-proof movecheck: merge $short: cannot list merge changes" >&2
+                cat "$WORK/merge.err" >&2
                 failed=$((failed + 1))
             fi
             continue
+        elif ! git rev-parse --verify --quiet "$c^1" >/dev/null 2>&1; then
+            echo "split-proof movecheck: $short: cannot inspect commit parents" >&2
+            failed=$((failed + 1))
+            continue
         fi
-        git show --format= --name-only --diff-filter=A "$c" -- '*.rs' >"$WORK/added"
-        claimed=0
+        git show --format= --name-status --find-renames=50% "$c" -- '*.rs' >"$WORK/ns" || { echo "split-proof movecheck: $short: cannot list commit changes" >&2; failed=$((failed + 1)); continue; }
+        : >"$WORK/added"; : >"$WORK/modified"; forceclaim=0
+        while IFS= read -r ns || [ -n "$ns" ]; do
+            st=${ns%%"$TAB"*}; paths=${ns#*"$TAB"}
+            case "$st" in
+                A) printf '%s\n' "$paths" >>"$WORK/added" ;;
+                M) printf '%s\n' "$paths" >>"$WORK/modified" ;;
+                R[0-9]*)
+                    score=${st#R}; new=${paths#*"$TAB"}; old=${paths%%"$TAB"*}
+                    case "$new" in *.rs) ;; *) continue ;; esac
+                    if [ "$score" = "100" ]; then
+                        echo "split-proof movecheck: $short pure rename R100 $old -> $new (byte-identical, no check needed)"
+                    else
+                        forceclaim=1
+                        echo "split-proof movecheck: $short rename with edits R$score $old -> $new claims a check"
+                    fi ;;
+            esac
+        done <"$WORK/ns"
+        claimed=0; badheader=0
         while IFS= read -r f || [ -n "$f" ]; do
             [ -n "$f" ] || continue
-            git cat-file -e "$c:$f" >/dev/null 2>&1 || { echo "split-proof movecheck: $short: added file $f is unreadable" >&2; failed=$((failed + 1)); continue 2; }
-            hdr=$(git show "$c:$f" | sed -n '3p')
+            git show "$c:$f" >"$WORK/blob" 2>"$WORK/show.err" || { echo "split-proof movecheck: $short: added file $f is unreadable" >&2; cat "$WORK/show.err" >&2; failed=$((failed + 1)); badheader=1; continue; }
+            hdr=$(sed -n '3p' "$WORK/blob")
             case "$hdr" in
-                '//! split-from:'*) claimed=$((claimed + 1)) ;;
+                '//! split-from: '?*) claimed=$((claimed + 1)) ;;
+                *split-from*)
+                    echo "split-proof movecheck: $short FAILED: added $f has a malformed split-from header (line 3: $hdr)" >&2
+                    failed=$((failed + 1)); badheader=1 ;;
+                *)
+                    dir=${f%/*}; stem=${dir##*/}; root=${dir%/*}/$stem.rs
+                    if grep -q -x -F -e "$root" "$WORK/modified"; then
+                        echo "split-proof movecheck: $short FAILED: added $f sits under modified $root without a split-from header" >&2
+                        failed=$((failed + 1)); badheader=1
+                    fi ;;
             esac
         done <"$WORK/added"
+        if [ "$forceclaim" -ne 0 ]; then
+            claimed=$((claimed + 1))
+        fi
+        if [ "$badheader" -ne 0 ]; then
+            continue
+        fi
         if [ "$claimed" -eq 0 ]; then
             skipped=$((skipped + 1))
             touched=$(git show --format= --name-only "$c" -- '*.rs' | grep -c . || true)
@@ -234,12 +287,16 @@ cmd_movecheck() { # every lane commit that claims a split verifies move-only
                 cat "$WORK/mc.log" >&2
             else
                 err=$(grep -m1 '^movecheck: error: ' "$WORK/mc.log" || true)
-                found=${err#movecheck: error: unsupported construct }
-                if [ "$found" != "$err" ]; then
-                    found=$(printf '%s' "$found" | sed 's/ at [^ ]*:[0-9][0-9]*$//')
-                else
-                    found=$err
-                fi
+                case "$err" in
+                    'movecheck: error: unsupported construct '*)
+                        found=${err#movecheck: error: unsupported construct }
+                        found=$(printf '%s' "$found" | sed 's/ at .*:[0-9][0-9]*$//') ;;
+                    *)
+                        failed=$((failed + 1))
+                        echo "split-proof movecheck: $short FAILED with a processing error (exit $rc): $err" >&2
+                        cat "$WORK/mc.log" >&2
+                        continue ;;
+                esac
                 if [ -z "$row" ]; then
                     failed=$((failed + 1))
                     echo "split-proof movecheck: $short FAILED with an unlisted refusal (exit $rc): $err" >&2

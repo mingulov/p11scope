@@ -15,6 +15,9 @@
 # Lane 81-T1 (movecheck follows #[path], branch
 # task/v081-t1-movecheck-path) removes the 14 `#[path]` rows below once
 # the tool models #[path] loaders; the obsolete-row check enforces it.
+# Epoch: the 22 rows below are the approved set as of the merged split.
+# The gate step and the guard test pin this file's bytes; removals update
+# both pins in the same commit.
 # m1-12: present, render, inspect_system
 3a10883e88f52d78eb1d1ee50bbcf1d5a08e47fe	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-12.md:93
 79869322384a2804fad651190e07648965fbaa47	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-12.md:98

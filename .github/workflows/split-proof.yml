@@ -185,8 +185,13 @@ jobs:
           else
             echo "split-proof frozen: STUB (no architecture/frozen-paths.txt or v0.7.3-b0 yet)"
           fi
+      # The allowlist epoch pin: sha256 over architecture/movecheck-refusals.tsv
+      # (22 rows as of the merged split). Removals update this pin in the same
+      # commit; additions fail (the step also caps the row count at the epoch).
       - name: Verify the lane splits are move-only
         shell: bash
+        env:
+          SPLIT_REFUSALS_PIN: 7e834f40cdd5c4b5d8080da64f6e82a959d2b818195949bc02ee13b8b4cd729f
         run: scripts/ci/split-proof.sh movecheck
   # Strict lib-test ledger for default and P0. List-only until
   # v073-regtools lands scripts/dev/test-ledger.py; then this step is

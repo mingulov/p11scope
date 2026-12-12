@@ -957,8 +957,8 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::RootHelperImport],
+        path_loaded: &[], expect: Expect::Refusal("is not visible in"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -1450,8 +1450,8 @@ pub fn top() -> u32 {
 impl Marker for S {}
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -1485,8 +1485,8 @@ impl S {
 impl S {}
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::NewImplHeader],
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -1526,8 +1526,8 @@ impl<T> Store<T> where T: Clone {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -1614,8 +1614,8 @@ impl B {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -1655,8 +1655,8 @@ impl S {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -1694,8 +1694,8 @@ impl S {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -4568,8 +4568,46 @@ pub union U {
 }
 "#),
         ],
+        path_loaded: &[], expect: Expect::Refusal("enum variant field"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Union twin of the enum case above: field visibility on union
+    // fields is legal, so the Private-to-Super transition still
+    // grants while the enum shape refuses.
+    Case {
+        kind: EditKind::EnumUnionFieldVisAllowed, name: "union-field-vis-transition-proves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub union U {
+    x: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub union U {
+    pub(super) x: u32,
+}
+"#),
+        ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Visibility, AllowedKind::Facade],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Visibility],
         must_mention: None,
     },
     Case {
@@ -6061,9 +6099,9 @@ fn t() {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
-        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
-        must_mention: Some("unused by moved bodies"),
+        path_loaded: &[], expect: Expect::Refusal("no such item in the parent module"),
+        allowed: &[],
+        must_mention: None,
     },
     Case {
         kind: EditKind::SuperGroupNewInChild, name: "super-group-new-in-child",
@@ -10120,7 +10158,7 @@ fn helper() -> u32 {
             ViolationKind::WrongDeclForm,
         ]),
         allowed: &[AllowedKind::NewFileHeader],
-        must_mention: Some("expected #[path"),
+        must_mention: Some(r#"expected #[path = \"lib/child.rs\"] mod child;"#),
     },
     // The `#[path]` twin of the refused plain extraction: rustc loads
     // the stem child, so the proof grants it (ember F1).
@@ -10305,6 +10343,65 @@ fn dup() -> u32 {
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // A chain-1 extraction whose head names the FILE's parent: base
+    // `pub(super)` inside the inline module is `crate::parent`, so
+    // `pub(in crate)` widens and must not grant.
+    Case {
+        kind: EditKind::VisSuperToPubIn, name: "chain-one-extraction-file-parent-widened",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    pub(super) fn secret() -> u32 {
+        1
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate) fn secret() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("pub(super) -> pub(in crate)"),
+    },
+    // The true-path twin: `pub(in crate::parent)` equals the base
+    // denotation, so the extraction grants.
+    Case {
+        kind: EditKind::VisSuperToPubIn, name: "chain-one-extraction-true-parent-proves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    pub(super) fn secret() -> u32 {
+        1
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate::parent) fn secret() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader, AllowedKind::Visibility],
         must_mention: None,
     },
 ];
@@ -11968,7 +12065,8 @@ fn oracle_grants_compile_with_rustc() {
         ),
     ];
     let mut compiled: usize = 0;
-    let mut exempted: Vec<(&str, &str)> = Vec::new();
+    let mut exempted: Vec<(&str, &str, &str)> = Vec::new();
+    let mut consumed: HashSet<(String, String)> = HashSet::new();
     let mut failures: Vec<String> = Vec::new();
     for case in CASES {
         let granted = matches!(case.expect, Expect::MoveOnly)
@@ -11979,12 +12077,20 @@ fn oracle_grants_compile_with_rustc() {
         if !granted {
             continue;
         }
-        if let Some((_, reason)) = EXEMPT.iter().find(|(name, _)| *name == case.name) {
-            exempted.push((case.name, reason));
-            continue;
-        }
+        // Exemptions apply per side: a head-only exemption would hide
+        // a broken granted head, so consumption is tracked per side
+        // and every entry must be consumed on both sides below.
+        let reason = EXEMPT
+            .iter()
+            .find(|(name, _)| *name == case.name)
+            .map(|(_, reason)| *reason);
         let context = MODULE_CONTEXTS.iter().find(|row| row.name == case.name);
         for (side, texts) in [("base", &case.base), ("head", &case.head)] {
+            if let Some(reason) = reason {
+                exempted.push((case.name, side, reason));
+                consumed.insert((case.name.to_owned(), side.to_owned()));
+                continue;
+            }
             let files: Vec<FileContent> = texts
                 .iter()
                 .map(|(rel, text)| FileContent {
@@ -12032,13 +12138,32 @@ fn oracle_grants_compile_with_rustc() {
             }
         }
     }
+    let mut stale: Vec<String> = Vec::new();
+    for (name, _) in EXEMPT {
+        for side in ["base", "head"] {
+            if !consumed.contains(&((*name).to_owned(), side.to_owned())) {
+                stale.push(format!("{name}:{side}"));
+            }
+        }
+    }
     println!(
-        "grant oracle ({version}): compiled={compiled} exempt={}",
+        "grant oracle ({version}): compiled={compiled} exempt_cases={} exempt_sides={}",
+        EXEMPT.len(),
         exempted.len()
     );
-    for (name, reason) in &exempted {
-        println!("grant oracle exempt: {name} ({reason})");
+    for (name, side, reason) in &exempted {
+        println!("grant oracle exempt: {name}:{side} ({reason})");
     }
+    assert!(
+        stale.is_empty(),
+        "grant oracle: {} unconsumed exemption sides: {}",
+        stale.len(),
+        stale.join(", ")
+    );
+    assert_eq!(
+        compiled, 152,
+        "grant oracle: compiled count moved (grants added or lost?)"
+    );
     assert!(
         failures.is_empty(),
         "grant oracle RED ({} compiled):\n{}",

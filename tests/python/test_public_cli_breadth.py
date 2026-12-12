@@ -405,7 +405,8 @@ def trace_stream_mt(*, calls_per_function=8, lost=0, event_loss=0, semantic_fail
 
 class BreadthTests(unittest.TestCase):
     def run_case(self, mutate=None, *, cell, want=0, report_text=None,
-                 allow_66_discovery_gap=False, allow_pid_descendant_gaps=False):
+                 allow_66_discovery_gap=False, allow_pid_descendant_gaps=False,
+                 run_id=None):
         metrics = cell in {"metrics-pid", "metrics-cgroup"} or cell.startswith("counter-") or cell.startswith("select-endpoint-")
         scope = "system" if cell.endswith("-system") or cell == "system" else ("cgroup" if "cgroup" in cell else "pid")
         # Run-tree (v0.7.0): owned runs capture at cgroup scope; sigint
@@ -483,6 +484,9 @@ class BreadthTests(unittest.TestCase):
                 args.append("--allow-66-discovery-gap")
             if allow_pid_descendant_gaps:
                 args.append("--allow-pid-descendant-gaps")
+            if run_id is not None:
+                args += ["--run-id", run_id, "--known-failing-sidecar",
+                         str(tmp / f"{cell}.typed-failure.json")]
             proc = subprocess.run(args, capture_output=True, text=True, timeout=5)
         self.assertEqual(proc.returncode, want, proc.stdout + proc.stderr)
         result = json.loads(proc.stdout)

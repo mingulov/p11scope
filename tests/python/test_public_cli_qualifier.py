@@ -304,7 +304,7 @@ class EmitJudgedTests(unittest.TestCase):
         oracle_row = json.dumps({
             "cell": "profile-cgroup", "pass": False,
             "detail": "KNOWN-FAILING (KI-33): owned counts match; disclosed fork gap",
-            "qualification": "expected-failure"})
+            "qualification": "expected-failure", "run_id": "emit-run-1"})
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             (tmp / "results.jsonl").write_text("")
@@ -320,6 +320,7 @@ class EmitJudgedTests(unittest.TestCase):
         self.assertFalse(row["pass"])
         self.assertEqual(row["qualification"], "expected-failure")
         self.assertIn("product fix lane", row["detail"])
+        self.assertEqual(row.get("run_id"), "emit-run-1")
 
     def test_nonqualifying_profile_cgroup_stays_failed(self):
         # Uncertain evidence on profile-cgroup is not the typed
@@ -439,7 +440,7 @@ class EmitJudgedTests(unittest.TestCase):
         oracle_row = json.dumps({
             "cell": "trace-cgroup", "pass": False,
             "detail": "KNOWN-FAILING (KI-33): trace lines match; disclosed fork gap",
-            "qualification": "expected-failure"})
+            "qualification": "expected-failure", "run_id": "emit-run-1"})
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             (tmp / "results.jsonl").write_text("")
@@ -453,6 +454,7 @@ class EmitJudgedTests(unittest.TestCase):
         self.assertEqual(row["qualification"], "expected-failure")
         self.assertFalse(row["pass"])
         self.assertIn("product fix lane", row["detail"])
+        self.assertEqual(row.get("run_id"), "emit-run-1")
 
 
 class ForkQualificationContractTests(unittest.TestCase):
@@ -473,7 +475,8 @@ class ForkQualificationContractTests(unittest.TestCase):
             if mutate is not None:
                 mutate(report, ledger, receipt)
 
-        result = fixture.run_case(disclose, cell="profile-cgroup", want=1)
+        result = fixture.run_case(disclose, cell="profile-cgroup", want=1,
+                                    run_id="contract-run-1")
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             command = ("emit_judged profile-cgroup 1 "
@@ -582,7 +585,8 @@ class TraceForkQualificationContractTests(unittest.TestCase):
             fixture.disclose_fork(report, ledger)
 
         result = fixture.run_case(disclose, cell="trace-cgroup", want=1,
-                                  report_text=stream)
+                                  report_text=stream,
+                                  run_id="contract-run-1")
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             command = ("emit_judged trace-cgroup 1 "
@@ -620,10 +624,10 @@ class TraceForkQualificationContractTests(unittest.TestCase):
 class SingleFilingPathTests(unittest.TestCase):
     """One known-failure filing path: emit_judged files green
     expected-failure from exactly one site, guarded by the oracle's
-    typed record (exact rc and qualification equality). No
-    detail-substring filing may exist: this test parses the wrapper,
-    so reintroducing the mechanism fails even when behavior twins
-    still pass."""
+    typed record (exact rc and qualification equality plus the run
+    binding the sidecar authenticates). No detail-substring filing
+    may exist: this test parses the wrapper, so reintroducing the
+    mechanism fails even when behavior twins still pass."""
 
     REASONED_CELLS = ("profile-cgroup", "trace-cgroup")
 
@@ -645,6 +649,15 @@ class SingleFilingPathTests(unittest.TestCase):
                          f"exactly one green filing site, found: {green}")
         self.assertIn('[ "$qual" = "expected-failure" ]', body)
         self.assertIn('[ "$rc" = 1 ]', body)
+
+    def test_green_filing_carries_the_run_binding(self):
+        # The green site files the oracle row's run id for the
+        # sidecar to authenticate, and refuses a record without
+        # one instead of filing green.
+        body = self.body()
+        self.assertIn('expected-failure "$run_id"', body)
+        self.assertIn('[ -z "$run_id" ]', body)
+        self.assertIn("without run binding", body)
 
     def test_typed_only_matrix(self):
         # Behavior twin of the parse: gap texts never file on any
@@ -670,7 +683,8 @@ class SingleFilingPathTests(unittest.TestCase):
             with self.subTest(cell=cell, typed=True):
                 row = json.dumps({"cell": cell, "pass": False,
                                   "detail": "typed record, plain detail",
-                                  "qualification": "expected-failure"})
+                                  "qualification": "expected-failure",
+                                  "run_id": "matrix-run-1"})
                 with tempfile.TemporaryDirectory() as raw:
                     tmp = Path(raw)
                     proc = run_shell(f"emit_judged {cell} 1 '{row}'", cwd=tmp)
@@ -678,6 +692,21 @@ class SingleFilingPathTests(unittest.TestCase):
                         (tmp / "results.jsonl").read_text())
                 self.assertEqual(proc.returncode, 0)
                 self.assertEqual(outcome["qualification"], "expected-failure")
+                self.assertEqual(outcome.get("run_id"), "matrix-run-1")
+            with self.subTest(cell=cell, typed=True, run_binding=False):
+                # A typed record without a run binding files failed:
+                # no sidecar could authenticate the row downstream.
+                row = json.dumps({"cell": cell, "pass": False,
+                                  "detail": "typed record, plain detail",
+                                  "qualification": "expected-failure"})
+                with tempfile.TemporaryDirectory() as raw:
+                    tmp = Path(raw)
+                    proc = run_shell(f"emit_judged {cell} 1 '{row}'", cwd=tmp)
+                    outcome = json.loads(
+                        (tmp / "results.jsonl").read_text())
+                self.assertEqual(proc.returncode, 1)
+                self.assertEqual(outcome["qualification"], "failed")
+                self.assertIn("without run binding", outcome["detail"])
 
 
 class ScriptTextTests(unittest.TestCase):

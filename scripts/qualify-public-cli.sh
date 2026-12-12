@@ -242,9 +242,14 @@ clear_typed_sidecar() {
   [ ! -e "$1.typed-failure.json" ] && [ ! -L "$1.typed-failure.json" ] || return 1
 }
 result() {
-  python3 -I - "$1" "$2" "$3" "${4:-command-contract}" <<'PY' | tee -a results.jsonl
+  # Optional $5 carries the run id onto rows a typed sidecar
+  # authenticates; rows without it serialize exactly as before.
+  python3 -I - "$1" "$2" "$3" "${4:-command-contract}" "${5:-}" <<'PY' | tee -a results.jsonl
 import json,sys
-print(json.dumps({'cell':sys.argv[1],'pass':sys.argv[2]=='1','detail':sys.argv[3],'qualification':sys.argv[4]}))
+row={'cell':sys.argv[1],'pass':sys.argv[2]=='1','detail':sys.argv[3],'qualification':sys.argv[4]}
+if sys.argv[5]:
+    row['run_id']=sys.argv[5]
+print(json.dumps(row))
 PY
 }
 # Expected-failure reasons for known product gaps. Each names the gap and,
@@ -295,9 +300,12 @@ PY
 # to expected-failure. Args: cell oracle_rc oracle_json_line. There is one
 # filing path: green expected-failure issues only from the oracle's typed
 # known-failure record (exact rc and qualification equality), never from
-# a detail substring. Unknown failure signatures are never masked: they
-# stay failed. Oracle passes, and trace-cgroup smoke where a gap was
-# expected, become unexpected passes (red by construction: pass=true).
+# a detail substring, and the row carries the oracle row's run id so the
+# typed sidecar authenticates it downstream; a record without a run
+# binding files failed instead of green. Unknown failure signatures are
+# never masked: they stay failed. Oracle passes, and trace-cgroup smoke
+# where a gap was expected, become unexpected passes (red by
+# construction: pass=true).
 emit_judged() {
   local cell=$1 rc=$2 line=$3
   local reason=""
@@ -312,15 +320,20 @@ emit_judged() {
   if [ -z "$line" ]; then
     result "$cell" 0 "oracle produced no output rc=$rc" failed; return 1
   fi
-  local qual detail
+  local qual detail run_id
   qual=$(printf '%s' "$line" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["qualification"])') || qual=failed
   detail=$(printf '%s' "$line" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["detail"])') || detail="$line"
+  run_id=$(printf '%s' "$line" | python3 -I -c 'import json,sys; v=json.load(sys.stdin).get("run_id"); print(v if isinstance(v,str) else "")') || run_id=""
   if [ "$rc" = 0 ]; then
     result "$cell" 1 "UNEXPECTED PASS ($reason may have landed): [$qual] $detail" expected-failure
     return 1
   fi
   if [ "$rc" = 1 ] && [ "$qual" = "expected-failure" ]; then
-    result "$cell" 0 "$reason: [$qual] $detail" expected-failure
+    if [ -z "$run_id" ]; then
+      result "$cell" 0 "typed record without run binding: [$qual] $detail" failed
+      return 1
+    fi
+    result "$cell" 0 "$reason: [$qual] $detail" expected-failure "$run_id"
     return 0
   fi
   if [ "$qual" = "failed" ]; then

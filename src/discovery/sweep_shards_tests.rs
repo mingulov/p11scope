@@ -123,10 +123,7 @@ fn run(
     let threads = Mutex::new(HashSet::new());
     // The run thread counts even when a known stop skips every open: the
     // sweep still ran (recording the stop per pid) on this one thread.
-    threads
-        .lock()
-        .unwrap()
-        .insert(std::thread::current().id());
+    threads.lock().unwrap().insert(std::thread::current().id());
     let pids: Vec<u32> = world.keys().copied().collect();
     let open = |pid: u32| -> std::io::Result<FakeReader> {
         CURRENT.with(|current| current.set(pid));

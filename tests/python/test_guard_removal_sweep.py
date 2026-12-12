@@ -233,14 +233,16 @@ def forbid_guard_calls_in_expressions(func_node):
 
 
 def collect_guards(func_node):
-    """All guard statements in a scope function: (lineno, end, kind, head).
-    If statements are descended into, never enumerated: removing the leaf
-    guard (replaced by `pass`) is exactly "this guard is gone"."""
+    """All guard statements in a scope function: (lineno, end, kind,
+    item) where item is the dotted nested qualname from the parser
+    (outer.inner for a guard in a nested def, else the outer name).
+    If statements are descended into, never enumerated: removing the
+    leaf guard (replaced by `pass`) is exactly "this guard is gone"."""
     nested_defs = nested_def_names(func_node)
     forbid_guard_calls_in_expressions(func_node)
     guards = []
 
-    def visit(stmts):
+    def visit(stmts, path):
         for stmt in stmts:
             if is_guard_stmt(stmt, nested_defs):
                 kind = (
@@ -248,35 +250,36 @@ def collect_guards(func_node):
                     else "raise" if isinstance(stmt, ast.Raise)
                     else "call:" + guard_call_name(stmt, nested_defs)
                 )
-                guards.append((stmt.lineno, stmt.end_lineno, kind))
+                guards.append((stmt.lineno, stmt.end_lineno, kind,
+                               ".".join(path)))
             elif isinstance(stmt, ast.FunctionDef):
-                visit(stmt.body)
+                visit(stmt.body, path + [stmt.name])
             elif isinstance(stmt, ast.If):
-                visit(stmt.body)
-                visit(stmt.orelse)
+                visit(stmt.body, path)
+                visit(stmt.orelse, path)
             elif isinstance(stmt, (ast.For, ast.While)):
-                visit(stmt.body)
-                visit(stmt.orelse)
+                visit(stmt.body, path)
+                visit(stmt.orelse, path)
             elif isinstance(stmt, ast.With):
-                visit(stmt.body)
+                visit(stmt.body, path)
             elif isinstance(stmt, ast.Try):
-                visit(stmt.body)
-                visit(stmt.orelse)
-                visit(stmt.finalbody)
+                visit(stmt.body, path)
+                visit(stmt.orelse, path)
+                visit(stmt.finalbody, path)
                 for handler in stmt.handlers:
-                    visit(handler.body)
+                    visit(handler.body, path)
             elif isinstance(stmt, ast.Match):
                 for case in stmt.cases:
-                    visit(case.body)
+                    visit(case.body, path)
 
-    visit(func_node.body)
+    visit(func_node.body, [func_node.name])
     # No other statement may share the guard's lines (single-line
     # compounds like `for x in y: require(z)` would corrupt the mutant).
     spans = [
         (n.lineno, n.end_lineno) for n in ast.walk(func_node)
         if isinstance(n, ast.stmt)
     ]
-    for lineno, end, kind in guards:
+    for lineno, end, kind, _ in guards:
         for start, stop in spans:
             if stop < lineno or start > end:
                 continue
@@ -448,18 +451,28 @@ def induced_branch_spans(func_node, funcs):
 CHECKER_REL = "scripts/check-capture-evidence.py"
 
 
+def read_source_text(path):
+    """File text with byte-faithful line endings (no universal-
+    newline translation), so hashed spans are the file's bytes."""
+    return path.read_bytes().decode("utf-8")
+
+
 def guard_span_id(source_name, func, kind, span_bytes):
     """Content hash of a guard's EXACT span bytes plus its file and
-    item path: no whitespace collapse, no normalisation. Any byte
-    change inside the span (indentation, spacing, string contents,
-    trailing whitespace) makes a NEW guard with no inherited
+    item path: no whitespace collapse, no normalisation, no
+    newline translation. func is the dotted nested qualname from
+    the parser (outer.inner), so any byte change inside the span
+    or any move between items makes a NEW guard with no inherited
     verdict; edits elsewhere (even ones shifting line numbers)
     keep every guard's identity, since it never depends on
     position. Byte-identical twins in one item still share a hash
-    and disambiguate by source-order occurrence (documented
-    limitation: inserting a new identical twin shifts later
-    occurrences, which fails the gate loudly on the shifted
-    guard until regen — misattribution, never a false green)."""
+    and disambiguate by source-order occurrence: inserting a new
+    identical twin shifts later occurrences, which fails the gate
+    loudly on the shifted guard until regen. Same-item
+    branch movement (between same-indent sibling branches) is
+    likewise occurrence-keyed, not hashed: standing escalation,
+    owner decision pending on whether identity ends here or
+    also hashes the enclosing control-flow headers."""
     digest = hashlib.sha1()
     for part in (source_name, "\x00", func, "\x00", kind, "\x00"):
         digest.update(part.encode("utf-8"))
@@ -471,13 +484,16 @@ def enumerate_guards(source, source_name=CHECKER_REL):
     """Every guard in the closure scope, with routing and stable IDs.
 
     Returns (guards, info) where each guard is
-    (func, lineno, end, kind, routing, guard_id) and info carries the
+    (func, lineno, end, kind, routing, guard_id); func is the
+    dotted nested qualname from the parser (outer.inner for a
+    guard in a nested def, else the outer name). info carries the
     scope, roots, branch labels and other-gate spans. Routing is
     other-gate (inside a non-matrix lane branch), lane-owned (lane
-    convention), or platform. Fails closed on dynamic dispatch and on
-    a vanished lane dispatch or seam. source_name is the logical
-    file identity salted into every guard hash (synthetic sources
-    pass their own name; staged checker copies keep CHECKER_REL)."""
+    convention on the outer name), or platform. Fails closed on
+    dynamic dispatch and on a vanished lane dispatch or seam.
+    source_name is the logical file identity salted into every
+    guard hash (synthetic sources pass their own name; staged
+    checker copies keep CHECKER_REL)."""
     tree = ast.parse(source)
     source_lines = source.splitlines(keepends=True)
     funcs = {}
@@ -493,7 +509,7 @@ def enumerate_guards(source, source_name=CHECKER_REL):
         raise SweepError("no induced lane branch reaches the matrix seam")
     guards = []
     for name in [n for n in funcs if n in scope]:
-        for lineno, end, kind in collect_guards(funcs[name]):
+        for lineno, end, kind, item in collect_guards(funcs[name]):
             if name == "validate_induced" and any(
                     start <= lineno and end <= stop
                     for start, stop in spans):
@@ -502,8 +518,12 @@ def enumerate_guards(source, source_name=CHECKER_REL):
                 routing = "lane-owned"
             else:
                 routing = "platform"
-            guards.append([name, lineno, end, kind, routing, None])
-    guards.sort(key=lambda g: (list(funcs).index(g[0]), g[1]))
+            guards.append([item, lineno, end, kind, routing, None])
+    # Order by the outer scope function (the qualname's first
+    # dotted component; def names cannot contain dots), then line.
+    order = list(funcs)
+    guards.sort(key=lambda g: (order.index(g[0].split(".", 1)[0]),
+                               g[1]))
     seen = {}
     for guard in guards:
         func, lineno, end, kind = guard[0], guard[1], guard[2], guard[3]
@@ -813,7 +833,7 @@ def main(argv):
             args.guard is not None or args.suite != "all"):
         print("sweep broken: --write-baseline needs a full run")
         return 2
-    source = CHECKER.read_text(encoding="utf-8")
+    source = read_source_text(CHECKER)
     source_lines = source.splitlines(keepends=True)
     try:
         guards, info = enumerate_guards(source)

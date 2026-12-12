@@ -181,7 +181,7 @@ def measure(base):
     Legs: selftest, canary64, canary32, plus reduced64/reduced32
     (control class dropped, positive control).
     """
-    source = sweep.CHECKER.read_text(encoding="utf-8")
+    source = sweep.read_source_text(sweep.CHECKER)
     guards, _ = sweep.enumerate_guards(source)
     work = sweep.stage_layout(instrument(source, guards), base)
     checker = work / "scripts" / "check-capture-evidence.py"

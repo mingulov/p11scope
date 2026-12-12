@@ -492,6 +492,8 @@ fn code_spans(doc: &str, text: &str) -> Result<Vec<String>, String> {
                 end += 1;
             }
         }
+        // The return doubles as loop termination: an unclosed run
+        // must exit here, or `index` never advances past it.
         if !closed {
             return Err(format!("{doc}: unclosed backtick run"));
         }

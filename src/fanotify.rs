@@ -264,9 +264,12 @@ pub(crate) type LoaderNaming = (Option<String>, Option<&'static str>);
 /// libraries — are refused without touching procfs; only an ELF that may
 /// export an entry point names its loader, and it does so before the
 /// full export parse spends time a one-shot loader does not have.
-/// `Ok(None)` is a certain negative; `Ok(Some(loader))` a proved provider
-/// with whatever `name_loader` returned; `Err` an I/O failure the caller
-/// must not cache.
+/// The full parse is bounded: files past the retention are proven
+/// from their leading prefix, and a found entry point stays a sound
+/// positive from real bytes. `Ok(None)` is a certain negative (whole
+/// proof, no entry point); `Ok(Some(loader))` a proved provider with
+/// whatever `name_loader` returned; `Err` an I/O failure or an
+/// unproven partial proof, which the caller must not cache.
 pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
@@ -297,13 +300,24 @@ pub(crate) fn prove_with_loader(
         return Ok(None);
     }
     let loader = name_loader();
-    let inspected = p11scope_manifest::identity::inspect_file_with_reader_exporting(
+    let bounded = p11scope_manifest::identity::inspect_file_with_reader_bounded(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         &crate::discovery::scan::standard_function_names(),
     )
     .map_err(|error| format!("identify failed: {error}"))?;
-    Ok(exports_entry_point(&inspected.exports).then_some(loader))
+    if exports_entry_point(&bounded.inspected.exports) {
+        return Ok(Some(loader));
+    }
+    if bounded.exports_authoritative {
+        return Ok(None);
+    }
+    Err(format!(
+        "identify failed: {}",
+        bounded
+            .partial_reason()
+            .unwrap_or_else(|| "exports proof is partial".to_string())
+    ))
 }
 
 /// Whether an export list proves a PKCS#11 provider: an entry-point
@@ -3652,6 +3666,106 @@ mod tests {
         std::fs::write(&broken, [0x7fu8, b'E', b'L', b'F', 2, 1, 1, 0]).unwrap();
         let file = std::fs::File::open(&broken).unwrap();
         assert!(super::check_elf_provider(&file).is_err());
+    }
+
+    /// A partial proof is doubt, never a negative: a dynamic file
+    /// whose section table is stripped still carries a dynamic
+    /// segment the section-driven walk cannot see, so its empty
+    /// exports answer retries instead of caching `not a provider`.
+    #[test]
+    fn learn_partial_proof_is_doubt_never_a_negative() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("vendor.c");
+        let so = dir.path().join("libvendor.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut bytes = std::fs::read(&so).unwrap();
+        bytes[40..48].copy_from_slice(&0u64.to_le_bytes());
+        bytes[60..62].copy_from_slice(&0u16.to_le_bytes());
+        bytes[62..64].copy_from_slice(&0u16.to_le_bytes());
+        let stripped = dir.path().join("libstripped.so");
+        std::fs::write(&stripped, &bytes).unwrap();
+        let file = std::fs::File::open(&stripped).unwrap();
+        let error = super::check_elf_provider(&file)
+            .expect_err("a section-less dynamic file proves no negative: the walk cannot see it");
+        assert!(
+            error.contains("unproven"),
+            "the doubt names its reason: {error}"
+        );
+    }
+
+    /// Fifty gibibytes of sparse file with a provider header prove on
+    /// bounded memory: the drain retains one capped prefix, finds the
+    /// real export in it, and never grows a whole-file buffer.
+    #[test]
+    fn learn_fifty_gigabyte_prefix_proves_on_bounded_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("vendor.c");
+        let so = dir.path().join("libvendor.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&so).unwrap();
+        let grown = dir.path().join("libgrown.so");
+        std::fs::write(&grown, &bytes).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&grown)
+            .unwrap();
+        file.set_len(50 * 1024 * 1024 * 1024).unwrap();
+        drop(file);
+        let file = std::fs::File::open(&grown).unwrap();
+        assert!(
+            super::check_elf_provider(&file).unwrap(),
+            "the fifty-gigabyte prefix proves the real export"
+        );
+    }
+
+    /// Fifty gibibytes of magic over zeros refuse without retention:
+    /// the header probe rules the format before any prefix read.
+    #[test]
+    fn learn_fifty_gigabyte_magic_only_refuses_fast() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("magic-only.so");
+        std::fs::write(&path, [0x7fu8, b'E', b'L', b'F', 0, 0, 0, 0]).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.set_len(50 * 1024 * 1024 * 1024).unwrap();
+        drop(file);
+        let file = std::fs::File::open(&path).unwrap();
+        let error =
+            super::check_elf_provider(&file).expect_err("magic over zeros is not an ELF object");
+        assert!(
+            error.contains("not parseable") || error.contains("identify failed"),
+            "the refusal names the format: {error}"
+        );
     }
 
     /// The entry-point pre-filter agrees with the full parse: providers

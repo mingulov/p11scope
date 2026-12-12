@@ -3500,4 +3500,109 @@ mod tests {
             .to_string();
         assert!(error.contains("cannot prove module ownership"), "{error}");
     }
+
+    #[test]
+    fn graph_path_target_sets_split_by_reachability() {
+        let graph = build(
+            &[
+                (
+                    "src/lib.rs",
+                    "#[path = \"a.rs\"]\npub mod a;\n#[path = \"gone.rs\"]\npub mod gone;\n",
+                ),
+                ("src/a.rs", "pub fn f() {}\n"),
+                ("src/dead.rs", "#[path = \"b.rs\"]\nmod b;\n"),
+                ("src/b.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        // Every named target, reached or not, loadable or not.
+        let all = graph.all_path_targets();
+        assert!(all.contains("src/a.rs"));
+        assert!(all.contains("src/gone.rs"));
+        assert!(all.contains("src/b.rs"));
+        assert_eq!(all.len(), 3);
+        // Reached loadable targets from one file, with their flags.
+        let mut from_lib = graph.targets_from("src/lib.rs");
+        from_lib.sort();
+        assert_eq!(
+            from_lib,
+            vec![("src/a.rs".to_owned(), false)],
+            "missing and dead targets never list"
+        );
+        assert!(graph.targets_from("src/dead.rs").is_empty());
+        assert!(graph.targets_from("src/gone.rs").is_empty());
+    }
+
+    #[test]
+    fn graph_dead_top_level_path_resolves_ownership_free() {
+        let graph = build(
+            &[
+                ("src/dead.rs", "#[path = \"x.rs\"]\nmod x;\n"),
+                ("src/x.rs", "pub fn f() {}\n"),
+            ],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let edge = graph.edge("src/dead.rs", 1, "x").unwrap();
+        assert!(edge.is_path);
+        assert_eq!(edge.base, "src");
+        assert_eq!(edge.targets.len(), 1);
+        assert_eq!(edge.targets[0].target, "src/x.rs");
+        assert!(edge.targets[0].loadable);
+    }
+
+    #[test]
+    fn graph_tainted_dead_code_compares() {
+        build(
+            &[(
+                "src/dead.rs",
+                "#[cfg_attr(unix, path = \"u\")]\nmod m {\n    mod x;\n}\n",
+            )],
+            &[],
+            &[],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn graph_declared_roots_must_exist() {
+        let error = build(&[], &["src/gone.rs"], &[]).unwrap_err().to_string();
+        assert!(error.contains("is not in the tree"), "{error}");
+        let error = build(&[("src/a.rs", "pub fn f() {}\n")], &[], &["src/a.rs"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("is not a crate root"), "{error}");
+    }
+
+    #[test]
+    fn graph_plain_prefers_sibling_over_subdir_mod_rs() {
+        let graph = build(
+            &[
+                ("src/lib.rs", "pub mod flat;\npub mod nested;\n"),
+                ("src/flat.rs", "pub fn f() {}\n"),
+                ("src/nested/mod.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        let edge = graph.edge("src/lib.rs", 1, "flat").unwrap();
+        assert_eq!(edge.targets[0].target, "src/flat.rs");
+        assert!(edge.targets[0].loadable);
+        // The sibling missing, the subdirectory `mod.rs` loads.
+        let edge = graph.edge("src/lib.rs", 2, "nested").unwrap();
+        assert_eq!(edge.targets[0].target, "src/nested/mod.rs");
+        assert!(edge.targets[0].loadable);
+    }
+
+    #[test]
+    fn walk_path_equality_is_not_an_assignment() {
+        let found =
+            walk("#[cfg_attr(x, path == \"y\")]\nmod outer {\n    mod nested;\n}\n").unwrap();
+        assert!(found.hits[0].values.is_empty());
+        assert!(!found.hits[0].tainted);
+    }
 }

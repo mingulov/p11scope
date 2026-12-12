@@ -934,3 +934,151 @@ fn cli_verify_from_subdir_stays_green_on_clean_split() {
     assert!(sub.stdout.contains("MOVE-ONLY"), "{}", sub.stdout);
     assert_eq!(sub.stdout, root.stdout, "subdir output differs");
 }
+
+#[test]
+fn cli_kind_symlinked_source_is_occupancy_only() {
+    // A symlinked `.rs` file contributes occupancy but is never
+    // parsed as its link text (which is not valid Rust).
+    let repo = Scratch::new("kind-symlink");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"mapped.rs\"]\npub mod mapped;\n"),
+    );
+    repo.write(
+        "src/real.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    std::os::unix::fs::symlink("real.rs", repo.dir.join("src/mapped.rs")).unwrap();
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/mapped.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("row: module-file"), "{}", out.stdout);
+    // The link target never loads (symlinks never load), so the
+    // declaration names it without loading it.
+    assert!(out.stdout.contains("path-loaded: no"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_loads_through_data_occupied_dir() {
+    // A directory occupied solely by a non-source file still exists:
+    // a nested `..` load crossing it resolves and loads.
+    let repo = Scratch::new("kind-data-occupant");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}mod m {{\n    #[path = \"../x.rs\"]\n    pub mod x;\n}}\n"),
+    );
+    repo.write("src/m/notes.txt", "the directory exists\n");
+    repo.write(
+        "src/x.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/x.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_reads_newline_paths() {
+    // Paths holding a newline cannot frame the batch input, so those
+    // fall back to one `git show` each.
+    let repo = Scratch::new("kind-newline");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"we\\nird.rs\"]\npub mod weird;\n"),
+    );
+    repo.write(
+        "src/we\nird.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/we\nird.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_plain_root_needs_path_decl() {
+    // A plain crate root resolves its plain declarations beside
+    // the file, not under its stem, so children need `#[path]`.
+    let repo = Scratch::new("kind-plain-root");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/lib.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: no"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("decl: #[path = \"lib/<child>.rs\"] mod <child>;"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn cli_verify_unused_inline_substitution_refuses() {
+    // An inline `#[path]` no nested declaration consumes is either a
+    // bug or meaningless module structure: the head refuses it.
+    let repo = Scratch::new("verify-unused-subst");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}pub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"custom\"]\npub mod m {{\n    pub fn f() -> u32 {{\n        1\n    }}\n}}\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("head");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_ne!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains("substitution unused"),
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout,
+        out.stderr
+    );
+}

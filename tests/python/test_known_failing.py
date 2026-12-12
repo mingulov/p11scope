@@ -1792,7 +1792,7 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
             self.assertEqual(row["cell"], cell)
             self.assertEqual(row["runner"], "host-matrix")
             self.assertEqual(row["mode"], "always")
-            self.assertEqual(row["target"], "0.8.0")
+            self.assertEqual(row["target"], "0.9.0")
             self.assertEqual(row["hosts"], ["fedora"])
             self.assertEqual(row["last_green_sha"], "unknown")
             self.assertEqual(row["signature"]["cell"], cell)
@@ -1994,6 +1994,18 @@ class LiveLedgerHygieneTests(unittest.TestCase):
         for row in ledger["rows"]:
             with self.subTest(row.get("test")):
                 check_ledger_row_identity(row)
+
+    def test_all_rows_target_the_fix_register_release(self):
+        # None of the row issues ships a fix in 0.8.0, and none is
+        # planned for 0.8.1: every row targets the 0.9.0 fix
+        # register, and the checker admits that target.
+        checker = load_script(CHECKER, "known_failing_checker_targets")
+        self.assertIn("0.9.0", checker.TARGETS)
+        ledger = json.loads((ROOT / "tests/known-failing.json").read_text())
+        self.assertTrue(ledger["rows"], "the live ledger must not be empty")
+        for row in ledger["rows"]:
+            with self.subTest(row.get("test")):
+                self.assertEqual(row["target"], "0.9.0")
 
     def test_row_identity_helper_refuses_malformed_shapes(self):
         driver = {"name": "basic-matrix/cell2", "sha256": "s" * 64}

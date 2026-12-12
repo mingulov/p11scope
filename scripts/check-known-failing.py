@@ -103,7 +103,7 @@ ISSUE_HEADING = "## Known limitations in 0.7.2"
 # the registry block above must register them too.
 ISSUE_NEXT_HEADING = "## Known limitations in 0.7.3"
 ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
-TARGETS = {"0.7.3", "0.8.0"}
+TARGETS = {"0.7.3", "0.8.0", "0.9.0"}
 MODES = {"always", "intermittent"}
 HOSTS = {"fedora", "fedora-sm1", "vng", "github"}
 BASE_RUNNERS = {"privileged-lib", "python-suite", "python-suite-strict-browser", "host-matrix"}

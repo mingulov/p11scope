@@ -8,7 +8,7 @@
       "issues": [
         "KI-25"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "python-suite-strict-browser",
       "signature": {
         "cell": "FF-NOMOD",
@@ -31,7 +31,7 @@
         "KI-01",
         "KI-28"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "host-matrix",
       "signature": {
         "cell": "cell1-proxy-list",
@@ -69,7 +69,7 @@
         "KI-01",
         "KI-28"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "host-matrix",
       "signature": {
         "cell": "cell1-proxy-sign",
@@ -107,7 +107,7 @@
         "KI-02",
         "KI-03"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "host-matrix",
       "signature": {
         "cell": "cell2",
@@ -146,7 +146,7 @@
       "issues": [
         "KI-04"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "host-matrix",
       "signature": {
         "cell": "cell5-firefox",
@@ -182,7 +182,7 @@
       "issues": [
         "KI-06"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "host-matrix",
       "signature": {
         "cell": "cell6-softcall",
@@ -212,7 +212,7 @@
       "issues": [
         "KI-08"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "host-matrix",
       "signature": {
         "cell": "cell6-browsers",
@@ -239,7 +239,7 @@
       "issues": [
         "KI-46"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "cell:scripts/ci/run-witness-cli.sh",
       "signature": {
         "branch": "witness_keep_proof_withheld",
@@ -267,7 +267,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "counter-counts-system",
@@ -291,7 +291,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "counter-timestamps-system",
@@ -315,7 +315,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "counter-latency-system",
@@ -339,7 +339,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.8.0",
+      "target": "0.9.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "select-endpoint-system",

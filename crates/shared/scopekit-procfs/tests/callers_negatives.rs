@@ -465,38 +465,210 @@ impl StubExtractor {
         // (path suffix, line, enclosing, form, segments or None for method).
         // Lines sit inside the fake fns FakeRoot writes (9 lines each).
         let calls: &[(&str, u32, &str, &str, &[&str])] = &[
-            ("call-extract/src/extract.rs", 4, "extract_file", "path", &["std", "fs", "read"]),
-            ("cutscan/src/lib.rs", 4, "depcheck", "path", &["std", "fs", "read_to_string"]),
-            ("cutscan/src/lib.rs", 13, "parse", "path", &["std", "fs", "read_to_string"]),
-            ("cutscan/src/main.rs", 4, "main", "path", &["std", "fs", "read_to_string"]),
-            ("cutscan/src/main.rs", 13, "read_allowlist", "path", &["std", "fs", "read_to_string"]),
-            ("cutscan/src/mods.rs", 4, "canon_path", "path", &["std", "fs", "canonicalize"]),
-            ("cutscan/src/mods.rs", 13, "check_scanner_census", "path", &["std", "fs", "read_to_string"]),
-            ("cutscan/src/mods.rs", 22, "closure_files_lenient", "method", &["is_file"]),
-            ("cutscan/src/mods.rs", 31, "collect_lenient", "method", &["is_file"]),
-            ("cutscan/src/mods.rs", 32, "collect_lenient", "method", &["is_file"]),
-            ("cutscan/src/mods.rs", 33, "collect_lenient", "method", &["is_file"]),
-            ("cutscan/src/mods.rs", 34, "collect_lenient", "path", &["std", "fs", "read_to_string"]),
-            ("cutscan/src/mods.rs", 40, "display_path", "path", &["std", "fs", "canonicalize"]),
-            ("movecheck/src/fmtnorm.rs", 4, "resolve_from", "method", &["is_file"]),
-            ("movecheck/src/fmtnorm.rs", 5, "resolve_from", "method", &["is_file"]),
-            ("movecheck/src/lib.rs", 4, "read_source", "path", &["std", "fs", "read_to_string"]),
-            ("regroup/src/cargo.rs", 4, "resolve_span_file", "path", &["std", "fs", "canonicalize"]),
-            ("regroup/src/cargo.rs", 5, "resolve_span_file", "path", &["std", "fs", "canonicalize"]),
-            ("regroup/src/files.rs", 4, "rust_files", "method", &["is_dir"]),
-            ("regroup/src/files.rs", 5, "rust_files", "method", &["is_file"]),
-            ("regroup/src/files.rs", 6, "rust_files", "path", &["std", "fs", "read_dir"]),
-            ("regroup/src/lib.rs", 4, "read_text", "path", &["std", "fs", "read_to_string"]),
-            ("regroup/src/plan.rs", 4, "plan_with", "method", &["is_file"]),
-            ("regroup/src/verify.rs", 4, "check_non_rust", "path", &["std", "fs", "read"]),
-            ("regroup/src/verify.rs", 5, "check_non_rust", "path", &["std", "fs", "read"]),
-            ("regroup/src/verify.rs", 13, "verify_files", "method", &["is_dir"]),
-            ("regroup/src/verify.rs", 14, "verify_files", "method", &["is_file"]),
-            ("regroup/src/verify.rs", 15, "verify_files", "path", &["std", "fs", "read_dir"]),
+            (
+                "call-extract/src/extract.rs",
+                4,
+                "extract_file",
+                "path",
+                &["std", "fs", "read"],
+            ),
+            (
+                "cutscan/src/lib.rs",
+                4,
+                "depcheck",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "cutscan/src/lib.rs",
+                13,
+                "parse",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "cutscan/src/main.rs",
+                4,
+                "main",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "cutscan/src/main.rs",
+                13,
+                "read_allowlist",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                4,
+                "canon_path",
+                "path",
+                &["std", "fs", "canonicalize"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                13,
+                "check_scanner_census",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                22,
+                "closure_files_lenient",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                31,
+                "collect_lenient",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                32,
+                "collect_lenient",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                33,
+                "collect_lenient",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                34,
+                "collect_lenient",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "cutscan/src/mods.rs",
+                40,
+                "display_path",
+                "path",
+                &["std", "fs", "canonicalize"],
+            ),
+            (
+                "movecheck/src/fmtnorm.rs",
+                4,
+                "resolve_from",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "movecheck/src/fmtnorm.rs",
+                5,
+                "resolve_from",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "movecheck/src/lib.rs",
+                4,
+                "read_source",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "regroup/src/cargo.rs",
+                4,
+                "resolve_span_file",
+                "path",
+                &["std", "fs", "canonicalize"],
+            ),
+            (
+                "regroup/src/cargo.rs",
+                5,
+                "resolve_span_file",
+                "path",
+                &["std", "fs", "canonicalize"],
+            ),
+            (
+                "regroup/src/files.rs",
+                4,
+                "rust_files",
+                "method",
+                &["is_dir"],
+            ),
+            (
+                "regroup/src/files.rs",
+                5,
+                "rust_files",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "regroup/src/files.rs",
+                6,
+                "rust_files",
+                "path",
+                &["std", "fs", "read_dir"],
+            ),
+            (
+                "regroup/src/lib.rs",
+                4,
+                "read_text",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "regroup/src/plan.rs",
+                4,
+                "plan_with",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "regroup/src/verify.rs",
+                4,
+                "check_non_rust",
+                "path",
+                &["std", "fs", "read"],
+            ),
+            (
+                "regroup/src/verify.rs",
+                5,
+                "check_non_rust",
+                "path",
+                &["std", "fs", "read"],
+            ),
+            (
+                "regroup/src/verify.rs",
+                13,
+                "verify_files",
+                "method",
+                &["is_dir"],
+            ),
+            (
+                "regroup/src/verify.rs",
+                14,
+                "verify_files",
+                "method",
+                &["is_file"],
+            ),
+            (
+                "regroup/src/verify.rs",
+                15,
+                "verify_files",
+                "path",
+                &["std", "fs", "read_dir"],
+            ),
         ];
         let mut table = String::from("CALLS = [\n");
         for (suffix, line, enclosing, form, segs) in calls {
-            let segs = segs.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
+            let segs = segs
+                .iter()
+                .map(|s| format!("'{s}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
             table.push_str(&format!(
                 "    ('{suffix}', {line}, '{enclosing}', '{form}', [{segs}]),\n"
             ));
@@ -538,10 +710,14 @@ impl StubExtractor {
         .replace("__TABLE__", &table);
         match form_override {
             None => {
-                script = script.replace("__FORM_PATH__", "path").replace("__FORM_METHOD__", "method");
+                script = script
+                    .replace("__FORM_PATH__", "path")
+                    .replace("__FORM_METHOD__", "method");
             }
             Some(form) => {
-                script = script.replace("__FORM_PATH__", form).replace("__FORM_METHOD__", form);
+                script = script
+                    .replace("__FORM_PATH__", form)
+                    .replace("__FORM_METHOD__", form);
             }
         }
         std::fs::write(&path, script).expect("write stub");

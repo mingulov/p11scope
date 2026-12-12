@@ -608,19 +608,30 @@ const MOVECHECK_REFUSAL_KINDS: [&str; 3] = [
     "use super::*; in a split root (facade provenance unprovable)",
 ];
 
+/// Data rows of `architecture/movecheck-refusals.tsv` text: (1-based line
+/// number, line) with `#` comments and blank lines skipped.
+fn refusals_data_rows(text: &str) -> Vec<(usize, &str)> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            if line.is_empty() || line.starts_with('#') {
+                None
+            } else {
+                Some((index + 1, line))
+            }
+        })
+        .collect()
+}
+
 /// Validate `architecture/movecheck-refusals.tsv` text: one
 /// `sha<tab>kind<tab>proof` row per line (`#` comments and blank lines
 /// skipped), full-length unique lowercase SHAs, known kinds, `path:line`
-/// proofs. Every violation names its 1-based line; empty means consistent.
+/// proofs with a numeric positive line. Every violation names its 1-based
+/// line; empty means consistent.
 fn refusals_violations(text: &str) -> Vec<String> {
     let mut violations = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for (index, line) in text.lines().enumerate() {
-        let number = index + 1;
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
+    for (number, line) in refusals_data_rows(text) {
         let columns: Vec<&str> = line.split('\t').collect();
         if columns.len() != 3 {
             violations.push(format!("line {number}: want sha<tab>kind<tab>proof"));
@@ -639,7 +650,11 @@ fn refusals_violations(text: &str) -> Vec<String> {
         if !MOVECHECK_REFUSAL_KINDS.contains(&kind) {
             violations.push(format!("line {number}: unknown refusal kind {kind:?}"));
         }
-        if proof.is_empty() || !proof.contains(':') {
+        let proof_ok = match proof.rsplit_once(':') {
+            Some((path, digits)) => !path.is_empty() && digits.parse::<u32>().is_ok_and(|n| n > 0),
+            None => false,
+        };
+        if !proof_ok {
             violations.push(format!("line {number}: proof is not path:line"));
         }
     }
@@ -706,11 +721,92 @@ fn movecheck_refusals_guard_detects_planted_violations() {
         )),
         vec!["line 1: proof is not path:line".to_string()]
     );
+    for bad in ["x:", "x:nope", "x:0", "x:1junk", "x:1:extra", ":1"] {
+        assert_eq!(
+            refusals_violations(&format!("{sha}\tinline module inner attributes\t{bad}\n")),
+            vec!["line 1: proof is not path:line".to_string()],
+            "proof {bad:?} must fail"
+        );
+    }
     let twice = format!(
         "{sha}\tinline module inner attributes\tx:1\n{sha}\tinline module inner attributes\tx:1\n"
     );
     assert_eq!(
         refusals_violations(&twice),
         vec![format!("line 2: duplicate SHA {sha}")]
+    );
+}
+
+/// sha256 over the bytes of `architecture/movecheck-refusals.tsv` at the
+/// approved epoch. Keep in sync with SPLIT_REFUSALS_PIN in
+/// `.github/workflows/split-proof.yml`; removals update both pins in the
+/// same commit.
+const MOVECHECK_REFUSALS_EPOCH_SHA256: &str =
+    "7e834f40cdd5c4b5d8080da64f6e82a959d2b818195949bc02ee13b8b4cd729f";
+
+/// Approved allowlist size at the merged-split epoch. Immutable: rows may
+/// only be removed, so the count never grows past this.
+const MOVECHECK_REFUSALS_EPOCH_ROWS: usize = 22;
+
+/// Validate the allowlist epoch: `text` hashes to `pin` and holds at most
+/// `MOVECHECK_REFUSALS_EPOCH_ROWS` data rows.
+fn epoch_violations(text: &str, pin: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let digest = Sha256::digest(text.as_bytes());
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    if hex != pin {
+        violations.push(format!(
+            "allowlist differs from the pinned epoch (want {pin}, got {hex})"
+        ));
+    }
+    let rows = refusals_data_rows(text).len();
+    if rows > MOVECHECK_REFUSALS_EPOCH_ROWS {
+        violations.push(format!(
+            "allowlist grew to {rows} rows (epoch is {}); rows may only be removed",
+            MOVECHECK_REFUSALS_EPOCH_ROWS
+        ));
+    }
+    violations
+}
+
+/// The committed allowlist matches its pinned epoch hash and size.
+#[test]
+fn movecheck_refusals_epoch_is_pinned() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("architecture/movecheck-refusals.tsv"))
+        .expect("cannot read architecture/movecheck-refusals.tsv");
+    let violations = epoch_violations(&text, MOVECHECK_REFUSALS_EPOCH_SHA256);
+    assert!(
+        violations.is_empty(),
+        "movecheck-refusals.tsv left its epoch:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn movecheck_refusals_epoch_detects_drift_and_growth() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("architecture/movecheck-refusals.tsv"))
+        .expect("cannot read architecture/movecheck-refusals.tsv");
+    assert_eq!(
+        epoch_violations(&text, &"0".repeat(64)),
+        vec![format!(
+            "allowlist differs from the pinned epoch (want {}, got {})",
+            "0".repeat(64),
+            MOVECHECK_REFUSALS_EPOCH_SHA256
+        )]
+    );
+    let mut grown = text.clone();
+    for index in 0..3 {
+        grown.push_str(&format!(
+            "{index:040x}\tinline module inner attributes\ttmp/proof.md:1\n"
+        ));
+    }
+    let grown_violations = epoch_violations(&grown, MOVECHECK_REFUSALS_EPOCH_SHA256);
+    assert!(
+        grown_violations
+            .iter()
+            .any(|v| v == "allowlist grew to 25 rows (epoch is 22); rows may only be removed"),
+        "grown allowlist must report growth: {grown_violations:?}"
     );
 }

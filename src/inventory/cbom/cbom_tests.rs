@@ -828,6 +828,220 @@ fn cbom_v071_profile_converts() {
     assert!(projection.keys.is_empty());
 }
 
+const PROFILE071_PLAIN: &[u8] =
+    include_bytes!("../../../tests/fixtures/upgrade/v071-observed-profile.json");
+const PROFILE072: &[u8] =
+    include_bytes!("../../../tests/fixtures/upgrade/v072-observed-profile.json");
+
+/// Minimal v3 profile with one module and a capture window; the
+/// scope key is present only when `scope` is `Some`.
+fn profile_bytes_with_scope(scope: Option<&str>) -> Vec<u8> {
+    let mut capture = json!({
+        "mode": "profile",
+        "start": "2026-11-07T00:00:00Z",
+        "end": "2026-11-07T00:01:00Z",
+        "modules": [
+            {"path": "/lib/p.so", "dev": [8, 1], "ino": 7,
+             "sha256": "d".repeat(64), "build_id": null}
+        ]
+    });
+    if let Some(scope) = scope {
+        capture["scope"] = json!(scope);
+    }
+    serde_json::to_vec(&json!({
+        "schema": "p11scope/observed-profile/v3",
+        "capture": capture,
+        "evidence": {"completeness": "PARTIAL"},
+        "functions": [],
+        "mechanisms": [],
+        "sessions": {}, "logins": {}, "templates": {"operations": []}, "cgroups": []
+    }))
+    .unwrap()
+}
+
+fn json_property(document: &Value, name: &str) -> Option<String> {
+    document["metadata"]["properties"]
+        .as_array()
+        .expect("metadata properties")
+        .iter()
+        .find(|prop| prop["name"] == name)
+        .map(|prop| prop["value"].as_str().expect("string value").to_string())
+}
+
+fn concise_head(projection: &super::input::Projection) -> String {
+    let mut output = Vec::new();
+    super::render::render_concise(projection, &mut output).unwrap();
+    String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .next()
+        .expect("head line")
+        .to_string()
+}
+
+fn verbose_head(projection: &super::input::Projection) -> String {
+    let mut output = Vec::new();
+    super::render::render_verbose(projection, &mut output).unwrap();
+    String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .next()
+        .expect("head line")
+        .to_string()
+}
+
+/// A v3 `system` profile carries the enum into the same JSON
+/// property inventory uses.
+#[test]
+fn profile_system_scope_reaches_json_properties() {
+    let projection = parse_input(&profile_bytes_with_scope(Some("system"))).unwrap();
+    assert_eq!(projection.scope_note.as_deref(), Some("system"));
+    let document = super::render::render_json(&projection);
+    assert_eq!(
+        json_property(&document, "p11scope:scope").as_deref(),
+        Some("system")
+    );
+}
+
+/// A v3 `cgroup` profile names its scope in the normal, verbose
+/// and quiet text heads.
+#[test]
+fn profile_cgroup_scope_reaches_every_text_head() {
+    let projection = parse_input(&profile_bytes_with_scope(Some("cgroup"))).unwrap();
+    assert_eq!(projection.scope_note.as_deref(), Some("cgroup"));
+    assert!(
+        concise_head(&projection).contains("(scope cgroup)"),
+        "concise names cgroup"
+    );
+    assert!(
+        verbose_head(&projection).contains("(scope cgroup)"),
+        "verbose names cgroup"
+    );
+    let _quiet = crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Quiet);
+    let mut output = Vec::new();
+    super::render::render_concise(&projection, &mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(
+        !text.contains(crate::cli::VERBOSE_HINT),
+        "quiet mode is on: {text}"
+    );
+    assert!(
+        text.lines()
+            .next()
+            .expect("head line")
+            .contains("(scope cgroup)"),
+        "quiet names cgroup: {text}"
+    );
+}
+
+/// Every saved v3 `pid` profile keeps the bare enum in JSON and
+/// text: no PID number, no caller path, still capture-global.
+#[test]
+fn saved_pid_profiles_keep_the_enum_without_a_target() {
+    for (name, bytes) in [
+        ("signer071", PROFILE071),
+        ("plain071", PROFILE071_PLAIN),
+        ("profile072", PROFILE072),
+    ] {
+        let source: Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(source["capture"]["scope"], "pid", "{name} declares pid");
+        let caller_exe = source["capture"]["caller"]["exe"]
+            .as_str()
+            .expect("pid fixture names its caller");
+        assert!(!caller_exe.is_empty(), "{name} caller is nontrivial");
+        let projection = parse_input(bytes).unwrap();
+        assert_eq!(projection.scope_note.as_deref(), Some("pid"), "{name}");
+        assert!(
+            projection.applications.is_empty(),
+            "{name} stays capture-global"
+        );
+        assert!(projection.profile_note.is_some(), "{name} keeps its note");
+        let document = super::render::render_json(&projection);
+        assert_eq!(
+            json_property(&document, "p11scope:scope").as_deref(),
+            Some("pid"),
+            "{name} json names only pid"
+        );
+        let rendered = serde_json::to_string(&document).unwrap();
+        assert!(
+            !rendered.contains(caller_exe),
+            "{name} publishes no caller path"
+        );
+        assert!(
+            concise_head(&projection).contains("(scope pid)"),
+            "{name} concise names pid"
+        );
+        assert!(
+            verbose_head(&projection).contains("(scope pid)"),
+            "{name} verbose names pid"
+        );
+    }
+}
+
+/// Scope alone never changes the component graph: the cgroup and
+/// system twins differ only in the scope property.
+#[test]
+fn profile_scope_twins_differ_only_in_scope() {
+    let left = parse_input(&profile_bytes_with_scope(Some("cgroup"))).unwrap();
+    let right = parse_input(&profile_bytes_with_scope(Some("system"))).unwrap();
+    let mut left_json = super::render::render_json(&left);
+    let mut right_json = super::render::render_json(&right);
+    for document in [&mut left_json, &mut right_json] {
+        let properties = document["metadata"]["properties"]
+            .as_array_mut()
+            .expect("metadata properties");
+        properties.retain(|prop| prop["name"] != "p11scope:scope");
+    }
+    assert_eq!(left_json, right_json, "twins match without scope");
+    assert_eq!(
+        json_property(&super::render::render_json(&left), "p11scope:scope").as_deref(),
+        Some("cgroup")
+    );
+    assert_eq!(
+        json_property(&super::render::render_json(&right), "p11scope:scope").as_deref(),
+        Some("system")
+    );
+}
+
+/// Historical v2 and reduced v3 inputs without a scope stay
+/// unknown in JSON and every text head; nothing is guessed.
+#[test]
+fn profile_without_scope_stays_unknown_in_every_sink() {
+    let historical = serde_json::to_vec(&json!({
+        "schema": "p11scope/observed-profile/v2",
+        "capture": {
+            "mode": "profile",
+            "modules": [],
+            "start": "2026-01-02T03:04:05.001Z",
+            "end": "2026-01-02T03:04:06.010Z"
+        },
+        "mechanisms": [],
+        "evidence": {"completeness": "PARTIAL"}
+    }))
+    .unwrap();
+    let reduced = profile_bytes_with_scope(None);
+    for (name, bytes) in [
+        ("historical-v2", historical.as_slice()),
+        ("reduced-v3", reduced.as_slice()),
+    ] {
+        let projection = parse_input(bytes).unwrap();
+        assert!(projection.scope_note.is_none(), "{name} carries no scope");
+        let document = super::render::render_json(&projection);
+        assert!(
+            json_property(&document, "p11scope:scope").is_none(),
+            "{name} json has no scope property"
+        );
+        assert!(
+            concise_head(&projection).contains("(scope unknown)"),
+            "{name} concise stays unknown"
+        );
+        assert!(
+            verbose_head(&projection).contains("(scope unknown)"),
+            "{name} verbose stays unknown"
+        );
+    }
+}
+
 /// A real v0.7.1 metrics file is refused with the exact remedy.
 #[test]
 fn cbom_v071_metrics_refusal_is_exact() {

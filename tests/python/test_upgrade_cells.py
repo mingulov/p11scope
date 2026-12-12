@@ -5909,6 +5909,73 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             ["refused: cbom specVersion '1.5' is not '1.6'"],
         )
 
+    def profile_scope_case(self):
+        profile = {
+            "schema": "p11scope/observed-profile/v3",
+            "capture": {
+                "scope": "pid",
+                "start": "2026-11-25T11:14:57Z",
+                "end": "2026-11-25T11:15:00Z",
+                "modules": [{"path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so"}],
+            },
+            "evidence": {"completeness": "COMPLETE"},
+            "mechanisms": [{"mechanism": 592, "name": "CKM_SHA256"}],
+        }
+        properties = {
+            "p11scope:source_schema": "p11scope/observed-profile/v3",
+            "p11scope:scope": "pid",
+            "p11scope:window": "2026-11-25T11:14:57Z..2026-11-25T11:15:00Z (capture wall clock)",
+            "p11scope:profile_note": (
+                "profile input: mechanisms are capture-global, without caller, "
+                "usage-edge or key linkage"
+            ),
+            "p11scope:completeness": "COMPLETE",
+            "p11scope:providers": "1",
+            "p11scope:algorithms": "1",
+            "p11scope:applications": "0",
+            "p11scope:keys": "0",
+            "p11scope:object_observations": "absent",
+            "p11scope:established_source_query": "0",
+            "p11scope:established_source_creation_success": "0",
+            "p11scope:established_source_unrecorded": "0",
+            "p11scope:callers_unknown_exe": "0",
+            "p11scope:mechanisms_unnamed": "1",
+            "p11scope:mechanisms_unknown_primitive": "1",
+            "p11scope:keys_unknown_size": "0",
+            "p11scope:keys_unknown_type": "0",
+        }
+        return profile, UpgradeGate6Harness.cbom(properties)
+
+    def test_profile_cbom_scope_matches_the_declared_enum(self):
+        validation = self.gate6.artifact_validation
+        profile, document = self.profile_scope_case()
+        self.assertEqual(validation.cbom_profile_errors(document, profile), [])
+        for case in ("absent", "wrong"):
+            changed = copy.deepcopy(document)
+            props = changed["metadata"]["properties"]
+            props[:] = [prop for prop in props if prop["name"] != "p11scope:scope"]
+            if case == "wrong":
+                props.append({"name": "p11scope:scope", "value": "cgroup"})
+            with self.subTest(case=case):
+                errors = validation.cbom_profile_errors(changed, profile)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("cbom property 'p11scope:scope'", errors[0])
+        changed = copy.deepcopy(document)
+        for prop in changed["metadata"]["properties"]:
+            if prop["name"] == "p11scope:window":
+                prop["value"] = "different"
+        errors = validation.cbom_profile_errors(changed, profile)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("cbom property 'p11scope:window'", errors[0])
+
+    def test_profile_cbom_without_source_scope_rejects_an_invented_one(self):
+        validation = self.gate6.artifact_validation
+        profile, document = self.profile_scope_case()
+        del profile["capture"]["scope"]
+        errors = validation.cbom_profile_errors(document, profile)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("cbom property 'p11scope:scope'", errors[0])
+
 
 class UpgradeTestPackageTests(unittest.TestCase):
     def test_test_build_variant_never_claims_official(self):

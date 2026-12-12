@@ -496,6 +496,134 @@ fn profile_input_projects_mechanisms_without_names() {
     );
 }
 
+fn profile_with_scope(scope: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "schema": "p11scope/observed-profile/v3",
+        "capture": {
+            "mode": "profile",
+            "scope": scope,
+            "start": "2026-11-07T00:00:00Z",
+            "end": "2026-11-07T00:01:00Z",
+            "modules": [
+                {
+                    "path": "/usr/lib/softhsm/libsofthsm2.so",
+                    "dev": [8, 1],
+                    "ino": 500,
+                    "sha256": "bbbb".repeat(16),
+                    "build_id": null
+                }
+            ]
+        },
+        "evidence": {"completeness": "PARTIAL"},
+        "functions": [],
+        "mechanisms": [],
+        "sessions": {},
+        "logins": {},
+        "templates": {"operations": []},
+        "cgroups": []
+    }))
+    .unwrap()
+}
+
+fn scope_of(meta: &[(String, String)]) -> Option<&str> {
+    meta.iter()
+        .find(|(name, _)| name == "p11scope:scope")
+        .map(|(_, value)| value.as_str())
+}
+
+#[test]
+fn profile_scope_reaches_both_json_sinks() {
+    for scope in ["pid", "cgroup", "system"] {
+        let dir = tempfile::tempdir().unwrap();
+        let input = write_input(dir.path(), "profile.json", &profile_with_scope(scope));
+        let saved = dir.path().join("out.cdx.json");
+        let output = command(&input)
+            .arg("--json")
+            .arg("-o")
+            .arg(&saved)
+            .output()
+            .unwrap();
+        success(&output);
+        let stdout = output.stdout.clone();
+        assert_eq!(
+            stdout.split(|byte| *byte == b'\n').count(),
+            2,
+            "{scope}: one line"
+        );
+        assert!(stdout.ends_with(b"\n"), "{scope}: newline terminated");
+        let document: Value = serde_json::from_slice(&stdout).unwrap();
+        assert_valid(&document);
+        assert_eq!(scope_of(&metadata_properties(&document)), Some(scope));
+        let stored = std::fs::read(&saved).unwrap();
+        assert_eq!(stored, stdout, "{scope}: saved matches stdout");
+        let saved_document: Value = serde_json::from_slice(&stored).unwrap();
+        assert_valid(&saved_document);
+        assert_eq!(scope_of(&metadata_properties(&saved_document)), Some(scope));
+    }
+}
+
+#[test]
+fn profile_scope_reaches_every_text_mode() {
+    for scope in ["pid", "cgroup", "system"] {
+        let dir = tempfile::tempdir().unwrap();
+        let input = write_input(dir.path(), "profile.json", &profile_with_scope(scope));
+        let expected = format!("(scope {scope})");
+        for (mode, args) in [
+            ("normal", vec![]),
+            ("verbose", vec!["-v"]),
+            ("quiet", vec!["--quiet"]),
+        ] {
+            let output = command(&input).args(&args).output().unwrap();
+            success(&output);
+            let text = String::from_utf8(output.stdout).unwrap();
+            let head = text.lines().next().expect("head line");
+            assert!(
+                head.contains(&expected),
+                "{scope}/{mode} head names the scope: {head}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wrong_kind_inputs_preserve_the_saved_bom() {
+    let dir = tempfile::tempdir().unwrap();
+    let inventory = write_input(dir.path(), "inventory.json", CRYPTO_FIXTURE);
+    let saved = dir.path().join("out.cdx.json");
+    let output = command(&inventory)
+        .arg("--json")
+        .arg("-o")
+        .arg(&saved)
+        .output()
+        .unwrap();
+    success(&output);
+    let original = std::fs::read(&saved).unwrap();
+    assert!(!original.is_empty());
+    for (kind, schema) in [
+        ("metrics", "p11scope/observed-profile/v3-metrics"),
+        ("diff", "p11scope/inventory-diff/v1"),
+    ] {
+        let input = write_input(
+            dir.path(),
+            &format!("{kind}.json"),
+            &serde_json::to_vec(&json!({"schema": schema})).unwrap(),
+        );
+        let output = command(&input)
+            .arg("--json")
+            .arg("-o")
+            .arg(&saved)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{kind}: refused");
+        assert!(output.stdout.is_empty(), "{kind}: no JSON stdout");
+        assert_eq!(
+            std::fs::read(&saved).unwrap(),
+            original,
+            "{kind}: saved BOM preserved"
+        );
+    }
+}
+
 #[test]
 fn refuses_unusable_input_and_usage_errors() {
     let dir = tempfile::tempdir().unwrap();

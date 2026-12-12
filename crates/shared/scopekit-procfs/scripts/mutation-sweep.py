@@ -37,6 +37,21 @@ touch product sources). Run:
 deltas: baseline+dump, D, D1F, D2F, D2G, Q, M, S2, E, C);
 `--skip-src` skips batch S on a dirty tree. Exit 0 iff every mutant
 is red.
+Round-1 additions: M gains MIRRORS identity mutants (M08 port-file
+relocation, M09 same-name relocation, M10 old_line skew, M11 kind
+drift, M12 copy content drift); O is the oracle-pin batch (wrong
+file, bad line, non-canonical form); T gains the §6a port-table
+drop (T16) and a DEVTOOLS count drift (T17). `--only=A,B:i-j,C`
+runs selected batches (Q/C support `i-j` slices; one checker run
+per slice element for Q, per mutant for C). `--facts=PATH` reuses
+a dumped facts run for replay batches (the baseline green check
+still runs). Oracle-pin mutants touch lane tests, which replay
+soundly only when the edit preserves line counts (asserted).
+`--scratch-copy` runs src batches (S/S2) in a `git archive` export
+instead of a git worktree: no worktree or branch is created, and
+§0 hygiene passes vacuously in the export (the MISSING/marker
+assertions are the signal). Export P11_CALL_EXTRACT so the scratch
+run reuses the prebuilt extractor instead of a nested cargo build.
 """
 import json
 import os
@@ -50,7 +65,12 @@ LANE = "crates/shared/scopekit-procfs"
 CALLERS = f"{LANE}/CALLERS.md"
 CHECKER = f"{LANE}/scripts/check-callers.py"
 MIRRORS = f"{LANE}/MIRRORS.toml"
+ORACLE_TESTS = tuple(f"{LANE}/tests/differential_{n}.rs" for n in (
+    "maps", "metered", "misc", "mountinfo", "stat", "status"))
+PROBE_ORACLE = f"{LANE}/src/maps_read.rs"
+REPLAY_FILES = (CALLERS, MIRRORS, CHECKER) + ORACLE_TESTS + (PROBE_ORACLE,)
 FACTS = None
+SCRATCH_COPY = False
 
 
 def root():
@@ -97,17 +117,19 @@ def batch(name, mutants, cwd):
     """mutants: (id, path-rel, old, new, [markers]). One checker run.
 
     Replays the dumped facts when FACTS is set (delta mode): sound
-    because these mutants touch only the checker, CALLERS.md and
-    MIRRORS.toml, never product sources (asserted by construction:
-    every mutant path lives under LANE scripts/docs). Src batches
-    extract fresh in their own worktree.
+    because these mutants touch only the checker, CALLERS.md,
+    MIRRORS.toml and lane oracle files, never product sources
+    (asserted by construction: every mutant path is allowlisted).
+    Oracle-file mutants must preserve line counts (asserted after
+    apply): extractor spans in the replayed facts stay valid only
+    then. Src batches extract fresh in their own worktree.
     """
     os.makedirs(BACKUP_DIR, exist_ok=True)
     with open(BACKUP_META, "w", encoding="utf-8") as fh:
         fh.write(backup_head(cwd))
     backups = {}
     for _id, rel, _o, _n, _m in mutants:
-        assert rel.startswith(LANE + "/scripts/") or rel in (CALLERS, MIRRORS), \
+        assert rel.startswith(LANE + "/scripts/") or rel in REPLAY_FILES, \
             f"batch {name}: {_id} touches {rel} (facts replay unsound?)"
         p = os.path.join(cwd, rel)
         if p not in backups:
@@ -119,6 +141,13 @@ def batch(name, mutants, cwd):
     try:
         for _id, rel, old, new, _markers in mutants:
             apply(os.path.join(cwd, rel), old, new)
+        for p, text in backups.items():
+            rel = os.path.relpath(p, cwd)
+            if rel in ORACLE_TESTS or rel == PROBE_ORACLE:
+                with open(p, encoding="utf-8") as fh:
+                    now = fh.read()
+                assert now.count("\n") == text.count("\n"), \
+                    f"batch {name}: {rel} line count changed (replay unsound)"
         code, out = run_checker(cwd, facts=FACTS)
         assert code != 0, f"batch {name}: checker stayed green!"
         missing = []
@@ -310,6 +339,14 @@ T = [
      "",
      ["no R3 rule and no port anchor for `call:libc-syscall-getdents64`",
       "metered_io.rs:230"]),
+    ("T16", CHECKER,
+     'PORT_WRAPPER_DEFS = frozenset({\n    ("crates/shared/scopekit-hostenv/src/fd.rs", "open_fd_count_in"),\n})',
+     "PORT_WRAPPER_DEFS = frozenset()",
+     ["open_fd_count_in", "ambiguous attribution"]),
+    ("T17", CHECKER,
+     '    ("crates/devtools/movecheck/src/fmtnorm.rs", "resolve_from", "call:is_file"): (\n        2, "probes rustfmt candidates on PATH",',
+     '    ("crates/devtools/movecheck/src/fmtnorm.rs", "resolve_from", "call:is_file"): (\n        3, "probes rustfmt candidates on PATH",',
+     ["count drift", "fmtnorm.rs:resolve_from"]),
 ]
 
 T12 = [
@@ -698,7 +735,7 @@ AT = [
      '                        continue\n'
      '                    fail(f"unlisted libc call {dotted} at "',
      ["unlisted libc call libc.mprotect at crates/discover/src/discover.rs:2549",
-      "unlisted libc call libc.unshare at src/attach/identity_iter/tests.rs:5775"]),
+      "unlisted libc call libc.unshare at src/inspect_system.rs:1463"]),
 ]
 
 D2 = [
@@ -920,7 +957,7 @@ Q = [
 # rowed-table drops live in D1F.)
 
 
-def batch_equiv(cwd):
+def batch_equiv(cwd, select=None):
     # One checker run per mutant: green carries no markers, so a
     # combined run could not attribute a break in equivalence.
     os.makedirs(BACKUP_DIR, exist_ok=True)
@@ -928,8 +965,9 @@ def batch_equiv(cwd):
         fh.write(backup_head(cwd))
     with open(os.path.join(cwd, CHECKER), encoding="utf-8") as fh:
         pristine = fh.read()
+    todo = Q if select is None else [Q[i] for i in select]
     try:
-        for _id, rel, old, new in Q:
+        for _id, rel, old, new in todo:
             assert rel == CHECKER, f"batch Q: {_id} touches {rel}"
             apply(os.path.join(cwd, rel), old, new)
             code, out = run_checker(cwd, facts=FACTS)
@@ -937,7 +975,7 @@ def batch_equiv(cwd):
                 f"batch Q: {_id} broke equivalence:\n{out[-2000:]}"
             with open(os.path.join(cwd, rel), "w", encoding="utf-8") as fh:
                 fh.write(pristine)
-        print(f"batch Q: {len(Q)}/{len(Q)} still green (equivalent)",
+        print(f"batch Q: {len(todo)}/{len(todo)} still green (equivalent)",
               flush=True)
     finally:
         with open(os.path.join(cwd, CHECKER), "w", encoding="utf-8") as fh:
@@ -972,6 +1010,41 @@ M = [
      'copy_item = "oracle::parse_task_start"\nstate = "mirrored"',
      'copy_item = "oracle::parse_task_start"\nstate = "blocke"',
      ["bad state", "blocke"]),
+    ("M08", MIRRORS,
+     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MountinfoBound"\nold_line = 244\n',
+     'old_file = "crates/shared/scopekit-procfs/src/mountinfo.rs"\nitem = "MountinfoBound"\nold_line = 244\n',
+     ["inside the beside crate", "row 17"]),
+    ("M09", MIRRORS,
+     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MAPS_CEILING_REASON"\nold_line = 30\n',
+     'old_file = "src/records/skip.rs"\nitem = "MAPS_CEILING_REASON"\nold_line = 30\n',
+     ["pinned at line 30 but defines at 27", "row 8"]),
+    ("M10", MIRRORS,
+     'item = "overlay_row_for"\nold_line = 1002\n',
+     'item = "overlay_row_for"\nold_line = 1003\n',
+     ["defines at 1002", "disagrees with MIRRORS old_line"]),
+    ("M11", MIRRORS,
+     'copy_item = "oracle_read::MountinfoStep"\n',
+     'copy_item = "oracle_read::mountinfo_stop_parks"\n',
+     ["kind drift", "row 19"]),
+    ("M12", f"{LANE}/tests/differential_mountinfo.rs",
+     "pub const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;",
+     "pub const MAX_MOUNTINFO_BYTES: u64 = 63 * 1024 * 1024;",
+     ["content drift", "row 10"]),
+]
+
+O = [
+    ("O01", f"{LANE}/tests/differential_stat.rs",
+     "// oracle-pin: src/process.rs:2560:read_stat_bytes:def",
+     "// oracle-pin: src/discovery/engine.rs:2560:read_stat_bytes:def",
+     ["unresolved", "engine.rs:2560"]),
+    ("O02", f"{LANE}/tests/differential_stat.rs",
+     "// oracle-pin: src/process.rs:2621:stat_state_is_dead:def",
+     "// oracle-pin: src/process.rs:1:stat_state_is_dead:def",
+     ["unresolved", "src/process.rs:1"]),
+    ("O03", f"{LANE}/tests/differential_stat.rs",
+     "oracle-pin: src/process.rs:2645:stat_state_live_word:def",
+     "old-pin: src/process.rs:2645:stat_state_live_word:def",
+     ["non-canonical"]),
 ]
 
 M24_DUP_LINE = "| `crates/manifest/src/maps.rs:82` | `parse_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \\| maps::parse_maps |\n"
@@ -994,6 +1067,41 @@ def batch_dup(cwd):
             fh.write(text)
 
 
+def scratch_worktree(root, prefix):
+    """Scratch tree for src batches: `git worktree` by default,
+    `git archive` export under `--scratch-copy` (no worktree, no new
+    repo state; the clean-tree assert above makes the export equal
+    the worktree). Returns (workdir, cleanup-thunk). The export has
+    no .git, so §0 hygiene passes vacuously in scratch; the
+    MISSING/marker assertions are the signal, unaffected by hygiene.
+    """
+    work = tempfile.mkdtemp(prefix=prefix)
+    if SCRATCH_COPY:
+        archive = subprocess.run(
+            ["git", "archive", "HEAD"], cwd=root, capture_output=True,
+            check=True, timeout=300)
+        subprocess.run(["tar", "-x", "-C", work], input=archive.stdout,
+                       check=True, timeout=300)
+        return work, lambda: shutil.rmtree(work, ignore_errors=True)
+    subprocess.run(["git", "worktree", "add", "--detach", work, "HEAD"],
+                   cwd=root, check=True, capture_output=True, text=True,
+                   timeout=300)
+    return work, lambda: subprocess.run(
+        ["git", "worktree", "remove", "--force", work],
+        cwd=root, capture_output=True, timeout=300)
+
+
+def commit_scratch(work, message):
+    if SCRATCH_COPY:
+        return
+    subprocess.run(["git", "add", "-A"], cwd=work, check=True,
+                   capture_output=True, timeout=300)
+    subprocess.run(
+        ["git", "-c", "user.email=sweep@test", "-c", "user.name=sweep",
+         "commit", "-qm", message], cwd=work,
+        check=True, capture_output=True, timeout=300)
+
+
 def batch_src(root):
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True,
@@ -1007,10 +1115,7 @@ def batch_src(root):
         "cc", os.path.join(root, CHECKER))
     cc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cc)
-    work = tempfile.mkdtemp(prefix="mutsweep-")
-    subprocess.run(["git", "worktree", "add", "--detach", work, "HEAD"],
-                   cwd=root, check=True, capture_output=True, text=True,
-                   timeout=300)
+    work, cleanup = scratch_worktree(root, "mutsweep-")
     try:
         probes = [
             ("src/discovery/engine/loader_arm.rs", "maps_is_empty",
@@ -1028,12 +1133,7 @@ def batch_src(root):
             lines.insert(s, probe)
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines))
-        subprocess.run(["git", "add", "-A"], cwd=work, check=True,
-                       capture_output=True, timeout=300)
-        subprocess.run(
-            ["git", "-c", "user.email=sweep@test", "-c", "user.name=sweep",
-             "commit", "-qm", "sweep: unrowed reads"], cwd=work, check=True,
-            capture_output=True, timeout=300)
+        commit_scratch(work, "sweep: unrowed reads")
         code, out = run_checker(work)
         assert code != 0, "batch S: checker stayed green!"
         # Line numbers shift under insertion; match (file, sym, kind).
@@ -1051,8 +1151,7 @@ def batch_src(root):
                        for ln in out.splitlines()), f"batch S: no MISSING for {p} {sym}"
         print("batch S: 3/3 red (3 unrowed reads MISSING)", flush=True)
     finally:
-        subprocess.run(["git", "worktree", "remove", "--force", work],
-                       cwd=root, capture_output=True, timeout=300)
+        cleanup()
         # Importing the checker writes __pycache__; leave no dirt.
         shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),
                       ignore_errors=True)
@@ -1300,10 +1399,7 @@ def batch_src2(root):
         "cc", os.path.join(root, CHECKER))
     cc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cc)
-    work = tempfile.mkdtemp(prefix="mutsweep2-")
-    subprocess.run(["git", "worktree", "add", "--detach", work, "HEAD"],
-                   cwd=root, check=True, capture_output=True, text=True,
-                   timeout=300)
+    work, cleanup = scratch_worktree(root, "mutsweep2-")
     try:
         probes = [
             ("src/discovery/engine/loader_arm.rs", "maps_is_empty",
@@ -1358,12 +1454,7 @@ def batch_src2(root):
         os.makedirs(os.path.dirname(sib), exist_ok=True)
         with open(sib, "w", encoding="utf-8") as fh:
             fh.write(S2_SIBLING)
-        subprocess.run(["git", "add", "-A"], cwd=work, check=True,
-                       capture_output=True, timeout=300)
-        subprocess.run(
-            ["git", "-c", "user.email=sweep@test", "-c", "user.name=sweep",
-             "commit", "-qm", "sweep2: unrowed syn reads + stale wrapper"], cwd=work,
-            check=True, capture_output=True, timeout=300)
+        commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"
         for p, sym, kind in [w for (_r, _f, _p, w) in probes]:
@@ -1434,13 +1525,12 @@ def batch_src2(root):
               "1 unlisted-nix + 1 fail-only + "
               "4 cfg-absence + 1 attr-absence)", flush=True)
     finally:
-        subprocess.run(["git", "worktree", "remove", "--force", work],
-                       cwd=root, capture_output=True, timeout=300)
+        cleanup()
         shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),
                       ignore_errors=True)
 
 
-def batch_cargo(root):
+def batch_cargo(root, select=None):
     p11 = os.environ.get("P11_LOCK", "/home/user/src/m/p11scope-ws/muse/bin/p11-lock")
     mutants = [
         ("C1", f"{LANE}/src/proc_dir.rs",
@@ -1459,11 +1549,15 @@ def batch_cargo(root):
     os.makedirs(BACKUP_DIR, exist_ok=True)
     with open(BACKUP_META, "w", encoding="utf-8") as fh:
         fh.write(backup_head(root))
-    for _id, rel, old, new, markers in mutants:
+    todo = mutants if select is None else [mutants[i] for i in select]
+    for _id, rel, old, new, markers in todo:
         p = os.path.join(root, rel)
         with open(p, encoding="utf-8") as fh:
             text = fh.read()
         assert text.count(old) == 1, f"{_id}: pattern not unique"
+        with open(os.path.join(BACKUP_DIR, rel.replace("/", "_")),
+                  "w", encoding="utf-8") as fh:
+            fh.write(text)
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, new))
         try:
@@ -1531,9 +1625,68 @@ def batch_emit_closed(cwd):
     print("batch E: 1/1 red (pristine refuses broken facts)", flush=True)
 
 
+def parse_only(spec):
+    """`A,B:i-j,C:k` -> [(name, select|None)]; ranges are inclusive."""
+    out = []
+    for part in spec.split(","):
+        part = part.strip()
+        assert part, "empty --only element"
+        if ":" in part:
+            name, rng = part.split(":", 1)
+            if "-" in rng:
+                lo, hi = rng.split("-", 1)
+                sel = list(range(int(lo), int(hi) + 1))
+            else:
+                sel = [int(rng)]
+            out.append((name.strip(), sel))
+        else:
+            out.append((part, None))
+    return out
+
+
+def run_selected(cwd, selection):
+    lists = {"F1": F1, "R3": R3, "G": G, "T": T, "T12": T12, "D1": D1,
+             "D1F": D1F, "D1F9": d1f9_mutants(cwd), "AT": AT, "D2": D2,
+             "D2F": D2F, "D2G": D2G, "M": M, "O": O}
+    ran = []
+    for name, select in selection:
+        if name in lists:
+            mutants = lists[name]
+            if select is not None:
+                mutants = [mutants[i] for i in select]
+                name = f"{name}:{select[0]}-{select[-1]}"
+            batch(name, mutants, cwd)
+        elif name == "Q":
+            batch_equiv(cwd, select)
+        elif name == "DUP":
+            assert select is None, "DUP takes no slice"
+            batch_dup(cwd)
+        elif name == "E":
+            assert select is None, "E takes no slice"
+            batch_emit_closed(cwd)
+        elif name == "C":
+            batch_cargo(cwd, select)
+        elif name == "S":
+            assert select is None, "S takes no slice"
+            batch_src(cwd)
+        elif name == "S2":
+            assert select is None, "S2 takes no slice"
+            batch_src2(cwd)
+        else:
+            raise AssertionError(f"unknown batch {name}")
+        ran.append(name)
+    print(f"sweep: selected batches red: {' '.join(ran)}")
+
+
 def main():
+    global FACTS, SCRATCH_COPY
     cwd = root()
     delta_only = "--delta-only" in sys.argv[1:]
+    SCRATCH_COPY = "--scratch-copy" in sys.argv[1:]
+    only_spec = next((a.split("=", 1)[1] for a in sys.argv[1:]
+                      if a.startswith("--only=")), None)
+    facts_arg = next((a.split("=", 1)[1] for a in sys.argv[1:]
+                      if a.startswith("--facts=")), None)
     # Crash recovery: backups are keyed by HEAD. If HEAD moved since the
     # backup (committed work, not mutants), or the backups predate the
     # keying, they are stale and must be discarded, never restored over
@@ -1545,7 +1698,9 @@ def main():
     if os.path.isdir(BACKUP_DIR) and meta_head != backup_head(cwd):
         print("discarding stale sweep backups (HEAD moved since)")
         shutil.rmtree(BACKUP_DIR, ignore_errors=True)
-    for rel in (CALLERS, CHECKER, MIRRORS):
+    recover = ((CALLERS, CHECKER, MIRRORS) + ORACLE_TESTS
+               + (PROBE_ORACLE, f"{LANE}/src/proc_dir.rs"))
+    for rel in recover:
         bp = os.path.join(BACKUP_DIR, rel.replace("/", "_"))
         if os.path.isfile(bp):
             with open(bp, encoding="utf-8") as fh:
@@ -1556,7 +1711,33 @@ def main():
                 print(f"restoring {rel} from a previous interrupted run")
                 with open(os.path.join(cwd, rel), "w", encoding="utf-8") as fh:
                     fh.write(bak)
-    global FACTS
+    if only_spec is not None:
+        selection = parse_only(only_spec)
+        replay = {"F1", "R3", "G", "T", "T12", "D1", "D1F", "D1F9",
+                  "AT", "D2", "D2F", "D2G", "M", "O", "Q"}
+        # Fresh-only selections (S/S2/DUP/E/C) never touch FACTS and
+        # self-guard (clean-tree or pattern asserts); skip the baseline
+        # run so a scratch export plus fresh extraction fits one call.
+        if not any(name in replay for name, _sel in selection):
+            run_selected(cwd, selection)
+            return
+        if facts_arg is not None:
+            FACTS = facts_arg
+            code, _out = run_checker(cwd, facts=FACTS)
+            assert code == 0, \
+                "tree must be green before the sweep (restore leftovers?)"
+        else:
+            FACTS = os.path.join(tempfile.mkdtemp(prefix="mutsweep-facts-"),
+                                 "facts.json")
+            code, _out = run_checker(cwd, dump=FACTS)
+            assert code == 0, \
+                "tree must be green before the sweep (restore leftovers?)"
+        try:
+            run_selected(cwd, selection)
+        finally:
+            if facts_arg is None:
+                shutil.rmtree(os.path.dirname(FACTS), ignore_errors=True)
+        return
     if delta_only:
         FACTS = os.path.join(tempfile.mkdtemp(prefix="mutsweep-facts-"), "facts.json")
         code, _out = run_checker(cwd, dump=FACTS)

@@ -70,9 +70,12 @@ by `stride_is_the_one_64`, the D8 oracle-backed corpus, and the
 ### Shift-volume mutants (fix round 2)
 
 Index compaction charges one unit per visit plus two units per swap
-(each swap relocates two entries); every move is pre-debited and
-resumable, so no pass hides a whole-tail shift. Drops require
-`MemoryOnly` (see the guard row below).
+(each swap relocates two entries), paid in unit steps across passes:
+a pass with any positive credit either decides an element or pays
+toward the owed move, so an owed move never starves a one-unit
+credit. Every move is pre-debited and resumable, so no pass hides a
+whole-tail shift. Drops require `MemoryOnly` (see the guard row
+below).
 
 | Mutant | Site | Killing test(s) | Result |
 |---|---|---|---|
@@ -155,6 +158,38 @@ killed.
 | M-X10: `spend_after` `saturating_sub` → `wrapping_sub` | `credit.rs` post-debit | `credit_matches_its_model_on_random_sequences` (wrapped `remaining`) | KILLED (exit 101) |
 | M-X12: unbounded `remaining` sentinel → 0 | `credit.rs` readout | `unbounded_credits_never_refuse_random_spends` (`0` vs `u32::MAX`) | KILLED (exit 101) |
 
+### Batch R1 — visit driver, strict guards, unit-step moves (fix round)
+
+Base `019a9d0a6`. Same protocol as batch X6 (one targeted test per
+mutant through `p11-lock`, `--exact` except the two hook-set runs,
+byte-identical restore verified by `cmp`). 11 mutants, 11 killed, 0
+survivors. The planted bypasses below ran as separate red
+demonstrations with the same restore discipline.
+
+| Mutant | Site | Killing test(s) | Result |
+|---|---|---|---|
+| M-RX1: fire removed from `Visits::one` | `metered.rs` visit choke | all 13 metered hook tests (`hook` filter: 13 failed, 3 non-metered passed) | KILLED (exit 101) |
+| M-RX2: fire before debit in `Visits::one` | `metered.rs` fire order | exactly the 7 order tests (walk per-pass, scan/scan_mut yielded, 4 retain yielded; 9 passed) | KILLED (exit 101) |
+| M-RX3: second fire added in `scan` | `metered.rs` single fire | `api_guards::metered_visits_go_through_the_paid_helper` (R2: 2 fires) | KILLED (exit 101) |
+| M-RX4: `Paid::exhausted` always false | `metered.rs` yield report | `scan_yields_without_visiting_past_the_spent_unit` (Completed vs Yielded) | KILLED (exit 101) |
+| M-RX5: `Paid::next` skips the debit | `metered.rs` paid iteration | `scan_visits_in_order_and_charges_one_per_entry` (spent 0 vs 3) | KILLED (exit 101) |
+| M-X7 rerun: `#[inline]` removed from `io` | `credit.rs` inline pin | `api_guards::hot_primitives_are_inline` (strict attribute check) | KILLED (exit 101) |
+| M-RX12: pinned debt count 6 → 7 | `sites.rs` count pin | `sites::tests::site_lists_pin_their_row_counts` (`left: 6, right: 7`) | KILLED (exit 101) |
+| M-RX8: vec swap lands after 1 paid unit | `metered.rs` move price | `retain_vec_twin_order_kept_over_passes` (undercharged totals) | KILLED (exit 101) |
+| M-RX8b: deque swap lands after 1 paid unit | `metered.rs` move price | `deque_retain_finishes_on_one_unit_credits` (6 passes vs 8) | KILLED (exit 101) |
+| M-RX9: owed move forgotten on yield | `metered.rs` partial payment | `vec_retain_finishes_on_one_unit_credits` (spending starvation, cap trips) | KILLED (exit 101) |
+| M-RX10: owed move never decremented | `metered.rs` partial payment | `vec_retain_finishes_on_one_unit_credits` (spending starvation, cap trips) | KILLED (exit 101) |
+
+Planted red demonstrations (guard proves the bypass unwritable):
+
+| Plant | Site | Guard rule | Result |
+|---|---|---|---|
+| P-R1: `scan_count_unmetered_planted` via `scan_iter` | new `Metered` method | R1 names the fn and the `.scan_iter(` line | RED (exit 101) |
+| P-R1b: `planted_accessor` (no iteration) | new `Metered` method | R4 method-set mismatch | RED (exit 101) |
+| P-R2: `count_index_loop_planted` via `for` + indexing | new `Metered` method | R3 loop without the driver | RED (exit 101) |
+| P-R3: `#[inline]` only in a doc comment | `credit.rs` `io` | strict attribute check | RED (exit 101) |
+| P-R3b control: `#[inline]` in docs AND present | `credit.rs` `io` | strict attribute check | GREEN (exit 0, no false positive) |
+
 ## Mapped (not executed): every remaining guard has its test
 
 | Class / site | Killing test |
@@ -229,6 +264,7 @@ committed).
 - `retain_vec_twin_order_kept_over_passes`: 130 elements / 64-unit passes; asserts 5 passes, exact-once decisions, 302 debits (130 visits + 86 swaps × 2), kept order exactly preserved.
 - `retain_vec_long_tail_twin_moves_are_charged_per_stride`: 5000 elements with a 4997-move tail / 64-unit passes; asserts exactly 14994 debited (5000 visits + 4997 swaps × 2), exact-once decisions, exact kept order, and passes within the principled [ceil(U/64), floor(U/63)+1] bounds. No pass hides a whole-tail shift.
 - `retain_set_and_deque_complete_over_passes`: 70 elements / 64-unit passes over both remaining containers (exact debit totals: 70 and 138).
+- `vec_retain_finishes_on_one_unit_credits` + `deque_retain_finishes_on_one_unit_credits`: `[0, 1, 2, 3]` keeping odds on fresh one-unit credits; assert completion in exactly 8 passes, 8 units spent (4 visits plus 2 moves at 2 units), and kept order `[1, 3]`. Pins the minimum-credit progress contract.
 - Every twin loop carries a pass cap, so a no-progress mutant fails instead of hanging.
 
 ## Executed edits (replayable)

@@ -258,7 +258,9 @@ pinned by a differential test:
    entries are always decided in their own pass, so none is
    double-charged, and decided moves are never re-decided. One unit
    per visit plus, per placed element, two units per swap (both
-   entries relocate) — no pass hides a whole-tail shift. Index sweeps
+   entries relocate), paid in unit steps across passes so a pass with
+   any positive credit makes progress — no pass hides a whole-tail
+   shift and no owed move starves a one-unit credit. Index sweeps
    hold mid-compaction state between passes (appending is safe; any
    other use or abandonment is a logic error) and truncate only at
    completion. All four retains require [`MemoryOnly`] values, since

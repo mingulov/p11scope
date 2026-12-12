@@ -844,16 +844,25 @@ fn doc_paths_exist() {
     assert!(failures.is_empty(), "path failures:\n{}", failures.join("\n"));
 }
 
+/// Oracle cut drift check, pure over the build text so the sweep
+/// can plant a drifted table directly.
+fn oracle_cuts_present(build: &str, spans: &[(usize, usize)]) -> Vec<String> {
+    let mut missing = Vec::new();
+    for (start, end) in spans {
+        if !build.contains(&format!("({start}, {end})")) {
+            missing.push(format!(
+                "build.rs cut table drifted from ORACLE_SPANS {start}-{end}"
+            ));
+        }
+    }
+    missing
+}
+
 #[test]
 fn oracle_cuts_match_build_table() {
     let build = std::fs::read_to_string(crate_dir().join("oracle/build.rs")).expect("build.rs");
-    for (start, end) in ORACLE_SPANS {
-        let needle = format!("({start}, {end})");
-        assert!(
-            build.contains(&needle),
-            "build.rs cut table drifted from ORACLE_SPANS {start}-{end}"
-        );
-    }
+    let missing = oracle_cuts_present(&build, ORACLE_SPANS);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
 #[test]
@@ -1196,6 +1205,157 @@ fn negative_malformed_fence_row() {
     let errors = parse_fences(&docs).expect_err("malformed row must RED");
     assert_eq!(errors.len(), 1, "want exactly the format: {errors:?}");
     assert!(errors[0].contains("5 tab columns"), "wrong error: {}", errors[0]);
+}
+
+#[test]
+fn negative_fn_only_suffix() {
+    // A struct and a fn may share a name (different namespaces): the
+    // bare path is ambiguous and `()` selects the fn.
+    let parsed = resolve_file("struct Twin;\nfn Twin() {}\n").expect("snippet parses");
+    let err = resolve_path(&parsed, "Twin").expect_err("twin namespaces are ambiguous");
+    assert!(err.contains("2 matches"), "wrong error: {err}");
+    let only = resolve_path(&parsed, "Twin()").expect("suffix selects the fn");
+    assert_eq!(only.kind, "fn");
+}
+
+#[test]
+fn negative_bad_sha_cell() {
+    let docs = vec![(
+        "X.md".to_owned(),
+        "```items\nsrc/x.rs\tuser\tZZZ\t-\trole\n```\n".to_owned(),
+    )];
+    let errors = parse_fences(&docs).expect_err("bad sha must RED");
+    assert_eq!(errors.len(), 1, "want exactly the sha: {errors:?}");
+    assert!(errors[0].contains("bad sha"), "wrong error: {}", errors[0]);
+}
+
+#[test]
+fn negative_bad_claim_cell() {
+    let docs = vec![(
+        "X.md".to_owned(),
+        format!("```items\nsrc/x.rs\tuser\t{ZERO_SHA}\t9bad\trole\n```\n"),
+    )];
+    let errors = parse_fences(&docs).expect_err("bad claim must RED");
+    assert_eq!(errors.len(), 2, "want the cell and empty-list errors: {errors:?}");
+    assert!(errors.iter().all(|e| e.contains("bad claim")));
+}
+
+#[test]
+fn negative_bad_role_cell() {
+    let docs = vec![(
+        "X.md".to_owned(),
+        format!("```items\nsrc/x.rs\tuser\t{ZERO_SHA}\t-\t`code`\n```\n"),
+    )];
+    let errors = parse_fences(&docs).expect_err("bad role must RED");
+    assert_eq!(errors.len(), 1, "want exactly the role: {errors:?}");
+    assert!(errors[0].contains("bad role"), "wrong error: {}", errors[0]);
+}
+
+#[test]
+fn negative_bad_file_cell() {
+    let docs = vec![(
+        "X.md".to_owned(),
+        format!("```items\nsrc/x y.rs\tuser\t{ZERO_SHA}\t-\trole\n```\n"),
+    )];
+    let errors = parse_fences(&docs).expect_err("bad file must RED");
+    assert_eq!(errors.len(), 1, "want exactly the file: {errors:?}");
+    assert!(errors[0].contains("bad file"), "wrong error: {}", errors[0]);
+}
+
+#[test]
+fn negative_bad_item_cell() {
+    let docs = vec![(
+        "X.md".to_owned(),
+        format!("```items\nsrc/x.rs\tmy item\t{ZERO_SHA}\t-\trole\n```\n"),
+    )];
+    let errors = parse_fences(&docs).expect_err("bad item must RED");
+    assert_eq!(errors.len(), 1, "want exactly the item: {errors:?}");
+    assert!(errors[0].contains("bad item"), "wrong error: {}", errors[0]);
+}
+
+#[test]
+fn negative_defining_file_skipped() {
+    // Self-uses inside a defining file are ported surface, not
+    // consumers: the reverse walk never reports them.
+    let files = vec![(
+        "src/scope/inventory_cgroup.rs".to_owned(),
+        "fn user() {\n let control = CollectionControl::new();\n}\n".to_owned(),
+    )];
+    let names: BTreeSet<String> = ["CollectionControl".to_owned()].into_iter().collect();
+    let (hits, failures) = collect_hits(&files, &names);
+    assert!(failures.is_empty(), "collect must be clean: {failures:?}");
+    assert!(hits.is_empty(), "defining file must not hit: {hits:?}");
+}
+
+#[test]
+fn negative_nested_fence() {
+    let docs =
+        vec![("X.md".to_owned(), "```items\n```items\n```\n".to_owned())];
+    let errors = parse_fences(&docs).expect_err("nested fence must RED");
+    assert!(errors.iter().any(|e| e.contains("nested")), "want nested: {errors:?}");
+}
+
+#[test]
+fn negative_unterminated_fence() {
+    let docs = vec![("X.md".to_owned(), "```items\nsrc/x.rs\ta\tb\tc\td\n".to_owned())];
+    let errors = parse_fences(&docs).expect_err("unterminated fence must RED");
+    assert!(errors.iter().any(|e| e.contains("unterminated")), "want open: {errors:?}");
+}
+
+#[test]
+fn negative_tripwire_wiring_reports_gap() {
+    // A planted attribution gap (real tokens, empty attribution) must
+    // fire through the wiring, not just the pure predicate.
+    let text = "fn user() {\n let control = CollectionControl::new();\n}\n";
+    let resolved = ResolvedFile { items: BTreeMap::new(), use_idents: BTreeSet::new() };
+    let failures = tripwire_failures("src/snippet.rs", text, &resolved);
+    assert_eq!(failures.len(), 1, "want exactly the tripwire: {failures:?}");
+    assert!(failures[0].contains("tripwire fired"), "wrong error: {}", failures[0]);
+}
+
+#[test]
+fn negative_oracle_cut_drifted() {
+    let build = "const SPANS: &[(usize, usize)] = &[(13, 259)];\n";
+    let missing = oracle_cuts_present(build, ORACLE_SPANS);
+    assert_eq!(missing.len(), 1, "want exactly the drifted span: {missing:?}");
+    assert!(missing[0].contains("424-671"), "wrong error: {}", missing[0]);
+}
+
+#[test]
+fn negative_unclosed_backtick() {
+    let docs = vec![("X.md".to_owned(), "uses `CollectionControl today\n".to_owned())];
+    let names: BTreeSet<String> = ["CollectionControl".to_owned()].into_iter().collect();
+    let failures = mention_failures(&docs, &[], &names);
+    assert_eq!(failures.len(), 1, "want exactly the unclosed run: {failures:?}");
+    assert!(failures[0].contains("unclosed"), "wrong error: {}", failures[0]);
+}
+
+#[test]
+fn negative_unterminated_code_fence() {
+    let docs = vec![("X.md".to_owned(), "```sh\necho hi\n".to_owned())];
+    let root = workspace_root();
+    let failures = path_failures(&root, &crate_dir(), &docs);
+    assert_eq!(failures.len(), 1, "want exactly the fence: {failures:?}");
+    assert!(failures[0].contains("unterminated"), "wrong error: {}", failures[0]);
+}
+
+#[test]
+fn negative_double_colon_is_not_pin() {
+    // Positive control: `Type::assoc` spans are names, never line pins.
+    let root = workspace_root();
+    let docs = vec![("X.md".to_owned(), "see `Type::assoc` here\n".to_owned())];
+    assert!(path_failures(&root, &crate_dir(), &docs).is_empty());
+}
+
+#[test]
+fn unit_top_level_public_forms() {
+    let found = resolve::top_level_public(
+        "pub struct A;\npub(crate) struct B;\npub(super) struct C;\nstruct D;\n",
+    )
+    .expect("snippet parses");
+    let names: BTreeSet<String> =
+        ["A", "B", "C"].into_iter().map(str::to_owned).collect();
+    assert_eq!(found, names);
 }
 
 #[test]

@@ -978,7 +978,7 @@ impl Presentation {
             let counted = matches!(coverage, UseCoverage::Counted { .. });
             let active = counted
                 && match basis {
-                    ActivityBasis::PerPass => edge.entry_rose_since_previous_pass,
+                    ActivityBasis::PerPass => registry.entry_rose_this_pass(edge),
                     ActivityBasis::Recency { now_ns, window_ns } => {
                         registry.entry_recent_within(edge, now_ns, window_ns)
                     }
@@ -1460,6 +1460,23 @@ pub(crate) const JOINT_REENTRY_SUBJECT: &str = "Joint key operations recovered a
 /// that reseeds onto a fresh birth after a void.
 pub(crate) const JOINT_REENTRY_COMPLETED_REASON: &str = "joint_reentry_completed";
 
+/// The subject one Joint taint-quarantine expiry discloses under:
+/// the taint lifted after its bounded pass quarantine, its tainted
+/// era's unconsumed claims pruned (named count), and fresh proof
+/// binds again (resume).
+pub(crate) const JOINT_TAINT_EXPIRED_SUBJECT: &str = "Joint taint quarantine expired; retained S1";
+
+/// The reason prefix one Joint taint-quarantine expiry discloses
+/// (the full reason appends `cause={label} pruned={n} pass={p}`;
+/// the pass keeps every expiry a fresh row, never coalesced).
+/// Contains `Tainted` so the loss vocabulary recognizes it.
+pub(crate) const JOINT_TAINT_EXPIRED_REASON: &str = "joint_taint_expired_Tainted";
+
+/// The subject one Joint uses-quorum mint discloses under: a
+/// successorless uses-only binding minted a fresh live incarnation
+/// after repeated futile re-offers, so attribution resumes.
+pub(crate) const JOINT_USES_QUORUM_SUBJECT: &str = "Joint key operations recovered on uses quorum";
+
 /// The reason only the presentation-synthesized bootstrap row carries
 /// ([`silent_bootstrap_gap`]): no retained registry recording uses it.
 /// Shared with [`is_synthetic_bootstrap_gap`] so the producer and the
@@ -1480,6 +1497,13 @@ pub(crate) fn is_synthetic_bootstrap_gap(gap: &GapView) -> bool {
         && gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT
         && gap.reason == JOINT_BIRTH_UNOFFERED_REASON
 }
+
+/// The reason the Births tail's unarmed-retry disclosure carries
+/// under [`JOINT_BIRTH_DEFERRED_SUBJECT`]: a sighted key's birth
+/// retry stayed unarmed because the router's retry table was full
+/// of live retries (the key offers its birth after a later arm).
+/// One caller-less row; its repeats count every unarmed arm.
+pub(crate) const JOINT_BIRTH_RETRY_FULL_REASON: &str = "joint_birth_deferred_retry_table_full";
 
 /// The subject a transiently refused Joint birth discloses
 /// under while its bounded re-offer is pending

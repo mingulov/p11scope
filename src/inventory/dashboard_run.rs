@@ -1264,6 +1264,7 @@ pub(super) fn run_dashboard(
             reentry.incarnations,
             reentry.taint_lifts,
             reentry.quarantine_ends,
+            reentry.uses_quorums,
         ));
         let subjects = coordinator.joint_audit_subject_diagnosis();
         display.notice(&crate::inventory_semantics::joint_audit_subjects_line(

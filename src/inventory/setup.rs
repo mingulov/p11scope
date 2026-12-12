@@ -996,6 +996,98 @@ pub(super) enum JointFinishDriver {
     Abandoned,
 }
 
+/// The terminal paths that can meet a standing Joint publication.
+/// Every one goes through [`ClassicDriver::own_terminal_joint_publications`],
+/// and each variant is built at exactly one call site (pinned by
+/// `terminal_owner_guard`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalPath {
+    /// The direct stop's settle, before any terminal commit.
+    DirectStop,
+    /// The retained run's entry, before any retained commit.
+    RetainedEntry,
+    /// The retained stuck bound's hold.
+    RetainedStuck,
+    /// A retained publication block with no seated Joint lane.
+    RetainedDispose,
+    /// The final disclosure dispatcher, before its commits.
+    FinalDispatch,
+    /// The driver's drop, after the final view.
+    Drop,
+}
+
+impl TerminalPath {
+    /// The cause a hold on this path names.
+    pub(crate) fn cause(self) -> &'static str {
+        match self {
+            TerminalPath::DirectStop
+            | TerminalPath::RetainedEntry
+            | TerminalPath::RetainedDispose => "joint finish settle bound reached",
+            TerminalPath::RetainedStuck => "retained joint publication timed out",
+            TerminalPath::FinalDispatch => "joint publication still standing at the final view",
+            TerminalPath::Drop => "joint publication still standing at teardown",
+        }
+    }
+}
+
+/// Who owns a standing Joint publication: the seated Joint lane, a
+/// winding Joint finish, or no lane at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PublicationOwner {
+    Nothing,
+    Seated,
+    Winding,
+    Orphan,
+}
+
+/// How the terminal owner left one standing publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalResolution {
+    /// Nothing stood.
+    NothingStood,
+    /// The owner's finish completed the publication.
+    Finished,
+    /// The publication was abandoned with its counted, named gap.
+    Abandoned,
+    /// A retained seated publication stays with the retained seated
+    /// commit poll, which resumes it (its stuck bound holds it).
+    SeatedCommitResumes,
+}
+
+/// The typed record of one terminal-owner pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TerminalPublicationRecord {
+    pub(crate) path: TerminalPath,
+    pub(crate) owner: PublicationOwner,
+    pub(crate) phase: crate::discovery::engine::inventory_coordinator::JointPublicationPhase,
+    pub(crate) resolution: TerminalResolution,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TERMINAL_RECORDS_FOR_TEST: std::cell::RefCell<Vec<TerminalPublicationRecord>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// Test only: the owner's arm is skipped, as a future arm that
+    /// forgets its publication would; the backstop must still resolve.
+    pub(super) static SKIP_OWNER_ARM_FOR_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The owner the arm dispatch sees: the real owner, or (test only,
+/// [`SKIP_OWNER_ARM_FOR_TEST`]) none, so the backstop is exercised.
+pub(super) fn owner_arm(owner: PublicationOwner) -> PublicationOwner {
+    #[cfg(test)]
+    if SKIP_OWNER_ARM_FOR_TEST.with(std::cell::Cell::get) {
+        return PublicationOwner::Nothing;
+    }
+    owner
+}
+
+/// Take this thread's terminal-owner records (test only).
+#[cfg(test)]
+pub(crate) fn take_terminal_records_for_test() -> Vec<TerminalPublicationRecord> {
+    TERMINAL_RECORDS_FOR_TEST.with(|records| std::mem::take(&mut *records.borrow_mut()))
+}
+
 /// One exit hold's run error and its typed cause: `overload` is set
 /// only when the held lane's terminal latch carries a typed overload
 /// cause (a staging or admission refusal, a re-arm-admittable audit-step
@@ -1160,10 +1252,16 @@ pub(super) struct SemanticStopCounts {
 }
 
 impl SemanticStopCounts {
+    /// Read the lane's lifetime counts for its stop disclosure. Every
+    /// stop path reads here before its funnel line, so this first
+    /// drains the router's undisclosed unarmed-at-cap tally into the
+    /// funnel and its counted gap row: a refusal no later Births pass
+    /// took is never lost with the lane.
     pub(super) fn read(
-        lane: &crate::inventory_semantics::AttestedSemanticLane,
+        lane: &mut crate::inventory_semantics::AttestedSemanticLane,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
     ) -> Self {
+        coordinator.drain_retry_unarmed_at_cap(lane);
         let refusals = lane.scan_refusal_counts();
         let overflow_refusals = lane.admission_overflow_refusals();
         let (collected, joined, shed, refused) = lane.semantic_stop_call_counts();
@@ -1689,6 +1787,30 @@ pub(super) fn bind_semantic_callers_inner(
     )>,
 ) {
     crate::inventory_semantics::bind_semantic_callers_inner(coordinator, lane, collected)
+}
+
+/// The wall bound of the terminal owner's settles: the finish settle
+/// backstop in production; a test may pose a shorter one for its
+/// thread.
+pub(super) fn terminal_settle_bound() -> Duration {
+    #[cfg(test)]
+    if let Some(bound) = TERMINAL_SETTLE_BOUND_FOR_TEST.with(std::cell::Cell::get) {
+        return bound;
+    }
+    crate::inventory_semantics::JOINT_FINISH_SETTLE_TIMEOUT
+}
+
+#[cfg(test)]
+thread_local! {
+    static TERMINAL_SETTLE_BOUND_FOR_TEST: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Pose this thread's terminal settle bound (`None` restores the
+/// production backstop).
+#[cfg(test)]
+pub(super) fn pose_terminal_settle_bound_for_test(bound: Option<Duration>) {
+    TERMINAL_SETTLE_BOUND_FOR_TEST.with(|cell| cell.set(bound));
 }
 
 /// Opens the native usage lane `mode` asks for. `native` that cannot start

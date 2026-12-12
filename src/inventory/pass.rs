@@ -344,9 +344,13 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         _run: &mut RetainedClassicRun<L>,
         _budget: &mut RetainedWorkBudget,
     ) -> Result<BlockDisposition> {
-        if !matches!(block, RetainedBlock::Publication)
-            || !self.semantic.as_ref().is_some_and(Self::is_joint_lane)
-        {
+        if !matches!(block, RetainedBlock::Publication) {
+            return Ok(BlockDisposition::Resolved);
+        }
+        if !self.semantic.as_ref().is_some_and(Self::is_joint_lane) {
+            // No seated Joint lane resumes it: a standing publication
+            // goes to the one terminal owner before the block resolves.
+            self.own_terminal_joint_publications(TerminalPath::RetainedDispose);
             return Ok(BlockDisposition::Resolved);
         }
         self.step_retained_joint_finish();
@@ -1007,10 +1011,12 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     /// never complete. Unbegun, published, abandoned and legacy lanes
     /// are untouched: the post-retirement hook and the terminal
     /// consume own those.
+    /// The direct stop's terminal owner pass: before any terminal
+    /// commit, a begun seated finish settles under its bound and a
+    /// winding finish steps or holds; nothing commits past a standing
+    /// publication.
     fn settle_joint_finish(&mut self) {
-        self.settle_joint_finish_with_bound(
-            crate::inventory_semantics::JOINT_FINISH_SETTLE_TIMEOUT,
-        );
+        self.own_terminal_joint_publications(TerminalPath::DirectStop);
     }
 }
 

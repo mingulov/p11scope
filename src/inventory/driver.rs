@@ -233,10 +233,13 @@ impl ClassicDriver<'_> {
         stopped: bool,
         capture_failed: bool,
     ) {
+        // Every leg below commits: no publication may still stand.
+        self.own_terminal_joint_publications(TerminalPath::FinalDispatch);
         if !stopped {
             self.commit_scan_terminal_disclosures(capture_failed);
         }
         self.commit_reclaim_stall_disclosure();
+        self.commit_retry_unarmed_disclosure();
         self.commit_settled_aggregate_disclosure();
         // Backstop: every run mode funnels here after its last
         // commit, so name any coverage latch the stop paths never
@@ -256,6 +259,20 @@ impl ClassicDriver<'_> {
             .and_then(|winding| winding.lane.as_mut());
         if let Some(lane) = retiring {
             name_latched_coverage_cause(lane, &mut warn);
+        }
+    }
+
+    /// The unarmed-retry leg of the final dispatcher: a seated lane
+    /// that never reached a stop disclosure (or armed past it) drains
+    /// its router's remaining unarmed-at-cap tally here, after every
+    /// pass ran and before the final view, as the counted gap row.
+    /// Commits only when something staged.
+    fn commit_retry_unarmed_disclosure(&mut self) {
+        let Some(lane) = self.semantic.as_mut() else {
+            return;
+        };
+        if self.coordinator.drain_retry_unarmed_at_cap(lane) {
+            self.commit_tail_disclosure("unarmed retry disclosure commit failed");
         }
     }
 
@@ -711,7 +728,7 @@ impl ClassicDriver<'_> {
         // line the Joint finish driver emits.
         let counts = self
             .semantic
-            .as_ref()
+            .as_mut()
             .map(|lane| SemanticStopCounts::read(lane, &mut *self.coordinator));
         if let Some(counts) = counts {
             let mut warn = WarnSink {
@@ -1186,6 +1203,9 @@ impl ClassicDriver<'_> {
         let publication_stood = coordinator.publication_pending();
         let frame = lane.take_joint_frame_for_abandon();
         coordinator.abandon_unfinished_joint_publication(&mut lane, frame, reason.to_string());
+        // The abandon is total over every phase: the commits below
+        // never meet a standing publication.
+        debug_assert!(!coordinator.publication_pending());
         // Name a wedged live publication on stderr: a running
         // no-progress trip fired, or the abandon above cleared a
         // standing publication. One line per hold: the trip latches
@@ -1206,7 +1226,7 @@ impl ClassicDriver<'_> {
         ) {
             warn.emit(&line);
         }
-        let counts = SemanticStopCounts::read(&lane, coordinator);
+        let counts = SemanticStopCounts::read(&mut lane, coordinator);
         // The terminal commits below can apply staged calls past
         // this disclosure: snapshot the cumulative diagnostic
         // settlement summary so the hold can re-emit it when the
@@ -1710,10 +1730,10 @@ impl ClassicDriver<'_> {
                 let retiring = self.retiring.as_mut().expect("a winding lane retires");
                 let lane = retiring
                     .winding
-                    .as_ref()
+                    .as_mut()
                     .expect("winding")
                     .lane
-                    .as_ref()
+                    .as_mut()
                     .expect("winding lane");
                 SemanticStopCounts::read(lane, &mut *self.coordinator)
             };
@@ -2605,6 +2625,336 @@ impl ClassicDriver<'_> {
         self.retiring.as_ref().map(|retiring| retiring.domain)
     }
 
+    /// Whether a retiring winding's begun Joint finish still owns an
+    /// unfinished publication: a Joint winding, not joined, its lane
+    /// present, its finish Polling, with a publication pending. Only
+    /// that finish can complete (or abandon) the publication.
+    fn winding_finish_owns_publication(&self) -> bool {
+        self.retiring
+            .as_ref()
+            .and_then(|retiring| retiring.winding.as_ref())
+            .is_some_and(|winding| {
+                winding.joint
+                    && !winding.joined
+                    && winding.lane.is_some()
+                    && matches!(winding.finish, JointFinishDriver::Polling)
+            })
+            && self.coordinator.publication_pending()
+    }
+
+    /// Who owns the standing Joint publication, if one stands: the
+    /// seated Joint lane, else a Joint winding whose lane is still
+    /// held (not joined), else no lane at all.
+    fn publication_owner(&self) -> PublicationOwner {
+        if !self.coordinator.publication_pending() {
+            return PublicationOwner::Nothing;
+        }
+        if self.semantic.as_ref().is_some_and(Self::is_joint_lane) {
+            return PublicationOwner::Seated;
+        }
+        if self
+            .retiring
+            .as_ref()
+            .and_then(|retiring| retiring.winding.as_ref())
+            .is_some_and(|winding| winding.joint && !winding.joined && winding.lane.is_some())
+        {
+            return PublicationOwner::Winding;
+        }
+        PublicationOwner::Orphan
+    }
+
+    /// The one terminal owner of a standing Joint publication (§8.6),
+    /// whoever owns it. Every terminal path calls this before it
+    /// commits ([`TerminalPath`]): the direct stop's settle, the
+    /// retained entry, the retained stuck hold and publication
+    /// block, the final dispatcher and the drop. Per owner:
+    /// - a winding finish steps on the settle cadence until it
+    ///   publishes, bounded like the seated settle (a second signal
+    ///   or the bound holds its lane); the stuck, final and drop
+    ///   paths hold it at once;
+    /// - the seated lane settles on the direct stop (its settle bound
+    ///   escalates), stays with the retained seated commit poll on
+    ///   the retained entry and block (the poll resumes it and the
+    ///   stuck bound holds it), and is held on the final and stuck
+    ///   paths;
+    /// - no owner: the coordinator abandons it ownerless.
+    ///
+    /// Holds and abandons go through the total abandon, so no arm
+    /// can leave a publication standing; a backstop abandons ownerless
+    /// whatever an arm still left, and the drop abandons without a
+    /// commit (the view is already out). Each pass leaves one typed
+    /// record.
+    pub(super) fn own_terminal_joint_publications(&mut self, path: TerminalPath) {
+        let bound = terminal_settle_bound();
+        // The record names what stood when the path reached the owner,
+        // before the direct stop's settle below may resolve it.
+        let mut entry = Some((
+            self.publication_owner(),
+            self.coordinator.joint_publication_phase(),
+        ));
+        // The direct stop settles a begun seated finish first, whether
+        // or not a publication stands: the finish (its detach included)
+        // completes before the lane stops, as it always did.
+        match path {
+            TerminalPath::DirectStop => self.settle_joint_finish_with_bound(bound),
+            TerminalPath::RetainedEntry
+            | TerminalPath::RetainedStuck
+            | TerminalPath::RetainedDispose
+            | TerminalPath::FinalDispatch
+            | TerminalPath::Drop => {}
+        }
+        // A winding and a seated owner never coexist (a lane seats only
+        // after the winding retired), but two rounds cover both if so.
+        for _ in 0..2 {
+            let (owner, phase) = entry.take().unwrap_or_else(|| {
+                (
+                    self.publication_owner(),
+                    self.coordinator.joint_publication_phase(),
+                )
+            });
+            let mut resolution = match owner_arm(owner) {
+                PublicationOwner::Nothing => TerminalResolution::NothingStood,
+                PublicationOwner::Winding => match path {
+                    TerminalPath::DirectStop
+                    | TerminalPath::RetainedEntry
+                    | TerminalPath::RetainedDispose => {
+                        self.settle_winding_joint_finish_with_bound(bound);
+                        if self.publication_owner() == PublicationOwner::Winding {
+                            // A NotBegun or Published winding the settle
+                            // loop does not step: hold it.
+                            self.hold_winding_finish_for_exit(path.cause());
+                        }
+                        self.winding_resolution()
+                    }
+                    TerminalPath::RetainedStuck | TerminalPath::FinalDispatch => {
+                        self.hold_winding_finish_for_exit(path.cause());
+                        TerminalResolution::Abandoned
+                    }
+                    TerminalPath::Drop => {
+                        self.abandon_owned_publication_at_drop(owner, path.cause());
+                        TerminalResolution::Abandoned
+                    }
+                },
+                PublicationOwner::Seated => match path {
+                    TerminalPath::DirectStop => {
+                        self.settle_joint_finish_with_bound(bound);
+                        if self.publication_owner() == PublicationOwner::Seated {
+                            self.escalate_joint_finish(path.cause());
+                        }
+                        if self.coordinator.publication_pending()
+                            || matches!(self.joint_finish, JointFinishDriver::Abandoned)
+                        {
+                            TerminalResolution::Abandoned
+                        } else {
+                            TerminalResolution::Finished
+                        }
+                    }
+                    TerminalPath::RetainedEntry | TerminalPath::RetainedDispose => {
+                        TerminalResolution::SeatedCommitResumes
+                    }
+                    TerminalPath::RetainedStuck => {
+                        self.hold_seated_lane_for_retained_stuck();
+                        TerminalResolution::Abandoned
+                    }
+                    TerminalPath::FinalDispatch => {
+                        self.escalate_joint_finish(path.cause());
+                        TerminalResolution::Abandoned
+                    }
+                    TerminalPath::Drop => {
+                        self.abandon_owned_publication_at_drop(owner, path.cause());
+                        TerminalResolution::Abandoned
+                    }
+                },
+                PublicationOwner::Orphan => {
+                    self.coordinator
+                        .abandon_ownerless_joint_publication(format!(
+                            "{}; no lane owned it",
+                            path.cause()
+                        ));
+                    TerminalResolution::Abandoned
+                }
+            };
+            // Backstop: nothing but the retained seated commit may
+            // leave a publication standing past this owner.
+            if resolution != TerminalResolution::SeatedCommitResumes
+                && self.coordinator.publication_pending()
+            {
+                self.coordinator
+                    .abandon_ownerless_joint_publication(format!(
+                        "{}; its owner left it standing",
+                        path.cause()
+                    ));
+                resolution = TerminalResolution::Abandoned;
+            }
+            // The drop runs after the final view: its abandon's gap
+            // stages with no commit left to publish it, so the
+            // operator line is its disclosure.
+            if path == TerminalPath::Drop
+                && resolution == TerminalResolution::Abandoned
+                && let Some(line) = Self::held_live_publication_line(None, true)
+            {
+                Self::warn_recorded(&mut self.display, &line);
+            }
+            let record = TerminalPublicationRecord {
+                path,
+                owner,
+                phase,
+                resolution,
+            };
+            #[cfg(test)]
+            TERMINAL_RECORDS_FOR_TEST.with(|records| records.borrow_mut().push(record));
+            #[cfg(not(test))]
+            let _ = record;
+            if resolution == TerminalResolution::SeatedCommitResumes
+                || !self.coordinator.publication_pending()
+            {
+                return;
+            }
+        }
+    }
+
+    /// How a stepped winding left its publication: abandoned when its
+    /// finish was held, else finished.
+    fn winding_resolution(&self) -> TerminalResolution {
+        let held = self
+            .retiring
+            .as_ref()
+            .and_then(|retiring| retiring.winding.as_ref())
+            .is_some_and(|winding| matches!(winding.finish, JointFinishDriver::Abandoned));
+        if held || self.coordinator.publication_pending() {
+            TerminalResolution::Abandoned
+        } else {
+            TerminalResolution::Finished
+        }
+    }
+
+    /// The drop's arm: abandon the standing publication with its
+    /// owner's lane and frame, staging the named gap without a commit
+    /// (the final view is already out) and without taking the lane:
+    /// the drop's own retention holds it as before.
+    fn abandon_owned_publication_at_drop(&mut self, owner: PublicationOwner, cause: &str) {
+        let lane = match owner {
+            PublicationOwner::Seated => self.semantic.as_mut(),
+            PublicationOwner::Winding => self
+                .retiring
+                .as_mut()
+                .and_then(|retiring| retiring.winding.as_mut())
+                .and_then(|winding| winding.lane.as_mut()),
+            PublicationOwner::Nothing | PublicationOwner::Orphan => None,
+        };
+        match lane {
+            Some(lane) => {
+                let frame = lane.take_joint_frame_for_abandon();
+                self.coordinator.abandon_unfinished_joint_publication(
+                    lane,
+                    frame,
+                    cause.to_string(),
+                );
+            }
+            None => {
+                self.coordinator
+                    .abandon_ownerless_joint_publication(cause.to_string());
+            }
+        }
+    }
+
+    /// The winding settle above with an explicit wall bound (tests
+    /// pose a short one; production passes the finish settle
+    /// backstop). The bound's gap measures total time, like the
+    /// seated settle's.
+    fn settle_winding_joint_finish_with_bound(&mut self, bound: Duration) {
+        let start = Instant::now();
+        let mut polls = 0u64;
+        while self.winding_finish_owns_publication() {
+            if self.second_signal.is_some_and(|signal| signal()) {
+                self.hold_winding_finish_for_exit("second stop during joint finish");
+                return;
+            }
+            if start.elapsed() >= bound {
+                self.coordinator.note_scope_gap(
+                    "joint finish settle bound reached".to_string(),
+                    format!(
+                        "promotion wind-down finish did not complete within {}s across {} settle polls; abandoning it for exit",
+                        start.elapsed().as_secs(),
+                        polls,
+                    ),
+                );
+                self.hold_winding_finish_for_exit("joint finish settle bound reached");
+                return;
+            }
+            let started = Instant::now();
+            let outcome = {
+                let mut warn = WarnSink {
+                    display: &mut self.display,
+                };
+                // A retiring lane never serves: its hold summary goes
+                // to a scratch, never the seated snapshot.
+                let mut scratch_summary = None;
+                let winding = self
+                    .retiring
+                    .as_mut()
+                    .and_then(|retiring| retiring.winding.as_mut())
+                    .expect("the winding checked above");
+                Self::step_begun_joint_finish_with_warn(
+                    &mut winding.lane,
+                    &mut winding.finish,
+                    &mut *self.coordinator,
+                    &mut self.joint_first_error,
+                    &mut warn,
+                    Some(&mut winding.stop_disclosed),
+                    &mut scratch_summary,
+                )
+            };
+            polls += 1;
+            if !matches!(outcome, JointStepOutcome::Stayed) {
+                return;
+            }
+            let elapsed = started.elapsed();
+            if elapsed < Duration::from_millis(10) {
+                std::thread::sleep(Duration::from_millis(10) - elapsed);
+            }
+        }
+    }
+
+    /// Hold the retiring winding's lane for exit with `cause`: the
+    /// hold abandons the unfinished publication, discloses the
+    /// winding's stop counts through its once-gate and commits; the
+    /// first error keeps. The same "held for exit" gap as a seated
+    /// escalation names a cause no machine latch named.
+    fn hold_winding_finish_for_exit(&mut self, cause: &str) {
+        let Some(winding) = self
+            .retiring
+            .as_mut()
+            .and_then(|retiring| retiring.winding.as_mut())
+        else {
+            return;
+        };
+        let Some(lane) = winding.lane.take() else {
+            return;
+        };
+        let latched = lane.joint_finish_disposition_required();
+        let finished = lane.is_finished();
+        let mut warn = WarnSink {
+            display: &mut self.display,
+        };
+        // A retiring lane never serves: its post-commit summary is
+        // dropped with the hold.
+        let (error, _) = Self::hold_joint_lane_for_exit(
+            lane,
+            &mut *self.coordinator,
+            cause,
+            "joint finish abandoned for exit",
+            &mut warn,
+            Some(&mut winding.stop_disclosed),
+        );
+        winding.finish = JointFinishDriver::Abandoned;
+        Self::keep_first_joint_error(&mut self.joint_first_error, &mut *self.coordinator, error);
+        if finished || !latched {
+            self.coordinator
+                .note_scope_gap("joint finish held for exit".to_string(), cause.to_string());
+        }
+    }
+
     /// Arm the retiring winding's stop-disclosed flag: the winding was
     /// checked above at every caller.
     pub(super) fn arm_winding_stop_disclosed(retiring: &mut Option<RetiringDomain>) {
@@ -2688,14 +3038,14 @@ impl ClassicDriver<'_> {
         let counts = {
             let retiring = self
                 .retiring
-                .as_ref()
+                .as_mut()
                 .expect("undisclosed winding checked above");
             let lane = retiring
                 .winding
-                .as_ref()
+                .as_mut()
                 .expect("undisclosed winding checked above")
                 .lane
-                .as_ref()
+                .as_mut()
                 .expect("undisclosed winding checked above");
             SemanticStopCounts::read(lane, &mut *self.coordinator)
         };
@@ -2901,6 +3251,9 @@ impl Drop for ClassicDriver<'_> {
     /// drop unjoined mid-cleanup; the stop path already recorded its
     /// gap and stop counts before the final commit.
     fn drop(&mut self) {
+        // A publication still standing at teardown abandons (named
+        // gap, no commit) before the holds below take its lane.
+        self.own_terminal_joint_publications(TerminalPath::Drop);
         if let Some(retiring) = self.retiring.as_mut()
             && let Some(winding) = retiring.winding.as_mut()
             && let Some(lane) = winding.lane.take()

@@ -678,6 +678,7 @@ pub(super) fn run_with_terminal_budget(
             reentry.incarnations,
             reentry.taint_lifts,
             reentry.quarantine_ends,
+            reentry.uses_quorums,
         ));
         let subjects = coordinator.joint_audit_subject_diagnosis();
         inventory_diagnostic(&crate::inventory_semantics::joint_audit_subjects_line(
@@ -1137,6 +1138,31 @@ impl ClassicDriver<'_> {
         if let Some(summary) = self.seated_summary.as_mut() {
             summary.status = crate::inventory_semantics::SemanticCaptureStatus::Partial;
         }
+        // A standing publication, whoever owns it, goes to the one
+        // terminal owner (a seated one through the stuck hold below);
+        // a seated lane whose commit is stuck before any publication
+        // stood is held the same way.
+        self.own_terminal_joint_publications(TerminalPath::RetainedStuck);
+        self.hold_seated_lane_for_retained_stuck();
+        self.joint_commit_pending = false;
+        self.coordinator.note_scope_gap(
+            "retained joint publication timed out".to_string(),
+            format!(
+                "the joint publication was still pending {}s after the deadline; the semantic lane was held and the report written without its latest pass",
+                stalled.as_secs(),
+            ),
+        );
+        self.warn(&format!(
+            "p11scope: the joint publication was still pending {}s after the deadline; the semantic lane is held so the report can be written",
+            stalled.as_secs(),
+        ));
+    }
+
+    /// The stuck bound's seated hold: hold the seated lane for exit
+    /// (the hold's total abandon clears its publication) and serve
+    /// the hold's post-commit summary past the handoff, marked
+    /// Partial like a conversion. No seated lane: a no-op.
+    pub(super) fn hold_seated_lane_for_retained_stuck(&mut self) {
         let mut warn = WarnSink {
             display: &mut self.display,
         };
@@ -1154,18 +1180,6 @@ impl ClassicDriver<'_> {
                 summary.status = crate::inventory_semantics::SemanticCaptureStatus::Partial;
             }
         }
-        self.joint_commit_pending = false;
-        self.coordinator.note_scope_gap(
-            "retained joint publication timed out".to_string(),
-            format!(
-                "the joint publication was still pending {}s after the deadline; the semantic lane was held and the report written without its latest pass",
-                stalled.as_secs(),
-            ),
-        );
-        self.warn(&format!(
-            "p11scope: the joint publication was still pending {}s after the deadline; the semantic lane is held so the report can be written",
-            stalled.as_secs(),
-        ));
     }
 
     /// Drain a retained run beside its driver: every 10 ms poll with
@@ -1221,6 +1235,10 @@ impl ClassicDriver<'_> {
         }
         self.coordinator
             .freeze_prearm_stop(crate::attach::monotonic_ns());
+        // The retained path skipped the stop hook: before any retained
+        // commit, a winding or ownerless publication settles or is held
+        // here. A seated one stays with the retained commit poll.
+        self.own_terminal_joint_publications(TerminalPath::RetainedEntry);
         // Name a deadline-retained pending publication: a slow drain
         // is visible instead of a silent hang.
         if run.stop_cause == Some(crate::inventory_capture::ZeroPassCause::Deadline)
@@ -1239,6 +1257,11 @@ impl ClassicDriver<'_> {
         // Start of the current continuously pending Joint commit, if
         // any; any Published, refusal or conversion resets it.
         let mut pending_since: Option<Instant> = None;
+        // Start and poll count of the current begun seated finish: the
+        // retained commit poll steps it, so the direct stop's settle
+        // bound bounds it here as well.
+        let settle_bound = terminal_settle_bound();
+        let mut finish_since: Option<(Instant, u64)> = None;
         loop {
             match outcome.into_completion() {
                 Ok(ClassicCompletion::Finalized {
@@ -1250,10 +1273,36 @@ impl ClassicDriver<'_> {
                     return (stopped, self.fold_retained_joint_error(error), zero_pass);
                 }
                 Ok(ClassicCompletion::Retained { run, error }) => {
+                    // A begun seated finish: the machine's no-progress
+                    // watchdog ends a stalled one; this total-time bound
+                    // (the direct stop's settle bound) ends one that keeps
+                    // making progress without completing.
+                    let finish_polling = matches!(self.joint_finish, JointFinishDriver::Polling)
+                        && self.semantic.as_ref().is_some_and(Self::is_joint_lane);
+                    if finish_polling {
+                        let now = Instant::now();
+                        let (since, polls) = finish_since.get_or_insert((now, 0));
+                        if now.duration_since(*since) >= settle_bound {
+                            self.coordinator.note_scope_gap(
+                                "joint finish settle bound reached".to_string(),
+                                format!(
+                                    "finish did not complete within {}s across {} retained polls; abandoning the finish for exit",
+                                    now.duration_since(*since).as_secs(),
+                                    polls,
+                                ),
+                            );
+                            self.escalate_joint_finish("joint finish settle bound reached");
+                            finish_since = None;
+                        } else {
+                            *polls += 1;
+                        }
+                    } else {
+                        finish_since = None;
+                    }
                     // The stuck bound covers every running-commit shape the
                     // fence holds, including cgroup coordinator-only pending
                     // (a tick-begun preparation with no driver flag); a
-                    // polling Joint finish keeps its own settle bound.
+                    // polling Joint finish has the settle bound above.
                     let running_commit_owed = self.semantic.is_some()
                         && (self.joint_commit_pending
                             || (self.cgroup.is_some() && self.coordinator.publication_pending()));

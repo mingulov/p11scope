@@ -1,6 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Walk limits, quotas, and the per-collection budget (stub).
+//! Walk limits, quotas, and the per-collection budget.
+//!
+//! Port of the budget section of `src/scope/inventory_cgroup.rs`.
 //!
 //! TODO(81-X6): when `scopekit-credit` joins the workspace, the work counter
 //! inside [`CgroupWalkBudget`] becomes a `Credit` field (`try_units`,
@@ -9,7 +11,8 @@
 //! the budget is a local transcription of the in-app owner.
 
 use super::control::CollectionControl;
-use super::outcome::CollectionOutcome;
+use super::outcome::{CgroupIncomplete, CollectionOutcome, checkpoint, incomplete};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Private safety ceilings, not a qualified release workload envelope.
 #[derive(Clone, Debug)]
@@ -75,21 +78,140 @@ pub struct CgroupWork {
 /// slots, but all grouping/output allocation and nonmatching parse work counts.
 /// Begin each collection with next_candidates to account its live continuation.
 pub struct CgroupWalkBudget {
-    #[allow(dead_code)]
-    limits: CgroupWalkLimits,
+    pub(crate) limits: CgroupWalkLimits,
     pub used: CgroupWork,
+    file_reads: BTreeMap<(u64, u64), usize>,
+    candidate_pids: BTreeSet<u32>,
+    pub(crate) retained_fds: usize,
+    slice_end: Option<usize>,
 }
 
 impl CgroupWalkBudget {
-    pub fn new(_limits: CgroupWalkLimits) -> Self {
-        todo!("walk port lands with the implementation commit")
+    pub fn new(limits: CgroupWalkLimits) -> Self {
+        Self {
+            limits,
+            used: CgroupWork::default(),
+            file_reads: BTreeMap::new(),
+            candidate_pids: BTreeSet::new(),
+            retained_fds: 0,
+            slice_end: None,
+        }
     }
 
     pub fn charge_work(
         &mut self,
-        _control: &CollectionControl,
-        _units: usize,
+        control: &CollectionControl,
+        units: usize,
     ) -> Result<(), CollectionOutcome> {
-        todo!("walk port lands with the implementation commit")
+        checkpoint(control)?;
+        if units > self.limits.work_units.saturating_sub(self.used.units) {
+            return Err(incomplete(CgroupIncomplete::WorkLimit));
+        }
+        if self
+            .slice_end
+            .is_some_and(|end| units > end.saturating_sub(self.used.units))
+        {
+            return Err(incomplete(CgroupIncomplete::DiscoverySlice));
+        }
+        self.used.units += units;
+        Ok(())
     }
+
+    /// Units still chargeable under the work allowance and the
+    /// discovery slice, mirroring [`Self::charge_work`]'s two bounds.
+    #[cfg(test)]
+    pub(crate) fn remaining_work_for_test(&self) -> usize {
+        let end = self.slice_end.map_or(self.limits.work_units, |end| {
+            end.min(self.limits.work_units)
+        });
+        end.saturating_sub(self.used.units)
+    }
+
+    pub(crate) fn directory(&mut self) -> Result<(), CollectionOutcome> {
+        charge(
+            &mut self.used.directories,
+            1,
+            self.limits.directories,
+            CgroupIncomplete::DirectoryLimit,
+        )
+    }
+
+    pub(crate) fn path(&mut self, bytes: usize) -> Result<(), CollectionOutcome> {
+        charge(
+            &mut self.used.path_bytes,
+            bytes,
+            self.limits.path_bytes,
+            CgroupIncomplete::PathBytesLimit,
+        )
+    }
+
+    pub(crate) fn candidate(
+        &mut self,
+        pid: u32,
+        control: &CollectionControl,
+    ) -> Result<(), CollectionOutcome> {
+        if !self.candidate_pids.contains(&pid) {
+            self.charge_work(control, 1)?;
+            charge(
+                &mut self.used.members,
+                1,
+                self.limits.members,
+                CgroupIncomplete::MemberLimit,
+            )?;
+            self.candidate_pids.insert(pid);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn fds(&mut self, count: usize) -> Result<(), CollectionOutcome> {
+        if count > self.limits.open_fds {
+            return Err(incomplete(CgroupIncomplete::FdLimit));
+        }
+        self.used.peak_open_fds = self.used.peak_open_fds.max(count);
+        Ok(())
+    }
+
+    pub(crate) fn read_len(&self, key: (u64, u64)) -> Result<usize, CollectionOutcome> {
+        let file_left = self
+            .limits
+            .file_bytes
+            .saturating_sub(self.file_reads.get(&key).copied().unwrap_or(0));
+        if file_left == 0 {
+            return Err(incomplete(CgroupIncomplete::FileBytesLimit));
+        }
+        let total_left = self
+            .limits
+            .total_bytes
+            .saturating_sub(self.used.membership_bytes);
+        if total_left == 0 {
+            return Err(incomplete(CgroupIncomplete::TotalBytesLimit));
+        }
+        Ok(super::stream::CHUNK.min(file_left).min(total_left))
+    }
+
+    pub(crate) fn read_bytes(&mut self, key: (u64, u64), bytes: usize) {
+        self.used.membership_bytes += bytes;
+        *self.file_reads.entry(key).or_default() += bytes;
+    }
+
+    pub(crate) fn slice_end(&self) -> Option<usize> {
+        self.slice_end
+    }
+
+    pub(crate) fn set_slice_end(&mut self, end: Option<usize>) {
+        self.slice_end = end;
+    }
+}
+
+fn charge(
+    used: &mut usize,
+    amount: usize,
+    limit: usize,
+    reason: CgroupIncomplete,
+) -> Result<(), CollectionOutcome> {
+    if amount > limit.saturating_sub(*used) {
+        return Err(incomplete(reason));
+    }
+    *used += amount;
+    Ok(())
 }

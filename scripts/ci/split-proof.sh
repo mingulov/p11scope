@@ -254,8 +254,8 @@ cmd_movecheck() { # every lane commit structurally changing .rs files goes throu
             NR==FNR { epoch[++epoch_count] = $0; next }
             {
                 found = 0
-                for (index = last + 1; index <= epoch_count; index++) {
-                    if (epoch[index] == $0) { found = 1; last = index; break }
+                for (pos = last + 1; pos <= epoch_count; pos++) {
+                    if (epoch[pos] == $0) { found = 1; last = pos; break }
                 }
                 if (!found) print $0
             }

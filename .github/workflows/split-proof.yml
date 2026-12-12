@@ -11,9 +11,9 @@ name: split-proof
 # toolchain, dependency reconstruction, explicit network fetch, target
 # cache); the gate steps then call scripts/ci/split-proof.sh or a short
 # inline block. Six jobs per lane tip (plan r1 9.2). The script's local
-# test hooks (SPLIT_EXTRA_FILES, SPLIT_LEDGER_TOOL, SPLIT_MOVECHECK_TOOL)
-# are refused inside the script when GITHUB_ACTIONS=true, so no step sets
-# them. Timeouts are generous because a branch's first run starts cold.
+# test hooks (SPLIT_EXTRA_FILES, SPLIT_LEDGER_TOOL) are refused inside the
+# script when GITHUB_ACTIONS=true, so no step sets them. Timeouts are
+# generous because a branch's first run starts cold.
 on:
   push:
     # task/** lanes get the same light gate: their pushes never start the
@@ -112,11 +112,14 @@ jobs:
           [ "$rows" -eq 13 ] || { echo "split-proof configs: expected 13 rows, got $rows" >&2; exit 1; }
           [ "$failed" -eq 0 ]
   # Per-commit proofs: the gate script's own lint, rustfmt, the frozen-paths
-  # stub and the movecheck stub. No compilation here, so no apt C toolchain,
-  # no bpf-linker and no target cache.
+  # stub and the movecheck split proofs. The movecheck step compiles the
+  # detached verifier, so this job repeats the pinned setup (release
+  # toolchain, apt C toolchain for worst-case build scripts, dependency
+  # reconstruction, explicit network fetch, target cache) minus the BPF
+  # toolchain and suites the userspace-only build never needs.
   movecheck:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,7 +128,31 @@ jobs:
       # without one (it never uses the small shared /tmp).
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt
-      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib libseccomp-dev llvm python3 shellcheck
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/movecheck/Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-split-movecheck-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/devtools/movecheck/Cargo.lock') }}
+      # The movecheck step anchors its lane range at the merge base with the
+      # split line; checkout fetches only the lane branch, so fetch the line
+      # as a local branch (on a fresh runner this always creates it).
+      - run: git fetch origin dev/v0.8.0-on-main:dev/v0.8.0-on-main
       - name: Lint the gate script
         shell: bash
         run: shellcheck -S error -s sh scripts/ci/split-proof.sh
@@ -158,7 +185,7 @@ jobs:
           else
             echo "split-proof frozen: STUB (no architecture/frozen-paths.txt or v0.7.3-b0 yet)"
           fi
-      - name: movecheck (stub until movecheck lands)
+      - name: Verify the lane splits are move-only
         shell: bash
         run: scripts/ci/split-proof.sh movecheck
   # Strict lib-test ledger for default and P0. List-only until

@@ -598,3 +598,119 @@ fn h8_guard_detects_planted_violations() {
     );
     assert!(h8_violations(&[exotic_wiring]).is_empty());
 }
+
+/// Refusal kinds `movecheck` prints that the split-proof refusal allowlist
+/// may name. Pinned so a tool rewording breaks loudly here and in the
+/// gate's exact match instead of silently mismatching.
+const MOVECHECK_REFUSAL_KINDS: [&str; 3] = [
+    "`#[path]` attribute in a compared file (loader unmodeled)",
+    "inline module inner attributes",
+    "use super::*; in a split root (facade provenance unprovable)",
+];
+
+/// Validate `architecture/movecheck-refusals.tsv` text: one
+/// `sha<tab>kind<tab>proof` row per line (`#` comments and blank lines
+/// skipped), full-length unique lowercase SHAs, known kinds, `path:line`
+/// proofs. Every violation names its 1-based line; empty means consistent.
+fn refusals_violations(text: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let columns: Vec<&str> = line.split('\t').collect();
+        if columns.len() != 3 {
+            violations.push(format!("line {number}: want sha<tab>kind<tab>proof"));
+            continue;
+        }
+        let (sha, kind, proof) = (columns[0], columns[1], columns[2]);
+        if sha.len() != 40
+            || !sha
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            violations.push(format!("line {number}: SHA is not 40 hex digits"));
+        } else if !seen.insert(sha.to_owned()) {
+            violations.push(format!("line {number}: duplicate SHA {sha}"));
+        }
+        if !MOVECHECK_REFUSAL_KINDS.contains(&kind) {
+            violations.push(format!("line {number}: unknown refusal kind {kind:?}"));
+        }
+        if proof.is_empty() || !proof.contains(':') {
+            violations.push(format!("line {number}: proof is not path:line"));
+        }
+    }
+    violations
+}
+
+/// The committed movecheck refusal allowlist parses: full-length unique
+/// SHAs, known refusal kinds, `path:line` proofs.
+#[test]
+fn movecheck_refusals_allowlist_is_consistent() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("architecture/movecheck-refusals.tsv"))
+        .expect("cannot read architecture/movecheck-refusals.tsv");
+    let violations = refusals_violations(&text);
+    assert!(
+        violations.is_empty(),
+        "movecheck-refusals.tsv is inconsistent:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn movecheck_refusals_guard_detects_planted_violations() {
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let good = format!(
+        "# comment\n\n{sha}\tinline module inner attributes\ttmp/muse-jobs/v080-m1-3.md:117\n"
+    );
+    assert!(refusals_violations(&good).is_empty());
+    assert_eq!(
+        refusals_violations("only\two columns\n"),
+        vec!["line 1: want sha<tab>kind<tab>proof".to_string()]
+    );
+    assert_eq!(
+        refusals_violations("a\tb\tc\td\n"),
+        vec!["line 1: want sha<tab>kind<tab>proof".to_string()]
+    );
+    assert_eq!(
+        refusals_violations("abc123\tinline module inner attributes\tx:1\n"),
+        vec!["line 1: SHA is not 40 hex digits".to_string()]
+    );
+    assert_eq!(
+        refusals_violations(
+            "g000000000000000000000000000000000000000\tinline module inner attributes\tx:1\n"
+        ),
+        vec!["line 1: SHA is not 40 hex digits".to_string()]
+    );
+    assert_eq!(
+        refusals_violations(
+            "A000000000000000000000000000000000000000\tinline module inner attributes\tx:1\n"
+        ),
+        vec!["line 1: SHA is not 40 hex digits".to_string()]
+    );
+    assert_eq!(
+        refusals_violations(&format!("{sha}\tsomething else\tx:1\n")),
+        vec!["line 1: unknown refusal kind \"something else\"".to_string()]
+    );
+    assert_eq!(
+        refusals_violations(&format!("{sha}\tinline module inner attributes\t\n")),
+        vec!["line 1: proof is not path:line".to_string()]
+    );
+    assert_eq!(
+        refusals_violations(&format!(
+            "{sha}\tinline module inner attributes\tno-colon\n"
+        )),
+        vec!["line 1: proof is not path:line".to_string()]
+    );
+    let twice = format!(
+        "{sha}\tinline module inner attributes\tx:1\n{sha}\tinline module inner attributes\tx:1\n"
+    );
+    assert_eq!(
+        refusals_violations(&twice),
+        vec![format!("line 2: duplicate SHA {sha}")]
+    );
+}

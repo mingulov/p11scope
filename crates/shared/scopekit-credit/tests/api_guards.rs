@@ -196,7 +196,7 @@ fn debug_is_manual_and_bounded() {
 /// permit-charged loops instead of silently dropping them in a sweep.
 #[test]
 fn retains_require_memory_only_values() {
-    let source = src_file("metered.rs");
+    let source = src_file("metered/inner.rs");
     let lines: Vec<&str> = source.lines().collect();
     let mut retains = 0;
     for (number, line) in lines.iter().enumerate() {
@@ -426,22 +426,31 @@ fn tokenize(source: &str) -> Vec<Tok> {
 
 /// Which item owns a function: the classification drives every rule
 /// below.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Ctx {
     Metered,
     Visits,
-    Paid,
+    Inner,
     Table,
     Other,
     Free,
 }
 
+/// Visibility of a function: bare `pub`, a restricted `pub(...)`, or
+/// private.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Vis {
+    Pub,
+    Restricted,
+    Priv,
+}
+
 /// One function with its body tokens (empty for `;`-terminated
 /// declarations).
+#[derive(Debug)]
 struct Func {
     name: String,
-    line: usize,
-    is_pub: bool,
+    vis: Vis,
     ctx: Ctx,
     body: Vec<Tok>,
 }
@@ -463,17 +472,17 @@ fn match_brace(toks: &[Tok], open: usize) -> usize {
     panic!("unbalanced braces from line {}", toks[open].line);
 }
 
-/// Whether the `fn` at `at` carries a `pub` qualifier (plain or
-/// parenthesized).
-fn has_pub(toks: &[Tok], at: usize) -> bool {
+/// Visibility of the `fn` at `at`: bare `pub`, a restricted
+/// `pub(...)`, or private.
+fn vis_of(toks: &[Tok], at: usize) -> Vis {
     if at == 0 {
-        return false;
+        return Vis::Priv;
     }
     if toks[at - 1].text == "pub" {
-        return true;
+        return Vis::Pub;
     }
     if toks[at - 1].text != ")" {
-        return false;
+        return Vis::Priv;
     }
     let mut depth = 0usize;
     let mut k = at - 1;
@@ -483,11 +492,14 @@ fn has_pub(toks: &[Tok], at: usize) -> bool {
         } else if toks[k].text == "(" {
             depth -= 1;
             if depth == 0 {
-                return k >= 1 && toks[k - 1].text == "pub";
+                if k >= 1 && toks[k - 1].text == "pub" {
+                    return Vis::Restricted;
+                }
+                return Vis::Priv;
             }
         }
         if k == 0 {
-            return false;
+            return Vis::Priv;
         }
         k -= 1;
     }
@@ -496,9 +508,8 @@ fn has_pub(toks: &[Tok], at: usize) -> bool {
 /// Parse the `fn` at `toks[at]`; returns the first index past the item.
 fn parse_fn(toks: &[Tok], at: usize, ctx: Ctx, out: &mut Vec<Func>) -> usize {
     assert_eq!(toks[at].text, "fn", "parse_fn needs fn");
-    let is_pub = has_pub(toks, at);
+    let vis = vis_of(toks, at);
     let name = toks[at + 1].text.clone();
-    let line = toks[at].line;
     // The signature ends at the first { or ; outside parens/brackets
     // (array lengths hold semicolons; signatures hold no braces).
     let mut parens = 0usize;
@@ -514,8 +525,7 @@ fn parse_fn(toks: &[Tok], at: usize, ctx: Ctx, out: &mut Vec<Func>) -> usize {
                 let end = match_brace(toks, j);
                 out.push(Func {
                     name,
-                    line,
-                    is_pub,
+                    vis,
                     ctx,
                     body: toks[j + 1..end].to_vec(),
                 });
@@ -524,8 +534,7 @@ fn parse_fn(toks: &[Tok], at: usize, ctx: Ctx, out: &mut Vec<Func>) -> usize {
             ";" if parens == 0 && squares == 0 => {
                 out.push(Func {
                     name,
-                    line,
-                    is_pub,
+                    vis,
                     ctx,
                     body: Vec::new(),
                 });
@@ -543,8 +552,8 @@ fn classify_impl(header: &[Tok]) -> Ctx {
         Ctx::Metered
     } else if words.contains(&"Visits") {
         Ctx::Visits
-    } else if words.contains(&"Paid") {
-        Ctx::Paid
+    } else if words.contains(&"Inner") {
+        Ctx::Inner
     } else if words.contains(&"Table") {
         Ctx::Table
     } else {
@@ -603,57 +612,15 @@ fn collect_funcs(toks: &[Tok]) -> Vec<Func> {
     funcs
 }
 
-/// Raw iteration spellings: constructing one without the visit driver
-/// is the bypass.
-const RAW_ITERS: [&str; 8] = [
-    "scan_iter",
-    "scan_iter_mut",
-    "range",
-    "iter",
-    "iter_mut",
-    "drain",
-    "keys",
-    "values",
-];
-
-/// `(line, spelling)` of every raw-iteration construction in `body`:
-/// `.NAME(` method calls plus bare `NAME(` calls that are neither a
-/// method call nor a `fn` declaration (catches UFCS/path forms).
-fn raw_iter_uses(body: &[Tok]) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut k = 0usize;
-    while k < body.len() {
-        if body[k].text == "."
-            && k + 2 < body.len()
-            && body[k + 2].text == "("
-            && RAW_ITERS.contains(&body[k + 1].text.as_str())
-        {
-            out.push((body[k + 1].line, format!(".{}(", body[k + 1].text)));
-            k += 3;
-            continue;
-        }
-        if k + 1 < body.len()
-            && body[k + 1].text == "("
-            && RAW_ITERS.contains(&body[k].text.as_str())
-            && !(k >= 1 && (body[k - 1].text == "." || body[k - 1].text == "fn"))
-        {
-            out.push((body[k].line, format!("{}(", body[k].text)));
-            k += 2;
-            continue;
-        }
-        k += 1;
-    }
-    out
-}
-
-/// Every whole-table visit goes through the `Visits` driver: raw
-/// container iteration is constructed only in its four constructors,
-/// the hook fires exactly once (in `Visits::one`), every looping
-/// function names the driver, and the `Metered` method set is pinned,
-/// so a new whole-table method cannot scan the inner table unmetered.
+/// The trusted core stays choked: the visit hook fires exactly once,
+/// in `Visits::one`, and the core's exact function set is pinned, so
+/// growth is a deliberate reviewed edit. Unmetered iteration itself is
+/// closed by construction (see the compile-fail proofs on `Table` and
+/// `Metered`), not by this guard: no spelling denylist is kept, since
+/// any denylist trails the language.
 #[test]
-fn metered_visits_go_through_the_paid_helper() {
-    let source = src_file("metered.rs");
+fn paid_visits_are_choked_in_the_trusted_core() {
+    let source = src_file("metered/inner.rs");
     let toks = tokenize(&source);
     let funcs = collect_funcs(&toks);
     assert!(
@@ -661,59 +628,7 @@ fn metered_visits_go_through_the_paid_helper() {
         "the structure scan found no functions to guard"
     );
 
-    // R1: raw iteration is constructed only in the driver (Table impls
-    // define it via .iter()/.iter_mut() and cannot grow: sealed trait,
-    // and trait impls hold trait methods only).
-    let mut choke: Vec<(usize, String)> = Vec::new();
-    for f in &funcs {
-        let uses = raw_iter_uses(&f.body);
-        match f.ctx {
-            Ctx::Metered | Ctx::Free | Ctx::Other | Ctx::Paid => {
-                assert!(
-                    uses.is_empty(),
-                    "metered.rs:{} ({}): raw iteration outside the Visits driver: {uses:?}",
-                    f.line,
-                    f.name,
-                );
-            }
-            Ctx::Table => {
-                for (line, what) in &uses {
-                    assert!(
-                        what == ".iter(" || what == ".iter_mut(",
-                        "metered.rs:{line} ({}): Table impl constructs {what}, not its own iterator",
-                        f.name,
-                    );
-                }
-            }
-            Ctx::Visits => choke.extend(uses),
-        }
-    }
-    let mut counts = std::collections::BTreeMap::new();
-    for (_, what) in &choke {
-        *counts.entry(what.clone()).or_insert(0usize) += 1;
-    }
-    assert_eq!(
-        counts.get(".scan_iter(").copied().unwrap_or(0),
-        1,
-        "Visits::over must be the one .scan_iter( site: {counts:?}"
-    );
-    assert_eq!(
-        counts.get(".scan_iter_mut(").copied().unwrap_or(0),
-        1,
-        "Visits::over_mut must be the one .scan_iter_mut( site: {counts:?}"
-    );
-    assert_eq!(
-        counts.get(".range(").copied().unwrap_or(0),
-        4,
-        "the two range constructors must hold all four .range( sites: {counts:?}"
-    );
-    assert_eq!(
-        choke.len(),
-        6,
-        "no other raw iteration inside the driver: {choke:?}"
-    );
-
-    // R2: the hook fires exactly once, in Visits::one.
+    // One fire, in Visits::one: moves and point operations never fire.
     let mut fires = Vec::new();
     for f in &funcs {
         for w in f.body.windows(4) {
@@ -736,105 +651,70 @@ fn metered_visits_go_through_the_paid_helper() {
         "the one fire must sit in Visits::one: {fires:?}"
     );
 
-    // R3: any looping function drives through Visits (catches
-    // hand-rolled index loops over the inner table too).
-    for f in &funcs {
-        if f.body.is_empty() {
-            continue;
-        }
-        let loops = f
-            .body
-            .iter()
-            .any(|t| t.text == "for" || t.text == "loop" || t.text == "while");
-        if loops {
-            assert!(
-                f.body.iter().any(|t| t.text == "Visits"),
-                "metered.rs:{} ({}): loop without the Visits driver",
-                f.line,
-                f.name,
-            );
-        }
-    }
-
-    // R4: the pinned method sets. A new Metered method is a deliberate
-    // reviewed edit that updates this list.
-    let mut metered: Vec<(bool, String)> = funcs
+    // Exact function set of the core: (context, visibility, name).
+    // Anything added here reaches raw containers, so it needs review
+    // plus behavioral tests before the pin may grow.
+    let mut actual: Vec<(Ctx, Vis, String)> = funcs
         .iter()
-        .filter(|f| f.ctx == Ctx::Metered)
-        .map(|f| (f.is_pub, f.name.clone()))
+        .map(|f| (f.ctx, f.vis, f.name.clone()))
         .collect();
-    metered.sort();
-    let mut expected: Vec<(bool, String)> = Vec::new();
-    for (name, times) in [
-        ("clear_memory_only", 6),
-        ("contains", 2),
-        ("contains_key", 2),
-        ("entry", 2),
-        ("first", 4),
-        ("get", 6),
-        ("get_mut", 4),
-        ("insert", 4),
-        ("is_empty", 6),
-        ("last", 2),
-        ("len", 6),
-        ("new", 1),
-        ("pop", 1),
-        ("pop_back", 1),
-        ("pop_first", 2),
-        ("pop_front", 1),
-        ("push", 1),
-        ("push_back", 1),
-        ("push_front", 1),
-        ("remove", 4),
-        ("retain", 4),
-        ("scan", 1),
-        ("scan_mut", 1),
-        ("walk", 1),
-    ] {
+    actual.sort();
+    #[allow(clippy::too_many_lines)]
+    let groups: Vec<(Ctx, Vis, &str, usize)> = vec![
+        (Ctx::Metered, Vis::Pub, "new", 1),
+        (Ctx::Metered, Vis::Pub, "scan", 1),
+        (Ctx::Metered, Vis::Pub, "scan_mut", 1),
+        (Ctx::Metered, Vis::Pub, "walk", 1),
+        (Ctx::Metered, Vis::Pub, "retain", 4),
+        (Ctx::Metered, Vis::Priv, "default", 1),
+        (Ctx::Visits, Vis::Priv, "new", 1),
+        (Ctx::Visits, Vis::Priv, "one", 1),
+        (Ctx::Free, Vis::Priv, "drive", 1),
+        (Ctx::Table, Vis::Priv, "len_inner", 6),
+        (Ctx::Table, Vis::Priv, "paid_scan", 6),
+        (Ctx::Table, Vis::Priv, "paid_scan_mut", 6),
+        (Ctx::Inner, Vis::Restricted, "len_inner", 1),
+        (Ctx::Inner, Vis::Restricted, "get", 6),
+        (Ctx::Inner, Vis::Restricted, "get_mut", 4),
+        (Ctx::Inner, Vis::Restricted, "insert", 4),
+        (Ctx::Inner, Vis::Restricted, "remove", 4),
+        (Ctx::Inner, Vis::Restricted, "entry", 2),
+        (Ctx::Inner, Vis::Restricted, "contains_key", 2),
+        (Ctx::Inner, Vis::Restricted, "contains", 2),
+        (Ctx::Inner, Vis::Restricted, "first", 4),
+        (Ctx::Inner, Vis::Restricted, "pop_first", 2),
+        (Ctx::Inner, Vis::Restricted, "last", 2),
+        (Ctx::Inner, Vis::Restricted, "push", 1),
+        (Ctx::Inner, Vis::Restricted, "pop", 1),
+        (Ctx::Inner, Vis::Restricted, "push_back", 1),
+        (Ctx::Inner, Vis::Restricted, "push_front", 1),
+        (Ctx::Inner, Vis::Restricted, "pop_back", 1),
+        (Ctx::Inner, Vis::Restricted, "pop_front", 1),
+        (Ctx::Inner, Vis::Restricted, "clear", 6),
+    ];
+    let mut expected: Vec<(Ctx, Vis, String)> = Vec::new();
+    for (ctx, vis, name, times) in groups {
         for _ in 0..times {
-            expected.push((true, name.to_string()));
+            expected.push((ctx, vis, name.to_string()));
         }
     }
-    expected.push((false, "default".to_string()));
-    expected.push((false, "fmt".to_string()));
     expected.sort();
     assert_eq!(
-        metered, expected,
-        "the Metered method set changed; a new whole-table method needs review",
-    );
-
-    let mut visits: Vec<String> = funcs
-        .iter()
-        .filter(|f| f.ctx == Ctx::Visits)
-        .map(|f| f.name.clone())
-        .collect();
-    visits.sort();
-    assert_eq!(
-        visits,
-        ["btree_from", "new", "one", "over", "over_mut", "set_from"],
-        "the Visits driver keeps exactly its six functions",
-    );
-    let mut paid: Vec<String> = funcs
-        .iter()
-        .filter(|f| f.ctx == Ctx::Paid)
-        .map(|f| f.name.clone())
-        .collect();
-    paid.sort();
-    assert_eq!(
-        paid,
-        ["exhausted", "next"],
-        "the Paid adapter keeps exactly its two functions",
+        actual, expected,
+        "the trusted core's function set changed; growth needs review",
     );
 }
 
 /// The guard's own lexer is pinned: comments (nesting block ones),
 /// strings and chars never produce tokens, and `pub(...)` qualifiers
-/// read as public. A bug here is a false green in the guard above.
+/// read as restricted. A bug here is a false green in the guard above.
 #[test]
-fn guard_tokenizer_ignores_prose_and_reads_qualifiers() {
+fn guard_tokenizer_ignores_prose_and_reads_visibility() {
     let tricky = "/* for ( scan_iter( \" /* nested { */ */ // range(\n\
          \"for scan_iter( range( while\" 'x' '\\n' r#\"loop keys(\"#\n\
-         pub(crate) fn evil() { for x in y {} }\n";
+         pub(crate) fn evil() { for x in y {} }\n\
+         pub(super) fn side() {}\n\
+         fn quiet() {}\n";
     let toks = tokenize(tricky);
     let words: Vec<&str> = toks.iter().map(|t| t.text.as_str()).collect();
     assert_eq!(
@@ -848,16 +728,14 @@ fn guard_tokenizer_ignores_prose_and_reads_qualifiers() {
             "prose token {forbidden} leaked: {words:?}"
         );
     }
-    let at = words.iter().position(|w| *w == "fn").expect("one fn");
-    assert!(has_pub(&toks, at), "pub(crate) must read as public");
+    let at = words.iter().position(|w| *w == "fn").expect("fns");
+    assert_eq!(vis_of(&toks, at), Vis::Restricted);
     let funcs = collect_funcs(&toks);
-    assert_eq!(funcs.len(), 1);
-    assert_eq!(funcs[0].name, "evil");
-    assert!(funcs[0].is_pub);
+    let vises: Vec<Vis> = funcs.iter().map(|f| f.vis).collect();
     assert_eq!(
-        raw_iter_uses(&funcs[0].body),
-        vec![],
-        "no iteration hides in the loop"
+        vises,
+        vec![Vis::Restricted, Vis::Restricted, Vis::Priv],
+        "pub(crate)/pub(super)/private must read distinctly: {funcs:?}"
     );
 }
 
@@ -866,24 +744,28 @@ fn guard_tokenizer_ignores_prose_and_reads_qualifiers() {
 /// impl blocks must not grow one.
 #[test]
 fn hash_tables_have_no_retain() {
-    let source = src_file("metered.rs");
-    let mut current: &str = "";
-    for (number, line) in source.lines().enumerate() {
-        let code = line.split("//").next().unwrap_or("");
-        if code.contains("impl<") && code.contains("Metered<") {
-            current = if code.contains("HashMap") {
-                "hashmap"
-            } else if code.contains("HashSet") {
-                "hashset"
-            } else {
-                "other"
-            };
-        }
-        if (current == "hashmap" || current == "hashset") && code.contains("pub fn retain") {
-            panic!(
-                "metered.rs:{} adds retain to an unordered table: {line}",
-                number + 1
-            );
+    for file in ["metered.rs", "metered/inner.rs"] {
+        let source = src_file(file);
+        let mut current: &str = "";
+        for (number, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if code.contains("impl<") && code.contains("Metered<") {
+                current = if code.contains("HashMap") {
+                    "hashmap"
+                } else if code.contains("HashSet") {
+                    "hashset"
+                } else {
+                    "other"
+                };
+            }
+            if (current == "hashmap" || current == "hashset")
+                && (code.contains("pub fn retain") || code.contains("fn retain"))
+            {
+                panic!(
+                    "{file}:{} adds retain to an unordered table: {line}",
+                    number + 1
+                );
+            }
         }
     }
 }

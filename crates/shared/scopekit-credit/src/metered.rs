@@ -37,18 +37,26 @@
 //!
 //! With the `test-hook` feature, every whole-table visit fires the
 //! visit hook with the pass's one-based visit number, so twins prove
-//! that no scan runs unmetered. All visits go through the private
-//! `Visits` driver (one debit plus one fire per visit), and raw
-//! container iteration is constructed only in its constructors, so a
-//! new method cannot scan the inner table unmetered. Without the
-//! feature the fires compile out and scans keep their exact current
-//! cost.
+//! that no scan runs unmetered. Without the feature the fires compile
+//! out and scans keep their exact current cost.
+//!
+//! Closure is by construction, not by review: the raw container lives
+//! in the private [`inner`](self::inner) submodule behind an opaque
+//! wrapper, and bare container values exist only there. Code out here
+//! — including any new method on [`Metered`] — can neither name the
+//! wrapper's field nor obtain a bare container to iterate, so
+//! unmetered table iteration does not compile. [`Table`] carries no
+//! raw-iteration method for the same reason: its whole-table methods
+//! are paid loops returning [`Walk`], never iterators.
+
+mod inner;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
 use crate::Clock;
 use crate::credit::{Credit, Exhausted};
+use inner::Inner;
 
 /// What one visited entry tells the walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +174,19 @@ mod sealed {
 /// in-tree tables use today. Sealed: no other container may join
 /// without a review of its visiting order and its point-operation
 /// costs.
+///
+/// The trait carries no raw-iteration method: there is deliberately no
+/// `scan_iter`, and the whole-table methods below are paid loops
+/// returning [`Walk`], never iterators. An external crate trying to
+/// iterate raw fails to compile:
+///
+/// ```compile_fail
+/// use scopekit_credit::Table;
+///
+/// let values = vec![1u32, 2u32, 3u32];
+/// // ERROR: no function or associated item named `scan_iter` in `Table`.
+/// let _ = Table::scan_iter(&values);
+/// ```
 pub trait Table: sealed::Sealed {
     /// One shared visit.
     type Item<'a>
@@ -176,342 +197,24 @@ pub trait Table: sealed::Sealed {
     type ItemMut<'a>
     where
         Self: 'a;
-    /// The container's own shared iterator, in container order.
-    type Scan<'a>: Iterator<Item = Self::Item<'a>>
-    where
-        Self: 'a;
-    /// The container's own mutable iterator, in container order.
-    type ScanMut<'a>: Iterator<Item = Self::ItemMut<'a>>
-    where
-        Self: 'a;
-
-    /// Iterate in container order.
-    fn scan_iter(&self) -> Self::Scan<'_>;
-    /// Iterate mutably in container order.
-    fn scan_iter_mut(&mut self) -> Self::ScanMut<'_>;
     /// Entry count, O(1) metadata, without charging.
     fn len_inner(&self) -> usize;
-}
-
-impl<K, V> Table for HashMap<K, V> {
-    type Item<'a>
-        = (&'a K, &'a V)
-    where
-        Self: 'a;
-    type ItemMut<'a>
-        = (&'a K, &'a mut V)
-    where
-        Self: 'a;
-    type Scan<'a>
-        = std::collections::hash_map::Iter<'a, K, V>
-    where
-        Self: 'a;
-    type ScanMut<'a>
-        = std::collections::hash_map::IterMut<'a, K, V>
-    where
-        Self: 'a;
-
-    fn scan_iter(&self) -> Self::Scan<'_> {
-        self.iter()
-    }
-
-    fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
-        self.iter_mut()
-    }
-
-    fn len_inner(&self) -> usize {
-        self.len()
-    }
-}
-
-impl<K, V> Table for BTreeMap<K, V> {
-    type Item<'a>
-        = (&'a K, &'a V)
-    where
-        Self: 'a;
-    type ItemMut<'a>
-        = (&'a K, &'a mut V)
-    where
-        Self: 'a;
-    type Scan<'a>
-        = std::collections::btree_map::Iter<'a, K, V>
-    where
-        Self: 'a;
-    type ScanMut<'a>
-        = std::collections::btree_map::IterMut<'a, K, V>
-    where
-        Self: 'a;
-
-    fn scan_iter(&self) -> Self::Scan<'_> {
-        self.iter()
-    }
-
-    fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
-        self.iter_mut()
-    }
-
-    fn len_inner(&self) -> usize {
-        self.len()
-    }
-}
-
-impl<T> Table for HashSet<T> {
-    type Item<'a>
-        = &'a T
-    where
-        Self: 'a;
-    type ItemMut<'a>
-        = &'a T
-    where
-        Self: 'a;
-    type Scan<'a>
-        = std::collections::hash_set::Iter<'a, T>
-    where
-        Self: 'a;
-    type ScanMut<'a>
-        = std::collections::hash_set::Iter<'a, T>
-    where
-        Self: 'a;
-
-    fn scan_iter(&self) -> Self::Scan<'_> {
-        self.iter()
-    }
-
-    fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
-        self.iter()
-    }
-
-    fn len_inner(&self) -> usize {
-        self.len()
-    }
-}
-
-impl<T> Table for BTreeSet<T> {
-    type Item<'a>
-        = &'a T
-    where
-        Self: 'a;
-    type ItemMut<'a>
-        = &'a T
-    where
-        Self: 'a;
-    type Scan<'a>
-        = std::collections::btree_set::Iter<'a, T>
-    where
-        Self: 'a;
-    type ScanMut<'a>
-        = std::collections::btree_set::Iter<'a, T>
-    where
-        Self: 'a;
-
-    fn scan_iter(&self) -> Self::Scan<'_> {
-        self.iter()
-    }
-
-    fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
-        self.iter()
-    }
-
-    fn len_inner(&self) -> usize {
-        self.len()
-    }
-}
-
-impl<T> Table for Vec<T> {
-    type Item<'a>
-        = &'a T
-    where
-        Self: 'a;
-    type ItemMut<'a>
-        = &'a mut T
-    where
-        Self: 'a;
-    type Scan<'a>
-        = std::slice::Iter<'a, T>
-    where
-        Self: 'a;
-    type ScanMut<'a>
-        = std::slice::IterMut<'a, T>
-    where
-        Self: 'a;
-
-    fn scan_iter(&self) -> Self::Scan<'_> {
-        self.iter()
-    }
-
-    fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
-        self.iter_mut()
-    }
-
-    fn len_inner(&self) -> usize {
-        self.len()
-    }
-}
-
-impl<T> Table for VecDeque<T> {
-    type Item<'a>
-        = &'a T
-    where
-        Self: 'a;
-    type ItemMut<'a>
-        = &'a mut T
-    where
-        Self: 'a;
-    type Scan<'a>
-        = std::collections::vec_deque::Iter<'a, T>
-    where
-        Self: 'a;
-    type ScanMut<'a>
-        = std::collections::vec_deque::IterMut<'a, T>
-    where
-        Self: 'a;
-
-    fn scan_iter(&self) -> Self::Scan<'_> {
-        self.iter()
-    }
-
-    fn scan_iter_mut(&mut self) -> Self::ScanMut<'_> {
-        self.iter_mut()
-    }
-
-    fn len_inner(&self) -> usize {
-        self.len()
-    }
-}
-
-/// The per-pass visit driver: the only path from a whole-table loop to
-/// a visit. `one` debits one unit and fires the hook for a single
-/// visit (index loops); the `over` constructors wrap a raw container
-/// iterator so each produced entry is debited and fired before it is
-/// yielded (iterator loops). Raw container iteration (`scan_iter`,
-/// `scan_iter_mut`, `range`) is constructed only in the four
-/// constructors below — the structural guard pins that — so a new
-/// whole-table method cannot iterate the inner table without debiting
-/// and firing.
-#[derive(Debug, Default)]
-struct Visits {
-    #[cfg(feature = "test-hook")]
-    fired: u64,
-}
-
-impl Visits {
-    fn new() -> Self {
-        Self {
-            #[cfg(feature = "test-hook")]
-            fired: 0,
-        }
-    }
-
-    /// Debit one unit for one visit, then fire the hook with the pass's
-    /// one-based visit number. Move payments are bare debits, not
-    /// visits (see the index retains), and never fire.
-    fn one<K: Clock>(&mut self, credit: &mut Credit<K>) -> Result<(), Exhausted> {
-        credit.try_unit()?;
-        #[cfg(feature = "test-hook")]
-        {
-            self.fired += 1;
-            crate::test_hook::fire(self.fired);
-        }
-        Ok(())
-    }
-
-    /// Paid visits over a shared full-container scan.
-    fn over<'t, 'c, C: Table, K: Clock>(
-        table: &'t C,
-        credit: &'c mut Credit<K>,
-    ) -> Paid<'c, C::Scan<'t>, K> {
-        Paid {
-            iter: table.scan_iter(),
-            credit,
-            visits: Visits::new(),
-            exhausted: false,
-        }
-    }
-
-    /// Paid visits over a mutable full-container scan.
-    fn over_mut<'t, 'c, C: Table, K: Clock>(
-        table: &'t mut C,
-        credit: &'c mut Credit<K>,
-    ) -> Paid<'c, C::ScanMut<'t>, K> {
-        Paid {
-            iter: table.scan_iter_mut(),
-            credit,
-            visits: Visits::new(),
-            exhausted: false,
-        }
-    }
-
-    /// Paid visits over a map range past `after` (`None` starts before
-    /// the first key).
-    fn btree_from<'t, 'c, K: Ord, V, C: Clock>(
-        table: &'t BTreeMap<K, V>,
-        after: Option<&K>,
-        credit: &'c mut Credit<C>,
-    ) -> Paid<'c, std::collections::btree_map::Range<'t, K, V>, C> {
-        use std::ops::Bound::{Excluded, Unbounded};
-        let range = match after {
-            Some(after) => table.range((Excluded(after), Unbounded)),
-            None => table.range(..),
-        };
-        Paid {
-            iter: range,
-            credit,
-            visits: Visits::new(),
-            exhausted: false,
-        }
-    }
-
-    /// Paid visits over a set range past `after` (`None` starts before
-    /// the first element).
-    fn set_from<'t, 'c, T: Ord, C: Clock>(
-        table: &'t BTreeSet<T>,
-        after: Option<&T>,
-        credit: &'c mut Credit<C>,
-    ) -> Paid<'c, std::collections::btree_set::Range<'t, T>, C> {
-        use std::ops::Bound::{Excluded, Unbounded};
-        let range = match after {
-            Some(after) => table.range((Excluded(after), Unbounded)),
-            None => table.range(..),
-        };
-        Paid {
-            iter: range,
-            credit,
-            visits: Visits::new(),
-            exhausted: false,
-        }
-    }
-}
-
-/// Paid whole-table iteration: each `next` debits one unit and fires
-/// the hook before yielding the entry. A spent credit ends the
-/// iteration without producing the unpaid entry, and `exhausted` tells
-/// the caller whether the shortfall or the last entry ended it.
-struct Paid<'c, I, K: Clock> {
-    iter: I,
-    credit: &'c mut Credit<K>,
-    visits: Visits,
-    exhausted: bool,
-}
-
-impl<I: Iterator, K: Clock> Paid<'_, I, K> {
-    /// Whether a spent credit (rather than the last entry) ended the
-    /// iteration.
-    fn exhausted(&self) -> bool {
-        self.exhausted
-    }
-}
-
-impl<I: Iterator, K: Clock> Iterator for Paid<'_, I, K> {
-    type Item = I::Item;
-
-    fn next(&mut self) -> Option<I::Item> {
-        let item = self.iter.next()?;
-        if self.visits.one(self.credit).is_err() {
-            self.exhausted = true;
-            return None;
-        }
-        Some(item)
-    }
+    /// Visit every entry in container order, pre-debiting one unit per
+    /// entry. [`Walk::Yielded`] at the first refusal (entries past the
+    /// spent unit are not visited), [`Walk::Stopped`] when the visitor
+    /// stops early.
+    fn paid_scan<'t, C: Clock>(
+        &'t self,
+        credit: &mut Credit<C>,
+        visit: impl FnMut(Self::Item<'t>) -> Step,
+    ) -> Walk;
+    /// Visit and change every entry in container order, pre-debiting
+    /// one unit per entry. Same yield/stop contract as [`Table::paid_scan`].
+    fn paid_scan_mut<'t, C: Clock>(
+        &'t mut self,
+        credit: &mut Credit<C>,
+        visit: impl FnMut(Self::ItemMut<'t>) -> Step,
+    ) -> Walk;
 }
 
 /// A paced table over the container `C`: the container the table uses
@@ -522,8 +225,24 @@ impl<I: Iterator, K: Clock> Iterator for Paid<'_, I, K> {
 /// therefore takes a credit. Diagnostics use the bounded `Debug` below
 /// (entry count only, O(1) metadata); whole-table copies go through a
 /// charged walk.
+///
+/// The wrapper field is private and the raw-iteration submodule is
+/// unreachable, so an external crate cannot iterate unmetered:
+///
+/// ```compile_fail
+/// use scopekit_credit::Metered;
+///
+/// let table = Metered::new(vec![1u32]);
+/// // ERROR: field `inner` of `Metered` is private.
+/// let _ = table.inner;
+/// ```
+///
+/// ```compile_fail
+/// // ERROR: `metered` (and its `inner` submodule) is private to the crate.
+/// use scopekit_credit::metered::inner;
+/// ```
 pub struct Metered<C> {
-    inner: C,
+    inner: Inner<C>,
 }
 
 impl<C: Table> std::fmt::Debug for Metered<C> {
@@ -531,71 +250,6 @@ impl<C: Table> std::fmt::Debug for Metered<C> {
         out.debug_struct("Metered")
             .field("len", &self.inner.len_inner())
             .finish_non_exhaustive()
-    }
-}
-
-impl<C> Metered<C> {
-    /// Wrap the table the site uses today.
-    pub fn new(inner: C) -> Self {
-        Self { inner }
-    }
-}
-
-impl<C: Default> Default for Metered<C> {
-    fn default() -> Self {
-        Self::new(C::default())
-    }
-}
-
-impl<C: Table> Metered<C> {
-    /// Visit every entry in container order, pre-debiting one unit per
-    /// entry. Stops with [`Walk::Yielded`] when the credit is spent
-    /// (entries past the spent unit are not visited) or
-    /// [`Walk::Stopped`] when the visitor stops early. With the
-    /// `test-hook` feature, fires the visit hook once per visited entry
-    /// with the pass's one-based visit number, after the debit.
-    pub fn scan<K: Clock>(
-        &self,
-        credit: &mut Credit<K>,
-        mut visit: impl FnMut(C::Item<'_>) -> Step,
-    ) -> Walk {
-        let mut paid = Visits::over(&self.inner, credit);
-        for item in &mut paid {
-            if matches!(visit(item), Step::Stop) {
-                return Walk::Stopped;
-            }
-        }
-        if paid.exhausted() {
-            Walk::Yielded
-        } else {
-            Walk::Completed
-        }
-    }
-
-    /// Visit and change every entry in container order, pre-debiting one
-    /// unit per entry. For idempotent visits: a yielded walk reports
-    /// [`Walk::Yielded`] without a resume position, so the retry
-    /// re-visits from the start. Resumable mutation over an ordered
-    /// table uses the `BTreeMap` `walk`; everywhere else a yielded
-    /// mutation must tolerate re-visiting its prefix. With the
-    /// `test-hook` feature, fires the visit hook once per visited entry
-    /// with the pass's one-based visit number, after the debit.
-    pub fn scan_mut<K: Clock>(
-        &mut self,
-        credit: &mut Credit<K>,
-        mut visit: impl FnMut(C::ItemMut<'_>) -> Step,
-    ) -> Walk {
-        let mut paid = Visits::over_mut(&mut self.inner, credit);
-        for item in &mut paid {
-            if matches!(visit(item), Step::Stop) {
-                return Walk::Stopped;
-            }
-        }
-        if paid.exhausted() {
-            Walk::Yielded
-        } else {
-            Walk::Completed
-        }
     }
 }
 
@@ -633,11 +287,6 @@ pub struct IndexCursor {
     owed: u8,
 }
 
-/// One placed element costs two units (both entries relocate), paid in
-/// unit steps so a pass with any positive credit makes progress: it
-/// either decides a new element or pays toward the owed move.
-const MOVE_COST: u8 = 2;
-
 impl IndexCursor {
     /// A cursor before the first element.
     pub fn new() -> Self {
@@ -652,86 +301,6 @@ impl IndexCursor {
     /// move is owed).
     pub fn position(&self) -> usize {
         self.read
-    }
-}
-
-impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
-    /// Visit entries in key order from `from`, pre-debiting one unit per
-    /// entry, and advance `from` past every visited entry. A yielded or
-    /// stopped walk resumes where it left off; a completed walk leaves
-    /// `from` past the last key, so the caller resets it for a fresh
-    /// pass. Removals happen between walks (collect-then-remove, as the
-    /// in-tree folds do), never under the visiting borrow. With the
-    /// `test-hook` feature, fires the visit hook once per visited entry
-    /// with the pass's one-based visit number, after the debit.
-    pub fn walk<C: Clock>(
-        &self,
-        from: &mut Cursor<K>,
-        credit: &mut Credit<C>,
-        mut visit: impl FnMut(&K, &V) -> Step,
-    ) -> Walk {
-        let mut paid = Visits::btree_from(&self.inner, from.position(), credit);
-        for (key, value) in &mut paid {
-            let step = visit(key, value);
-            from.after = Some(key.clone());
-            if matches!(step, Step::Stop) {
-                return Walk::Stopped;
-            }
-        }
-        if paid.exhausted() {
-            Walk::Yielded
-        } else {
-            Walk::Completed
-        }
-    }
-
-    /// Decide every entry from `from` in key order, pre-debiting one unit
-    /// per entry, dropping rejected entries and advancing `from` past
-    /// every decided entry. A yielded pass resumes where it left off, so
-    /// a table larger than one allowance finishes over passes; a
-    /// completed pass leaves `from` past the last key, so the caller
-    /// resets it for a fresh sweep. Every paid entry is decided in its
-    /// own pass, so no entry is ever double-charged. Do not insert keys
-    /// at or before the cursor between passes of one sweep. Dropped keys
-    /// and values are freed in place, so they must be [`MemoryOnly`].
-    /// With the `test-hook` feature, fires the visit hook once per
-    /// decided entry with the pass's one-based visit number, after the
-    /// debit.
-    pub fn retain<C: Clock>(
-        &mut self,
-        from: &mut Cursor<K>,
-        credit: &mut Credit<C>,
-        mut keep: impl FnMut(&K, &mut V) -> bool,
-    ) -> Walk
-    where
-        K: MemoryOnly,
-        V: MemoryOnly,
-    {
-        // Phase 1: collect the pass's keys, one paid unit each. The pass
-        // is bounded by the credit: it ends at the first refusal.
-        let mut paid = Visits::btree_from(&self.inner, from.position(), credit);
-        let mut batch = Vec::new();
-        for (key, _) in &mut paid {
-            batch.push(key.clone());
-        }
-        let exhausted = paid.exhausted();
-        // Phase 2: decide the paid batch. Removals never disturb the key
-        // order of what remains, so the cursor stays sound.
-        for key in &batch {
-            let drop = self
-                .inner
-                .get_mut(key)
-                .is_some_and(|value| !keep(key, value));
-            if drop {
-                let _ = self.inner.remove(key);
-            }
-            from.after = Some(key.clone());
-        }
-        if exhausted {
-            Walk::Yielded
-        } else {
-            Walk::Completed
-        }
     }
 }
 
@@ -780,50 +349,6 @@ impl<T: Eq + Hash> Metered<HashSet<T>> {
     }
 }
 
-impl<T: Ord + Clone> Metered<BTreeSet<T>> {
-    /// Decide every element from `from` in order, pre-debiting one unit
-    /// per element, dropping rejected elements and advancing `from` past
-    /// every decided element. A yielded pass resumes where it left off,
-    /// so a set larger than one allowance finishes over passes; a
-    /// completed pass leaves `from` past the last element, so the caller
-    /// resets it for a fresh sweep. Every paid element is decided in its
-    /// own pass, so none is ever double-charged. Do not insert elements
-    /// at or before the cursor between passes of one sweep. Dropped
-    /// elements are freed in place, so they must be [`MemoryOnly`].
-    /// With the `test-hook` feature, fires the visit hook once per
-    /// decided element with the pass's one-based visit number, after the
-    /// debit.
-    pub fn retain<C: Clock>(
-        &mut self,
-        from: &mut Cursor<T>,
-        credit: &mut Credit<C>,
-        mut keep: impl FnMut(&T) -> bool,
-    ) -> Walk
-    where
-        T: MemoryOnly,
-    {
-        // Phase 1: collect the pass's elements, one paid unit each.
-        let mut paid = Visits::set_from(&self.inner, from.position(), credit);
-        let mut batch = Vec::new();
-        for element in &mut paid {
-            batch.push(element.clone());
-        }
-        let exhausted = paid.exhausted();
-        // Phase 2: decide the paid batch.
-        for element in &batch {
-            if !keep(element) {
-                self.inner.remove(element);
-            }
-            from.after = Some(element.clone());
-        }
-        if exhausted {
-            Walk::Yielded
-        } else {
-            Walk::Completed
-        }
-    }
-}
-
 impl<T: Ord> Metered<BTreeSet<T>> {
     /// Drop the whole set in one step. Only for [`MemoryOnly`]
     /// elements: nothing dropped here may close, join or do I/O.
@@ -836,67 +361,6 @@ impl<T: Ord> Metered<BTreeSet<T>> {
 }
 
 impl<T> Metered<Vec<T>> {
-    /// Decide every element from `index` in order, pre-debiting one unit
-    /// per visit and two units per element placed (each swap relocates
-    /// two entries), paid in unit steps so any positive credit makes
-    /// progress, dropping rejected elements by incremental compaction,
-    /// so the order of what remains never changes. A yielded pass
-    /// resumes where it left off (a decided move is never re-decided),
-    /// so a vector larger than one allowance finishes over
-    /// passes; a completed pass truncates to the kept elements, so the
-    /// caller resets the cursor for a fresh sweep. Dropped values are
-    /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
-    /// here may close, join or do I/O. Between passes the table is
-    /// mid-compaction (see [`IndexCursor`]). With the `test-hook`
-    /// feature, fires the visit hook once per visited element with the
-    /// pass's one-based visit number, after the debit (moves are
-    /// charged, not visited, so they never fire).
-    pub fn retain<C: Clock>(
-        &mut self,
-        index: &mut IndexCursor,
-        credit: &mut Credit<C>,
-        mut keep: impl FnMut(&mut T) -> bool,
-    ) -> Walk
-    where
-        T: MemoryOnly,
-    {
-        let mut visits = Visits::new();
-        loop {
-            if index.read >= self.inner.len() {
-                self.inner.truncate(index.write);
-                return Walk::Completed;
-            }
-            if index.owed == 0 {
-                if visits.one(credit).is_err() {
-                    return Walk::Yielded;
-                }
-                if !keep(&mut self.inner[index.read]) {
-                    index.read += 1;
-                    continue;
-                }
-                if index.write == index.read {
-                    index.write += 1;
-                    index.read += 1;
-                    continue;
-                }
-                index.owed = MOVE_COST;
-            }
-            // Pay one unit toward the owed move; the swap lands once
-            // fully paid, so a pass with any positive credit makes
-            // progress. Moves are charged, not visited, so they never
-            // fire the hook.
-            if credit.try_unit().is_err() {
-                return Walk::Yielded;
-            }
-            index.owed -= 1;
-            if index.owed == 0 {
-                self.inner.swap(index.write, index.read);
-                index.write += 1;
-                index.read += 1;
-            }
-        }
-    }
-
     /// Drop the whole vector in one step. Only for [`MemoryOnly`]
     /// elements: nothing dropped here may close, join or do I/O.
     pub fn clear_memory_only(&mut self)
@@ -908,67 +372,6 @@ impl<T> Metered<Vec<T>> {
 }
 
 impl<T> Metered<VecDeque<T>> {
-    /// Decide every element from `index` in order, pre-debiting one unit
-    /// per visit and two units per element placed (each swap relocates
-    /// two entries), paid in unit steps so any positive credit makes
-    /// progress, dropping rejected elements by incremental compaction,
-    /// so the order of what remains never changes. A yielded pass
-    /// resumes where it left off (a decided move is never re-decided),
-    /// so a deque larger than one allowance finishes over
-    /// passes; a completed pass truncates to the kept elements, so the
-    /// caller resets the cursor for a fresh sweep. Dropped values are
-    /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
-    /// here may close, join or do I/O. Between passes the table is
-    /// mid-compaction (see [`IndexCursor`]). With the `test-hook`
-    /// feature, fires the visit hook once per visited element with the
-    /// pass's one-based visit number, after the debit (moves are
-    /// charged, not visited, so they never fire).
-    pub fn retain<C: Clock>(
-        &mut self,
-        index: &mut IndexCursor,
-        credit: &mut Credit<C>,
-        mut keep: impl FnMut(&mut T) -> bool,
-    ) -> Walk
-    where
-        T: MemoryOnly,
-    {
-        let mut visits = Visits::new();
-        loop {
-            if index.read >= self.inner.len() {
-                self.inner.truncate(index.write);
-                return Walk::Completed;
-            }
-            if index.owed == 0 {
-                if visits.one(credit).is_err() {
-                    return Walk::Yielded;
-                }
-                if !keep(&mut self.inner[index.read]) {
-                    index.read += 1;
-                    continue;
-                }
-                if index.write == index.read {
-                    index.write += 1;
-                    index.read += 1;
-                    continue;
-                }
-                index.owed = MOVE_COST;
-            }
-            // Pay one unit toward the owed move; the swap lands once
-            // fully paid, so a pass with any positive credit makes
-            // progress. Moves are charged, not visited, so they never
-            // fire the hook.
-            if credit.try_unit().is_err() {
-                return Walk::Yielded;
-            }
-            index.owed -= 1;
-            if index.owed == 0 {
-                self.inner.swap(index.write, index.read);
-                index.write += 1;
-                index.read += 1;
-            }
-        }
-    }
-
     /// Drop the whole deque in one step. Only for [`MemoryOnly`]
     /// elements: nothing dropped here may close, join or do I/O.
     pub fn clear_memory_only(&mut self)
@@ -1031,12 +434,12 @@ impl<K: Eq + Hash, V> Metered<HashMap<K, V>> {
 
     /// Entry count, O(1) metadata, without charging.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.inner.len_inner()
     }
 
     /// Whether no entries are held, without charging.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.inner.len_inner() == 0
     }
 }
 
@@ -1089,7 +492,7 @@ impl<K: Ord, V> Metered<BTreeMap<K, V>> {
 
     /// The first entry in key order, without charging.
     pub fn first(&self) -> Option<(&K, &V)> {
-        self.inner.first_key_value()
+        self.inner.first()
     }
 
     /// Removes and returns the first entry in key order, without
@@ -1100,12 +503,12 @@ impl<K: Ord, V> Metered<BTreeMap<K, V>> {
 
     /// Entry count, O(1) metadata, without charging.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.inner.len_inner()
     }
 
     /// Whether no entries are held, without charging.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.inner.len_inner() == 0
     }
 }
 
@@ -1144,12 +547,12 @@ impl<T: Eq + Hash> Metered<HashSet<T>> {
 
     /// Element count, O(1) metadata, without charging.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.inner.len_inner()
     }
 
     /// Whether no elements are held, without charging.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.inner.len_inner() == 0
     }
 }
 
@@ -1198,12 +601,12 @@ impl<T: Ord> Metered<BTreeSet<T>> {
 
     /// Element count, O(1) metadata, without charging.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.inner.len_inner()
     }
 
     /// Whether no elements are held, without charging.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.inner.len_inner() == 0
     }
 }
 
@@ -1240,12 +643,12 @@ impl<T> Metered<Vec<T>> {
 
     /// Element count, O(1) metadata, without charging.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.inner.len_inner()
     }
 
     /// Whether no elements are held, without charging.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.inner.len_inner() == 0
     }
 }
 
@@ -1282,22 +685,22 @@ impl<T> Metered<VecDeque<T>> {
 
     /// The first element, without charging.
     pub fn first(&self) -> Option<&T> {
-        self.inner.front()
+        self.inner.first()
     }
 
     /// The last element, without charging.
     pub fn last(&self) -> Option<&T> {
-        self.inner.back()
+        self.inner.last()
     }
 
     /// Element count, O(1) metadata, without charging.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.inner.len_inner()
     }
 
     /// Whether no elements are held, without charging.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.inner.len_inner() == 0
     }
 }
 
@@ -2130,5 +1533,62 @@ mod tests {
             Walk::Completed
         );
         assert_eq!(kept, vec![1, 3]);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_vec_visits_not_moves() {
+        // Moves are charged, not visited: [0, 1, 2] keeping nonzero
+        // decides 3 elements and pays 2 moves at 2 units each, so the
+        // debit counts all 7 units while the hook fires exactly the 3
+        // visits.
+        let mut table = Metered::new(vec![0u32, 1, 2]);
+        let mut index = IndexCursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |element| *element != 0),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 7);
+        drop(_guard);
+        let mut credit = Credit::units(10);
+        let mut kept = Vec::new();
+        assert_eq!(
+            table.scan(&mut credit, |element| {
+                kept.push(*element);
+                Step::Continue
+            }),
+            Walk::Completed
+        );
+        assert_eq!(kept, vec![1, 2]);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_counts_deque_visits_not_moves() {
+        // The Vec twin over a deque: same shape, same exact split.
+        let mut table = Metered::new(VecDeque::from([0u32, 1, 2]));
+        let mut index = IndexCursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(10);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |element| *element != 0),
+            Walk::Completed
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2, 3]);
+        assert_eq!(credit.spent(), 7);
+        drop(_guard);
+        let mut credit = Credit::units(10);
+        let mut kept = Vec::new();
+        assert_eq!(
+            table.scan(&mut credit, |element| {
+                kept.push(*element);
+                Step::Continue
+            }),
+            Walk::Completed
+        );
+        assert_eq!(kept, vec![1, 2]);
     }
 }

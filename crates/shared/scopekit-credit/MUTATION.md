@@ -190,6 +190,36 @@ Planted red demonstrations (guard proves the bypass unwritable):
 | P-R3: `#[inline]` only in a doc comment | `credit.rs` `io` | strict attribute check | RED (exit 101) |
 | P-R3b control: `#[inline]` in docs AND present | `credit.rs` `io` | strict attribute check | GREEN (exit 0, no false positive) |
 
+### Batch R2 — construction closure, choke pin, move silence (fix round)
+
+Base `80f86159c`. The raw containers and the paid loops moved into the
+private `src/metered/inner.rs` core; `Table` keeps no raw-iteration
+method. Same protocol as batch R1 (one targeted command per mutant
+through `p11-lock`, file restore from a backup copy afterwards). 5
+mutants + 3 plants, all red, 0 survivors. The R1 spelling denylists
+(`RAW_ITERS`, R1/R3/R4-outer) are gone: the compiler now refuses the
+bypass, and the guard keeps only the choke (exact-once fire in
+`Visits::one`) plus the inward function-set pin. The standing
+compile-fail proofs are doc-tests on `Table` (E0277: no raw iteration
+through the bound) and on `Metered` (E0599: no `scan_iter`; E0603:
+the `inner` module is private to downstream crates).
+
+| Mutant | Site | Killing test(s) | Result |
+|---|---|---|---|
+| M-R2-1: fire added to the Vec move payment | `metered/inner.rs` move silence | `metered::tests::hook_counts_vec_visits_not_moves` only (8 passed, 1 failed) | KILLED (exit 101) |
+| M-R2-2: fire added to the VecDeque move payment | `metered/inner.rs` move silence | `metered::tests::hook_counts_deque_visits_not_moves` only (8 passed, 1 failed) | KILLED (exit 101) |
+| M-R2-3: fire moved from `Visits::one` to `drive` | `metered/inner.rs` fire location | `api_guards::paid_visits_are_choked_in_the_trusted_core` (`[("drive", Free, 415)]`) | KILLED (exit 101) |
+| M-R2-4: `r2_plant_extra` added to the core | `metered/inner.rs` fn-set pin | `api_guards::paid_visits_are_choked_in_the_trusted_core` (set mismatch) | KILLED (exit 101) |
+| M-R2-5: second fire in `Visits::one` | `metered/inner.rs` exact-once | `api_guards::paid_visits_are_choked_in_the_trusted_core` (2 fires) | KILLED (exit 101) |
+
+Planted red demonstrations (the bypass fails to compile):
+
+| Plant | Site | Compiler rule | Result |
+|---|---|---|---|
+| P-R2-E0616: new method reads `self.inner.0` | new `Metered` method in `metered.rs` | E0616 (field `0` of `Inner` is private) | RED (`check` fails) |
+| P-R2-E0603: new code names `inner::Visits` | new free item in `metered.rs` | E0603 (struct `Visits` is private) | RED (`check` fails) |
+| P-R2-E0599: new method calls `table.scan_iter()` on `C: Table` | new `Metered` method in `metered.rs` | E0599 (no method `scan_iter` for `&C`) | RED (`check` fails) |
+
 ## Mapped (not executed): every remaining guard has its test
 
 | Class / site | Killing test |
@@ -210,6 +240,8 @@ Planted red demonstrations (guard proves the bypass unwritable):
 | `walk` resume/exclusion/completion | walk unit tests (2) + D15 fold twin shape |
 | `retain` ×4: per-pass bound, exact-once, order, completion | twins + edge tests (7) |
 | index-compaction move charging (visits + swaps) | long-tail + vec twins (exact debit totals), deque completion (exact total) |
+| move payments debit without firing | `hook_counts_vec_visits_not_moves`, `hook_counts_deque_visits_not_moves` (fires `[1, 2, 3]`, spent 7) |
+| unmetered iteration unwritable | doc `compile_fail` on `Table`/`Metered` (E0277/E0599/E0603) + `api_guards::paid_visits_are_choked_in_the_trusted_core` (choke + fn-set pin) |
 | `retain` ×4 `MemoryOnly` bounds | `api_guards::retains_require_memory_only_values` |
 | no `retain` on unordered tables | `api_guards::hash_tables_have_no_retain` |
 | `clear_memory_only` drops plain tables | `clear_memory_only_drops_plain_memory_tables` |

@@ -10,7 +10,10 @@ Layout: `src/credit.rs` (`Credit`, `IoPermit`, `Exhausted`),
 `src/clock.rs` (`Clock`, `Monotonic`, `ManualClock`), `src/sites.rs`
 (`PostDebitSite`, `UnpacedReason`, `DebtSite`), `src/stride.rs`
 (`STRIDE`, `Stride`), `src/metered.rs` (`Metered`, `Table`, `Step`,
-`Walk`, `Cursor`, `IndexCursor`, `MemoryOnly`), `src/probe.rs`
+`Walk`, `Cursor`, `IndexCursor`, `MemoryOnly`) with its private
+`src/metered/inner.rs` trusted core (the raw containers, the `Visits`
+driver, and the paid loops; visible to the rest of the crate only
+through the paid entry points), `src/probe.rs`
 (`ProbeBudget`, `UnboundedProbeBudget`, the reconcile seed),
 `src/test_hook.rs`
 (the `test-hook` feature's visit hook, fired per unit by

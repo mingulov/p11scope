@@ -56,6 +56,31 @@ fn bump_info_evidence(index: u32) {
     }
 }
 
+/// Exit/exec scrub: delete this thread's in-flight info rows at every
+/// admitted endpoint. The p11-kit proxy nests info calls on the same
+/// thread across endpoints, so one endpoint is not enough; the loop
+/// bound comes from the validated usage config (no config means the
+/// entry never stashed, so there is nothing to scrub). Exit-only cost,
+/// next to the mandatory owner cleanup in both roots.
+pub(super) fn scrub_info_exit(pid_tgid: u64) {
+    let capacity = super::inventory::USAGE_CONFIG
+        .get(0)
+        .copied()
+        .filter(|config| config.is_valid())
+        .map(|config| config.endpoint_capacity)
+        .unwrap_or(0);
+    let mut endpoint = 0;
+    while endpoint < capacity {
+        let key = StartKey {
+            pid_tgid,
+            slot: endpoint,
+            _pad: 0,
+        };
+        let _ = INFO_START.remove(&key);
+        endpoint += 1;
+    }
+}
+
 struct BpfInfoReader;
 
 impl InfoByteReader for BpfInfoReader {

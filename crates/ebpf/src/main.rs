@@ -2320,6 +2320,10 @@ fn sched_process_exec_impl(_ctx: RawTracePointContext) -> u32 {
     }
     #[cfg(feature = "inventory-only")]
     let _ = unsafe { p11_owner_cleanup() };
+    // The info stash is a Rust map the native cleanup cannot see: scrub
+    // this thread's rows here, mandatorily, next to owner cleanup.
+    #[cfg(all(feature = "inventory-only", not(feature = "stub-object-attributes")))]
+    inventory_info::scrub_info_exit(helpers::bpf_get_current_pid_tgid());
     // Task 3 Stage A: a new mm ends CLONE_VM sharing for this process.
     #[cfg(not(feature = "inventory-only"))]
     unsafe {
@@ -2390,6 +2394,10 @@ fn sched_process_exit_impl(_ctx: RawTracePointContext) -> u32 {
     }
     #[cfg(feature = "inventory-only")]
     let _ = unsafe { p11_owner_cleanup() };
+    // The info stash is a Rust map the native cleanup cannot see: scrub
+    // this thread's rows here, mandatorily, next to owner cleanup.
+    #[cfg(all(feature = "inventory-only", not(feature = "stub-object-attributes")))]
+    inventory_info::scrub_info_exit(helpers::bpf_get_current_pid_tgid());
     #[cfg(not(feature = "inventory-only"))]
     unsafe {
         p11_root_current_exit()

@@ -463,7 +463,7 @@ impl CaptureIo for HeldIo {
     fn collect(&mut self, limit: usize) -> Collection {
         self.script.collect(limit)
     }
-    fn health(&mut self) -> Result<Health, ()> {
+    fn health(&mut self) -> Result<Health, HealthReadError> {
         self.script.health()
     }
     fn raise_fault(&mut self) -> Result<u64, ()> {
@@ -581,6 +581,10 @@ struct HeldH0 {
 struct SharedH0(Rc<RefCell<HeldH0>>);
 
 impl LaneTestIo for SharedH0 {
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        self.0.borrow().capture.coverage_failure_cause()
+    }
+
     fn stash_pending_floor(&self) -> Option<u64> {
         self.0.borrow().stash.min_outcome_position()
     }

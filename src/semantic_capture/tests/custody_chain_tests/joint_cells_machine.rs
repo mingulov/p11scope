@@ -3097,6 +3097,10 @@ impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::Lane
         self.ring_loss.pop_front()
     }
 
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        self.inner.coverage_failure_cause()
+    }
+
     fn stash_pending_floor(&self) -> Option<u64> {
         self.inner.stash_pending_floor()
     }
@@ -3312,6 +3316,10 @@ impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::Lane
 
     fn length_stash_mismatch_loss(&mut self) -> Option<u64> {
         self.stash_mismatch_loss.pop_front()
+    }
+
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        self.inner.coverage_failure_cause()
     }
 
     fn stash_pending_floor(&self) -> Option<u64> {
@@ -3544,6 +3552,10 @@ impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::Lane
         self.stash_mismatch_polls
             .set(self.stash_mismatch_polls.get() + 1);
         self.stash_mismatch_loss.pop_front()
+    }
+
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        self.inner.coverage_failure_cause()
     }
 
     fn stash_pending_floor(&self) -> Option<u64> {

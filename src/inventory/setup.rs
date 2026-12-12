@@ -1146,6 +1146,7 @@ pub(super) struct SemanticStopCounts {
     pub(super) hook_misses: u64,
     pub(super) eras: u64,
     pub(super) instances: u64,
+    pub(super) coverage_cause: Option<crate::semantic_capture::CoverageFailureCause>,
     pub(super) admitted_reported: u64,
     pub(super) admitted_attached: u64,
     pub(super) marks_attempted: u64,
@@ -1177,6 +1178,7 @@ impl SemanticStopCounts {
         let birth_oversized = lane.oversized_birth_shed();
         let birth_stashed = lane.stashed_birth_shed();
         let birth_merge_refused = lane.merge_refused_births();
+        let coverage_cause = lane.coverage_failure_cause();
         Self {
             refusals,
             overflow_refusals,
@@ -1189,6 +1191,7 @@ impl SemanticStopCounts {
             hook_misses,
             eras,
             instances,
+            coverage_cause,
             admitted_reported,
             admitted_attached: admitted_attached as u64,
             marks_attempted,
@@ -1230,6 +1233,13 @@ pub(super) fn disclose_semantic_stop(
         counts.eras,
         counts.instances,
     ));
+    // A latched run names its coverage trigger on its own line, right
+    // after the stop line; healthy runs disclose nothing.
+    if let Some(cause) = &counts.coverage_cause {
+        warn.emit(&crate::inventory_semantics::semantic_coverage_failed_line(
+            cause,
+        ));
+    }
     // Diagnostic-only settlement latency rides the same disclosure:
     // cumulative since enabling, silent unless the toggle enabled it.
     if let Some(summary) = coordinator.settlement_latency_summary() {

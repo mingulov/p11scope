@@ -42,9 +42,9 @@ use crate::discovery::identity::RetainedInventoryTarget;
 use crate::process::PidPin;
 use crate::run::{STOP_QUIESCE_BUDGET, StopState, TerminalQuiescence};
 use crate::semantic_capture::{
-    CurrentPartitionReceipt, CurrentReceiptRefusal, Endpoint, InvalidationScope,
-    PhysicalSemanticGap, ReloadNotExcludedReport, SemanticCapture, TickLimits, TickOutcome,
-    TickReport, union_reload_disclosures, unjoined_shed_counts,
+    CoverageFailureCause, CurrentPartitionReceipt, CurrentReceiptRefusal, Endpoint,
+    InvalidationScope, PhysicalSemanticGap, ReloadNotExcludedReport, SemanticCapture, TickLimits,
+    TickOutcome, TickReport, union_reload_disclosures, unjoined_shed_counts,
 };
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceRefusal,
@@ -922,6 +922,12 @@ pub(crate) type RefreshCounts = (Vec<ImageQueryRefusal>, Vec<(Arc<PidPin>, u32)>
 #[cfg(test)]
 pub(crate) trait LaneTestIo {
     fn stash_pending_floor(&self) -> Option<u64> {
+        None
+    }
+    /// The substituted H0's latched coverage-failure cause, if any.
+    /// Owners with a real H0 forward its first-cause record; scripted
+    /// owners pose it. The default (no H0) reports none.
+    fn coverage_failure_cause(&self) -> Option<CoverageFailureCause> {
         None
     }
     /// Forward a borrow of the actual substituted H0/stash and the producers
@@ -2109,6 +2115,15 @@ pub(crate) fn semantic_stop_line(
          shed {shed}, lost {lost}, bindings {bindings}, refused {refused}, \
          hook misses {hook_misses}, eras {eras}, instances {instances}"
     )
+}
+
+/// One stderr line naming the run's latched coverage-failure cause:
+/// which trigger fired, the failing read and its kind, and the latch
+/// time. Emitted beside the stop line only when the run latched;
+/// healthy runs disclose nothing. Finite trigger labels plus the
+/// latch time; no identities, paths or payloads.
+pub(crate) fn semantic_coverage_failed_line(cause: &CoverageFailureCause) -> String {
+    format!("p11scope: semantic coverage failed: {cause}")
 }
 
 /// One stderr line for the diagnostic settlement-latency summary:
@@ -3550,6 +3565,22 @@ impl AttestedSemanticLane {
                 live.capture.router().instances_minted() as u64,
             )
         })
+    }
+
+    /// The lane capture's latched coverage-failure cause (`None` unless
+    /// coverage permanently failed): the live lane reads its capture,
+    /// substituted lanes their test I/O. Naming only; the stop
+    /// disclosure and the audit receipt rows read this.
+    pub(crate) fn coverage_failure_cause(&self) -> Option<CoverageFailureCause> {
+        #[cfg(test)]
+        if let Some(io) = self.test_io.as_ref()
+            && let Some(cause) = io.coverage_failure_cause()
+        {
+            return Some(cause);
+        }
+        self.live
+            .as_ref()
+            .and_then(|live| live.capture.coverage_failure_cause())
     }
 
     /// Lifetime skip-only fault eras (zero without a live lane), for the

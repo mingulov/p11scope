@@ -4142,22 +4142,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             match validated {
                 Ok(coverage) => coverages.push(coverage),
                 Err(reason) => {
-                    let code = match reason {
-                        CurrentReceiptRefusal::Domain => "domain",
-                        CurrentReceiptRefusal::Custody => "custody",
-                        CurrentReceiptRefusal::Attachment => "attachment",
-                        CurrentReceiptRefusal::Epoch => "epoch",
-                        CurrentReceiptRefusal::Partition => "partition",
-                        CurrentReceiptRefusal::Deadline => "deadline",
-                        CurrentReceiptRefusal::Audit => "audit",
-                        CurrentReceiptRefusal::Stopped => "stopped",
+                    let code = crate::semantic_capture::current_receipt_refusal_code(reason);
+                    // An audit refusal under the coverage latch names the
+                    // latched trigger; every other refusal (and an audit
+                    // refusal without a latch, e.g. exhaustion) keeps its
+                    // bare code.
+                    let text = match (reason, lane.coverage_failure_cause()) {
+                        (CurrentReceiptRefusal::Audit, Some(cause)) => {
+                            format!("{code} coverage-cause={cause}")
+                        }
+                        _ => code.to_string(),
                     };
                     self.registry.record_gap(RegistryGap {
                         caller: None,
                         module: None,
                         pid: None,
                         subject: "semantic receipt refused".into(),
-                        reason: code.into(),
+                        reason: text,
                         budget: None,
                         units: None,
                     });

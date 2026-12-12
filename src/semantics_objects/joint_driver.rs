@@ -176,6 +176,16 @@ impl H0Positions<'_> {
     }
 }
 
+/// The collected quantum's unrecoverable-audit summary for the
+/// coverage latch's first-cause record: the fault-cell read error
+/// (if any) and whether a reader counter regressed, saturated, or
+/// could not be read. Naming only; routing never reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CollectedQuantumAudit {
+    pub(crate) fault_error: Option<super::FaultReadError>,
+    pub(crate) counter_error: bool,
+}
+
 pub(crate) struct H0Delivery<'a> {
     pub(crate) records: &'a [DecodedEventRecord],
     pub(crate) failed: bool,
@@ -187,6 +197,8 @@ pub(crate) struct H0Delivery<'a> {
     /// malformed/discard deltas or an era move) that H0 fails scoped
     /// and recovers from; the failed quantum's own content still sheds.
     pub(crate) failed_permanent: bool,
+    /// The unrecoverable-audit summary behind `failed_permanent`.
+    pub(crate) audit: CollectedQuantumAudit,
     pub(crate) positions: H0Positions<'a>,
     pub(crate) birth_cut: Option<super::JournalBirthCut>,
     pub(crate) quantum: RawQuantumIdentity,
@@ -2308,6 +2320,10 @@ impl RawJointQuantum {
             records: &self.ordinary,
             failed,
             failed_permanent,
+            audit: CollectedQuantumAudit {
+                fault_error: self.audit.fault_error,
+                counter_error: self.audit.counter_error,
+            },
             birth_cut,
             quantum: self.identity,
             positions: H0Positions {

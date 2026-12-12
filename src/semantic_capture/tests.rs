@@ -901,7 +901,8 @@ mod current_receipts_tests {
             Err(CurrentReceiptRefusal::Epoch)
         );
         io.receipt_refusal = None;
-        io.health.extend([Ok(io.last_health), Err(())]);
+        io.health
+            .extend([Ok(io.last_health), Err(scripted_health_error())]);
         assert_eq!(
             capture.validate_current_with(&mut io, &receipt, &mut report),
             Err(CurrentReceiptRefusal::Audit)
@@ -915,7 +916,8 @@ mod current_receipts_tests {
 
         let mut io = ScriptIo::new(NativeDomainId::mint());
         let mut capture = super::capture(&io);
-        io.health.extend([Ok(io.last_health), Err(())]);
+        io.health
+            .extend([Ok(io.last_health), Err(scripted_health_error())]);
         io.semantic_call("C_SignInit", 0, 0);
         let failed = capture.tick_with(&mut io).unwrap();
         assert!(failed.current.is_empty());
@@ -1078,7 +1080,9 @@ mod current_receipts_tests {
             let repeat = episode.test_repeat();
             match refusal {
                 0 => io.raise_fails = true,
-                1 => io.health.extend([Ok(io.last_health), Err(())]),
+                1 => io
+                    .health
+                    .extend([Ok(io.last_health), Err(scripted_health_error())]),
                 2 => io.health.extend([Ok(io.last_health), Ok(io.last_health)]), // stale readback below CAS result
                 _ => unreachable!(),
             }
@@ -1231,7 +1235,7 @@ struct ScriptIo {
     now: Instant,
     records: VecDeque<DecodedEventRecord>,
     event_drain: Option<crate::events::EventDrain<crate::events::ScriptedRecords>>,
-    health: VecDeque<Result<Health, ()>>,
+    health: VecDeque<Result<Health, HealthReadError>>,
     last_health: Health,
     pin: Arc<PidPin>,
     fail_cookie: Option<u64>,
@@ -1254,6 +1258,9 @@ struct ScriptIo {
     scan_advance: Duration,
     receipt_advance: Duration,
     collection_status: CollectionStatus,
+    /// Extra records `collect` serves past its limit: scripts a
+    /// collector that over-delivers (the over-limit legacy drain).
+    over_deliver: usize,
     extra_range: bool,
     watched: [RetainedInventoryTarget; 2],
     attachment_refusal: Option<CurrentReceiptRefusal>,
@@ -1410,6 +1417,7 @@ impl ScriptIo {
             scan_advance: Duration::ZERO,
             receipt_advance: Duration::ZERO,
             collection_status: CollectionStatus::Complete,
+            over_deliver: 0,
             extra_range: false,
             watched: [watched, sibling],
             attachment_refusal: None,
@@ -1508,14 +1516,14 @@ impl CaptureIo for ScriptIo {
             return collect_event_prefix(drain, None, limit);
         }
         Collection {
-            records: (0..limit)
+            records: (0..limit + self.over_deliver)
                 .filter_map(|_| self.records.pop_front())
                 .collect(),
             status: std::mem::replace(&mut self.collection_status, CollectionStatus::Complete),
             quantum_exhausted: false,
         }
     }
-    fn health(&mut self) -> Result<Health, ()> {
+    fn health(&mut self) -> Result<Health, HealthReadError> {
         for _ in 0..self.health_ops {
             NativeSpy::bump(&self.spy.health, 1);
             self.now += self.health_advance;
@@ -1719,7 +1727,7 @@ impl CaptureIo for ScriptIo {
                     sticky: health.sticky,
                 }
             }
-            Err(()) => HealthStep::Failed,
+            Err(_) => HealthStep::Failed,
         }
     }
     fn attachment_sides_stride(&self, _slot: u32, walk: &mut SidesWalk, units: usize) -> SidesStep {
@@ -1762,6 +1770,12 @@ impl ScriptIo {
 }
 fn capture(io: &ScriptIo) -> SemanticCapture {
     SemanticCapture::in_domain(io.domain, TickLimits::default()).unwrap()
+}
+
+/// One scripted health-read failure for tests that only need the
+/// failure, not its kind: the fault-cell read fails.
+fn scripted_health_error() -> HealthReadError {
+    HealthReadError::FaultCell("scripted health read error".to_string())
 }
 
 // Only the role-bookkeeping tests use this substituted native I/O. The
@@ -4253,7 +4267,7 @@ fn joint_take_refresh_cadence_defers_moved_fault_to_the_tick() {
 fn joint_take_refresh_cadence_defers_failed_health_to_the_tick() {
     let (mut harness, _, _) = raced_refresh_witness();
     seed_tables_past_stride(&mut harness, 100);
-    harness.io.health.push_back(Err(()));
+    harness.io.health.push_back(Err(scripted_health_error()));
     let walked = harness.capture.walk_units_for_test;
     let raises = harness.io.raises;
     let deadline = harness.io.now() + Duration::from_secs(10);
@@ -5220,7 +5234,7 @@ fn joint_take_refresh_cadence_defers_a_moved_post_scan_audit() {
 #[test]
 fn joint_take_refresh_cadence_resumes_after_the_tick_audit() {
     let (mut harness, witness, mut rows) = raced_refresh_witness();
-    harness.io.health.push_back(Err(()));
+    harness.io.health.push_back(Err(scripted_health_error()));
     let deadline = harness.io.now() + Duration::from_secs(10);
     let mut budget = 64;
     harness
@@ -7110,7 +7124,7 @@ fn joint_birth_validate_checks_final_latches_before_fallible_reads() {
         };
         match fault {
             1 => harness.io.receipt_refusal = Some(CurrentReceiptRefusal::Partition),
-            2 => harness.io.health.push_back(Err(())),
+            2 => harness.io.health.push_back(Err(scripted_health_error())),
             3 => harness.io.attachment_refusal = Some(CurrentReceiptRefusal::Attachment),
             _ => {}
         }
@@ -7284,7 +7298,7 @@ fn joint_birth_recheck_after_reads_catches_health_drift() {
                 fault: 0,
                 sticky: 0,
             }),
-            Err(()),
+            Err(scripted_health_error()),
         ],
         [
             Ok(Health {
@@ -7503,7 +7517,7 @@ fn joint_birth_commit_checks_final_latches_before_attachment_reads() {
         };
         match fault {
             1 => harness.io.attachment_refusal = Some(CurrentReceiptRefusal::Attachment),
-            2 => harness.io.health.push_back(Err(())),
+            2 => harness.io.health.push_back(Err(scripted_health_error())),
             _ => {}
         }
         harness.io.endpoint_uses.set(0);
@@ -9775,7 +9789,7 @@ fn pump_miss_invalidates_before_next_semantic_join_even_when_raise_fails() {
     let mut capture = capture(&io);
     prime(&mut capture, &mut io);
     io.raise_fails = true;
-    io.health.push_back(Err(()));
+    io.health.push_back(Err(scripted_health_error()));
     io.call(1, 0);
     let report = capture.tick_with(&mut io).unwrap();
     assert_eq!(
@@ -9942,7 +9956,7 @@ fn refresh_requires_pre_and_post_health_and_original_fence() {
         let mut capture = capture(&io);
         let pin = io.pin.clone();
         if before {
-            io.health.push_back(Err(()));
+            io.health.push_back(Err(scripted_health_error()));
         } else {
             io.health.extend([
                 Ok(io.last_health),
@@ -10700,7 +10714,7 @@ mod authority_controls {
         io.call(1, 0);
         capture.tick_with(&mut io).unwrap();
         let pending_token = *capture.awaiting.keys().next().unwrap();
-        io.health.push_back(Err(()));
+        io.health.push_back(Err(scripted_health_error()));
         io.call(1, 0);
         let report = capture.tick_with(&mut io).unwrap();
         assert!(matches!(report.outcomes()[0], TickOutcome::Invalidation(_)));
@@ -10714,7 +10728,7 @@ mod authority_controls {
         let mut io = ScriptIo::new(NativeDomainId::mint());
         let mut capture = capture(&io);
         prime(&mut capture, &mut io);
-        io.health.push_back(Err(()));
+        io.health.push_back(Err(scripted_health_error()));
         io.call(1, 0);
         let report = capture.tick_with(&mut io).unwrap();
         let invalidation = report
@@ -11038,7 +11052,7 @@ mod authority_controls {
                     fault: 0,
                     sticky: 0,
                 }),
-                Err(()),
+                Err(scripted_health_error()),
             ]);
             io.call_image(2, 0, 0);
             let report = capture.tick_with(&mut io).unwrap();
@@ -11429,6 +11443,10 @@ mod custody_chain_tests {
     }
 
     impl LaneTestIo for H0TestIo {
+        fn coverage_failure_cause(&self) -> Option<CoverageFailureCause> {
+            self.capture.coverage_failure_cause()
+        }
+
         fn service_live_discovery(&mut self) {
             use crate::events::BoundedRecordSource;
             if let Some(discovery) = self.discovery.as_mut() {
@@ -13776,4 +13794,865 @@ fn stamped_matching_slot_calls_join() {
             .calls()
             .all(|call| matches!(call.route(), Route::Joined(_)))
     );
+}
+
+#[test]
+fn coverage_cause_names_discovery_transport_latch() {
+    use crate::events::DiscoveryItem;
+    for status in [CollectionStatus::ReadError, CollectionStatus::Malformed] {
+        let mut io = ScriptIo::new(NativeDomainId::mint());
+        let mut capture = capture(&io);
+        assert!(capture.coverage_failure_cause().is_none());
+        let mut served = 0;
+        capture.service_live_discovery_with(|| {
+            served += 1;
+            if served == 1 {
+                match status {
+                    CollectionStatus::ReadError => {
+                        Err(anyhow::anyhow!("scripted DISCOVERY transport error"))
+                    }
+                    CollectionStatus::Malformed => Ok(Some(DiscoveryItem::Malformed)),
+                    CollectionStatus::Complete => unreachable!("posed failure only"),
+                }
+            } else {
+                Ok(None)
+            }
+        });
+        let mut report = TickReport::default();
+        let before = now_ns();
+        assert!(
+            !capture.audit(&mut io, &mut report),
+            "{status:?}: audit refuses"
+        );
+        let after = now_ns();
+        assert!(capture.image_failed, "{status:?}: the latch sets");
+        let cause = capture
+            .coverage_failure_cause()
+            .expect("the latch records its cause");
+        assert_eq!(
+            cause.trigger,
+            CoverageFailureTrigger::DiscoveryTransport { status },
+            "exact typed trigger"
+        );
+        assert!(
+            (before..=after).contains(&cause.at_ns),
+            "latch time inside the audit window"
+        );
+    }
+}
+
+#[test]
+fn coverage_cause_names_health_read_latch() {
+    for error in [
+        HealthReadError::Continuity(ImageQueryRefusal::Coverage),
+        HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
+        HealthReadError::StickyCell("scripted sticky-cell read error".to_string()),
+    ] {
+        let mut io = ScriptIo::new(NativeDomainId::mint());
+        let mut capture = capture(&io);
+        io.semantic_call("C_SignInit", 0, 0);
+        io.health.extend([Ok(io.last_health), Err(error.clone())]);
+        let before = now_ns();
+        let failed = capture.tick_with(&mut io).unwrap();
+        let after = now_ns();
+        assert_eq!(
+            failed.calls().next().unwrap().route(),
+            Route::Unknown(UnknownReason::CoverageFault),
+            "{error:?}: the tick sheds coverage-fault"
+        );
+        assert!(capture.image_failed, "{error:?}: the latch sets");
+        let cause = capture
+            .coverage_failure_cause()
+            .expect("the latch records its cause");
+        assert_eq!(
+            cause.trigger,
+            CoverageFailureTrigger::HealthRead { error },
+            "exact typed trigger"
+        );
+        assert!(
+            (before..=after).contains(&cause.at_ns),
+            "latch time inside the tick window"
+        );
+    }
+}
+
+#[test]
+fn coverage_cause_names_receipt_read_latch() {
+    let mut io = ScriptIo::new(NativeDomainId::mint());
+    let mut capture = capture(&io);
+    io.semantic_call("C_SignInit", 0, 0);
+    io.semantic_call("C_Sign", 0, 0);
+    let mut report = capture.tick_with(&mut io).unwrap();
+    assert_eq!(report.calls().count(), 2);
+    let receipt = report.current.pop().expect("accepted original receipt");
+    assert!(capture.coverage_failure_cause().is_none());
+    io.receipt_refusal = Some(CurrentReceiptRefusal::Audit);
+    io.health.extend([Ok(io.last_health), Ok(io.last_health)]);
+    let before = now_ns();
+    assert_eq!(
+        capture.validate_current_with(&mut io, &receipt, &mut report),
+        Err(CurrentReceiptRefusal::Audit)
+    );
+    let after = now_ns();
+    assert!(capture.image_failed, "a failed receipt read latches");
+    let cause = capture
+        .coverage_failure_cause()
+        .expect("the latch records its cause");
+    assert_eq!(
+        cause.trigger,
+        CoverageFailureTrigger::ReceiptRead {
+            refusal: CurrentReceiptRefusal::Audit
+        },
+        "exact typed trigger"
+    );
+    assert!(
+        (before..=after).contains(&cause.at_ns),
+        "latch time inside the validation window"
+    );
+    // A later receipt under the stale latch refuses with the same
+    // first cause: the row names the latch in force, not the retry.
+    io.receipt_refusal = Some(CurrentReceiptRefusal::Audit);
+    io.health.extend([Ok(io.last_health), Ok(io.last_health)]);
+    assert_eq!(
+        capture.validate_current_with(&mut io, &receipt, &mut report),
+        Err(CurrentReceiptRefusal::Audit)
+    );
+    assert_eq!(
+        capture.coverage_failure_cause().as_ref(),
+        Some(&cause),
+        "the first cause wins across validations"
+    );
+}
+
+#[test]
+fn coverage_cause_names_collected_quantum_latch() {
+    use crate::events::{EventDrain, EventsDomain, RecordSource, record_bytes};
+    use crate::semantics_edge::resources::SemanticResourcePool;
+    use crate::semantics_objects::journal::FaultReadError;
+    use crate::semantics_objects::journal::joint_driver::RawJointQuantum;
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+    use std::ops::Deref;
+    struct QueueRecords {
+        queue: VecDeque<Vec<u8>>,
+    }
+    impl RecordSource for QueueRecords {
+        fn next_record(&mut self) -> Option<impl Deref<Target = [u8]> + '_> {
+            self.queue.pop_front()
+        }
+    }
+    struct SaturatedRecords {
+        queue: VecDeque<Vec<u8>>,
+    }
+    impl RecordSource for SaturatedRecords {
+        fn next_record(&mut self) -> Option<impl Deref<Target = [u8]> + '_> {
+            self.queue.pop_front()
+        }
+        fn discarded(&self) -> u64 {
+            u64::MAX
+        }
+    }
+    struct SteadyFault;
+    impl crate::semantics_objects::journal::FaultEpoch for SteadyFault {
+        fn fault_epoch(&self) -> Result<u64, FaultReadError> {
+            Ok(0)
+        }
+    }
+    struct FailingFault {
+        reads: Cell<u32>,
+        error: FaultReadError,
+    }
+    impl crate::semantics_objects::journal::FaultEpoch for FailingFault {
+        fn fault_epoch(&self) -> Result<u64, FaultReadError> {
+            let reads = self.reads.get();
+            self.reads.set(reads + 1);
+            if reads == 0 { Ok(0) } else { Err(self.error) }
+        }
+    }
+    // (fault_error, counter_error): one case per unprovable audit shape.
+    for (fault_error, counter_error) in [
+        (Some(FaultReadError::Unreadable), false),
+        (Some(FaultReadError::Saturated), false),
+        (None, true),
+        (Some(FaultReadError::Saturated), true),
+    ] {
+        let mut io = ScriptIo::small(NativeDomainId::mint());
+        let mut capture = capture(&io);
+        io.semantic_call("C_SignInit", 0, 0);
+        io.semantic_call("C_Sign", 0, 0);
+        let (mut primed, _, _) = retained_joint_quantum(&mut io);
+        let joined = capture.tick_collected_with(&mut io, &mut primed).unwrap();
+        assert_eq!(joined.calls().count(), 2);
+        io.semantic_call("C_Sign", 0, 0);
+        let records: Vec<_> = io
+            .records
+            .drain(..)
+            .map(|record| record_bytes(&record.base))
+            .collect();
+        let events = EventsDomain::test_standin(0xef01);
+        let producers = crate::attach::SessionDrainProducers::test_pair(io.domain, events.clone());
+        let pool = SemanticResourcePool::default();
+        let mut failed = if counter_error {
+            let fault = match fault_error {
+                Some(error) => FailingFault {
+                    reads: Cell::new(0),
+                    error,
+                },
+                None => FailingFault {
+                    reads: Cell::new(0),
+                    error: FaultReadError::Unreadable,
+                },
+            };
+            // Counter-only case reads a steady fault cell; the mixed
+            // case fails the fault cell too.
+            if fault_error.is_none() {
+                let mut drain = EventDrain::over_domain(
+                    SaturatedRecords {
+                        queue: records.into(),
+                    },
+                    events,
+                );
+                RawJointQuantum::collect(
+                    &mut drain,
+                    &p11scope_ebpf_common::object_wire::publish_object_descriptors(),
+                    4_096,
+                    &SteadyFault,
+                    &producers,
+                    |bytes| pool.reserve(bytes),
+                )
+                .unwrap()
+            } else {
+                let mut drain = EventDrain::over_domain(
+                    SaturatedRecords {
+                        queue: records.into(),
+                    },
+                    events,
+                );
+                RawJointQuantum::collect(
+                    &mut drain,
+                    &p11scope_ebpf_common::object_wire::publish_object_descriptors(),
+                    4_096,
+                    &fault,
+                    &producers,
+                    |bytes| pool.reserve(bytes),
+                )
+                .unwrap()
+            }
+        } else {
+            let fault = FailingFault {
+                reads: Cell::new(0),
+                error: fault_error.expect("fault-error case"),
+            };
+            let mut drain = EventDrain::over_domain(
+                QueueRecords {
+                    queue: records.into(),
+                },
+                events,
+            );
+            RawJointQuantum::collect(
+                &mut drain,
+                &p11scope_ebpf_common::object_wire::publish_object_descriptors(),
+                4_096,
+                &fault,
+                &producers,
+                |bytes| pool.reserve(bytes),
+            )
+            .unwrap()
+        };
+        let before = now_ns();
+        let shed = capture.tick_collected_with(&mut io, &mut failed).unwrap();
+        let after = now_ns();
+        assert_eq!(shed.calls().count(), 1);
+        assert_eq!(
+            shed.calls().next().unwrap().route(),
+            Route::Unknown(UnknownReason::CoverageFault),
+            "{fault_error:?}/{counter_error}: the quantum sheds coverage-fault"
+        );
+        assert!(
+            capture.image_failed,
+            "{fault_error:?}/{counter_error}: the latch sets"
+        );
+        let cause = capture
+            .coverage_failure_cause()
+            .expect("the latch records its cause");
+        assert_eq!(
+            cause.trigger,
+            CoverageFailureTrigger::CollectedQuantum {
+                fault_error,
+                counter_error
+            },
+            "exact typed trigger"
+        );
+        assert!(
+            (before..=after).contains(&cause.at_ns),
+            "latch time inside the tick window"
+        );
+    }
+}
+
+#[test]
+fn coverage_cause_names_legacy_drain_latch() {
+    for status in [CollectionStatus::ReadError, CollectionStatus::Malformed] {
+        let mut io = ScriptIo::small(NativeDomainId::mint());
+        let mut capture = capture(&io);
+        io.semantic_call("C_Sign", 0, 0);
+        io.collection_status = status;
+        let before = now_ns();
+        let failed = capture.tick_with(&mut io).unwrap();
+        let after = now_ns();
+        assert_eq!(
+            failed.calls().next().unwrap().route(),
+            Route::Unknown(UnknownReason::CoverageFault),
+            "{status:?}: the drain sheds coverage-fault"
+        );
+        assert!(capture.image_failed, "{status:?}: the latch sets");
+        let cause = capture
+            .coverage_failure_cause()
+            .expect("the latch records its cause");
+        assert_eq!(
+            cause.trigger,
+            CoverageFailureTrigger::LegacyDrain {
+                status,
+                over_limit: false
+            },
+            "exact typed trigger"
+        );
+        assert!(
+            (before..=after).contains(&cause.at_ns),
+            "latch time inside the tick window"
+        );
+    }
+    // An over-limit legacy batch latches with a Complete status: the
+    // record names the bound, not a transport error.
+    let mut io = ScriptIo::small(NativeDomainId::mint());
+    let limits = TickLimits {
+        records: 2,
+        ..TickLimits::default()
+    };
+    let mut capture = SemanticCapture::in_domain(io.domain, limits).unwrap();
+    io.semantic_call("C_SignInit", 0, 0);
+    io.semantic_call("C_Sign", 0, 0);
+    io.semantic_call("C_Sign", 0, 0);
+    io.over_deliver = 1;
+    let failed = capture.tick_with(&mut io).unwrap();
+    assert_eq!(failed.calls().count(), 2);
+    assert!(capture.image_failed, "an over-limit drain latches");
+    let cause = capture
+        .coverage_failure_cause()
+        .expect("the latch records its cause");
+    assert_eq!(
+        cause.trigger,
+        CoverageFailureTrigger::LegacyDrain {
+            status: CollectionStatus::Complete,
+            over_limit: true
+        },
+        "exact typed trigger"
+    );
+}
+
+#[test]
+fn coverage_cause_first_latch_wins_and_absent_without_latch() {
+    use crate::events::{EventDrain, EventsDomain, RecordSource, record_bytes};
+    use crate::semantics_edge::resources::SemanticResourcePool;
+    use crate::semantics_objects::journal::joint_driver::RawJointQuantum;
+    use std::collections::VecDeque;
+    use std::ops::Deref;
+    /// One lost reservation behind genuine records: a bounded loss,
+    /// so the quantum fails scoped, never permanent.
+    struct DiscardingRecords {
+        queue: VecDeque<Vec<u8>>,
+        discarded: u64,
+    }
+    impl RecordSource for DiscardingRecords {
+        fn next_record(&mut self) -> Option<impl Deref<Target = [u8]> + '_> {
+            if let Some(record) = self.queue.pop_front() {
+                return Some(record);
+            }
+            self.discarded = 1;
+            None
+        }
+        fn discarded(&self) -> u64 {
+            self.discarded
+        }
+    }
+    struct Fault;
+    impl crate::semantics_objects::journal::FaultEpoch for Fault {
+        fn fault_epoch(&self) -> Result<u64, crate::semantics_objects::journal::FaultReadError> {
+            Ok(0)
+        }
+    }
+    // A healthy tick records no cause.
+    let mut io = ScriptIo::small(NativeDomainId::mint());
+    let mut capture = capture(&io);
+    io.semantic_call("C_SignInit", 0, 0);
+    io.semantic_call("C_Sign", 0, 0);
+    let (mut primed, _, _) = retained_joint_quantum(&mut io);
+    let joined = capture.tick_collected_with(&mut io, &mut primed).unwrap();
+    assert_eq!(joined.calls().count(), 2);
+    assert!(capture.coverage_failure_cause().is_none());
+    // The scoped quantum twin sheds without latching and without a cause.
+    io.semantic_call("C_Sign", 0, 0);
+    let records: Vec<_> = io
+        .records
+        .drain(..)
+        .map(|record| record_bytes(&record.base))
+        .collect();
+    let events = EventsDomain::test_standin(0xef01);
+    let producers = crate::attach::SessionDrainProducers::test_pair(io.domain, events.clone());
+    let mut drain = EventDrain::over_domain(
+        DiscardingRecords {
+            queue: records.into(),
+            discarded: 0,
+        },
+        events,
+    );
+    let pool = SemanticResourcePool::default();
+    let mut bounded = RawJointQuantum::collect(
+        &mut drain,
+        &p11scope_ebpf_common::object_wire::publish_object_descriptors(),
+        4_096,
+        &Fault,
+        &producers,
+        |bytes| pool.reserve(bytes),
+    )
+    .unwrap();
+    let shed = capture.tick_collected_with(&mut io, &mut bounded).unwrap();
+    assert_eq!(
+        shed.calls().next().unwrap().route(),
+        Route::Unknown(UnknownReason::CoverageFault),
+        "the bounded quantum sheds its own tick"
+    );
+    assert!(!capture.image_failed, "a bounded loss never latches");
+    assert!(
+        capture.coverage_failure_cause().is_none(),
+        "the scoped twin records no cause"
+    );
+    assert_eq!(io.raises, 0, "a bounded loss raises nothing");
+    // A later permanent latch records its own cause once ...
+    io.health.push_back(Err(HealthReadError::FaultCell(
+        "scripted fault-cell read error".to_string(),
+    )));
+    let mut report = TickReport::default();
+    assert!(!capture.audit(&mut io, &mut report));
+    let first = capture
+        .coverage_failure_cause()
+        .expect("the latch records its cause");
+    assert_eq!(io.raises, 1, "the first latch raises once");
+    // ... and a second trigger neither replaces it nor raises again.
+    let mut served = 0;
+    capture.service_live_discovery_with(|| {
+        served += 1;
+        if served == 1 {
+            Err(anyhow::anyhow!("scripted DISCOVERY transport error"))
+        } else {
+            Ok(None)
+        }
+    });
+    assert!(!capture.audit(&mut io, &mut report));
+    assert_eq!(
+        capture.coverage_failure_cause().as_ref(),
+        Some(&first),
+        "the first cause wins"
+    );
+    assert_eq!(io.raises, 1, "a stale latch raises nothing new");
+}
+
+#[test]
+fn coverage_cause_rendering_is_exact() {
+    let at_ns = 1_234_567_890;
+    let cases: Vec<(CoverageFailureCause, &str)> = vec![
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::DiscoveryTransport {
+                    status: CollectionStatus::ReadError,
+                },
+                at_ns,
+            },
+            "discovery-transport status=read-error at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::DiscoveryTransport {
+                    status: CollectionStatus::Malformed,
+                },
+                at_ns,
+            },
+            "discovery-transport status=malformed at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::HealthRead {
+                    error: HealthReadError::Continuity(ImageQueryRefusal::Coverage),
+                },
+                at_ns,
+            },
+            "health-read read=continuity kind=coverage at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::HealthRead {
+                    error: HealthReadError::FaultCell("boom".to_string()),
+                },
+                at_ns,
+            },
+            "health-read read=fault-cell detail=\"boom\" at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::HealthRead {
+                    error: HealthReadError::StickyCell("stuck: eio".to_string()),
+                },
+                at_ns,
+            },
+            "health-read read=sticky-cell detail=\"stuck: eio\" at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::ReceiptRead {
+                    refusal: CurrentReceiptRefusal::Audit,
+                },
+                at_ns,
+            },
+            "receipt-read refusal=audit at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::CollectedQuantum {
+                    fault_error: Some(
+                        crate::semantics_objects::journal::FaultReadError::Unreadable,
+                    ),
+                    counter_error: false,
+                },
+                at_ns,
+            },
+            "collected-quantum fault-error=unreadable counter-error=false at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::CollectedQuantum {
+                    fault_error: Some(crate::semantics_objects::journal::FaultReadError::Saturated),
+                    counter_error: true,
+                },
+                at_ns,
+            },
+            "collected-quantum fault-error=saturated counter-error=true at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::CollectedQuantum {
+                    fault_error: None,
+                    counter_error: true,
+                },
+                at_ns,
+            },
+            "collected-quantum fault-error=none counter-error=true at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::LegacyDrain {
+                    status: CollectionStatus::ReadError,
+                    over_limit: false,
+                },
+                at_ns,
+            },
+            "legacy-drain status=read-error over-limit=false at=1234567890",
+        ),
+        (
+            CoverageFailureCause {
+                trigger: CoverageFailureTrigger::LegacyDrain {
+                    status: CollectionStatus::Complete,
+                    over_limit: true,
+                },
+                at_ns,
+            },
+            "legacy-drain status=complete over-limit=true at=1234567890",
+        ),
+    ];
+    for (cause, expected) in cases {
+        assert_eq!(cause.to_string(), expected, "{cause:?}");
+    }
+}
+
+#[test]
+fn coverage_cause_continuity_labels_match_scan_refusal_vocabulary() {
+    // The cause rendering mirrors SCAN_REFUSAL_LABELS without depending
+    // on the presentation layer; the shared vocabulary must not drift.
+    for refusal in [
+        ImageQueryRefusal::Policy,
+        ImageQueryRefusal::Coverage,
+        ImageQueryRefusal::Custody,
+        ImageQueryRefusal::Deadline,
+        ImageQueryRefusal::Capacity,
+        ImageQueryRefusal::Exhausted,
+        ImageQueryRefusal::Stream,
+        ImageQueryRefusal::Unknown,
+        ImageQueryRefusal::Unstable,
+        ImageQueryRefusal::Empty,
+        ImageQueryRefusal::Fence,
+        ImageQueryRefusal::Present,
+    ] {
+        assert_eq!(
+            image_query_refusal_label(refusal),
+            crate::inventory_semantics::image_query_refusal_label(refusal),
+            "{refusal:?}"
+        );
+    }
+}
+
+/// Substituted lane I/O posing a latched (or healthy) capture for the
+/// stop and row twins: the posed cause and the posed receipt refusal.
+struct LatchedCauseOwner {
+    cause: Option<CoverageFailureCause>,
+    refusal: Option<CurrentReceiptRefusal>,
+}
+
+impl crate::inventory_semantics::LaneTestIo for LatchedCauseOwner {
+    fn coverage_failure_cause(&self) -> Option<CoverageFailureCause> {
+        self.cause.clone()
+    }
+
+    fn validate_current(
+        &mut self,
+        _receipt: &CurrentPartitionReceipt,
+        _report: &mut TickReport,
+    ) -> Result<(), CurrentReceiptRefusal> {
+        match self.refusal {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        }
+    }
+
+    fn tick(
+        &mut self,
+        _domain: NativeDomainId,
+    ) -> Result<
+        crate::inventory_semantics::SemanticBatch,
+        crate::inventory_semantics::SemanticRefusal,
+    > {
+        Err(crate::inventory_semantics::SemanticRefusal::Unavailable)
+    }
+
+    fn refresh(
+        &mut self,
+        _pin: Arc<PidPin>,
+        _slot: u32,
+    ) -> Result<(Vec<ImageIdentity>, Arc<PidPin>), crate::inventory_semantics::SemanticRefusal>
+    {
+        Err(crate::inventory_semantics::SemanticRefusal::Unavailable)
+    }
+
+    fn has_pending_evidence(&self) -> bool {
+        false
+    }
+
+    fn finish(&mut self, domain: NativeDomainId) -> crate::inventory_semantics::SemanticBatch {
+        crate::inventory_semantics::SemanticBatch::scripted(domain, Vec::new(), 0)
+    }
+
+    fn quiescent(&mut self) -> bool {
+        true
+    }
+
+    fn positions(&mut self) -> Option<[(usize, usize); 2]> {
+        None
+    }
+
+    fn drain_events_to(
+        &mut self,
+        _stop: usize,
+        _quantum: usize,
+    ) -> crate::inventory_semantics::LaneDrainOutcome {
+        crate::inventory_semantics::LaneDrainOutcome {
+            records: 0,
+            post_q: false,
+            backlog: false,
+            failed: false,
+        }
+    }
+
+    fn drain_discovery_to(
+        &mut self,
+        _stop: usize,
+        _quantum: usize,
+    ) -> crate::inventory_semantics::LaneDrainOutcome {
+        crate::inventory_semantics::LaneDrainOutcome {
+            records: 0,
+            post_q: false,
+            backlog: false,
+            failed: false,
+        }
+    }
+}
+
+fn latched_cause_shell_lane() -> crate::inventory_semantics::AttestedSemanticLane {
+    use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
+    use std::collections::{BTreeMap, BTreeSet};
+    let slot = crate::plan::Slot {
+        index: 0,
+        descriptor_index: crate::kinds::function_id("C_SignInit").unwrap() + 1,
+        object: PinnedObjectId(0),
+        object_path: "/stub-provider.so".into(),
+        file_offset: 0x1200,
+        names: vec!["C_SignInit".into()],
+        aliased: false,
+        semantics: crate::kinds::descriptor("C_SignInit").unwrap(),
+        semantic_authorized: true,
+        semantic_ambiguous: false,
+        fork_safe: true,
+        module_ids: vec![crate::plan::ModuleId(0)],
+    };
+    let subset =
+        crate::discovery::engine::inventory_coordinator::semantics::AttestedSubset::scripted(
+            crate::plan::AttachPlan::from_slots(vec![slot]),
+            PinnedObjects::empty(),
+            BTreeMap::from([(PinnedObjectId(0), BTreeSet::from([0]))]),
+        );
+    crate::inventory_semantics::AttestedSemanticLane::start(
+        subset,
+        &crate::attach::Scope::Pid(std::process::id()),
+        crate::attach::BackendSelection::Auto,
+    )
+    .expect("shell lane starts")
+}
+
+#[test]
+fn coverage_cause_lane_accessor_names_latched_run() {
+    let cause = CoverageFailureCause {
+        trigger: CoverageFailureTrigger::HealthRead {
+            error: HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
+        },
+        at_ns: 777,
+    };
+    let mut lane = latched_cause_shell_lane();
+    lane.install_test_io(Box::new(LatchedCauseOwner {
+        cause: Some(cause.clone()),
+        refusal: None,
+    }));
+    assert_eq!(
+        lane.coverage_failure_cause(),
+        Some(cause),
+        "the lane reports the substituted cause"
+    );
+    let mut healthy = latched_cause_shell_lane();
+    healthy.install_test_io(Box::new(LatchedCauseOwner {
+        cause: None,
+        refusal: None,
+    }));
+    assert_eq!(
+        healthy.coverage_failure_cause(),
+        None,
+        "a healthy lane reports no cause"
+    );
+    let bare = latched_cause_shell_lane();
+    assert_eq!(
+        bare.coverage_failure_cause(),
+        None,
+        "a lane without substituted I/O reports no cause"
+    );
+}
+
+#[test]
+fn coverage_cause_receipt_row_names_audit_latch() {
+    use crate::discovery::caller_registry::{OsProcessSource, RegistryLimits};
+    use crate::discovery::hooks::HookRegistry;
+    for posed in [true, false] {
+        for refusal in [
+            CurrentReceiptRefusal::Audit,
+            CurrentReceiptRefusal::Partition,
+        ] {
+            let pid = std::process::id();
+            let mut coordinator =
+                crate::discovery::engine::inventory_coordinator::InventoryCoordinator::new(
+                    crate::attach::Scope::Pid(pid),
+                    HookRegistry::builtin(),
+                    Vec::new(),
+                    vec![],
+                    OsProcessSource,
+                    RegistryLimits::default_limits(),
+                )
+                .unwrap();
+            let mut lane = latched_cause_shell_lane();
+            let domain = lane.domain();
+            let cause = CoverageFailureCause {
+                trigger: CoverageFailureTrigger::HealthRead {
+                    error: HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
+                },
+                at_ns: 4242,
+            };
+            lane.install_test_io(Box::new(LatchedCauseOwner {
+                cause: posed.then(|| cause.clone()),
+                refusal: Some(refusal),
+            }));
+            let pins = crate::discovery::identity::test_fixture::real_scan_pin(
+                &std::env::current_exe().unwrap(),
+                None,
+                1,
+                "held-test-image",
+            );
+            let watched = pins
+                .retain_inventory_target(crate::discovery::identity::PinnedObjectId(0))
+                .unwrap();
+            let receipt = CurrentPartitionReceipt::scripted(
+                domain,
+                ImageIdentity {
+                    task_cookie: 9,
+                    exec_id: 9,
+                },
+                Arc::new(PidPin::open(pid).unwrap()),
+                Endpoint {
+                    object: crate::discovery::identity::PinnedObjectId(0),
+                    file_slot: 0,
+                    offset: 0x1200,
+                },
+                0,
+                watched,
+                CompleteEpochs {
+                    local: 0,
+                    global: 0,
+                    fault: 0,
+                    sticky: 0,
+                    record_flags: 0,
+                },
+                0,
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+                Vec::new(),
+            );
+            let mut report = TickReport::default();
+            report.current.push(receipt);
+            let batch = crate::inventory_semantics::SemanticBatch::from_tick_report(
+                domain,
+                report,
+                Vec::new(),
+                0,
+            )
+            .expect("one receipt respects lane bounds");
+            coordinator.stage_semantic_batch(batch);
+            coordinator
+                .commit_batch_with_semantics(false, Some(&mut lane))
+                .unwrap();
+            let rows: Vec<_> = coordinator
+                .registry()
+                .gaps()
+                .iter()
+                .filter(|gap| gap.subject == "semantic receipt refused")
+                .collect();
+            assert_eq!(rows.len(), 1, "one receipt refuses once");
+            match (refusal, posed) {
+                (CurrentReceiptRefusal::Audit, true) => assert_eq!(
+                    rows[0].reason,
+                    format!("audit coverage-cause={cause}"),
+                    "the audit row names the latched trigger"
+                ),
+                (CurrentReceiptRefusal::Audit, false) => assert_eq!(
+                    rows[0].reason, "audit",
+                    "an unlatched audit refusal keeps the bare code"
+                ),
+                _ => assert_eq!(
+                    rows[0].reason,
+                    current_receipt_refusal_code(refusal),
+                    "a non-audit refusal never carries the latch"
+                ),
+            }
+        }
+    }
 }

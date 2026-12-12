@@ -4647,6 +4647,7 @@ fn disclose_prints_settlement_line_while_diagnostic_enabled() {
         hook_misses: 0,
         eras: 0,
         instances: 0,
+        coverage_cause: None,
         admitted_reported: 0,
         admitted_attached: 0,
         marks_attempted: 0,
@@ -4725,6 +4726,7 @@ fn stop_disclosure_drains_audit_voids_whose_completion_never_ran() {
         hook_misses: 0,
         eras: 0,
         instances: 0,
+        coverage_cause: None,
         admitted_reported: 0,
         admitted_attached: 0,
         marks_attempted: 0,
@@ -7285,6 +7287,257 @@ fn quiet_tick_without_display_is_noop() {
     driver.on_tick();
     assert!(driver.lifecycle.is_idle());
     assert!(gaps(&mut driver).is_empty(), "quiet tick records nothing");
+}
+
+/// Substituted lane I/O posing a latched coverage cause for the
+/// stop twin: the posed cause, nothing else scripted.
+struct CoverageStopOwner {
+    cause: Option<crate::semantic_capture::CoverageFailureCause>,
+}
+
+impl crate::inventory_semantics::LaneTestIo for CoverageStopOwner {
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        self.cause.clone()
+    }
+
+    fn validate_current(
+        &mut self,
+        _receipt: &crate::semantic_capture::CurrentPartitionReceipt,
+        _report: &mut crate::semantic_capture::TickReport,
+    ) -> Result<(), crate::semantic_capture::CurrentReceiptRefusal> {
+        Ok(())
+    }
+
+    fn tick(
+        &mut self,
+        domain: crate::attach::capture::NativeDomainId,
+    ) -> Result<
+        crate::inventory_semantics::SemanticBatch,
+        crate::inventory_semantics::SemanticRefusal,
+    > {
+        Ok(crate::inventory_semantics::SemanticBatch::scripted(
+            domain,
+            Vec::new(),
+            0,
+        ))
+    }
+
+    fn refresh(
+        &mut self,
+        pin: std::sync::Arc<crate::process::PidPin>,
+        _slot: u32,
+    ) -> Result<
+        (
+            Vec<p11scope_ebpf_common::ImageIdentity>,
+            std::sync::Arc<crate::process::PidPin>,
+        ),
+        crate::inventory_semantics::SemanticRefusal,
+    > {
+        Ok((Vec::new(), pin))
+    }
+
+    fn has_pending_evidence(&self) -> bool {
+        false
+    }
+
+    fn finish(
+        &mut self,
+        domain: crate::attach::capture::NativeDomainId,
+    ) -> crate::inventory_semantics::SemanticBatch {
+        crate::inventory_semantics::SemanticBatch::scripted(domain, Vec::new(), 0)
+    }
+
+    fn quiescent(&mut self) -> bool {
+        true
+    }
+
+    fn positions(&mut self) -> Option<[(usize, usize); 2]> {
+        None
+    }
+
+    fn drain_events_to(
+        &mut self,
+        _stop: usize,
+        _quantum: usize,
+    ) -> crate::inventory_semantics::LaneDrainOutcome {
+        crate::inventory_semantics::LaneDrainOutcome::default()
+    }
+
+    fn drain_discovery_to(
+        &mut self,
+        _stop: usize,
+        _quantum: usize,
+    ) -> crate::inventory_semantics::LaneDrainOutcome {
+        crate::inventory_semantics::LaneDrainOutcome::default()
+    }
+}
+
+/// Substituted lane I/O without a coverage cause: no override, so
+/// the trait default reports none.
+struct NoCauseOwner;
+
+impl crate::inventory_semantics::LaneTestIo for NoCauseOwner {
+    fn validate_current(
+        &mut self,
+        _receipt: &crate::semantic_capture::CurrentPartitionReceipt,
+        _report: &mut crate::semantic_capture::TickReport,
+    ) -> Result<(), crate::semantic_capture::CurrentReceiptRefusal> {
+        Ok(())
+    }
+
+    fn tick(
+        &mut self,
+        domain: crate::attach::capture::NativeDomainId,
+    ) -> Result<
+        crate::inventory_semantics::SemanticBatch,
+        crate::inventory_semantics::SemanticRefusal,
+    > {
+        Ok(crate::inventory_semantics::SemanticBatch::scripted(
+            domain,
+            Vec::new(),
+            0,
+        ))
+    }
+
+    fn refresh(
+        &mut self,
+        pin: std::sync::Arc<crate::process::PidPin>,
+        _slot: u32,
+    ) -> Result<
+        (
+            Vec<p11scope_ebpf_common::ImageIdentity>,
+            std::sync::Arc<crate::process::PidPin>,
+        ),
+        crate::inventory_semantics::SemanticRefusal,
+    > {
+        Ok((Vec::new(), pin))
+    }
+
+    fn has_pending_evidence(&self) -> bool {
+        false
+    }
+
+    fn finish(
+        &mut self,
+        domain: crate::attach::capture::NativeDomainId,
+    ) -> crate::inventory_semantics::SemanticBatch {
+        crate::inventory_semantics::SemanticBatch::scripted(domain, Vec::new(), 0)
+    }
+
+    fn quiescent(&mut self) -> bool {
+        true
+    }
+
+    fn positions(&mut self) -> Option<[(usize, usize); 2]> {
+        None
+    }
+
+    fn drain_events_to(
+        &mut self,
+        _stop: usize,
+        _quantum: usize,
+    ) -> crate::inventory_semantics::LaneDrainOutcome {
+        crate::inventory_semantics::LaneDrainOutcome::default()
+    }
+
+    fn drain_discovery_to(
+        &mut self,
+        _stop: usize,
+        _quantum: usize,
+    ) -> crate::inventory_semantics::LaneDrainOutcome {
+        crate::inventory_semantics::LaneDrainOutcome::default()
+    }
+}
+
+fn coverage_stop_shell_lane() -> crate::inventory_semantics::AttestedSemanticLane {
+    use crate::discovery::identity::PinnedObjectId;
+    let slot = crate::plan::Slot {
+        index: 0,
+        descriptor_index: crate::kinds::function_id("C_SignInit").unwrap() + 1,
+        object: PinnedObjectId(0),
+        object_path: "/stub-provider.so".into(),
+        file_offset: 0x1200,
+        names: vec!["C_SignInit".into()],
+        aliased: false,
+        semantics: crate::kinds::descriptor("C_SignInit").unwrap(),
+        semantic_authorized: true,
+        semantic_ambiguous: false,
+        fork_safe: true,
+        module_ids: vec![crate::plan::ModuleId(0)],
+    };
+    let subset =
+        crate::discovery::engine::inventory_coordinator::semantics::AttestedSubset::scripted(
+            crate::plan::AttachPlan::from_slots(vec![slot]),
+            crate::discovery::identity::PinnedObjects::empty(),
+            std::collections::BTreeMap::from([(
+                PinnedObjectId(0),
+                std::collections::BTreeSet::from([0]),
+            )]),
+        );
+    crate::inventory_semantics::AttestedSemanticLane::start(
+        subset,
+        &Scope::Pid(std::process::id()),
+        crate::attach::BackendSelection::Auto,
+    )
+    .expect("shell lane starts")
+}
+
+#[test]
+fn stop_disclosure_names_latched_coverage_cause() {
+    use crate::semantic_capture::{CoverageFailureCause, CoverageFailureTrigger, HealthReadError};
+    take_warned_for_test();
+    let cause = CoverageFailureCause {
+        trigger: CoverageFailureTrigger::HealthRead {
+            error: HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
+        },
+        at_ns: 4242,
+    };
+    let latched_line = format!("p11scope: semantic coverage failed: {cause}");
+    assert_eq!(
+        latched_line,
+        "p11scope: semantic coverage failed: health-read \
+         read=fault-cell detail=\"scripted fault-cell read error\" at=4242"
+    );
+    for posed in [true, false] {
+        let mut lane = coverage_stop_shell_lane();
+        lane.install_test_io(Box::new(CoverageStopOwner {
+            cause: posed.then(|| cause.clone()),
+        }));
+        let mut coordinator = coordinator();
+        let counts = SemanticStopCounts::read(&lane, &mut coordinator);
+        assert_eq!(
+            counts.coverage_cause,
+            posed.then(|| cause.clone()),
+            "the stop counts carry the lane's latched cause"
+        );
+        let headless = headless_display();
+        let mut display = Some(headless.display);
+        let mut warn = WarnSink {
+            display: &mut display,
+        };
+        disclose_semantic_stop(&counts, &mut coordinator, &mut warn);
+        let warned = take_warned_for_test();
+        let stop = crate::inventory_semantics::semantic_stop_line(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        if posed {
+            assert_eq!(
+                warned,
+                vec![stop, latched_line.clone()],
+                "the stop names the latched trigger on its own line"
+            );
+        } else {
+            assert_eq!(
+                warned,
+                vec![stop],
+                "a healthy stop discloses no coverage line"
+            );
+        }
+    }
+    // An owner without the override reports none through the default.
+    let mut lane = coverage_stop_shell_lane();
+    lane.install_test_io(Box::new(NoCauseOwner));
+    let mut coordinator = coordinator();
+    let counts = SemanticStopCounts::read(&lane, &mut coordinator);
+    assert_eq!(counts.coverage_cause, None, "the default reports no cause");
 }
 
 // `#[path]` cannot escape an inline module's virtual directory,

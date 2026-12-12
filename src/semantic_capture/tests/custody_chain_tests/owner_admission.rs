@@ -65,7 +65,7 @@ impl CaptureIo for AdmissionIo {
     fn collect(&mut self, limit: usize) -> Collection {
         self.held.collect(limit)
     }
-    fn health(&mut self) -> Result<Health, ()> {
+    fn health(&mut self) -> Result<Health, HealthReadError> {
         self.held.health()
     }
     fn raise_fault(&mut self) -> Result<u64, ()> {
@@ -239,6 +239,10 @@ impl Drop for TerminalCloseFixture {
 }
 
 impl LaneTestIo for AdmissionLane {
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        self.0.borrow().capture.coverage_failure_cause()
+    }
+
     fn semantic_published(&mut self) {
         let mut owned = self.0.borrow_mut();
         if owned.capture.stopped {

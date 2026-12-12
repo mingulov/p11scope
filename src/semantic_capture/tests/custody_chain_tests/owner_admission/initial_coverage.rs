@@ -19,6 +19,10 @@ struct RoutingProbe {
 }
 
 impl LaneTestIo for RoutingProbe {
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        self.lane.coverage_failure_cause()
+    }
+
     fn tick_targets(&mut self, pins: &[Arc<PidPin>]) {
         self.lane.tick_targets(pins);
     }

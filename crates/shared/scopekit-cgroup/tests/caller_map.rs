@@ -148,7 +148,7 @@ fn is_name(word: &str) -> bool {
 /// Expected fence row count per doc. Deliberate tripwire: adding or
 /// removing rows means updating these numbers in the same patch.
 const EXPECTED_COUNTS: &[(&str, usize)] = &[
-    ("CALLERS.md", 168),
+    ("CALLERS.md", 169),
     ("DIFFS.md", 18),
     ("MIRRORS.md", 152),
     ("MUTATION.md", 10),

@@ -19,11 +19,12 @@
 //!   Plain-loaded `lib.rs`/`main.rs`/`build.rs` take the stem like any
 //!   other file: only provenance confers ownership.
 //! - `#[path]` on an inline module replaces that module's directory
-//!   segment; the empty value contributes no segment; duplicates take
-//!   the first value (probes P3-P5, P10c, P17b). Duplicate `#[path]` on
-//!   an out-of-line declaration stays a refusal even though rustc
-//!   first-wins there too (probe P17c): a second path is near-certainly
-//!   an authoring bug, and refusing is the fail-closed direction.
+//!   segment; the empty value contributes no segment; duplicates
+//!   refuse (fail-closed; rustc first-wins per probes P3-P5, P10c,
+//!   P17b). Duplicate `#[path]` on an out-of-line declaration stays a
+//!   refusal even though rustc first-wins there too (probe P17c): a
+//!   second path is near-certainly an authoring bug, and refusing is
+//!   the fail-closed direction.
 //! - A plain `mod child;` maps to `child.rs` and `child/mod.rs` under
 //!   the same base; both present is ambiguous (probe P7). Raw
 //!   identifiers strip their `r#` for filenames (probe P18).
@@ -442,8 +443,8 @@ fn target_name(manifest_rel: &str, kind: &str, table: &toml::Table) -> Result<St
 }
 
 /// An explicit target's file: `path` or the kind default, joined to
-/// the manifest directory. Absolute paths and package escapes refuse
-/// (cargo rejects both).
+/// the manifest directory. Absolute paths and escapes past the
+/// repository top refuse (cargo rejects both).
 fn target_path(
     manifest_rel: &str,
     dir: &str,
@@ -464,7 +465,8 @@ fn target_path(
 }
 
 /// Join a manifest-relative target path, refusing absolute paths and
-/// escapes past the manifest directory.
+/// escapes past the repository top (`..` joins lexically, in and out
+/// of the package alike; probes P24-P25).
 fn join_package_path(manifest_rel: &str, dir: &str, path: &str) -> Result<String, MoveError> {
     let unsupported = |detail: String| MoveError::Unsupported {
         file: manifest_rel.to_owned(),
@@ -489,7 +491,7 @@ fn join_package_path(manifest_rel: &str, dir: &str, path: &str) -> Result<String
             // repository top is unmappable.
             if stack.pop().is_none() {
                 return Err(unsupported(format!(
-                    "target path `{path}` escapes its package"
+                    "target path `{path}` escapes the repository top"
                 )));
             }
         } else {
@@ -612,8 +614,8 @@ pub struct ModHit {
     /// Enclosing inline modules, outermost first (module path).
     pub chain: Vec<String>,
     /// Enclosing inline DIRECTORY segments: identifiers unrawed,
-    /// `#[path]` values substituted (first wins, empty contributes
-    /// nothing).
+    /// `#[path]` values substituted (duplicates refuse, empty
+    /// contributes nothing).
     pub dir_segs: Vec<String>,
     /// The first absolute `#[path]` value on an enclosing inline
     /// module, if any: rustc ignores it while unused, but a nested

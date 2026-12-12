@@ -658,11 +658,19 @@ impl<'o> State<'o> {
         // resolved target: the value IS the intent.)
         let resolved: ResolvedDecl = if decl.path_values.is_empty() {
             // The pairing target stands alone (a top-level `#[path]`
-            // would join onto the file's directory, as before).
+            // would join onto the file's directory, as before). But
+            // `is_path` comes from the graph edge, not the empty
+            // direct values: a `cfg_attr`-carried `path` names a
+            // conditional target the tests-out guard must refuse.
+            let edge_is_path = self
+                .opts
+                .head_graph
+                .edge(root, decl.line, &decl.name)
+                .is_some_and(|edge| edge.is_path);
             ResolvedDecl {
                 targets: vec![(pair_plain_target(root, &decl.name, &self.head_loaded), true)],
                 base: dirname(root),
-                is_path: false,
+                is_path: edge_is_path,
             }
         } else {
             // An unresolvable declaration (unreached file, ambiguous
@@ -765,7 +773,8 @@ impl<'o> State<'o> {
     /// recipe splits, when the root is a plain crate root (its plain
     /// declarations resolve beside itself, so only a `#[path]` value
     /// can bridge the policy child directory; extractions from plain
-    /// roots name their file beside it and stay plain). The resolved
+    /// roots name their file under the stem directory and stay plain).
+    /// The resolved
     /// target must equal the exact flat child path. The displayed
     /// `#[path]` value is relative to the declaration's joined base,
     /// so a nested declaration expects a `..`-rewritten value.
@@ -1927,8 +1936,9 @@ enum ParentProof {
 /// module graph, never by filename) have no parent; otherwise the
 /// ordinary layout proves it (`src/a/b.rs` is `crate::a::b` with
 /// parent `crate::a`; `src/a.rs` has parent `crate`; `mod.rs` names
-/// its directory). `#[path]`-loaded roots and non-`src` layouts
-/// cannot be proven: a loader may rename the module path.
+/// its directory). `#[path]`-loaded roots, roots with a
+/// `#[path]`-loaded ancestor, and non-`src` layouts cannot be proven:
+/// a loader may rename the module path.
 fn expected_parent_module(
     root: &str,
     graph: &ModuleGraph,
@@ -1956,6 +1966,22 @@ fn expected_parent_module(
     for segment in &segments {
         if syn::parse_str::<syn::Ident>(segment).is_err() {
             return ParentProof::Unknown(format!("{root} has a non-module segment"));
+        }
+    }
+    // Every parent segment must come from its natural file: a
+    // `#[path]`-loaded `<dirs>.rs` or `<dirs>/mod.rs` at any level
+    // above the file renames the module path (savant 4).
+    let mut dir = String::from("src");
+    for level in &segments[..segments.len() - 1] {
+        dir.push('/');
+        dir.push_str(level);
+        let plain = format!("{dir}.rs");
+        if head_loaded.contains(&plain) {
+            return ParentProof::Unknown(format!("{root} has a #[path]-loaded ancestor {plain}"));
+        }
+        let nested = format!("{dir}/mod.rs");
+        if head_loaded.contains(&nested) {
+            return ParentProof::Unknown(format!("{root} has a #[path]-loaded ancestor {nested}"));
         }
     }
     segments.pop();

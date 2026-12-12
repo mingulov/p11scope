@@ -4676,7 +4676,6 @@ fn disclose_prints_settlement_line_while_diagnostic_enabled() {
         hook_misses: 0,
         eras: 0,
         instances: 0,
-        coverage_cause: None,
         admitted_reported: 0,
         admitted_attached: 0,
         marks_attempted: 0,
@@ -4755,7 +4754,6 @@ fn stop_disclosure_drains_audit_voids_whose_completion_never_ran() {
         hook_misses: 0,
         eras: 0,
         instances: 0,
-        coverage_cause: None,
         admitted_reported: 0,
         admitted_attached: 0,
         marks_attempted: 0,
@@ -7511,65 +7509,128 @@ fn coverage_stop_shell_lane() -> crate::inventory_semantics::AttestedSemanticLan
     .expect("shell lane starts")
 }
 
-#[test]
-fn stop_disclosure_names_latched_coverage_cause() {
+/// The owner unit twins' posed cause: a fault-cell read failed
+/// with EIO, fixed time for exact assertions.
+fn owner_unit_cause() -> crate::semantic_capture::CoverageFailureCause {
     use crate::semantic_capture::{
         CoverageFailureCause, CoverageFailureTrigger, HealthReadError, MapCellError,
     };
-    take_warned_for_test();
-    let cause = CoverageFailureCause {
+    CoverageFailureCause {
         trigger: CoverageFailureTrigger::HealthRead {
             error: HealthReadError::FaultCell(MapCellError {
                 errno: Some(libc::EIO),
             }),
         },
         at_ns: 4242,
-    };
+    }
+}
+
+#[test]
+fn owner_names_latched_cause_once_and_marks_named() {
+    // The single owner reads the latch directly, emits the line, and
+    // arms the lane's named-gate: a second call stays silent.
+    take_warned_for_test();
+    let cause = owner_unit_cause();
     let latched_line = format!("p11scope: semantic coverage failed: {cause}");
     assert_eq!(
         latched_line,
         "p11scope: semantic coverage failed: health-read read=fault-cell errno=5 at=4242"
     );
-    for posed in [true, false] {
-        let mut lane = coverage_stop_shell_lane();
-        lane.install_test_io(Box::new(CoverageStopOwner {
-            cause: posed.then(|| cause.clone()),
-        }));
-        let mut coordinator = coordinator();
-        let counts = SemanticStopCounts::read(&lane, &mut coordinator);
-        assert_eq!(
-            counts.coverage_cause,
-            posed.then(|| cause.clone()),
-            "the stop counts carry the lane's latched cause"
-        );
-        let headless = headless_display();
-        let mut display = Some(headless.display);
-        let mut warn = WarnSink {
-            display: &mut display,
-        };
-        disclose_semantic_stop(&counts, &mut coordinator, &mut warn);
-        let warned = take_warned_for_test();
-        let stop = crate::inventory_semantics::semantic_stop_line(0, 0, 0, 0, 0, 0, 0, 0, 0);
-        if posed {
-            assert_eq!(
-                warned,
-                vec![stop, latched_line.clone()],
-                "the stop names the latched trigger on its own line"
-            );
-        } else {
-            assert_eq!(
-                warned,
-                vec![stop],
-                "a healthy stop discloses no coverage line"
-            );
-        }
-    }
+    let mut lane = coverage_stop_shell_lane();
+    lane.install_test_io(Box::new(CoverageStopOwner { cause: Some(cause) }));
+    assert!(
+        !lane.coverage_cause_named(),
+        "a fresh lane owes its cause line"
+    );
+    let headless = headless_display();
+    let mut display = Some(headless.display);
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    name_latched_coverage_cause(&mut lane, &mut warn);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![latched_line],
+        "the owner names the latched trigger on its own line"
+    );
+    assert!(
+        lane.coverage_cause_named(),
+        "the emission arms the named-gate"
+    );
+    name_latched_coverage_cause(&mut lane, &mut warn);
+    assert!(
+        take_warned_for_test().is_empty(),
+        "the armed owner stays silent"
+    );
+}
+
+#[test]
+fn owner_silent_without_latch_and_names_later_latch() {
+    // An unlatched owner call emits nothing and arms nothing: a
+    // latch that lands after still gets named exactly once.
+    take_warned_for_test();
+    let cause = terminal_commit_latch_cause();
+    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(cause);
+    let latched = Rc::clone(&io.audit_latched);
+    let mut lane = coverage_stop_shell_lane();
+    lane.install_test_io(Box::new(io));
+    let headless = headless_display();
+    let mut display = Some(headless.display);
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    name_latched_coverage_cause(&mut lane, &mut warn);
+    assert!(
+        take_warned_for_test().is_empty(),
+        "a healthy owner call stays silent"
+    );
+    assert!(
+        !lane.coverage_cause_named() && !latched.get(),
+        "the silent call arms neither gate nor latch"
+    );
+    latched.set(true);
+    name_latched_coverage_cause(&mut lane, &mut warn);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the later latch is still named once"
+    );
+    assert!(
+        lane.coverage_cause_named(),
+        "the emission arms the named-gate"
+    );
+}
+
+#[test]
+fn owner_silent_when_lane_already_named() {
+    // A lane whose gate is already armed stays silent even latched:
+    // an earlier stop path named it, so this owner owes nothing.
+    take_warned_for_test();
+    let mut lane = coverage_stop_shell_lane();
+    lane.install_test_io(Box::new(CoverageStopOwner {
+        cause: Some(owner_unit_cause()),
+    }));
+    lane.mark_coverage_cause_named();
+    let headless = headless_display();
+    let mut display = Some(headless.display);
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    name_latched_coverage_cause(&mut lane, &mut warn);
+    assert!(
+        take_warned_for_test().is_empty(),
+        "an armed lane stays silent through the owner"
+    );
     // An owner without the override reports none through the default.
     let mut lane = coverage_stop_shell_lane();
     lane.install_test_io(Box::new(NoCauseOwner));
-    let mut coordinator = coordinator();
-    let counts = SemanticStopCounts::read(&lane, &mut coordinator);
-    assert_eq!(counts.coverage_cause, None, "the default reports no cause");
+    assert_eq!(
+        lane.coverage_failure_cause(),
+        None,
+        "the default reports no cause"
+    );
 }
 
 /// The late-latch twins' posed first cause: a terminal validation
@@ -7887,6 +7948,606 @@ fn hold_does_not_repeat_pre_latched_coverage_cause() {
         coverage,
         vec![&expected],
         "a pre-latched hold names its cause exactly once: {warned:?}"
+    );
+}
+
+/// The fix-2 repro twins: a latch the counts once-gate never saw
+/// (set after an already-disclosed winding, or after the last
+/// disclosure on a path) must still be named exactly once, by the
+/// stop-path owner at the end.
+fn expected_terminal_commit_latch_line() -> String {
+    let cause = terminal_commit_latch_cause();
+    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    assert_eq!(
+        expected,
+        "p11scope: semantic coverage failed: receipt-read refusal=audit at=4242"
+    );
+    expected
+}
+
+#[test]
+fn hold_names_prelatched_cause_for_already_disclosed_winding() {
+    // Ember/savant repro: the winding disclosure ran while
+    // unlatched and armed the counts gate; the latch landed after,
+    // before the hold snapshot. The silent hold must still name it
+    // exactly once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    let mut lane = joint_lane(io, false);
+    let mut coordinator = coordinator();
+    lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
+    assert!(
+        lane.joint_finish_disposition_required(),
+        "the twin latches the lane"
+    );
+    let mut display = None;
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    let mut disclosed = true;
+    let _ = ClassicDriver::hold_joint_lane_for_exit(
+        lane,
+        &mut coordinator,
+        "joint finish disposition required",
+        "joint finish abandoned for exit",
+        &mut warn,
+        Some(&mut disclosed),
+    );
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the silent hold still names the between-disclosure latch once"
+    );
+}
+
+#[test]
+fn winding_stop_then_hold_names_between_disclosure_latch() {
+    // The end-to-end between-disclosure twin: a real winding stop
+    // discloses while unlatched, a commit then latches through the
+    // retiring lane, and the later hold names it exactly once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let cause = terminal_commit_latch_cause();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(cause.clone());
+    let latched = Rc::clone(&io.audit_latched);
+    let lane = joint_lane(io, false);
+    let domain = lane.domain();
+    driver.retiring = Some(RetiringDomain::winding(lane, true));
+    driver.record_unjoined_winding_gap();
+    assert!(
+        !latched.get(),
+        "the winding stop discloses while still unlatched"
+    );
+    stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
+    let winding_lane = driver
+        .retiring
+        .as_mut()
+        .expect("winding")
+        .winding
+        .as_mut()
+        .expect("winding lane")
+        .lane
+        .as_mut();
+    driver
+        .coordinator
+        .commit_batch_with_semantics(false, winding_lane)
+        .expect("the between-disclosure commit finalizes");
+    assert!(
+        latched.get(),
+        "the between-disclosure commit latched the lane"
+    );
+    let lane = driver
+        .retiring
+        .as_mut()
+        .expect("winding")
+        .winding
+        .as_mut()
+        .expect("winding lane")
+        .lane
+        .take()
+        .expect("winding lane");
+    let disclosed = driver
+        .retiring
+        .as_mut()
+        .expect("winding")
+        .winding
+        .as_mut()
+        .expect("winding lane")
+        .stop_disclosed;
+    assert!(disclosed, "the winding stop armed the counts gate");
+    let mut warn = WarnSink {
+        display: &mut driver.display,
+    };
+    let mut held = true;
+    let _ = ClassicDriver::hold_joint_lane_for_exit(
+        lane,
+        &mut *driver.coordinator,
+        "joint finish abandoned for exit",
+        "joint finish abandoned for exit",
+        &mut warn,
+        Some(&mut held),
+    );
+    let warned = take_warned_for_test();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the winding stop still discloses its counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the later hold names the between-disclosure latch once: {warned:?}"
+    );
+}
+
+#[test]
+fn join_tail_names_prelatched_cause_for_already_disclosed_winding() {
+    // Savant join-tail twin: the winding disclosure ran while
+    // unlatched; the latch landed after; the join tail (no hold on
+    // this path) must still name it exactly once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    let lane = completed_joint_lane(io);
+    driver.retiring = Some(RetiringDomain::winding(lane, true));
+    let winding = driver
+        .retiring
+        .as_mut()
+        .expect("winding")
+        .winding
+        .as_mut()
+        .expect("winding lane");
+    winding.finish = JointFinishDriver::Published;
+    winding.stop_disclosed = true;
+    let mut sink = Vec::new();
+    let wound_down = driver
+        .retiring
+        .as_mut()
+        .expect("winding")
+        .winding
+        .as_mut()
+        .expect("winding lane")
+        .lane
+        .as_mut()
+        .expect("winding lane")
+        .poll_wound_down(&mut *driver.coordinator, &mut sink);
+    assert_eq!(
+        wound_down,
+        Ok(true),
+        "the twin completes the wound-down phase"
+    );
+    assert!(!driver.poll_joint_winding(), "the tail stops at completion");
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the join tail names the between-disclosure latch once"
+    );
+}
+
+#[test]
+fn retry_names_coverage_latched_by_retry_commit() {
+    // Ember site-1 retry twin: the terminal sequence discloses while
+    // unlatched, its finish commit fails, and the stale retry commit
+    // latches through the kept lane. The retry must name it once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    driver.semantic = Some(wind_down_lane(io));
+    let domain = driver.semantic.as_ref().expect("lane").domain();
+    install_promotion_for_wind_down(&mut driver);
+    FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
+    driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
+    assert!(
+        driver.semantic.is_some() && driver.semantic_staged,
+        "the failed Finish stays staged behind its kept lane"
+    );
+    assert!(
+        !latched.get(),
+        "nothing latched before the retry: the disclosure ran healthy"
+    );
+    // Drain the failed Finish batch #1 left pending (receiptless, so
+    // it validates nothing): the retry must finalize the receipt.
+    let kept = driver.semantic.as_mut().expect("kept lane");
+    driver
+        .coordinator
+        .commit_batch_with_semantics(false, Some(kept))
+        .expect("the drain finalizes the receiptless batch");
+    assert!(!latched.get(), "the receiptless drain latches nothing");
+    stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
+    driver
+        .semantic
+        .as_mut()
+        .expect("lane")
+        .age_staged_for_test(Instant::now() - Duration::from_secs(5));
+    driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
+    assert!(
+        latched.get(),
+        "the retry commit validated the staged receipt"
+    );
+    let warned = take_warned_for_test();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the terminal sequence still discloses its counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the retry names its commit latch once: {warned:?}"
+    );
+}
+
+#[test]
+fn final_disclosures_name_prelatched_seated_lane() {
+    // Savant backstop twin (seated): a pre-latched seated lane at
+    // run end is named exactly once by the final dispatcher.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    driver.semantic = Some(wind_down_lane(io));
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the final dispatcher names the seated latch once"
+    );
+}
+
+#[test]
+fn final_disclosures_name_prelatched_retiring_lane() {
+    // Savant backstop twin (retiring): a pre-latched retiring lane
+    // at run end is named exactly once by the final dispatcher.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    driver.retiring = Some(RetiringDomain::winding(wind_down_lane(io), false));
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the final dispatcher names the retiring latch once"
+    );
+}
+
+#[test]
+fn terminal_sequence_names_prelatched_cause_once() {
+    // Site-1 pre-latched twin: the terminal sequence discloses its
+    // counts, the owner names the latch right after, and the later
+    // final dispatcher stays silent through the armed gate.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    driver.semantic = Some(wind_down_lane(io));
+    driver.run_semantic_terminal_sequence();
+    let warned = take_warned_for_test();
+    let stop = warned
+        .iter()
+        .position(|line| line.starts_with("p11scope: semantic calls:"));
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert!(
+        stop.is_some(),
+        "the terminal sequence still discloses its counts: {warned:?}"
+    );
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the sequence names the pre-latched cause once: {warned:?}"
+    );
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert!(
+        take_warned_for_test().is_empty(),
+        "the armed dispatcher stays silent for the named lane"
+    );
+}
+
+#[test]
+fn terminal_sequence_names_cause_latched_by_terminal_commit() {
+    // Site-1 commit twin: a staged receipt validates during the
+    // sequence's own commits, latching past nothing the disclosure
+    // saw; the owner names it once right after the stop line.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    driver.semantic = Some(wind_down_lane(io));
+    let domain = driver.semantic.as_ref().expect("lane").domain();
+    stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
+    driver.run_semantic_terminal_sequence();
+    assert!(
+        latched.get(),
+        "the terminal commit validated the staged receipt"
+    );
+    let warned = take_warned_for_test();
+    let stop = warned
+        .iter()
+        .position(|line| line.starts_with("p11scope: semantic calls:"));
+    let coverage: Vec<usize> = warned
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("semantic coverage failed"))
+        .map(|(index, _)| index)
+        .collect();
+    assert!(
+        stop.is_some(),
+        "the terminal sequence still discloses its counts: {warned:?}"
+    );
+    assert_eq!(
+        coverage.len(),
+        1,
+        "the sequence names its commit latch exactly once: {warned:?}"
+    );
+    assert_eq!(warned[coverage[0]], expected, "the line names the cause");
+    assert!(
+        stop < coverage.first().copied(),
+        "the coverage line follows the stop line: {warned:?}"
+    );
+}
+
+#[test]
+fn final_handoff_names_prelatched_cause_once() {
+    // Site-3 twin: a pre-latched finished lane hands off; the
+    // handoff discloses its counts and the owner names the latch
+    // before the lane shell releases.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    driver.semantic = Some(completed_joint_lane(io));
+    let mut sink = Vec::new();
+    let wound_down = driver
+        .semantic
+        .as_mut()
+        .expect("lane")
+        .poll_wound_down(&mut *driver.coordinator, &mut sink);
+    assert_eq!(
+        wound_down,
+        Ok(true),
+        "the twin completes the wound-down phase"
+    );
+    driver.complete_final_joint_lane();
+    assert!(
+        driver.semantic.is_none(),
+        "the handoff still releases the lane"
+    );
+    let warned = take_warned_for_test();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the handoff still discloses its counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the handoff names the pre-latched cause once: {warned:?}"
+    );
+}
+
+#[test]
+fn join_tail_names_prelatched_cause_with_counts() {
+    // Join-tail undisclosed twin: the winding never disclosed, the
+    // lane is pre-latched, and the join names counts and cause
+    // together, exactly once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    let lane = completed_joint_lane(io);
+    driver.retiring = Some(RetiringDomain::winding(lane, true));
+    driver
+        .retiring
+        .as_mut()
+        .expect("winding")
+        .winding
+        .as_mut()
+        .expect("winding lane")
+        .finish = JointFinishDriver::Published;
+    let mut sink = Vec::new();
+    let wound_down = driver
+        .retiring
+        .as_mut()
+        .expect("winding")
+        .winding
+        .as_mut()
+        .expect("winding lane")
+        .lane
+        .as_mut()
+        .expect("winding lane")
+        .poll_wound_down(&mut *driver.coordinator, &mut sink);
+    assert_eq!(
+        wound_down,
+        Ok(true),
+        "the twin completes the wound-down phase"
+    );
+    assert!(!driver.poll_joint_winding(), "the tail stops at completion");
+    let warned = take_warned_for_test();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the undisclosed join still discloses its counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the join names the pre-latched cause once: {warned:?}"
+    );
+}
+
+#[test]
+fn final_disclosures_stay_silent_without_latch() {
+    // Dispatcher healthy twin: a run that never latches prints no
+    // cause line for either the seated or the retiring lane.
+    take_warned_for_test();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    driver.semantic = Some(wind_down_lane(WindDownIo::completing()));
+    driver.retiring = Some(RetiringDomain::winding(
+        wind_down_lane(WindDownIo::completing()),
+        false,
+    ));
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert!(
+        take_warned_for_test().is_empty(),
+        "a healthy dispatcher stays silent"
+    );
+}
+
+#[test]
+fn final_disclosures_name_latch_after_first_dispatch() {
+    // Dispatcher late-latch twin: an unlatched first dispatch arms
+    // nothing, so a commit that latches after still gets named once
+    // by the second dispatch.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    driver.semantic = Some(wind_down_lane(io));
+    let domain = driver.semantic.as_ref().expect("lane").domain();
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert!(
+        take_warned_for_test().is_empty(),
+        "the unlatched first dispatch stays silent"
+    );
+    assert!(
+        !driver
+            .semantic
+            .as_ref()
+            .expect("lane")
+            .coverage_cause_named(),
+        "the silent dispatch arms no gate"
+    );
+    stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
+    let lane = driver.semantic.as_mut().expect("lane");
+    driver
+        .coordinator
+        .commit_batch_with_semantics(false, Some(lane))
+        .expect("the late commit finalizes");
+    assert!(latched.get(), "the late commit latched the lane");
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the second dispatch names the late latch once"
+    );
+}
+
+#[test]
+fn final_disclosures_name_capture_commit_latch() {
+    // Savant site-1 tail twin end to end: the terminal sequence
+    // discloses healthy, a later tail commit validates a surviving
+    // receipt and latches, and the final dispatcher names it once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    driver.semantic = Some(wind_down_lane(io));
+    let domain = driver.semantic.as_ref().expect("lane").domain();
+    driver.run_semantic_terminal_sequence();
+    assert!(
+        !latched.get(),
+        "the terminal sequence discloses while still unlatched"
+    );
+    stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
+    driver.commit_tail_disclosure("settled aggregate disclosure");
+    assert!(latched.get(), "the tail commit latched the lane");
+    driver.commit_terminal_disclosures_for_final(true, false);
+    let warned = take_warned_for_test();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the terminal sequence still discloses its counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the dispatcher names the tail-commit latch once: {warned:?}"
     );
 }
 

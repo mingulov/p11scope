@@ -238,6 +238,25 @@ impl ClassicDriver<'_> {
         }
         self.commit_reclaim_stall_disclosure();
         self.commit_settled_aggregate_disclosure();
+        // Backstop: every run mode funnels here after its last
+        // commit, so name any coverage latch the stop paths never
+        // saw — a capture-final or tail commit that validated past
+        // the terminal disclosure, or a retiring lane whose winding
+        // stop ran healthy. Each lane names at most once.
+        let mut warn = WarnSink {
+            display: &mut self.display,
+        };
+        if let Some(lane) = self.semantic.as_mut() {
+            name_latched_coverage_cause(lane, &mut warn);
+        }
+        let retiring = self
+            .retiring
+            .as_mut()
+            .and_then(|retiring| retiring.winding.as_mut())
+            .and_then(|winding| winding.lane.as_mut());
+        if let Some(lane) = retiring {
+            name_latched_coverage_cause(lane, &mut warn);
+        }
     }
 
     /// The settled-aggregate leg of the final dispatcher: every
@@ -699,6 +718,14 @@ impl ClassicDriver<'_> {
                 display: &mut self.display,
             };
             disclose_semantic_stop(&counts, &mut *self.coordinator, &mut warn);
+        }
+        // The sequence's own commits above are its last latch point:
+        // name whatever they latched, at most once per lane.
+        if let Some(lane) = self.semantic.as_mut() {
+            let mut warn = WarnSink {
+                display: &mut self.display,
+            };
+            name_latched_coverage_cause(lane, &mut warn);
         }
     }
 
@@ -1227,23 +1254,12 @@ impl ClassicDriver<'_> {
                 );
             }
         }
-        // The terminal commits above can latch coverage for the first
-        // time: a staged current receipt validates only at
-        // finalization, past the counts snapshot. Re-read the cause
-        // past the last commit that can set it and name a late latch
-        // on its own line. The snapshot already named an earlier
-        // latch (or the winding stop did), so this emits only when
-        // the snapshot was unlatched: healthy and already-named
-        // holds stay byte-identical. Outside the counts once-gate
-        // like the settlement refresh below: the counts still
-        // disclose exactly once.
-        if counts.coverage_cause.is_none()
-            && let Some(cause) = lane.coverage_failure_cause()
-        {
-            warn.emit(&crate::inventory_semantics::semantic_coverage_failed_line(
-                &cause,
-            ));
-        }
+        // The terminal commits above can latch coverage for the
+        // first time: a staged current receipt validates only at
+        // finalization, past the counts snapshot. The owner reads the
+        // latch directly past the hold's last commit and names it at
+        // most once per lane, however the snapshot read.
+        name_latched_coverage_cause(&mut lane, warn);
         // Re-emit the cumulative diagnostic settlement summary when
         // the terminal commits applied calls past the disclosure:
         // the last settlement line then always carries the final
@@ -1535,6 +1551,11 @@ impl ClassicDriver<'_> {
                 display: &mut self.display,
             };
             disclose_semantic_stop(&counts, &mut *self.coordinator, &mut warn);
+            // No commit can latch past this handoff (the lane shell
+            // releases next): name whatever latched before it.
+            if let Some(lane) = self.semantic.as_mut() {
+                name_latched_coverage_cause(lane, &mut warn);
+            }
             self.semantic = None;
         }
     }
@@ -1737,6 +1758,12 @@ impl ClassicDriver<'_> {
                         display: &mut self.display,
                     };
                     disclose_stop_counts_once(winding, &counts, &mut *self.coordinator, &mut warn);
+                    // No commit can latch past this join (retirement
+                    // never validates): name whatever latched before
+                    // it, even when the counts gate stayed silent.
+                    if let Some(lane) = winding.lane.as_mut() {
+                        name_latched_coverage_cause(lane, &mut warn);
+                    }
                 }
             }
             if let Some(session) = session {
@@ -2424,13 +2451,26 @@ impl ClassicDriver<'_> {
                 .as_ref()
                 .and_then(|lane| lane.staged_semantic_age())
                 .is_some_and(|age| age >= STAGED_SEMANTIC_MAX_AGE);
-            if stale && let Err(error) = self.commit(false) {
-                self.coordinator.note_scope_gap(
-                    "semantic terminal commit failed".into(),
-                    format!("{error:#}"),
-                );
+            if stale {
+                let outcome = self.commit(false);
+                if let Err(error) = outcome {
+                    self.coordinator.note_scope_gap(
+                        "semantic terminal commit failed".into(),
+                        format!("{error:#}"),
+                    );
+                    if let Some(lane) = self.semantic.as_mut() {
+                        lane.note_semantic_staged();
+                    }
+                }
+                // The retry commit finalizes the kept lane's staged
+                // batch past the terminal disclosure above: name
+                // whatever it latched, on success and on failure
+                // alike (finalization precedes publication).
                 if let Some(lane) = self.semantic.as_mut() {
-                    lane.note_semantic_staged();
+                    let mut warn = WarnSink {
+                        display: &mut self.display,
+                    };
+                    name_latched_coverage_cause(lane, &mut warn);
                 }
             }
         }

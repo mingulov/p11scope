@@ -1212,6 +1212,13 @@ pub(crate) struct AttestedSemanticLane {
     /// (§8.3): the recorded wound-down the take requires. Never
     /// cleared; abandon exit-retains past it and refuses anyway.
     wound_down_complete: bool,
+    /// The stop-path owner already named this lane's latched
+    /// coverage cause on stderr. Armed only by an actual emission
+    /// (never by an unlatched read), so every stop-path end can call
+    /// the owner and the line still prints exactly once. Never
+    /// cleared; the cause itself is first-wins, so a named latch
+    /// never needs a second line.
+    coverage_named: bool,
     /// When the lane's latest batch was staged for commit: the driver
     /// stamps it on stage and clears it on publish, bounding the wait
     /// for receipt-free evidence and backing off failed commits.
@@ -2709,6 +2716,7 @@ impl AttestedSemanticLane {
             final_drain: false,
             exit_retained: false,
             wound_down_complete: false,
+            coverage_named: false,
             staged_at: None,
             disclosed_calls_shed: 0,
             events_ring_loss_seen: 0,
@@ -3077,6 +3085,7 @@ impl AttestedSemanticLane {
             final_drain: false,
             exit_retained: false,
             wound_down_complete: false,
+            coverage_named: false,
             staged_at: None,
             disclosed_calls_shed: 0,
             events_ring_loss_seen: 0,
@@ -3569,8 +3578,8 @@ impl AttestedSemanticLane {
 
     /// The lane capture's latched coverage-failure cause (`None` unless
     /// coverage permanently failed): the live lane reads its capture,
-    /// substituted lanes their test I/O. Naming only; the stop
-    /// disclosure and the audit receipt rows read this.
+    /// substituted lanes their test I/O. Naming only; the stop-path
+    /// owner and the audit receipt rows read this.
     pub(crate) fn coverage_failure_cause(&self) -> Option<CoverageFailureCause> {
         #[cfg(test)]
         if let Some(io) = self.test_io.as_ref()
@@ -3581,6 +3590,19 @@ impl AttestedSemanticLane {
         self.live
             .as_ref()
             .and_then(|live| live.capture.coverage_failure_cause())
+    }
+
+    /// Whether the stop-path owner already named this lane's latched
+    /// cause on stderr. The owner's once-gate; only the owner arms
+    /// it, and only by emitting.
+    pub(crate) fn coverage_cause_named(&self) -> bool {
+        self.coverage_named
+    }
+
+    /// Arm the named-gate after emitting the cause line. Only the
+    /// stop-path owner calls this, only right after an emission.
+    pub(crate) fn mark_coverage_cause_named(&mut self) {
+        self.coverage_named = true;
     }
 
     /// Lifetime skip-only fault eras (zero without a live lane), for the

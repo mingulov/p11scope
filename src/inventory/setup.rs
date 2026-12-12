@@ -1146,7 +1146,6 @@ pub(super) struct SemanticStopCounts {
     pub(super) hook_misses: u64,
     pub(super) eras: u64,
     pub(super) instances: u64,
-    pub(super) coverage_cause: Option<crate::semantic_capture::CoverageFailureCause>,
     pub(super) admitted_reported: u64,
     pub(super) admitted_attached: u64,
     pub(super) marks_attempted: u64,
@@ -1178,7 +1177,6 @@ impl SemanticStopCounts {
         let birth_oversized = lane.oversized_birth_shed();
         let birth_stashed = lane.stashed_birth_shed();
         let birth_merge_refused = lane.merge_refused_births();
-        let coverage_cause = lane.coverage_failure_cause();
         Self {
             refusals,
             overflow_refusals,
@@ -1191,7 +1189,6 @@ impl SemanticStopCounts {
             hook_misses,
             eras,
             instances,
-            coverage_cause,
             admitted_reported,
             admitted_attached: admitted_attached as u64,
             marks_attempted,
@@ -1207,11 +1204,37 @@ impl SemanticStopCounts {
     }
 }
 
+/// The single owner of the stop-time coverage-cause line: every
+/// stop path calls this after its last commit that can set the
+/// latch. Reads the latch directly (never a snapshot), emits the
+/// line exactly once per lane, and arms the lane's named-gate only
+/// by emitting — so an unlatched call never blocks a later latch,
+/// and redundant calls stay silent. Healthy lanes disclose nothing.
+/// Callers: the exit hold, the legacy terminal sequence, the final
+/// handoff, the join tail, the stale-staged retry, and the final
+/// dispatcher (seated and retiring lanes).
+pub(super) fn name_latched_coverage_cause(
+    lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+    warn: &mut WarnSink<'_>,
+) {
+    if lane.coverage_cause_named() {
+        return;
+    }
+    if let Some(cause) = lane.coverage_failure_cause() {
+        warn.emit(&crate::inventory_semantics::semantic_coverage_failed_line(
+            &cause,
+        ));
+        lane.mark_coverage_cause_named();
+    }
+}
+
 /// One honest stop disclosure, shared by the legacy terminal
 /// sequence and the Joint finish driver: the aggregate scan-refusal
 /// gap (nothing recorded when nothing was refused) plus the
 /// lifetime call-count line. Counts only; no identities, paths or
-/// payloads.
+/// payloads. Never names coverage itself: the stop-path owner does
+/// that at each path's end, reading the latch directly instead of
+/// this snapshot.
 pub(super) fn disclose_semantic_stop(
     counts: &SemanticStopCounts,
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
@@ -1233,13 +1256,6 @@ pub(super) fn disclose_semantic_stop(
         counts.eras,
         counts.instances,
     ));
-    // A latched run names its coverage trigger on its own line, right
-    // after the stop line; healthy runs disclose nothing.
-    if let Some(cause) = &counts.coverage_cause {
-        warn.emit(&crate::inventory_semantics::semantic_coverage_failed_line(
-            cause,
-        ));
-    }
     // Diagnostic-only settlement latency rides the same disclosure:
     // cumulative since enabling, silent unless the toggle enabled it.
     if let Some(summary) = coordinator.settlement_latency_summary() {

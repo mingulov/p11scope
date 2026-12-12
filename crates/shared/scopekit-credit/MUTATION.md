@@ -224,6 +224,28 @@ Planted red demonstrations (the bypass fails to compile):
 | P-R2-E0603: new code names `inner::Visits` | new free item in `metered.rs` | E0603 (struct `Visits` is private) | RED (`check` fails) |
 | P-R2-E0599: new method calls `table.scan_iter()` on `C: Table` | new `Metered` method in `metered.rs` | E0599 (no method `scan_iter` for `&C`) | RED (`check` fails) |
 
+### Batch R3 — standing privacy proofs + widening demo (fix round)
+
+Base `c5e947ef1`. Four standing in-crate probes (`src/metered/probe.rs`,
+one cfg each) with the `tests/privacy_wall.rs` harness compiling the
+crate per cfg and asserting the exact error code; each probe emits
+exactly one error, no cascades. Three external doc proofs carry
+machine-checked `compile_fail,EXXXX` labels. The break was
+demonstrated in scratch commit `62e533bd1` (field → `pub(crate)`,
+`Visits`/`drive` → `pub(crate)`, provided `Table::scan_iter`
+regrown), then reverted; the log is `r3-scratch-privacy-wall.log`.
+
+| Probe / proof | Threat | Red signal | Result |
+|---|---|---|---|
+| probe_field (E0616) | `Inner.0` widened | COMPILED in scratch (empty stderr) | KILLED (exit 101) |
+| probe_visits (E0603) | `Visits` widened | COMPILED in scratch (empty stderr) | KILLED (exit 101) |
+| probe_drive (E0603) | `drive` widened | COMPILED in scratch (empty stderr) | KILLED (exit 101) |
+| probe_table (E0599) | raw method regrown on `Table` | COMPILED in scratch (empty stderr) | KILLED (exit 101) |
+| doc `Table` proof (`compile_fail,E0599`) | same, external view | compiled in scratch (doctest FAILED) | KILLED (exit 101) |
+
+All four harness cases red at once (0 passed, 4 failed); the
+post-revert rerun is green again (4 passed + 3 doc). 0 survivors.
+
 ## Mapped (not executed): every remaining guard has its test
 
 | Class / site | Killing test |

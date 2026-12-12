@@ -1956,7 +1956,7 @@ impl<L> NativeLane<L> {
                 }
             }
         };
-        if !(witness_exact && refresh_exact) {
+        if !terminal_pair_exact(witness_exact, refresh_exact) {
             // P1-5 terminal-first: the incomplete sweep is a loss
             // boundary, not a scope gap alone — the retained counts
             // demote to lower bounds (lossy), so the terminal
@@ -2155,6 +2155,15 @@ pub(crate) enum TerminalRefreshStep {
     RefreshLoss,
 }
 
+/// The terminal sweep is exact only when both traversals are exact.
+/// All three exactness decisions (the blocking loop via the batch
+/// helper below, the cooperative staging arm, the cooperative deadline
+/// arm, and the blocking loss gate) decide through this one predicate,
+/// so the sites cannot drift.
+pub(crate) fn terminal_pair_exact(witness_exact: bool, refresh_exact: bool) -> bool {
+    witness_exact && refresh_exact
+}
+
 /// The terminal sweep is exact only when both traversals completed
 /// gap-free in the same read: a full first-sight sweep enrolled every
 /// row, and a full count-refresh sweep re-read every witnessed row.
@@ -2162,10 +2171,10 @@ pub(crate) enum TerminalRefreshStep {
 /// work and must read on (bounded) or report its loss, never finish
 /// exact with a stale cursor.
 pub(crate) fn terminal_batch_exact(batch: &WitnessBatch) -> bool {
-    batch.sweep_completed
-        && !batch.sweep_gaps
-        && batch.refresh_sweep_completed
-        && !batch.refresh_sweep_gaps
+    terminal_pair_exact(
+        batch.sweep_completed && !batch.sweep_gaps,
+        batch.refresh_sweep_completed && !batch.refresh_sweep_gaps,
+    )
 }
 
 /// The terminal loss message: names the refresh sweep when it stayed
@@ -2399,7 +2408,7 @@ impl<L> NativeStop<L> {
                         self.staged_post_witness = Some((witness_exact, refresh_exact));
                         let owed = self.staged_resight_owed || self.staged_decision_owed;
                         let expired = now >= self.refresh_deadline.unwrap();
-                        let exact = witness_exact && refresh_exact;
+                        let exact = terminal_pair_exact(witness_exact, refresh_exact);
                         match terminal_refresh_step(exact, owed, expired) {
                             TerminalRefreshStep::ReadOn => {
                                 self.phase = NativeStopPhase::PostWitness;
@@ -2521,7 +2530,7 @@ impl<L> NativeStop<L> {
                     let owed = self.staged_resight_owed || self.staged_decision_owed;
                     let (witness_exact, refresh_exact) =
                         self.staged_post_witness.unwrap_or((false, false));
-                    let exact = witness_exact && refresh_exact;
+                    let exact = terminal_pair_exact(witness_exact, refresh_exact);
                     self.phase = match terminal_refresh_step(exact, owed, true) {
                         TerminalRefreshStep::ReadOn => NativeStopPhase::PostWitness,
                         TerminalRefreshStep::FinishExact => NativeStopPhase::Finish,

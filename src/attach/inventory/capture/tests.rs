@@ -3498,6 +3498,83 @@ fn terminal_witness_restart_clears_prior_gaps() {
     assert!(tail.read_failures.is_empty());
 }
 
+// The production stop entry restarts both traversals: a cursor left
+// mid-sweep over scripted rows is wrapped in a real `InventoryCapture`,
+// `begin_stop` runs (the restart executes before the state split, so the
+// unactivated shape suffices and no BPF loads), a late prefix key and a
+// pre-stop count advance land, and the post-stop read through the
+// retiring capture's cursor must enroll the late key and re-read the
+// prefix. Fails if either restart is removed from `begin_stop`.
+fn through_begin_stop_restarts_both_traversals(batch_supported: bool) {
+    let mut rows = FakeRows {
+        batch_supported,
+        ..Default::default()
+    };
+    rows.insert(key(2, 0), Some(value(40, 0)));
+    rows.insert(key(3, 0), Some(value(40, 0)));
+    let mut book = test_book(8, 8, None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let prefix = book
+        .cursor
+        .read_with(&mut rows, 1, deadline, 4, |_| Some(0), |_, _| None);
+    assert!(prefix.row_bound_reached && !prefix.sweep_completed);
+    assert_eq!(prefix.rows.len(), 1);
+    let _ = book.cursor.refresh_with(&mut rows, 1, deadline);
+    set_count(&mut rows, 2, 9);
+    rows.insert(key(1, 0), Some(value(40, 0)));
+    let capture = InventoryCapture {
+        state: CaptureState::Moving,
+        book,
+    };
+    let mut retiring = capture.begin_stop();
+    let tail =
+        retiring
+            .book
+            .cursor
+            .read_with(&mut rows, 100, deadline, 4, |_| Some(0), |_, _| None);
+    let refreshed = retiring.book.cursor.refresh_with(&mut rows, 100, deadline);
+    assert!(tail.sweep_completed, "the terminal witness completes");
+    assert!(
+        !tail.sweep_gaps,
+        "the terminal witness has no gaps: {:?}",
+        tail.sweep_gaps
+    );
+    let tail_cookies: Vec<u64> = tail
+        .rows
+        .iter()
+        .map(|(key, _)| key.image.task_cookie)
+        .collect();
+    assert!(
+        tail_cookies.contains(&1),
+        "begin_stop restarts the witness traversal: {tail_cookies:?}"
+    );
+    assert_eq!(
+        retiring.book.cursor.occupancy(),
+        3,
+        "all three rows enrolled after begin_stop"
+    );
+    assert!(
+        refreshed.sweep_completed && !refreshed.sweep_gaps,
+        "the terminal refresh completes gap-free"
+    );
+    assert_eq!(refreshed.visited, 3);
+    assert!(
+        updates_of(&refreshed).contains(&(2, 9)),
+        "begin_stop restarts the refresh traversal: {:?}",
+        updates_of(&refreshed)
+    );
+}
+
+#[test]
+fn begin_stop_restarts_both_traversals_per_key() {
+    through_begin_stop_restarts_both_traversals(false);
+}
+
+#[test]
+fn begin_stop_restarts_both_traversals_batch() {
+    through_begin_stop_restarts_both_traversals(true);
+}
+
 #[test]
 fn count_refresh_re_reads_seen_rows_in_order_across_quanta() {
     let mut rows = FakeRows::default();

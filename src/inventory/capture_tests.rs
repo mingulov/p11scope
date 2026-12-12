@@ -5288,10 +5288,23 @@ fn a_terminal_witness_that_never_completes_is_reported() {
     lane.read_delay = Duration::from_millis(10);
     let _ = run(&mut scene, lane, 1);
     let log = entries(&log);
+    let losses: Vec<&str> = log
+        .iter()
+        .filter(|entry| entry.starts_with("refresh-loss:"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        losses,
+        [
+            "refresh-loss:terminal witness sweep incomplete: no gap-free first-sight sweep completed \
+          within 500 ms after stop began; callers first used just before stop may be missing"
+        ],
+        "the stop reports its incomplete terminal witness exactly once: {log:?}"
+    );
     assert!(
-        log.iter()
-            .any(|entry| entry.contains("terminal witness sweep incomplete")),
-        "the stop reports its incomplete terminal witness: {log:?}"
+        matches!(scene.coverage(), UseCoverage::Counted { lossy: true, .. }),
+        "the incomplete terminal witness demotes the retained count: {:?}",
+        scene.coverage()
     );
 }
 
@@ -5303,14 +5316,71 @@ fn a_terminal_witness_with_gaps_is_reported() {
     let log = Log::default();
     let mut scene = Scene::new(&log);
     let mut lane = ScriptedLane::new(&log);
+    lane.reads.push_back(vec![RowSpec {
+        endpoint: 0,
+        tgid: PID,
+        ticket: TICKET,
+    }]);
     lane.gappy_reads.extend(3..=300);
     lane.read_delay = Duration::from_millis(10);
     let _ = run(&mut scene, lane, 1);
     let log = entries(&log);
+    let losses: Vec<&str> = log
+        .iter()
+        .filter(|entry| entry.starts_with("refresh-loss:"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        losses,
+        [
+            "refresh-loss:terminal witness sweep incomplete: no gap-free first-sight sweep completed \
+          within 500 ms after stop began; callers first used just before stop may be missing"
+        ],
+        "the stop reports its gappy terminal witness exactly once: {log:?}"
+    );
     assert!(
-        log.iter()
-            .any(|entry| entry.contains("terminal witness sweep incomplete")),
-        "the stop reports its gappy terminal witness: {log:?}"
+        matches!(scene.coverage(), UseCoverage::Counted { lossy: true, .. }),
+        "the gappy terminal witness demotes the retained count: {:?}",
+        scene.coverage()
+    );
+}
+
+/// Both terminal sweeps inexact in the same read is a counted, named
+/// gap, never exact: the loss names the refresh sweep and carries the
+/// first-sight clause.
+#[test]
+fn a_terminal_sweep_with_both_traversals_inexact_is_reported() {
+    let log = Log::default();
+    let mut scene = Scene::new(&log);
+    let mut lane = ScriptedLane::new(&log);
+    lane.reads.push_back(vec![RowSpec {
+        endpoint: 0,
+        tgid: PID,
+        ticket: TICKET,
+    }]);
+    lane.partial_reads.extend(3..=300);
+    lane.partial_refresh_reads.extend(3..=300);
+    lane.read_delay = Duration::from_millis(10);
+    let _ = run(&mut scene, lane, 1);
+    let log = entries(&log);
+    let losses: Vec<&str> = log
+        .iter()
+        .filter(|entry| entry.starts_with("refresh-loss:"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        losses,
+        [
+            "refresh-loss:terminal count refresh incomplete: no gap-free count-refresh sweep completed \
+          within 500 ms after stop began; witnessed counts keep their last read as a lower bound; \
+          the first-sight sweep was also incomplete"
+        ],
+        "the stop reports its both-inexact terminal sweep exactly once: {log:?}"
+    );
+    assert!(
+        matches!(scene.coverage(), UseCoverage::Counted { lossy: true, .. }),
+        "the both-inexact terminal sweep demotes the retained count: {:?}",
+        scene.coverage()
     );
 }
 
@@ -5878,14 +5948,89 @@ fn a_phased_stop_with_no_exact_witness_past_its_deadline_reports_the_loss() {
     }
     assert!(advanced, "the run staged its terminal witness");
     assert_eq!(
-        host.refresh_losses.len(),
-        1,
+        host.refresh_losses,
+        [
+            "terminal witness sweep incomplete: no gap-free first-sight sweep completed within 50 ms \
+          after stop began; callers first used just before stop may be missing"
+        ],
         "an inexact witness reports its loss exactly once: {:?}",
         host.refresh_losses
     );
-    assert!(
-        host.refresh_losses[0].contains("terminal witness sweep incomplete"),
-        "the loss names the witness sweep: {:?}",
+}
+
+/// A phased stop with no exact sweep of either traversal past its
+/// deadline reports the both-inexact loss: the deadline re-entry names
+/// the refresh sweep and carries the first-sight clause.
+#[test]
+fn a_phased_stop_with_both_traversals_inexact_reports_the_loss() {
+    let log = Log::default();
+    let mut host = ContinuationHost::new(&log, Vec::new());
+    let mut lane = ScriptedLane::new(&log);
+    lane.read_delay = Duration::from_millis(10);
+    // Pre-stop sweeps stay exact; every post-stop read stays inexact in
+    // both traversals (witness via the stopping flag, refresh from the
+    // first post-stop read index on).
+    lane.post_stop_partial_witness = true;
+    lane.partial_refresh_reads.extend(2..=300);
+    let bounded = LaneWindows {
+        terminal_sweep_budget: Duration::from_millis(50),
+        ..windows()
+    };
+    let mut started = NativeLane::start(lane, &mut host, bounded, None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    started.after_pass(&mut host);
+    let mut stop = started
+        .into_finite_stop(NativeStopDisposition::Completed, None)
+        .ok()
+        .expect("a completed pass admits the phased stop");
+    let t0 = Instant::now();
+    let scripted = std::cell::Cell::new(t0);
+    let clock = LoopClock {
+        deadline: None,
+        stop: &|| false,
+        now: &|| scripted.get(),
+        interval: Duration::ZERO,
+        tick: Duration::from_millis(1),
+        collection_tick: Duration::ZERO,
+    };
+    let mut advanced = false;
+    loop {
+        let now = scripted.get();
+        match stop.step(&mut host, now, now + Duration::from_secs(60), &clock) {
+            NativeStopProgress::Pending(next) => {
+                stop = next;
+                if !advanced {
+                    let logged = entries(&log);
+                    if let Some(stopped_at) = logged.iter().position(|entry| entry == "begin_stop")
+                    {
+                        let refresh_stages = logged[stopped_at..]
+                            .iter()
+                            .filter(|entry| *entry == "stage:witness")
+                            .count();
+                        if refresh_stages >= 1 {
+                            assert!(
+                                matches!(stop.phase, NativeStopPhase::PostWitness),
+                                "the first staging reads on for the expiry arm"
+                            );
+                            scripted.set(t0 + Duration::from_millis(100));
+                            advanced = true;
+                        }
+                    }
+                }
+            }
+            NativeStopProgress::Stopped(_) => break,
+        }
+    }
+    assert!(advanced, "the run staged its terminal sweep");
+    assert_eq!(
+        host.refresh_losses,
+        [
+            "terminal count refresh incomplete: no gap-free count-refresh sweep completed within 50 ms \
+          after stop began; witnessed counts keep their last read as a lower bound; the \
+          first-sight sweep was also incomplete"
+        ],
+        "a both-inexact sweep reports its loss exactly once: {:?}",
         host.refresh_losses
     );
 }

@@ -2836,11 +2836,7 @@ mod tests {
     /// A module graph over real fixture sources with symlinked
     /// paths, so parent proofs run against loader records with
     /// unmappable targets.
-    fn proof_tree_symlinked(
-        roots: &[&str],
-        files: &[(&str, &str)],
-        links: &[&str],
-    ) -> ModuleGraph {
+    fn proof_tree_symlinked(roots: &[&str], files: &[(&str, &str)], links: &[&str]) -> ModuleGraph {
         use crate::resolve::{GraphInput, build_graph};
         let mut sources: Vec<(String, String)> = files
             .iter()
@@ -3199,9 +3195,7 @@ mod tests {
         );
         assert_eq!(
             expected_parent_module("src/x.rs", &graph, &empty),
-            ParentProof::Unknown(
-                "src/x.rs is reached but no loader record explains it".to_owned()
-            )
+            ParentProof::Unknown("src/x.rs is reached but no loader record explains it".to_owned())
         );
     }
 

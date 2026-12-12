@@ -14,6 +14,10 @@
 use std::collections::HashSet;
 
 use p11scope_movecheck::moves::{self, AllowedKind, FileContent, VerifyOptions, ViolationKind};
+use p11scope_movecheck::resolve::{
+    GraphInput, ModuleGraph, build_graph, compare_module_loads, parse_dep_info,
+};
+use std::path::{Path, PathBuf};
 
 /// The edit-kind table: the single source of truth. Adding a kind means
 /// adding one row here; the enum and [`ALL_KINDS`] update atomically, the
@@ -302,6 +306,7 @@ edit_kinds! {
     RefusalPlainAmbiguous,
     RefusalPlainInBlock,
     RefusalCyclicModules,
+    RefusalDualProvenance,
 }
 
 /// Display name per kind. Deliberately exhaustive with no wildcard: adding
@@ -574,6 +579,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RefusalPlainAmbiguous => "RefusalPlainAmbiguous",
         EditKind::RefusalPlainInBlock => "RefusalPlainInBlock",
         EditKind::RefusalCyclicModules => "RefusalCyclicModules",
+        EditKind::RefusalDualProvenance => "RefusalDualProvenance",
     }
 }
 
@@ -8803,12 +8809,77 @@ pub fn top() -> u32 {
     },
     // Module loads form a DAG in rustc: a declaration closing a load
     // cycle can never resolve, so the module graph refuses it.
+    // (Round-1 correction, probed against rustc 1.88: the witness
+    // first pinned mutual NESTED `..` loads, but those never cycle —
+    // rustc joins onto the unnormalized base, so chained `..`
+    // segments walk out of the tree (ENOENT), and the single-owner
+    // model reports the dual plain-plus-`#[path]` provenance as a
+    // conflict instead. Mutual TOP-LEVEL loads genuinely cycle —
+    // rustc reports `circular modules: ...` — so the witness pins
+    // that shape. The nested-mutual shape is pinned separately by
+    // `dual-provenance-refused`.)
     Case {
         kind: EditKind::RefusalCyclicModules, name: "cyclic-modules-refused",
         base: &[
             ("src/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "b.rs"]
+mod b;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/b.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "a.rs"]
+mod a;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        head: &[
+            ("src/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "b.rs"]
+mod b;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/b.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "a.rs"]
+mod a;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("cyclic"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Mutual nested `..` loads are dual provenance, not a cycle (see
+    // the `cyclic-modules-refused` correction): each file loads both
+    // plainly (its crate parent) and via `#[path]` (its peer), and one
+    // ownership cannot serve both bases. rustc loads both positions;
+    // the single-owner model refuses once a reached declaration
+    // consumes the ambiguous ownership. Harmless duals (nothing
+    // joining through ownership) compare instead.
+    Case {
+        kind: EditKind::RefusalDualProvenance, name: "dual-provenance-refused",
+        base: &[
+            ("src/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod m {
+    #[path = "../../b.rs"]
+    mod b;
 }
 
 pub fn top() -> u32 {
@@ -8852,9 +8923,9 @@ pub fn top() -> u32 {
 "#),
         ],
         path_loaded: &[],
-        expect: Expect::Refusal("cyclic"),
+        expect: Expect::Refusal("conflicting"),
         allowed: &[],
-        must_mention: None,
+        must_mention: Some("src/b.rs"),
     },
     // Children stay flat under the root's stem directory even for
     // nested declarations: the natural nested target is misplaced.
@@ -9416,7 +9487,613 @@ fn helper() -> u32 {
     },
 ];
 
-fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
+/// Crate-shape context per corpus case: corpus files are compared
+/// fragments, so each case declares which compared files are crate
+/// roots (ownership-owning), which of those are test-kind, and stem
+/// overrides. Everything unclaimed defaults to a plain module reached
+/// from a generated parent (see [`case_graph`]).
+struct ModuleContext {
+    /// Case name this row applies to.
+    name: &'static str,
+    /// Compared files that are crate roots on the sides carrying them.
+    roots: &'static [&'static str],
+    /// Test-kind roots (a subset of `roots`).
+    test_roots: &'static [&'static str],
+    /// Compared files to stem even under another file's child dir.
+    force_stems: &'static [&'static str],
+    /// Compared files to never stem (path-loaded elsewhere).
+    force_unstemmed: &'static [&'static str],
+    /// Uncompared tree files (occupancy/existence only, never
+    /// parsed): the occupants nested `#[path]` bases assume. A case
+    /// without the occupant its nested loads walk through is barren
+    /// and its nested children do not load (probe P15).
+    occupants: &'static [&'static str],
+}
+
+/// The context rows. Most cases need none: the default stems every
+/// compared file no loader claims. A row is required exactly when a
+/// compared file is a root (its plain declarations resolve beside
+/// it, not under its stem) or the default would mis-stem a load.
+const MODULE_CONTEXTS: &[ModuleContext] = &[
+    ModuleContext {
+        name: "inline-path-loads-child",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "nested-workspace-test-root-decoy",
+        roots: &["crates/devtools/movecheck/tests/cli.rs"],
+        test_roots: &["crates/devtools/movecheck/tests/cli.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "split-of-tests-crate-root",
+        roots: &["tests/foo.rs"],
+        test_roots: &["tests/foo.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "child-outside-root-directory",
+        roots: &["tests/foo.rs"],
+        test_roots: &["tests/foo.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "plain-decl-in-tests-root",
+        roots: &["tests/foo.rs"],
+        test_roots: &["tests/foo.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "crates-tests-root-uses-path",
+        roots: &["crates/discover/tests/cli.rs"],
+        test_roots: &["crates/discover/tests/cli.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "vis-pub-in-tests-root",
+        roots: &["tests/foo.rs"],
+        test_roots: &["tests/foo.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "nested-test-child-explicit-path",
+        roots: &["tests/foo.rs"],
+        test_roots: &["tests/foo.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "path-nested-in-tests-root",
+        roots: &["tests/foo.rs"],
+        test_roots: &["tests/foo.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["tests/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-flat-child",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-depth-two",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/a/b/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-in-mod-rs",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/a/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-decl-shadowed-by-inline",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-pub-needs-facade",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-tests-out-shape",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-confusable-depth",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-child-use",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-super-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "same-decl-name-two-scopes",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "path-nested-wrong-inline",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    // The witness pins ambiguity by existence: both plain
+    // candidates ride as uncompared tree files (content never
+    // matters — the loader refuses before reading either).
+    ModuleContext {
+        name: "plain-ambiguous-candidates-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/x.rs", "src/parent/m/x/mod.rs"],
+    },
+];
+
+/// Generated parent file name: sorts after every plausible case file
+/// (byte order), so natural refusals always precede generated ones.
+const GENERATED_ROOT: &str = "zzz_movecase_root.rs";
+
+/// The module graph of one case side: case files plus generated
+/// context (a `#[path]`-declaring parent per directory holding
+/// `path_loaded` claims, plain-declaring parents for default stems),
+/// built in two passes (natural loads first, so generated stems never
+/// shadow a case-visible loader).
+fn case_graph(
+    case: &Case,
+    files: &[FileContent],
+    rev: &str,
+) -> Result<ModuleGraph, p11scope_movecheck::MoveError> {
+    let context = MODULE_CONTEXTS.iter().find(|row| row.name == case.name);
+    // Every context and `path_loaded` entry must name a case file on
+    // some side (typo catch); each side filters by presence.
+    let entries: Vec<&&str> = context
+        .map(|row| {
+            row.roots
+                .iter()
+                .chain(row.test_roots)
+                .chain(row.force_stems)
+                .chain(row.force_unstemmed)
+                .collect()
+        })
+        .unwrap_or_default();
+    for claimed in entries.into_iter().chain(case.path_loaded.iter()) {
+        let on_base = case.base.iter().any(|(rel, _)| rel == claimed);
+        let on_head = case.head.iter().any(|(rel, _)| rel == claimed);
+        assert!(
+            on_base || on_head,
+            "case {}: `{claimed}` names no case file",
+            case.name
+        );
+    }
+    side_graph(case.name, case.path_loaded, files, rev, context)
+}
+
+/// Options over bare file sets (ad-hoc tests): default context, no
+/// loaded claims.
+fn bare_opts(base: &[FileContent], head: &[FileContent]) -> VerifyOptions {
+    let base_graph = side_graph("adhoc-test", &[], base, "base", None).unwrap();
+    let head_graph = side_graph("adhoc-test", &[], head, "head", None).unwrap();
+    VerifyOptions {
+        base_rev: "base".to_owned(),
+        head_rev: "head".to_owned(),
+        base_graph,
+        head_graph,
+    }
+}
+
+/// One case side's graph inputs: pass-B sources (case files plus
+/// generated claim loaders and stem parents), uncompared tree files,
+/// and explicit roots, with pass A already built (stems derive from
+/// it). The oracle materializes these verbatim, so rustc compiles
+/// exactly what the resolver resolved.
+struct SideInputs {
+    sources: Vec<(String, String)>,
+    extra: Vec<String>,
+    roots: HashSet<String>,
+    test_roots: HashSet<String>,
+    pass_a: Result<ModuleGraph, p11scope_movecheck::MoveError>,
+}
+
+fn side_inputs(
+    name: &str,
+    loaded_claims: &[&str],
+    files: &[FileContent],
+    rev: &str,
+    context: Option<&ModuleContext>,
+) -> Result<SideInputs, p11scope_movecheck::MoveError> {
+    use p11scope_movecheck::MoveError;
+    let present: HashSet<&str> = files.iter().map(|file| file.rel.as_str()).collect();
+    let mut roots: HashSet<String> = HashSet::new();
+    let mut test_roots: HashSet<String> = HashSet::new();
+    if let Some(context) = context {
+        for root in context.roots {
+            if present.contains(root) {
+                roots.insert((*root).to_owned());
+            }
+        }
+        for root in context.test_roots {
+            if present.contains(root) {
+                if !roots.contains(*root) {
+                    return Err(MoveError::Unsupported {
+                        file: format!("{rev}:{root}"),
+                        line: 0,
+                        kind: format!("declared test root `{root}` is not a crate root"),
+                    });
+                }
+                test_roots.insert((*root).to_owned());
+            }
+        }
+    }
+    let mut loaded: HashSet<String> = HashSet::new();
+    for claimed in loaded_claims {
+        if present.contains(claimed) {
+            loaded.insert((*claimed).to_owned());
+        }
+    }
+    for rel in files.iter().map(|file| file.rel.as_str()) {
+        assert!(
+            !rel.ends_with(GENERATED_ROOT),
+            "case {name}: {rel} collides with the generated parent name"
+        );
+    }
+    let mut sources: Vec<(String, String)> = files
+        .iter()
+        .map(|file| (file.rel.clone(), file.text.clone()))
+        .collect();
+    // Pass A inputs: case files plus `#[path]`-declaring parents for
+    // the loaded claims (one per directory).
+    let mut loaded_parents: Vec<(String, String)> = Vec::new();
+    let mut by_dir: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for claimed in &loaded {
+        let dir = parent_dir(claimed);
+        by_dir.entry(dir).or_default().push(claimed);
+    }
+    for (dir, claims) in &by_dir {
+        let mut text = String::new();
+        let mut used: HashSet<String> = HashSet::new();
+        for claimed in claims {
+            let base = claimed.rsplit('/').next().unwrap_or(claimed);
+            let stem = base.strip_suffix(".rs").unwrap_or(base);
+            // `#[path]` names the module freely: `mod.rs` takes its
+            // directory's name (a bare `mod` is no ident), and a
+            // second claim on one name takes a suffixed one.
+            let mut candidate = if base == "mod.rs" {
+                dir.rsplit('/').next().unwrap_or_default().to_owned()
+            } else {
+                stem.to_owned()
+            };
+            if candidate.is_empty() || !is_module_ident(&candidate) {
+                candidate = format!("loaded_{}", used.len());
+            }
+            while used.contains(&candidate) {
+                candidate.push('_');
+            }
+            assert!(
+                is_module_ident(&candidate),
+                "case {name}: path_loaded `{claimed}` has no module name"
+            );
+            used.insert(candidate.clone());
+            text.push_str(&format!("#[path = \"{base}\"]\nmod {candidate};\n"));
+        }
+        let rel = if dir.is_empty() {
+            GENERATED_ROOT.to_owned()
+        } else {
+            format!("{dir}/{GENERATED_ROOT}")
+        };
+        roots.insert(rel.clone());
+        loaded_parents.push((rel, text));
+    }
+    sources.extend(loaded_parents.iter().cloned());
+    let symlinks = HashSet::new();
+    // Declared occupants ride both passes as uncompared tree files
+    // (no typo check: they name no case file by design).
+    let extra: Vec<String> = context
+        .map(|row| row.occupants.iter().map(|rel| (*rel).to_owned()).collect())
+        .unwrap_or_default();
+    let pass_a = build_graph(&GraphInput {
+        sources: &sources,
+        extra_paths: &extra,
+        symlinks: &symlinks,
+        explicit_roots: &roots,
+        explicit_test_roots: &test_roots,
+        rev,
+    });
+    // Default stems: compared `.rs` files pass A leaves unreached
+    // and under no other compared file's child dir (plausibly its
+    // child) — unless a row forces the stem on or off. A live
+    // `#[path]` edge never meets a scaffolding stem: files decide in
+    // sorted order, and a file targeted by an already-live loader
+    // stays unstemmed (its loader reaches it in pass B). Liveness
+    // propagates through pass-A `#[path]` edges regardless of the
+    // decision, so chains skip transitively while mutual targets
+    // stem the first file and expose the cycle.
+    let empty_graph = ModuleGraph::default();
+    let visible = pass_a.as_ref().unwrap_or(&empty_graph);
+    let loaders = visible.path_target_loaders();
+    let mut targets_of: std::collections::HashMap<&str, Vec<&str>> =
+        std::collections::HashMap::new();
+    for (target, files) in &loaders {
+        for loader in files {
+            targets_of
+                .entry(loader.as_str())
+                .or_default()
+                .push(target.as_str());
+        }
+    }
+    // Attributed so a file never counts its own child dir: a
+    // `mod.rs`'s child dir is its own directory, and counting it
+    // would leave every plain `mod.rs` unstemmed.
+    let child_dirs: Vec<(String, &str)> = files
+        .iter()
+        .filter(|file| file.rel.ends_with(".rs"))
+        .map(|file| (r3_child_dir(&file.rel), file.rel.as_str()))
+        .collect();
+    let under_child_dir = |rel: &str| {
+        child_dirs
+            .iter()
+            .any(|(dir, src)| *src != rel && !dir.is_empty() && rel.starts_with(dir.as_str()))
+    };
+    let mut live: HashSet<String> = HashSet::new();
+    for file in files {
+        if visible.is_reached(file.rel.as_str()) {
+            live.insert(file.rel.clone());
+        }
+    }
+    live.extend(roots.iter().cloned());
+    live.extend(test_roots.iter().cloned());
+    let mut stems: Vec<&str> = Vec::new();
+    let mut rels: Vec<&str> = files
+        .iter()
+        .filter(|file| file.rel.ends_with(".rs"))
+        .map(|file| file.rel.as_str())
+        .collect();
+    rels.sort();
+    for rel in rels {
+        let forced_on = context.is_some_and(|row| row.force_stems.contains(&rel));
+        let forced_off = context.is_some_and(|row| row.force_unstemmed.contains(&rel));
+        if forced_off || roots.contains(rel) || test_roots.contains(rel) || loaded.contains(rel) {
+            continue;
+        }
+        // Forced stems bypass the child-dir and live-loader skips
+        // (that is what forcing is for); reached files resolve
+        // already, so a second scaffolding loader would only
+        // conflict.
+        if visible.is_reached(rel) {
+            live.insert(rel.to_owned());
+            if let Some(targets) = targets_of.get(rel) {
+                live.extend(targets.iter().map(|target| (*target).to_owned()));
+            }
+            continue;
+        }
+        if !forced_on && under_child_dir(rel) {
+            // Assumed pass-B-reached by the child's premise:
+            // liveness propagates to its named targets.
+            live.insert(rel.to_owned());
+            if let Some(targets) = targets_of.get(rel) {
+                live.extend(targets.iter().map(|target| (*target).to_owned()));
+            }
+            continue;
+        }
+        if !forced_on
+            && loaders
+                .get(rel)
+                .is_some_and(|found| found.iter().any(|loader| live.contains(loader)))
+        {
+            live.insert(rel.to_owned());
+            if let Some(targets) = targets_of.get(rel) {
+                live.extend(targets.iter().map(|target| (*target).to_owned()));
+            }
+            continue;
+        }
+        live.insert(rel.to_owned());
+        if let Some(targets) = targets_of.get(rel) {
+            live.extend(targets.iter().map(|target| (*target).to_owned()));
+        }
+        stems.push(rel);
+    }
+    // A plain declaration loads `{dir}/{name}.rs` or
+    // `{dir}/{name}/mod.rs`: ordinary stems declare from their own
+    // directory, while a `mod.rs` stem declares its directory's name
+    // from the parent directory (a bare `mod mod;` is no ident). A
+    // top-level `mod.rs` has no plain loader, so it stays unreached
+    // and compares through the generic matcher.
+    let mut by_dir: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for stem in &stems {
+        let dir = parent_dir(stem);
+        let base = stem.rsplit('/').next().unwrap_or(stem);
+        let (decl_dir, decl_name) = if base == "mod.rs" {
+            if dir.is_empty() {
+                continue;
+            }
+            (
+                parent_dir(dir),
+                dir.rsplit('/').next().unwrap_or(dir).to_owned(),
+            )
+        } else {
+            (dir, base.strip_suffix(".rs").unwrap_or(base).to_owned())
+        };
+        assert!(
+            is_module_ident(&decl_name),
+            "case {name}: stem `{stem}` has no module name"
+        );
+        let entry = by_dir.entry(decl_dir).or_default();
+        if !entry.contains(&decl_name) {
+            entry.push(decl_name);
+        }
+    }
+    for (dir, dir_stems) in &by_dir {
+        let mut text = String::new();
+        for decl in dir_stems {
+            text.push_str(&format!("mod {decl};\n"));
+        }
+        let rel = if dir.is_empty() {
+            GENERATED_ROOT.to_owned()
+        } else {
+            format!("{dir}/{GENERATED_ROOT}")
+        };
+        if loaded_parents.iter().any(|(parent, _)| parent == &rel) {
+            // One parent per directory: extend the loaded parent.
+            for (parent, parent_text) in loaded_parents.iter_mut() {
+                if parent == &rel {
+                    parent_text.push_str(&text);
+                }
+            }
+            for (source, source_text) in sources.iter_mut() {
+                if source == &rel {
+                    source_text.push_str(&text);
+                }
+            }
+        } else {
+            roots.insert(rel.clone());
+            sources.push((rel, text));
+        }
+    }
+    Ok(SideInputs {
+        sources,
+        extra,
+        roots,
+        test_roots,
+        pass_a,
+    })
+}
+
+fn side_graph(
+    name: &str,
+    loaded_claims: &[&str],
+    files: &[FileContent],
+    rev: &str,
+    context: Option<&ModuleContext>,
+) -> Result<ModuleGraph, p11scope_movecheck::MoveError> {
+    let inputs = side_inputs(name, loaded_claims, files, rev, context)?;
+    let symlinks = HashSet::new();
+    let pass_b = build_graph(&GraphInput {
+        sources: &inputs.sources,
+        extra_paths: &inputs.extra,
+        symlinks: &symlinks,
+        explicit_roots: &inputs.roots,
+        explicit_test_roots: &inputs.test_roots,
+        rev,
+    });
+    // A natural refusal precedes any scaffolding artifact: pass A
+    // sees only case files and claim loaders, so its error is always
+    // case-visible. Pass B only adds plain stems; when pass A builds,
+    // pass B's result stands (a stem conflict fails loudly, so a bad
+    // stem guess surfaces as a case error, never a silent fallback).
+    match (inputs.pass_a, pass_b) {
+        (Err(error), _) => Err(error),
+        (Ok(_), result) => result,
+    }
+}
+
+/// The parent directory of a repo-relative path (`""` at the top).
+fn parent_dir(rel: &str) -> &str {
+    rel.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("")
+}
+
+/// The R3 child directory (flat under the stem, beside a `mod.rs`),
+/// with a trailing `/` unless empty. Mirrors the recipe policy for
+/// the harness's plausibly-a-child guess.
+fn r3_child_dir(root: &str) -> String {
+    let dir = parent_dir(root);
+    let is_mod = root == "mod.rs" || root.ends_with("/mod.rs");
+    if is_mod {
+        if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        }
+    } else {
+        let base = root.rsplit('/').next().unwrap_or(root);
+        let stem = base.strip_suffix(".rs").unwrap_or(base);
+        if dir.is_empty() {
+            format!("{stem}/")
+        } else {
+            format!("{dir}/{stem}/")
+        }
+    }
+}
+
+/// True for valid module identifiers (raw or plain).
+fn is_module_ident(name: &str) -> bool {
+    let name = name.strip_prefix("r#").unwrap_or(name);
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|cell| cell.is_alphanumeric() || cell == '_')
+        && ![
+            "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn",
+            "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+            "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+            "unsafe", "use", "where", "while", "async", "await", "dyn", "abstract", "become",
+            "box", "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual",
+            "yield", "try",
+        ]
+        .contains(&name)
+}
+
+fn case_inputs(case: &Case) -> Result<(Vec<FileContent>, Vec<FileContent>, VerifyOptions), String> {
     let base: Vec<FileContent> = case
         .base
         .iter()
@@ -9433,20 +10110,19 @@ fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOption
             text: (*text).to_owned(),
         })
         .collect();
+    let base_graph = case_graph(case, &base, "base").map_err(|error| error.to_string())?;
+    let head_graph = case_graph(case, &head, "head").map_err(|error| error.to_string())?;
     let opts = VerifyOptions {
         base_rev: "base".to_owned(),
         head_rev: "head".to_owned(),
-        path_loaded: case
-            .path_loaded
-            .iter()
-            .map(|path| (*path).to_owned())
-            .collect(),
+        base_graph,
+        head_graph,
     };
-    (base, head, opts)
+    Ok((base, head, opts))
 }
 
 fn verify_case(case: &Case) -> Result<moves::MoveReport, String> {
-    let (base, head, opts) = case_inputs(case);
+    let (base, head, opts) = case_inputs(case)?;
     moves::verify_files(&base, &head, &opts).map_err(|error| error.to_string())
 }
 
@@ -9461,7 +10137,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 266, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 267, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -9593,11 +10269,7 @@ fn split_fixture() -> (Vec<FileContent>, Vec<FileContent>) {
 #[test]
 fn renamed_tests_report_topic_moves() {
     let (base, head) = split_fixture();
-    let opts = VerifyOptions {
-        base_rev: "base".to_owned(),
-        head_rev: "head".to_owned(),
-        path_loaded: HashSet::new(),
-    };
+    let opts = bare_opts(&base, &head);
     let report = moves::verify_files(&base, &head, &opts).unwrap();
     assert!(report.move_only, "{report:?}");
     assert_eq!(report.renamed_tests.len(), 1, "{report:?}");
@@ -9681,11 +10353,7 @@ fn pub_in_paths_print_the_single_path() {
 #[test]
 fn report_carries_its_schema() {
     let (base, head) = split_fixture();
-    let opts = VerifyOptions {
-        base_rev: "base".to_owned(),
-        head_rev: "head".to_owned(),
-        path_loaded: HashSet::new(),
-    };
+    let opts = bare_opts(&base, &head);
     let report = moves::verify_files(&base, &head, &opts).unwrap();
     assert_eq!(report.schema, moves::SCHEMA);
     let json = serde_json::to_value(&report).unwrap();
@@ -9702,7 +10370,7 @@ fn verdict_ignores_file_order() {
         .find(|case| case.kind == EditKind::MoveFn)
         .expect("MoveFn case");
     for swapped in [false, true] {
-        let (base, mut head, opts) = case_inputs(case);
+        let (base, mut head, opts) = case_inputs(case).unwrap();
         if swapped {
             head.reverse();
         }
@@ -9772,11 +10440,7 @@ fn abridge_truncates_long_comments() {
             rel: "src/parent.rs".to_owned(),
             text: format!("{comment}\npub fn f() -> u32 {{\n    1\n}}\n"),
         }];
-        let opts = VerifyOptions {
-            base_rev: "base".to_owned(),
-            head_rev: "head".to_owned(),
-            path_loaded: HashSet::new(),
-        };
+        let opts = bare_opts(&base, &head);
         let report = moves::verify_files(&base, &head, &opts).unwrap();
         assert_eq!(report.violations.len(), 1, "{name}: {report:?}");
         assert_eq!(
@@ -9832,11 +10496,7 @@ fn report_counts_items_per_side() {
 #[test]
 fn where_moved_maps_base_items_to_head_files() {
     let (base, head) = split_fixture();
-    let opts = VerifyOptions {
-        base_rev: "base".to_owned(),
-        head_rev: "head".to_owned(),
-        path_loaded: HashSet::new(),
-    };
+    let opts = bare_opts(&base, &head);
     let rows = moves::where_moved("src/parent.rs", &base, &head, &opts).unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].kind, "fn");
@@ -9871,4 +10531,556 @@ fn items_inventory_lists_spans_cfgs_and_vis() {
     let counts = rows.iter().find(|row| row.name == "counts").unwrap();
     assert_eq!(counts.lines, 4);
     assert_eq!(counts.envelope, "mod tests");
+}
+
+/// Resolve the oracle rustc: `$RUSTC`, else `rustc` on `PATH`.
+fn resolve_oracle_rustc() -> Option<PathBuf> {
+    if let Some(var) = std::env::var_os("RUSTC") {
+        let path = PathBuf::from(&var);
+        if path.is_file() {
+            return Some(path);
+        }
+        // A bare command name (or a missing override): fall through to
+        // the `PATH` search unless it names a path at all.
+        if var
+            .to_string_lossy()
+            .chars()
+            .any(|cell| cell == '/' || cell == '\\')
+        {
+            return None;
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join("rustc");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Scratch directory for one oracle side (case files plus generated
+/// context, compiled as real crates). Unique per process so parallel
+/// lanes never share it.
+fn oracle_scratch(case: &str, side: &str) -> PathBuf {
+    let mut safe: String = case
+        .chars()
+        .map(|cell| {
+            if cell.is_ascii_alphanumeric() || cell == '-' || cell == '_' {
+                cell
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    safe.truncate(64);
+    std::env::temp_dir().join(format!(
+        "movecheck-oracle-{}-{safe}-{side}",
+        std::process::id()
+    ))
+}
+
+/// Write one oracle side's pass-B inputs: compared sources plus
+/// generated parents verbatim, occupants as empty files (existence
+/// is all directory traversal needs; rustc never reads them).
+fn materialize_side(dir: &Path, inputs: &SideInputs) {
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    for (rel, text) in &inputs.sources {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, text).unwrap();
+    }
+    for rel in &inputs.extra {
+        let path = dir.join(rel);
+        if path.exists() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, "").unwrap();
+    }
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+}
+
+/// True when a rustc failure happened after module expansion
+/// completed (name resolution, visibility, privacy, missing extern
+/// crates): every module was already loaded, so the dep-info file set
+/// is complete and comparable (probed: E0432/E0463 still list every
+/// module). Expansion failures (missing or ambiguous modules,
+/// unreadable files, cycles, malformed or absolute `#[path]`) leave
+/// partial dep-info and are skipped. Unknown diagnostics fail closed
+/// to skipping.
+fn dep_info_complete_after(stderr_headline: &str) -> bool {
+    const POST_EXPANSION: &[&str] = &[
+        "error[E0432]", // unresolved import
+        "error[E0433]", // failed to resolve
+        "error[E0425]", // cannot find in scope
+        "error[E0405]", // cannot find trait
+        "error[E0603]", // private or unresolved
+        "error[E0449]", // visibility qualifier
+        "error[E0259]", // duplicate item
+        "error[E0428]", // defined multiple times
+                        // (E0463 deliberately absent: rustc 1.99 emits no
+                        // dep-info for it (1.88 did), so there is nothing
+                        // complete to compare.)
+    ];
+    POST_EXPANSION
+        .iter()
+        .any(|needle| stderr_headline.starts_with(needle))
+        || stderr_headline.contains("cannot find macro")
+        || stderr_headline.contains("cannot find attribute")
+}
+
+/// A rustc dep-info path back to a resolver rel: dep-info spells
+/// paths as opened (rustc never normalizes `..`, probe P15), so the
+/// oracle lexically cleans them (`.` dropped, `..` popping) before
+/// comparing against the resolver's normalized targets.
+fn normalize_dep_path(path: &str) -> String {
+    let mut stack: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." && stack.last().is_some_and(|top| *top != "..") {
+            stack.pop();
+            continue;
+        }
+        stack.push(segment);
+    }
+    stack.join("/")
+}
+
+/// The oracle: every corpus side the resolver builds, rustc compiles
+/// (each root as its own crate, `--emit=dep-info`), and the
+/// resolver's reached file set must match rustc's dep-info file set
+/// exactly — any difference is RED. `--emit=dep-info` parses and
+/// expands without typechecking, so ill-typed fragments still compare
+/// and only module shapes gate success. Sides where the resolver
+/// refuses (pinned refusal needles, not file sets) or rustc fails
+/// (broken module shapes) carry no comparable pair and are counted,
+/// never silently dropped: the summary names every skip.
+#[test]
+fn oracle_agrees_with_rustc_dep_info() {
+    let rustc = resolve_oracle_rustc();
+    assert!(rustc.is_some(), "oracle needs rustc on PATH (or $RUSTC)");
+    let rustc = rustc.unwrap();
+    let version = std::process::Command::new(&rustc)
+        .arg("--version")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_else(|_| "<version query failed>".to_owned());
+    let mut compared: Vec<(String, String)> = Vec::new();
+    let mut skipped_resolver: Vec<(String, String, String)> = Vec::new();
+    let mut skipped_rustc: Vec<(String, String, String)> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for case in CASES {
+        let context = MODULE_CONTEXTS.iter().find(|row| row.name == case.name);
+        for (side, texts) in [("base", &case.base), ("head", &case.head)] {
+            let files: Vec<FileContent> = texts
+                .iter()
+                .map(|(rel, text)| FileContent {
+                    rel: (*rel).to_owned(),
+                    text: (*text).to_owned(),
+                })
+                .collect();
+            let inputs = side_inputs(case.name, case.path_loaded, &files, side, context)
+                .expect("oracle inputs build like the verdict inputs");
+            let graph = match side_graph(case.name, case.path_loaded, &files, side, context) {
+                Ok(graph) => graph,
+                Err(error) => {
+                    skipped_resolver.push((
+                        case.name.to_owned(),
+                        side.to_owned(),
+                        error.to_string().chars().take(120).collect(),
+                    ));
+                    continue;
+                }
+            };
+            let dir = oracle_scratch(case.name, side);
+            materialize_side(&dir, &inputs);
+            let mut roots: Vec<&String> = graph.roots.iter().collect();
+            roots.sort();
+            let mut dep_union: HashSet<String> = HashSet::new();
+            let mut rustc_error: Option<String> = None;
+            for (index, root) in roots.iter().enumerate() {
+                let dep = dir.join("out").join(format!("root{index}.d"));
+                let output = std::process::Command::new(&rustc)
+                    .args([
+                        "--edition",
+                        "2021",
+                        "--crate-type",
+                        "lib",
+                        "--emit=dep-info",
+                        root,
+                        "-o",
+                    ])
+                    .arg(&dep)
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap_or_else(|error| panic!("cannot run oracle rustc: {error}"));
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let headline: String = stderr
+                        .lines()
+                        .next()
+                        .unwrap_or("<empty stderr>")
+                        .chars()
+                        .take(120)
+                        .collect();
+                    // Post-expansion failures still compared: the
+                    // module set is complete, only names failed.
+                    if dep_info_complete_after(&headline) {
+                        match std::fs::read_to_string(&dep) {
+                            Ok(text) => {
+                                dep_union.extend(
+                                    parse_dep_info(&text)
+                                        .into_iter()
+                                        .map(|path| normalize_dep_path(path.as_str())),
+                                );
+                                continue;
+                            }
+                            Err(_) => {
+                                let out_dir = dir.join("out");
+                                let listing = std::fs::read_dir(&out_dir)
+                                    .map(|entries| {
+                                        entries
+                                            .filter_map(|entry| {
+                                                entry.ok().map(|entry| {
+                                                    entry.file_name().to_string_lossy().into_owned()
+                                                })
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join(",")
+                                    })
+                                    .unwrap_or_else(|_| "<unlistable>".to_owned());
+                                let stderr_tail: String = stderr
+                                    .lines()
+                                    .skip(1)
+                                    .take(3)
+                                    .collect::<Vec<_>>()
+                                    .join(" | ")
+                                    .chars()
+                                    .take(200)
+                                    .collect();
+                                rustc_error = Some(format!(
+                                    "{headline} (no dep-info at {}; out=[{listing}]; more=[{stderr_tail}])",
+                                    dep.display()
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                    rustc_error = Some(headline);
+                    break;
+                }
+                let text = std::fs::read_to_string(&dep).unwrap_or_else(|_| {
+                    panic!(
+                        "rustc succeeded without dep-info for {}:{side} root {root} (dir kept at {})",
+                        case.name,
+                        dir.display()
+                    )
+                });
+                dep_union.extend(
+                    parse_dep_info(&text)
+                        .into_iter()
+                        .map(|path| normalize_dep_path(path.as_str())),
+                );
+            }
+            if let Some(reason) = rustc_error {
+                skipped_rustc.push((case.name.to_owned(), side.to_owned(), reason));
+                std::fs::remove_dir_all(&dir).ok();
+                continue;
+            }
+            let (unconditional, conditional) = graph.reached_loads();
+            match compare_module_loads(&unconditional, &conditional, &dep_union) {
+                Ok(()) => {
+                    compared.push((case.name.to_owned(), side.to_owned()));
+                    std::fs::remove_dir_all(&dir).ok();
+                }
+                Err(diff) => {
+                    failures.push(format!(
+                        "{}:{side}: missing_from_dep_info={:?} unexplained={:?} (dir kept at {})",
+                        case.name,
+                        diff.missing_from_dep_info,
+                        diff.unexplained,
+                        dir.display()
+                    ));
+                }
+            }
+        }
+    }
+    println!(
+        "oracle ({version}): compared={} resolver-skipped={} rustc-skipped={}",
+        compared.len(),
+        skipped_resolver.len(),
+        skipped_rustc.len()
+    );
+    for (case, side, reason) in skipped_resolver.iter() {
+        println!("oracle skip (resolver refused): {case}:{side}: {reason}");
+    }
+    for (case, side, reason) in skipped_rustc.iter() {
+        println!("oracle skip (rustc failed): {case}:{side}: {reason}");
+    }
+    // Coverage: every move-only side compares, except the exempt
+    // fragments below, which reference files or crates outside the
+    // materialized tree (rustc emits no dep-info for them on the
+    // project toolchain, so no pair exists). movecheck still proves
+    // these moves relatively (both sides share the gap); the oracle
+    // cannot corroborate them. The exemption is a closed pair set:
+    // any new gap fails, and stale exemptions print (toolchain drift
+    // may compare more, never less).
+    const EXEMPT: &[(&str, &str)] = &[
+        (
+            "root-relative-include-moves",
+            "include! of an absolute path rustc cannot read",
+        ),
+        (
+            "extern-crate-and-trait-alias-move",
+            "extern crate has no dep-info on rustc 1.99 (E0463)",
+        ),
+        (
+            "nested-decl-unchanged",
+            "unchanged dangling nested decl (E0583); compared, not compiled",
+        ),
+        (
+            "r16-include-with-unrelated-manifest",
+            "include! of an absolute path rustc cannot read",
+        ),
+        (
+            "absolute-include-moves",
+            "include! of an absolute path rustc cannot read",
+        ),
+        (
+            "unchanged-path-loader-tolerated",
+            "unchanged dangling #[path] loader, tolerated by design",
+        ),
+    ];
+    let compared_set: HashSet<(String, String)> = compared.into_iter().collect();
+    let exempt_set: HashSet<(String, String)> = EXEMPT
+        .iter()
+        .flat_map(|(case, _)| ["base", "head"].map(|side| ((*case).to_owned(), side.to_owned())))
+        .collect();
+    let mut uncovered: Vec<String> = Vec::new();
+    for case in CASES {
+        if !matches!(case.expect, Expect::MoveOnly) {
+            continue;
+        }
+        for side in ["base", "head"] {
+            let pair = (case.name.to_owned(), side.to_owned());
+            if !compared_set.contains(&pair) && !exempt_set.contains(&pair) {
+                uncovered.push(format!("{}:{side}", case.name));
+            }
+        }
+    }
+    for (case, side) in &compared_set {
+        if exempt_set.contains(&(case.clone(), side.clone())) {
+            println!("oracle note: exempt side now compares: {case}:{side}");
+        }
+    }
+    assert!(
+        uncovered.is_empty(),
+        "oracle never compared move-only sides: {uncovered:?}"
+    );
+    assert!(
+        failures.is_empty(),
+        "oracle RED ({} compared):\n{}",
+        compared_set.len(),
+        failures.join("\n")
+    );
+}
+
+/// The worktree top (the test runs anywhere under it).
+fn oracle_worktree_top() -> PathBuf {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&manifest_dir)
+        .output()
+        .expect("oracle needs git for the worktree top");
+    assert!(
+        output.status.success(),
+        "git rev-parse failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// All `.rs` files under a directory, as top-relative rels.
+fn oracle_rs_files(top: &Path, dir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![top.join(dir)];
+    while let Some(path) = stack.pop() {
+        let entries = std::fs::read_dir(&path)
+            .unwrap_or_else(|_| panic!("oracle cannot list {}", path.display()));
+        for entry in entries {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(
+                    path.strip_prefix(top)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Own-tree oracle (heavy): the resolver over the worktree's `src/`
+/// tree must agree with cargo dep-info for the p11scope lib+bin
+/// units. Ignored by default (it runs a full cargo build); run it
+/// explicitly and quote the result:
+///
+/// ```sh
+/// cargo test --manifest-path crates/devtools/movecheck/Cargo.toml \
+///   --test corpus oracle_own_tree -- --ignored --nocapture
+/// ```
+///
+/// Only the module universe compares (`src/**/*.rs`): build-script
+/// `rerun-if-changed` entries are fingerprints, not module loads, and
+/// cargo merges them into the same `.d` files.
+#[test]
+#[ignore]
+fn oracle_own_tree_matches_cargo_dep_info() {
+    let top = oracle_worktree_top();
+    let manifest = std::fs::read_to_string(top.join("Cargo.toml")).unwrap();
+    assert!(
+        manifest.contains("name = \"p11scope\""),
+        "oracle expects the p11scope root manifest"
+    );
+    let rels = oracle_rs_files(&top, "src");
+    assert!(
+        rels.contains(&"src/lib.rs".to_owned()),
+        "oracle expects src/lib.rs"
+    );
+    // Manifests ride in sources (the graph splits them out).
+    let mut sources: Vec<(String, String)> = rels
+        .iter()
+        .map(|rel| (rel.clone(), std::fs::read_to_string(top.join(rel)).unwrap()))
+        .collect();
+    sources.push(("Cargo.toml".to_owned(), manifest));
+    let extra: Vec<String> = Vec::new();
+    let symlinks = HashSet::new();
+    let roots = HashSet::new();
+    let test_roots = HashSet::new();
+    // The real tree compiles, so the graph must build: any refusal
+    // here is oracle RED, never a skip.
+    let graph = build_graph(&GraphInput {
+        sources: &sources,
+        extra_paths: &extra,
+        symlinks: &symlinks,
+        explicit_roots: &roots,
+        explicit_test_roots: &test_roots,
+        rev: "worktree",
+    })
+    .expect("oracle: resolver must build over the compiling tree");
+    // The same cargo that runs the tests builds the tree (offline,
+    // locked, lane job bound) into a private target dir, so the
+    // harvested `.d` files can only be this build's units (a shared
+    // target dir would mix in stale hashes): no toolchain guessing,
+    // no staleness.
+    let target_dir =
+        std::env::temp_dir().join(format!("movecheck-oracle-target-{}", std::process::id()));
+    if target_dir.exists() {
+        std::fs::remove_dir_all(&target_dir).unwrap();
+    }
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let output = std::process::Command::new(&cargo)
+        .args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "p11scope",
+            "--lib",
+            "--bins",
+        ])
+        .env("CARGO_BUILD_JOBS", "2")
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .current_dir(&top)
+        .output()
+        .expect("oracle cannot run cargo build");
+    assert!(
+        output.status.success(),
+        "oracle cargo build failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(2000)
+            .collect::<String>()
+    );
+    // Every `p11scope-<hash>.d` in the private `deps/` is one current
+    // lib/bin unit (sibling crates carry longer prefixes).
+    let deps = target_dir.join("debug").join("deps");
+    let mut dep_files: Vec<PathBuf> = Vec::new();
+    for entry in
+        std::fs::read_dir(&deps).unwrap_or_else(|_| panic!("oracle missing {}", deps.display()))
+    {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.starts_with("p11scope-") || !name.ends_with(".d") {
+            continue;
+        }
+        let hash = name["p11scope-".len()..name.len() - ".d".len()].to_owned();
+        if hash.len() != 16 || !hash.chars().all(|cell| cell.is_ascii_hexdigit()) {
+            continue;
+        }
+        dep_files.push(path);
+    }
+    dep_files.sort();
+    assert!(
+        dep_files.len() >= 2,
+        "oracle expected lib+bin dep-info, found {dep_files:?}"
+    );
+    let mut dep_union: HashSet<String> = HashSet::new();
+    for dep in &dep_files {
+        let text = std::fs::read_to_string(dep).unwrap();
+        for path in parse_dep_info(&text) {
+            // Cargo spells crate files top-relative already; anything
+            // absolute relativizes, anything else falls outside.
+            let rel = if Path::new(&path).is_absolute() {
+                let Ok(rel) = PathBuf::from(&path)
+                    .strip_prefix(&top)
+                    .map(|rel| rel.to_path_buf())
+                else {
+                    continue;
+                };
+                rel.to_string_lossy().replace('\\', "/")
+            } else {
+                path.clone()
+            };
+            if rel.starts_with("src/") && rel.ends_with(".rs") {
+                dep_union.insert(normalize_dep_path(&rel));
+            }
+        }
+    }
+    let units = dep_files.len();
+    let (unconditional, conditional) = graph.reached_loads();
+    println!(
+        "own-tree oracle: units={units} dep_files={} resolver_unconditional={} resolver_conditional={}",
+        dep_union.len(),
+        unconditional.len(),
+        conditional.len()
+    );
+    match compare_module_loads(&unconditional, &conditional, &dep_union) {
+        Ok(()) => {
+            std::fs::remove_dir_all(&target_dir).ok();
+        }
+        Err(diff) => panic!(
+            "own-tree oracle RED (target kept at {}): missing_from_dep_info={:?} unexplained={:?}",
+            target_dir.display(),
+            diff.missing_from_dep_info,
+            diff.unexplained
+        ),
+    }
 }

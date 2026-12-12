@@ -12,11 +12,11 @@
 //!
 //! The file set comes from `git diff --name-status`, and a new child
 //! file is tied to its split root by its `split-from` header. Module
-//! loading is modeled in [`resolve`]: every `#[path]` value resolves
-//! against its declaring file and inline-module chain exactly as rustc
-//! joins it, and anything unresolvable refuses. Whether a root is itself
-//! `#[path]`-loaded (one boolean per root, answered by a reverse parse of
-//! every file at the revision) decides the required declaration form.
+//! loading is modeled in [`resolve`]: one module graph per revision
+//! discovers crate roots from manifests, proves per-file directory
+//! ownership, and resolves every declaration against its base exactly
+//! as rustc joins it, refusing anything unprovable. Whether a root is
+//! itself `#[path]`-loaded decides the required declaration form.
 //!
 //! Subcommand helpers: [`items`] (per-file inventory for cut planning),
 //! [`kind`] (the declaration row that applies to a file), [`git`] (revision

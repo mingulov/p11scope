@@ -1,13 +1,15 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The `kind` row: which R4 declaration form applies to a file, whether it
-//! is `#[path]`-loaded, and where its children live.
+//! is `#[path]`-loaded, and where its children live. All provenance
+//! (test-kind, roothood, loads) comes from the revision's module graph;
+//! the child directory stays the R3 recipe policy.
 
 use serde::{Deserialize, Serialize};
 
 use crate::MoveError;
-use crate::git::{exists_at, path_loaded_map};
-use crate::moves::{dirname, is_mod_rs, is_tests_root, r3_child_dir};
+use crate::git::{exists_at, revision_graph};
+use crate::moves::{dirname, is_mod_rs, r3_child_dir};
 
 /// The declaration row that applies to one file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,7 +19,8 @@ pub struct KindRow {
     /// `test-root`, `mod-file` or `module-file`.
     pub row: String,
     /// True when a `#[path]` (or a `cfg_attr` carrying `path`) names the
-    /// file at the revision.
+    /// file at the revision, through any loader shape including inline
+    /// `#[path]`.
     pub path_loaded: bool,
     /// The declaration form to use (`<child>` is the child stem).
     pub decl: String,
@@ -32,9 +35,10 @@ pub fn kind_of(top: &std::path::Path, rel: &str, rev: &str) -> Result<KindRow, M
             "movecheck kind: {rel} does not exist at {rev}"
         )));
     }
-    let loaded = path_loaded_map(top, rev, &[rel.to_owned()])?;
-    let path_loaded = loaded.contains(rel);
-    let row = if is_tests_root(rel) {
+    let graph = revision_graph(top, rev)?;
+    let (plain, conditional) = graph.path_loads();
+    let path_loaded = plain.contains(rel) || conditional.contains(rel);
+    let row = if graph.test_roots.contains(rel) {
         "test-root"
     } else if is_mod_rs(rel) {
         "mod-file"
@@ -51,7 +55,13 @@ pub fn kind_of(top: &std::path::Path, rel: &str, rev: &str) -> Result<KindRow, M
     let relative = child_dir
         .strip_prefix(prefix.as_str())
         .unwrap_or(&child_dir);
-    let decl = if row == "test-root" || path_loaded {
+    // `#[path]` exactly when a plain declaration would not reach the
+    // policy child directory: test roots, `#[path]`-loaded files, and
+    // plain crate roots (whose plain declarations resolve beside the
+    // file, not under its stem).
+    let needs_path =
+        row == "test-root" || path_loaded || (!is_mod_rs(rel) && graph.roots.contains(rel));
+    let decl = if needs_path {
         format!("#[path = \"{relative}<child>.rs\"] mod <child>;")
     } else {
         "mod <child>;".to_owned()

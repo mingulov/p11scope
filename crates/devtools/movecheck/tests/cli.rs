@@ -214,6 +214,10 @@ fn cli_kind_prints_plain_row() {
 fn cli_kind_detects_path_loaded_roots() {
     let repo = Scratch::new("kind-path");
     repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
         "src/lib.rs",
         &format!("{SPDX}#[path = \"mapped.rs\"]\npub mod mapped;\n"),
     );
@@ -270,6 +274,10 @@ fn cli_kind_marks_loader_through_inline_path() {
 #[test]
 fn cli_kind_prints_test_root_row() {
     let repo = Scratch::new("kind-tests");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
     repo.write(
         "tests/foo.rs",
         &format!("{SPDX}#[test]\nfn works() {{\n    assert!(true);\n}}\n"),
@@ -416,6 +424,10 @@ fn cli_kind_accepts_explicit_rev() {
 fn cli_kind_detects_multiline_path_loader() {
     let repo = Scratch::new("kind-multiline");
     repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
         "src/lib.rs",
         &format!("{SPDX}#[path =\n    \"mapped.rs\"]\npub mod mapped;\n"),
     );
@@ -462,6 +474,10 @@ fn cli_kind_refuses_absolute_loader() {
 fn cli_kind_detects_multiline_cfg_attr_loader() {
     let repo = Scratch::new("kind-cfgattr");
     repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
         "src/lib.rs",
         &format!("{SPDX}#[cfg_attr(\n    unix,\n    path = \"mapped.rs\"\n)]\npub mod mapped;\n"),
     );
@@ -485,6 +501,10 @@ fn cli_verify_multiline_loader_rejects_plain_decl() {
     // `mod child;` is the R4 trap: the declaration resolves beside the
     // root instead of under its stem directory.
     let repo = Scratch::new("verify-multiline");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
     repo.write(
         "src/lib.rs",
         &format!("{SPDX}#[path =\n    \"engine/parent.rs\"]\nmod parent;\n"),
@@ -519,6 +539,10 @@ fn cli_verify_path_form_split_in_loaded_root_is_move_only() {
     // proves move-only end to end: the reverse lookup marks the root
     // loaded and the declaration resolves to the tied child.
     let repo = Scratch::new("verify-pathform");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
     repo.write(
         "src/lib.rs",
         &format!("{SPDX}#[path = \"engine/parent.rs\"]\nmod parent;\n"),
@@ -647,6 +671,10 @@ fn cli_kind_detects_inline_loader_in_module_file() {
     // that rule and reports the root path-loaded.
     let repo = Scratch::new("kind-inline");
     repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
         "src/lib.rs",
         &format!("{SPDX}mod outer {{\n    #[path = \"engine/parent.rs\"]\n    mod parent;\n}}\n"),
     );
@@ -669,6 +697,11 @@ fn cli_kind_detects_inline_loader_in_mod_rs() {
     // Same rule inside a `mod.rs` file, where the base directory is the
     // file's own directory plus the inline chain.
     let repo = Scratch::new("kind-inline-modrs");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write("src/lib.rs", &format!("{SPDX}mod outer;\n"));
     repo.write(
         "src/outer/mod.rs",
         &format!("{SPDX}mod inner {{\n    #[path = \"leaf.rs\"]\n    mod leaf;\n}}\n"),
@@ -807,6 +840,10 @@ fn cli_kind_from_subdir_sees_full_tree() {
     // subdirectory: the loader lives beside the file here, and the
     // query runs from src/ with a cwd-relative path.
     let repo = Scratch::new("kind-subdir");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
     repo.write(
         "src/lib.rs",
         &format!("{SPDX}#[path = \"mapped.rs\"]\nmod mapped;\n"),

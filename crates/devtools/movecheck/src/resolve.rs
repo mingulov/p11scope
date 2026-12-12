@@ -1,154 +1,98 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! `#[path]` resolution: where a module declaration loads its file, and
-//! which `#[path]` positions refuse.
+//! Provenance-aware Rust module resolution (the `rustc_expand` rules).
 //!
-//! Resolution follows rustc (probed on 1.99.1, confirmed by the compiling
-//! tree): a top-level `#[path]` joins onto the declaring file's directory
-//! (`src/attach.rs` plus `attach/x.rs` loads `src/attach/x.rs`); inside
-//! inline modules the value joins onto the nested module directory, which
-//! is the file's directory plus the chain for `mod.rs` files and crate
-//! roots, and the file's directory plus its stem plus the chain otherwise
-//! (`src/outer.rs`, `mod inner`, `leaf.rs` loads
-//! `src/outer/inner/leaf.rs`). Absolute values and values escaping the
-//! repository top refuse instead of mapping to a plausible in-tree path.
+//! Every module-path decision in the verifier flows through this module:
+//! joining `#[path]` values, mapping plain `mod child;` declarations to
+//! their two candidates, discovering crate roots from package manifests,
+//! and walking the whole module graph so each file's child-ownership is
+//! proven, never guessed. Anything unprovable refuses with a typed
+//! [`MoveError::Unsupported`]; the corpus oracle replays every loaded
+//! file set against `rustc --emit=dep-info`.
 //!
-//! [`check_path_attrs`] refuses every `#[path]` the verifier cannot
-//! follow: values that cannot resolve, attributes outside a module
-//! declaration (found by span difference, so every item, member, field,
-//! pattern and statement position is covered uniformly), and `#[path]`
-//! shapes inside macro tokens (whose expansion position is unprovable).
-//! `cfg_attr`-carried `path =` pairs are not `#[path]` attributes and
-//! stay with the declaration-form check, which rejects them.
+//! Rules (each probed against rustc 1.99.1, the release compiler):
+//! - `#[path]` on an out-of-line declaration joins the declaring file's
+//!   directory plus its inline-module path.
+//! - A nested declaration joins a stem directory only for plain module
+//!   files. Files named `mod.rs`, files loaded through `#[path]`, and
+//!   crate roots own no stem directory (probes P1 re-probe, P6).
+//!   Plain-loaded `lib.rs`/`main.rs`/`build.rs` take the stem like any
+//!   other file: only provenance confers ownership.
+//! - `#[path]` on an inline module replaces that module's directory
+//!   segment; the empty value contributes no segment; duplicates take
+//!   the first value (probes P3-P5, P10c, P17b). Duplicate `#[path]` on
+//!   an out-of-line declaration stays a refusal even though rustc
+//!   first-wins there too (probe P17c): a second path is near-certainly
+//!   an authoring bug, and refusing is the fail-closed direction.
+//! - A plain `mod child;` maps to `child.rs` and `child/mod.rs` under
+//!   the same base; both present is ambiguous (probe P7). Raw
+//!   identifiers strip their `r#` for filenames (probe P18).
+//! - Plain file-backed declarations directly in a block are rejected
+//!   (probes P8c, P8d); `#[path]` declarations in blocks resolve with
+//!   blocks transparent (probe P8b).
+//! - rustc opens the joined path as written: every intermediate
+//!   directory must contain a file in the tree (probes P15a/b), or the
+//!   load fails exactly like a missing target. Symlinked module paths
+//!   refuse (unresolvable lexically).
+//! - Crate roots come from package manifests (explicit targets plus
+//!   cargo autodiscovery), never from filenames or depths.
+//! - Resolution is configuration-independent: conditional compilation
+//!   affects which loads happen (accounted separately), never how a
+//!   load resolves. Unknown or ambiguous provenance refuses.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use proc_macro2::{Spacing, TokenTree};
+use quote::ToTokens;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use crate::MoveError;
 
-/// A resolved `#[path]` value: the repo-relative target plus the base
-/// directory it joined against (the base spells the expected form).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Resolved {
-    /// Repo-relative target with `/` separators.
-    pub target: String,
-    /// The joined base directory (`""` for the repository top).
-    pub base: String,
-}
-
-/// Why a `#[path]` value cannot resolve to a repository file.
+/// How a file owns its inline-module directory: with a stem segment
+/// (plain modules) or without one (`mod.rs`-like files and roots).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResolveError {
-    /// An absolute value, unmappable to any checkout.
-    Absolute,
-    /// A `..` that climbs above the repository top.
-    EscapesTop,
+pub enum Ownership {
+    /// `mod.rs`-like name, `#[path]`-loaded, or proven crate root:
+    /// nested declarations join directory plus inline path.
+    Dir,
+    /// Plain module file: nested declarations join directory plus
+    /// the file stem plus the inline path.
+    Stem,
 }
 
-impl ResolveError {
-    /// The typed refusal kind for `value`, always naming `#[path]`.
-    pub fn kind(self, value: &str) -> String {
-        match self {
-            ResolveError::Absolute => {
-                format!("absolute #[path] value {value:?} (unmappable to the repository)")
-            }
-            ResolveError::EscapesTop => {
-                format!("#[path] value {value:?} escapes the repository top")
-            }
-        }
+/// True for the one filename rustc treats as directory-owned without
+/// a stem segment even as a plain module (probe P1 re-probe):
+/// `mod.rs`. Plain-loaded `lib.rs`/`main.rs`/`build.rs` take the stem
+/// like any other file; only provenance (roothood, `#[path]` load)
+/// confers ownership. Case-sensitive, like rustc.
+pub fn dir_owned_by_name(rel: &str) -> bool {
+    rel == "mod.rs" || rel.ends_with("/mod.rs")
+}
+
+/// The directory portion of a repo-relative path (`""` at the top).
+pub(crate) fn dirname(rel: &str) -> String {
+    rel.rsplit_once('/')
+        .map(|(dir, _)| dir.to_owned())
+        .unwrap_or_default()
+}
+
+/// The file stem of a repo-relative path (`foo.rs` -> `foo`).
+pub(crate) fn file_stem(rel: &str) -> &str {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    base.strip_suffix(".rs").unwrap_or(base)
+}
+
+/// Strip raw-identifier markers (`r#type` -> `type`) for filename
+/// computation. Module filenames never carry the `r#` prefix.
+pub fn unraw_ident(name: &str) -> &str {
+    match name.strip_prefix("r#") {
+        Some(rest) => rest.trim_matches('#'),
+        None => name,
     }
 }
 
-/// Resolve `value` against the declaring `file` and its enclosing inline
-/// `chain` (outermost first). Callers reject empty and non-string values
-/// before this runs; only absolute and top-escaping values refuse here.
-pub fn resolve_target(file: &str, chain: &[String], value: &str) -> Result<Resolved, ResolveError> {
-    if value.starts_with('/') {
-        return Err(ResolveError::Absolute);
-    }
-    let base = decl_base(file, chain);
-    let mut parts: Vec<&str> = if base.is_empty() {
-        Vec::new()
-    } else {
-        base.split('/').collect()
-    };
-    let mut depth = parts.len();
-    for part in value.split('/') {
-        if part.is_empty() || part == "." {
-            continue;
-        } else if part == ".." {
-            if depth == 0 {
-                return Err(ResolveError::EscapesTop);
-            }
-            parts.pop();
-            depth -= 1;
-        } else {
-            parts.push(part);
-            depth += 1;
-        }
-    }
-    Ok(Resolved {
-        target: parts.join("/"),
-        base,
-    })
-}
-
-/// The base directory a `#[path]` value joins against: the declaring
-/// file's directory for top-level declarations, plus the inline chain
-/// below it for nested ones. `mod.rs` files and crate roots append the
-/// chain directly; other files append their stem first (probed rustc).
-pub fn decl_base(file: &str, chain: &[String]) -> String {
-    let dir = crate::moves::dirname(file);
-    if chain.is_empty() {
-        return dir;
-    }
-    let owned = if crate::moves::is_mod_rs(file) || is_crate_root(file) {
-        dir
-    } else {
-        join_dir(&dir, crate::moves::file_stem(file))
-    };
-    chain
-        .iter()
-        .fold(owned, |base, segment| join_dir(&base, segment))
-}
-
-/// True for files that own no stem directory: `main.rs`/`lib.rs`/`build.rs`
-/// anywhere, direct children of a `src/bin/` directory, and top-level
-/// `tests/`/`benches/`/`examples/` roots (repository top or `crates/*/`).
-/// Manifest-declared roots (`[[bin]]` elsewhere) are not read and fall
-/// back to the stem rule, which can only mismatch, never false-prove.
-pub fn is_crate_root(rel: &str) -> bool {
-    let name = rel.rsplit('/').next().unwrap_or(rel);
-    if name == "main.rs" || name == "lib.rs" || name == "build.rs" {
-        return true;
-    }
-    let dir = crate::moves::dirname(rel);
-    if dir == "src/bin" {
-        return true;
-    }
-    if let Some(rest) = dir.strip_prefix("crates/")
-        && rest.ends_with("/src/bin")
-        && dir.split('/').count() == 4
-    {
-        return true;
-    }
-    for top in ["tests", "benches", "examples"] {
-        if dir == top {
-            return true;
-        }
-        if dir.starts_with("crates/")
-            && dir.ends_with(&format!("/{top}"))
-            && dir.split('/').count() == 3
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Join a directory and one segment.
+/// Join one segment onto a directory (`""` stays relative).
 fn join_dir(dir: &str, segment: &str) -> String {
     if dir.is_empty() {
         segment.to_owned()
@@ -157,46 +101,626 @@ fn join_dir(dir: &str, segment: &str) -> String {
     }
 }
 
-/// Refuse every `#[path]` in one compared file that the verifier cannot
-/// follow: unresolvable declaration values (malformed, duplicated,
-/// absolute, top-escaping), attributes outside a module declaration, and
-/// loader shapes inside macro tokens. Resolvable declaration values pass
-/// here; declaration validation decides them.
-pub fn check_path_attrs(rel: &str, text: &str) -> Result<(), MoveError> {
-    let parsed: syn::File = syn::parse_file(text).map_err(|error| MoveError::Parse {
-        file: rel.to_owned(),
-        message: error.to_string(),
-    })?;
-    let mut walk = PathWalk {
-        rel,
-        chain: Vec::new(),
-        spans: Vec::new(),
-        decl_spans: HashSet::new(),
-        error: None,
-    };
-    walk.visit_file(&parsed);
-    if let Some((line, kind)) = walk.error {
-        return Err(MoveError::Unsupported {
-            file: rel.to_owned(),
-            line,
-            kind,
-        });
+/// Why a `#[path]` value cannot join onto its base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathJoinError {
+    /// The value is empty (out-of-line declarations only; inline
+    /// modules treat the empty value as no segment, probe P10c).
+    Empty,
+    /// The value is absolute (unmappable to the repository).
+    Absolute,
+    /// The value pops past the repository top.
+    EscapesTop,
+}
+
+/// A joined module path plus every directory prefix the loader walks
+/// (unlexicalized, in walk order) for the occupancy check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedPath {
+    /// The lexical target (`..` resolved).
+    pub target: String,
+    /// Directory prefixes pushed while walking, including ones later
+    /// popped by `..`: the kernel looks each of them up.
+    pub prefixes: Vec<String>,
+}
+
+/// Join a `#[path]` value onto its base directory, recording every
+/// walked prefix. The base itself walks with push/pop semantics so
+/// inline `..` segments behave exactly like value ones (probe P5b).
+pub fn join_module_path(base: &str, value: &str) -> Result<JoinedPath, PathJoinError> {
+    if value.is_empty() {
+        return Err(PathJoinError::Empty);
     }
-    for (key, line) in &walk.spans {
-        if !walk.decl_spans.contains(key) {
-            return Err(MoveError::Unsupported {
-                file: rel.to_owned(),
-                line: *line,
-                kind: "`#[path]` outside a module declaration (loader unprovable)".to_owned(),
-            });
+    if value.starts_with('/') {
+        return Err(PathJoinError::Absolute);
+    }
+    let mut stack: Vec<String> = Vec::new();
+    let mut prefixes: Vec<String> = Vec::new();
+    let push = |segment: &str, stack: &mut Vec<String>, prefixes: &mut Vec<String>| {
+        if segment.is_empty() || segment == "." {
+            return;
+        }
+        let path = match stack.last() {
+            Some(top) => format!("{top}/{segment}"),
+            None => segment.to_owned(),
+        };
+        stack.push(path.clone());
+        prefixes.push(path);
+    };
+    if !base.is_empty() {
+        for segment in base.split('/') {
+            if segment == ".." {
+                if stack.pop().is_none() {
+                    return Err(PathJoinError::EscapesTop);
+                }
+            } else {
+                push(segment, &mut stack, &mut prefixes);
+            }
+        }
+    }
+    for segment in value.split('/') {
+        if segment == ".." {
+            if stack.pop().is_none() {
+                return Err(PathJoinError::EscapesTop);
+            }
+        } else {
+            push(segment, &mut stack, &mut prefixes);
+        }
+    }
+    let target = stack.last().cloned().unwrap_or_default();
+    // The target itself is a file lookup, not a directory one: only
+    // its proper prefixes count for occupancy.
+    prefixes.retain(|prefix| *prefix != target);
+    Ok(JoinedPath { target, prefixes })
+}
+
+/// The typed refusal kind for a join failure over `value` (the
+/// pre-round-1 wordings, pinned by corpus and CLI needles).
+fn join_detail(error: PathJoinError, value: &str) -> String {
+    match error {
+        PathJoinError::Empty => "malformed #[path] (empty)".to_owned(),
+        PathJoinError::Absolute => {
+            format!("absolute #[path] value {value:?} (unmappable to the repository)")
+        }
+        PathJoinError::EscapesTop => {
+            format!("#[path] value {value:?} escapes the repository top")
+        }
+    }
+}
+
+/// The base directory a plain declaration resolves under: the
+/// ownership base (the file's directory for `Dir`, plus the file
+/// stem for `Stem`) extended by the inline directory segments
+/// (already `#[path]`-substituted). Top-level plain declarations
+/// honor ownership like nested ones: `mod child;` in plain
+/// `src/parent.rs` seeks `src/parent/child.rs`, not `src/child.rs`.
+/// (`#[path]` values instead join onto the declaring file's own
+/// directory at the top level; that join never calls this.)
+pub fn decl_base(file: &str, dir_chain: &[String], ownership: Ownership) -> String {
+    let root = match ownership {
+        Ownership::Dir => dirname(file),
+        Ownership::Stem => join_dir(&dirname(file), file_stem(file)),
+    };
+    dir_chain
+        .iter()
+        .fold(root, |base, segment| join_dir(&base, segment))
+}
+
+/// The two candidates for a plain `mod name;` under `base`: the
+/// sibling file first, then the subdirectory `mod.rs` (rustc E0761
+/// order). Raw identifiers unraw for filenames; an empty base joins
+/// with no leading slash.
+pub fn plain_candidates(base: &str, name: &str) -> (String, String) {
+    let file = unraw_ident(name);
+    if base.is_empty() {
+        (format!("{file}.rs"), format!("{file}/mod.rs"))
+    } else {
+        (format!("{base}/{file}.rs"), format!("{base}/{file}/mod.rs"))
+    }
+}
+
+/// Why a resolved target cannot load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadBlocker {
+    /// The target is not a file in the tree.
+    NotAFile,
+    /// An intermediate directory contains no tree file (probe P15).
+    UnoccupiedDir(String),
+    /// The target or an intermediate is a symlink.
+    Symlink(String),
+}
+
+/// Decide whether a joined target loads: it must be a file in the
+/// tree, every walked directory prefix must contain a file (git never
+/// tracks empty directories, so prefix occupancy is exactly directory
+/// existence), and neither may be a symlink. Returns the first
+/// blocker, if any.
+pub fn loadable_offender(
+    target: &str,
+    prefixes: &[String],
+    files: &HashSet<String>,
+    symlinks: &HashSet<String>,
+) -> Option<LoadBlocker> {
+    if symlinks.contains(target) {
+        return Some(LoadBlocker::Symlink(target.to_owned()));
+    }
+    if !files.contains(target) {
+        return Some(LoadBlocker::NotAFile);
+    }
+    for prefix in prefixes {
+        if symlinks.contains(prefix) {
+            return Some(LoadBlocker::Symlink(prefix.clone()));
+        }
+        if !prefix.is_empty()
+            && !files.iter().any(|file| {
+                file.len() > prefix.len()
+                    && file.starts_with(prefix.as_str())
+                    && file.as_bytes().get(prefix.len()) == Some(&b'/')
+            })
+        {
+            return Some(LoadBlocker::UnoccupiedDir(prefix.clone()));
+        }
+    }
+    None
+}
+
+/// Crate roots discovered from package manifests: every target file
+/// plus the test-kind subset (the recipe form rule treats test roots
+/// specially).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackageTargets {
+    /// Every target file (lib, bins, tests, benches, examples, build).
+    pub roots: HashSet<String>,
+    /// Test-kind targets (form rule only; see [`decl_form_ok`]).
+    pub test_roots: HashSet<String>,
+}
+
+/// Discover crate roots from `(manifest_rel, text)` pairs over the
+/// repo-relative `.rs` file set: explicit `[lib]`/`[[bin]]`/
+/// `[[test]]`/`[[bench]]`/`[[example]]` targets plus cargo
+/// autodiscovery (`src/main.rs`, `src/bin/*.rs`, `tests/*.rs`, … with
+/// the `src/bin/<name>/main.rs` subdir form), gated by the
+/// `[package]` auto flags, plus the build script. Anything cargo
+/// would reject (or that this model cannot decide exactly) refuses
+/// the package instead of guessing roots.
+pub fn discover_roots(
+    manifests: &[(String, String)],
+    rs_files: &HashSet<String>,
+) -> Result<PackageTargets, MoveError> {
+    let mut roots = HashSet::new();
+    let mut test_roots = HashSet::new();
+    for (manifest_rel, text) in manifests {
+        let dir = dirname(manifest_rel);
+        let table: toml::Table =
+            text.parse()
+                .map_err(|error: toml::de::Error| MoveError::Unsupported {
+                    file: manifest_rel.clone(),
+                    line: 0,
+                    kind: format!(
+                        "unparseable Cargo.toml: {}",
+                        truncate(error.to_string(), 200)
+                    ),
+                })?;
+        let package = table.get("package").and_then(toml::Value::as_table);
+        if package.is_none() {
+            if table.contains_key("lib")
+                || ["bin", "test", "bench", "example"]
+                    .iter()
+                    .any(|kind| table.contains_key(*kind))
+            {
+                return Err(MoveError::Unsupported {
+                    file: manifest_rel.clone(),
+                    line: 0,
+                    kind: "manifest has targets without [package]".to_owned(),
+                });
+            }
+            continue;
+        }
+        let package = package.unwrap_or(&table);
+        let auto = |name: &str| -> Result<bool, MoveError> {
+            match package.get(name) {
+                None => Ok(true),
+                Some(value) => value.as_bool().ok_or_else(|| MoveError::Unsupported {
+                    file: manifest_rel.clone(),
+                    line: 0,
+                    kind: format!("[package] `{name}` must be a boolean"),
+                }),
+            }
+        };
+        // Explicit targets first (autodiscovery silently skips
+        // candidates sharing their path or kind-plus-name).
+        let mut explicit: HashSet<(String, String)> = HashSet::new();
+        let mut explicit_paths: HashSet<String> = HashSet::new();
+        if let Some(lib) = table.get("lib").and_then(toml::Value::as_table) {
+            let path = target_path(manifest_rel, &dir, lib, "src/lib.rs")?;
+            require_target_file(manifest_rel, &path, rs_files)?;
+            roots.insert(path);
+        } else if auto("autolib")? {
+            let candidate = join_dir(&dir, "src/lib.rs");
+            if rs_files.contains(&candidate) {
+                roots.insert(candidate);
+            }
+        }
+        for (kind, auto_name, auto_dir, is_test) in [
+            ("bin", "autobins", "src/bin", false),
+            ("test", "autotests", "tests", true),
+            ("bench", "autobenches", "benches", false),
+            ("example", "autoexamples", "examples", false),
+        ] {
+            if let Some(list) = table.get(kind).and_then(toml::Value::as_array) {
+                for entry in list {
+                    let table = entry.as_table().ok_or_else(|| MoveError::Unsupported {
+                        file: manifest_rel.clone(),
+                        line: 0,
+                        kind: format!("[[{kind}]] entry must be a table"),
+                    })?;
+                    let name = target_name(manifest_rel, kind, table)?;
+                    if !explicit.insert((kind.to_owned(), name.clone())) {
+                        return Err(MoveError::Unsupported {
+                            file: manifest_rel.clone(),
+                            line: 0,
+                            kind: format!("duplicate [[{kind}]] target `{name}`"),
+                        });
+                    }
+                    let default = format!("{auto_dir}/{name}.rs");
+                    let path = target_path(manifest_rel, &dir, table, &default)?;
+                    require_target_file(manifest_rel, &path, rs_files)?;
+                    explicit_paths.insert(path.clone());
+                    roots.insert(path.clone());
+                    if is_test {
+                        test_roots.insert(path);
+                    }
+                }
+            }
+            if auto(auto_name)? {
+                // `src/main.rs` is the bins autodiscovery shorthand.
+                if kind == "bin" {
+                    let candidate = join_dir(&dir, "src/main.rs");
+                    if rs_files.contains(&candidate)
+                        && !explicit_paths.contains(&candidate)
+                        && !explicit.contains(&("bin".to_owned(), "main".to_owned()))
+                    {
+                        roots.insert(candidate);
+                    }
+                }
+                discover_auto_targets(AutoScan {
+                    manifest_rel,
+                    dir: &dir,
+                    kind,
+                    auto_dir,
+                    rs_files,
+                    explicit: &explicit,
+                    explicit_paths: &explicit_paths,
+                    roots: &mut roots,
+                    test_roots: if is_test { Some(&mut test_roots) } else { None },
+                })?;
+            }
+        }
+        match package.get("build") {
+            None => {
+                let candidate = join_dir(&dir, "build.rs");
+                if rs_files.contains(&candidate) {
+                    roots.insert(candidate);
+                }
+            }
+            Some(toml::Value::Boolean(false)) => {}
+            Some(toml::Value::String(path)) => {
+                let joined = join_package_path(manifest_rel, &dir, path)?;
+                require_target_file(manifest_rel, &joined, rs_files)?;
+                roots.insert(joined);
+            }
+            Some(_) => {
+                return Err(MoveError::Unsupported {
+                    file: manifest_rel.clone(),
+                    line: 0,
+                    kind: "[package] `build` must be a path or false".to_owned(),
+                });
+            }
+        }
+    }
+    Ok(PackageTargets { roots, test_roots })
+}
+
+/// The `name` of an explicit target entry (required by cargo).
+fn target_name(manifest_rel: &str, kind: &str, table: &toml::Table) -> Result<String, MoveError> {
+    let unsupported = |detail: String| MoveError::Unsupported {
+        file: manifest_rel.to_owned(),
+        line: 0,
+        kind: detail,
+    };
+    match table.get("name").and_then(toml::Value::as_str) {
+        Some(name) if !name.is_empty() && !name.contains('/') => Ok(name.to_owned()),
+        _ => Err(unsupported(format!("[[{kind}]] target needs a plain name"))),
+    }
+}
+
+/// An explicit target's file: `path` or the kind default, joined to
+/// the manifest directory. Absolute paths and package escapes refuse
+/// (cargo rejects both).
+fn target_path(
+    manifest_rel: &str,
+    dir: &str,
+    table: &toml::Table,
+    default: &str,
+) -> Result<String, MoveError> {
+    let unsupported = |detail: String| MoveError::Unsupported {
+        file: manifest_rel.to_owned(),
+        line: 0,
+        kind: detail,
+    };
+    let path = match table.get("path") {
+        None => default.to_owned(),
+        Some(toml::Value::String(path)) => path.clone(),
+        Some(_) => return Err(unsupported("target `path` must be a string".to_owned())),
+    };
+    join_package_path(manifest_rel, dir, &path)
+}
+
+/// Join a manifest-relative target path, refusing absolute paths and
+/// escapes past the manifest directory.
+fn join_package_path(manifest_rel: &str, dir: &str, path: &str) -> Result<String, MoveError> {
+    let unsupported = |detail: String| MoveError::Unsupported {
+        file: manifest_rel.to_owned(),
+        line: 0,
+        kind: detail,
+    };
+    if path.starts_with('/') {
+        return Err(unsupported(format!("absolute target path `{path}`")));
+    }
+    let mut stack: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
+    let depth = stack.len();
+    for segment in path.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            // Popping below the manifest directory (or past the top)
+            // escapes the package.
+            if stack.pop().is_none() || stack.len() < depth {
+                return Err(unsupported(format!(
+                    "target path `{path}` escapes its package"
+                )));
+            }
+        } else {
+            stack.push(segment);
+        }
+    }
+    Ok(stack.join("/"))
+}
+
+/// Explicit targets must exist (cargo errors on missing ones).
+fn require_target_file(
+    manifest_rel: &str,
+    path: &str,
+    rs_files: &HashSet<String>,
+) -> Result<(), MoveError> {
+    if rs_files.contains(path) {
+        Ok(())
+    } else {
+        Err(MoveError::Unsupported {
+            file: manifest_rel.to_owned(),
+            line: 0,
+            kind: format!("target `{path}` is missing"),
+        })
+    }
+}
+
+/// Autodiscovery for one target directory: `<dir>/*.rs` plus the
+/// `<dir>/<name>/main.rs` subdir form. Hidden files and directories
+/// never autodiscover (probe P19). Candidates sharing an explicit
+/// target's path or kind-plus-name skip silently, like cargo; a file
+/// and a subdir main sharing a stem refuse.
+struct AutoScan<'a> {
+    manifest_rel: &'a str,
+    dir: &'a str,
+    kind: &'a str,
+    auto_dir: &'a str,
+    rs_files: &'a HashSet<String>,
+    explicit: &'a HashSet<(String, String)>,
+    explicit_paths: &'a HashSet<String>,
+    roots: &'a mut HashSet<String>,
+    test_roots: Option<&'a mut HashSet<String>>,
+}
+
+fn discover_auto_targets(mut scan: AutoScan<'_>) -> Result<(), MoveError> {
+    let unsupported = |detail: String| MoveError::Unsupported {
+        file: scan.manifest_rel.to_owned(),
+        line: 0,
+        kind: detail,
+    };
+    let base = join_dir(scan.dir, scan.auto_dir);
+    let prefix = format!("{base}/");
+    let mut mains: HashSet<String> = HashSet::new();
+    let mut files: HashSet<String> = HashSet::new();
+    for file in scan.rs_files {
+        let Some(rest) = file.strip_prefix(&prefix) else {
+            continue;
+        };
+        if rest.split('/').any(|part| part.starts_with('.')) {
+            continue;
+        }
+        if let Some(stem) = rest.strip_suffix("/main.rs") {
+            if !stem.is_empty() && !stem.contains('/') {
+                mains.insert(stem.to_owned());
+            }
+        } else if rest.ends_with(".rs") && !rest.contains('/') {
+            files.insert(rest.trim_end_matches(".rs").to_owned());
+        }
+    }
+    if let Some(stem) = files.intersection(&mains).next() {
+        return Err(unsupported(format!(
+            "ambiguous autodiscovered {} target `{stem}` (`{stem}.rs` and `{stem}/main.rs`)",
+            scan.kind
+        )));
+    }
+    for stem in files.union(&mains) {
+        let path = if mains.contains(stem) {
+            format!("{prefix}{stem}/main.rs")
+        } else {
+            format!("{prefix}{stem}.rs")
+        };
+        if scan.explicit_paths.contains(&path)
+            || scan
+                .explicit
+                .contains(&(scan.kind.to_owned(), stem.clone()))
+        {
+            continue;
+        }
+        scan.roots.insert(path.clone());
+        if let Some(roots) = scan.test_roots.as_mut() {
+            roots.insert(path);
         }
     }
     Ok(())
 }
 
-/// A source span as comparable bounds. Attribute nodes are shared, so a
-/// declaration's spans collected in [`PathWalk::visit_item_mod`] equal
-/// the same nodes' spans collected in `visit_attribute`.
+/// Truncate text to `limit` bytes, backing off to a char boundary.
+fn truncate(text: String, limit: usize) -> String {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+/// One out-of-line module declaration found by [`mod_path_hits`]
+/// (`mod` inside `impl`/`trait`/`extern` never parses, so no opaque
+/// shapes survive to the walk).
+#[derive(Debug, Clone)]
+pub struct ModHit {
+    /// The declared name, as written (raw identifiers keep `r#`).
+    pub name: String,
+    /// The first `#[path]` value, or empty for bare declarations.
+    /// Prefer [`ModHit::values`]; this stays for its readers.
+    pub value: String,
+    /// Strict-ordered literal values: the direct `#[path]` first (at
+    /// most one; duplicates refuse), then `cfg_attr` values.
+    pub values: Vec<String>,
+    /// Whether a direct `#[path]` is present (`values[0]` then).
+    pub has_direct: bool,
+    /// Enclosing inline modules, outermost first (module path).
+    pub chain: Vec<String>,
+    /// Enclosing inline DIRECTORY segments: identifiers unrawed,
+    /// `#[path]` values substituted (first wins, empty contributes
+    /// nothing).
+    pub dir_segs: Vec<String>,
+    /// The first absolute `#[path]` value on an enclosing inline
+    /// module, if any: rustc ignores it while unused, but a nested
+    /// declaration joining through it is unmappable (refuses on use).
+    pub absolute_inline: Option<String>,
+    /// The declaration line for refusal sites (`mod` token).
+    pub line: usize,
+    /// The item's first line (matches [`crate::collect::ModDecl`]).
+    pub item_line: usize,
+    /// Directly inside a block (function body, const, …).
+    pub in_block: bool,
+    /// Under a `cfg_attr`-carried `#[path]` on an inline module: the
+    /// directory is unprovable without its cfg.
+    pub tainted: bool,
+    /// Under a direct `#[cfg]` (own or inherited): the edge is
+    /// conditional (accounted, never equality-compared).
+    pub conditional: bool,
+}
+
+/// Everything `#[path]`-shaped in one parsed file.
+#[derive(Debug, Clone, Default)]
+pub struct FileMods {
+    /// Module declarations.
+    pub hits: Vec<ModHit>,
+    /// Lines of `#[path]` (or `cfg_attr`-carried `path =`) attributes
+    /// outside any module declaration, in walk order. They load
+    /// nothing; reached files refuse on them, dead code ignores them
+    /// (rustc never sees uncompiled files).
+    pub strays: Vec<usize>,
+    /// `(line, module)` of inline `#[path]` substitutions no nested
+    /// declaration consumes, in walk order. rustc accepts the inert
+    /// form, but a substitution that resolves nothing is either a
+    /// bug or meaningless module structure, so reached files refuse
+    /// it like a stray; dead code ignores it.
+    pub unused_subst: Vec<(usize, String)>,
+    /// `include!` invocations (code inclusion; `include_str!` and
+    /// `include_bytes!` read strings, never load modules). A literal
+    /// whose target holds module declarations refuses when reached:
+    /// textual inclusion resolves those declarations against the
+    /// includer's base, which this model does not expand.
+    pub includes: Vec<IncludeHit>,
+}
+
+/// One `include!` invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncludeHit {
+    /// The macro line for refusal sites (`!` token).
+    pub line: usize,
+    /// The literal path, if the invocation holds exactly one string
+    /// (any other shape is unprovable without expansion).
+    pub value: Option<String>,
+}
+
+/// Every module declaration of a parsed file: out-of-line
+/// declarations at any inline depth (bare ones included, with empty
+/// values), stray `#[path]` positions, and `include!` invocations.
+/// Literal `#[path]` values stay strict (anything
+/// unresolvable refuses, exactly as before); inline `#[path]` values
+/// record raw, malformed ones refusing at walk time (rustc reads them
+/// eagerly) while absolute ones refuse only on use (rustc ignores
+/// unused ones). A loader shape inside macro tokens may expand
+/// anywhere and refuses rather than resolving against the wrong
+/// directory.
+pub fn mod_path_hits(parsed: &syn::File, file: &str, rev: &str) -> Result<FileMods, MoveError> {
+    let mut collector = PathCollector {
+        hits: Vec::new(),
+        subst_sites: Vec::new(),
+        error: None,
+        inline_stack: Vec::new(),
+        block_depth: 0,
+        spans: Vec::new(),
+        decl_spans: HashSet::new(),
+        includes: Vec::new(),
+    };
+    collector.visit_file(parsed);
+    match collector.error {
+        Some((line, message)) => Err(MoveError::Unsupported {
+            file: format!("{rev}:{file}"),
+            line,
+            kind: message,
+        }),
+        None => {
+            let mut strays = Vec::new();
+            for (key, line) in &collector.spans {
+                if !collector.decl_spans.contains(key) {
+                    strays.push(*line);
+                }
+            }
+            // A substitution site is consumed by any out-of-line
+            // declaration in its subtree (syntactic presence: even a
+            // refused or cfg-dead declaration joins through it).
+            let mut unused_subst = Vec::new();
+            for (prefix, line, name) in &collector.subst_sites {
+                let consumed = collector.hits.iter().any(|hit| {
+                    hit.chain.len() >= prefix.len() && hit.chain[..prefix.len()] == **prefix
+                });
+                if !consumed {
+                    unused_subst.push((*line, name.clone()));
+                }
+            }
+            Ok(FileMods {
+                hits: collector.hits,
+                strays,
+                unused_subst,
+                includes: collector.includes,
+            })
+        }
+    }
+}
+
+/// A source span as comparable bounds. Attribute nodes are shared, so
+/// a declaration's spans collected in
+/// [`PathCollector::visit_item_mod`] equal the same nodes' spans
+/// collected in `visit_attribute`.
 type SpanKey = (usize, usize, usize, usize);
 
 /// Key bounds of a span.
@@ -206,100 +730,194 @@ fn span_key(span: proc_macro2::Span) -> SpanKey {
     (start.line, start.column, end.line, end.column)
 }
 
-/// The position walk: every `path` attribute span, the declaration subset
-/// of those spans with resolved values, and the first refusal.
-struct PathWalk<'a> {
-    /// Display path for refusals.
-    rel: &'a str,
-    /// Enclosing inline modules, outermost first.
+/// One enclosing inline module.
+struct InlineFrame {
+    /// The identifier, as written.
+    ident: String,
+    /// The direct `#[path]` value, raw (empty included; malformed
+    /// and duplicates refuse at walk time, absolute on use).
+    path: Option<String>,
+    /// A `cfg_attr`-carried `path =` on this module.
+    cfg_path: bool,
+    /// A direct `#[cfg]` on this module.
+    gated: bool,
+}
+
+/// The resolved position of a declaration site.
+struct Position {
+    /// Enclosing inline modules, outermost first (module path).
     chain: Vec<String>,
-    /// Every direct `#[path]` span in visit order, with its line.
+    /// Enclosing inline DIRECTORY segments.
+    dir_segs: Vec<String>,
+    /// Under a `cfg_attr`-carried `#[path]` on an inline module.
+    tainted: bool,
+    /// Under a direct `#[cfg]` (own or inherited).
+    gated: bool,
+    /// The first absolute inline `#[path]` value, if any.
+    absolute_inline: Option<String>,
+}
+
+struct PathCollector {
+    hits: Vec<ModHit>,
+    /// Inline `#[path]` (or `cfg_attr`-carried `path =`) sites as
+    /// (chain prefix including the site, attribute line, name).
+    subst_sites: Vec<(Vec<String>, usize, String)>,
+    error: Option<(usize, String)>,
+    /// Enclosing inline modules, outermost first. Blocks are
+    /// transparent to module paths, so only inline modules count:
+    /// each resolves its loaders against one more directory segment.
+    inline_stack: Vec<InlineFrame>,
+    /// Syntactic block depth (`fn` bodies, consts, bare blocks, …).
+    block_depth: usize,
+    /// Every `#[path]` (or `cfg_attr`-carried `path =`) span in
+    /// walk order, with its line.
     spans: Vec<(SpanKey, usize)>,
     /// The spans that sit on a module declaration.
     decl_spans: HashSet<SpanKey>,
-    /// The first refusal, if any.
-    error: Option<(usize, String)>,
+    /// Every `include!` invocation, in walk order.
+    includes: Vec<IncludeHit>,
 }
 
-impl PathWalk<'_> {
-    /// Record the first refusal.
-    fn refuse(&mut self, line: usize, kind: String) {
-        if self.error.is_none() {
-            self.error = Some((line, kind));
-        }
-    }
-
-    /// The literal of one direct `#[path]` attribute, or why it cannot
-    /// name a file (same reasons as the collector).
-    fn attr_value(attr: &syn::Attribute) -> Result<String, &'static str> {
-        let syn::Meta::NameValue(named) = &attr.meta else {
-            return Err("non-string");
+impl PathCollector {
+    /// The ident chain, directory segments, taint, gating and first
+    /// absolute inline value for the current position.
+    fn current_position(&self) -> Position {
+        let mut position = Position {
+            chain: Vec::new(),
+            dir_segs: Vec::new(),
+            tainted: false,
+            gated: false,
+            absolute_inline: None,
         };
-        let syn::Expr::Lit(literal) = &named.value else {
-            return Err("non-string");
-        };
-        let syn::Lit::Str(text) = &literal.lit else {
-            return Err("non-string");
-        };
-        let value = text.value();
-        if value.is_empty() {
-            return Err("empty");
-        }
-        Ok(value)
-    }
-}
-
-impl<'ast> Visit<'ast> for PathWalk<'_> {
-    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        if self.error.is_some() {
-            return;
-        }
-        if node.content.is_none() {
-            let paths: Vec<&syn::Attribute> = node
-                .attrs
-                .iter()
-                .filter(|attr| attr.path().is_ident("path"))
-                .collect();
-            for attr in &paths {
-                self.decl_spans.insert(span_key(attr.span()));
-            }
-            if paths.len() > 1 {
-                self.refuse(
-                    paths[1].span().start().line,
-                    "duplicated #[path]".to_owned(),
-                );
-                return;
-            }
-            if let Some(attr) = paths.first() {
-                let line = attr.span().start().line;
-                match Self::attr_value(attr) {
-                    Ok(value) => {
-                        if let Err(error) = resolve_target(self.rel, &self.chain, &value) {
-                            self.refuse(line, error.kind(&value));
-                            return;
-                        }
+        for frame in &self.inline_stack {
+            position.chain.push(frame.ident.clone());
+            position.tainted |= frame.cfg_path;
+            position.gated |= frame.gated;
+            match &frame.path {
+                None => position.dir_segs.push(unraw_ident(&frame.ident).to_owned()),
+                Some(value) => {
+                    if value.starts_with('/') && position.absolute_inline.is_none() {
+                        position.absolute_inline = Some(value.clone());
                     }
-                    Err(reason) => {
-                        self.refuse(line, format!("malformed #[path] ({reason})"));
-                        return;
+                    for segment in value.split('/') {
+                        if !segment.is_empty() && segment != "." {
+                            position.dir_segs.push(segment.to_owned());
+                        }
                     }
                 }
             }
         }
-        if node.content.is_some() {
-            self.chain.push(node.ident.to_string());
+        position
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for PathCollector {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if self.error.is_some() {
+            return;
         }
+        for attr in &node.attrs {
+            if attr.path().is_ident("path")
+                || attr.path().is_ident("cfg_attr")
+                    && tokens_contain_path_assign(&attr.meta.to_token_stream())
+            {
+                self.decl_spans.insert(span_key(attr.span()));
+            }
+        }
+        if node.content.is_none() {
+            match mod_decl_paths(node) {
+                Ok(values) => {
+                    let has_direct = node.attrs.iter().any(|attr| attr.path().is_ident("path"));
+                    let position = self.current_position();
+                    let own_gated = node.attrs.iter().any(|attr| attr.path().is_ident("cfg"));
+                    self.hits.push(ModHit {
+                        name: node.ident.to_string(),
+                        value: values.first().cloned().unwrap_or_default(),
+                        values,
+                        has_direct,
+                        chain: position.chain,
+                        dir_segs: position.dir_segs,
+                        absolute_inline: position.absolute_inline,
+                        line: node.mod_token.span.start().line,
+                        item_line: node.span().start().line,
+                        in_block: self.block_depth > 0,
+                        tainted: position.tainted,
+                        conditional: position.gated | own_gated,
+                    });
+                }
+                Err(message) => {
+                    self.error = Some((node.mod_token.span.start().line, message));
+                    return;
+                }
+            }
+            return;
+        }
+        let mut path: Option<String> = None;
+        let mut cfg_path = false;
+        let mut site_line: Option<usize> = None;
+        for attr in &node.attrs {
+            if attr.path().is_ident("path") {
+                if path.is_some() {
+                    self.error = Some((
+                        node.mod_token.span.start().line,
+                        "duplicated #[path]".to_owned(),
+                    ));
+                    return;
+                }
+                let Some(value) = inline_path_value(attr) else {
+                    self.error = Some((
+                        node.mod_token.span.start().line,
+                        "malformed `path` attribute input".to_owned(),
+                    ));
+                    return;
+                };
+                path = Some(value);
+                site_line.get_or_insert(attr.span().start().line);
+            } else if attr.path().is_ident("cfg_attr")
+                && tokens_contain_path_assign(&attr.meta.to_token_stream())
+            {
+                cfg_path = true;
+                site_line.get_or_insert(attr.span().start().line);
+            }
+        }
+        if path.is_some() || cfg_path {
+            let mut prefix: Vec<String> = self
+                .inline_stack
+                .iter()
+                .map(|frame| frame.ident.clone())
+                .collect();
+            prefix.push(node.ident.to_string());
+            self.subst_sites.push((
+                prefix,
+                site_line.unwrap_or_else(|| node.span().start().line),
+                node.ident.to_string(),
+            ));
+        }
+        let gated = node.attrs.iter().any(|attr| attr.path().is_ident("cfg"));
+        self.inline_stack.push(InlineFrame {
+            ident: node.ident.to_string(),
+            path,
+            cfg_path,
+            gated,
+        });
         syn::visit::visit_item_mod(self, node);
-        if node.content.is_some() {
-            self.chain.pop();
-        }
+        self.inline_stack.pop();
+    }
+
+    fn visit_block(&mut self, node: &'ast syn::Block) {
+        self.block_depth += 1;
+        syn::visit::visit_block(self, node);
+        self.block_depth -= 1;
     }
 
     fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
         if self.error.is_some() {
             return;
         }
-        if node.path().is_ident("path") {
+        if node.path().is_ident("path")
+            || node.path().is_ident("cfg_attr")
+                && tokens_contain_path_assign(&node.meta.to_token_stream())
+        {
             self.spans
                 .push((span_key(node.span()), node.span().start().line));
         }
@@ -309,189 +927,1693 @@ impl<'ast> Visit<'ast> for PathWalk<'_> {
         if self.error.is_some() {
             return;
         }
-        // Macro tokens are opaque, at every macro position (item macros
-        // arrive here through the default item visitor): a loader shape
-        // inside may expand at any module position, so its directory is
-        // unprovable.
-        if let Some(line) = crate::scan::path_attr_line(&node.tokens) {
-            self.refuse(
-                line,
+        // A loader shape inside macro tokens may expand at any module
+        // position, so its directory is unprovable: refuse rather than
+        // resolve it against the wrong one.
+        if !macro_attr_path_values(&node.tokens).is_empty() {
+            self.error = Some((
+                node.bang_token.span.start().line,
                 "`#[path]` shape inside macro tokens (expansion position unprovable)".to_owned(),
-            );
+            ));
             return;
+        }
+        // `include!` (by final path segment, so qualified spellings
+        // count; `include_str!` and `include_bytes!` read strings and
+        // never load modules): record the literal, if any, for the
+        // reachability-gated inclusion check.
+        if node
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "include")
+        {
+            self.includes.push(IncludeHit {
+                line: node.bang_token.span.start().line,
+                value: single_string_literal(&node.tokens),
+            });
         }
         syn::visit::visit_macro(self, node);
     }
+}
+
+/// The raw value of a direct `#[path]` on an inline module: any
+/// string (empty and absolute included). Anything else refuses at
+/// walk time (rustc reads inline values eagerly); absolute values
+/// refuse only on use (rustc ignores unused ones).
+fn inline_path_value(attr: &syn::Attribute) -> Option<String> {
+    let syn::Meta::NameValue(named) = &attr.meta else {
+        return None;
+    };
+    let syn::Expr::Lit(expr) = &named.value else {
+        return None;
+    };
+    let syn::Lit::Str(text) = &expr.lit else {
+        return None;
+    };
+    Some(text.value())
+}
+
+/// True when a token stream holds any `path = …` triple (literal or
+/// not): presence only, for taint detection.
+fn tokens_contain_path_assign(stream: &proc_macro2::TokenStream) -> bool {
+    let flat: Vec<TokenTree> = stream.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        match &flat[index] {
+            TokenTree::Group(group) => {
+                if tokens_contain_path_assign(&group.stream()) {
+                    return true;
+                }
+            }
+            TokenTree::Ident(name) if name == "path" => {
+                if let (Some(TokenTree::Punct(mark)), Some(_)) =
+                    (flat.get(index + 1), flat.get(index + 2))
+                    && mark.as_char() == '='
+                    && mark.spacing() == Spacing::Alone
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Literal `path =` values of one declaration: the direct `#[path]`
+/// first (at most one), then any inside `cfg_attr` in source order. A
+/// `path =` inside any other attribute cannot load a module (only
+/// `#[path]` and `cfg_attr`-expanded `#[path]` do), so other
+/// attributes are ignored. Anything unresolvable refuses, never
+/// guesses.
+fn mod_decl_paths(node: &syn::ItemMod) -> Result<Vec<String>, String> {
+    let mut direct_value: Option<String> = None;
+    let mut values = Vec::new();
+    for attr in &node.attrs {
+        if attr.path().is_ident("path") {
+            if direct_value.is_some() {
+                return Err("duplicated #[path]".to_owned());
+            }
+            direct_value = Some(path_attr_value(attr)?);
+        } else if attr.path().is_ident("cfg_attr") {
+            path_values_in_tokens(&attr.meta.to_token_stream(), &mut values, true)?;
+        }
+    }
+    if let Some(direct) = direct_value {
+        values.insert(0, direct);
+    }
+    Ok(values)
+}
+
+/// The literal value of a direct `#[path]` attribute (the
+/// pre-round-1 wordings, pinned by corpus needles).
+fn path_attr_value(attr: &syn::Attribute) -> Result<String, String> {
+    let syn::Meta::NameValue(named) = &attr.meta else {
+        return Err("malformed #[path] (non-string)".to_owned());
+    };
+    let syn::Expr::Lit(expr) = &named.value else {
+        return Err("malformed #[path] (non-string)".to_owned());
+    };
+    let syn::Lit::Str(text) = &expr.lit else {
+        return Err("malformed #[path] (non-string)".to_owned());
+    };
+    if text.value().is_empty() {
+        return Err("malformed #[path] (empty)".to_owned());
+    }
+    if text.value().starts_with('/') {
+        return Err(format!(
+            "absolute #[path] value {:?} (unmappable to the repository)",
+            text.value()
+        ));
+    }
+    Ok(text.value())
+}
+
+/// Literal `path = "…"` values anywhere in a token stream. Strict mode
+/// (real `cfg_attr`) refuses a non-literal value; lenient mode (macro
+/// innards, which may be a DSL) skips shapes it cannot resolve.
+fn path_values_in_tokens(
+    stream: &proc_macro2::TokenStream,
+    out: &mut Vec<String>,
+    strict: bool,
+) -> Result<(), String> {
+    let flat: Vec<TokenTree> = stream.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        match &flat[index] {
+            TokenTree::Group(group) => {
+                path_values_in_tokens(&group.stream(), out, strict)?;
+            }
+            TokenTree::Ident(name) if name == "path" => {
+                let pair = (flat.get(index + 1), flat.get(index + 2));
+                let (Some(TokenTree::Punct(mark)), Some(value)) = pair else {
+                    index += 1;
+                    continue;
+                };
+                if mark.as_char() != '=' || mark.spacing() != Spacing::Alone {
+                    index += 1;
+                    continue;
+                }
+                match path_assign_value(value) {
+                    Ok(path) => {
+                        out.push(path);
+                        index += 3;
+                        continue;
+                    }
+                    Err(message) => {
+                        if strict {
+                            return Err(message);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+/// The literal of one `path = <value>` triple. Strict mode refuses
+/// anything but a non-empty relative string (a `cfg_attr` value may
+/// or may not expand, so anything unresolvable refuses rather than
+/// guessing the cfg); lenient mode skips unresolvable shapes.
+fn path_assign_value(value: &TokenTree) -> Result<String, String> {
+    let TokenTree::Literal(literal) = value else {
+        return Err("malformed #[path] value (non-string)".to_owned());
+    };
+    let parsed: syn::Lit = syn::parse_str(&literal.to_string())
+        .map_err(|_| "malformed #[path] value (non-string)".to_owned())?;
+    let syn::Lit::Str(text) = parsed else {
+        return Err("malformed #[path] value (non-string)".to_owned());
+    };
+    if text.value().is_empty() {
+        return Err("malformed #[path] value (empty)".to_owned());
+    }
+    if text.value().starts_with('/') {
+        return Err(format!(
+            "absolute #[path] value {:?} (unmappable to the repository)",
+            text.value()
+        ));
+    }
+    Ok(text.value())
+}
+
+/// The string when tokens hold exactly one string literal
+/// (`include!("x.rs")`: `syn` keeps the delimiters in a separate
+/// field, so the tokens are the bare literal); anything else
+/// (concatenations, env lookups, empty or multiple tokens) is `None`.
+fn single_string_literal(tokens: &proc_macro2::TokenStream) -> Option<String> {
+    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let [TokenTree::Literal(literal)] = flat.as_slice() else {
+        return None;
+    };
+    match syn::parse_str::<syn::Lit>(&literal.to_string()) {
+        Ok(syn::Lit::Str(text)) => Some(text.value()),
+        _ => None,
+    }
+}
+
+/// `#[… path = "…"]` shapes inside macro token streams: the walk descends
+/// into every group, and `# […]` groups contribute their literal values
+/// leniently (a DSL shape is skipped, never refused).
+fn macro_attr_path_values(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let mut values = Vec::new();
+    macro_attr_paths_into(tokens, &mut values);
+    values
+}
+
+fn macro_attr_paths_into(tokens: &proc_macro2::TokenStream, out: &mut Vec<String>) {
+    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        if let TokenTree::Group(group) = &flat[index] {
+            let is_attr = index > 0
+                && matches!(&flat[index - 1], TokenTree::Punct(mark) if mark.as_char() == '#')
+                && group.delimiter() == proc_macro2::Delimiter::Bracket;
+            if is_attr {
+                let _ = path_values_in_tokens(&group.stream(), out, false);
+            }
+            macro_attr_paths_into(&group.stream(), out);
+        }
+        index += 1;
+    }
+}
+
+/// One resolved loader: the targets a declaration may load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedTarget {
+    /// The lexical target.
+    pub target: String,
+    /// The target is a tree file behind occupied, symlink-free
+    /// directories (else it reports exactly like a missing target).
+    pub loadable: bool,
+}
+
+/// One declaration's resolved edge: empty targets mean unprovable
+/// without more information (tainted, or ownership-unknown in dead
+/// code). Validation skips those; the generic matcher compares them.
+/// Reached files refuse their unresolvable shapes outright instead of
+/// recording them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edge {
+    /// Resolved targets: one for direct/`#[path]` and plain
+    /// declarations, one per `cfg_attr` value, none when unprovable.
+    pub targets: Vec<JoinedTarget>,
+    /// The base directory the values joined onto (`""` when
+    /// unprovable): spells the expected declaration form.
+    pub base: String,
+    /// Under `#[cfg]` (own or inherited) or `cfg_attr`-valued: the
+    /// load is conditional (accounted, never equality-compared).
+    pub conditional: bool,
+    /// Carried `#[path]` (direct or `cfg_attr`): marks path-loaded.
+    pub is_path: bool,
+}
+
+/// Identity of a declaration's edge: file, item line, name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EdgeKey {
+    /// Declaring file (repo-relative).
+    pub file: String,
+    /// The item's first line (matches `ModDecl::line`).
+    pub line: usize,
+    /// The declared name, as written.
+    pub name: String,
+}
+
+/// Inputs for [`build_graph`]: file contents plus caller-declared
+/// roots. Production passes whole-tree listings from git; the corpus
+/// passes case files plus context.
+pub struct GraphInput<'a> {
+    /// `(rel, text)` for every content-bearing file: `.rs` sources,
+    /// `Cargo.toml` manifests, and any other loadable target.
+    pub sources: &'a [(String, String)],
+    /// Paths without content (occupancy witnesses only).
+    pub extra_paths: &'a [String],
+    /// Repo-relative paths that are symlinks.
+    pub symlinks: &'a HashSet<String>,
+    /// Caller-declared crate roots (corpus context; production
+    /// relies on discovery alone).
+    pub explicit_roots: &'a HashSet<String>,
+    /// Caller-declared test-kind roots (a subset of the roots).
+    /// There is no loaded-claim input: provenance comes only from
+    /// edges, so callers that need a load synthesize the loader.
+    pub explicit_test_roots: &'a HashSet<String>,
+    /// Error display prefix (`rev`, `base`/`head`, or `test`).
+    pub rev: &'a str,
+}
+
+/// The module graph of one revision (or side): proven roots,
+/// proven per-file ownership, and every declaration's resolved edge.
+/// Loads (what rustc expands) cover reached files only; edges cover
+/// every resolvable declaration so compared files resolve.
+#[derive(Debug, Clone, Default)]
+pub struct ModuleGraph {
+    /// Every crate root (discovered plus explicit).
+    pub roots: HashSet<String>,
+    /// Test-kind roots (recipe form rule).
+    pub test_roots: HashSet<String>,
+    /// Proven ownership (roots, `mod.rs`-like names, edge kinds,
+    /// explicit claims). Absent means unknown: nested declarations
+    /// there refuse.
+    ownership: HashMap<String, Ownership>,
+    /// Resolved edges by declaration identity.
+    edges: HashMap<EdgeKey, Edge>,
+    /// Files reached from the roots (what rustc expands).
+    reached: HashSet<String>,
+    /// Dual-provenance files (plain plus `#[path]` loaders disagree):
+    /// ownership stays unknown and refuses only when consumed (a
+    /// reached declaration needing it), so harmless duals compare
+    /// while ambiguous nests refuse.
+    ownership_conflicts: HashSet<String>,
+    /// `(file, line, module)` of reached inline `#[path]`
+    /// substitutions no nested declaration consumes, in file order.
+    unused_subst: Vec<(String, usize, String)>,
+}
+
+impl ModuleGraph {
+    /// Proven ownership, if any.
+    pub fn ownership_of(&self, file: &str) -> Option<Ownership> {
+        self.ownership.get(file).copied()
+    }
+
+    /// True when the roots reach the file (what rustc expands).
+    pub fn is_reached(&self, file: &str) -> bool {
+        self.reached.contains(file)
+    }
+
+    /// Reached inline `#[path]` substitutions no nested declaration
+    /// consumes, as `(file, line, module)` in file order.
+    pub fn unused_substitutions(&self) -> &[(String, usize, String)] {
+        &self.unused_subst
+    }
+
+    /// A declaration's resolved edge, if recorded.
+    pub fn edge(&self, file: &str, line: usize, name: &str) -> Option<&Edge> {
+        self.edges.get(&EdgeKey {
+            file: file.to_owned(),
+            line,
+            name: name.to_owned(),
+        })
+    }
+
+    /// Reached loadable `#[path]` targets: unconditional and
+    /// conditional separately. The path-loaded set is their union.
+    pub fn path_loads(&self) -> (HashSet<String>, HashSet<String>) {
+        let mut plain = HashSet::new();
+        let mut conditional = HashSet::new();
+        for (key, edge) in &self.edges {
+            if !self.reached.contains(&key.file) || !edge.is_path {
+                continue;
+            }
+            for target in &edge.targets {
+                if target.loadable {
+                    if edge.conditional {
+                        conditional.insert(target.target.clone());
+                    } else {
+                        plain.insert(target.target.clone());
+                    }
+                }
+            }
+        }
+        (plain, conditional)
+    }
+
+    /// Every `#[path]`-named target, reached or not, loadable or
+    /// not: callers that complete a partial crate (the corpus
+    /// harness) must not re-derive loads the case already names.
+    pub fn all_path_targets(&self) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for edge in self.edges.values() {
+            if edge.is_path {
+                for target in &edge.targets {
+                    out.insert(target.target.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// `#[path]` loaders by target (reached or not): maps each named
+    /// target to the sorted files declaring it. The harness stems in
+    /// file order and skips targets of already-live loaders, so a
+    /// live `#[path]` edge never meets a scaffolding stem.
+    pub fn path_target_loaders(&self) -> HashMap<String, Vec<String>> {
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for (key, edge) in &self.edges {
+            if !edge.is_path {
+                continue;
+            }
+            for target in &edge.targets {
+                out.entry(target.target.clone())
+                    .or_default()
+                    .push(key.file.clone());
+            }
+        }
+        for loaders in out.values_mut() {
+            loaders.sort();
+            loaders.dedup();
+        }
+        out
+    }
+
+    /// Reached loadable targets from one file: `(target,
+    /// conditional)` pairs for the oracle's per-root walk.
+    pub fn targets_from(&self, file: &str) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        for (key, edge) in &self.edges {
+            if key.file != file || !self.reached.contains(&key.file) {
+                continue;
+            }
+            for target in &edge.targets {
+                if target.loadable {
+                    out.push((target.target.clone(), edge.conditional));
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Reached files split by how they load: unconditional (roots
+    /// plus everything reachable over unconditional edges) and
+    /// conditional-only (every path from a root crosses a `#[cfg]` or
+    /// `cfg_attr` edge). The oracle requires every unconditional file
+    /// in rustc's dep-info and every dep-info file in the union.
+    pub fn reached_loads(&self) -> (HashSet<String>, HashSet<String>) {
+        let mut unconditional = HashSet::new();
+        let mut stack: Vec<String> = self.roots.iter().cloned().collect();
+        while let Some(file) = stack.pop() {
+            if !unconditional.insert(file.clone()) {
+                continue;
+            }
+            for (key, edge) in &self.edges {
+                if key.file != file || edge.conditional {
+                    continue;
+                }
+                for target in &edge.targets {
+                    if target.loadable {
+                        stack.push(target.target.clone());
+                    }
+                }
+            }
+        }
+        let unconditional: HashSet<String> = unconditional
+            .into_iter()
+            .filter(|file| self.reached.contains(file))
+            .collect();
+        let conditional: HashSet<String> = self
+            .reached
+            .iter()
+            .filter(|file| !unconditional.contains(*file))
+            .cloned()
+            .collect();
+        (unconditional, conditional)
+    }
+}
+
+/// Build the module graph: discover roots, walk every source,
+/// resolve every declaration with proven ownership, and refuse
+/// anything unprovable. Files sort for deterministic errors;
+/// declarations resolve in walk order; the first refusal wins.
+pub fn build_graph(input: &GraphInput) -> Result<ModuleGraph, MoveError> {
+    let mut rs: HashMap<String, &str> = HashMap::new();
+    let mut manifests: Vec<(String, String)> = Vec::new();
+    let mut texts: HashMap<String, &str> = HashMap::new();
+    for (rel, text) in input.sources {
+        texts.insert(rel.clone(), text.as_str());
+        if rel == "Cargo.toml" || rel.ends_with("/Cargo.toml") {
+            manifests.push((rel.clone(), text.clone()));
+        } else if rel.ends_with(".rs") {
+            rs.insert(rel.clone(), text.as_str());
+        }
+    }
+    let mut files: HashSet<String> = texts.keys().cloned().collect();
+    files.extend(input.extra_paths.iter().cloned());
+    let discovered = discover_roots(&manifests, &rs.keys().cloned().collect())?;
+    let mut roots = discovered.roots;
+    let mut test_roots = discovered.test_roots;
+    for root in input.explicit_roots {
+        if !texts.contains_key(root) {
+            return Err(unsupported(
+                input.rev,
+                root,
+                0,
+                format!("declared crate root `{root}` is not in the tree"),
+            ));
+        }
+        roots.insert(root.clone());
+    }
+    for root in input.explicit_test_roots {
+        if !roots.contains(root) {
+            return Err(unsupported(
+                input.rev,
+                root,
+                0,
+                format!("declared test root `{root}` is not a crate root"),
+            ));
+        }
+        test_roots.insert(root.clone());
+    }
+    // Per-file declarations (sorted for deterministic errors).
+    let mut ordered: Vec<String> = rs.keys().cloned().collect();
+    ordered.sort();
+    let mut mods: HashMap<String, FileMods> = HashMap::new();
+    for rel in &ordered {
+        let parsed = syn::parse_file(rs[rel]).map_err(|error| MoveError::Parse {
+            file: format!("{}:{rel}", input.rev),
+            message: error.to_string(),
+        })?;
+        mods.insert(rel.clone(), mod_path_hits(&parsed, rel, input.rev)?);
+    }
+    let mut ownership: HashMap<String, Ownership> = HashMap::new();
+    for root in &roots {
+        ownership.insert(root.clone(), Ownership::Dir);
+    }
+    for rel in files.iter().chain(texts.keys()) {
+        if dir_owned_by_name(rel) {
+            ownership.insert(rel.clone(), Ownership::Dir);
+        }
+    }
+    let mut graph = ModuleGraph {
+        roots,
+        test_roots,
+        ownership,
+        edges: HashMap::new(),
+        reached: HashSet::new(),
+        unused_subst: Vec::new(),
+        ownership_conflicts: HashSet::new(),
+    };
+    let mut state = WalkState {
+        input,
+        files: &files,
+        texts: &texts,
+        hits: &mut mods,
+        rev: input.rev,
+    };
+    let mut ordered_roots: Vec<String> = graph.roots.iter().cloned().collect();
+    ordered_roots.sort();
+    for root in ordered_roots {
+        state.visit_file(&mut graph, root, &mut Vec::new())?;
+    }
+    // Conflicts recorded after their file's visit (a later loader
+    // disagrees): consumed ones refuse like the visit-time check.
+    // Unreached files never consume (dead code never compiles).
+    let mut conflicts: Vec<String> = graph.ownership_conflicts.iter().cloned().collect();
+    conflicts.sort();
+    for rel in &conflicts {
+        if !graph.reached.contains(rel) {
+            continue;
+        }
+        let consumed = state.hits.get(rel).is_some_and(|found| {
+            found
+                .hits
+                .iter()
+                .any(|hit| hit.values.is_empty() || !hit.dir_segs.is_empty())
+        });
+        if consumed {
+            let line = state
+                .hits
+                .get(rel)
+                .and_then(|found| {
+                    found
+                        .hits
+                        .iter()
+                        .find(|hit| hit.values.is_empty() || !hit.dir_segs.is_empty())
+                })
+                .map(|hit| hit.line)
+                .unwrap_or(0);
+            return Err(unsupported(
+                input.rev,
+                rel,
+                line,
+                format!("conflicting module ownership for `{rel}`"),
+            ));
+        }
+    }
+    // Declarations the reachability walk missed (unreached files):
+    // top-level `#[path]` joins resolve ownership-free, everything
+    // ownership-dependent records an unprovable edge (dead code
+    // compares through the matcher). Reached files never land here:
+    // the walk resolves or refuses every declaration it reaches.
+    // Stray `#[path]` attributes refuse after every resolution
+    // refusal (walk errors first, stray positions second): reached
+    // files only, since dead code never compiles.
+    for rel in &ordered {
+        if !graph.reached.contains(rel) {
+            continue;
+        }
+        if let Some(first) = state.hits.get(rel).and_then(|found| found.strays.first()) {
+            return Err(unsupported(
+                input.rev,
+                rel,
+                *first,
+                "`#[path]` outside a module declaration (loader unprovable)".to_owned(),
+            ));
+        }
+        // Unused substitutions aggregate for the verifier's head-side
+        // policy check (base-side inert attributes are matching
+        // context, never a refusal).
+        if let Some(found) = state.hits.get(rel) {
+            for (line, name) in &found.unused_subst {
+                graph.unused_subst.push((rel.clone(), *line, name.clone()));
+            }
+        }
+    }
+    // Textual inclusion resolves after strays: reached files only.
+    for rel in &ordered {
+        if graph.reached.contains(rel) {
+            state.check_includes(&graph, rel)?;
+        }
+    }
+    for rel in &ordered {
+        if graph.reached.contains(rel) {
+            continue;
+        }
+        let file_hits = state
+            .hits
+            .get(rel)
+            .map(|found| found.hits.clone())
+            .unwrap_or_default();
+        for hit in &file_hits {
+            let edge = state.resolve_hit(rel, hit, None, false)?;
+            graph.edges.insert(
+                EdgeKey {
+                    file: rel.clone(),
+                    line: hit.item_line,
+                    name: hit.name.clone(),
+                },
+                edge,
+            );
+        }
+    }
+    Ok(graph)
+}
+
+/// Refusal with a `rev:file` site.
+fn unsupported(rev: &str, file: &str, line: usize, kind: String) -> MoveError {
+    MoveError::Unsupported {
+        file: format!("{rev}:{file}"),
+        line,
+        kind,
+    }
+}
+
+/// Depth-first resolution state.
+struct WalkState<'a> {
+    input: &'a GraphInput<'a>,
+    files: &'a HashSet<String>,
+    texts: &'a HashMap<String, &'a str>,
+    hits: &'a mut HashMap<String, FileMods>,
+    rev: &'a str,
+}
+
+impl WalkState<'_> {
+    /// Resolve one reached file's declarations, depth-first.
+    fn visit_file(
+        &mut self,
+        graph: &mut ModuleGraph,
+        rel: String,
+        stack: &mut Vec<String>,
+    ) -> Result<(), MoveError> {
+        if graph.reached.contains(&rel) {
+            return Ok(());
+        }
+        // On-demand content: loadable non-`.rs` targets parse like
+        // sources; content-less ones stay leaves (the oracle backstops
+        // any load they would explain).
+        if !self.hits.contains_key(&rel) {
+            if let Some(text) = self.texts.get(&rel) {
+                let parsed = syn::parse_file(text).map_err(|error| MoveError::Parse {
+                    file: format!("{}:{rel}", self.rev),
+                    message: error.to_string(),
+                })?;
+                let found = mod_path_hits(&parsed, &rel, self.rev)?;
+                self.hits.insert(rel.clone(), found);
+            } else {
+                graph.reached.insert(rel);
+                return Ok(());
+            }
+        }
+        stack.push(rel.clone());
+        graph.reached.insert(rel.clone());
+        let file_hits = self
+            .hits
+            .get(&rel)
+            .map(|found| found.hits.clone())
+            .unwrap_or_default();
+        // Dual provenance refuses when consumed: a reached
+        // declaration joining through ownership (plain, or nested
+        // `#[path]`) cannot pick a base. Ownership-free top-level
+        // `#[path]` declarations resolve below without it.
+        if graph.ownership_conflicts.contains(&rel)
+            && let Some(hit) = file_hits
+                .iter()
+                .find(|hit| hit.values.is_empty() || !hit.dir_segs.is_empty())
+        {
+            return Err(unsupported(
+                self.rev,
+                &rel,
+                hit.line,
+                format!("conflicting module ownership for `{rel}`"),
+            ));
+        }
+        for hit in &file_hits {
+            // Conflicted files resolve ownership-free declarations
+            // with unknown ownership (the pre-check refused any
+            // declaration needing it).
+            let ownership = if graph.ownership_conflicts.contains(&rel) {
+                None
+            } else {
+                let Some(known) = graph.ownership_of(&rel) else {
+                    return Err(unsupported(
+                        self.rev,
+                        &rel,
+                        hit.line,
+                        format!("cannot prove module ownership for reached file `{rel}`"),
+                    ));
+                };
+                Some(known)
+            };
+            let edge = self.resolve_hit(&rel, hit, ownership, true)?;
+            for target in &edge.targets {
+                // A target already expanding is a cycle, reported
+                // before ownership marking (the conflict would be an
+                // artifact of the revisit, not a second loader).
+                if let Some(pos) = stack.iter().position(|frame| frame == &target.target) {
+                    let mut cycle = stack[pos..].to_vec();
+                    cycle.push(target.target.clone());
+                    return Err(unsupported(
+                        self.rev,
+                        &cycle[0],
+                        0,
+                        format!("cyclic module load: {}", cycle.join(" -> ")),
+                    ));
+                }
+                let kind = if edge.is_path {
+                    Ownership::Dir
+                } else {
+                    Ownership::Stem
+                };
+                self.mark_ownership(graph, &target.target, kind);
+                if self.files.contains(&target.target) {
+                    self.visit_file(graph, target.target.clone(), stack)?;
+                }
+            }
+            graph.edges.insert(
+                EdgeKey {
+                    file: rel.clone(),
+                    line: hit.item_line,
+                    name: hit.name.clone(),
+                },
+                edge,
+            );
+        }
+        stack.pop();
+        Ok(())
+    }
+
+    /// Check one reached file's `include!` invocations: a literal
+    /// resolves against the file's own directory (not the module
+    /// base); anything unmappable refuses, anything missing stays
+    /// silent (a dead configuration may guard it, and a broken
+    /// compile is out of the move proof), and a target holding
+    /// module declarations refuses (textual inclusion resolves those
+    /// against the includer's base, which this model does not
+    /// expand). Cycles refuse like module cycles.
+    fn check_includes(&self, graph: &ModuleGraph, rel: &str) -> Result<(), MoveError> {
+        let includes = self
+            .hits
+            .get(rel)
+            .map(|found| found.includes.clone())
+            .unwrap_or_default();
+        for include in &includes {
+            let refused =
+                |kind: String| -> MoveError { unsupported(self.rev, rel, include.line, kind) };
+            let Some(value) = &include.value else {
+                return Err(refused(
+                    "non-literal `include!` (expansion unprovable)".to_owned(),
+                ));
+            };
+            if value.starts_with('/') {
+                return Err(refused(join_detail(PathJoinError::Absolute, value)));
+            }
+            let joined = match join_module_path(&dirname(rel), value) {
+                Ok(joined) => joined,
+                Err(PathJoinError::Empty) => continue,
+                Err(error) => return Err(refused(join_detail(error, value))),
+            };
+            let target = joined.target;
+            if self.input.symlinks.contains(&target) {
+                return Err(refused(format!(
+                    "`include!` through a symlink `{target}` (unmappable)"
+                )));
+            }
+            if !self.files.contains(&target) {
+                continue;
+            }
+            let mut stack = vec![rel.to_owned()];
+            self.include_has_decls(graph, &target, &mut stack)?;
+        }
+        Ok(())
+    }
+
+    /// True when an included file (transitively) holds module
+    /// declarations, refusing on the first one found: the site names
+    /// the included file, since that is where the declarations sit.
+    /// Unparseable text stays silent (a broken compile is out of the
+    /// move proof); `#[path]` malformations inside propagate (the
+    /// expansion would fail the same way).
+    fn include_has_decls(
+        &self,
+        graph: &ModuleGraph,
+        target: &str,
+        stack: &mut Vec<String>,
+    ) -> Result<(), MoveError> {
+        if stack.contains(&target.to_owned()) {
+            let mut cycle = stack.clone();
+            cycle.push(target.to_owned());
+            return Err(unsupported(
+                self.rev,
+                &cycle[0],
+                0,
+                format!("cyclic `include!`: {}", cycle.join(" -> ")),
+            ));
+        }
+        if graph.reached.contains(target) {
+            if self
+                .hits
+                .get(target)
+                .is_some_and(|found| !found.hits.is_empty())
+            {
+                return Err(unsupported(
+                    self.rev,
+                    target,
+                    0,
+                    format!(
+                        "module declarations inside `include!`d file `{target}` \
+                     (textual inclusion unmodeled)"
+                    ),
+                ));
+            }
+            return Ok(());
+        }
+        let Some(text) = self.texts.get(target) else {
+            return Ok(());
+        };
+        let Ok(parsed) = syn::parse_file(text) else {
+            return Ok(());
+        };
+        let found = mod_path_hits(&parsed, target, self.rev)?;
+        if !found.hits.is_empty() {
+            return Err(unsupported(
+                self.rev,
+                target,
+                found.hits[0].line,
+                format!(
+                    "module declarations inside `include!`d file `{target}` \
+                     (textual inclusion unmodeled)"
+                ),
+            ));
+        }
+        stack.push(target.to_owned());
+        for include in &found.includes {
+            let Some(value) = &include.value else {
+                return Err(unsupported(
+                    self.rev,
+                    target,
+                    include.line,
+                    "non-literal `include!` (expansion unprovable)".to_owned(),
+                ));
+            };
+            if value.starts_with('/') {
+                return Err(unsupported(
+                    self.rev,
+                    target,
+                    include.line,
+                    join_detail(PathJoinError::Absolute, value),
+                ));
+            }
+            let joined = match join_module_path(&dirname(target), value) {
+                Ok(joined) => joined,
+                Err(PathJoinError::Empty) => continue,
+                Err(error) => {
+                    return Err(unsupported(
+                        self.rev,
+                        target,
+                        include.line,
+                        join_detail(error, value),
+                    ));
+                }
+            };
+            if self.input.symlinks.contains(&joined.target) {
+                return Err(unsupported(
+                    self.rev,
+                    target,
+                    include.line,
+                    format!(
+                        "`include!` through a symlink `{}` (unmappable)",
+                        joined.target
+                    ),
+                ));
+            }
+            if !self.files.contains(&joined.target) {
+                continue;
+            }
+            self.include_has_decls(graph, &joined.target, stack)?;
+        }
+        stack.pop();
+        Ok(())
+    }
+
+    /// Record provenance ownership: `mod.rs` names always win
+    /// (probed dir rule); anything else must agree or refuse.
+    fn mark_ownership(&self, graph: &mut ModuleGraph, target: &str, kind: Ownership) {
+        if dir_owned_by_name(target) {
+            return;
+        }
+        if graph.ownership_conflicts.contains(target) {
+            return;
+        }
+        match graph.ownership.get(target) {
+            None => {
+                graph.ownership.insert(target.to_owned(), kind);
+            }
+            Some(existing) if *existing == kind => {}
+            // Dual provenance (plain plus `#[path]` loaders): rustc
+            // loads both positions, but one ownership cannot serve
+            // both bases. Ownership stays unknown; the conflict
+            // refuses only when a reached declaration consumes it.
+            Some(_) => {
+                graph.ownership.remove(target);
+                graph.ownership_conflicts.insert(target.to_owned());
+            }
+        }
+    }
+
+    /// Resolve one declaration: join values onto the ownership base,
+    /// decide loadability, refuse what rustc rejects. Reached files
+    /// always carry proven ownership (the walk refuses otherwise);
+    /// unreached files resolve only what is ownership-free and record
+    /// the rest as unprovable edges.
+    fn resolve_hit(
+        &self,
+        rel: &str,
+        hit: &ModHit,
+        ownership: Option<Ownership>,
+        reached: bool,
+    ) -> Result<Edge, MoveError> {
+        let refused = |kind: String| -> MoveError { unsupported(self.rev, rel, hit.line, kind) };
+        let unprovable = || Edge {
+            targets: Vec::new(),
+            base: String::new(),
+            conditional: hit.conditional,
+            is_path: !hit.values.is_empty(),
+        };
+        if hit.tainted {
+            if reached {
+                return Err(refused(
+                    "`cfg_attr` `path` on an enclosing inline module \
+                     (base directory unprovable without its cfg)"
+                        .to_owned(),
+                ));
+            }
+            return Ok(unprovable());
+        }
+        if let Some(value) = &hit.absolute_inline {
+            if reached {
+                return Err(refused(join_detail(PathJoinError::Absolute, value)));
+            }
+            return Ok(unprovable());
+        }
+        let (direct, cfg): (Option<&str>, Vec<&str>) = if hit.has_direct {
+            (
+                hit.values.first().map(String::as_str),
+                hit.values.iter().skip(1).map(String::as_str).collect(),
+            )
+        } else {
+            (None, hit.values.iter().map(String::as_str).collect())
+        };
+        // A pathless declaration in a block needs no base to refuse:
+        // rustc rejects the position outright.
+        if hit.in_block && direct.is_none() && cfg.is_empty() {
+            if reached {
+                return Err(refused(
+                    "cannot declare a non-inline module inside a block \
+                     unless it has a path attribute"
+                        .to_owned(),
+                ));
+            }
+            return Ok(unprovable());
+        }
+        // The base: top-level `#[path]` values join onto the file's
+        // own directory ownership-free; everything else needs proven
+        // ownership for its stem segment.
+        let base = if hit.dir_segs.is_empty() && !hit.values.is_empty() {
+            dirname(rel)
+        } else if let Some(known) = ownership {
+            decl_base(rel, &hit.dir_segs, known)
+        } else if reached {
+            return Err(refused(format!(
+                "cannot prove module ownership for reached file `{rel}`"
+            )));
+        } else {
+            return Ok(unprovable());
+        };
+        let base_joins = |value: &str| -> Result<JoinedPath, MoveError> {
+            join_module_path(&base, value).map_err(|error| refused(join_detail(error, value)))
+        };
+        let loadable = |joined: &JoinedPath| -> bool {
+            loadable_offender(
+                &joined.target,
+                &joined.prefixes,
+                self.files,
+                self.input.symlinks,
+            )
+            .is_none()
+        };
+        // Unreached dead code resolves its direct value below;
+        // validation still rejects the attribute form.
+        if direct.is_some() && !cfg.is_empty() && reached {
+            return Err(refused(
+                "second `#[path]` from `cfg_attr` may also be active (at most one)".to_owned(),
+            ));
+        }
+        if let Some(value) = direct {
+            let joined = base_joins(value)?;
+            let loadable = loadable(&joined);
+            return Ok(Edge {
+                targets: vec![JoinedTarget {
+                    target: joined.target,
+                    loadable,
+                }],
+                base,
+                conditional: hit.conditional,
+                is_path: true,
+            });
+        }
+        if !cfg.is_empty() {
+            let mut targets = Vec::new();
+            for value in cfg {
+                let joined = base_joins(value)?;
+                let loadable = loadable(&joined);
+                targets.push(JoinedTarget {
+                    target: joined.target,
+                    loadable,
+                });
+            }
+            return Ok(Edge {
+                targets,
+                base,
+                conditional: true,
+                is_path: true,
+            });
+        }
+        // Plain declaration: two candidates under the ownership base.
+        // Only reached files land here (unreached ones return
+        // unprovable above for lack of ownership), so ambiguity
+        // always refuses.
+        let (first, second) = plain_candidates(&base, &hit.name);
+        let first_here = self.files.contains(&first);
+        let second_here = self.files.contains(&second);
+        if first_here && second_here {
+            return Err(refused(format!(
+                "file for module `{}` found at both `{first}` and `{second}`",
+                unraw_ident(&hit.name)
+            )));
+        }
+        let target = if second_here { second } else { first };
+        let joined = JoinedPath {
+            target: target.clone(),
+            prefixes: module_prefixes(&base),
+        };
+        Ok(Edge {
+            targets: vec![JoinedTarget {
+                target,
+                loadable: loadable(&joined),
+            }],
+            base,
+            conditional: hit.conditional,
+            is_path: false,
+        })
+    }
+}
+
+/// Parse rustc dep-info (or cargo `.d`) text into the dependency
+/// file set: every rule's prerequisites, with backslash-newline
+/// continuations joined and backslash-escaped separators (`\ `,
+/// `\:`, `\\`) unescaped. Targets (before the colon) never count.
+/// Empty input parses to the empty set.
+pub fn parse_dep_info(text: &str) -> HashSet<String> {
+    // Join continuations first: a backslash-newline (with optional
+    // carriage return) is whitespace, not a path character.
+    let mut joined = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(cell) = chars.next() {
+        if cell == '\\' {
+            match chars.peek() {
+                Some('\n') => {
+                    chars.next();
+                    joined.push(' ');
+                    continue;
+                }
+                Some('\r') => {
+                    chars.next();
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    joined.push(' ');
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        joined.push(cell);
+    }
+    let mut deps = HashSet::new();
+    for line in joined.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(colon) = line.find(':') else {
+            continue;
+        };
+        let rest = &line[colon + 1..];
+        let mut current = String::new();
+        let mut rest_chars = rest.chars().peekable();
+        let mut any = false;
+        while let Some(cell) = rest_chars.next() {
+            if cell == '\\' {
+                match rest_chars.peek() {
+                    Some(next) if *next == ' ' || *next == ':' || *next == '\\' => {
+                        current.push(*next);
+                        rest_chars.next();
+                    }
+                    _ => current.push(cell),
+                }
+                any = true;
+            } else if cell.is_whitespace() {
+                if any {
+                    deps.insert(std::mem::take(&mut current));
+                    any = false;
+                }
+            } else {
+                current.push(cell);
+                any = true;
+            }
+        }
+        if any {
+            deps.insert(current);
+        }
+    }
+    deps
+}
+
+/// How the resolver's file set differs from rustc's dep-info set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OracleDiff {
+    /// Unconditional resolver loads missing from dep-info (the
+    /// resolver loads files rustc never opens).
+    pub missing_from_dep_info: Vec<String>,
+    /// Dep-info files the resolver never loads (rustc opens files
+    /// the resolver cannot explain).
+    pub unexplained: Vec<String>,
+}
+
+/// Compare the resolver's reached loads against rustc's dep-info
+/// file set (both as repo-relative paths, already normalized): every
+/// unconditional load must appear in dep-info, and every dep-info
+/// file must load unconditionally or conditionally. Conditional-only
+/// loads may or may not appear (their cfg is unevaluated). `Ok` when
+/// both directions hold; `Err` carries the sorted difference.
+pub fn compare_module_loads(
+    unconditional: &HashSet<String>,
+    conditional: &HashSet<String>,
+    dep_info: &HashSet<String>,
+) -> Result<(), OracleDiff> {
+    let mut missing: Vec<String> = unconditional
+        .iter()
+        .filter(|file| !dep_info.contains(*file))
+        .cloned()
+        .collect();
+    missing.sort();
+    let mut unexplained: Vec<String> = dep_info
+        .iter()
+        .filter(|file| !unconditional.contains(*file) && !conditional.contains(*file))
+        .cloned()
+        .collect();
+    unexplained.sort();
+    if missing.is_empty() && unexplained.is_empty() {
+        Ok(())
+    } else {
+        Err(OracleDiff {
+            missing_from_dep_info: missing,
+            unexplained,
+        })
+    }
+}
+
+/// Directory prefixes of a plain base for the occupancy check.
+fn module_prefixes(base: &str) -> Vec<String> {
+    let mut prefixes = Vec::new();
+    let mut current = String::new();
+    for segment in base.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            if let Some(pos) = current.rfind('/') {
+                current.truncate(pos);
+            } else {
+                current.clear();
+            }
+            continue;
+        }
+        if current.is_empty() {
+            current = segment.to_owned();
+        } else {
+            current = format!("{current}/{segment}");
+        }
+        prefixes.push(current.clone());
+    }
+    prefixes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// (file, chain, value, expected target or refusal needle).
-    fn resolve_case(file: &str, chain: &[&str], value: &str) -> Result<Resolved, ResolveError> {
-        let chain: Vec<String> = chain.iter().map(|name| (*name).to_owned()).collect();
-        resolve_target(file, &chain, value)
+    /// Join `value` onto the base of `file` plus `dir_segs`: the
+    /// file's own directory at the top level (ownership-free, like a
+    /// `#[path]` value), the ownership base below it.
+    fn join_case(
+        file: &str,
+        segs: &[&str],
+        ownership: Ownership,
+        value: &str,
+    ) -> Result<JoinedPath, PathJoinError> {
+        let dir_segs: Vec<String> = segs.iter().map(|name| (*name).to_owned()).collect();
+        let base = if dir_segs.is_empty() {
+            dirname(file)
+        } else {
+            decl_base(file, &dir_segs, ownership)
+        };
+        join_module_path(&base, value)
     }
 
     #[test]
     fn resolution_table() {
-        // (file, chain, value, expected target)
-        let ok: &[(&str, &[&str], &str, &str)] = &[
-            // Top-level joins the declaring file's directory, whatever
-            // the file kind.
-            ("src/parent.rs", &[], "child.rs", "src/child.rs"),
+        use Ownership::{Dir, Stem};
+        // (file, dir segments, ownership, value, expected target)
+        let ok: &[(&str, &[&str], Ownership, &str, &str)] = &[
+            // Top-level joins the declaring file's directory under
+            // either ownership.
+            ("src/parent.rs", &[], Stem, "child.rs", "src/child.rs"),
+            ("src/parent.rs", &[], Dir, "child.rs", "src/child.rs"),
             (
                 "src/parent.rs",
                 &[],
+                Stem,
                 "parent/child.rs",
                 "src/parent/child.rs",
             ),
-            ("src/a/mod.rs", &[], "child.rs", "src/a/child.rs"),
-            ("tests/foo.rs", &[], "foo/child.rs", "tests/foo/child.rs"),
-            ("child.rs", &[], "sib.rs", "sib.rs"),
+            ("src/a/mod.rs", &[], Dir, "child.rs", "src/a/child.rs"),
+            (
+                "tests/foo.rs",
+                &[],
+                Dir,
+                "foo/child.rs",
+                "tests/foo/child.rs",
+            ),
+            ("child.rs", &[], Stem, "sib.rs", "sib.rs"),
             // Cleaning: `.`, inner `..`, doubled slashes.
-            ("src/a.rs", &[], "./b.rs", "src/b.rs"),
-            ("src/a.rs", &[], "x/../b.rs", "src/b.rs"),
-            ("src/a.rs", &[], "x//b.rs", "src/x/b.rs"),
+            ("src/a.rs", &[], Stem, "./b.rs", "src/b.rs"),
+            ("src/a.rs", &[], Stem, "x/../b.rs", "src/b.rs"),
+            ("src/a.rs", &[], Stem, "x//b.rs", "src/x/b.rs"),
             // A `..` that stays in-tree lands at the top.
-            ("src/a.rs", &[], "../top.rs", "top.rs"),
-            // Nested: `mod.rs` and crate roots append the chain to the
+            ("src/a.rs", &[], Stem, "../top.rs", "top.rs"),
+            // Nested with directory ownership: segments append to the
             // file's directory.
-            ("src/a/mod.rs", &["m"], "../child.rs", "src/a/child.rs"),
+            ("src/a/mod.rs", &["m"], Dir, "../child.rs", "src/a/child.rs"),
             (
                 "src/lib.rs",
                 &["outer"],
+                Dir,
                 "engine/parent.rs",
                 "src/outer/engine/parent.rs",
             ),
-            ("src/main.rs", &["m"], "leaf.rs", "src/m/leaf.rs"),
+            ("src/main.rs", &["m"], Dir, "leaf.rs", "src/m/leaf.rs"),
             (
                 "tests/foo.rs",
                 &["m"],
+                Dir,
                 "../foo/child.rs",
                 "tests/foo/child.rs",
             ),
-            // Nested: other files append their stem first (probed).
+            // Nested with stem ownership: the stem comes first, for
+            // every filename (re-probed P1: only `mod.rs` owns by
+            // name; plain-loaded `lib.rs`/`main.rs` take the stem).
             (
                 "src/outer.rs",
                 &["inner"],
+                Stem,
                 "leaf.rs",
                 "src/outer/inner/leaf.rs",
             ),
             (
                 "src/parent.rs",
                 &["m"],
+                Stem,
                 "../child.rs",
                 "src/parent/child.rs",
             ),
             (
                 "src/parent.rs",
                 &["a", "b"],
+                Stem,
                 "../../child.rs",
                 "src/parent/child.rs",
             ),
+            (
+                "src/lib.rs",
+                &["outer"],
+                Stem,
+                "engine/parent.rs",
+                "src/lib/outer/engine/parent.rs",
+            ),
+            ("src/main.rs", &["m"], Stem, "leaf.rs", "src/main/m/leaf.rs"),
             // Descending then climbing back past the base lands at top.
-            ("src/a.rs", &[], "a/../../x.rs", "x.rs"),
+            ("src/a.rs", &[], Stem, "a/../../x.rs", "x.rs"),
         ];
-        for (index, (file, chain, value, want)) in ok.iter().enumerate() {
+        for (index, (file, segs, ownership, value, want)) in ok.iter().enumerate() {
             assert_eq!(
-                resolve_case(file, chain, value)
+                join_case(file, segs, *ownership, value)
                     .as_ref()
                     .map(|hit| hit.target.as_str()),
                 Ok(*want),
-                "row {index}: {file} {chain:?} {value:?}"
+                "row {index}: {file} {segs:?} {ownership:?} {value:?}"
             );
         }
-        // (file, chain, value, expected refusal)
-        let refuse: &[(&str, &[&str], &str, ResolveError)] = &[
-            ("src/a.rs", &[], "/abs/x.rs", ResolveError::Absolute),
-            ("src/a.rs", &["m"], "/abs/x.rs", ResolveError::Absolute),
-            ("src/a.rs", &[], "../../x.rs", ResolveError::EscapesTop),
-            ("a.rs", &[], "../x.rs", ResolveError::EscapesTop),
+        // (file, dir segments, ownership, value, expected refusal)
+        let refuse: &[(&str, &[&str], Ownership, &str, PathJoinError)] = &[
+            ("src/a.rs", &[], Stem, "/abs/x.rs", PathJoinError::Absolute),
+            (
+                "src/a.rs",
+                &["m"],
+                Dir,
+                "/abs/x.rs",
+                PathJoinError::Absolute,
+            ),
+            (
+                "src/a.rs",
+                &[],
+                Stem,
+                "../../x.rs",
+                PathJoinError::EscapesTop,
+            ),
+            ("a.rs", &[], Stem, "../x.rs", PathJoinError::EscapesTop),
             (
                 "src/parent.rs",
                 &["m"],
+                Stem,
                 "../../../../x.rs",
-                ResolveError::EscapesTop,
+                PathJoinError::EscapesTop,
             ),
+            ("src/a.rs", &[], Stem, "", PathJoinError::Empty),
         ];
-        for (index, (file, chain, value, want)) in refuse.iter().enumerate() {
+        for (index, (file, segs, ownership, value, want)) in refuse.iter().enumerate() {
             assert_eq!(
-                resolve_case(file, chain, value)
+                join_case(file, segs, *ownership, value)
                     .as_ref()
                     .map_err(|error| *error),
                 Err(*want),
-                "row {index}: {file} {chain:?} {value:?}"
+                "row {index}: {file} {segs:?} {ownership:?} {value:?}"
             );
         }
+        // The refusal wordings name the value (pinned needles).
+        assert_eq!(
+            join_detail(PathJoinError::Absolute, "/a.rs"),
+            "absolute #[path] value \"/a.rs\" (unmappable to the repository)"
+        );
+        assert_eq!(
+            join_detail(PathJoinError::EscapesTop, "../a.rs"),
+            "#[path] value \"../a.rs\" escapes the repository top"
+        );
     }
 
     #[test]
     fn base_table() {
-        let to_chain = |names: &[&str]| {
+        use Ownership::{Dir, Stem};
+        let to_segs = |names: &[&str]| {
             names
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect::<Vec<_>>()
         };
-        // (file, chain, expected base)
-        let rows: &[(&str, &[&str], &str)] = &[
-            ("src/parent.rs", &[], "src"),
-            ("src/a/mod.rs", &[], "src/a"),
-            ("top.rs", &[], ""),
-            ("src/parent.rs", &["m"], "src/parent/m"),
-            ("src/a/mod.rs", &["m"], "src/a/m"),
-            ("src/lib.rs", &["outer"], "src/outer"),
-            ("src/main.rs", &["m"], "src/m"),
-            ("tests/foo.rs", &["m"], "tests/m"),
-            ("crates/x/tests/cli.rs", &["m"], "crates/x/tests/m"),
-            ("src/bin/tool.rs", &["m"], "src/bin/m"),
-            ("src/parent.rs", &["a", "b"], "src/parent/a/b"),
-            ("child.rs", &["m"], "child/m"),
+        // (file, dir segments, ownership, expected base)
+        let rows: &[(&str, &[&str], Ownership, &str)] = &[
+            ("src/parent.rs", &[], Stem, "src/parent"),
+            ("src/parent.rs", &[], Dir, "src"),
+            ("src/a/mod.rs", &[], Dir, "src/a"),
+            ("top.rs", &[], Stem, "top"),
+            ("src/parent.rs", &["m"], Stem, "src/parent/m"),
+            ("src/a/mod.rs", &["m"], Dir, "src/a/m"),
+            ("src/lib.rs", &["outer"], Dir, "src/outer"),
+            ("src/lib.rs", &["outer"], Stem, "src/lib/outer"),
+            ("src/main.rs", &["m"], Dir, "src/m"),
+            ("src/main.rs", &["m"], Stem, "src/main/m"),
+            ("tests/foo.rs", &["m"], Dir, "tests/m"),
+            ("tests/foo.rs", &["m"], Stem, "tests/foo/m"),
+            ("crates/x/tests/cli.rs", &["m"], Dir, "crates/x/tests/m"),
+            ("src/bin/tool.rs", &["m"], Dir, "src/bin/m"),
+            ("src/parent.rs", &["a", "b"], Stem, "src/parent/a/b"),
+            ("child.rs", &["m"], Stem, "child/m"),
+            // Substituted `#[path]` segments (with `..`) join raw;
+            // the join normalizes them.
+            ("src/a.rs", &["..", "x"], Stem, "src/a/../x"),
         ];
-        for (index, (file, chain, want)) in rows.iter().enumerate() {
+        for (index, (file, segs, ownership, want)) in rows.iter().enumerate() {
             assert_eq!(
-                decl_base(file, &to_chain(chain)),
+                decl_base(file, &to_segs(segs), *ownership),
                 (*want).to_owned(),
-                "row {index}: {file} {chain:?}"
+                "row {index}: {file} {segs:?} {ownership:?}"
             );
         }
     }
 
     #[test]
-    fn root_table() {
-        let roots = [
-            "src/main.rs",
+    fn candidates_table() {
+        // (base, name, expected pair)
+        let rows: &[(&str, &str, (&str, &str))] = &[
+            ("src", "child", ("src/child.rs", "src/child/mod.rs")),
+            ("", "child", ("child.rs", "child/mod.rs")),
+            (
+                "src/parent",
+                "r#type",
+                ("src/parent/type.rs", "src/parent/type/mod.rs"),
+            ),
+        ];
+        for (index, (base, name, want)) in rows.iter().enumerate() {
+            assert_eq!(
+                plain_candidates(base, name),
+                (want.0.to_owned(), want.1.to_owned()),
+                "row {index}: {base} {name}"
+            );
+        }
+        assert_eq!(unraw_ident("r#type"), "type");
+        assert_eq!(unraw_ident("plain"), "plain");
+    }
+
+    #[test]
+    fn ownership_name_rule_is_mod_rs_only() {
+        assert!(dir_owned_by_name("mod.rs"));
+        assert!(dir_owned_by_name("src/a/mod.rs"));
+        for rel in [
             "src/lib.rs",
+            "src/main.rs",
             "build.rs",
-            "crates/x/build.rs",
-            "src/bin/tool.rs",
-            "crates/x/src/bin/tool.rs",
-            "src/bin/main.rs",
-            "tests/foo.rs",
-            "crates/discover/tests/cli.rs",
-            "benches/load.rs",
-            "crates/x/benches/load.rs",
-            "examples/demo.rs",
-            "crates/x/examples/demo.rs",
-        ];
-        for rel in roots {
-            assert!(is_crate_root(rel), "{rel} is a root");
-        }
-        let modules = [
             "src/parent.rs",
-            "src/a/mod.rs",
-            "src/mod.rs",
-            "src/bin/tool/child.rs",
-            "tests/foo/child.rs",
-            "crates/x/tests/cli/child.rs",
-            "src/bin.rs",
-            "tests.rs",
-        ];
-        for rel in modules {
-            assert!(!is_crate_root(rel), "{rel} is a module file");
+            "Mod.rs",
+            "src/MOD.RS",
+            "mod.rs.txt",
+            "src/a/mod.rsx",
+        ] {
+            assert!(!dir_owned_by_name(rel), "{rel} takes the stem");
         }
+    }
+
+    #[test]
+    fn loadability_table() {
+        let files: HashSet<String> = [
+            "src/a.rs",
+            "src/a/m.rs",
+            "src/link.rs",
+            "src/empty/inner.rs",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let symlinks: HashSet<String> = ["src/link.rs".to_owned()].into_iter().collect();
+        // Loadable: a file behind occupied directories.
+        let joined = join_module_path("src", "a/m.rs").unwrap();
+        assert_eq!(
+            loadable_offender(&joined.target, &joined.prefixes, &files, &symlinks),
+            None
+        );
+        // Missing target.
+        let joined = join_module_path("src", "gone.rs").unwrap();
+        assert_eq!(
+            loadable_offender(&joined.target, &joined.prefixes, &files, &symlinks),
+            Some(LoadBlocker::NotAFile)
+        );
+        // Unoccupied intermediate directory.
+        let joined = join_module_path("src", "a/m/../m.rs").unwrap();
+        assert_eq!(joined.target, "src/a/m.rs");
+        let missing = loadable_offender(
+            "src/a/m.rs",
+            &["src".to_owned(), "src/a".to_owned(), "src/a/m".to_owned()],
+            &files,
+            &symlinks,
+        );
+        assert_eq!(
+            missing,
+            Some(LoadBlocker::UnoccupiedDir("src/a/m".to_owned()))
+        );
+        // A prefix is a file path's own tail, not a directory: the
+        // byte-after-prefix check keeps `src/a.rs` from occupying
+        // `src/a`.
+        let occupied = loadable_offender(
+            "src/a/m.rs",
+            &["src".to_owned(), "src/a".to_owned()],
+            &files,
+            &symlinks,
+        );
+        assert_eq!(occupied, None);
+        let lone: HashSet<String> = ["src/a.rs".to_owned()].into_iter().collect();
+        assert_eq!(
+            loadable_offender(
+                "src/a.rs",
+                &["src".to_owned(), "src/a".to_owned()],
+                &lone,
+                &symlinks,
+            ),
+            Some(LoadBlocker::UnoccupiedDir("src/a".to_owned()))
+        );
+        // Symlinked target.
+        let joined = join_module_path("src", "link.rs").unwrap();
+        assert_eq!(
+            loadable_offender(&joined.target, &joined.prefixes, &files, &symlinks),
+            Some(LoadBlocker::Symlink("src/link.rs".to_owned()))
+        );
+        // Symlinked intermediate.
+        let symlinks: HashSet<String> = ["src/a".to_owned()].into_iter().collect();
+        let joined = join_module_path("src", "a/m.rs").unwrap();
+        assert_eq!(
+            loadable_offender(&joined.target, &joined.prefixes, &files, &symlinks),
+            Some(LoadBlocker::Symlink("src/a".to_owned()))
+        );
+    }
+
+    /// The first `mod` declaration of a parsed snippet.
+    fn first_decl(source: &str) -> syn::ItemMod {
+        let parsed: syn::File = syn::parse_file(source).unwrap();
+        for item in &parsed.items {
+            if let syn::Item::Mod(decl) = item {
+                return decl.clone();
+            }
+        }
+        panic!("no mod declaration in {source:?}");
+    }
+
+    /// Walk one snippet's module shapes.
+    fn walk(source: &str) -> Result<FileMods, MoveError> {
+        let parsed: syn::File = syn::parse_file(source).unwrap();
+        mod_path_hits(&parsed, "src/a.rs", "test")
+    }
+
+    #[test]
+    fn decl_paths_cover_attr_forms() {
+        // (attribute, expected values or refusal needle)
+        let rows: &[(&str, Result<&[&str], &str>)] = &[
+            ("#[path = \"a.rs\"]", Ok(&["a.rs"])),
+            ("#[path=\"a.rs\"]", Ok(&["a.rs"])),
+            // Multiline attributes resolve: the walk parses the
+            // whole file, never isolated lines.
+            ("#[path =\n    \"a.rs\"]", Ok(&["a.rs"])),
+            ("#[ path = \"a.rs\" ]", Ok(&["a.rs"])),
+            ("#[path = \"a b.rs\"]", Ok(&["a b.rs"])),
+            ("#[cfg_attr(unix, path = \"u.rs\")]", Ok(&["u.rs"])),
+            (
+                "#[cfg_attr(\n    unix,\n    path = \"u.rs\"\n)]",
+                Ok(&["u.rs"]),
+            ),
+            (
+                "#[cfg_attr(a, path = \"x.rs\")] #[cfg_attr(b, path = \"y.rs\")]",
+                Ok(&["x.rs", "y.rs"]),
+            ),
+            // A `path =` inside any other attribute cannot load a module.
+            ("#[doc = \"path = \\\"x\\\"\"]", Ok(&[])),
+            ("#[path = 42]", Err("malformed #[path] (non-string)")),
+            ("#[path]", Err("malformed #[path] (non-string)")),
+            ("#[path(\"a\")]", Err("malformed #[path] (non-string)")),
+            ("#[path = \"\"]", Err("malformed #[path] (empty)")),
+            ("#[path = \"/abs/a.rs\"]", Err("absolute #[path] value")),
+            ("#[path = \"a\"] #[path = \"b\"]", Err("duplicated #[path]")),
+            (
+                "#[cfg_attr(unix, path = 42)]",
+                Err("malformed #[path] value (non-string)"),
+            ),
+            (
+                "#[cfg_attr(unix, path = \"\")]",
+                Err("malformed #[path] value (empty)"),
+            ),
+            (
+                "#[cfg_attr(unix, path = \"/abs/a.rs\")]",
+                Err("absolute #[path] value"),
+            ),
+        ];
+        for (index, (attr, expected)) in rows.iter().enumerate() {
+            let decl = first_decl(&format!("{attr}\nmod m;\n"));
+            match expected {
+                Ok(wanted) => assert_eq!(
+                    mod_decl_paths(&decl).unwrap(),
+                    *wanted,
+                    "row {index}: {attr}"
+                ),
+                Err(needle) => assert!(
+                    mod_decl_paths(&decl).unwrap_err().contains(needle),
+                    "row {index}: {attr}"
+                ),
+            }
+        }
+        // The direct value sorts first (coexistence refuses, so the
+        // order only matters for the message).
+        let decl = first_decl("#[cfg_attr(a, path = \"x.rs\")] #[path = \"d.rs\"]\nmod m;\n");
+        assert_eq!(
+            mod_decl_paths(&decl).unwrap(),
+            vec!["d.rs".to_owned(), "x.rs".to_owned()]
+        );
+    }
+
+    #[test]
+    fn token_path_values_compare_strict_and_lenient() {
+        let stream: proc_macro2::TokenStream = "unix, path = \"u.rs\"".parse().unwrap();
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, true).unwrap();
+        assert_eq!(values, vec!["u.rs"]);
+        // Longer names, doubled `=` and trailing words are not assignments.
+        let stream: proc_macro2::TokenStream =
+            "apath = \"x\", path == \"y\", path".parse().unwrap();
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, true).unwrap();
+        assert!(values.is_empty());
+        // Strict mode refuses what lenient mode skips.
+        let stream: proc_macro2::TokenStream = "path = 42".parse().unwrap();
+        let mut values = Vec::new();
+        assert!(path_values_in_tokens(&stream, &mut values, true).is_err());
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, false).unwrap();
+        assert!(values.is_empty());
+        let stream: proc_macro2::TokenStream = "path = \"\"".parse().unwrap();
+        let mut values = Vec::new();
+        assert!(path_values_in_tokens(&stream, &mut values, true).is_err());
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, false).unwrap();
+        assert!(values.is_empty());
+        // Absolute values refuse strictly (unmappable) and drop leniently.
+        let stream: proc_macro2::TokenStream = "path = \"/abs/a.rs\"".parse().unwrap();
+        let mut values = Vec::new();
+        let error = path_values_in_tokens(&stream, &mut values, true).unwrap_err();
+        assert!(error.contains("absolute"), "{error}");
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, false).unwrap();
+        assert!(values.is_empty());
+    }
+
+    #[test]
+    fn macro_attr_shapes_over_mark_leniently() {
+        // A loader shape inside macro tokens is a potential load.
+        let stream: proc_macro2::TokenStream = "#[path = \"m.rs\"] mod m ;".parse().unwrap();
+        assert_eq!(macro_attr_path_values(&stream), vec!["m.rs"]);
+        // Bare `path =` without the attribute envelope is a DSL, not a
+        // loader; non-literals never refuse here.
+        let stream: proc_macro2::TokenStream = "path = \"m.rs\"".parse().unwrap();
+        assert!(macro_attr_path_values(&stream).is_empty());
+        let stream: proc_macro2::TokenStream = "#[path = 42]".parse().unwrap();
+        assert!(macro_attr_path_values(&stream).is_empty());
+        // Nested groups are descended into.
+        let stream: proc_macro2::TokenStream = "outer ! { #[path = \"deep.rs\"] }".parse().unwrap();
+        assert_eq!(macro_attr_path_values(&stream), vec!["deep.rs"]);
+        // A leading group has no `#` before it (index 0 is never an
+        // attribute), but its contents still count.
+        let stream: proc_macro2::TokenStream = "{ #[path = \"g.rs\"] }".parse().unwrap();
+        assert_eq!(macro_attr_path_values(&stream), vec!["g.rs"]);
+        // `#` with a non-bracket group is not an attribute.
+        let stream: proc_macro2::TokenStream = "# (path = \"x.rs\")".parse().unwrap();
+        assert!(macro_attr_path_values(&stream).is_empty());
     }
 
     #[test]
@@ -505,40 +2627,16 @@ mod tests {
             ("#[cfg_attr(unix, path = \"u.rs\")]\nmod m;\n", None),
             ("#[doc = \"#[path]\"]\nfn f() {}\n", None),
             ("macro_rules! m {\n    () => {};\n}\n", None),
+            // `#[path]` on an inline module substitutes its directory
+            // segment (round 1: legal, resolved on use).
+            ("#[path = \"x.rs\"]\nmod m {\n    fn f() {}\n}\n", None),
+            // Two triggers refuse on the first, in file order.
             (
-                "#[path = \"x.rs\"]\nmod m {\n    fn f() {}\n}\n",
-                Some("outside a module declaration"),
+                "#[path = 42]\nmod a;\n#[path = \"/abs/x.rs\"]\nmod b;\n",
+                Some("malformed #[path]"),
             ),
-            (
-                "#[path = \"x.rs\"]\nfn f() {}\n",
-                Some("outside a module declaration"),
-            ),
-            (
-                "struct S {\n    #[path = \"x.rs\"]\n    field: u32,\n}\n",
-                Some("outside a module declaration"),
-            ),
-            (
-                "impl S {\n    #[path = \"x.rs\"]\n    fn f(&self) {}\n}\n",
-                Some("outside a module declaration"),
-            ),
-            (
-                "my_macro! {\n    #[path = \"x.rs\"]\n    mod hidden;\n}\n",
-                Some("inside macro tokens"),
-            ),
-            (
-                "fn f() {\n    my_macro! {\n        #[path = \"x.rs\"]\n    }\n}\n",
-                Some("inside macro tokens"),
-            ),
-            (
-                "#[path = 42]\nmod m;\n",
-                Some("malformed #[path] (non-string)"),
-            ),
-            ("#[path]\nmod m;\n", Some("malformed #[path] (non-string)")),
-            (
-                "#[path = SOME_CONST]\nmod m;\n",
-                Some("malformed #[path] (non-string)"),
-            ),
-            ("#[path = \"\"]\nmod m;\n", Some("malformed #[path]")),
+            ("#[path = 42]\nmod m;\n", Some("malformed #[path]")),
+            ("#[path]\nmod m;\n", Some("malformed #[path]")),
             (
                 "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod m;\n",
                 Some("duplicated #[path]"),
@@ -552,34 +2650,36 @@ mod tests {
                 Some("absolute #[path]"),
             ),
             (
-                "#[path = \"../../x.rs\"]\nmod m;\n",
-                Some("escapes the repository top"),
+                "my_macro! {\n    #[path = \"x.rs\"]\n    mod hidden;\n}\n",
+                Some("inside macro tokens"),
             ),
-            // Three climbs from a nested base land exactly at the top.
             (
-                "mod m {\n    #[path = \"../../../x.rs\"]\n    mod c;\n}\n",
-                None,
+                "fn f() {\n    my_macro! {\n        #[path = \"x.rs\"]\n    }\n}\n",
+                Some("inside macro tokens"),
             ),
-            // The second sibling inline resolves against its own chain:
-            // four climbs escape from depth three.
             (
-                "mod m {\n    #[path = \"ok.rs\"]\n    mod a;\n}\nmod n {\n    #[path = \"../../../../x.rs\"]\n    mod b;\n}\n",
-                Some("escapes the repository top"),
+                "macro_rules! loader {\n    () => { #[path = \"m.rs\"] mod m; };\n}\n",
+                Some("inside macro tokens"),
             ),
-            // Two triggers refuse on the first, in file order.
+            // Malformed and duplicated inline values refuse at walk
+            // time (rustc reads them eagerly); absolute and empty
+            // ones record raw (rustc ignores unused ones).
+            ("#[path = 42]\nmod m {\n}\n", Some("malformed `path`")),
             (
-                "#[path = 42]\nmod a;\n#[path = \"/abs/x.rs\"]\nmod b;\n",
-                Some("malformed #[path]"),
+                "#[path = \"a\"]\n#[path = \"b\"]\nmod m {\n}\n",
+                Some("duplicated #[path]"),
             ),
+            ("#[path = \"/abs\"]\nmod m {\n}\n", None),
+            ("#[path = \"\"]\nmod m {\n}\n", None),
         ];
         for (index, (source, needle)) in rows.iter().enumerate() {
-            match (check_path_attrs("src/a.rs", source), needle) {
-                (Ok(()), None) => {}
+            match (walk(source), needle) {
+                (Ok(_), None) => {}
                 (Err(error), Some(needle)) => assert!(
                     error.to_string().contains(needle),
                     "row {index}: {error} never mentions {needle:?}"
                 ),
-                (Ok(()), Some(needle)) => {
+                (Ok(_), Some(needle)) => {
                     panic!("row {index}: expected refusal mentioning {needle:?}, got success")
                 }
                 (Err(error), None) => {
@@ -587,14 +2687,817 @@ mod tests {
                 }
             }
         }
+        // A broken declaration refuses with its line.
+        let error = walk("#[path = \"a\"] #[path = \"b\"]\nmod m;\n").unwrap_err();
+        assert!(error.to_string().contains("duplicated #[path]"), "{error}");
+        assert!(error.to_string().contains("test:src/a.rs:2"), "{error}");
     }
 
     #[test]
-    fn walk_maps_unparseable_text() {
-        let error = check_path_attrs("src/a.rs", "fn {").unwrap_err();
-        assert!(
-            matches!(error, MoveError::Parse { .. }),
-            "expected a parse error, got {error}"
+    fn walk_collects_bare_decls_chains_and_positions() {
+        // Bare declarations collect with empty values (they resolve
+        // as plain modules); the chain restores after each module.
+        let found =
+            walk("mod outer {\n    mod plain;\n}\n#[path = \"top.rs\"]\nmod top;\n").unwrap();
+        assert_eq!(found.hits.len(), 2);
+        assert_eq!(found.hits[0].name, "plain");
+        assert!(found.hits[0].values.is_empty());
+        assert!(!found.hits[0].has_direct);
+        assert_eq!(found.hits[0].chain, vec!["outer".to_owned()]);
+        assert_eq!(found.hits[0].dir_segs, vec!["outer".to_owned()]);
+        assert_eq!(found.hits[1].value, "top.rs");
+        assert!(found.hits[1].chain.is_empty());
+        assert!(found.hits[1].dir_segs.is_empty());
+        // Blocks stay transparent to the chain but mark the hit.
+        let found = walk("fn f() {\n    #[path = \"m.rs\"]\n    mod m;\n}\n").unwrap();
+        assert_eq!(found.hits.len(), 1);
+        assert!(found.hits[0].chain.is_empty());
+        assert!(found.hits[0].in_block);
+        // Inline `#[path]` substitutes the directory segment; the
+        // module path keeps the identifier.
+        let found = walk("#[path = \"custom/deep\"]\nmod outer {\n    mod nested;\n}\n").unwrap();
+        assert_eq!(found.hits.len(), 1);
+        assert_eq!(found.hits[0].chain, vec!["outer".to_owned()]);
+        assert_eq!(
+            found.hits[0].dir_segs,
+            vec!["custom".to_owned(), "deep".to_owned()]
         );
+        // Empty values contribute no segment; raw identifiers unraw.
+        let found = walk("#[path = \"\"]\nmod outer {\n    mod r#type;\n}\n").unwrap();
+        assert!(found.hits[0].dir_segs.is_empty());
+        assert_eq!(found.hits[0].name, "r#type");
+        // Absolute inline values record for on-use refusal.
+        let found = walk("#[path = \"/abs\"]\nmod outer {\n    mod nested;\n}\n").unwrap();
+        assert_eq!(found.hits[0].absolute_inline.as_deref(), Some("/abs"));
+        // `cfg_attr`-carried `path =` on an inline module taints;
+        // direct `#[cfg]` gates (conditionally, never compared).
+        let found =
+            walk("#[cfg_attr(unix, path = \"u\")] #[cfg(test)]\nmod outer {\n    mod nested;\n}\n")
+                .unwrap();
+        assert!(found.hits[0].tainted);
+        assert!(found.hits[0].conditional);
+        let found = walk("#[cfg(test)]\nmod nested;\n").unwrap();
+        assert!(found.hits[0].conditional);
+        assert!(!found.hits[0].tainted);
+        // Item and `mod` lines differ on attributed declarations.
+        let found = walk("#[path = \"b.rs\"]\nmod b;\n").unwrap();
+        assert_eq!(found.hits[0].item_line, 1);
+        assert_eq!(found.hits[0].line, 2);
+    }
+
+    #[test]
+    fn walk_records_stray_positions() {
+        // Stray `#[path]` positions record their lines; declaration
+        // positions (out-of-line, inline, in-block, `cfg_attr`) do not.
+        let found = walk("#[path = \"x.rs\"]\nfn f() {}\n").unwrap();
+        assert_eq!(found.strays, vec![1]);
+        let found = walk("struct S {\n    #[path = \"x.rs\"]\n    field: u32,\n}\n").unwrap();
+        assert_eq!(found.strays, vec![2]);
+        let found = walk("#[cfg_attr(unix, path = \"u.rs\")]\nfn f() {}\n").unwrap();
+        assert_eq!(found.strays, vec![1]);
+        let found = walk(
+            "#[path = \"a.rs\"]\nmod a;\n#[path = \"x\"]\nmod m {\n}\nfn f() {\n    #[path = \"m.rs\"]\n    mod m;\n}\n#[cfg_attr(unix, path = \"u.rs\")]\nmod u;\n",
+        )
+        .unwrap();
+        assert!(found.strays.is_empty());
+        // Doc comments and string lookalikes are never attributes.
+        let found = walk("#[doc = \"#[path]\"]\nfn f() {}\n").unwrap();
+        assert!(found.strays.is_empty());
+    }
+
+    #[test]
+    fn walk_records_unused_substitutions() {
+        // No nested declaration consumes the substitution.
+        let found = walk("#[path = \"x.rs\"]\nmod m {\n    pub fn f() {}\n}\n").unwrap();
+        assert_eq!(
+            found.unused_subst,
+            vec![(1, "m".to_owned())],
+            "unused inline #[path] records its site"
+        );
+        // A nested declaration at any depth consumes every
+        // enclosing substitution.
+        let found = walk("#[path = \"x\"]\nmod m {\n    mod d;\n}\n").unwrap();
+        assert!(found.unused_subst.is_empty());
+        let found = walk(
+            "#[path = \"a\"]\nmod m {\n    mod n {\n        mod d;\n    }\n}\n#[path = \"b\"]\nmod lonely {\n}\n",
+        )
+        .unwrap();
+        assert_eq!(found.unused_subst, vec![(7, "lonely".to_owned())]);
+        // `cfg_attr`-carried substitutions count as sites too.
+        let found = walk("#[cfg_attr(unix, path = \"u\")]\nmod m {\n}\n").unwrap();
+        assert_eq!(found.unused_subst, vec![(1, "m".to_owned())]);
+    }
+
+    #[test]
+    fn walk_records_includes() {
+        let found = walk("fn f() {\n    include!(\"x.rs\");\n}\n").unwrap();
+        assert_eq!(found.includes.len(), 1);
+        assert_eq!(found.includes[0].line, 2);
+        assert_eq!(found.includes[0].value.as_deref(), Some("x.rs"));
+        // Qualified spellings count; string readers never load.
+        let found = walk("fn f() {\n    ::core::include!(\"x.rs\");\n}\n").unwrap();
+        assert_eq!(found.includes.len(), 1);
+        let found = walk(
+            "fn f() {\n    let _ = include_str!(\"x.rs\");\n    let _ = include_bytes!(\"y.bin\");\n}\n",
+        )
+        .unwrap();
+        assert!(found.includes.is_empty());
+        // Anything but one string literal is unprovable.
+        let found =
+            walk("fn f() {\n    include!(concat!(\"x\", \".rs\"));\n    include!();\n}\n").unwrap();
+        assert_eq!(found.includes.len(), 2);
+        assert!(found.includes.iter().all(|hit| hit.value.is_none()));
+    }
+
+    /// Discover roots over one manifest plus the `.rs` set.
+    fn discover(
+        manifest_rel: &str,
+        manifest: &str,
+        files: &[&str],
+    ) -> Result<PackageTargets, MoveError> {
+        let manifests = vec![(manifest_rel.to_owned(), manifest.to_owned())];
+        let rs_files: HashSet<String> = files.iter().map(|name| (*name).to_owned()).collect();
+        discover_roots(&manifests, &rs_files)
+    }
+
+    #[test]
+    fn discovery_table() {
+        // Autodiscovered lib, bins (top main, files, subdir mains),
+        // tests, benches, examples, and the build script.
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\n",
+            &[
+                "src/lib.rs",
+                "src/main.rs",
+                "src/bin/tool.rs",
+                "src/bin/sub/main.rs",
+                "src/bin/dup.rs",
+                "src/bin/dup/main.rs",
+                "tests/foo.rs",
+                "tests/bar/main.rs",
+                "benches/load.rs",
+                "examples/demo.rs",
+                "build.rs",
+            ],
+        );
+        // `dup.rs` vs `dup/main.rs` is ambiguous: drop it for the
+        // positive row.
+        let error = found.unwrap_err();
+        assert!(
+            error.to_string().contains("ambiguous autodiscovered"),
+            "{error}"
+        );
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\n",
+            &[
+                "src/lib.rs",
+                "src/main.rs",
+                "src/bin/tool.rs",
+                "src/bin/sub/main.rs",
+                "tests/foo.rs",
+                "benches/load.rs",
+                "examples/demo.rs",
+                "build.rs",
+            ],
+        )
+        .unwrap();
+        let roots: HashSet<&str> = found.roots.iter().map(String::as_str).collect();
+        assert_eq!(
+            roots,
+            [
+                "src/lib.rs",
+                "src/main.rs",
+                "src/bin/tool.rs",
+                "src/bin/sub/main.rs",
+                "tests/foo.rs",
+                "benches/load.rs",
+                "examples/demo.rs",
+                "build.rs",
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            found.test_roots,
+            ["tests/foo.rs".to_owned()].into_iter().collect()
+        );
+        // Hidden files and directories never autodiscover.
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\n",
+            &["tests/.hidden.rs", "tests/.dir/foo.rs", "tests/foo.rs"],
+        )
+        .unwrap();
+        assert_eq!(
+            found.roots,
+            ["tests/foo.rs".to_owned()].into_iter().collect()
+        );
+        // Auto flags off.
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\nautobins = false\nautotests = false\n",
+            &["src/main.rs", "tests/foo.rs", "src/lib.rs"],
+        )
+        .unwrap();
+        assert_eq!(found.roots, ["src/lib.rs".to_owned()].into_iter().collect());
+        assert!(found.test_roots.is_empty());
+        // Explicit targets (custom paths join the package dir) plus
+        // the explicit test-kind subset.
+        let found = discover(
+            "crates/x/Cargo.toml",
+            "[package]\nname = \"x\"\n[lib]\npath = \"other/lib.rs\"\n[[bin]]\nname = \"tool\"\npath = \"bins/tool.rs\"\n[[test]]\nname = \"it\"\n",
+            &[
+                "crates/x/other/lib.rs",
+                "crates/x/bins/tool.rs",
+                "crates/x/tests/it.rs",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            found.roots,
+            [
+                "crates/x/other/lib.rs".to_owned(),
+                "crates/x/bins/tool.rs".to_owned(),
+                "crates/x/tests/it.rs".to_owned(),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            found.test_roots,
+            ["crates/x/tests/it.rs".to_owned()].into_iter().collect()
+        );
+        // A virtual manifest contributes no roots.
+        let found = discover("Cargo.toml", "[workspace]\n", &["src/lib.rs"]).unwrap();
+        assert!(found.roots.is_empty());
+        // Autodiscovery silently skips candidates sharing an explicit
+        // target's path or kind-plus-name (probed cargo behavior).
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\n[[bin]]\nname = \"tool\"\n[[bin]]\nname = \"weird\"\npath = \"src/other.rs\"\n",
+            &["src/bin/tool.rs", "src/bin/weird.rs", "src/other.rs"],
+        )
+        .unwrap();
+        assert_eq!(
+            found.roots,
+            ["src/bin/tool.rs".to_owned(), "src/other.rs".to_owned()]
+                .into_iter()
+                .collect()
+        );
+        // No manifest at all: tested through `build_graph` (no roots).
+    }
+
+    #[test]
+    fn discovery_refusals() {
+        // (manifest, files, needle)
+        let rows: &[(&str, &[&str], &str)] = &[
+            ("[package\n", &[], "unparseable Cargo.toml"),
+            (
+                "[lib]\npath = \"src/lib.rs\"\n",
+                &["src/lib.rs"],
+                "targets without [package]",
+            ),
+            (
+                "[package]\nname = \"t\"\nautobins = \"yes\"\n",
+                &[],
+                "`autobins` must be a boolean",
+            ),
+            (
+                "[package]\nname = \"t\"\n[[bin]]\nname = 42\n",
+                &[],
+                "needs a plain name",
+            ),
+            (
+                "[package]\nname = \"t\"\n[[bin]]\nname = \"a/b\"\n",
+                &[],
+                "needs a plain name",
+            ),
+            (
+                "[package]\nname = \"t\"\n[[bin]]\nname = \"a\"\n[[bin]]\nname = \"a\"\n",
+                &["src/bin/a.rs"],
+                "duplicate [[bin]] target `a`",
+            ),
+            (
+                "[package]\nname = \"t\"\n[lib]\npath = 42\n",
+                &[],
+                "must be a string",
+            ),
+            (
+                "[package]\nname = \"t\"\n[lib]\npath = \"src/absent.rs\"\n",
+                &[],
+                "is missing",
+            ),
+            (
+                "[package]\nname = \"t\"\n[lib]\npath = \"/abs/lib.rs\"\n",
+                &[],
+                "absolute target path",
+            ),
+            (
+                "[package]\nname = \"t\"\n[lib]\npath = \"../lib.rs\"\n",
+                &[],
+                "escapes its package",
+            ),
+            (
+                "[package]\nname = \"t\"\nbuild = 42\n",
+                &[],
+                "must be a path or false",
+            ),
+            (
+                "[package]\nname = \"t\"\nbuild = \"missing.rs\"\n",
+                &[],
+                "is missing",
+            ),
+        ];
+        for (index, (manifest, files, needle)) in rows.iter().enumerate() {
+            let error = discover("Cargo.toml", manifest, files).unwrap_err();
+            assert!(
+                error.to_string().contains(needle),
+                "row {index}: {error} never mentions {needle:?}"
+            );
+        }
+        // A custom build script joins and roots.
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\nbuild = \"tool/build.rs\"\n",
+            &["tool/build.rs"],
+        )
+        .unwrap();
+        assert!(found.roots.contains("tool/build.rs"));
+        // `build = false` disables the default.
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\nbuild = false\n",
+            &["build.rs"],
+        )
+        .unwrap();
+        assert!(found.roots.is_empty());
+    }
+
+    #[test]
+    fn dep_info_table() {
+        let set = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<HashSet<String>>()
+        };
+        // One rule: targets never count.
+        assert_eq!(
+            parse_dep_info("out.rlib out.d: src/lib.rs src/a.rs\n"),
+            set(&["src/lib.rs", "src/a.rs"])
+        );
+        // Continuations join; comments and blanks skip.
+        assert_eq!(
+            parse_dep_info("# comment\n\nout: a.rs \\\n  b.rs \\\n\tc.rs\n"),
+            set(&["a.rs", "b.rs", "c.rs"])
+        );
+        // Escaped separators unescape.
+        assert_eq!(
+            parse_dep_info("out: a\\ b.rs c\\:d.rs e\\\\f.rs\n"),
+            set(&["a b.rs", "c:d.rs", "e\\f.rs"])
+        );
+        // Colon-less lines skip; multiple rules union.
+        assert_eq!(
+            parse_dep_info("out1: a.rs\nnot a rule\nout2: b.rs\n"),
+            set(&["a.rs", "b.rs"])
+        );
+        assert!(parse_dep_info("").is_empty());
+    }
+
+    #[test]
+    fn oracle_compare_table() {
+        let set = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<HashSet<String>>()
+        };
+        // Exact match, and conditional-only loads tolerated either way.
+        assert!(
+            compare_module_loads(
+                &set(&["r.rs", "a.rs"]),
+                &set(&["c.rs"]),
+                &set(&["r.rs", "a.rs", "c.rs"])
+            )
+            .is_ok()
+        );
+        assert!(
+            compare_module_loads(
+                &set(&["r.rs", "a.rs"]),
+                &set(&["c.rs"]),
+                &set(&["r.rs", "a.rs"])
+            )
+            .is_ok()
+        );
+        // An unconditional load rustc never opens is RED.
+        let error =
+            compare_module_loads(&set(&["r.rs", "a.rs"]), &set(&[]), &set(&["r.rs"])).unwrap_err();
+        assert_eq!(error.missing_from_dep_info, vec!["a.rs".to_owned()]);
+        assert!(error.unexplained.is_empty());
+        // A dep-info file the resolver never loads is RED.
+        let error =
+            compare_module_loads(&set(&["r.rs"]), &set(&[]), &set(&["r.rs", "x.rs"])).unwrap_err();
+        assert!(error.missing_from_dep_info.is_empty());
+        assert_eq!(error.unexplained, vec!["x.rs".to_owned()]);
+        // Differences sort for deterministic reports.
+        let error =
+            compare_module_loads(&set(&["b.rs", "a.rs"]), &set(&[]), &set(&["y.rs", "x.rs"]))
+                .unwrap_err();
+        assert_eq!(
+            error.missing_from_dep_info,
+            vec!["a.rs".to_owned(), "b.rs".to_owned()]
+        );
+        assert_eq!(
+            error.unexplained,
+            vec!["x.rs".to_owned(), "y.rs".to_owned()]
+        );
+    }
+
+    /// Build a graph over `(rel, text)` sources plus explicit roots.
+    fn build(
+        sources: &[(&str, &str)],
+        roots: &[&str],
+        test_roots: &[&str],
+    ) -> Result<ModuleGraph, MoveError> {
+        let owned: Vec<(String, String)> = sources
+            .iter()
+            .map(|(rel, text)| ((*rel).to_owned(), (*text).to_owned()))
+            .collect();
+        let explicit: HashSet<String> = roots.iter().map(|name| (*name).to_owned()).collect();
+        let explicit_tests: HashSet<String> =
+            test_roots.iter().map(|name| (*name).to_owned()).collect();
+        let symlinks = HashSet::new();
+        let extra: Vec<String> = Vec::new();
+        build_graph(&GraphInput {
+            sources: &owned,
+            extra_paths: &extra,
+            symlinks: &symlinks,
+            explicit_roots: &explicit,
+            explicit_test_roots: &explicit_tests,
+            rev: "test",
+        })
+    }
+
+    #[test]
+    fn graph_resolves_plain_path_and_nested_loads() {
+        let graph = build(
+            &[
+                ("src/lib.rs", "pub mod parent;\n"),
+                (
+                    "src/parent.rs",
+                    "pub mod kid;\nmod m {\n    pub mod leaf;\n}\n",
+                ),
+                ("src/parent/kid.rs", "pub fn k() {}\n"),
+                ("src/parent/m/leaf.rs", "pub fn l() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(graph.ownership_of("src/lib.rs"), Some(Ownership::Dir));
+        assert_eq!(graph.ownership_of("src/parent.rs"), Some(Ownership::Stem));
+        let edge = graph.edge("src/lib.rs", 1, "parent").unwrap();
+        assert_eq!(edge.targets.len(), 1);
+        assert_eq!(edge.targets[0].target, "src/parent.rs");
+        assert!(edge.targets[0].loadable);
+        assert!(!edge.is_path);
+        assert_eq!(edge.base, "src");
+        // Nested plain declarations join the stem base.
+        let edge = graph.edge("src/parent.rs", 3, "leaf").unwrap();
+        assert_eq!(edge.targets[0].target, "src/parent/m/leaf.rs");
+        assert_eq!(edge.base, "src/parent/m");
+        // `mod.rs` names own their directory without provenance.
+        let graph = build(
+            &[
+                ("src/lib.rs", "pub mod outer;\n"),
+                ("src/outer/mod.rs", "pub mod m {\n    pub mod leaf;\n}\n"),
+                ("src/outer/m/leaf.rs", "pub fn l() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(graph.ownership_of("src/outer/mod.rs"), Some(Ownership::Dir));
+        let edge = graph.edge("src/outer/mod.rs", 2, "leaf").unwrap();
+        assert_eq!(edge.targets[0].target, "src/outer/m/leaf.rs");
+    }
+
+    #[test]
+    fn graph_path_loads_confer_directory_ownership() {
+        let graph = build(
+            &[
+                (
+                    "src/lib.rs",
+                    "#[path = \"engine/parent.rs\"]\npub mod parent;\n",
+                ),
+                (
+                    "src/engine/parent.rs",
+                    "mod m {\n    #[path = \"../child.rs\"]\n    mod child;\n}\n",
+                ),
+                ("src/engine/child.rs", "pub fn c() {}\n"),
+                // The inline directory exists on disk (probed P15:
+                // the kernel traverses it before the `..`).
+                ("src/engine/m/occupant.rs", "pub fn o() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            graph.ownership_of("src/engine/parent.rs"),
+            Some(Ownership::Dir)
+        );
+        // The nested declaration joins the directory base (B1): beside
+        // the file, not under its stem.
+        let edge = graph.edge("src/engine/parent.rs", 2, "child").unwrap();
+        assert_eq!(edge.targets[0].target, "src/engine/child.rs");
+        assert!(edge.targets[0].loadable);
+        assert_eq!(edge.base, "src/engine/m");
+        let (plain, conditional) = graph.path_loads();
+        assert!(plain.contains("src/engine/parent.rs"));
+        assert!(conditional.is_empty());
+        // Inline `#[path]` substitutes the directory segment (B4).
+        let graph = build(
+            &[
+                (
+                    "src/lib.rs",
+                    "#[path = \"custom\"]\npub mod outer {\n    #[path = \"engine/parent.rs\"]\n    pub mod parent;\n}\n",
+                ),
+                ("src/custom/engine/parent.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        let edge = graph.edge("src/lib.rs", 3, "parent").unwrap();
+        assert_eq!(edge.targets[0].target, "src/custom/engine/parent.rs");
+        assert_eq!(edge.base, "src/custom");
+        let (plain, _) = graph.path_loads();
+        assert!(plain.contains("src/custom/engine/parent.rs"));
+    }
+
+    #[test]
+    fn graph_marks_conditional_loads() {
+        let graph = build(
+            &[
+                (
+                    "src/lib.rs",
+                    "#[cfg_attr(unix, path = \"mapped.rs\")]\npub mod mapped;\n#[cfg(test)]\npub mod plain;\n",
+                ),
+                ("src/mapped.rs", "pub fn f() {}\n"),
+                ("src/plain.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        let edge = graph.edge("src/lib.rs", 1, "mapped").unwrap();
+        assert!(edge.conditional);
+        assert!(edge.is_path);
+        assert_eq!(edge.targets[0].target, "src/mapped.rs");
+        let edge = graph.edge("src/lib.rs", 3, "plain").unwrap();
+        assert!(edge.conditional);
+        assert!(!edge.is_path);
+        let (plain, conditional) = graph.path_loads();
+        assert!(plain.is_empty());
+        assert!(conditional.contains("src/mapped.rs"));
+        let (unconditional, conditional) = graph.reached_loads();
+        assert!(unconditional.contains("src/lib.rs"));
+        assert!(!unconditional.contains("src/plain.rs"));
+        assert!(conditional.contains("src/mapped.rs"));
+        assert!(conditional.contains("src/plain.rs"));
+    }
+
+    #[test]
+    fn graph_refusals() {
+        // (sources, roots, needle)
+        let missing = |sources: &[(&str, &str)]| {
+            build(sources, &["src/lib.rs"], &[])
+                .unwrap_err()
+                .to_string()
+        };
+        // Ambiguity refuses when reached (E0761).
+        let error = missing(&[
+            ("src/lib.rs", "pub mod x;\n"),
+            ("src/x.rs", "pub fn f() {}\n"),
+            ("src/x/mod.rs", "pub fn f() {}\n"),
+        ]);
+        assert!(error.contains("found at both"), "{error}");
+        // …but records an unprovable edge in dead code (ownership
+        // unknown, ambiguity unchecked: the matcher compares it).
+        let graph = build(
+            &[
+                ("src/dead.rs", "pub mod x;\n"),
+                ("src/x.rs", "pub fn f() {}\n"),
+                ("src/x/mod.rs", "pub fn f() {}\n"),
+            ],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let edge = graph.edge("src/dead.rs", 1, "x").unwrap();
+        assert!(edge.targets.is_empty());
+        // File-backed declarations in blocks refuse when reached.
+        let error = missing(&[("src/lib.rs", "pub fn f() {\n    mod x;\n}\n")]);
+        assert!(error.contains("inside a block"), "{error}");
+        // Tainted directories refuse when reached.
+        let error = missing(&[(
+            "src/lib.rs",
+            "#[cfg_attr(unix, path = \"u\")]\nmod m {\n    mod x;\n}\n",
+        )]);
+        assert!(error.contains("unprovable without its cfg"), "{error}");
+        // A `mod` inside `impl`/`trait`/`extern` never parses, so
+        // the graph reports a parse error, never a resolution refusal.
+        let error = build(
+            &[("src/lib.rs", "struct S;\nimpl S {\n    mod m;\n}\n")],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MoveError::Parse { .. }), "{error}");
+        // Cycles refuse.
+        let error = build(
+            &[
+                ("src/lib.rs", "pub mod a;\n"),
+                ("src/a.rs", "#[path = \"b.rs\"]\npub mod b;\n"),
+                ("src/b.rs", "#[path = \"a.rs\"]\npub mod a;\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("cyclic module load"), "{error}");
+        // Conflicting ownership refuses when consumed (a reached
+        // declaration joining through it); a harmless dual (no
+        // declaration needing ownership) compares instead.
+        let error = build(
+            &[
+                ("src/lib.rs", "pub mod a;\n#[path = \"a.rs\"]\npub mod b;\n"),
+                ("src/a.rs", "pub mod m;\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("conflicting module ownership"), "{error}");
+        build(
+            &[
+                ("src/lib.rs", "pub mod a;\n#[path = \"a.rs\"]\npub mod b;\n"),
+                ("src/a.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        // Stray `#[path]` positions refuse when reached, skip in dead code.
+        let error = missing(&[("src/lib.rs", "#[path = \"x.rs\"]\npub fn f() {}\n")]);
+        assert!(error.contains("outside a module declaration"), "{error}");
+        build(
+            &[("src/dead.rs", "#[path = \"x.rs\"]\npub fn f() {}\n")],
+            &[],
+            &[],
+        )
+        .unwrap();
+        // Escaping and absolute-inline values refuse on use when reached.
+        let error = missing(&[("src/lib.rs", "#[path = \"../../x.rs\"]\nmod m;\n")]);
+        assert!(error.contains("escapes the repository top"), "{error}");
+        let error = missing(&[("src/lib.rs", "#[path = \"/abs\"]\nmod m {\n    mod x;\n}\n")]);
+        assert!(error.contains("absolute #[path] value"), "{error}");
+        let graph = build(
+            &[(
+                "src/dead.rs",
+                "#[path = \"/abs\"]\nmod m {\n    mod x;\n}\n",
+            )],
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(
+            graph
+                .edge("src/dead.rs", 3, "x")
+                .unwrap()
+                .targets
+                .is_empty()
+        );
+        // A direct value beside a `cfg_attr` value refuses when reached.
+        let error = missing(&[(
+            "src/lib.rs",
+            "#[path = \"a.rs\"]\n#[cfg_attr(unix, path = \"b.rs\")]\nmod m;\n",
+        )]);
+        assert!(error.contains("may also be active"), "{error}");
+        // Declared roots must exist; test roots must be roots.
+        let error = build(&[("src/lib.rs", "")], &["src/absent.rs"], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not in the tree"), "{error}");
+        let error = build(&[("src/lib.rs", "")], &["src/lib.rs"], &["src/other.rs"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not a crate root"), "{error}");
+        // Unparseable sources are parse errors, not refusals.
+        let error = build(&[("src/lib.rs", "fn {\n")], &["src/lib.rs"], &[]).unwrap_err();
+        assert!(matches!(error, MoveError::Parse { .. }), "{error}");
+    }
+
+    #[test]
+    fn graph_includes() {
+        // Declarations smuggled through `include!` refuse: the loads
+        // resolve against the includer's base, unmodeled.
+        let error = build(
+            &[
+                ("src/lib.rs", "include!(\"decls.rs\");\n"),
+                ("src/decls.rs", "pub mod x;\n"),
+                ("src/x.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("inside `include!`d file"), "{error}");
+        // Declaration-less and missing targets stay silent.
+        build(
+            &[
+                (
+                    "src/lib.rs",
+                    "include!(\"data.txt\");\ninclude!(\"gone.rs\");\n",
+                ),
+                ("src/data.txt", "just words\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        // Unprovable shapes refuse when reached, skip in dead code.
+        let error = build(
+            &[("src/lib.rs", "include!(concat!(\"x\", \".rs\"));\n")],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("non-literal `include!`"), "{error}");
+        build(
+            &[("src/dead.rs", "include!(concat!(\"x\", \".rs\"));\n")],
+            &[],
+            &[],
+        )
+        .unwrap();
+        // Includes cycle like modules.
+        let error = build(
+            &[
+                ("src/lib.rs", "include!(\"a.rs\");\n"),
+                ("src/a.rs", "include!(\"b.rs\");\n"),
+                ("src/b.rs", "include!(\"a.rs\");\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("cyclic `include!`"), "{error}");
+    }
+
+    #[test]
+    fn graph_defensive_arms_refuse() {
+        // A reached file without proven ownership refuses rather than
+        // guessing a base (invariant: the walk marks every reached
+        // file; the arm backstops construction bugs).
+        let sources: Vec<(String, String)> =
+            vec![("src/x.rs".to_owned(), "pub mod y;\n".to_owned())];
+        let symlinks = HashSet::new();
+        let extra: Vec<String> = Vec::new();
+        let empty = HashSet::new();
+        let input = GraphInput {
+            sources: &sources,
+            extra_paths: &extra,
+            symlinks: &symlinks,
+            explicit_roots: &empty,
+            explicit_test_roots: &empty,
+            rev: "test",
+        };
+        let files: HashSet<String> = ["src/x.rs".to_owned()].into_iter().collect();
+        let texts: HashMap<String, &str> = [("src/x.rs".to_owned(), "pub mod y;\n")]
+            .into_iter()
+            .collect();
+        let mut mods = HashMap::new();
+        let state = WalkState {
+            input: &input,
+            files: &files,
+            texts: &texts,
+            hits: &mut mods,
+            rev: "test",
+        };
+        let parsed: syn::File = syn::parse_file("pub mod y;\n").unwrap();
+        let found = mod_path_hits(&parsed, "src/x.rs", "test").unwrap();
+        let error = state
+            .resolve_hit("src/x.rs", &found.hits[0], None, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cannot prove module ownership"), "{error}");
     }
 }

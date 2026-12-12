@@ -120,19 +120,22 @@ fn toplevel() -> Result<std::path::PathBuf, MoveError> {
     git::repo_toplevel()
 }
 
-/// The `#[path]`-loaded subset of the modified files at `head`.
-fn loaded_roots(
+/// The module graphs of both compared revisions: roots, ownership
+/// and edges for every declaration the proof may resolve.
+fn revision_graphs(
     top: &std::path::Path,
-    revisions: &git::RevisionFiles,
+    base: &str,
     head: &str,
-) -> Result<std::collections::HashSet<String>, MoveError> {
-    let roots: Vec<String> = revisions
-        .base
-        .iter()
-        .filter(|file| revisions.head.iter().any(|held| held.rel == file.rel))
-        .map(|file| file.rel.clone())
-        .collect();
-    git::path_loaded_map(top, head, &roots)
+) -> Result<
+    (
+        p11scope_movecheck::resolve::ModuleGraph,
+        p11scope_movecheck::resolve::ModuleGraph,
+    ),
+    MoveError,
+> {
+    let base_graph = git::revision_graph(top, base)?;
+    let head_graph = git::revision_graph(top, head)?;
+    Ok((base_graph, head_graph))
 }
 
 fn cmd_verify(args: &[String]) -> i32 {
@@ -159,14 +162,15 @@ fn cmd_verify(args: &[String]) -> i32 {
         Ok(revisions) => revisions,
         Err(error) => return report_error(error),
     };
-    let path_loaded = match loaded_roots(&top, &revisions, &head) {
-        Ok(loaded) => loaded,
+    let (base_graph, head_graph) = match revision_graphs(&top, &base, &head) {
+        Ok(graphs) => graphs,
         Err(error) => return report_error(error),
     };
     let options = moves::VerifyOptions {
         base_rev: base,
         head_rev: head,
-        path_loaded,
+        base_graph,
+        head_graph,
     };
     let report = match moves::verify_files(&revisions.base, &revisions.head, &options) {
         Ok(report) => report,
@@ -371,14 +375,15 @@ fn cmd_where(args: &[String]) -> i32 {
         Ok(revisions) => revisions,
         Err(error) => return report_error(error),
     };
-    let path_loaded = match loaded_roots(&top, &revisions, &head) {
-        Ok(loaded) => loaded,
+    let (base_graph, head_graph) = match revision_graphs(&top, &base, &head) {
+        Ok(graphs) => graphs,
         Err(error) => return report_error(error),
     };
     let options = moves::VerifyOptions {
         base_rev: base,
         head_rev: head,
-        path_loaded,
+        base_graph,
+        head_graph,
     };
     let rel = match repo_relative(&top, &opts.positional[0]) {
         Ok(rel) => rel,

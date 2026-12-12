@@ -52,6 +52,9 @@ instead of a git worktree: no worktree or branch is created, and
 §0 hygiene passes vacuously in the export (the MISSING/marker
 assertions are the signal). Export P11_CALL_EXTRACT so the scratch
 run reuses the prebuilt extractor instead of a nested cargo build.
+`--scratch-dir=PATH` plants and runs in a beforehand export (made
+with `git archive HEAD | tar -x -C PATH`) and leaves it behind, so
+the export and the run fit separate bounded calls.
 """
 import json
 import os
@@ -71,6 +74,7 @@ PROBE_ORACLE = f"{LANE}/src/maps_read.rs"
 REPLAY_FILES = (CALLERS, MIRRORS, CHECKER) + ORACLE_TESTS + (PROBE_ORACLE,)
 FACTS = None
 SCRATCH_COPY = False
+SCRATCH_DIR = None
 
 
 def root():
@@ -1074,7 +1078,14 @@ def scratch_worktree(root, prefix):
     the worktree). Returns (workdir, cleanup-thunk). The export has
     no .git, so §0 hygiene passes vacuously in scratch; the
     MISSING/marker assertions are the signal, unaffected by hygiene.
+    Under `--scratch-dir=PATH`, PATH (a clean-HEAD export made
+    beforehand) is planted and run in place and left behind for the
+    caller to remove, so the export and the run fit separate calls.
     """
+    if SCRATCH_COPY and SCRATCH_DIR is not None:
+        assert os.path.isdir(os.path.join(SCRATCH_DIR, "src")), \
+            f"--scratch-dir {SCRATCH_DIR} is not a tree export"
+        return SCRATCH_DIR, lambda: None
     work = tempfile.mkdtemp(prefix=prefix)
     if SCRATCH_COPY:
         archive = subprocess.run(
@@ -1679,10 +1690,12 @@ def run_selected(cwd, selection):
 
 
 def main():
-    global FACTS, SCRATCH_COPY
+    global FACTS, SCRATCH_COPY, SCRATCH_DIR
     cwd = root()
     delta_only = "--delta-only" in sys.argv[1:]
     SCRATCH_COPY = "--scratch-copy" in sys.argv[1:]
+    SCRATCH_DIR = next((a.split("=", 1)[1] for a in sys.argv[1:]
+                        if a.startswith("--scratch-dir=")), None)
     only_spec = next((a.split("=", 1)[1] for a in sys.argv[1:]
                       if a.startswith("--only=")), None)
     facts_arg = next((a.split("=", 1)[1] for a in sys.argv[1:]

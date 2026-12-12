@@ -11,13 +11,20 @@ this table tells it where.
 Each row is `file`, full item path, sha256 of the item's exact token
 stream at base, the ported items it names, and its seam. The
 `caller_map` test resolves every row with a parser — zero or several
-matches is RED — and a reverse walk over the whole base tree proves no
-consumer is omitted: any use of a ported public name outside the four
-defining files must land on a row (exact) or under a test-module row.
+matches is RED — and a reverse walk over the whole base tree checks
+every in-universe consumer is covered: any use of a ported top-level
+public name outside the four defining files must land on a row
+(exact) or under a test-module row. The universe is exactly those
+names: an aliased import, a bare variant use after a variant import,
+or a private item used from a descendant module produces no hit. A
+base-wide audit found no such consumer outside covered scopes (the
+single alias sits in a test module that already has a row), so the
+map is complete at base although the check would not notice one.
 No line pins anywhere: lines rot, item identity does not.
 
-Module rows (`tests`, `stop_latch_tests`,
-`publication_progress_tests`) attest whole test scopes at once; the
+Module rows (`tests`, `stop_latch_tests`) attest whole test scopes
+at once; `publication_progress_tests` is a scaffold module without
+test context, so its members below are attested item by item. The
 anti-blanket rule keeps that covering power on test modules only, so
 every production consumer below is named item by item. Claims name
 idents in the consumer's own tokens — `From` twins resolve by

@@ -48,8 +48,8 @@ reproduction proved against the in-app copies, ready for the
   crate joins the workspace — this lane's base predates it).
 - **Privacy is behavior**: refusals carry finite reason vocabularies
   only — no paths, no errno text, no PID bytes; scratch is zeroed.
-  `api_guards` asserts every refusal `Debug` form is an exact
-  variant name with no `/` or digits.
+  `api_guards` asserts refusal `Debug` forms contain no `/` or
+  ASCII digits; the exact variant-name strings are not pinned.
 - **`ProcPin` stays out**: retained `/proc` pins belong to the
   identity::process port (81-X2), so `RetainedCgroupSource` and
   `acquire_retained_cgroup_sample` remain in-app; the engine ports

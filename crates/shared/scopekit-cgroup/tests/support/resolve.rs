@@ -289,10 +289,52 @@ impl Collector {
         });
     }
 
+    /// True when the attributes carry a positive `test` cfg:
+    /// `#[cfg(test)]`, possibly nested in `all(...)`, but never under
+    /// `not(...)` and never a mere substring (`feature = "latest"`).
+    /// `any(test, ...)` is NOT test context: the item also compiles in
+    /// production. Unparseable predicates fail closed to production —
+    /// an unmarked test item demands exact rows (loud), while a
+    /// mis-marked production item would blanket cover (silent).
     fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
-        attrs
-            .iter()
-            .any(|a| a.path().is_ident("cfg") && a.to_token_stream().to_string().contains("test"))
+        attrs.iter().filter(|a| a.path().is_ident("cfg")).any(|a| {
+            a.parse_args::<syn::Meta>()
+                .is_ok_and(|meta| Self::cfg_positive_test(&meta, true))
+        })
+    }
+
+    fn cfg_positive_test(meta: &syn::Meta, polarity: bool) -> bool {
+        match meta {
+            syn::Meta::Path(path) => polarity && path.is_ident("test"),
+            syn::Meta::NameValue(_) => false,
+            syn::Meta::List(list) => {
+                if list.path.is_ident("not") {
+                    list.parse_args::<syn::Meta>()
+                        .is_ok_and(|inner| Self::cfg_positive_test(&inner, !polarity))
+                } else if list.path.is_ident("all") {
+                    list.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    )
+                    .is_ok_and(|items| {
+                        items
+                            .iter()
+                            .any(|item| Self::cfg_positive_test(item, polarity))
+                    })
+                } else if list.path.is_ident("any") {
+                    list.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    )
+                    .is_ok_and(|items| {
+                        !items.is_empty()
+                            && items
+                                .iter()
+                                .all(|item| Self::cfg_positive_test(item, polarity))
+                    })
+                } else {
+                    false
+                }
+            }
+        }
     }
 
     fn record_ident(&mut self, name: &str) {

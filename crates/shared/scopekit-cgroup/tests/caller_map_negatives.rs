@@ -814,6 +814,31 @@ fn unit_mirrors_top_names_ported_only() {
 }
 
 #[test]
+fn unit_cfg_test_predicate() {
+    let file = resolve_file(
+        "#[cfg(test)] fn a() {}\n\
+         #[cfg(not(test))] fn b() {}\n\
+         #[cfg(feature = \"latest\")] fn c() {}\n\
+         #[cfg(all(test, unix))] fn d() {}\n\
+         #[cfg(any(test, unix))] fn e() {}\n\
+         mod tests { fn f() {} }\n",
+    )
+    .expect("snippet parses");
+    for (name, want) in [
+        ("a", true),
+        ("b", false),
+        ("c", false),
+        ("d", true),
+        ("e", false),
+        ("tests", true),
+        ("tests::f", true),
+    ] {
+        let item = resolve_path(&file, name).expect("resolves");
+        assert_eq!(item.test_context, want, "{name}");
+    }
+}
+
+#[test]
 fn unit_defined_key() {
     assert_eq!(defined_key("user"), "user");
     assert_eq!(defined_key("user()"), "user");

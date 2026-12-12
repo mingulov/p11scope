@@ -3115,6 +3115,8 @@ def main():
     argv = list(sys.argv[1:])
     emit_only = "--emit-records" in argv
     argv = [a for a in argv if a != "--emit-records"]
+    emit_gaps = "--emit-mirror-gaps" in argv
+    argv = [a for a in argv if a != "--emit-mirror-gaps"]
     facts_path = None
     if "--facts" in argv:
         i = argv.index("--facts")
@@ -3141,6 +3143,9 @@ def main():
         ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
     ).stdout.strip()
     failures = []
+    # Typed row-set gap records (Leg A/B stash here; printed under
+    # --emit-mirror-gaps for exact-table sweep decisions).
+    _mirror_gaps = []
 
     def fail(msg):
         failures.append(msg)
@@ -4285,6 +4290,9 @@ def main():
                     fail(f"MIRRORS.toml row {_i}: duplicate old pair "
                          f"{_okey[0]}:{_okey[1]} (first at row "
                          f"{_seen_old[_okey]})")
+                    _mirror_gaps.append(
+                        f"MIRROR-GAP\tdup-old\t{_i}\t{_seen_old[_okey]}\t"
+                        f"{_okey[0]}\t{_okey[1]}")
                 else:
                     _seen_old[_okey] = _i
             if _row.get("copy_file") and _row.get("copy_item"):
@@ -4293,6 +4301,10 @@ def main():
                     fail(f"MIRRORS.toml row {_i}: duplicate copy pair "
                          f"{_ckey[0]}:{_ckey[1]} (first at row "
                          f"{_seen_copy[_ckey]})")
+                    _mirror_gaps.append(
+                        f"MIRROR-GAP\tdup-copy\t{_i}\t"
+                        f"{_seen_copy[_ckey]}\t{LANE_DIR}/{_ckey[0]}\t"
+                        f"{_ckey[1]}")
                 else:
                     _seen_copy[_ckey] = _i
 
@@ -4665,10 +4677,16 @@ def main():
         for (_do, _dc) in sorted(_derived - _rowed):
             fail(f"mirrored pair {_do[0]}:{_do[1]} = "
                  f"{_dc[0]}:{_dc[1]} has no mirrored row")
+            _mirror_gaps.append(
+                f"MIRROR-GAP\tunrowed\t{_do[0]}\t{_do[1]}\t"
+                f"{_dc[0]}\t{_dc[1]}")
         for (_do, _dc) in sorted(_rowed - _derived):
             fail(f"MIRRORS.toml row {_rowed_at[(_do, _dc)]}: "
                  f"mirrored pair {_do[0]}:{_do[1]} = "
                  f"{_dc[0]}:{_dc[1]} is not a pinned verbatim pair")
+            _mirror_gaps.append(
+                f"MIRROR-GAP\trowed-underived\t{_rowed_at[(_do, _dc)]}\t"
+                f"{_do[0]}\t{_do[1]}\t{_dc[0]}\t{_dc[1]}")
 
     # --- 4. set equality on full tuples --------------------------------------
     cited = {}
@@ -5239,6 +5257,11 @@ def main():
                     fail(f"third-party/sibling API-final call at "
                          f"{_path}:{c['line']}: {dotted} (judge: extend "
                          f"RESOLVED_API, or row)")
+
+    if emit_gaps:
+        for _g in sorted(_mirror_gaps):
+            print(_g)
+        print(f"# {len(_mirror_gaps)} mirror gaps", file=sys.stderr)
 
     # --- verdict ------------------------------------------------------------
     if failures:

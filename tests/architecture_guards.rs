@@ -737,76 +737,233 @@ fn movecheck_refusals_guard_detects_planted_violations() {
     );
 }
 
-/// sha256 over the bytes of `architecture/movecheck-refusals.tsv` at the
-/// approved epoch. Keep in sync with SPLIT_REFUSALS_PIN in
-/// `.github/workflows/split-proof.yml`; removals update both pins in the
-/// same commit.
-const MOVECHECK_REFUSALS_EPOCH_SHA256: &str =
-    "7e834f40cdd5c4b5d8080da64f6e82a959d2b818195949bc02ee13b8b4cd729f";
+/// sha256 over the immutable byte epoch of the approved refusal rows.
+/// Keep in sync with SPLIT_REFUSALS_EPOCH_PIN in
+/// `.github/workflows/split-proof.yml`. This pin never changes.
+const MOVECHECK_REFUSALS_EPOCH_PIN: &str =
+    "664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4";
 
-/// Approved allowlist size at the merged-split epoch. Immutable: rows may
-/// only be removed, so the count never grows past this.
+/// sha256 over the current working refusal allowlist. Keep in sync with
+/// SPLIT_REFUSALS_PIN in `.github/workflows/split-proof.yml`; a removal
+/// updates this pin, never the immutable epoch pin.
+const MOVECHECK_REFUSALS_PIN: &str =
+    "664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4";
+
+/// Approved allowlist size at the merged-split epoch.
 const MOVECHECK_REFUSALS_EPOCH_ROWS: usize = 22;
 
-/// Validate the allowlist epoch: `text` hashes to `pin` and holds at most
-/// `MOVECHECK_REFUSALS_EPOCH_ROWS` data rows.
-fn epoch_violations(text: &str, pin: &str) -> Vec<String> {
-    let mut violations = Vec::new();
+fn sha256_hex(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    if hex != pin {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Validate the immutable epoch pin, the working-copy pin, the approved
+/// epoch size, and the working copy's byte-identity-or-strict-subset
+/// relation to the epoch. A subset keeps the epoch row order: this is
+/// stricter than set membership and makes row edits or reorderings loud.
+fn epoch_violations(
+    current_text: &str,
+    epoch_text: &str,
+    current_pin: &str,
+    epoch_pin: &str,
+    expected_epoch_rows: usize,
+) -> Vec<String> {
+    let mut violations = Vec::new();
+    let current_hex = sha256_hex(current_text);
+    if current_hex != current_pin {
         violations.push(format!(
-            "allowlist differs from the pinned epoch (want {pin}, got {hex})"
+            "working allowlist differs from its pin (want {current_pin}, got {current_hex})"
         ));
     }
-    let rows = refusals_data_rows(text).len();
-    if rows > MOVECHECK_REFUSALS_EPOCH_ROWS {
+    let epoch_hex = sha256_hex(epoch_text);
+    if epoch_hex != epoch_pin {
         violations.push(format!(
-            "allowlist grew to {rows} rows (epoch is {}); rows may only be removed",
-            MOVECHECK_REFUSALS_EPOCH_ROWS
+            "immutable epoch differs from its pin (want {epoch_pin}, got {epoch_hex})"
         ));
+    }
+    let epoch_rows: Vec<&str> = refusals_data_rows(epoch_text)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    if epoch_rows.len() != expected_epoch_rows {
+        violations.push(format!(
+            "immutable epoch holds {} rows (want {})",
+            epoch_rows.len(),
+            expected_epoch_rows
+        ));
+    }
+    if current_text == epoch_text {
+        return violations;
+    }
+    let current_rows: Vec<(usize, &str)> = refusals_data_rows(current_text);
+    if current_rows.len() >= epoch_rows.len() {
+        violations.push(format!(
+            "working allowlist is not byte-identical to the epoch and is not a strict subset ({} rows, epoch {})",
+            current_rows.len(),
+            epoch_rows.len()
+        ));
+    }
+    let mut position = 0;
+    for (number, row) in current_rows {
+        let found = epoch_rows
+            .iter()
+            .enumerate()
+            .skip(position)
+            .find_map(|(index, epoch_row)| (*epoch_row == row).then_some(index));
+        match found {
+            Some(index) => position = index + 1,
+            None => violations.push(format!(
+                "line {number}: row is outside the immutable epoch or out of order"
+            )),
+        }
     }
     violations
 }
 
-/// The committed allowlist matches its pinned epoch hash and size.
+/// Both committed refusal files parse: full-length unique SHAs, known
+/// refusal kinds, `path:line` proofs.
 #[test]
-fn movecheck_refusals_epoch_is_pinned() {
+fn movecheck_refusals_epoch_files_are_consistent() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(root.join("architecture/movecheck-refusals.tsv"))
+    for file in [
+        "architecture/movecheck-refusals.tsv",
+        "architecture/movecheck-refusals-epoch.tsv",
+    ] {
+        let text = std::fs::read_to_string(root.join(file))
+            .unwrap_or_else(|error| panic!("cannot read {file}: {error}"));
+        let violations = refusals_violations(&text);
+        assert!(
+            violations.is_empty(),
+            "{file} is inconsistent:\n{}",
+            violations.join("\n")
+        );
+    }
+}
+
+/// The committed working allowlist matches its pin and is byte-identical
+/// to the pinned immutable epoch or a strict subset of its exact rows.
+#[test]
+fn movecheck_refusals_epoch_is_pinned_and_shrink_only() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let current = std::fs::read_to_string(root.join("architecture/movecheck-refusals.tsv"))
         .expect("cannot read architecture/movecheck-refusals.tsv");
-    let violations = epoch_violations(&text, MOVECHECK_REFUSALS_EPOCH_SHA256);
+    let epoch = std::fs::read_to_string(root.join("architecture/movecheck-refusals-epoch.tsv"))
+        .expect("cannot read architecture/movecheck-refusals-epoch.tsv");
+    let violations = epoch_violations(
+        &current,
+        &epoch,
+        MOVECHECK_REFUSALS_PIN,
+        MOVECHECK_REFUSALS_EPOCH_PIN,
+        MOVECHECK_REFUSALS_EPOCH_ROWS,
+    );
     assert!(
         violations.is_empty(),
-        "movecheck-refusals.tsv left its epoch:\n{}",
+        "movecheck refusal rows left their epoch:\n{}",
         violations.join("\n")
     );
 }
 
+/// The workflow carries the same immutable epoch pin and working-copy pin
+/// as this guard, so a pin edit cannot drift between the two consumers.
 #[test]
-fn movecheck_refusals_epoch_detects_drift_and_growth() {
+fn movecheck_refusals_workflow_pins_match() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(root.join("architecture/movecheck-refusals.tsv"))
-        .expect("cannot read architecture/movecheck-refusals.tsv");
-    assert_eq!(
-        epoch_violations(&text, &"0".repeat(64)),
-        vec![format!(
-            "allowlist differs from the pinned epoch (want {}, got {})",
-            "0".repeat(64),
-            MOVECHECK_REFUSALS_EPOCH_SHA256
-        )]
-    );
-    let mut grown = text.clone();
-    for index in 0..3 {
-        grown.push_str(&format!(
-            "{index:040x}\tinline module inner attributes\ttmp/proof.md:1\n"
-        ));
+    let workflow = std::fs::read_to_string(root.join(".github/workflows/split-proof.yml"))
+        .expect("cannot read .github/workflows/split-proof.yml");
+    for (name, pin) in [
+        ("SPLIT_REFUSALS_EPOCH_PIN", MOVECHECK_REFUSALS_EPOCH_PIN),
+        ("SPLIT_REFUSALS_PIN", MOVECHECK_REFUSALS_PIN),
+    ] {
+        assert!(
+            workflow.contains(&format!("{name}: {pin}")),
+            "split-proof.yml does not pin {name} to {pin}"
+        );
     }
-    let grown_violations = epoch_violations(&grown, MOVECHECK_REFUSALS_EPOCH_SHA256);
+}
+
+#[test]
+fn movecheck_refusals_epoch_detects_pin_and_subset_drift() {
+    let sha1 = "1000000000000000000000000000000000000000";
+    let sha2 = "2000000000000000000000000000000000000000";
+    let sha3 = "3000000000000000000000000000000000000000";
+    let foreign = "4000000000000000000000000000000000000000";
+    let kind = "inline module inner attributes";
+    let row1 = format!("{sha1}\t{kind}\ttmp/proof.md:1");
+    let row2 = format!("{sha2}\t{kind}\ttmp/proof.md:2");
+    let row3 = format!("{sha3}\t{kind}\ttmp/proof.md:3");
+    let foreign_row = format!("{foreign}\t{kind}\ttmp/proof.md:4");
+    let epoch = format!("# epoch\n{row1}\n{row2}\n{row3}\n");
+    let epoch_pin = sha256_hex(&epoch);
+
+    let exact = epoch.clone();
     assert!(
-        grown_violations
+        epoch_violations(&exact, &epoch, &sha256_hex(&exact), &epoch_pin, 3).is_empty(),
+        "the byte-identical epoch must be accepted"
+    );
+
+    let subset = format!("# changed comment\n{row1}\n{row3}\n");
+    assert!(
+        epoch_violations(&subset, &epoch, &sha256_hex(&subset), &epoch_pin, 3).is_empty(),
+        "removing a row in order must be accepted"
+    );
+
+    let replaced = format!("# epoch\n{row1}\n{foreign_row}\n{row3}\n");
+    let replaced_violations = epoch_violations(&replaced, &epoch, &sha256_hex(&replaced), &epoch_pin, 3);
+    assert!(
+        replaced_violations
             .iter()
-            .any(|v| v == "allowlist grew to 25 rows (epoch is 22); rows may only be removed"),
-        "grown allowlist must report growth: {grown_violations:?}"
+            .any(|line| line.contains("not a strict subset")),
+        "a same-count replacement must fail even when pins are updated: {replaced_violations:?}"
+    );
+    assert!(
+        replaced_violations
+            .iter()
+            .any(|line| line.contains("outside the immutable epoch")),
+        "a replacement row must be named as foreign: {replaced_violations:?}"
+    );
+
+    let smaller_replacement = format!("# epoch\n{foreign_row}\n{row3}\n");
+    let smaller_violations = epoch_violations(
+        &smaller_replacement,
+        &epoch,
+        &sha256_hex(&smaller_replacement),
+        &epoch_pin,
+        3,
+    );
+    assert!(
+        smaller_violations
+            .iter()
+            .any(|line| line.contains("outside the immutable epoch")),
+        "a foreign row must fail even when the count shrinks: {smaller_violations:?}"
+    );
+
+    let reordered_subset = format!("# epoch\n{row2}\n{row1}\n");
+    let reordered_violations = epoch_violations(
+        &reordered_subset,
+        &epoch,
+        &sha256_hex(&reordered_subset),
+        &epoch_pin,
+        3,
+    );
+    assert!(
+        reordered_violations
+            .iter()
+            .any(|line| line.contains("out of order")),
+        "row order must stay anchored to the epoch: {reordered_violations:?}"
+    );
+
+    let wrong_pin_violations = epoch_violations(&exact, &epoch, &"0".repeat(64), &epoch_pin, 3);
+    assert!(
+        wrong_pin_violations
+            .iter()
+            .any(|line| line.contains("working allowlist differs from its pin")),
+        "a wrong working-copy pin must fail: {wrong_pin_violations:?}"
+    );
+    let wrong_epoch_violations = epoch_violations(&exact, &epoch, &sha256_hex(&exact), &"0".repeat(64), 3);
+    assert!(
+        wrong_epoch_violations
+            .iter()
+            .any(|line| line.contains("immutable epoch differs from its pin")),
+        "a wrong epoch pin must fail: {wrong_epoch_violations:?}"
     );
 }

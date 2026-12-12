@@ -5094,7 +5094,7 @@ mod tests {
     fn redirect_interp(bytes: &mut [u8], target: &str) {
         let (_, off, len, entry) = interp_path_of(bytes);
         assert!(
-            target.len() + 1 <= len,
+            target.len() < len,
             "the {}-byte redirect fits the {}-byte interpreter field: {target}",
             target.len() + 1,
             len,

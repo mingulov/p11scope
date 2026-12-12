@@ -1103,14 +1103,16 @@ M = [
      "schema = 4\n",
      "schema = 3\n",
      ["schema != 4"]),
-    # M31: recorded copy_hash nibble flip (verbatim intact: only
-    # the copy-hash assert kills it).
+    # M31: recorded copy_hash nibble flip on the otherwise
+    # untouched row 48 (verbatim intact: only the copy-hash assert
+    # kills it; row 2's copy lines are consumed by M04/M05 and its
+    # "row 2" marker is masked by M10's "row 25").
     ("M31", MIRRORS,
-     'copy_item = "oracle::parse_maps"\n'
-     'copy_hash = "9360bf2da593a848e5a9c2d917ce579dd34d17224f619d4ea9e4a3d47073cf34"\n',
-     'copy_item = "oracle::parse_maps"\n'
-     'copy_hash = "8360bf2da593a848e5a9c2d917ce579dd34d17224f619d4ea9e4a3d47073cf34"\n',
-     ["content drift", "row 2"]),
+     'copy_item = "oracle::parse_user_ns_link"\n'
+     'copy_hash = "dd0b5cfd0e291eb5f985fe96044de3d0a7799fa062e7a35b57e7d9dd3ed5e8d3"\n',
+     'copy_item = "oracle::parse_user_ns_link"\n'
+     'copy_hash = "cd0b5cfd0e291eb5f985fe96044de3d0a7799fa062e7a35b57e7d9dd3ed5e8d3"\n',
+     ["content drift", "row 48"]),
 ]
 
 # Typed row-set batch: delete/duplicate/rename-row mutants decided

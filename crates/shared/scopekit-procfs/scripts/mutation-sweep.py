@@ -38,7 +38,7 @@ deltas: baseline+dump, D, D1F, D2F, D2G, Q, M, S2, E, C);
 `--skip-src` skips batch S on a dirty tree. Exit 0 iff every mutant
 is red.
 Round-1 additions: M gains MIRRORS identity mutants (M08 port-file
-relocation, M09 same-name relocation, M10 old_line skew, M11 kind
+relocation, M09 wrong-file relocation, M10 old-hash flip, M11 kind
 drift, M12 copy content drift); O is the oracle-pin batch (wrong
 file, bad line, non-canonical form); T gains the §6a port-table
 drop (T16) and a DEVTOOLS count drift (T17). `--only=A,B:i-j,C`
@@ -1007,27 +1007,32 @@ M = [
      "",
      ["without copy"]),
     ("M06", MIRRORS,
-     'copy_item = "oracle::mapped_path"\nstate = "mirrored"',
-     'copy_item = "oracle::mapped_path"\nstate = "switched"',
+     'copy_item = "oracle::mapped_path"\ncopy_hash = "098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078"\nstate = "mirrored"',
+     'copy_item = "oracle::mapped_path"\ncopy_hash = "098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078"\nstate = "switched"',
      ["still present", "mapped_path"]),
     ("M07", MIRRORS,
-     'copy_item = "oracle::parse_task_start"\nstate = "mirrored"',
-     'copy_item = "oracle::parse_task_start"\nstate = "blocke"',
+     'copy_item = "oracle::parse_task_start"\ncopy_hash = "71798e2e232d9669a8656cb39e2b925ef1456379502a6f60e9a4177968eddeea"\nstate = "mirrored"',
+     'copy_item = "oracle::parse_task_start"\ncopy_hash = "71798e2e232d9669a8656cb39e2b925ef1456379502a6f60e9a4177968eddeea"\nstate = "blocke"',
      ["bad state", "blocke"]),
     ("M08", MIRRORS,
-     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MountinfoBound"\nold_line = 244\n',
-     'old_file = "crates/shared/scopekit-procfs/src/mountinfo.rs"\nitem = "MountinfoBound"\nold_line = 244\n',
+     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MountinfoBound"\nold_hash = "31c4078ba5ee01ff0be61c4778fe8ece57715af599117b10b6a3bdec9c264eda"\n',
+     'old_file = "crates/shared/scopekit-procfs/src/mountinfo.rs"\nitem = "MountinfoBound"\nold_hash = "31c4078ba5ee01ff0be61c4778fe8ece57715af599117b10b6a3bdec9c264eda"\n',
      ["inside the beside crate", "row 17"]),
+    # M09: the row's file moves to product code without the item
+    # (the skip.rs twin is token-identical, so it cannot stand in:
+    # relocation between verbatim twins is accepted by design — the
+    # frozen copy matches both — and documented in the report).
     ("M09", MIRRORS,
-     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MAPS_CEILING_REASON"\nold_line = 30\n',
-     'old_file = "src/records/skip.rs"\nitem = "MAPS_CEILING_REASON"\nold_line = 30\n',
-     ["pinned at line 30 but defines at 27", "row 8"]),
+     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MAPS_CEILING_REASON"\nold_hash = "73a048a2a05b6d23f569132364bab180240570891b6c7a23b16142eb459f9f87"\n',
+     'old_file = "src/timing.rs"\nitem = "MAPS_CEILING_REASON"\nold_hash = "73a048a2a05b6d23f569132364bab180240570891b6c7a23b16142eb459f9f87"\n',
+     ["resolves 0x", "row 8"]),
     ("M10", MIRRORS,
-     'item = "overlay_row_for"\nold_line = 1002\n',
-     'item = "overlay_row_for"\nold_line = 1003\n',
-     # §3f localizes the stale row line; the line-free pin for the
-     # same item stays green (no agreement to disagree with).
-     ["defines at 1002", "row 25"]),
+     'item = "overlay_row_for"\nold_hash = "616c68f11e3b7733e41a0a6273b784f46fd73ce9f51305eea2eb63bc4de17529"\n',
+     'item = "overlay_row_for"\nold_hash = "716c68f11e3b7733e41a0a6273b784f46fd73ce9f51305eea2eb63bc4de17529"\n',
+     # §3f compares the recorded old hash against the recomputed
+     # span hash; one flipped nibble drifts (the copy side, whose
+     # own recorded hash still matches, reports no drift).
+     ["content drift", "row 25"]),
     ("M11", MIRRORS,
      'copy_item = "oracle_read::MountinfoStep"\n',
      'copy_item = "oracle_read::mountinfo_stop_parks"\n',
@@ -1059,9 +1064,8 @@ O = [
      "file=src/discovery/retained_member.rs item=open_proc_dir",
      "file=src/process.rs item=open_proc_dir",
      ["unresolved", "open_proc_dir"]),
-    # O05a/b: shape offset slid out of THE item into another
-    # same-named span (a test double): member 1 -> 444 (line 697),
-    # task 1 -> 294 (line 902).
+    # O05a/b: shape offset slid outside the item span: member
+    # 1 -> 444 (line 697), task 1 -> 294 (line 902).
     ("O05a", f"{LANE}/tests/differential_status.rs",
      "item=OsExitIo::member_tgid "
      "hash=873219cb468958572ec307a515fd9c0f8c27bf74f6d0e22c6a01724d94c4a367 "
@@ -1604,6 +1608,32 @@ def batch_src2(root):
         with open(fp, "a", encoding="utf-8") as fh:
             fh.write("// oracle-pin: file=src/timing.rs "
                      "item=sweep_amb_zz hash=" + "0" * 64 + "\n")
+        # P-mirror-dup: a MIRRORS row naming the ambiguous path
+        # above (blocked: no copy claim, old side only). The dummy
+        # hash never reads: several-matches fires first.
+        fp = os.path.join(work, f"{LANE}/MIRRORS.toml")
+        with open(fp, encoding="utf-8") as fh:
+            mtext = fh.read()
+        assert "\n[[mirrors]]\n" in mtext, "S2 mirror-dup anchor moved"
+        if not mtext.endswith("\n"):
+            mtext += "\n"
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(mtext + "\n[[mirrors]]\n"
+                     "# sweep probe: duplicate-path control (P-mirror-dup)\n"
+                     'old_file = "src/timing.rs"\n'
+                     'item = "sweep_amb_zz"\n'
+                     'old_hash = "' + "0" * 64 + '"\n'
+                     'state = "blocked"\n')
+        # P-mirror-oldlit: one literal char inside a MIRRORS-rowed
+        # old span (checker row 8). Fresh extraction re-resolves;
+        # the recorded old hash must drift.
+        fp = os.path.join(work, "src/discovery/scan/acquire.rs")
+        text = open(fp, encoding="utf-8").read()
+        old = '"capture /proc maps byte ceiling reached;'
+        assert text.count(old) == 1, "S2 mirror-oldlit anchor moved"
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(
+                old, '"capture /proc maps byte ceiling reacheD;'))
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"
@@ -1679,11 +1709,18 @@ def batch_src2(root):
         assert any("resolves 2x" in ln and ": pin " in ln
                    for ln in out.splitlines()), \
             "batch S2: no amb-pin red"
-        print("batch S2: 49 red + 6 absence (6 old + 19 top-level "
+        assert any("resolves 2x" in ln and "old item " in ln
+                   and "sweep_amb_zz" in ln
+                   for ln in out.splitlines()), \
+            "batch S2: no mirror-dup red"
+        assert any("content drift" in ln and "MIRRORS.toml row 8:" in ln
+                   for ln in out.splitlines()), \
+            "batch S2: no mirror-oldlit red"
+        print("batch S2: 51 red + 6 absence (6 old + 19 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
               "§6a stale + 2 cfg-product + 3 attr-product + "
-              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 1 fail-only + "
-              "4 cfg-absence + 1 attr-absence)", flush=True)
+              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 2 mirror + "
+              "1 fail-only + 4 cfg-absence + 1 attr-absence)", flush=True)
     finally:
         cleanup()
         shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),

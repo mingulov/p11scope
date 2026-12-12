@@ -2462,6 +2462,68 @@ def token_hash(tokens):
     return h.hexdigest()
 
 
+# ONE exact resolver for every layer: a (file, full-path) pair names
+# THE item only when the parser reports exactly one def with that
+# path in that file. Bare names, suffixes, regexes and substrings
+# never resolve here. Module-level (not nested) so the totality
+# self-check and the L1 unit probe can import it; every `resolve_*`
+# call site in this file targets this function and nothing else.
+def resolve_item_identity(facts_map, path, segs):
+    """Exact full-path def lookup: None (file unknown), [] / [d] / [...]."""
+    fe = facts_map.get(path)
+    if fe is None:
+        return None
+    return [d for d in fe.get("defs", [])
+            if (d.get("path") or [d.get("name", "")]) == segs]
+
+
+def _check_row_enclosing(facts_by_path, fail, p, lno, sym, rowno):
+    # L1: the row's (file, line) locates the enclosing item through
+    # the parser; the row sym must name it. A fn line carries the
+    # fn's path tail, anything else `<top>` — the same contract the
+    # §4 records keep via FileModel, so a row can never sit on a
+    # regex/parser divergence (22214 such lines exist tree-wide;
+    # zero are rowed). Files outside the facts belong to §4 (EXTRA),
+    # not to this check. Deliberately a span *search*, not a path
+    # resolution: same-path twins in disjoint spans (trait impls
+    # sharing a method name, `#[cfg]` pairs) are disambiguated by
+    # line, so this function never calls the resolver.
+    where = f"CALLERS.md:{rowno}"
+    fe = facts_by_path.get(p)
+    if fe is None:
+        return
+    cands = [d for d in fe.get("defs", [])
+             if isinstance(d.get("span"), dict)
+             and d["span"].get("start_line", 1) <= lno
+             <= d["span"].get("end_line", -1)]
+    if not cands:
+        if sym != "<top>":
+            fail(f"{where}: row {p}:{lno} sym `{sym}` but the "
+                 f"parser finds no enclosing item")
+        return
+
+    def _width(d):
+        s = d["span"]
+        return s.get("end_line", -1) - s.get("start_line", 1)
+
+    width = min(_width(d) for d in cands)
+    narrow = [d for d in cands if _width(d) == width]
+    if len(narrow) > 1:
+        fail(f"{where}: row {p}:{lno} sits in {len(narrow)} "
+             f"same-span items (ambiguous)")
+        return
+    deep = narrow[0]
+    tail = (deep.get("path") or [deep.get("name", "")])[-1]
+    if deep.get("kind") == "fn":
+        if tail != sym:
+            fail(f"{where}: row {p}:{lno} sym `{sym}` disagrees "
+                 f"with parser enclosing `{tail}`")
+    elif sym != "<top>":
+        fail(f"{where}: row {p}:{lno} sym `{sym}` is inside "
+             f"{deep.get('kind')} `{tail}`, not a fn "
+             f"(want `<top>`)")
+
+
 def in_test_span(spans_by_file, path, lno):
     """Exact-layer test lookup from the extractor's `test_spans`.
     Files without facts fail closed to product (loud via rows)."""
@@ -3382,20 +3444,9 @@ def main():
             facts_by_path[f["path"]] = f
 
     # --- item-identity family (rows, pins, headers) ------------------------
-    # ONE exact resolver for all three layers: a (file, full-path)
-    # pair names THE item only when the parser reports exactly one
-    # def with that path in that file. Bare names, suffixes, regexes
-    # and substrings never resolve here (round 2). §3f keeps its own
-    # suffix resolver: schema-2 rows record bare old items and its
-    # verdicts are verified green; unifying it is a schema migration,
-    # not this fix.
-    def resolve_item_identity(facts_map, path, segs):
-        """Exact full-path def lookup: None (file unknown), [] / [d] / [...]."""
-        fe = facts_map.get(path)
-        if fe is None:
-            return None
-        return [d for d in fe.get("defs", [])
-                if (d.get("path") or [d.get("name", "")]) == segs]
+    # `resolve_item_identity` and `_check_row_enclosing` live at
+    # module level (shared with the totality self-check and the L1
+    # unit probe); the cached readers below stay nested (root/fail).
 
     _file_lines_cache: dict[str, list] = {}
 
@@ -3403,7 +3454,8 @@ def main():
         lines = _file_lines_cache.get(path)
         if lines is None:
             try:
-                with open(os.path.join(root, path)) as _f:
+                with open(os.path.join(root, path), encoding="utf-8",
+                            errors="replace") as _f:
                     lines = _f.read().split("\n")
             except OSError:
                 fail(f"{where}: cannot read {path}")
@@ -3429,47 +3481,6 @@ def main():
             return None
         return "\n".join(lines[start - 1:end])
 
-    def _check_row_enclosing(p, lno, sym, rowno):
-        # L1: the row's (file, line) resolves through the parser to
-        # the enclosing item; the row sym must name it. A fn line
-        # carries the fn's path tail, anything else `<top>` — the
-        # same contract the §4 records keep via FileModel, so a row
-        # can never sit on a regex/parser divergence (22214 such
-        # lines exist tree-wide; zero are rowed). Files outside the
-        # facts belong to §4 (EXTRA), not to this check.
-        where = f"CALLERS.md:{rowno}"
-        fe = facts_by_path.get(p)
-        if fe is None:
-            return
-        cands = [d for d in fe.get("defs", [])
-                 if isinstance(d.get("span"), dict)
-                 and d["span"].get("start_line", 1) <= lno
-                 <= d["span"].get("end_line", -1)]
-        if not cands:
-            if sym != "<top>":
-                fail(f"{where}: row {p}:{lno} sym `{sym}` but the "
-                     f"parser finds no enclosing item")
-            return
-        def _width(d):
-            s = d["span"]
-            return s.get("end_line", -1) - s.get("start_line", 1)
-
-        width = min(_width(d) for d in cands)
-        narrow = [d for d in cands if _width(d) == width]
-        if len(narrow) > 1:
-            fail(f"{where}: row {p}:{lno} sits in {len(narrow)} "
-                 f"same-span items (ambiguous)")
-            return
-        deep = narrow[0]
-        tail = (deep.get("path") or [deep.get("name", "")])[-1]
-        if deep.get("kind") == "fn":
-            if tail != sym:
-                fail(f"{where}: row {p}:{lno} sym `{sym}` disagrees "
-                     f"with parser enclosing `{tail}`")
-        elif sym != "<top>":
-            fail(f"{where}: row {p}:{lno} sym `{sym}` is inside "
-                 f"{deep.get('kind')} `{tail}`, not a fn "
-                 f"(want `<top>`)")
     # Exact-layer test lookup from the extractor's `test_spans`
     # (records carry their own `test_context`).
     spans_by_file: dict[str, list] = {}
@@ -3782,7 +3793,9 @@ def main():
     # --- 0. base SHA + hygiene -------------------------------------------
     callers_path = os.path.join(root, CALLERS)
     try:
-        callers_text = open(callers_path).read()
+        with open(callers_path, encoding="utf-8",
+                  errors="replace") as _cf:
+            callers_text = _cf.read()
     except OSError:
         print(f"FATAL: cannot read {CALLERS}")
         return 2
@@ -4004,7 +4017,8 @@ def main():
     lane_src = LANE_DIR + "/src/"
     for p, lno, sym, kind, target, testtup, disp, _owner, _reason, rowno in site_rows:
         if facts is not None:
-            _check_row_enclosing(p, lno, sym, rowno)
+            _check_row_enclosing(facts_by_path, fail, p, lno, sym,
+                                 rowno)
         full = os.path.join(root, p)
         raw_line = ""
         if os.path.isfile(full):
@@ -4066,9 +4080,15 @@ def main():
             # skip past a sibling check on the same row).
             if facts is None:
                 continue
-            _tdefs = [(fp, d) for fp, fe in sorted(test_facts.items())
-                      for d in fe.get("defs", [])
-                      if d.get("name") == t and d.get("kind") == "fn"]
+            # The file search stays (rows name tests without a
+            # file), but each file resolves through the ONE exact
+            # function; exactly one `fn` hit across all files wins.
+            _tdefs = []
+            for _fp in sorted(test_facts):
+                for _d in resolve_item_identity(
+                        test_facts, _fp, [t]) or []:
+                    if _d.get("kind") == "fn":
+                        _tdefs.append((_fp, _d))
             if not _tdefs:
                 fail(f"CALLERS.md:{rowno}: test `{t}` not found in "
                      f"differential_*.rs")
@@ -4205,17 +4225,19 @@ def main():
 
     # --- 3f. MIRRORS.toml resolution ----------------------------------------
     # A row is anchored only when the named file holds THE item, not a
-    # same-named item: the old item resolves exactly once in `old_file`,
-    # its keyword line equals `old_line`, its kind matches the copy's,
-    # and both spans lex to the same normalized token stream
-    # (`rust_item_tokens`: comments stripped, visibility dropped,
-    # trailing commas normalized). `old_file` must be product code:
-    # lane, test, and devtools paths are refused outright, so a row
-    # relocated into the beside port can never resolve green. Copies
-    # must live in the lane's tests. Delta ids check against CALLERS.md.
+    # same-named item: each side carries (file, full item path, sha256
+    # of the normalized token stream, literals included) and resolves
+    # through the ONE exact function (zero or several matches fail);
+    # recorded hashes must equal recomputed hashes, the copy kind must
+    # match the old kind, and both spans must lex to the same
+    # normalized token stream. No line pins anywhere in this section.
+    # `old_file` must be product code: lane, test, and devtools paths
+    # are refused outright, so a row relocated into the beside port
+    # can never resolve green. Copies must live in the lane's tests.
+    # Delta ids check against CALLERS.md.
     MIRROR_KEYS = frozenset({
-        "old_file", "item", "old_line", "copy_file", "copy_item", "live",
-        "recorded", "pinned", "deltas", "state",
+        "old_file", "item", "old_hash", "copy_file", "copy_item",
+        "copy_hash", "live", "recorded", "pinned", "deltas", "state",
     })
     mirrors_path = os.path.join(root, LANE_DIR, "MIRRORS.toml")
     try:
@@ -4225,26 +4247,14 @@ def main():
         fail(f"cannot read {LANE_DIR}/MIRRORS.toml: {_e}")
         mdoc = None
     if mdoc is not None:
-        if mdoc.get("schema") != 2:
-            fail("MIRRORS.toml: schema != 2")
+        if mdoc.get("schema") != 3:
+            fail("MIRRORS.toml: schema != 3")
         if mdoc.get("crate") != "scopekit-procfs":
             fail("MIRRORS.toml: crate != scopekit-procfs")
         mrows = mdoc.get("mirrors", [])
         if not isinstance(mrows, list) or not mrows:
             fail("MIRRORS.toml: no [[mirrors]] rows")
             mrows = []
-
-        def resolve_defs(facts_map, path, item):
-            segs = item.split("::")
-            hits = []
-            f = facts_map.get(path)
-            if f is None:
-                return hits
-            for _d in f.get("defs", []):
-                dp = _d.get("path", [_d.get("name", "")])
-                if dp[-len(segs):] == segs:
-                    hits.append(_d)
-            return hits
 
         def _old_path_refusal(path):
             # Old items are product code: the beside port, test files,
@@ -4306,29 +4316,43 @@ def main():
             if not _old or not _item:
                 fail(f"MIRRORS.toml row {_i}: missing old_file/item")
                 continue
-            _line = _row.get("old_line")
-            if type(_line) is not int or _line <= 0:
-                fail(f"MIRRORS.toml row {_i}: bad old_line {_line!r}")
+            _segs = _item.split("::")
+            if not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s)
+                       for s in _segs):
+                fail(f"MIRRORS.toml row {_i}: bad old item {_item!r}")
+                continue
+            _ohash = _row.get("old_hash")
+            if not isinstance(_ohash, str) or \
+                    not re.fullmatch(r"[0-9a-f]{64}", _ohash):
+                fail(f"MIRRORS.toml row {_i}: bad old_hash")
                 continue
             _refusal = _old_path_refusal(_old)
             if _refusal is not None:
                 fail(f"MIRRORS.toml row {_i}: old_file {_old} {_refusal}")
             if facts is None:
                 continue
-            _hits = resolve_defs(prod_facts, _old, _item)
-            _old_def = _hits[0] if len(_hits) == 1 else None
-            if len(_hits) != 1:
+            _hits = resolve_item_identity(prod_facts, _old, _segs)
+            _old_def = None
+            if _hits is None:
+                fail(f"MIRRORS.toml row {_i}: old file {_old} not in "
+                     f"extractor facts")
+            elif len(_hits) != 1:
                 fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
                      f"resolves {len(_hits)}x (want exactly once)")
             else:
-                if _hits[0].get("keyword_line") != _line:
-                    fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
-                         f"pinned at line {_line} but defines at "
-                         f"{_hits[0].get('keyword_line')} (relocated?)")
+                _old_def = _hits[0]
                 if is_test_file(_old) or \
                         _hits[0].get("test_context") is True:
                     fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
                          f"is test code")
+                _otext = _span_text(_old, _hits[0].get("span"),
+                                    f"MIRRORS.toml row {_i}")
+                if _otext is not None:
+                    _ocur = token_hash(rust_item_tokens(_otext))
+                    if _ocur != _ohash:
+                        fail(f"MIRRORS.toml row {_i}: old item "
+                             f"{_old}:{_item} content drift (recorded "
+                             f"{_ohash[:16]} vs current {_ocur[:16]})")
             if _state == "blocked":
                 # Blocked: the old presence above is pinned, but no
                 # verbatim-copy claim is made (the row comment records
@@ -4357,15 +4381,31 @@ def main():
             if not _cf or not _ci:
                 fail(f"MIRRORS.toml row {_i}: copy row without copy_file/item")
                 continue
-            _chits = resolve_defs(test_facts, _cpath, _ci)
+            _csegs = _ci.split("::")
+            if not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s)
+                       for s in _csegs):
+                fail(f"MIRRORS.toml row {_i}: bad copy item {_ci!r}")
+                continue
+            _chits = resolve_item_identity(test_facts, _cpath, _csegs)
             if _state == "switched":
+                # Absence is the claim; no hash applies to a removed
+                # copy (a recorded copy_hash, if any, is ignored).
                 if _chits:
                     fail(f"MIRRORS.toml row {_i} ({_item}): switched copy "
                          f"still present")
                 continue
+            if _chits is None:
+                fail(f"MIRRORS.toml row {_i}: copy file {_cpath} not in "
+                     f"extractor facts")
+                continue
             if len(_chits) != 1:
                 fail(f"MIRRORS.toml row {_i}: copy item {_cpath}:{_ci} "
                      f"resolves {len(_chits)}x (want exactly once)")
+                continue
+            _chash = _row.get("copy_hash")
+            if not isinstance(_chash, str) or \
+                    not re.fullmatch(r"[0-9a-f]{64}", _chash):
+                fail(f"MIRRORS.toml row {_i}: bad copy_hash")
                 continue
             if _old_def is not None and \
                     _chits[0].get("kind") != _old_def.get("kind"):
@@ -4373,6 +4413,14 @@ def main():
                      f"{_old_def.get('kind')} vs copy "
                      f"{_chits[0].get('kind')})")
             if _old_def is not None:
+                _ctext = _span_text(_cpath, _chits[0].get("span"),
+                                    f"MIRRORS.toml row {_i}")
+                if _ctext is not None:
+                    _ccur = token_hash(rust_item_tokens(_ctext))
+                    if _ccur != _chash:
+                        fail(f"MIRRORS.toml row {_i}: copy item "
+                             f"{_cpath}:{_ci} content drift (recorded "
+                             f"{_chash[:16]} vs current {_ccur[:16]})")
                 _check_mirror_content(f"MIRRORS.toml row {_i}", _old,
                                       _old_def, _cpath, _chits[0])
 
@@ -4385,7 +4433,7 @@ def main():
         # token stream must hash to the recorded freeze hash
         # (`rust_item_tokens`, the §3f normalization: comments,
         # whitespace, visibility and trailing commas are not identity).
-        # A shape group additionally freezes one line: the offset above
+        # A shape group additionally freezes one line: the offset below
         # the keyword line whose line tokens must hash equal (shape pins
         # are line-positional by design: reflow above the shape line
         # means re-freezing the pin). There is no pin↔MIRRORS value
@@ -4401,7 +4449,8 @@ def main():
         _pin_count = 0
         for _pf in _pin_files:
             try:
-                with open(os.path.join(root, _pf)) as _f:
+                with open(os.path.join(root, _pf), encoding="utf-8",
+                            errors="replace") as _f:
                     _plines = _f.read().split("\n")
             except OSError:
                 fail(f"oracle pins: cannot read {_pf}")

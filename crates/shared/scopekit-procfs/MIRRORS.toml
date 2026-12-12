@@ -3,11 +3,13 @@
 #
 # Mirror contract for `scopekit-procfs`: one row per old item the crate
 # replaces that has a frozen copy. Checked by
-# `scripts/check-callers.py` §3f (schema 2): a row is anchored only
-# when the named file holds THE item — the old item resolves exactly
-# once in `old_file`, its keyword line equals `old_line`, its kind
-# matches the copy's, and its token stream (comments stripped,
-# visibility dropped, trailing commas normalized) equals the copy's.
+# `scripts/check-callers.py` §3f (schema 3): each side carries
+# (file, full item path, sha256 of the normalized token stream) and
+# resolves through the ONE exact function (zero or several matches
+# fail); recorded hashes must equal recomputed hashes, the copy
+# kind must match the old kind, and both spans must lex to the same
+# normalized token stream (comments stripped, visibility dropped,
+# trailing commas normalized — literals included). No line pins.
 # `old_file` must be product code (no lane, test, or devtools paths).
 # Ported items without rows (no frozen copy yet) fail as missing-row
 # until the lane freezes a verbatim oracle and adds the row; see the
@@ -18,7 +20,7 @@
 # test crate without breaking the build; needs a mirror-lane
 # contract decision. See the row comment.)
 
-schema = 2
+schema = 3
 crate = "scopekit-procfs"
 
 [[mirrors]]
@@ -28,7 +30,7 @@ crate = "scopekit-procfs"
 # (recorded-row conversion or cfg normalization exemption).
 old_file = "crates/manifest/src/identity.rs"
 item = "parse_probed_maps_line"
-old_line = 803
+old_hash = "2818a51d201d1873bcbe8292e81efe803b169f0d1def7b297622d1f6348cb605"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::parse_probed_maps_line"
 state = "blocked"
@@ -36,379 +38,426 @@ state = "blocked"
 [[mirrors]]
 old_file = "crates/manifest/src/maps.rs"
 item = "mapped_path"
-old_line = 293
+old_hash = "098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::mapped_path"
+copy_hash = "098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/manifest/src/maps.rs"
 item = "parse_maps"
-old_line = 82
+old_hash = "5bdff9694e5823ca2b9c4847f36cded58cdad54103e5f4637f3b95911f86adce"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::parse_maps"
+copy_hash = "5bdff9694e5823ca2b9c4847f36cded58cdad54103e5f4637f3b95911f86adce"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "mount_super_options"
-old_line = 57
+old_hash = "a395d94a6965ca01db7744e2053c0d27311694ab76d956b0972bdfc9b71020ec"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::mount_super_options"
+copy_hash = "a395d94a6965ca01db7744e2053c0d27311694ab76d956b0972bdfc9b71020ec"
 deltas = ["F1"]
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "mount_super_options_for_tmpfs_device"
-old_line = 21
+old_hash = "3668c98867fe47db70851b02280119d2d623af935d440c93cc22c567b65ead44"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::mount_super_options_for_tmpfs_device"
+copy_hash = "3668c98867fe47db70851b02280119d2d623af935d440c93cc22c567b65ead44"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "tmpfs_row_super_options_for_device"
-old_line = 35
+old_hash = "d842369a9e1a27db4ecbc1caa497abc1806cc0b709267be2d603280152ba2ea6"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::tmpfs_row_super_options_for_device"
+copy_hash = "d842369a9e1a27db4ecbc1caa497abc1806cc0b709267be2d603280152ba2ea6"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/pause.rs"
 item = "parse_task_start"
-old_line = 3522
+old_hash = "71798e2e232d9669a8656cb39e2b925ef1456379502a6f60e9a4177968eddeea"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_task_start"
+copy_hash = "71798e2e232d9669a8656cb39e2b925ef1456379502a6f60e9a4177968eddeea"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/pause.rs"
 item = "parse_task_state"
-old_line = 3400
+old_hash = "f04dff967a149a234006cf4433825edcf0efa9298cbb0992c70832f5a5b6c531"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_task_state"
+copy_hash = "f04dff967a149a234006cf4433825edcf0efa9298cbb0992c70832f5a5b6c531"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_CEILING_REASON"
-old_line = 30
+old_hash = "73a048a2a05b6d23f569132364bab180240570891b6c7a23b16142eb459f9f87"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MAPS_CEILING_REASON"
+copy_hash = "73a048a2a05b6d23f569132364bab180240570891b6c7a23b16142eb459f9f87"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_ENTRY_CEILING_REASON"
-old_line = 33
+old_hash = "a698d554745e5c9c3f70b339a0a1e42bd2f5da280e1e1b36d3aab63537783ab8"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MAPS_ENTRY_CEILING_REASON"
+copy_hash = "a698d554745e5c9c3f70b339a0a1e42bd2f5da280e1e1b36d3aab63537783ab8"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAX_MOUNTINFO_BYTES"
-old_line = 13
+old_hash = "a52f824536f10944fc404eb82eb3bc18f848a95ddab221ef3fd7520636dbd7ad"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MAX_MOUNTINFO_BYTES"
+copy_hash = "a52f824536f10944fc404eb82eb3bc18f848a95ddab221ef3fd7520636dbd7ad"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAX_MOUNTINFO_ENTRIES"
-old_line = 15
+old_hash = "01dd35396d364faab74a3115331698df0f88262daf1a580d46cb5382a68d5952"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIES"
+copy_hash = "01dd35396d364faab74a3115331698df0f88262daf1a580d46cb5382a68d5952"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_BYTE_STRIDE"
-old_line = 28
+old_hash = "416e0e873db11f66478d8c2abede6d06295bf02a44875ee56713d2c3c17099ad"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_BYTE_STRIDE"
+copy_hash = "416e0e873db11f66478d8c2abede6d06295bf02a44875ee56713d2c3c17099ad"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_CEILING_REASON"
-old_line = 36
+old_hash = "728769b7870d3a98caa8be8de111a65a92e060f6b73716d6352a0d3202917dff"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_CEILING_REASON"
+copy_hash = "728769b7870d3a98caa8be8de111a65a92e060f6b73716d6352a0d3202917dff"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_ENTRY_CEILING_REASON"
-old_line = 39
+old_hash = "572183ed055b818dddd2ae822b28cca04ceef5edd1d3fca841c14726cca2d576"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_ENTRY_CEILING_REASON"
+copy_hash = "572183ed055b818dddd2ae822b28cca04ceef5edd1d3fca841c14726cca2d576"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_STRIDE"
-old_line = 21
+old_hash = "d223874942f6d8e875fffe26573bfdf0957048e66afe99bd372bee1168ed6646"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_STRIDE"
+copy_hash = "d223874942f6d8e875fffe26573bfdf0957048e66afe99bd372bee1168ed6646"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MapsReadBudget"
-old_line = 968
+old_hash = "6a0ce0ab8d7fddd397c39f52bce67c10ee6e9b65fa08c89d90ef4d30ce08303b"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MapsReadBudget"
+copy_hash = "6a0ce0ab8d7fddd397c39f52bce67c10ee6e9b65fa08c89d90ef4d30ce08303b"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoBound"
-old_line = 244
+old_hash = "31c4078ba5ee01ff0be61c4778fe8ece57715af599117b10b6a3bdec9c264eda"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoBound"
+copy_hash = "31c4078ba5ee01ff0be61c4778fe8ece57715af599117b10b6a3bdec9c264eda"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoProgress"
-old_line = 184
+old_hash = "5036f19398ab55b8c32499ace6ac70c8a8363d6525478d4755a0cf278da4f01a"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoProgress"
+copy_hash = "5036f19398ab55b8c32499ace6ac70c8a8363d6525478d4755a0cf278da4f01a"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoStep"
-old_line = 227
+old_hash = "d01ec8df749f01990517e46e8a547d39790b7980ad5938b6dd2e76360e3d80dd"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoStep"
+copy_hash = "d01ec8df749f01990517e46e8a547d39790b7980ad5938b6dd2e76360e3d80dd"
 deltas = ["D4"]
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoUtf8"
-old_line = 68
+old_hash = "e7071dfd5ebfd9f00037aedcbe59c250cea2b090f201c8ca0abaf035a5c1f5ec"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoUtf8"
+copy_hash = "e7071dfd5ebfd9f00037aedcbe59c250cea2b090f201c8ca0abaf035a5c1f5ec"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "lower_candidates_from_mountinfo"
-old_line = 1075
+old_hash = "aff2cf4d4e7409b9a5e4d0b29fdb6b08344a5e00c425bf3d3a0457d4fe86819c"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::lower_candidates_from_mountinfo"
+copy_hash = "aff2cf4d4e7409b9a5e4d0b29fdb6b08344a5e00c425bf3d3a0457d4fe86819c"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "lower_rooted_candidates_from_mountinfo"
-old_line = 1090
+old_hash = "dd0a77a7ba539d772ea6a9b106868aa0f59f98c6f16c4ef63aa90ec885448b6a"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::lower_rooted_candidates_from_mountinfo"
+copy_hash = "dd0a77a7ba539d772ea6a9b106868aa0f59f98c6f16c4ef63aa90ec885448b6a"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "mountinfo_stop_parks"
-old_line = 260
+old_hash = "eedd72c4f50d09aa3ee3737d99935e5a6eff3058feb55463ccc0d452d9f83257"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::mountinfo_stop_parks"
+copy_hash = "eedd72c4f50d09aa3ee3737d99935e5a6eff3058feb55463ccc0d452d9f83257"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "overlay_lowerdirs"
-old_line = 1131
+old_hash = "1a41f48c138b89edc40bddf0ca40a5f8580ce42a6d364819f8d07e8e5b69c51e"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_lowerdirs"
+copy_hash = "1a41f48c138b89edc40bddf0ca40a5f8580ce42a6d364819f8d07e8e5b69c51e"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "overlay_row_for"
-old_line = 1002
+old_hash = "616c68f11e3b7733e41a0a6273b784f46fd73ce9f51305eea2eb63bc4de17529"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_row_for"
+copy_hash = "616c68f11e3b7733e41a0a6273b784f46fd73ce9f51305eea2eb63bc4de17529"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "overlay_upperdir"
-old_line = 1119
+old_hash = "5ba511f600cd524f345968a2419d655d2d2786e62213956d6957a8d69437abe9"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_upperdir"
+copy_hash = "5ba511f600cd524f345968a2419d655d2d2786e62213956d6957a8d69437abe9"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "unescape_mountinfo_field"
-old_line = 986
+old_hash = "429470e88ecfc1252967d6f103a6ae9739c79f491fa3a137fa2cf9a1e69bf761"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::unescape_mountinfo_field"
+copy_hash = "429470e88ecfc1252967d6f103a6ae9739c79f491fa3a137fa2cf9a1e69bf761"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "upper_rooted_candidate_from_mountinfo"
-old_line = 1175
+old_hash = "0c3dee8e879b6a01636cac6c218bee13d85409dd2692920f84e0f5ca43045735"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::upper_rooted_candidate_from_mountinfo"
+copy_hash = "0c3dee8e879b6a01636cac6c218bee13d85409dd2692920f84e0f5ca43045735"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/fanotify.rs"
 item = "unescape_mountinfo"
-old_line = 690
+old_hash = "16fe66387453199d91ca6d09ad1ab32edf4fdca645c89f0fe0eda559af53cb24"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::unescape_mountinfo"
+copy_hash = "16fe66387453199d91ca6d09ad1ab32edf4fdca645c89f0fe0eda559af53cb24"
 deltas = ["F2"]
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "nspid_field"
-old_line = 178
+old_hash = "eb58d9588452889fb0c363ad1d236e242406f7a7a7dedf81e6f55f0c4c4e2454"
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::nspid_field"
+copy_hash = "eb58d9588452889fb0c363ad1d236e242406f7a7a7dedf81e6f55f0c4c4e2454"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "nspid_is_container_init"
-old_line = 197
+old_hash = "98bd278797f25577cf322bacb4d123221a3804e7ca66f21ef737414f1fc2b058"
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::nspid_is_container_init"
+copy_hash = "98bd278797f25577cf322bacb4d123221a3804e7ca66f21ef737414f1fc2b058"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "parse_nspid"
-old_line = 185
+old_hash = "19d8435c40e73266271ba7e51fc5478c499afec334e6d992fadabd9941f36a4a"
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::parse_nspid"
+copy_hash = "19d8435c40e73266271ba7e51fc5478c499afec334e6d992fadabd9941f36a4a"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "parse_pid_ns_link"
-old_line = 83
+old_hash = "af535a4124518e92f3d8e6e9734da1f8627969fbae39dd63ec57c3d43cb8e76d"
 copy_file = "tests/differential_misc.rs"
 copy_item = "oracle::parse_pid_ns_link"
+copy_hash = "af535a4124518e92f3d8e6e9734da1f8627969fbae39dd63ec57c3d43cb8e76d"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process.rs"
 item = "read_stat_bytes"
-old_line = 2560
+old_hash = "367fe96d451a51661688e80b651995b5c4952996f9a0a341a8f490778ede2ab9"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::read_stat_bytes"
+copy_hash = "367fe96d451a51661688e80b651995b5c4952996f9a0a341a8f490778ede2ab9"
 deltas = ["D1"]
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process.rs"
 item = "start_time_from_stat"
-old_line = 2762
+old_hash = "cb44e7a974907fbdee925eeea94c871c98318829e9d068b7262243e4371a61c3"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::start_time_from_stat"
+copy_hash = "cb44e7a974907fbdee925eeea94c871c98318829e9d068b7262243e4371a61c3"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_flags_from_stat_text"
-old_line = 2787
+old_hash = "c3a1fdb2a7f2be0efaa6ee009e72e02c6871161b70dc04c6c1de6393eb1b2715"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_flags_from_stat_text"
+copy_hash = "c3a1fdb2a7f2be0efaa6ee009e72e02c6871161b70dc04c6c1de6393eb1b2715"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_pair_from_stat"
-old_line = 2745
+old_hash = "1c881da5a8fa084845ce6c0abec06412050cfe366cca555858a099e10ec14971"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_pair_from_stat"
+copy_hash = "1c881da5a8fa084845ce6c0abec06412050cfe366cca555858a099e10ec14971"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_state_is_dead"
-old_line = 2621
+old_hash = "71d3b94b91158615344922a99c5f8444192b3d2c0089e849e48859971c5382e1"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_state_is_dead"
+copy_hash = "71d3b94b91158615344922a99c5f8444192b3d2c0089e849e48859971c5382e1"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_state_live_word"
-old_line = 2645
+old_hash = "1fa574afb8e56c4a3f67e63843d7e7bf1678ebaba0944f4aa52e210f201f2dd1"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_state_live_word"
+copy_hash = "1fa574afb8e56c4a3f67e63843d7e7bf1678ebaba0944f4aa52e210f201f2dd1"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "MAX_ROW_BYTES"
-old_line = 264
+old_hash = "b1ba8de060e44c2c3e57cff6a7f4150237ac2580a68cff6f03f1426fef568153"
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::MAX_ROW_BYTES"
+copy_hash = "b1ba8de060e44c2c3e57cff6a7f4150237ac2580a68cff6f03f1426fef568153"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "dirent_names"
-old_line = 587
+old_hash = "ba5c489aecc831852534edb46f7d12b425903550e30911c5ffcbadeaacf416f3"
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::dirent_names"
+copy_hash = "ba5c489aecc831852534edb46f7d12b425903550e30911c5ffcbadeaacf416f3"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "find_line"
-old_line = 274
+old_hash = "5cded58462c8b5e589d7242cee5f4bdfa30ac4b440a4bd332db8c7e7544cab1a"
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::find_line"
+copy_hash = "5cded58462c8b5e589d7242cee5f4bdfa30ac4b440a4bd332db8c7e7544cab1a"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "read_record"
-old_line = 336
+old_hash = "19997c1e4e94b12da3bc3a92ecf5d41eef2e717ed751230bc7890cac19de0384"
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::read_record"
+copy_hash = "19997c1e4e94b12da3bc3a92ecf5d41eef2e717ed751230bc7890cac19de0384"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_io_bytes"
-old_line = 508
+old_hash = "2838b29aba6a9e335cd22c4505033f1a3d8944c530ede02f5fb2f11913a05401"
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::parse_io_bytes"
+copy_hash = "2838b29aba6a9e335cd22c4505033f1a3d8944c530ede02f5fb2f11913a05401"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_stat_cpu_ms"
-old_line = 481
+old_hash = "9f775bfca199ae0b4d631b303275a057a3a1c72671d7b9f1bedd1f3dc6415787"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_stat_cpu_ms"
+copy_hash = "9f775bfca199ae0b4d631b303275a057a3a1c72671d7b9f1bedd1f3dc6415787"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_statm_rss_kb"
-old_line = 473
+old_hash = "a3743a148695a94cf0a46cff06ca73d34f524d1f006aa94e5874ce7bc28ec8c7"
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_statm_rss_kb"
+copy_hash = "a3743a148695a94cf0a46cff06ca73d34f524d1f006aa94e5874ce7bc28ec8c7"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_status_hwm_kb"
-old_line = 499
+old_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::parse_status_hwm_kb"
+copy_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"
 state = "mirrored"

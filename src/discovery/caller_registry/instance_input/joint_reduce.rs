@@ -306,6 +306,11 @@ impl CallerRegistry {
         debug_assert_eq!(feed.mode(), FeedMode::S1Only);
         self.joint_feeds = self.joint_feeds.saturating_sub(1);
         self.record_gap(joint_ended_gap(caller, format!("joint_fallback_{cause}")));
+        // The replay releases each drained head, and without a ledger
+        // (the no-owner and stashed-admission callers) the releases
+        // pend: kindle the flush so the next ledger contact drains
+        // them.
+        self.note_release_pending(id);
         // The fallback replayed (drained) staging and closed the
         // segment: both arms may have opened.
         self.note_feed_changed(id);

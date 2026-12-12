@@ -519,11 +519,7 @@ fn census_walk_reaches_every_source_file() {
     assert!(walker.refusals.is_empty(), "{:?}", walker.refusals);
     let mut all = BTreeSet::new();
     rust_files(&walker.root, &walker.root.join("src"), &mut all);
-    let unreached: BTreeSet<String> = all
-        .iter()
-        .filter(|file| !walker.files.contains(*file) && !walker.test_files.contains(*file))
-        .cloned()
-        .collect();
+    let unreached = unreached_files(&walker, &all);
     let listed: BTreeSet<String> = UNREACHED.iter().map(|(file, _)| file.to_string()).collect();
     assert!(
         UNREACHED
@@ -539,6 +535,40 @@ fn census_walk_reaches_every_source_file() {
         walker.files.len() > 100,
         "the production walk is not trivially small: {}",
         walker.files.len()
+    );
+}
+
+/// Source files neither walked as production nor reached behind a
+/// test-gated module.
+fn unreached_files(walker: &Walker, all: &BTreeSet<String>) -> BTreeSet<String> {
+    all.iter()
+        .filter(|file| !walker.files.contains(*file) && !walker.test_files.contains(*file))
+        .cloned()
+        .collect()
+}
+
+/// The completeness check names an orphan (planted control, must be
+/// RED): a file that is neither walked nor behind a test-gated module
+/// is unreached, and a walked or test file is not.
+#[test]
+fn census_completeness_names_an_orphan_file() {
+    let mut walker = Walker {
+        root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        functions: Vec::new(),
+        files: BTreeSet::new(),
+        test_files: BTreeSet::new(),
+        refusals: Vec::new(),
+        parsed: BTreeMap::new(),
+    };
+    walker.files.insert("src/walked.rs".to_string());
+    walker.test_files.insert("src/walked_tests.rs".to_string());
+    let all: BTreeSet<String> = ["src/walked.rs", "src/walked_tests.rs", "src/orphan.rs"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        unreached_files(&walker, &all),
+        BTreeSet::from(["src/orphan.rs".to_string()])
     );
 }
 

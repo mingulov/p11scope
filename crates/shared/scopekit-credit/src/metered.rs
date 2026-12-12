@@ -189,9 +189,11 @@ mod sealed {
 /// The trait carries no raw-iteration method: there is deliberately no
 /// `scan_iter`, and the whole-table methods below are paid loops
 /// returning [`Walk`], never iterators. An external crate trying to
-/// iterate raw fails to compile:
+/// iterate raw fails to compile (illustration only: the standing proof
+/// is the `privacy_wall` harness, since rustdoc ignores error-code
+/// labels):
 ///
-/// ```compile_fail,E0599
+/// ```compile_fail
 /// use scopekit_credit::Table;
 ///
 /// fn evil<C: Table>(table: &C) {
@@ -239,9 +241,11 @@ pub trait Table: sealed::Sealed {
 /// charged walk.
 ///
 /// The wrapper field is private and the raw-iteration submodule is
-/// unreachable, so an external crate cannot iterate unmetered:
+/// unreachable, so an external crate cannot iterate unmetered
+/// (illustration only: the standing proof is the `privacy_wall`
+/// harness):
 ///
-/// ```compile_fail,E0616
+/// ```compile_fail
 /// use scopekit_credit::Metered;
 ///
 /// let table = Metered::new(vec![1u32]);
@@ -249,7 +253,7 @@ pub trait Table: sealed::Sealed {
 /// let _ = table.inner;
 /// ```
 ///
-/// ```compile_fail,E0603
+/// ```compile_fail
 /// // ERROR: `metered` (and its `inner` submodule) is private to the crate.
 /// use scopekit_credit::metered::inner;
 /// ```

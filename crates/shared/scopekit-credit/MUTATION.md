@@ -234,6 +234,9 @@ machine-checked `compile_fail,EXXXX` labels. The break was
 demonstrated in scratch commit `62e533bd1` (field → `pub(crate)`,
 `Visits`/`drive` → `pub(crate)`, provided `Table::scan_iter`
 regrown), then reverted; the log is `r3-scratch-privacy-wall.log`.
+(Round 4 found rustdoc ignores the `,EXXXX` suffixes on stable, so
+the doc labels were true but unchecked; code enforcement moved to
+the JSON harness, and the doc-tests stay as illustrations only.)
 
 | Probe / proof | Threat | Red signal | Result |
 |---|---|---|---|
@@ -267,8 +270,8 @@ post-revert rerun is green again (4 passed + 3 doc). 0 survivors.
 | `retain` ×4: per-pass bound, exact-once, order, completion | twins + edge tests (7) |
 | index-compaction move charging (visits + swaps) | long-tail + vec twins (exact debit totals), deque completion (exact total) |
 | move payments debit without firing | `hook_counts_vec_visits_not_moves`, `hook_counts_deque_visits_not_moves` (fires `[1, 2, 3]`, spent 7) |
-| unmetered iteration unwritable, external view | doc `compile_fail,EXXXX` on `Table` (E0599)/`Metered` (E0616, E0603) |
-| unmetered iteration unwritable, in-crate view | `privacy_wall::*` (probe cfgs: field E0616, driver type/fn E0603, bound E0599) — widening any probed visibility compiles the probe and goes red |
+| unmetered iteration unwritable, external view | `privacy_wall::external_*` (fresh-rlib snippets, exact code + span) |
+| unmetered iteration unwritable, in-crate view | `privacy_wall::wall_*` (probe cfgs, exact code + span) — widening any probed visibility compiles the probe and goes red; a second error breaks the count |
 | visit choke + core fn-set pin | `api_guards::paid_visits_are_choked_in_the_trusted_core` |
 | `retain` ×4 `MemoryOnly` bounds | `api_guards::retains_require_memory_only_values` |
 | no `retain` on unordered tables | `api_guards::hash_tables_have_no_retain` |

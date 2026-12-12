@@ -3057,8 +3057,8 @@ pub fn top() -> u32 {
 //! split-from: src/parent.rs
 "#),
         ],
-        // Round 3: the token scan refuses on the shape before the
-        // value is diagnosed.
+        // The position walk refuses with the precise value kind
+        // (`malformed #[path] (non-string)`).
         path_loaded: &[], expect: Expect::Refusal("#[path]"),
         allowed: &[],
         must_mention: None,
@@ -3086,8 +3086,8 @@ pub fn top() -> u32 {
 //! split-from: src/parent.rs
 "#),
         ],
-        // Round 3: the token scan refuses on the shape before the
-        // value is diagnosed.
+        // The position walk refuses with the precise value kind
+        // (`malformed #[path] (empty)`).
         path_loaded: &[], expect: Expect::Refusal("#[path]"),
         allowed: &[],
         must_mention: None,
@@ -3116,8 +3116,8 @@ pub fn top() -> u32 {
 //! split-from: src/parent.rs
 "#),
         ],
-        // Round 3: the token scan refuses on the shape before the
-        // value is diagnosed.
+        // The position walk refuses with the precise value kind
+        // (`duplicated #[path]`).
         path_loaded: &[], expect: Expect::Refusal("#[path]"),
         allowed: &[],
         must_mention: None,
@@ -9217,9 +9217,9 @@ fn assert_allowed(case: &Case, report: &moves::MoveReport) {
 }
 
 fn split_fixture() -> (Vec<FileContent>, Vec<FileContent>) {
-    // A plain recipe split under src/: tests roots require `#[path]`
-    // declarations, which the token scan refuses, so report/where
-    // machinery tests use an ordinary root.
+    // A plain recipe split under src/: an ordinary root keeps the
+    // report/where shape minimal (tests roots would require `#[path]`
+    // declarations, which validate but add loader machinery).
     let base = vec![FileContent {
         rel: "src/parent.rs".to_owned(),
         text: "// SPDX-License-Identifier: GPL-3.0-or-later\n// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n#[test]\nfn works() {\n    assert!(true);\n}\n"

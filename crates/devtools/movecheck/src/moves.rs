@@ -2645,6 +2645,27 @@ pub(crate) fn clean_path(path: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The strip length pin is load-bearing, not hardening: without it
+    /// `&base[canons.len()..]` slices past the end of a shorter base
+    /// chain. A shallow base item against one declaration frame and a
+    /// deeper head shell must refuse, never panic.
+    #[test]
+    fn chain_strips_to_rejects_short_base() {
+        let frame = |name: &str| EnvelopeFrame {
+            container: Container::Mod,
+            name: name.to_owned(),
+            canon: format!("mod {name}"),
+            vis: VisDetail::Private,
+        };
+        let head = vec![frame("shallow")];
+        assert!(!chain_strips_to(&[], &["m".to_owned()], &head));
+        assert!(!chain_strips_to(
+            &[frame("m"), frame("deep")],
+            &["m".to_owned(), "x".to_owned(), "y".to_owned()],
+            &head,
+        ));
+    }
+
     #[test]
     fn parent_module_table() {
         let loaded: HashSet<String> = ["src/a.rs".to_owned()].into_iter().collect();

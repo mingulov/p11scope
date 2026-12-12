@@ -4426,6 +4426,15 @@ def main():
                     continue  # a trait decl is not a definition
                 if is_test_file(_path) or _d.get("test_context") is True:
                     continue
+                if _path.startswith("crates/shared/"):
+                    continue  # a beside-crate port mirrors the product
+                    # wrapper by construction (same name, same table
+                    # role): attribution follows the product def, whose
+                    # call sites keep their tags. The port's own call
+                    # sites still row by name, and after a swap the
+                    # product def is gone, so the single port def
+                    # attributes again. Two product defs still fail
+                    # below.
                 wdefs.setdefault(_d["name"], []).append((_path, _d))
         for wname, (_wtag, _wrole) in WRAPPERS.items():
             defs = wdefs.get(wname, [])

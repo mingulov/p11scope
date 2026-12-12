@@ -63,12 +63,12 @@ fn sample_inner(
             budget.directory()?;
             let directory = open_relative(root, member.relative(), budget, control, retained + 1)
                 .map_err(|outcome| {
-                    if outcome == incomplete(CgroupIncomplete::UnreadableDirectory) {
-                        incomplete(CgroupIncomplete::ReplacedDirectory)
-                    } else {
-                        outcome
-                    }
-                })?;
+                if outcome == incomplete(CgroupIncomplete::UnreadableDirectory) {
+                    incomplete(CgroupIncomplete::ReplacedDirectory)
+                } else {
+                    outcome
+                }
+            })?;
             budget.charge_work(control, 1)?;
             let metadata = directory
                 .metadata()

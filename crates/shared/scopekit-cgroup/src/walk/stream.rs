@@ -253,15 +253,14 @@ pub(crate) fn validate(
     control: &CollectionControl,
     live_fds: usize,
 ) -> Result<(), CollectionOutcome> {
-    let directory = open_relative(root, member.relative(), budget, control, live_fds).map_err(
-        |outcome| {
+    let directory =
+        open_relative(root, member.relative(), budget, control, live_fds).map_err(|outcome| {
             if outcome == incomplete(CgroupIncomplete::UnreadableDirectory) {
                 incomplete(CgroupIncomplete::ReplacedDirectory)
             } else {
                 outcome
             }
-        },
-    )?;
+        })?;
     budget.charge_work(control, 1)?;
     let metadata = directory
         .metadata()

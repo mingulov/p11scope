@@ -24,7 +24,9 @@ fn fmt_membership(membership: CgroupMembership) -> String {
     let pod = membership
         .pod
         .map_or("-".to_owned(), |hint| hint.uid.as_str().to_owned());
-    let reason = membership.reason.map_or("-".to_owned(), |r| format!("{r:?}"));
+    let reason = membership
+        .reason
+        .map_or("-".to_owned(), |r| format!("{r:?}"));
     format!(
         "st={:?} rs={reason} ct={container} pod={pod}",
         membership.status
@@ -42,34 +44,34 @@ fn acquire_corpus_replays_oracle_outcomes() {
         }
         let (input, recorded) = codec::split_line(line);
         let (case, pairs) = codec::parse_input(input, 'a');
-        let shared = scripted::Shared::new(scripted::parse_deadline(codec::get_or(
-            &pairs, "dl", "far",
+        let shared =
+            scripted::Shared::new(scripted::parse_deadline(codec::get_or(&pairs, "dl", "far")));
+        shared.liveness.set(scripted::parse_liveness(codec::get_or(
+            &pairs, "live", "alive",
         )));
-        shared
-            .liveness
-            .set(scripted::parse_liveness(codec::get_or(
-                &pairs, "live", "alive",
-            )));
         if codec::get_or(&pairs, "cancel", "never") == "before" {
             shared.cancelled.set(true);
         }
-        let open = |key: &str, data_key: &str, steps_key: &str| {
-            match codec::get_or(&pairs, key, "ok") {
+        let open =
+            |key: &str, data_key: &str, steps_key: &str| match codec::get_or(&pairs, key, "ok") {
                 "ok" => Some((
                     codec::expand(codec::get(&pairs, data_key)),
                     scripted::parse_steps(codec::get_or(&pairs, steps_key, "D*,E")),
                 )),
                 "fail" => None,
                 other => panic!("bad {key} {other:?}"),
-            }
-        };
+            };
         let mut source = scripted::ScriptedSource {
             shared: shared.clone(),
             scripts: VecDeque::from([open("open1", "d1", "r1"), open("open2", "d2", "r2")]),
             opens: 0,
         };
         let result = acquire_endpoint_sample(&mut source);
-        assert_eq!(shared.live.get(), 0, "case {case}: handles leak past the sample");
+        assert_eq!(
+            shared.live.get(),
+            0,
+            "case {case}: handles leak past the sample"
+        );
         let counters = format!(
             "opens={} reads={} peak={}",
             source.opens,

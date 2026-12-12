@@ -21,7 +21,9 @@ fn fmt_membership(membership: CgroupMembership) -> String {
     let pod = membership
         .pod
         .map_or("-".to_owned(), |hint| hint.uid.as_str().to_owned());
-    let reason = membership.reason.map_or("-".to_owned(), |r| format!("{r:?}"));
+    let reason = membership
+        .reason
+        .map_or("-".to_owned(), |r| format!("{r:?}"));
     format!(
         "st={:?} rs={reason} ct={container} pod={pod}",
         membership.status

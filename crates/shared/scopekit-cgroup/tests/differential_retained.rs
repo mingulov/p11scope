@@ -33,7 +33,9 @@ fn fmt_membership(membership: CgroupMembership) -> String {
     let pod = membership
         .pod
         .map_or("-".to_owned(), |hint| hint.uid.as_str().to_owned());
-    let reason = membership.reason.map_or("-".to_owned(), |r| format!("{r:?}"));
+    let reason = membership
+        .reason
+        .map_or("-".to_owned(), |r| format!("{r:?}"));
     format!(
         "st={:?} rs={reason} ct={container} pod={pod}",
         membership.status
@@ -131,7 +133,11 @@ fn retained_corpus_replays_through_ported_engine() {
                             sample.started <= sample.ended,
                             "case {case}: inverted sample interval"
                         );
-                        format!("ok {} opens={}", fmt_membership(sample.membership), source.opens)
+                        format!(
+                            "ok {} opens={}",
+                            fmt_membership(sample.membership),
+                            source.opens
+                        )
                     }
                     Err(refusal) => format!("err={refusal:?} opens={}", source.opens),
                 }
@@ -160,7 +166,11 @@ fn retained_corpus_replays_through_ported_engine() {
                             sample.started <= sample.ended,
                             "case {case}: inverted sample interval"
                         );
-                        format!("ok {} opens={}", fmt_membership(sample.membership), source.opens)
+                        format!(
+                            "ok {} opens={}",
+                            fmt_membership(sample.membership),
+                            source.opens
+                        )
                     }
                     Err(refusal) => format!("err={refusal:?} opens={}", source.opens),
                 }

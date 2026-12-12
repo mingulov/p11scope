@@ -40,12 +40,22 @@ fn corpus_cases(text: &str, area: char) -> Vec<(String, String, String)> {
         let (input, recorded) = line
             .split_once(" => ")
             .unwrap_or_else(|| panic!("area {area}: line without ' => ': {line:?}"));
-        assert!(!recorded.trim().is_empty() && recorded != "??", "area {area}: unfilled outcome");
+        assert!(
+            !recorded.trim().is_empty() && recorded != "??",
+            "area {area}: unfilled outcome"
+        );
         let mut tokens = input.split_ascii_whitespace();
-        assert_eq!(tokens.next(), Some(area.to_string().as_str()), "area letter");
+        assert_eq!(
+            tokens.next(),
+            Some(area.to_string().as_str()),
+            "area letter"
+        );
         let case = tokens.next().expect("case name").to_owned();
         for token in tokens {
-            assert!(token.contains('='), "area {area} [{case}]: bad token {token:?}");
+            assert!(
+                token.contains('='),
+                "area {area} [{case}]: bad token {token:?}"
+            );
         }
         cases.push((case, input.to_owned(), recorded.to_owned()));
     }
@@ -55,7 +65,10 @@ fn corpus_cases(text: &str, area: char) -> Vec<(String, String, String)> {
 fn assert_unique(cases: &[(String, String, String)], area: char) {
     let mut seen = std::collections::BTreeSet::new();
     for (case, _, _) in cases {
-        assert!(seen.insert(case.clone()), "area {area}: duplicate case {case}");
+        assert!(
+            seen.insert(case.clone()),
+            "area {area}: duplicate case {case}"
+        );
     }
 }
 
@@ -176,7 +189,10 @@ fn refusal_debug_forms_are_exact_and_path_free() {
         let debug = format!("{refusal:?}");
         assert!(!debug.contains('/') && !debug.chars().any(|c| c.is_ascii_digit()));
     }
-    assert_eq!(format!("{:?}", CollectionStop::OperatorStop), "OperatorStop");
+    assert_eq!(
+        format!("{:?}", CollectionStop::OperatorStop),
+        "OperatorStop"
+    );
     assert_eq!(format!("{:?}", CollectionStop::Deadline), "Deadline");
     assert_eq!(format!("{:?}", ParseStatus::Recognized), "Recognized");
     assert_eq!(format!("{:?}", ParseStatus::Unrecognized), "Unrecognized");
@@ -242,9 +258,7 @@ fn control_deadline_fires_at_exact_equality() {
     let tick = Instant::now();
     let control = CollectionControl::with_clock(Some(tick), move || tick);
     assert_eq!(control.check(), Err(CollectionStop::Deadline));
-    let before = CollectionControl::with_clock(Some(tick), move || {
-        tick - Duration::from_nanos(1)
-    });
+    let before = CollectionControl::with_clock(Some(tick), move || tick - Duration::from_nanos(1));
     assert_eq!(before.check(), Ok(()));
 }
 

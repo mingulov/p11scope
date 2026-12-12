@@ -60,7 +60,11 @@ fn locator_rel(locator: &scopekit_cgroup::walk::MemberLocator) -> String {
         .strip_prefix("MemberLocator { relative: \"")
         .expect("locator Debug shape");
     let (path, _) = rest.split_once("\", device: ").expect("device field");
-    if path.is_empty() { ".".to_owned() } else { path.to_owned() }
+    if path.is_empty() {
+        ".".to_owned()
+    } else {
+        path.to_owned()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -133,7 +137,7 @@ fn gen_tree(seed: u64, sandbox: &Path) -> GenTree {
         let mut content = String::new();
         for _ in 0..rng.below(4) {
             match rng.below(8) {
-                0 => content.push_str("0\n"), // Malformed: never collected.
+                0 => content.push_str("0\n"),    // Malformed: never collected.
                 1 => content.push_str("nope\n"), // Malformed: never collected.
                 _ => {
                     let pid = fresh_pid(&mut rng);
@@ -261,11 +265,10 @@ fn work_slice_fires_and_resume_converges_on_a_fixed_tree() {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("cgroup.procs"), format!("{pid}\n")).expect("members");
     }
-    let model: BTreeMap<u32, String> =
-        [(11, "."), (12, "a"), (13, "b"), (14, "c")]
-            .into_iter()
-            .map(|(pid, rel)| (pid, rel.to_owned()))
-            .collect();
+    let model: BTreeMap<u32, String> = [(11, "."), (12, "a"), (13, "b"), (14, "c")]
+        .into_iter()
+        .map(|(pid, rel)| (pid, rel.to_owned()))
+        .collect();
     let handle = Arc::new(File::open(&root).expect("open root"));
     let mut state = CgroupWalkState::default();
     let mut budget = CgroupWalkBudget::new(CgroupWalkLimits::default());
@@ -281,9 +284,7 @@ fn work_slice_fires_and_resume_converges_on_a_fixed_tree() {
     );
     assert_eq!(
         first.outcome,
-        CollectionOutcome::Incomplete(
-            scopekit_cgroup::walk::CgroupIncomplete::DiscoverySlice
-        ),
+        CollectionOutcome::Incomplete(scopekit_cgroup::walk::CgroupIncomplete::DiscoverySlice),
         "the first pass must hit the work slice, not complete"
     );
     let mut union: BTreeMap<u32, String> = BTreeMap::new();
@@ -307,9 +308,7 @@ fn work_slice_fires_and_resume_converges_on_a_fixed_tree() {
         }
         if !matches!(
             batch.outcome,
-            CollectionOutcome::Incomplete(
-                scopekit_cgroup::walk::CgroupIncomplete::DiscoverySlice
-            )
+            CollectionOutcome::Incomplete(scopekit_cgroup::walk::CgroupIncomplete::DiscoverySlice)
         ) {
             break;
         }
@@ -424,7 +423,8 @@ fn parser_is_total_and_well_formed_on_arbitrary_bytes() {
                     let id = hint.id.as_str();
                     assert_eq!(id.len(), 64, "round {round}: id length");
                     assert!(
-                        id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                        id.bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
                         "round {round}: id canonical"
                     );
                 }

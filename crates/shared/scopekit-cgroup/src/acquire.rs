@@ -25,8 +25,7 @@ pub const MEMBERSHIP_PROBE_BYTES: usize = MEMBERSHIP_MAX_BYTES + 1;
 /// Complete membership reads per sample.
 pub const MEMBERSHIP_READS_PER_SAMPLE: usize = 2;
 /// Heap scratch owned by one sample: two probe buffers, freed on completion.
-pub const SAMPLE_SCRATCH_HEAP_BYTES: usize =
-    MEMBERSHIP_READS_PER_SAMPLE * MEMBERSHIP_PROBE_BYTES;
+pub const SAMPLE_SCRATCH_HEAP_BYTES: usize = MEMBERSHIP_READS_PER_SAMPLE * MEMBERSHIP_PROBE_BYTES;
 /// Stack footprint of the owned scratch value itself (two heap pointers);
 /// the frame otherwise holds only small locals, never variable buffers.
 pub const SAMPLE_SCRATCH_STACK_BYTES: usize = std::mem::size_of::<SampleScratch>();

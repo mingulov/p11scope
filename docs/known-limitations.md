@@ -90,7 +90,7 @@ Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":true},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -313,10 +313,13 @@ for the attribution half.
 <a id="ki-21"></a>
 ### KI-21: Calls completed just before stop can be missing on a very busy host
 
-Found in code review, not reproduced live. If the final sweep at stop runs
-out of time, rows from that sweep can be left out without a gap.
+Fixed in 0.8.1: the stop-final pass restarts both the first-sight and
+count-refresh traversals and finishes exact only when both sweeps
+complete gap-free in the same read. If the budget expires first, the
+incomplete sweep is reported as a gap and retained counts read lossy,
+never silently exact.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.8.1.
+Since: v0.7.1 behaves the same. Fixed in: 0.8.1.
 
 <a id="ki-22"></a>
 ### KI-22: Counters miss calls made while a probe is being attached

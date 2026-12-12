@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1994,6 +1995,19 @@ class LiveLedgerHygieneTests(unittest.TestCase):
         for row in ledger["rows"]:
             with self.subTest(row.get("test")):
                 check_ledger_row_identity(row)
+
+    def test_target_doc_agrees_with_checker_targets(self):
+        # The row-schema doc names the admitted targets; it must list
+        # exactly the checker's TARGETS, so neither side drifts alone.
+        checker = load_script(CHECKER, "known_failing_checker_doc_targets")
+        doc = (ROOT / "docs/testing/known-failing.md").read_text(
+            encoding="utf-8")
+        lines = [line for line in doc.splitlines()
+                 if line.startswith("- `target`:")]
+        self.assertEqual(len(lines), 1,
+                         "the doc must pin the target list exactly once")
+        documented = set(re.findall(r"`(\d+\.\d+\.\d+)`", lines[0]))
+        self.assertEqual(documented, set(checker.TARGETS))
 
     def test_all_rows_target_the_fix_register_release(self):
         # None of the row issues ships a fix in 0.8.0, and none is

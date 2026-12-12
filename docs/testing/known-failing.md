@@ -31,7 +31,7 @@ rows (never both, never neither). Optional fields: `hosts`, `since`,
   field it must equal the row `cell`.
 - `issues`: nonempty unique list of `KI-nn` ids. One row may cover two
   issues.
-- `target`: `0.7.3` or `0.8.0`. A row expires at its target release:
+- `target`: `0.7.3`, `0.8.0`, or `0.9.0`. A row expires at its target release:
   once `docs/releases/v<target>.md` exists without the exact draft
   marker line (`Status: draft (not released)`), the row is refused.
   Draft-marked notes are not a release.

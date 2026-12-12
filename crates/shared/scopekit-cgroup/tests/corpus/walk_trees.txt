@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # case: walk — synthetic cgroup trees => walk + leaf-sample outcomes (oracle-backed).
 # shape=<flat:n|chain:n|custom> dirs=<rels> files=<default;overrides> links=<rel:OUTDIR|rel:OUTFILE|rel:INFILE>
-# modes=<rel:oct> lim=<k:v,...> quota=<c,w|inf> passes=<n> budget=<fresh|carry> ctl=<fresh|cancelled|expired|stop1|fork>
+# modes=<rel:oct> lim=<k:v,...> quota=<c,w|inf> passes=<n> budget=<fresh|carry> ctl=<fresh|cancelled|expired|stop1|fork|expire-after:N>
 # between=<mutation> sample=<which:budget:mutation> smut2=<mutation> slim=<k:v,...> needs=<nonroot>
 # locset=<pid:rel,rel>
 # slim= overrides the sample-phase fresh-budget limits (default: the walk's lim=);
@@ -70,3 +70,9 @@ t dedup-carried-quota shape=flat:2 files=none;.=10\n;d0=11\n;d1=11\n quota=2,inf
 t between-replace-buffered-stale shape=chain:1 files=none;.=999999\n;d={{R:7\n:200}} quota=2,inf passes=2 between=replace:d => p=I:DiscoverySlice:2|I:ReplacedDirectory:0 u=7@d,999999@. un=2 dirs=1 members=0 path=1 membytes=0 peak=5 treesh=59cfa32d files=2
 t escape-file-inside shape=flat:1 files=*:10\n links=d0:INFILE => p=I:UnreadableMembership:1 u=10@. un=1 dirs=2 members=1 path=2 membytes=3 peak=4 treesh=4a4e2f95 files=2
 t malformed-zero-padded-long shape=flat:0 files=*:00000000001\n12\n => p=I:MalformedMembership:1 u=12@. un=1 dirs=1 members=1 path=0 membytes=15 peak=4 treesh=d7208cfd files=1
+t between-rewrite-changed shape=flat:0 files=*:11\n12\n lim=mem:1 passes=2 between=rewrite:.:1234\n12\n => p=I:MemberLimit:1|I:ChangedMembership:1 u=11@.,12@. un=2 dirs=1 members=1 path=0 membytes=0 peak=4 treesh=e53cc971 files=1
+t work-refuse shape=flat:0 files=*:11\n12\n lim=work:42 => p=I:WorkLimit:2 u=11@.,12@. un=2 dirs=1 members=2 path=0 membytes=6 peak=4 treesh=e53cc971 files=1
+t work-exact shape=flat:0 files=*:11\n12\n lim=work:43 => p=ok:2 u=11@.,12@. un=2 dirs=1 members=2 path=0 membytes=6 peak=4 treesh=e53cc971 files=1
+t total-refuse shape=flat:0 files=*:11\n lim=total:3 => p=I:TotalBytesLimit:1 u=11@. un=1 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=ad16bcea files=1
+t total-exact shape=flat:0 files=*:11\n lim=total:4 => p=ok:1 u=11@. un=1 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=ad16bcea files=1
+t ctl-expire-midwalk shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n ctl=expire-after:30 => p=C:Deadline:1 u=10@. un=1 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=07e80e37 files=3

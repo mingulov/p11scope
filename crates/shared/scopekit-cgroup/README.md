@@ -58,7 +58,7 @@ reproduction proved against the in-app copies, ready for the
 
 ## Proof
 
-- 157 differential vectors across 4 oracle corpora (see `ORACLE.md`).
+- 163 differential vectors across 4 oracle corpora (see `ORACLE.md`).
 - Bounded-resume property suite (`tests/property.rs`).
 - Public-API guard suite (`tests/api_guards.rs`, 10 guards).
 - 40-mutant targeted sweep, all killed or reasoned (`MUTATION.md`).

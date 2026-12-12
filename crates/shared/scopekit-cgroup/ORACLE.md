@@ -34,7 +34,7 @@ verbatim backend against stub pins: path mode performs a real
 memfd bytes for changed-between-reads scenarios. Only the pin
 primitives are stubbed; the backend wiring is the real code.
 
-## Corpora (157 vectors, all oracle-owned outcomes)
+## Corpora (163 vectors, all oracle-owned outcomes)
 
 Inputs are hand-authored and reviewable; outcomes are always
 oracle-emitted. `oracle <area> --write <corpus>` fills outcomes (review
@@ -46,7 +46,7 @@ nonzero naming every mismatch.
 | `tests/corpus/membership.txt` | 59 | All 11 recognized grammars, v1/hybrid refusal, ambiguity, malformed battery, escapes, every limit boundary (16384/16385 bytes, 32/33 rows, 64/65 components, 255/256 bytes), canonicalization. `ilen`/`isha` prove both sides expanded the same input bytes. |
 | `tests/corpus/acquire.txt` | 28 | Healthy reads, short reads, oversize boundaries (1- and 2-chunk), changed bytes/length, open/read failures, gate order (cancel → deadline → liveness), mid-read flips, zero-length, EOF short-circuit. `opens`/`reads`/`peak` prove both sides drove the same script. |
 | `tests/corpus/retained.txt` | 14 | Verbatim backend over stub pins: path present/missing/dir/unreadable, v1 file, pin exited/unknown, cancel/deadline, scripted change/open-fail/oversize. |
-| `tests/corpus/walk_trees.txt` | 56 | Empty/basic/dedup trees, malformed batteries, missing/dir/unreadable members, symlink escapes (outside + inside), deep chains (64 exact, 70 limited), every limit boundary exact and refused, quota slices with resume, inter-pass remove/replace/root-replace, buffered-stale withholding, all control modes, 12 leaf-sampling phases (present/migrated/replaced/removed/exhaustion/absent-tight/absent-exact/mixed-fallback/cancelled/deep/total-carry-refuse/total-carry-exact), 500 leaves, branching, EACCES. `treesh` proves both sides built the same tree. |
+| `tests/corpus/walk_trees.txt` | 62 | Empty/basic/dedup trees, malformed batteries, missing/dir/unreadable members, symlink escapes (outside + inside), deep chains (64 exact, 70 limited), every limit boundary exact and refused, quota slices with resume, inter-pass remove/replace/root-replace/rewrite-changed, buffered-stale withholding, all control modes plus mid-walk deadline expiry, 12 leaf-sampling phases (present/migrated/replaced/removed/exhaustion/absent-tight/absent-exact/mixed-fallback/cancelled/deep/total-carry-refuse/total-carry-exact), 500 leaves, branching, EACCES. `treesh` proves both sides built the same tree. |
 
 Re-run from the worktree root (standalone workspace, offline-safe):
 

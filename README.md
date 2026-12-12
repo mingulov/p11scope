@@ -10,13 +10,13 @@ provider or changing each application's configuration**.
 mechanisms, how fast, what errors": eBPF uprobes observe the providers already
 mapped by running processes, so there is no shim to install and no restart.
 
-> **Status: v0.7.3**, a fix release over v0.7.2: per-key tracking now starts
-> on `--system` without `--module`, inside the documented Docker command.
-> v0.7.2 answers "which application used which key, and how", with opt-in
-> live key operations (`inventory --key-operations`) carrying inferred key
-> families, opt-in sizes (`--key-sizes`) and creation-template curves,
-> streaming inventory events (`--event-log -` with `--event-interval`),
-> and a published observer image (`ghcr.io/mingulov/p11scope:latest`).
+> **Status: v0.8.0**, an internal release over v0.7.3: the sources were
+> split into smaller files with no behaviour change, with updated test
+> tooling and a JSON library update alongside. Commands, reports and
+> limits are unchanged from v0.7.3.
+> v0.7.3 answers "which application used which key, and how": per-key
+> tracking starts on `--system` without `--module`, inside the
+> documented Docker command.
 > Read the [known limitations](CHANGELOG.md#known-limitations) before
 > relying on a capture;
 > [CHANGELOG.md](CHANGELOG.md#qualification-of-this-release) records what this release was qualified on.
@@ -94,11 +94,11 @@ and attached so later runs are counted. The first use itself stays a
 named miss. Pass `--prearm-module PATH` for a known provider file when
 first-run coverage matters.
 
-`doctor` reports host readiness (real captured output from the v0.7.3 candidate binary; rows and paths vary by host):
+`doctor` reports host readiness (real captured output from the v0.8.0 candidate binary; rows and paths vary by host):
 
 ```
 Doctor: requested-lane checks passed.
-Binary: /var/tmp/p11scope-073 (p11scope 0.7.3).
+Binary: /var/tmp/p11scope-073 (p11scope 0.8.0).
 verdict: capture available
 Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details

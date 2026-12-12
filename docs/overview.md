@@ -14,13 +14,12 @@ available function-table or export evidence, including stripped providers
 when their tables can be acquired; probes attach by file offset. Saved inventory
 snapshots support offline comparison; detailed profiles support investigation.
 
-> **Status: v0.7.3**, a fix release over v0.7.2: per-key tracking now starts
-> on `--system` without `--module`, inside the documented Docker command.
-> v0.7.2 named more of the keys behind observed calls: per-key rows carry
-> inferred families, opt-in size evidence and creation-template metadata,
-> including post-quantum use. Exited callers fold into per-module
-> `departed_use` aggregates, reports survive more output failures, and
-> several key-operation loss paths are named more precisely. Read the
+> **Status: v0.8.0**, an internal release over v0.7.3: the sources were
+> split into smaller files with no behaviour change, with updated test
+> tooling and a JSON library update alongside. Commands, reports and
+> limits are unchanged from v0.7.3.
+> v0.7.3 starts per-key tracking on `--system` without `--module`,
+> inside the documented Docker command. Read the
 > [known limitations](../CHANGELOG.md#known-limitations) and
 > [known-limitations.md](known-limitations.md) before relying on a
 > capture. `--system` selects whole-machine scope;
@@ -64,7 +63,7 @@ recorded with the v0.7.2 release candidate binary
 staged at /tmp/p11scope on Ubuntu 26.04 (kernel 7.0.0-44-generic,
 `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window
 is shortened to 15 s here and the `--pid` target is a long-lived
-SoftHSM caller. The commands are unchanged in v0.7.3:
+SoftHSM caller. The commands are unchanged in v0.8.0:
 
 ```sh
 sudo p11scope doctor

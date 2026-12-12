@@ -1103,6 +1103,14 @@ M = [
      "schema = 4\n",
      "schema = 3\n",
      ["schema != 4"]),
+    # M31: recorded copy_hash nibble flip (verbatim intact: only
+    # the copy-hash assert kills it).
+    ("M31", MIRRORS,
+     'copy_item = "oracle::parse_maps"\n'
+     'copy_hash = "9360bf2da593a848e5a9c2d917ce579dd34d17224f619d4ea9e4a3d47073cf34"\n',
+     'copy_item = "oracle::parse_maps"\n'
+     'copy_hash = "8360bf2da593a848e5a9c2d917ce579dd34d17224f619d4ea9e4a3d47073cf34"\n',
+     ["content drift", "row 2"]),
 ]
 
 # Typed row-set batch: delete/duplicate/rename-row mutants decided
@@ -1280,6 +1288,12 @@ O = [
      "shape=33:e2238ef10b8b1747227dc8a40e637ffbfcfc38c6569a33602ff83caed1107f62",
      "shape=33:ZZZ",
      ["bad pin shape"]),
+    # O10: pin relocated to a verbatim twin (skip.rs holds a
+    # token-identical MAPS_CEILING_REASON): file-binding must drift.
+    ("O10", f"{LANE}/tests/differential_maps.rs",
+     "file=src/discovery/scan/acquire.rs item=MAPS_CEILING_REASON",
+     "file=src/records/skip.rs item=MAPS_CEILING_REASON",
+     ["content drift", "MAPS_CEILING_REASON"]),
 ]
 
 M24_DUP_LINE = "| `crates/manifest/src/maps.rs:82` | `parse_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \\| maps::parse_maps |\n"

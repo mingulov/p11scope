@@ -16,7 +16,10 @@ fn lane_scripts() -> PathBuf {
 fn run_selftest(script: &str, extra_args: &[&str]) -> (bool, String) {
     let scripts = lane_scripts();
     let mut cmd = Command::new("timeout");
-    cmd.arg("120").arg("python3").arg("-I").arg(scripts.join(script));
+    cmd.arg("120")
+        .arg("python3")
+        .arg("-I")
+        .arg(scripts.join(script));
     for arg in extra_args {
         cmd.arg(arg);
     }

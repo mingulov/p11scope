@@ -70,8 +70,10 @@ fn run_rustc(case: &str, args: &[String]) -> Output {
 /// Per-case scratch dir. Unique per process and case, so the parallel
 /// cases never share an output file.
 fn scratch_dir(case: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("scopekit-privacy-wall-{}-{case}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "scopekit-privacy-wall-{}-{case}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).expect("probe scratch dir");
     dir
 }
@@ -377,8 +379,7 @@ impl<'a> JsonParser<'a> {
         }
         let word = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
             .map_err(|e| format!("{e} at {}", self.pos))?;
-        let value =
-            u32::from_str_radix(word, 16).map_err(|_| format!("hex at {}", self.pos))?;
+        let value = u32::from_str_radix(word, 16).map_err(|_| format!("hex at {}", self.pos))?;
         self.pos += 4;
         Ok(value)
     }
@@ -426,8 +427,7 @@ fn diagnostics_of(case: &str, text: &str) -> Vec<Diag> {
         let mut parsed = Vec::new();
         for span in spans {
             let field = |key: &str| -> &Json {
-                span
-                    .get(key)
+                span.get(key)
                     .unwrap_or_else(|| panic!("{case}: span without {key}: {line}"))
             };
             let text_of = |key: &str| -> String {
@@ -437,9 +437,10 @@ fn diagnostics_of(case: &str, text: &str) -> Vec<Diag> {
                     .to_string()
             };
             let num_of = |key: &str| -> usize {
-                field(key).as_u64().unwrap_or_else(|| {
-                    panic!("{case}: span {key} not a number: {line}")
-                }) as usize
+                field(key)
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("{case}: span {key} not a number: {line}"))
+                    as usize
             };
             parsed.push((
                 Span {
@@ -658,13 +659,25 @@ fn wall_refuses_the_wrapper_field() {
 #[test]
 fn wall_refuses_the_visit_driver_type() {
     let output = compile_in_crate("scopekit_probe_visits");
-    assert_single_error("scopekit_probe_visits", &output, "E0603", "probe.rs", "Visits");
+    assert_single_error(
+        "scopekit_probe_visits",
+        &output,
+        "E0603",
+        "probe.rs",
+        "Visits",
+    );
 }
 
 #[test]
 fn wall_refuses_the_paid_loop_driver() {
     let output = compile_in_crate("scopekit_probe_drive");
-    assert_single_error("scopekit_probe_drive", &output, "E0603", "probe.rs", "drive");
+    assert_single_error(
+        "scopekit_probe_drive",
+        &output,
+        "E0603",
+        "probe.rs",
+        "drive",
+    );
 }
 
 #[test]

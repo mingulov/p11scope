@@ -50,6 +50,12 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [[crate]]
+name = "scopekit-cgroup"
+path = "crates/shared/scopekit-cgroup"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
 name = "p11scope-regroup"
 path = "crates/devtools/regroup"
 license = "GPL-3.0-or-later"

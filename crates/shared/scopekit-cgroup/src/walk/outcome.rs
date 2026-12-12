@@ -141,3 +141,42 @@ pub(crate) struct SampleGroup {
     pub(crate) fallback: Option<MembershipOutcome>,
     pub(crate) invalidated: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answer_skips_invalidated_group_observations() {
+        // Group replacement invalidates that group's observations: an
+        // observation recorded before the replacement must not answer,
+        // the group's fallback does. Kills M24 (dropped invalidation
+        // conjunct) with no concurrency: the state is constructed
+        // directly, the way a mid-sample replacement leaves it.
+        let samples = MembershipSamples {
+            observations: BTreeMap::from([(7, MembershipOutcome::Present)]),
+            request_groups: BTreeMap::from([(7, 0)]),
+            groups: vec![SampleGroup {
+                invalidated: true,
+                fallback: Some(MembershipOutcome::Unknown(
+                    CgroupIncomplete::ReplacedDirectory,
+                )),
+            }],
+            outcome: CollectionOutcome::Complete,
+            work: CgroupWork::default(),
+        };
+        assert_eq!(
+            samples.answer(7),
+            MembershipOutcome::Unknown(CgroupIncomplete::ReplacedDirectory)
+        );
+        // Control: a live group still answers its observation.
+        let live = MembershipSamples {
+            observations: BTreeMap::from([(7, MembershipOutcome::Present)]),
+            request_groups: BTreeMap::from([(7, 0)]),
+            groups: vec![SampleGroup::default()],
+            outcome: CollectionOutcome::Complete,
+            work: CgroupWork::default(),
+        };
+        assert_eq!(live.answer(7), MembershipOutcome::Present);
+    }
+}

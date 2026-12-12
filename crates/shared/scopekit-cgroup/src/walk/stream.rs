@@ -312,3 +312,36 @@ pub(crate) fn open_members(
     let stamp = ContentStamp::from_metadata(&metadata);
     Ok((file, stamp))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::limits::CgroupWalkLimits;
+    use super::*;
+
+    #[test]
+    fn open_relative_refuses_symlink_components() {
+        // RESOLVE_NO_SYMLINKS is pinned directly: a symlink below the
+        // retained root is refused, never followed. Kills M27 (dropped
+        // flag) with no race: the mutant opens the link target. The
+        // control keeps the test honest — if constrained lookup itself
+        // is unavailable, the suite REDs instead of passing vacuously.
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("target");
+        std::fs::create_dir(&target).expect("mkdir target");
+        // Relative target: an absolute-target link would stay beneath
+        // only by path content, and RESOLVE_BENEATH alone would refuse
+        // it — the test would pass vacuously under the mutant. The
+        // relative link resolves beneath, so only NO_SYMLINKS refuses.
+        std::os::unix::fs::symlink("target", temp.path().join("link")).expect("symlink");
+        let root = File::open(temp.path()).expect("open root");
+        let control = CollectionControl::new(None);
+        let mut budget = CgroupWalkBudget::new(CgroupWalkLimits::default());
+        open_relative(&root, Path::new("target"), &mut budget, &control, 1)
+            .expect("real directory opens");
+        let refused = open_relative(&root, Path::new("link"), &mut budget, &control, 1);
+        assert!(
+            matches!(refused, Err(outcome) if outcome == incomplete(CgroupIncomplete::UnreadableDirectory)),
+            "symlink must be refused, got {refused:?}"
+        );
+    }
+}

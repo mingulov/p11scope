@@ -1174,11 +1174,12 @@ MT = [
 ]
 
 # S2's predicted gap table (P-mirror-norow unrowed + P-mirror-oldlit
-# rowed-underived; copydup dedups by pair and stays quiet).
+# rowed-underived on the copyreloc-repointed row 8 (misc copy);
+# copydup dedups by pair and stays quiet).
 S2_GAPS = [
     "MIRROR-GAP\trowed-underived\t8\t"
     "src/discovery/scan/acquire.rs\tMAPS_CEILING_REASON\t"
-    "crates/shared/scopekit-procfs/tests/differential_maps.rs\t"
+    "crates/shared/scopekit-procfs/tests/differential_misc.rs\t"
     "oracle::MAPS_CEILING_REASON",
     "MIRROR-GAP\tunrowed\tsrc/discovery/retained_member.rs\tparse_stat\t"
     "crates/shared/scopekit-procfs/tests/differential_stat.rs\t"

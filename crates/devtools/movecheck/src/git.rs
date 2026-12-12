@@ -204,29 +204,44 @@ fn batch_show(
                 command: "cat-file --batch".to_owned(),
                 message: error.to_string(),
             })?;
-        let mut input = String::new();
-        for path in &batched {
-            input.push_str(rev);
-            input.push(':');
-            input.push_str(path);
-            input.push('\n');
-        }
-        child
-            .stdin
-            .as_mut()
-            .ok_or_else(|| MoveError::Git {
-                command: "cat-file --batch".to_owned(),
-                message: "batch stdin unavailable".to_owned(),
-            })?
-            .write_all(input.as_bytes())
-            .map_err(|error| MoveError::Git {
-                command: "cat-file --batch".to_owned(),
-                message: error.to_string(),
-            })?;
-        let output = child.wait_with_output().map_err(|error| MoveError::Git {
+        // The query input and the blob responses both exceed the
+        // pipe buffers on real trees, so stdin pumps from a scoped
+        // thread while the caller drains stdout: writing the whole
+        // input before reading deadlocks (M1 hang: 1120 files).
+        let mut stdin = child.stdin.take().ok_or_else(|| MoveError::Git {
             command: "cat-file --batch".to_owned(),
-            message: error.to_string(),
+            message: "batch stdin unavailable".to_owned(),
         })?;
+        let (output, wrote) = std::thread::scope(
+            |scope| -> Result<(std::process::Output, std::io::Result<()>), MoveError> {
+                // `move`: the `ChildStdin` must drop in the writer
+                // (a borrow would keep git's stdin open past git's
+                // exit wait, deadlocking every batch). The path list
+                // crosses as a shared reference (still borrowed).
+                let query: &Vec<String> = &batched;
+                let writer = scope.spawn(move || {
+                    let mut input = String::new();
+                    for path in query {
+                        input.push_str(rev);
+                        input.push(':');
+                        input.push_str(path);
+                        input.push('\n');
+                    }
+                    stdin.write_all(input.as_bytes())
+                });
+                let output = child.wait_with_output().map_err(|error| MoveError::Git {
+                    command: "cat-file --batch".to_owned(),
+                    message: error.to_string(),
+                })?;
+                let wrote = writer.join().map_err(|_| MoveError::Git {
+                    command: "cat-file --batch".to_owned(),
+                    message: "batch stdin writer failed".to_owned(),
+                })?;
+                Ok((output, wrote))
+            },
+        )?;
+        // Git's own failure reports first (a writer EPIPE then is just
+        // its echo); a writer failure behind a successful git is real.
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(MoveError::Git {
@@ -238,6 +253,10 @@ fn batch_show(
                 ),
             });
         }
+        wrote.map_err(|error| MoveError::Git {
+            command: "cat-file --batch".to_owned(),
+            message: error.to_string(),
+        })?;
         let mut cursor = output.stdout.as_slice();
         for path in &batched {
             let header_end = cursor
@@ -367,5 +386,52 @@ mod tests {
         assert_eq!(truncate_text(&"x".repeat(501), 500), "x".repeat(500));
         let wide = format!("{}éy", "x".repeat(499));
         assert_eq!(truncate_text(&wide, 500), "x".repeat(499));
+    }
+
+    /// The batch pumps both pipes past their buffers: 4000 files of
+    /// 1 KiB each exceed the 64 KiB pipe buffer in both directions
+    /// (~76 KiB of queries, ~4 MiB of responses), so writing all
+    /// queries before reading deadlocks (M1 hang).
+    #[test]
+    fn batch_show_round_trips_past_pipe_buffers() {
+        let top = std::env::temp_dir().join(format!(
+            "movecheck-batch-scale-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&top).unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(&top)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q", "-b", "main", "."]);
+        git(&["config", "user.name", "movecheck-test"]);
+        git(&["config", "user.email", "movecheck@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        let mut paths = Vec::new();
+        for index in 0..4000 {
+            let rel = format!("src/f{index:04}.rs");
+            let body = format!("// {index}\n{}\n", "x".repeat(1024));
+            std::fs::create_dir_all(top.join("src")).unwrap();
+            std::fs::write(top.join(&rel), &body).unwrap();
+            paths.push(rel);
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "scale"]);
+        let shown = batch_show(&top, "HEAD", &paths).unwrap();
+        assert_eq!(shown.len(), paths.len());
+        for (index, (rel, text)) in shown.iter().enumerate() {
+            assert_eq!(rel, &paths[index]);
+            let expect = format!("// {index}\n{}\n", "x".repeat(1024));
+            assert_eq!(text, &expect, "{rel}");
+        }
+        std::fs::remove_dir_all(&top).ok();
     }
 }

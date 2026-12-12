@@ -1365,17 +1365,40 @@ struct Collection {
 
 /// Which native read failed inside [`CaptureIo::health`], with its
 /// kind: the continuity audit carries its typed refusal, the map
-/// cells carry the stringified read error. Recorded with the
-/// coverage latch so the next live hit names its failing read.
-/// Routing never reads it.
+/// cells carry the read's errno. Recorded with the coverage latch
+/// so the next live hit names its failing read. Routing never
+/// reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HealthReadError {
     /// `audit_image_continuity` refused with this typed refusal.
     Continuity(ImageQueryRefusal),
     /// The `INSTANCE_GEN` fault cell read failed.
-    FaultCell(String),
+    FaultCell(MapCellError),
     /// The `INSTANCE_GEN` sticky cell read failed.
-    StickyCell(String),
+    StickyCell(MapCellError),
+}
+
+/// A failed `INSTANCE_GEN` map-cell read: the raw syscall errno
+/// when the failure chain carries one. Closed: no error text
+/// reaches the cause record, the stop line or the receipt rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MapCellError {
+    pub(crate) errno: Option<i32>,
+}
+
+impl MapCellError {
+    /// The errno a map-cell read failed with: the first raw OS
+    /// error in the failure chain. `None` when the chain carries
+    /// none (a missing map or a type mismatch, never a syscall).
+    pub(crate) fn from_read_error(error: &anyhow::Error) -> Self {
+        Self {
+            errno: error
+                .chain()
+                .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+                .filter_map(std::io::Error::raw_os_error)
+                .next(),
+        }
+    }
 }
 
 /// Why the capture latched permanent coverage failure: the exact
@@ -1469,6 +1492,22 @@ fn fault_read_error_label(error: Option<FaultReadError>) -> &'static str {
     }
 }
 
+/// One map-cell arm of the health-read rendering: fixed label plus
+/// errno, never error text.
+fn write_health_cell(
+    f: &mut fmt::Formatter<'_>,
+    cell: &'static str,
+    errno: Option<i32>,
+    at_ns: u64,
+) -> fmt::Result {
+    write!(f, "health-read read={cell} errno=")?;
+    match errno {
+        Some(errno) => write!(f, "{errno}")?,
+        None => write!(f, "unknown")?,
+    }
+    write!(f, " at={at_ns}")
+}
+
 impl fmt::Display for CoverageFailureCause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.trigger {
@@ -1485,16 +1524,12 @@ impl fmt::Display for CoverageFailureCause {
                     image_query_refusal_label(*refusal),
                     self.at_ns
                 ),
-                HealthReadError::FaultCell(detail) => write!(
-                    f,
-                    "health-read read=fault-cell detail={detail:?} at={}",
-                    self.at_ns
-                ),
-                HealthReadError::StickyCell(detail) => write!(
-                    f,
-                    "health-read read=sticky-cell detail={detail:?} at={}",
-                    self.at_ns
-                ),
+                HealthReadError::FaultCell(error) => {
+                    write_health_cell(f, "fault-cell", error.errno, self.at_ns)
+                }
+                HealthReadError::StickyCell(error) => {
+                    write_health_cell(f, "sticky-cell", error.errno, self.at_ns)
+                }
             },
             CoverageFailureTrigger::ReceiptRead { refusal } => write!(
                 f,
@@ -2042,12 +2077,12 @@ impl CaptureIo for SessionIo<'_> {
             .map_err(HealthReadError::Continuity)?;
         let maps = self.session.instance_maps();
         Ok(Health {
-            fault: maps
-                .fault()
-                .map_err(|error| HealthReadError::FaultCell(format!("{error:#}")))?,
-            sticky: maps
-                .sticky()
-                .map_err(|error| HealthReadError::StickyCell(format!("{error:#}")))?,
+            fault: maps.fault().map_err(|error| {
+                HealthReadError::FaultCell(MapCellError::from_read_error(&error))
+            })?,
+            sticky: maps.sticky().map_err(|error| {
+                HealthReadError::StickyCell(MapCellError::from_read_error(&error))
+            })?,
         })
     }
     fn raise_fault(&mut self) -> Result<u64, ()> {

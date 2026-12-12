@@ -1773,9 +1773,11 @@ fn capture(io: &ScriptIo) -> SemanticCapture {
 }
 
 /// One scripted health-read failure for tests that only need the
-/// failure, not its kind: the fault-cell read fails.
+/// failure, not its kind: the fault-cell read fails with EIO.
 fn scripted_health_error() -> HealthReadError {
-    HealthReadError::FaultCell("scripted health read error".to_string())
+    HealthReadError::FaultCell(MapCellError {
+        errno: Some(libc::EIO),
+    })
 }
 
 // Only the role-bookkeeping tests use this substituted native I/O. The
@@ -13845,8 +13847,10 @@ fn coverage_cause_names_discovery_transport_latch() {
 fn coverage_cause_names_health_read_latch() {
     for error in [
         HealthReadError::Continuity(ImageQueryRefusal::Coverage),
-        HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
-        HealthReadError::StickyCell("scripted sticky-cell read error".to_string()),
+        HealthReadError::FaultCell(MapCellError {
+            errno: Some(libc::EIO),
+        }),
+        HealthReadError::StickyCell(MapCellError { errno: None }),
     ] {
         let mut io = ScriptIo::new(NativeDomainId::mint());
         let mut capture = capture(&io);
@@ -14229,9 +14233,10 @@ fn coverage_cause_first_latch_wins_and_absent_without_latch() {
     );
     assert_eq!(io.raises, 0, "a bounded loss raises nothing");
     // A later permanent latch records its own cause once ...
-    io.health.push_back(Err(HealthReadError::FaultCell(
-        "scripted fault-cell read error".to_string(),
-    )));
+    io.health
+        .push_back(Err(HealthReadError::FaultCell(MapCellError {
+            errno: Some(libc::EIO),
+        })));
     let mut report = TickReport::default();
     assert!(!capture.audit(&mut io, &mut report));
     let first = capture
@@ -14291,20 +14296,22 @@ fn coverage_cause_rendering_is_exact() {
         (
             CoverageFailureCause {
                 trigger: CoverageFailureTrigger::HealthRead {
-                    error: HealthReadError::FaultCell("boom".to_string()),
+                    error: HealthReadError::FaultCell(MapCellError {
+                        errno: Some(libc::EIO),
+                    }),
                 },
                 at_ns,
             },
-            "health-read read=fault-cell detail=\"boom\" at=1234567890",
+            "health-read read=fault-cell errno=5 at=1234567890",
         ),
         (
             CoverageFailureCause {
                 trigger: CoverageFailureTrigger::HealthRead {
-                    error: HealthReadError::StickyCell("stuck: eio".to_string()),
+                    error: HealthReadError::StickyCell(MapCellError { errno: None }),
                 },
                 at_ns,
             },
-            "health-read read=sticky-cell detail=\"stuck: eio\" at=1234567890",
+            "health-read read=sticky-cell errno=unknown at=1234567890",
         ),
         (
             CoverageFailureCause {
@@ -14371,6 +14378,70 @@ fn coverage_cause_rendering_is_exact() {
     for (cause, expected) in cases {
         assert_eq!(cause.to_string(), expected, "{cause:?}");
     }
+}
+
+#[test]
+fn map_cell_error_reads_errno_through_anyhow_context() {
+    // The production map-cell read wraps the aya syscall failure in
+    // anyhow context ("INSTANCE_GEN map"); the closed record keeps
+    // only the errno, never the chain text.
+    let syscall = aya::sys::SyscallError {
+        call: "bpf_map_lookup_elem",
+        io_error: std::io::Error::from_raw_os_error(libc::EIO),
+    };
+    let error = anyhow::Error::new(aya::maps::MapError::from(syscall)).context("INSTANCE_GEN map");
+    assert_eq!(
+        MapCellError::from_read_error(&error),
+        MapCellError {
+            errno: Some(libc::EIO),
+        },
+        "the errno survives the map context"
+    );
+    let rendered = CoverageFailureCause {
+        trigger: CoverageFailureTrigger::HealthRead {
+            error: HealthReadError::FaultCell(MapCellError::from_read_error(&error)),
+        },
+        at_ns: 7,
+    }
+    .to_string();
+    assert_eq!(
+        rendered, "health-read read=fault-cell errno=5 at=7",
+        "the rendering carries the fixed label plus errno only"
+    );
+    assert!(
+        !rendered.contains("INSTANCE_GEN") && !rendered.contains("lookup"),
+        "no chain text reaches the rendering: {rendered}"
+    );
+}
+
+#[test]
+fn map_cell_error_without_errno_is_unknown() {
+    // A missing map (context only) or a type mismatch carries no
+    // syscall errno; the closed record says so explicitly.
+    for error in [
+        anyhow::anyhow!("INSTANCE_GEN map"),
+        anyhow::Error::new(aya::maps::MapError::InvalidValueSize {
+            size: 3,
+            expected: 8,
+        }),
+    ] {
+        assert_eq!(
+            MapCellError::from_read_error(&error),
+            MapCellError { errno: None },
+            "no errno in the chain: {error:#}"
+        );
+    }
+    let rendered = CoverageFailureCause {
+        trigger: CoverageFailureTrigger::HealthRead {
+            error: HealthReadError::StickyCell(MapCellError { errno: None }),
+        },
+        at_ns: 7,
+    }
+    .to_string();
+    assert_eq!(
+        rendered, "health-read read=sticky-cell errno=unknown at=7",
+        "a missing errno renders explicitly"
+    );
 }
 
 #[test]
@@ -14519,7 +14590,9 @@ fn latched_cause_shell_lane() -> crate::inventory_semantics::AttestedSemanticLan
 fn coverage_cause_lane_accessor_names_latched_run() {
     let cause = CoverageFailureCause {
         trigger: CoverageFailureTrigger::HealthRead {
-            error: HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
+            error: HealthReadError::FaultCell(MapCellError {
+                errno: Some(libc::EIO),
+            }),
         },
         at_ns: 777,
     };
@@ -14575,7 +14648,9 @@ fn coverage_cause_receipt_row_names_audit_latch() {
             let domain = lane.domain();
             let cause = CoverageFailureCause {
                 trigger: CoverageFailureTrigger::HealthRead {
-                    error: HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
+                    error: HealthReadError::FaultCell(MapCellError {
+                        errno: Some(libc::EIO),
+                    }),
                 },
                 at_ns: 4242,
             };

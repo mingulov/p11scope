@@ -2120,8 +2120,8 @@ pub(crate) fn semantic_stop_line(
 /// One stderr line naming the run's latched coverage-failure cause:
 /// which trigger fired, the failing read and its kind, and the latch
 /// time. Emitted beside the stop line only when the run latched;
-/// healthy runs disclose nothing. Finite trigger labels plus the
-/// latch time; no identities, paths or payloads.
+/// healthy runs disclose nothing. Finite trigger labels, errno
+/// detail and the latch time; no identities, paths or payloads.
 pub(crate) fn semantic_coverage_failed_line(cause: &CoverageFailureCause) -> String {
     format!("p11scope: semantic coverage failed: {cause}")
 }

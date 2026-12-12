@@ -7513,19 +7513,22 @@ fn coverage_stop_shell_lane() -> crate::inventory_semantics::AttestedSemanticLan
 
 #[test]
 fn stop_disclosure_names_latched_coverage_cause() {
-    use crate::semantic_capture::{CoverageFailureCause, CoverageFailureTrigger, HealthReadError};
+    use crate::semantic_capture::{
+        CoverageFailureCause, CoverageFailureTrigger, HealthReadError, MapCellError,
+    };
     take_warned_for_test();
     let cause = CoverageFailureCause {
         trigger: CoverageFailureTrigger::HealthRead {
-            error: HealthReadError::FaultCell("scripted fault-cell read error".to_string()),
+            error: HealthReadError::FaultCell(MapCellError {
+                errno: Some(libc::EIO),
+            }),
         },
         at_ns: 4242,
     };
     let latched_line = format!("p11scope: semantic coverage failed: {cause}");
     assert_eq!(
         latched_line,
-        "p11scope: semantic coverage failed: health-read \
-         read=fault-cell detail=\"scripted fault-cell read error\" at=4242"
+        "p11scope: semantic coverage failed: health-read read=fault-cell errno=5 at=4242"
     );
     for posed in [true, false] {
         let mut lane = coverage_stop_shell_lane();

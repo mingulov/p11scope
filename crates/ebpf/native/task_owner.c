@@ -426,7 +426,12 @@ static __always_inline int object_side_for_remove(struct owner_control *ctl,
 
 /* Roll back a START row this transaction just inserted. A failed deletion
  * keeps its count for teardown; otherwise the count and an emptied lease
- * are settled exactly as the ordinary insert failure path settles them. */
+ * are settled exactly as the ordinary insert failure path settles them.
+ * No journal length stash can exist here: the stash is inserted strictly
+ * after a successful START insert plus side allocation, while this
+ * rollback undoes a just-inserted START during side allocation, and any
+ * prior key's stash retired with its START. Bypassing remove_start here
+ * therefore leaks nothing. */
 static __always_inline void object_rollback_insert(struct owner_control *ctl,
                                                    struct thread_owner *owner,
                                                    const struct owner_start_key *key)
@@ -612,13 +617,18 @@ static __always_inline long remove_start(struct owner_control *ctl, struct threa
 #if defined(P11SCOPE_OBJECT_JOURNAL) && !defined(P11SCOPE_INVENTORY_ONLY)
     /* The journal length stash retires with its START, like the
      * OBJECT_START side row, so a thread that exits mid-call cannot leak
-     * it: every START removal path (returns and the exit/exec cleanup
-     * sweep) passes here. Only runs after START retired, so a failed
-     * removal keeps both rows for retry. Absent (-2) is healthy: a
-     * non-length call, or a return that already abandoned its stash. A
-     * real deletion failure poisons loudly like the sibling deletes but
-     * keeps the START custody verdict: the stash is a cache, and failing
-     * the removal over it would discard a good completion. */
+     * it: every START removal path (returns, collisions, and the
+     * exit/exec cleanup sweep) passes here except the pre-stash insert
+     * rollback (object_rollback_insert), which undoes a just-inserted
+     * START before any stash for that key can exist. Runs after START
+     * retired, deliberately: the stash is a cache, and failing the
+     * removal over it would discard a good completion. A real deletion
+     * failure therefore orphans the stash row (START is already gone, so
+     * no retry re-reaches it) and poisons loudly like the sibling
+     * deletes; the orphan heals when the next same-key length entry
+     * overwrites or deletes it, or at stop scrub. Absent (-2) is
+     * healthy: a non-length call, or a return that already abandoned its
+     * stash. */
     {
         long stash = owner_map_delete(&EVIDENCE_START, key);
         if (stash && stash != -2)

@@ -225,21 +225,24 @@ static long update(void *map, const void *key, const void *data, u64 flags)
     r->map = map;
     memcpy(r->key, key, key_size(map));
 #ifndef P11SCOPE_INVENTORY_ONLY
+    /* Independent ifs, never an else chain: map identities are pairwise
+     * distinct addresses, so at most one fires, and a conditionally
+     * compiled row cannot rebind a neighboring else. */
     if (map == &START)
         width = 288;
-    else if (map == &JOURNAL_START_MAP || map == &JOURNAL_START || map == &INSTANCE_START)
+    if (map == &JOURNAL_START_MAP || map == &JOURNAL_START || map == &INSTANCE_START)
         width = 24;
 #if defined(P11SCOPE_OBJECT_JOURNAL)
     if (map == &EVIDENCE_START)
         width = 32;
 #endif
-    else if (map == &DESCRIPTORS)
+    if (map == &DESCRIPTORS)
         width = 18;
-    else if (map == &OBJECT_START)
+    if (map == &OBJECT_START)
         width = 432;
-    else if (map == &OBJECT_DESCRIPTORS)
+    if (map == &OBJECT_DESCRIPTORS)
         width = 16;
-    else if (map == &OBJECT_ZERO)
+    if (map == &OBJECT_ZERO)
         width = 432;
 #endif
     memcpy(r->value, data, width);

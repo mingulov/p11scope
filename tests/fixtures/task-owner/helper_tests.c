@@ -3545,6 +3545,26 @@ static void journal_removal_hook(void)
     assert(p11_owner_start_remove(&key, 1));
     assert(journal_finish_calls == 1 && journal_finish_committed == 0);
     assert(row(&START, &key) && ctl.outstanding == 1);
+    /* The length stash retires with its START on the return path and on
+     * the exit/exec cleanup path alike: present before, absent after. */
+    reset();
+    assert(!p11_owner_start_insert(&key, value));
+    {
+        unsigned char stash[32] = {0};
+        assert(!update(&EVIDENCE_START, &key, stash, 0));
+    }
+    assert(row(&EVIDENCE_START, &key));
+    assert(!p11_owner_start_remove(&key, 1));
+    assert(!row(&START, &key) && !row(&EVIDENCE_START, &key));
+    reset();
+    assert(!p11_owner_start_insert(&key, value));
+    {
+        unsigned char stash[32] = {0};
+        assert(!update(&EVIDENCE_START, &key, stash, 0));
+    }
+    assert(row(&EVIDENCE_START, &key));
+    assert(p11_owner_cleanup() == P11_OWNER_CLEANUP_ABANDONED_START);
+    assert(!row(&START, &key) && !row(&EVIDENCE_START, &key));
 }
 #endif
 /* 6.05 step 1(d): the journal lifetime words are minted once, never

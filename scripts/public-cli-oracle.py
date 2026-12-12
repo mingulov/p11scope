@@ -498,7 +498,46 @@ def common(receipt, cell):
             "provider physical identity or hash changed")
 
 
-def trace_judge(report_text, expected, *, cell=None):
+def trace_fork_signature(evidence, cell, expected, workload_children):
+    """Typed KI-33 signature for the exact trace-cgroup fork shape, else None.
+
+    The cgroup workload forks one child mid-run: PARTIAL/concrete_gap
+    with the lone admitted descendant gap, no skip or module rows, the
+    single workload child, and the full per-target ledger (500 each).
+    The shape alone only opens the gap gate; trace_judge raises the
+    record at the end, after the drain, terminal, truncation,
+    loss-identity and aggregate checks have all passed.
+    """
+    if cell != "trace-cgroup":
+        return None
+    if not isinstance(evidence, dict):
+        return None
+    gap_classes = evidence.get("gap_classes")
+    observation = gap_classes.get("observation", {}) if isinstance(gap_classes, dict) else {}
+    if observation.get("status") != "lossy":
+        return None
+    if observation.get("causes") != ["pid_descendant_gaps"]:
+        return None
+    if evidence.get("skipped") != []:
+        return None
+    if evidence.get("modules_skipped") != []:
+        return None
+    if (evidence.get("completeness"), evidence.get("verdict_detail")) != ("PARTIAL", "concrete_gap"):
+        return None
+    gaps = evidence.get("pid_descendant_gaps")
+    admitted = evidence.get("pid_descendant_gaps_admitted")
+    if type(gaps) is not int or type(admitted) is not int:
+        return None
+    if not (gaps == 1 and admitted == 1):
+        return None
+    if len(workload_children) != 1:
+        return None
+    if not all(type(attempts) is int and attempts == 500 for attempts in expected.values()):
+        return None
+    return {"cell": cell, "branch": "trace_cgroup_fork_exact_counts"}
+
+
+def trace_judge(report_text, expected, *, cell=None, workload_children=()):
     try:
         parsed = TRACE["parse_trace_stream"](report_text.splitlines(keepends=True))
     except ValueError as error:
@@ -555,12 +594,17 @@ def trace_judge(report_text, expected, *, cell=None):
         and ("pid_descendant_gaps" in causes) == (type(gaps) is int and gaps > 0)
         and evidence.get("modules_skipped") == []
         and type(admitted) is int and admitted == 0)
-    require(ok_exact or ok_ambient,
+    fork_signature = trace_fork_signature(evidence, cell, expected, workload_children)
+    ok_trace_fork = fork_signature is not None
+    require(ok_exact or ok_ambient or ok_trace_fork,
             "trace lossy or unknown observation gap class")
     require(evidence.get("drain_proven") is True, "trace drain unproven")
     require(evidence.get("final_drain") is True, "trace final drain unproven")
     terminal = (evidence.get("completeness"), evidence.get("verdict_detail"))
-    if ok_ambient and not ok_exact:
+    if ok_trace_fork and not ok_exact:
+        require(terminal == ("PARTIAL", "concrete_gap"),
+                "trace fork terminal is not PARTIAL/concrete_gap: %r" % (terminal,))
+    elif ok_ambient and not ok_exact:
         require(terminal == ("PARTIAL", "concrete_gap"),
                 "trace ambient terminal is not PARTIAL/concrete_gap: %r" % (terminal,))
     else:
@@ -583,6 +627,21 @@ def trace_judge(report_text, expected, *, cell=None):
     require(count.get("stats_returned") >= total,
             "trace kernel aggregate short of ledger: %r vs %d" % (count.get("stats_returned"), total))
     require(parsed["lost_total"] == 0, "trace LOST reports loss")
+    if ok_trace_fork:
+        # The gap gate above opened for the exact fork shape only, so
+        # every hard check (counts, loss counters, retirement, drain,
+        # terminal, truncation, loss identity, aggregates) already ran
+        # and passed; this record files the known gap instead of
+        # smoking. Any failure raised above and never reaches here.
+        gaps = evidence.get("pid_descendant_gaps", 0)
+        admitted = evidence.get("pid_descendant_gaps_admitted", 0)
+        raise KnownFailing(
+            fork_signature,
+            "KNOWN-FAILING (KI-33): trace per-function lines match independent "
+            "successful ledger; disclosed PARTIAL fork gap: "
+            f"pid_descendant_gaps={gaps}; pid_descendant_gaps_admitted={admitted}; "
+            "skipped=[]; "
+            "per-caller attribution is not established")
 
 
 def counter_judge(evidence, rows, cell):
@@ -1336,7 +1395,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     common(receipt, cell)
     expected, physical, errinfo, workload_children = fixture(ledger_text, receipt, cell)
     if cell in SMOKE_CELLS:
-        trace_judge(report_text, expected, cell=cell)
+        trace_judge(report_text, expected, cell=cell, workload_children=workload_children)
         raise Nonqualifying("trace delivery/count checked with loss identity; text lacks attributable physical targets")
     report = parse(report_text)
     schema = "p11scope/observed-profile/v3-metrics" if cell in METRICS_CELLS else "p11scope/observed-profile/v3"

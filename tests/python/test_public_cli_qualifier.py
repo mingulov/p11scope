@@ -415,7 +415,9 @@ class EmitJudgedTests(unittest.TestCase):
             self.assertTrue(row["pass"], cell)
             self.assertIn("EMIT_RC=0", proc.stdout, cell)
 
-    def test_trace_cgroup_known_loss_becomes_expected(self):
+    def test_trace_gap_text_without_typed_record_stays_failed(self):
+        # Like profile-cgroup: trace-cgroup files only from the
+        # typed known-failure record, never from a detail substring.
         oracle_row = json.dumps({
             "cell": "trace-cgroup", "pass": False,
             "detail": "trace lossy or unknown observation gap class",
@@ -425,11 +427,32 @@ class EmitJudgedTests(unittest.TestCase):
             (tmp / "results.jsonl").write_text("")
             body = f"emit_judged trace-cgroup 1 '{oracle_row}'; echo EMIT_RC=$?; cat results.jsonl"
             proc = run_shell(body, cwd=tmp)
+        self.assertIn("EMIT_RC=1", proc.stdout,
+                      f"untyped gap must stay failed with rc 1, got: {proc.stdout}\n{proc.stderr}")
+        lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
+        self.assertTrue(lines, f"no emitted row in: {proc.stdout}\n{proc.stderr}")
+        row = json.loads(lines[-1])
+        self.assertEqual(row["qualification"], "failed")
+        self.assertFalse(row["pass"])
+
+    def test_trace_typed_known_record_becomes_expected_failure(self):
+        oracle_row = json.dumps({
+            "cell": "trace-cgroup", "pass": False,
+            "detail": "KNOWN-FAILING (KI-33): trace lines match; disclosed fork gap",
+            "qualification": "expected-failure"})
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            (tmp / "results.jsonl").write_text("")
+            body = f"emit_judged trace-cgroup 1 '{oracle_row}'; echo EMIT_RC=$?; cat results.jsonl"
+            proc = run_shell(body, cwd=tmp)
+        self.assertIn("EMIT_RC=0", proc.stdout,
+                      f"typed record must emit expected with rc 0, got: {proc.stdout}\n{proc.stderr}")
         lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
         self.assertTrue(lines, f"no emitted row in: {proc.stdout}\n{proc.stderr}")
         row = json.loads(lines[-1])
         self.assertEqual(row["qualification"], "expected-failure")
         self.assertFalse(row["pass"])
+        self.assertIn("product fix lane", row["detail"])
 
 
 class ForkQualificationContractTests(unittest.TestCase):
@@ -512,6 +535,149 @@ class ForkQualificationContractTests(unittest.TestCase):
         self.assertNotIn("lossy or unknown observation gap class",
                          result["detail"])
         self.assertEqual((rc, qual), (1, "failed"))
+
+
+class TraceForkQualificationContractTests(unittest.TestCase):
+    """The trace-cgroup fork disclosure files only by typed record.
+
+    The honest shape (exact per-function lines, lone admitted
+    descendant gap, PARTIAL) reports the known failure after every
+    hard check passes; any contradiction stays failed. The oracle
+    and the extracted shell wrapper both run for real.
+    """
+
+    GAP = "trace lossy or unknown observation gap class"
+
+    @staticmethod
+    def fork_stream(evidence_mut=None, **counts):
+        text = breadth.trace_stream(calls_per_function=500)
+        lines = text.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.startswith("COUNT_EVIDENCE ") and counts:
+                payload = json.loads(line[len("COUNT_EVIDENCE "):])
+                payload.update(counts)
+                lines[i] = "COUNT_EVIDENCE " + json.dumps(payload) + "\n"
+            if line.startswith("EVIDENCE "):
+                ev = json.loads(line[len("EVIDENCE "):])
+                ev["gap_classes"]["observation"] = {
+                    "status": "lossy", "causes": ["pid_descendant_gaps"]}
+                ev["skipped"] = []
+                ev["modules_skipped"] = []
+                ev.update(completeness="PARTIAL",
+                          verdict_detail="concrete_gap",
+                          pid_descendant_gaps=1,
+                          pid_descendant_gaps_admitted=1)
+                if evidence_mut is not None:
+                    evidence_mut(ev)
+                lines[i] = "EVIDENCE " + json.dumps(ev) + "\n"
+        return "".join(lines)
+
+    def judge(self, stream):
+        fixture = breadth.MetricsCgroupForkPinTests()
+
+        def disclose(report, ledger, receipt):
+            # 500 attempts per function plus the fork child line (the
+            # JSON report mutations are ignored: the stream replaces
+            # the report text).
+            fixture.disclose_fork(report, ledger)
+
+        result = fixture.run_case(disclose, cell="trace-cgroup", want=1,
+                                  report_text=stream)
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            command = ("emit_judged trace-cgroup 1 "
+                       + shlex.quote(json.dumps(result)))
+            proc = run_shell(command, cwd=tmp)
+            outcome = json.loads((tmp / "results.jsonl").read_text())
+        self.assertFalse(outcome["pass"])
+        return result, proc.returncode, outcome["qualification"]
+
+    def test_honest_fork_disclosure_files_typed(self):
+        result, rc, qual = self.judge(self.fork_stream())
+        self.assertEqual(result["qualification"], "expected-failure")
+        self.assertIn("KNOWN-FAILING (KI-33)", result["detail"])
+        self.assertEqual((rc, qual), (0, "expected-failure"))
+
+    def test_fork_with_unproven_drain_stays_failed(self):
+        # Devin repro: every line exact, but the drain proof is
+        # missing, so the record must not issue.
+        stream = self.fork_stream(lambda ev: ev.update(drain_proven=False))
+        result, rc, qual = self.judge(stream)
+        self.assertEqual(result["qualification"], "failed")
+        self.assertNotIn(self.GAP, result["detail"])
+        self.assertEqual((rc, qual), (1, "failed"))
+
+    def test_fork_with_short_kernel_aggregate_stays_failed(self):
+        # Devin repro: every line exact, but the kernel aggregate
+        # disagrees with the delivered lines.
+        stream = self.fork_stream(stats_returned=999)
+        result, rc, qual = self.judge(stream)
+        self.assertEqual(result["qualification"], "failed")
+        self.assertNotIn(self.GAP, result["detail"])
+        self.assertEqual((rc, qual), (1, "failed"))
+
+
+class SingleFilingPathTests(unittest.TestCase):
+    """One known-failure filing path: emit_judged files green
+    expected-failure from exactly one site, guarded by the oracle's
+    typed record (exact rc and qualification equality). No
+    detail-substring filing may exist: this test parses the wrapper,
+    so reintroducing the mechanism fails even when behavior twins
+    still pass."""
+
+    REASONED_CELLS = ("profile-cgroup", "trace-cgroup")
+
+    @staticmethod
+    def body():
+        return extract_functions("emit_judged")
+
+    def test_no_detail_substring_filing(self):
+        body = self.body()
+        self.assertNotIn('case "$detail"', body)
+        self.assertNotIn("known=1", body)
+
+    def test_single_typed_filing_site(self):
+        body = self.body()
+        green = [line for line in body.splitlines()
+                 if 'result "$cell" 0' in line
+                 and "expected-failure" in line]
+        self.assertEqual(len(green), 1,
+                         f"exactly one green filing site, found: {green}")
+        self.assertIn('[ "$qual" = "expected-failure" ]', body)
+        self.assertIn('[ "$rc" = 1 ]', body)
+
+    def test_typed_only_matrix(self):
+        # Behavior twin of the parse: gap texts never file on any
+        # reasoned cell; the typed record always files, whatever its
+        # detail says.
+        gap_details = ("lossy or unknown observation gap class",
+                       "trace lossy or unknown observation gap class",
+                       "trace lossy or unknown observation (anything)")
+        for cell in self.REASONED_CELLS:
+            for detail in gap_details:
+                with self.subTest(cell=cell, detail=detail):
+                    row = json.dumps({"cell": cell, "pass": False,
+                                      "detail": detail,
+                                      "qualification": "failed"})
+                    with tempfile.TemporaryDirectory() as raw:
+                        tmp = Path(raw)
+                        proc = run_shell(
+                            f"emit_judged {cell} 1 '{row}'", cwd=tmp)
+                        outcome = json.loads(
+                            (tmp / "results.jsonl").read_text())
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertEqual(outcome["qualification"], "failed")
+            with self.subTest(cell=cell, typed=True):
+                row = json.dumps({"cell": cell, "pass": False,
+                                  "detail": "typed record, plain detail",
+                                  "qualification": "expected-failure"})
+                with tempfile.TemporaryDirectory() as raw:
+                    tmp = Path(raw)
+                    proc = run_shell(f"emit_judged {cell} 1 '{row}'", cwd=tmp)
+                    outcome = json.loads(
+                        (tmp / "results.jsonl").read_text())
+                self.assertEqual(proc.returncode, 0)
+                self.assertEqual(outcome["qualification"], "expected-failure")
 
 
 class ScriptTextTests(unittest.TestCase):

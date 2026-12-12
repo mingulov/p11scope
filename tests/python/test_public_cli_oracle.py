@@ -4575,6 +4575,185 @@ class KI33ForkTests(unittest.TestCase):
                     base, cell, self.expected(), [4242]))
 
 
+class TraceForkTests(unittest.TestCase):
+    """KI-33 trace-cgroup KNOWN-FAILING: the exact one-child PARTIAL
+    fork shape reports the typed record after every hard check
+    passes; any other shape stays FAIL."""
+
+    CELL = "trace-cgroup"
+
+    @classmethod
+    def oracle(cls):
+        return runpy.run_path(str(ORACLE))
+
+    @classmethod
+    def evidence(cls):
+        return {
+            "gap_classes": {"observation": {"status": "lossy",
+                                            "causes": ["pid_descendant_gaps"]}},
+            "skipped": [],
+            "modules_skipped": [],
+            "completeness": "PARTIAL",
+            "verdict_detail": "concrete_gap",
+            "pid_descendant_gaps": 1,
+            "pid_descendant_gaps_admitted": 1,
+        }
+
+    @classmethod
+    def expected(cls, attempts=500):
+        oracle = cls.oracle()
+        return {name: attempts for name in oracle["NAMES"]}
+
+    def test_exact_fork_shape_reports_the_record(self):
+        oracle = self.oracle()
+        signature = oracle["trace_fork_signature"](
+            self.evidence(), self.CELL, self.expected(), [4242])
+        self.assertEqual(signature, {"cell": self.CELL,
+                                     "branch": "trace_cgroup_fork_exact_counts"})
+
+    def test_gap_shape_mutations_stay_fail(self):
+        oracle = self.oracle()
+        base = self.evidence()
+        exact = dict(base["gap_classes"]["observation"])
+        cases = [
+            ("exact", dict(base, gap_classes={"observation": dict(exact)})),
+            ("exact-status", dict(
+                base, gap_classes={"observation": dict(exact, status="exact")})),
+            ("extra-cause", dict(base, gap_classes={
+                "observation": dict(exact, causes=["pid_descendant_gaps", "skipped"])})),
+            ("skip-row", dict(base, skipped=[{"name": "x", "reason": "y"}])),
+            ("module-skip", dict(base, modules_skipped=[{"name": "x"}])),
+            ("complete", dict(base, completeness="COMPLETE")),
+            ("clean-terminal", dict(base, verdict_detail="clean_proven")),
+            ("two-gaps", dict(base, pid_descendant_gaps=2)),
+            ("unadmitted", dict(base, pid_descendant_gaps_admitted=0)),
+        ]
+        for label, mutated in cases:
+            with self.subTest(label):
+                seen = oracle["trace_fork_signature"](
+                    mutated, self.CELL, self.expected(), [4242])
+                if label == "exact":
+                    self.assertIsNotNone(seen)
+                else:
+                    self.assertIsNone(seen)
+
+    def test_ledger_shape_mutations_stay_fail(self):
+        oracle = self.oracle()
+        base = self.evidence()
+        self.assertIsNone(oracle["trace_fork_signature"](
+            base, self.CELL, self.expected(), []),
+            "no child must stay FAIL")
+        self.assertIsNone(oracle["trace_fork_signature"](
+            base, self.CELL, self.expected(), [4242, 4243]),
+            "two children must stay FAIL")
+        self.assertIsNone(oracle["trace_fork_signature"](
+            base, self.CELL, self.expected(attempts=499), [4242]),
+            "short ledger must stay FAIL")
+
+    def test_other_cells_stay_fail(self):
+        oracle = self.oracle()
+        base = self.evidence()
+        for cell in ("trace-pid", "mt-trace", "mt-system-trace",
+                     "profile-cgroup"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(oracle["trace_fork_signature"](
+                    base, cell, self.expected(), [4242]))
+
+    def test_honest_shape_raises_the_typed_record(self):
+        # End of trace_judge: the honest fork disclosure raises
+        # KnownFailing only after the drain, terminal, truncation,
+        # loss-identity and aggregate checks all pass.
+        oracle = self.oracle()
+        stream = self.honest_stream()
+        with self.assertRaises(oracle["KnownFailing"]) as caught:
+            oracle["trace_judge"](stream, self.expected(),
+                                  cell=self.CELL,
+                                  workload_children=[4242])
+        self.assertEqual(caught.exception.signature,
+                         {"cell": self.CELL,
+                          "branch": "trace_cgroup_fork_exact_counts"})
+        self.assertIn("KNOWN-FAILING (KI-33)", caught.exception.detail)
+
+    def test_hard_failures_precede_the_record(self):
+        # Each hard contradiction on the honest shape fails with its
+        # own detail, never the record and never the gap text. (A
+        # wrong terminal never opens the gate at all: the arm pins
+        # PARTIAL/concrete_gap, covered by the mutation twins above.)
+        oracle = self.oracle()
+        cases = [
+            ("drain-unproven", {"drain_proven": False}, None,
+             "trace drain unproven"),
+            ("final-drain-unproven", {"final_drain": False}, None,
+             "trace final drain unproven"),
+            ("stats-differ", None, {"stats_returned": 999},
+             "trace loss identity broken"),
+        ]
+        for label, update, counts, message in cases:
+            with self.subTest(label):
+                stream = self.honest_stream(update, **(counts or {}))
+                with self.assertRaisesRegex(oracle["EvidenceError"], message):
+                    oracle["trace_judge"](stream, self.expected(),
+                                          cell=self.CELL,
+                                          workload_children=[4242])
+
+    @classmethod
+    def honest_stream(cls, evidence_update=None, **counts):
+        oracle = cls.oracle()
+        names = oracle["NAMES"]
+        lines = ["CAPTURE privacy=allowlisted"]
+        seq = 0
+        for name in names:
+            for _ in range(500):
+                seq += 1
+                lines.append(
+                    f"00:00:{seq // 60:02d}.{seq % 60:06d} pid 123 tid 456 "
+                    f"{name} -> CKR_OK 1.0us")
+        total = 500 * len(names)
+        evidence = {key: 0 for key in oracle["LOSS_COUNTERS"]}
+        evidence.update({
+            "coverage_retired_slots": 0,
+            "gap_classes": {"observation": {"status": "lossy",
+                                            "causes": ["pid_descendant_gaps"]}},
+            "skipped": [],
+            "modules_skipped": [],
+            "drain_proven": True, "final_drain": True,
+            "completeness": "PARTIAL", "verdict_detail": "concrete_gap",
+            "pid_descendant_gaps": 1, "pid_descendant_gaps_admitted": 1,
+            "trace_truncated": False, "semantic_capture_failures": 0,
+            "event_loss": 0})
+        evidence.update(evidence_update or {})
+        stats = {"stats_entered": total, "stats_returned": total,
+                 "raw_calls": total}
+        stats.update(counts)
+        lines.append("COUNT_EVIDENCE " + json.dumps(stats))
+        lines.append("EVIDENCE " + json.dumps(evidence))
+        return "\n".join(lines) + "\n"
+
+
+class SingleRecordTests(unittest.TestCase):
+    """One record mint: the oracle emits expected-failure from exactly
+    one site (the KnownFailing handler), and every KnownFailing raise
+    carries a computed typed signature, never an inline literal."""
+
+    def test_expected_failure_minted_once(self):
+        text = ORACLE.read_text(encoding="utf-8")
+        self.assertEqual(text.count('"expected-failure"'), 1)
+
+    def test_known_failing_raises_carry_computed_signatures(self):
+        tree = ast.parse(ORACLE.read_text(encoding="utf-8"))
+        raises = [node for node in ast.walk(tree)
+                  if isinstance(node, ast.Raise)
+                  and isinstance(node.exc, ast.Call)
+                  and getattr(node.exc.func, "id", "") == "KnownFailing"]
+        # ki47 burst, ki33 profile fork, ki33 trace fork, rocky F1: a
+        # fifth arm updates this pin by review.
+        self.assertEqual(len(raises), 4)
+        for node in raises:
+            first = node.exc.args[0]
+            self.assertIsInstance(first, ast.Name,
+                                  "KnownFailing must carry a computed signature")
+
+
 class RockyF1Tests(unittest.TestCase):
     """Rocky F1 carve-out (controller ruling fix1): the exact fanotify-
     unavailable shape on the system-scope profile cells files the typed

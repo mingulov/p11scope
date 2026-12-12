@@ -1,0 +1,2066 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Typed records for the BPF atomicity policy (see
+# tests/bpf_atomic_scrub_contracts/main.rs). `site` is the exact observed
+# set of classified mutable map-value accesses; `allow` justifies each
+# non-counter write. Both scanners assert exact set equality plus full
+# allowlist consumption, so any drift forces a table review.
+[[site]]
+lang = "rust"
+file = "inventory.rs"
+function = "bump_usage_evidence"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "inventory.rs"
+function = "mark_usage"
+via = "sink:core::intrinsics::atomic_cxchg"
+
+[[site]]
+lang = "rust"
+file = "inventory_callers.rs"
+function = "bump_evidence"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "inventory_info.rs"
+function = "bump_info_evidence"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "account_return"
+via = "allow:rust-max-best-effort"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "bump_discovery_counter"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "bump_evidence"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "bump_produced"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "counter_add"
+via = "allow:rust-health-sticky-add"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "counter_add"
+via = "sink:core::intrinsics::atomic_cxchg"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "counter_add"
+via = "sink:core::intrinsics::atomic_xadd"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "counter_max"
+via = "allow:rust-health-sticky-max"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "finish_discovery_record"
+via = "sink:core::intrinsics::atomic_cxchg"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "rv_count_add"
+via = "sink:counter_add"
+
+[[allow]]
+id = "rust-health-sticky-add"
+lang = "rust"
+file = "main.rs"
+function = "counter_add"
+shape = "method_write:write_volatile"
+rhs = "lit:1"
+reason = "per-CPU sticky health cell: each CPU writes only its own cell"
+
+[[allow]]
+id = "rust-health-sticky-max"
+lang = "rust"
+file = "main.rs"
+function = "counter_max"
+shape = "method_write:write_volatile"
+rhs = "lit:1"
+reason = "per-CPU sticky health cell: each CPU writes only its own cell"
+
+[[allow]]
+id = "rust-max-best-effort"
+lang = "rust"
+file = "main.rs"
+function = "account_return"
+shape = "deref_member_store:stats.max_ns"
+rhs = "ident:delta"
+reason = "best-effort racy max on the ordinary path (documented in account_return)"
+[[allow]]
+id = "c-counter-bank-proof-unhealthy-cell"
+lang = "c"
+file = "counter_bank_proof.c"
+function = "unhealthy"
+shape = "deref_store"
+rhs = "lit:1"
+reason = "per-CPU sticky health cell: each CPU writes only its own cell"
+
+[[allow]]
+id = "c-counter-bank-timing-unhealthy-cell"
+lang = "c"
+file = "counter_bank_timing.c"
+function = "unhealthy"
+shape = "deref_store"
+rhs = "lit:1"
+reason = "per-CPU sticky health cell: each CPU writes only its own cell"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-query-cover-ctl-failed"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+shape = "member_store:ctl.failed"
+rhs = "lit:1"
+reason = "sticky failure flag: all writers store 1"
+
+[[allow]]
+id = "c-image-bank-proof-bank-write-record-state"
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+shape = "member_store:record.state"
+rhs = "ident:IMG_POISONED"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-bank-proof-bank-write-record-exec_id"
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+shape = "member_store:record.exec_id"
+rhs = "ident:exec_id"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-bank-proof-bank-write-record-state-2"
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+shape = "member_store:record.state"
+rhs = "ident:IMG_READY"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-bank-proof-bank-write-record-seq"
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+shape = "member_store:record.seq"
+rhs = "binop:+"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-bank-proof-bank-enter-fail-account-start_insert_errno"
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_enter_fail"
+shape = "member_store:account.start_insert_errno"
+rhs = "ident:rc"
+reason = "last-wins diagnostic errno publish (any value is a true recent errno)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-a-account-obs_cookie"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+shape = "member_store:account.obs_cookie"
+rhs = "ident:observed"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-a-account-obs_ip"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+shape = "member_store:account.obs_ip"
+rhs = "ident:ip"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-a-account-stash_cookie"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+shape = "member_store:account.stash_cookie"
+rhs = "ident:observed"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-a-account-stash_ip"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+shape = "member_store:account.stash_ip"
+rhs = "ident:ip"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-b-account-obs_cookie"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+shape = "member_store:account.obs_cookie"
+rhs = "ident:observed"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-b-account-obs_ip"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+shape = "member_store:account.obs_ip"
+rhs = "ident:ip"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-b-account-stash_cookie"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+shape = "member_store:account.stash_cookie"
+rhs = "ident:observed"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-enter-b-account-stash_ip"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+shape = "member_store:account.stash_ip"
+rhs = "ident:ip"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-ref-account-obs_cookie"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_ref"
+shape = "member_store:account.obs_cookie"
+rhs = "ident:cookie"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-ref-account-obs_ip"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_ref"
+shape = "member_store:account.obs_ip"
+rhs = "ident:ip"
+reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
+
+[[allow]]
+id = "c-image-identity-identity-help-reprepare-select-folded"
+lang = "c"
+file = "image_identity.c"
+function = "identity_help_reprepare"
+shape = "index_store:select.folded"
+rhs = "lit:0"
+reason = "idempotent wait-free helping zero (all writers store 0)"
+
+[[allow]]
+id = "c-image-identity-query-image-write-IMG_STORE"
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+shape = "macro_store:IMG_STORE"
+rhs = "ident:IMG_POISONED"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-identity-query-image-write-IMG_STORE-2"
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+shape = "macro_store:IMG_STORE"
+rhs = "ident:exec_id"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-identity-query-image-write-IMG_STORE-3"
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+shape = "macro_store:IMG_STORE"
+rhs = "ident:IMG_READY"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-identity-query-image-write-IMG_STORE-4"
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+shape = "macro_store:IMG_STORE"
+rhs = "binop:+"
+reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
+
+[[allow]]
+id = "c-image-identity-query-p11-image-query-IMG_STORE"
+lang = "c"
+file = "image_identity_query.c"
+function = "p11_image_query"
+shape = "macro_store:IMG_STORE"
+rhs = "lit:1"
+reason = "sticky failure flag: all writers store 1"
+
+[[allow]]
+id = "c-instance-epoch-inst-calibrate-calib-vm_start"
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_calibrate"
+shape = "member_store:calib.vm_start"
+rhs = "ident:start"
+reason = "calibration fill for the configured tid only (single-threaded by gate)"
+
+[[allow]]
+id = "c-instance-epoch-inst-calibrate-calib-dev"
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_calibrate"
+shape = "member_store:calib.dev"
+rhs = "ident:dev"
+reason = "calibration fill for the configured tid only (single-threaded by gate)"
+
+[[allow]]
+id = "c-instance-epoch-inst-calibrate-calib-ino"
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_calibrate"
+shape = "member_store:calib.ino"
+rhs = "ident:ino"
+reason = "calibration fill for the configured tid only (single-threaded by gate)"
+
+[[allow]]
+id = "c-instance-epoch-p11-instance-exec-rec-exec_attach_gen"
+lang = "c"
+file = "instance_epoch.c"
+function = "p11_instance_exec"
+shape = "member_store:rec.exec_attach_gen"
+rhs = "deref"
+reason = "exec-path record publish (exec serializes writers)"
+
+[[allow]]
+id = "c-instance-epoch-p11-instance-exec-birth-rec-exec_attach_gen"
+lang = "c"
+file = "instance_epoch.c"
+function = "p11_instance_exec_birth"
+shape = "member_store:rec.exec_attach_gen"
+rhs = "ident:gen"
+reason = "exec-path record publish (exec serializes writers)"
+
+[[allow]]
+id = "c-loader-gate-p11-loader-gate-admit-row-disposition"
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_admit"
+shape = "member_store:row.disposition"
+rhs = "ident:LOADER_GATE_DISP_NONE"
+reason = "claim-guarded row publish (CAS-claim winner is single writer)"
+
+[[allow]]
+id = "c-loader-gate-p11-loader-gate-admit-row-last_gen"
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_admit"
+shape = "member_store:row.last_gen"
+rhs = "ident:generation"
+reason = "claim-guarded row publish (CAS-claim winner is single writer)"
+
+[[allow]]
+id = "c-loader-gate-p11-loader-gate-ack-row-disposition"
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_ack"
+shape = "member_store:row.disposition"
+rhs = "ident:LOADER_GATE_DISP_NONE"
+reason = "idempotent pre-clear before the reclaim CAS linearization point"
+
+[[allow]]
+id = "c-loader-gate-p11-loader-gate-ack-row-acked"
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_ack"
+shape = "member_store:row.acked"
+rhs = "lit:0"
+reason = "idempotent pre-clear before the reclaim CAS linearization point"
+
+[[allow]]
+id = "c-loader-gate-p11-loader-gate-ack-row-state"
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_ack"
+shape = "member_store:row.state"
+rhs = "ident:LOADER_GATE_EMPTY"
+reason = "post-CAS reclaim publish (CAS winner is single writer)"
+
+[[allow]]
+id = "c-loader-gate-gate-hit-tail-row-disposition"
+lang = "c"
+file = "loader_gate.c"
+function = "gate_hit_tail"
+shape = "member_store:row.disposition"
+rhs = "ident:LOADER_GATE_DISP_NONE"
+reason = "claim-guarded row publish (CAS-claim winner is single writer)"
+
+[[allow]]
+id = "c-loader-gate-gate-hit-tail-row-last_gen"
+lang = "c"
+file = "loader_gate.c"
+function = "gate_hit_tail"
+shape = "member_store:row.last_gen"
+rhs = "ident:gen"
+reason = "claim-guarded row publish (CAS-claim winner is single writer)"
+
+[[allow]]
+id = "c-loader-gate-p11-loader-gate-hit-row-disposition"
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_hit"
+shape = "member_store:row.disposition"
+rhs = "ident:LOADER_GATE_DISP_NONE"
+reason = "claim-guarded row publish (CAS-claim winner is single writer)"
+
+[[allow]]
+id = "c-loader-gate-p11-loader-gate-hit-row-last_gen"
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_hit"
+shape = "member_store:row.last_gen"
+rhs = "ident:generation"
+reason = "claim-guarded row publish (CAS-claim winner is single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-settle-prepare-row-phase"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+shape = "member_store:row.phase"
+rhs = "lit:0"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-settle-prepare-row-sequence"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+shape = "member_store:row.sequence"
+rhs = "member:row.phase"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-settle-prepare-row-thread"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+shape = "member_store:row.thread"
+rhs = "member:row.sequence"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-remove-found-thread"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_remove"
+shape = "member_store:found.thread"
+rhs = "lit:0"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-remove-found-sequence"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_remove"
+shape = "member_store:found.sequence"
+rhs = "lit:0"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-remove-found-phase"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_remove"
+shape = "member_store:found.phase"
+rhs = "lit:0"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-combined-remove-row-thread"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_combined_remove"
+shape = "member_store:row.thread"
+rhs = "lit:0"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-combined-remove-row-sequence"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_combined_remove"
+shape = "member_store:row.sequence"
+rhs = "lit:0"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-combined-remove-row-phase"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_combined_remove"
+shape = "member_store:row.phase"
+rhs = "lit:0"
+reason = "owned-row scrub before delete (per-thread key, single writer)"
+
+[[allow]]
+id = "c-object-journal-p11-journal-thread-owner-journal_thread"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_thread"
+shape = "member_store:owner.journal_thread"
+rhs = "ident:ticket"
+reason = "single-owner task-cell publish"
+
+[[allow]]
+id = "c-object-journal-p11-journal-next-sequence-owner-journal_sequence"
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_next_sequence"
+shape = "member_incr:owner.journal_sequence"
+rhs = "none"
+reason = "single-owner task-cell sequence (sequential nesting only)"
+
+[[allow]]
+id = "c-prearm-witness-pw-unmap-one-slotrec-s_dev"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+shape = "member_store:slotrec.s_dev"
+rhs = "member:key.s_dev"
+reason = "calibration fill for the configured tid only (single-threaded by gate)"
+
+[[allow]]
+id = "c-prearm-witness-pw-unmap-one-slotrec-i_ino"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+shape = "member_store:slotrec.i_ino"
+rhs = "member:key.i_ino"
+reason = "calibration fill for the configured tid only (single-threaded by gate)"
+
+[[allow]]
+id = "c-prearm-witness-pw-unmap-one-slotrec-hits"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+shape = "member_store:slotrec.hits"
+rhs = "lit:1"
+reason = "calibration fill for the configured tid only (single-threaded by gate)"
+
+[[allow]]
+id = "c-prearm-witness-pw-unmap-one-cell"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+shape = "deref_store"
+rhs = "ident:calib_mm"
+reason = "calibration fill for the configured tid only (single-threaded by gate)"
+
+[[allow]]
+id = "c-prearm-witness-pw-depart-one-e-stuck"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_depart_one"
+shape = "member_store:e.stuck"
+rhs = "lit:1"
+reason = "sticky stuck flag after CAS exhaustion"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-task"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.task"
+rhs = "lit:0"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-mm"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.mm"
+rhs = "lit:0"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-count"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.count"
+rhs = "lit:0"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-task-2"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.task"
+rhs = "ident:task"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-start_seq"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.start_seq"
+rhs = "deref-binop:&"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-map_count"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.map_count"
+rhs = "lit:0"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-member"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.member"
+rhs = "lit:0"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-mm-2"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.mm"
+rhs = "ident:mm"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-member-2"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.member"
+rhs = "ident:member"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-prearm-witness-pw-walk-one-r-map_count-2"
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+shape = "member_store:r.map_count"
+rhs = "ident:map_count"
+reason = "single-threaded walk state (read-syscall context)"
+
+[[allow]]
+id = "c-selected-detailed-baseline-p11-inventory-image-baseline-ctl-failed"
+lang = "c"
+file = "selected_detailed_baseline.c"
+function = "p11_inventory_image_baseline"
+shape = "member_store:ctl.failed"
+rhs = "lit:1"
+reason = "sticky failure flag: all writers store 1"
+
+[[allow]]
+id = "c-selected-detailed-p11-selected-bootstrap-ctl-failed"
+lang = "c"
+file = "selected_detailed.c"
+function = "p11_selected_bootstrap"
+shape = "member_store:ctl.failed"
+rhs = "lit:1"
+reason = "sticky flag: all writers store 1"
+
+[[allow]]
+id = "c-selected-detailed-p11-selected-bootstrap-ctl-emitted"
+lang = "c"
+file = "selected_detailed.c"
+function = "p11_selected_bootstrap"
+shape = "member_store:ctl.emitted"
+rhs = "lit:1"
+reason = "sticky flag: all writers store 1"
+
+[[allow]]
+id = "c-task-owner-p11-owner-discovery-insert-owner-discovery_cookies"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_discovery_insert"
+shape = "index_store:owner.discovery_cookies"
+rhs = "member:key.cookie"
+reason = "single-owner task-cell directory insert"
+
+[[allow]]
+id = "c-task-owner-p11-owner-discovery-insert-owner-occupied"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_discovery_insert"
+shape = "member_compound:owner.occupied"
+rhs = "ident:bit"
+reason = "single-owner task-cell directory insert"
+
+[[allow]]
+id = "c-task-owner-p11-owner-discovery-insert-owner-selection_domains"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_discovery_insert"
+shape = "member_compound:owner.selection_domains"
+rhs = "ident:bit"
+reason = "single-owner task-cell directory insert"
+
+[[allow]]
+id = "c-task-owner-p11-owner-lease-words"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+shape = "index_store:words"
+rhs = "lit:0"
+reason = "single-owner lease init (current-task-only writers)"
+
+[[allow]]
+id = "c-task-owner-p11-owner-lease-owner-journal_thread"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+shape = "member_store:owner.journal_thread"
+rhs = "ident:journal_thread"
+reason = "single-owner lease init (current-task-only writers)"
+
+[[allow]]
+id = "c-task-owner-p11-owner-lease-owner-journal_sequence"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+shape = "member_store:owner.journal_sequence"
+rhs = "ident:journal_sequence"
+reason = "single-owner lease init (current-task-only writers)"
+
+[[allow]]
+id = "c-task-owner-p11-owner-lease-owner-original_pid_tgid"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+shape = "member_store:owner.original_pid_tgid"
+rhs = "call:owner_pid_tgid"
+reason = "single-owner lease init (current-task-only writers)"
+
+[[allow]]
+id = "c-task-owner-p11-owner-lease-owner-flags"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+shape = "member_store:owner.flags"
+rhs = "ident:OWNER_LEASED"
+reason = "single-owner lease init (current-task-only writers)"
+
+[[allow]]
+id = "c-task-owner-release-empty-owner-selection_domains"
+lang = "c"
+file = "task_owner.c"
+function = "release_empty"
+shape = "member_store:owner.selection_domains"
+rhs = "lit:0"
+reason = "single-owner lease release (clear on return)"
+
+[[allow]]
+id = "c-task-owner-release-empty-owner-original_pid_tgid"
+lang = "c"
+file = "task_owner.c"
+function = "release_empty"
+shape = "member_store:owner.original_pid_tgid"
+rhs = "lit:0"
+reason = "single-owner lease release (clear on return)"
+
+[[allow]]
+id = "c-task-owner-release-empty-owner-flags"
+lang = "c"
+file = "task_owner.c"
+function = "release_empty"
+shape = "member_store:owner.flags"
+rhs = "lit:0"
+reason = "single-owner lease release (clear on return)"
+
+[[allow]]
+id = "c-task-owner-object-scrub-side-words"
+lang = "c"
+file = "task_owner.c"
+function = "object_scrub_side"
+shape = "index_store:words"
+rhs = "lit:0"
+reason = "owned-row zero before delete"
+
+[[allow]]
+id = "c-task-owner-object-rollback-insert-owner-start_count"
+lang = "c"
+file = "task_owner.c"
+function = "object_rollback_insert"
+shape = "member_incr:owner.start_count"
+rhs = "none"
+reason = "single-owner task-cell count (sequential nesting only)"
+
+[[allow]]
+id = "c-task-owner-object-side-alloc-side-descriptor_index"
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+shape = "member_store:side.descriptor_index"
+rhs = "ident:index"
+reason = "owned fresh-row init (this thread owns the key)"
+
+[[allow]]
+id = "c-task-owner-object-side-alloc-side-action"
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+shape = "member_store:side.action"
+rhs = "ident:action"
+reason = "owned fresh-row init (this thread owns the key)"
+
+[[allow]]
+id = "c-task-owner-object-side-alloc-side-task_cookie"
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+shape = "member_store:side.task_cookie"
+rhs = "call:start_u64"
+reason = "owned fresh-row init (this thread owns the key)"
+
+[[allow]]
+id = "c-task-owner-object-side-alloc-side-exec_id"
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+shape = "member_store:side.exec_id"
+rhs = "call:start_u64"
+reason = "owned fresh-row init (this thread owns the key)"
+
+[[allow]]
+id = "c-task-owner-object-side-alloc-side-entry_ns"
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+shape = "member_store:side.entry_ns"
+rhs = "call:start_u64"
+reason = "owned fresh-row init (this thread owns the key)"
+
+[[allow]]
+id = "c-task-owner-object-side-alloc-side-phase"
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+shape = "member_store:side.phase"
+rhs = "ident:OBJECT_PHASE_ENTRY"
+reason = "owned fresh-row init (this thread owns the key)"
+
+[[allow]]
+id = "c-task-owner-remove-start-owner-start_count"
+lang = "c"
+file = "task_owner.c"
+function = "remove_start"
+shape = "member_incr:owner.start_count"
+rhs = "none"
+reason = "single-owner task-cell count (sequential nesting only)"
+
+[[allow]]
+id = "c-task-owner-p11-owner-start-insert-owner-start_count"
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_start_insert"
+shape = "member_incr:owner.start_count"
+rhs = "none"
+reason = "single-owner task-cell count (sequential nesting only)"
+
+[[allow]]
+id = "c-task-owner-begin-owned-start-owner-start_count"
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+shape = "member_incr:owner.start_count"
+rhs = "none"
+reason = "single-owner task-cell count (sequential nesting only)"
+
+[[allow]]
+id = "c-task-owner-directory-clear-owner-occupied"
+lang = "c"
+file = "task_owner.c"
+function = "directory_clear"
+shape = "member_compound:owner.occupied"
+rhs = "complex"
+reason = "single-owner task-cell directory clear"
+
+[[allow]]
+id = "c-task-owner-directory-clear-owner-selection_domains"
+lang = "c"
+file = "task_owner.c"
+function = "directory_clear"
+shape = "member_compound:owner.selection_domains"
+rhs = "complex"
+reason = "single-owner task-cell directory clear"
+
+[[allow]]
+id = "c-task-owner-directory-clear-owner-discovery_cookies"
+lang = "c"
+file = "task_owner.c"
+function = "directory_clear"
+shape = "index_store:owner.discovery_cookies"
+rhs = "lit:0"
+reason = "single-owner task-cell directory clear"
+
+[[allow]]
+id = "c-vma-identity-p11-anchor-vma-cell"
+lang = "c"
+file = "vma_identity.c"
+function = "p11_anchor_vma"
+shape = "deref_store"
+rhs = "ident:addr"
+reason = "conflict-guarded slot publish (contested installs withheld)"
+
+[[allow]]
+id = "c-vma-identity-p11-anchor-vma-cell-2"
+lang = "c"
+file = "vma_identity.c"
+function = "p11_anchor_vma"
+shape = "deref_store"
+rhs = "binop:+"
+reason = "conflict-guarded slot publish (contested installs withheld)"
+
+[[site]]
+lang = "c"
+file = "counter_bank_proof.c"
+function = "bump_evidence"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "counter_bank_proof.c"
+function = "fault"
+via = "sink:__sync_fetch_and_or"
+
+[[site]]
+lang = "c"
+file = "counter_bank_proof.c"
+function = "increment"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "counter_bank_proof.c"
+function = "unhealthy"
+via = "allow:c-counter-bank-proof-unhealthy-cell"
+
+[[site]]
+lang = "c"
+file = "counter_bank_timing.c"
+function = "bank_add"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "counter_bank_timing.c"
+function = "bank_max"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "counter_bank_timing.c"
+function = "bump_evidence"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "counter_bank_timing.c"
+function = "fault"
+via = "sink:__sync_fetch_and_or"
+
+[[site]]
+lang = "c"
+file = "counter_bank_timing.c"
+function = "unhealthy"
+via = "allow:c-counter-bank-timing-unhealthy-cell"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_cookie_for_a"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_cookie_for_b"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_decrement"
+via = "sink:__sync_fetch_and_sub"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_enter_fail"
+via = "allow:c-image-bank-proof-bank-enter-fail-account-start_insert_errno"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_increment"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_index_a"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_index_b"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+via = "allow:c-image-bank-proof-bank-write-record-exec_id"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+via = "allow:c-image-bank-proof-bank-write-record-seq"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+via = "allow:c-image-bank-proof-bank-write-record-state"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+via = "allow:c-image-bank-proof-bank-write-record-state-2"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "bank_write"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+via = "allow:c-image-bank-proof-p11-bank-enter-a-account-obs_cookie"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+via = "allow:c-image-bank-proof-p11-bank-enter-a-account-obs_ip"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+via = "allow:c-image-bank-proof-p11-bank-enter-a-account-stash_cookie"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+via = "allow:c-image-bank-proof-p11-bank-enter-a-account-stash_ip"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+via = "allow:c-image-bank-proof-p11-bank-enter-b-account-obs_cookie"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+via = "allow:c-image-bank-proof-p11-bank-enter-b-account-obs_ip"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+via = "allow:c-image-bank-proof-p11-bank-enter-b-account-stash_cookie"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+via = "allow:c-image-bank-proof-p11-bank-enter-b-account-stash_ip"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+via = "allow:c-image-bank-proof-p11-bank-query-cover-ctl-failed"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+via = "sink:__sync_fetch_and_or"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_ref"
+via = "allow:c-image-bank-proof-p11-bank-ref-account-obs_cookie"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_ref"
+via = "allow:c-image-bank-proof-p11-bank-ref-account-obs_ip"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "cookie_for"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_add"
+via = "sink:IMAGE_SAT_CAS"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_add"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_help_fold"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_help_reprepare"
+via = "allow:c-image-identity-identity-help-reprepare-select-folded"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_help_reprepare"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_report_loss"
+via = "sink:IMAGE_SAT_CAS"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_report_loss"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_sat_inc"
+via = "sink:IMAGE_SAT_CAS"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "identity_sat_inc"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "image_identity.c"
+function = "p11_image_bank_cut"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "image_fail"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "image_index"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+via = "allow:c-image-identity-query-image-write-IMG_STORE"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+via = "allow:c-image-identity-query-image-write-IMG_STORE-2"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+via = "allow:c-image-identity-query-image-write-IMG_STORE-3"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+via = "allow:c-image-identity-query-image-write-IMG_STORE-4"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "image_write"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "p11_image_query"
+via = "allow:c-image-identity-query-p11-image-query-IMG_STORE"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "p11_image_query"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_add"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_calibrate"
+via = "allow:c-instance-epoch-inst-calibrate-calib-dev"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_calibrate"
+via = "allow:c-instance-epoch-inst-calibrate-calib-ino"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_calibrate"
+via = "allow:c-instance-epoch-inst-calibrate-calib-vm_start"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_claim"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_fault"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_set_flags"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "inst_sticky"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "marker_latch"
+via = "sink:__sync_lock_test_and_set"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "p11_instance_exec_birth"
+via = "allow:c-instance-epoch-p11-instance-exec-birth-rec-exec_attach_gen"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "p11_instance_exec"
+via = "allow:c-instance-epoch-p11-instance-exec-rec-exec_attach_gen"
+
+[[site]]
+lang = "c"
+file = "instance_epoch.c"
+function = "p11_instance_exec"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "journal_marker.c"
+function = "p11_journal_marker_dirty"
+via = "sink:__sync_lock_test_and_set"
+
+[[site]]
+lang = "c"
+file = "journal_marker.c"
+function = "p11_journal_marker_publish"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "journal_marker.c"
+function = "p11_journal_marker_reserve"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "journal_marker.c"
+function = "p11_journal_marker_reserve"
+via = "sink:__sync_lock_test_and_set"
+
+[[site]]
+lang = "c"
+file = "journal_marker.c"
+function = "p11_journal_marker_reserve"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_claim_row"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_hit_tail"
+via = "allow:c-loader-gate-gate-hit-tail-row-disposition"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_hit_tail"
+via = "allow:c-loader-gate-gate-hit-tail-row-last_gen"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_peak_raise"
+via = "sink:GATE_SAT_CAS"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_report_loss"
+via = "sink:GATE_SAT_CAS"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_report_loss"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_retained_drop"
+via = "sink:GATE_SAT_CAS"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_sat_inc"
+via = "sink:GATE_SAT_CAS"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_sat_inc"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "gate_sat_inc"
+via = "sink:__sync_fetch_and_sub"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_ack"
+via = "allow:c-loader-gate-p11-loader-gate-ack-row-acked"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_ack"
+via = "allow:c-loader-gate-p11-loader-gate-ack-row-disposition"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_ack"
+via = "allow:c-loader-gate-p11-loader-gate-ack-row-state"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_ack"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_admit"
+via = "allow:c-loader-gate-p11-loader-gate-admit-row-disposition"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_admit"
+via = "allow:c-loader-gate-p11-loader-gate-admit-row-last_gen"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_cutover"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_hit"
+via = "allow:c-loader-gate-p11-loader-gate-hit-row-disposition"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
+function = "p11_loader_gate_hit"
+via = "allow:c-loader-gate-p11-loader-gate-hit-row-last_gen"
+
+[[site]]
+lang = "c"
+file = "member_stop.c"
+function = "ms_count"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "mint_once"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "mint_once"
+via = "sink:__sync_fetch_and_or"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "mint_once"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_combined_remove"
+via = "allow:c-object-journal-p11-journal-combined-remove-row-phase"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_combined_remove"
+via = "allow:c-object-journal-p11-journal-combined-remove-row-sequence"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_combined_remove"
+via = "allow:c-object-journal-p11-journal-combined-remove-row-thread"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_mint_thread"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_next_sequence"
+via = "allow:c-object-journal-p11-journal-next-sequence-owner-journal_sequence"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_remove"
+via = "allow:c-object-journal-p11-journal-remove-found-phase"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_remove"
+via = "allow:c-object-journal-p11-journal-remove-found-sequence"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_remove"
+via = "allow:c-object-journal-p11-journal-remove-found-thread"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+via = "allow:c-object-journal-p11-journal-settle-prepare-row-phase"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+via = "allow:c-object-journal-p11-journal-settle-prepare-row-sequence"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+via = "allow:c-object-journal-p11-journal-settle-prepare-row-thread"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "p11_journal_thread"
+via = "allow:c-object-journal-p11-journal-thread-owner-journal_thread"
+
+[[site]]
+lang = "c"
+file = "object_journal.c"
+function = "producer_loss"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_add"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_busy_dec"
+via = "sink:__sync_fetch_and_sub"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_busy_inc"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_depart_one"
+via = "allow:c-prearm-witness-pw-depart-one-e-stuck"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_depart_one"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_depart_one"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_or"
+via = "sink:__sync_fetch_and_or"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_torn_one"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+via = "allow:c-prearm-witness-pw-unmap-one-cell"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+via = "allow:c-prearm-witness-pw-unmap-one-slotrec-hits"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+via = "allow:c-prearm-witness-pw-unmap-one-slotrec-i_ino"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_unmap_one"
+via = "allow:c-prearm-witness-pw-unmap-one-slotrec-s_dev"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_finalize"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-count"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-map_count"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-map_count-2"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-member"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-member-2"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-mm"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-mm-2"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-start_seq"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-task"
+
+[[site]]
+lang = "c"
+file = "prearm_witness.c"
+function = "pw_walk_one"
+via = "allow:c-prearm-witness-pw-walk-one-r-task-2"
+
+[[site]]
+lang = "c"
+file = "root_affiliation.c"
+function = "p11_root_current_exit"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "root_affiliation.c"
+function = "root_fail"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "root_affiliation.c"
+function = "root_fail"
+via = "sink:__sync_fetch_and_or"
+
+[[site]]
+lang = "c"
+file = "root_affiliation.c"
+function = "root_refund"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "root_affiliation.c"
+function = "root_reserve"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "selected_detailed_baseline.c"
+function = "p11_inventory_image_baseline"
+via = "allow:c-selected-detailed-baseline-p11-inventory-image-baseline-ctl-failed"
+
+[[site]]
+lang = "c"
+file = "selected_detailed_baseline.c"
+function = "p11_inventory_image_baseline"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "selected_detailed.c"
+function = "p11_selected_bootstrap"
+via = "allow:c-selected-detailed-p11-selected-bootstrap-ctl-emitted"
+
+[[site]]
+lang = "c"
+file = "selected_detailed.c"
+function = "p11_selected_bootstrap"
+via = "allow:c-selected-detailed-p11-selected-bootstrap-ctl-failed"
+
+[[site]]
+lang = "c"
+file = "selected_detailed.c"
+function = "p11_selected_bootstrap"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "selected_detailed.c"
+function = "selected_close"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "selected_detailed.c"
+function = "selected_state"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+via = "allow:c-task-owner-begin-owned-start-owner-start_count"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "count"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "directory_clear"
+via = "allow:c-task-owner-directory-clear-owner-discovery_cookies"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "directory_clear"
+via = "allow:c-task-owner-directory-clear-owner-occupied"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "directory_clear"
+via = "allow:c-task-owner-directory-clear-owner-selection_domains"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_rollback_insert"
+via = "allow:c-task-owner-object-rollback-insert-owner-start_count"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_scrub_side"
+via = "allow:c-task-owner-object-scrub-side-words"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+via = "allow:c-task-owner-object-side-alloc-side-action"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+via = "allow:c-task-owner-object-side-alloc-side-descriptor_index"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+via = "allow:c-task-owner-object-side-alloc-side-entry_ns"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+via = "allow:c-task-owner-object-side-alloc-side-exec_id"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+via = "allow:c-task-owner-object-side-alloc-side-phase"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "object_side_alloc"
+via = "allow:c-task-owner-object-side-alloc-side-task_cookie"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_cleanup"
+via = "sink:__sync_val_compare_and_swap"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_discovery_insert"
+via = "allow:c-task-owner-p11-owner-discovery-insert-owner-discovery_cookies"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_discovery_insert"
+via = "allow:c-task-owner-p11-owner-discovery-insert-owner-occupied"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_discovery_insert"
+via = "allow:c-task-owner-p11-owner-discovery-insert-owner-selection_domains"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+via = "allow:c-task-owner-p11-owner-lease-owner-flags"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+via = "allow:c-task-owner-p11-owner-lease-owner-journal_sequence"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+via = "allow:c-task-owner-p11-owner-lease-owner-journal_thread"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+via = "allow:c-task-owner-p11-owner-lease-owner-original_pid_tgid"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_lease"
+via = "allow:c-task-owner-p11-owner-lease-words"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "p11_owner_start_insert"
+via = "allow:c-task-owner-p11-owner-start-insert-owner-start_count"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "poison"
+via = "sink:__sync_fetch_and_or"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "refund_local"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "release_empty"
+via = "allow:c-task-owner-release-empty-owner-flags"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "release_empty"
+via = "allow:c-task-owner-release-empty-owner-original_pid_tgid"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "release_empty"
+via = "allow:c-task-owner-release-empty-owner-selection_domains"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "remove_start"
+via = "allow:c-task-owner-remove-start-owner-start_count"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "reserve_local"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "vma_identity.c"
+function = "p11_anchor_vma"
+via = "allow:c-vma-identity-p11-anchor-vma-cell"
+
+[[site]]
+lang = "c"
+file = "vma_identity.c"
+function = "p11_anchor_vma"
+via = "allow:c-vma-identity-p11-anchor-vma-cell-2"
+
+[[allow]]
+id = "c-task-owner-begin-owned-start-cell-ts"
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+shape = "deref_store"
+rhs = "ternary"
+reason = "fresh own-thread START row field publish (this transaction owns the key)"
+
+[[allow]]
+id = "c-task-owner-begin-owned-start-cell-cookie"
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+shape = "deref_store"
+rhs = "member:seed.task_cookie"
+reason = "fresh own-thread START row field publish (this transaction owns the key)"
+
+[[allow]]
+id = "c-task-owner-begin-owned-start-cell-exec"
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+shape = "deref_store"
+rhs = "member:seed.exec_id"
+reason = "fresh own-thread START row field publish (this transaction owns the key)"
+
+[[allow]]
+id = "c-task-owner-begin-owned-start-cell-marker"
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+shape = "deref_store"
+rhs = "member:seed.object_required"
+reason = "fresh own-thread START row field publish (this transaction owns the key)"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+via = "allow:c-task-owner-begin-owned-start-cell-cookie"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+via = "allow:c-task-owner-begin-owned-start-cell-exec"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+via = "allow:c-task-owner-begin-owned-start-cell-marker"
+
+[[site]]
+lang = "c"
+file = "task_owner.c"
+function = "begin_owned_start"
+via = "allow:c-task-owner-begin-owned-start-cell-ts"

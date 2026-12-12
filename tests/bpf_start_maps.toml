@@ -1,0 +1,396 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Typed records for per-call start/stash maps (see
+# tests/bpf_atomic_scrub_contracts/start_maps.rs). `map` enumerates the
+# class with its disposition; `link` lists every delete site of a map
+# with its role and lifecycle covers (return/exit/exec/entry: every
+# scrubbed map's union must cover exit and exec); `op` pins the exact
+# (map, kind, file, function, key) insert/delete set. The key pin
+# requires every delete key to equal an insert key of the same map
+# (key-identity form); `extra_keys` holds justified exceptions.
+# `parammap` acknowledges map-param ops no BPF caller resolves, with
+# exact caller sets: a new caller fails instead of re-targeting.
+
+[[map]]
+name = "START"
+lang = "rust"
+key = "StartKey"
+disposition = "scrubbed"
+note = "defined in Rust, swept natively: exit/exec cleanup retires every live row through remove_start"
+
+[[map.link]]
+kind = "delete"
+file = "image_bank_proof.c"
+function = "p11_bank_complete"
+role = "bank-proof return consume (P11SCOPE_IMAGE_BANK_PROOF experiment object only); no exit/exec leg: bank rows hold no owner lease, so p11_owner_cleanup early-returns without sweeping them"
+covers = ["return"]
+
+[[map.link]]
+kind = "delete"
+file = "task_owner.c"
+function = "object_rollback_insert"
+role = "entry rollback: uninsert the START row this transaction just inserted when its side row fails"
+covers = ["entry"]
+
+[[map.link]]
+kind = "delete"
+file = "task_owner.c"
+function = "remove_start"
+role = "sole START retirement: return wrappers, collision paths, and the exit/exec slot sweep all pass here"
+covers = ["return", "exit", "exec"]
+
+[[map]]
+name = "OBJECT_START"
+lang = "rust"
+key = "StartKey"
+disposition = "scrubbed"
+note = "subordinate side row: retires with its START, plus an orphan sweep for rows that outlived it"
+extra_keys = ["context->key"]
+extra_keys_why = "owner_cleanup_orphan_callback deletes by &context->key, the sweep cursor over the owner's full slot space with the owner's pid_tgid: the same key value the insert used, reached through the sweep context rather than the entry key"
+
+[[map.link]]
+kind = "delete"
+file = "task_owner.c"
+function = "object_side_alloc"
+role = "H7-E2 readback-miss rollback of the just-inserted side row by this live transaction key"
+covers = ["entry"]
+
+[[map.link]]
+kind = "delete"
+file = "task_owner.c"
+function = "object_side_delete"
+role = "subordinate retire with its START via object_side_for_remove"
+covers = ["return", "exit", "exec"]
+
+[[map.link]]
+kind = "delete"
+file = "task_owner.c"
+function = "owner_cleanup_orphan_callback"
+role = "exit/exec orphan sweep for side rows that outlived their START"
+covers = ["exit", "exec"]
+
+[[map]]
+name = "JOURNAL_START"
+lang = "c"
+key = "owner_start_key"
+disposition = "scrubbed"
+note = "native journal side row: every START removal settles (and deletes) it"
+
+[[map.link]]
+kind = "delete"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+role = "START-coupled retire from remove_start: publishes the abandon record, then deletes the row"
+covers = ["return", "exit", "exec"]
+
+[[map.link]]
+kind = "delete"
+file = "object_journal.c"
+function = "producer_unwind"
+role = "BEGIN-failure unwind of the just-inserted journal row"
+covers = ["entry"]
+
+[[map]]
+name = "EVIDENCE_START"
+lang = "rust"
+key = "StartKey"
+disposition = "scrubbed"
+note = "journal length stash (journal builds only): retires with its START like its OBJECT_START sibling"
+
+[[map.link]]
+kind = "delete"
+file = "journal_roots.rs"
+function = "program::length_trailer_for_return"
+role = "return consume: copy the stash row, then delete it unconditionally"
+covers = ["return"]
+
+[[map.link]]
+kind = "delete"
+file = "journal_roots.rs"
+function = "program::stash_length_entry"
+role = "entry hygiene: delete stale rows on mask-zero and adapter-refusal paths before insert"
+covers = ["entry"]
+
+[[map.link]]
+kind = "delete"
+file = "main.rs"
+function = "length_return_abandon"
+role = "bailed-return hygiene: an abandoned stash row is never trusted"
+covers = ["return"]
+
+[[map.link]]
+kind = "delete"
+file = "task_owner.c"
+function = "remove_start"
+role = "retires with its START on every removal path, including the exit/exec sweep"
+covers = ["return", "exit", "exec"]
+
+[[map]]
+name = "INFO_START"
+lang = "rust"
+key = "StartKey"
+disposition = "scrubbed"
+note = "info-call stash (FULL inventory only): exit/exec roots scrub every admitted endpoint"
+
+[[map.link]]
+kind = "delete"
+file = "inventory_info.rs"
+function = "p11_info_return"
+role = "return consume, including silent deletes for out-of-scope and revoked rows"
+covers = ["return"]
+
+[[map.link]]
+kind = "delete"
+file = "inventory_info.rs"
+function = "scrub_info_exit"
+role = "exit/exec scrub over every admitted endpoint (Rust map the native cleanup cannot see)"
+covers = ["exit", "exec"]
+
+[[map.link]]
+kind = "delete"
+file = "inventory_info.rs"
+function = "stash_info_entry"
+role = "entry hygiene: delete the row when the adapter refuses it"
+covers = ["entry"]
+
+[[map]]
+name = "INSTANCE_START"
+lang = "c"
+key = "instance_start_key"
+disposition = "lru"
+note = "LRU_HASH by design: orphaned rows are kernel-reclaimed; evicted live entries read as absent and never join"
+
+[[map.link]]
+kind = "delete"
+file = "instance_epoch.c"
+function = "p11_instance_entry"
+role = "entry hygiene: stale and failed-update rows removed so the return sees absence"
+covers = ["entry"]
+
+[[map.link]]
+kind = "delete"
+file = "instance_epoch.c"
+function = "p11_instance_return"
+role = "return consume of the call's entry"
+covers = ["return"]
+
+[[op]]
+map = "EVIDENCE_START"
+kind = "delete"
+file = "journal_roots.rs"
+function = "program::length_trailer_for_return"
+key = "key"
+
+[[op]]
+map = "EVIDENCE_START"
+kind = "delete"
+file = "journal_roots.rs"
+function = "program::stash_length_entry"
+key = "key"
+
+[[op]]
+map = "EVIDENCE_START"
+kind = "delete"
+file = "main.rs"
+function = "length_return_abandon"
+key = "key"
+
+[[op]]
+map = "EVIDENCE_START"
+kind = "delete"
+file = "task_owner.c"
+function = "remove_start"
+key = "key"
+
+[[op]]
+map = "EVIDENCE_START"
+kind = "insert"
+file = "journal_roots.rs"
+function = "program::stash_length_entry"
+key = "key"
+
+[[op]]
+map = "INFO_START"
+kind = "delete"
+file = "inventory_info.rs"
+function = "p11_info_return"
+key = "&key"
+
+[[op]]
+map = "INFO_START"
+kind = "delete"
+file = "inventory_info.rs"
+function = "scrub_info_exit"
+key = "&key"
+
+[[op]]
+map = "INFO_START"
+kind = "delete"
+file = "inventory_info.rs"
+function = "stash_info_entry"
+key = "&key"
+
+[[op]]
+map = "INFO_START"
+kind = "insert"
+file = "inventory_info.rs"
+function = "stash_info_entry"
+key = "&key"
+
+[[op]]
+map = "INSTANCE_START"
+kind = "delete"
+file = "instance_epoch.c"
+function = "p11_instance_entry"
+key = "& k"
+
+[[op]]
+map = "INSTANCE_START"
+kind = "delete"
+file = "instance_epoch.c"
+function = "p11_instance_return"
+key = "& k"
+
+[[op]]
+map = "INSTANCE_START"
+kind = "insert"
+file = "instance_epoch.c"
+function = "p11_instance_entry"
+key = "& k"
+
+[[op]]
+map = "JOURNAL_START"
+kind = "delete"
+file = "object_journal.c"
+function = "p11_journal_settle_prepare"
+key = "key"
+
+[[op]]
+map = "JOURNAL_START"
+kind = "delete"
+file = "object_journal.c"
+function = "producer_unwind"
+key = "key"
+
+[[op]]
+map = "JOURNAL_START"
+kind = "insert"
+file = "object_journal.c"
+function = "p11_journal_side_insert"
+key = "key"
+
+[[op]]
+map = "JOURNAL_START"
+kind = "insert"
+file = "object_journal.c"
+function = "side_advance"
+key = "key"
+
+[[op]]
+map = "OBJECT_START"
+kind = "delete"
+file = "task_owner.c"
+function = "object_side_alloc"
+key = "key"
+
+[[op]]
+map = "OBJECT_START"
+kind = "delete"
+file = "task_owner.c"
+function = "object_side_delete"
+key = "key"
+
+[[op]]
+map = "OBJECT_START"
+kind = "delete"
+file = "task_owner.c"
+function = "owner_cleanup_orphan_callback"
+key = "& context -> key"
+
+[[op]]
+map = "OBJECT_START"
+kind = "insert"
+file = "task_owner.c"
+function = "object_side_alloc"
+key = "key"
+
+[[op]]
+map = "START"
+kind = "delete"
+file = "image_bank_proof.c"
+function = "p11_bank_complete"
+key = "& key"
+
+[[op]]
+map = "START"
+kind = "delete"
+file = "task_owner.c"
+function = "object_rollback_insert"
+key = "key"
+
+[[op]]
+map = "START"
+kind = "delete"
+file = "task_owner.c"
+function = "remove_start"
+key = "key"
+
+[[op]]
+map = "START"
+kind = "insert"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_a"
+key = "& key"
+
+[[op]]
+map = "START"
+kind = "insert"
+file = "image_bank_proof.c"
+function = "p11_bank_enter_b"
+key = "& key"
+
+[[op]]
+map = "START"
+kind = "insert"
+file = "task_owner.c"
+function = "begin_owned_start"
+key = "key"
+
+[[op]]
+map = "START"
+kind = "insert"
+file = "task_owner.c"
+function = "p11_owner_start_insert"
+key = "key"
+
+[[op]]
+map = "param:map"
+kind = "delete"
+file = "object_journal.c"
+function = "p11_journal_remove"
+key = "key"
+
+[[op]]
+map = "param:map"
+kind = "delete"
+file = "object_journal.c"
+function = "p11_journal_side_remove"
+key = "key"
+
+[[parammap]]
+file = "object_journal.c"
+function = "p11_journal_remove"
+param = "map"
+maps = ["JOURNAL_START"]
+reason = "no BPF caller in C or Rust; exercised only by the native fixture with the JOURNAL_START mirror (tests/fixtures/object-journal/journal_owner_tests.c)"
+callers = []
+rust_callers = []
+
+[[parammap]]
+file = "object_journal.c"
+function = "p11_journal_side_remove"
+param = "map"
+maps = ["JOURNAL_START"]
+reason = "BPF callers are the fixture-driven combined_* roots only, forwarding txn->journal_map, which the fixture binds to the JOURNAL_START mirror"
+callers = ["object_journal.c:p11_journal_combined_entry", "object_journal.c:p11_journal_combined_remove"]
+rust_callers = []

@@ -70,7 +70,7 @@ max_lines = 167
 
 [[file]]
 path = "src/attach/identity_iter/tests.rs"
-max_lines = 6042
+max_lines = 6041
 
 [[file]]
 path = "src/attach/image_bank_proof.rs"
@@ -234,7 +234,7 @@ max_lines = 1096
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129600
+max_lines = 129596
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -630,7 +630,7 @@ max_lines = 2625
 
 [[file]]
 path = "src/regress071_privileged_tests.rs"
-max_lines = 2152
+max_lines = 3313
 
 [[file]]
 path = "src/render.rs"

@@ -8,7 +8,7 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "tests/artifact_contracts.rs"
-max_lines = 37815
+max_lines = 37813
 reason = "M1 reader/guard follow-ups (base 37798 at 23d2b29bb, combined 37815: run-read audit twins and guard follow-ups)."
 planned_fix = "Split in phase T / M2."
 single_item = "NOT a single item: artifact contract suite (guards, twins, pins)"

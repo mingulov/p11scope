@@ -465,6 +465,8 @@ mod tests {
             DebtSite::TakeRefreshDefault,
             DebtSite::JointMachineDefault,
             DebtSite::RetiredIdScan,
+            DebtSite::MemberStopIntake,
+            DebtSite::MemberStopHolds,
         ] {
             let mut credit = Credit::debt(site);
             assert_eq!(credit.try_unit(), Ok(()));

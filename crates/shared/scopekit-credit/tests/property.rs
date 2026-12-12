@@ -157,6 +157,8 @@ fn unbounded_credits_never_refuse_random_spends() {
         DebtSite::TakeRefreshDefault,
         DebtSite::JointMachineDefault,
         DebtSite::RetiredIdScan,
+        DebtSite::MemberStopIntake,
+        DebtSite::MemberStopHolds,
     ];
     let mut rng = Rng(23);
     for _ in 0..200 {
@@ -170,7 +172,7 @@ fn unbounded_credits_never_refuse_random_spends() {
         assert!(credit.io().is_ok());
         assert_eq!(credit.remaining(), u32::MAX);
 
-        let mut credit = Credit::debt(debts[rng.below(4) as usize]);
+        let mut credit = Credit::debt(debts[rng.below(6) as usize]);
         credit.spend_after(n, PostDebitSite::JointMachine);
         assert!(credit.available());
         assert!(credit.try_unit().is_ok());

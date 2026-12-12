@@ -62,6 +62,12 @@ pub enum DebtSite {
     /// The uncharged retired free-list scan (`engine/views.rs:133`), paced
     /// over passes; the maintained held set stays, so no new index.
     RetiredIdScan,
+    /// The pending-stop intake preprocessing (`member_stop.rs:764-768`):
+    /// filter, collect and oldest-first sort before the bounded take.
+    MemberStopIntake,
+    /// The held-member resolution sweep (`member_stop.rs:1609-1616`):
+    /// full held-key collect plus a state probe per member.
+    MemberStopHolds,
 }
 
 #[cfg(test)]
@@ -99,6 +105,8 @@ mod tests {
             DebtSite::TakeRefreshDefault,
             DebtSite::JointMachineDefault,
             DebtSite::RetiredIdScan,
+            DebtSite::MemberStopIntake,
+            DebtSite::MemberStopHolds,
         ];
         for debt in debts {
             assert_eq!(debt, debt);
@@ -157,6 +165,8 @@ mod tests {
             DebtSite::TakeRefreshDefault,
             DebtSite::JointMachineDefault,
             DebtSite::RetiredIdScan,
+            DebtSite::MemberStopIntake,
+            DebtSite::MemberStopHolds,
         ];
         for debt in debts {
             let _row: u8 = match debt {
@@ -164,8 +174,10 @@ mod tests {
                 DebtSite::TakeRefreshDefault => 1,
                 DebtSite::JointMachineDefault => 2,
                 DebtSite::RetiredIdScan => 3,
+                DebtSite::MemberStopIntake => 4,
+                DebtSite::MemberStopHolds => 5,
             };
         }
-        assert_eq!(debts.len(), 4, "four debt rows, no more");
+        assert_eq!(debts.len(), 6, "six debt rows, no more");
     }
 }

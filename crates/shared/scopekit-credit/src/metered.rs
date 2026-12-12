@@ -23,8 +23,9 @@
 //!
 //! Movement accounting: a unit is one entry visited, one row parsed, or
 //! one element moved. Index compaction places kept elements with swaps
-//! and charges two units per swap (both entries relocate); each move is
-//! pre-debited and resumable, so no pass hides a whole-tail shift.
+//! and charges two units per swap (both entries relocate), paid in unit
+//! steps across passes; each move is pre-debited and resumable, so no
+//! pass hides a whole-tail shift and any positive credit makes progress.
 //! Representation churn under point operations (tree node surgery, hash
 //! probes) stays free by design, exactly like the point operations
 //! themselves. Values dropped by a sweep are freed in place, so every
@@ -36,8 +37,12 @@
 //!
 //! With the `test-hook` feature, every whole-table visit fires the
 //! visit hook with the pass's one-based visit number, so twins prove
-//! that no scan runs unmetered. Without the feature the fires compile
-//! out and scans keep their exact current cost.
+//! that no scan runs unmetered. All visits go through the private
+//! `Visits` driver (one debit plus one fire per visit), and raw
+//! container iteration is constructed only in its constructors, so a
+//! new method cannot scan the inner table unmetered. Without the
+//! feature the fires compile out and scans keep their exact current
+//! cost.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
@@ -374,6 +379,141 @@ impl<T> Table for VecDeque<T> {
     }
 }
 
+/// The per-pass visit driver: the only path from a whole-table loop to
+/// a visit. `one` debits one unit and fires the hook for a single
+/// visit (index loops); the `over` constructors wrap a raw container
+/// iterator so each produced entry is debited and fired before it is
+/// yielded (iterator loops). Raw container iteration (`scan_iter`,
+/// `scan_iter_mut`, `range`) is constructed only in the four
+/// constructors below — the structural guard pins that — so a new
+/// whole-table method cannot iterate the inner table without debiting
+/// and firing.
+#[derive(Debug, Default)]
+struct Visits {
+    #[cfg(feature = "test-hook")]
+    fired: u64,
+}
+
+impl Visits {
+    fn new() -> Self {
+        Self {
+            #[cfg(feature = "test-hook")]
+            fired: 0,
+        }
+    }
+
+    /// Debit one unit for one visit, then fire the hook with the pass's
+    /// one-based visit number. Move payments are bare debits, not
+    /// visits (see the index retains), and never fire.
+    fn one<K: Clock>(&mut self, credit: &mut Credit<K>) -> Result<(), Exhausted> {
+        credit.try_unit()?;
+        #[cfg(feature = "test-hook")]
+        {
+            self.fired += 1;
+            crate::test_hook::fire(self.fired);
+        }
+        Ok(())
+    }
+
+    /// Paid visits over a shared full-container scan.
+    fn over<'t, 'c, C: Table, K: Clock>(
+        table: &'t C,
+        credit: &'c mut Credit<K>,
+    ) -> Paid<'c, C::Scan<'t>, K> {
+        Paid {
+            iter: table.scan_iter(),
+            credit,
+            visits: Visits::new(),
+            exhausted: false,
+        }
+    }
+
+    /// Paid visits over a mutable full-container scan.
+    fn over_mut<'t, 'c, C: Table, K: Clock>(
+        table: &'t mut C,
+        credit: &'c mut Credit<K>,
+    ) -> Paid<'c, C::ScanMut<'t>, K> {
+        Paid {
+            iter: table.scan_iter_mut(),
+            credit,
+            visits: Visits::new(),
+            exhausted: false,
+        }
+    }
+
+    /// Paid visits over a map range past `after` (`None` starts before
+    /// the first key).
+    fn btree_from<'t, 'c, K: Ord, V, C: Clock>(
+        table: &'t BTreeMap<K, V>,
+        after: Option<&K>,
+        credit: &'c mut Credit<C>,
+    ) -> Paid<'c, std::collections::btree_map::Range<'t, K, V>, C> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let range = match after {
+            Some(after) => table.range((Excluded(after), Unbounded)),
+            None => table.range(..),
+        };
+        Paid {
+            iter: range,
+            credit,
+            visits: Visits::new(),
+            exhausted: false,
+        }
+    }
+
+    /// Paid visits over a set range past `after` (`None` starts before
+    /// the first element).
+    fn set_from<'t, 'c, T: Ord, C: Clock>(
+        table: &'t BTreeSet<T>,
+        after: Option<&T>,
+        credit: &'c mut Credit<C>,
+    ) -> Paid<'c, std::collections::btree_set::Range<'t, T>, C> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let range = match after {
+            Some(after) => table.range((Excluded(after), Unbounded)),
+            None => table.range(..),
+        };
+        Paid {
+            iter: range,
+            credit,
+            visits: Visits::new(),
+            exhausted: false,
+        }
+    }
+}
+
+/// Paid whole-table iteration: each `next` debits one unit and fires
+/// the hook before yielding the entry. A spent credit ends the
+/// iteration without producing the unpaid entry, and `exhausted` tells
+/// the caller whether the shortfall or the last entry ended it.
+struct Paid<'c, I, K: Clock> {
+    iter: I,
+    credit: &'c mut Credit<K>,
+    visits: Visits,
+    exhausted: bool,
+}
+
+impl<I: Iterator, K: Clock> Paid<'_, I, K> {
+    /// Whether a spent credit (rather than the last entry) ended the
+    /// iteration.
+    fn exhausted(&self) -> bool {
+        self.exhausted
+    }
+}
+
+impl<I: Iterator, K: Clock> Iterator for Paid<'_, I, K> {
+    type Item = I::Item;
+
+    fn next(&mut self) -> Option<I::Item> {
+        let item = self.iter.next()?;
+        if self.visits.one(self.credit).is_err() {
+            self.exhausted = true;
+            return None;
+        }
+        Some(item)
+    }
+}
+
 /// A paced table over the container `C`: the container the table uses
 /// today, unchanged, so the visiting order never changes.
 ///
@@ -419,22 +559,17 @@ impl<C: Table> Metered<C> {
         credit: &mut Credit<K>,
         mut visit: impl FnMut(C::Item<'_>) -> Step,
     ) -> Walk {
-        #[cfg(feature = "test-hook")]
-        let mut fired = 0u64;
-        for item in self.inner.scan_iter() {
-            if credit.try_unit().is_err() {
-                return Walk::Yielded;
-            }
-            #[cfg(feature = "test-hook")]
-            {
-                fired += 1;
-                crate::test_hook::fire(fired);
-            }
+        let mut paid = Visits::over(&self.inner, credit);
+        for item in &mut paid {
             if matches!(visit(item), Step::Stop) {
                 return Walk::Stopped;
             }
         }
-        Walk::Completed
+        if paid.exhausted() {
+            Walk::Yielded
+        } else {
+            Walk::Completed
+        }
     }
 
     /// Visit and change every entry in container order, pre-debiting one
@@ -450,22 +585,17 @@ impl<C: Table> Metered<C> {
         credit: &mut Credit<K>,
         mut visit: impl FnMut(C::ItemMut<'_>) -> Step,
     ) -> Walk {
-        #[cfg(feature = "test-hook")]
-        let mut fired = 0u64;
-        for item in self.inner.scan_iter_mut() {
-            if credit.try_unit().is_err() {
-                return Walk::Yielded;
-            }
-            #[cfg(feature = "test-hook")]
-            {
-                fired += 1;
-                crate::test_hook::fire(fired);
-            }
+        let mut paid = Visits::over_mut(&mut self.inner, credit);
+        for item in &mut paid {
             if matches!(visit(item), Step::Stop) {
                 return Walk::Stopped;
             }
         }
-        Walk::Completed
+        if paid.exhausted() {
+            Walk::Yielded
+        } else {
+            Walk::Completed
+        }
     }
 }
 
@@ -489,18 +619,24 @@ impl<K> Cursor<K> {
 }
 
 /// Resume position of an index sweep: the scan frontier (`read`), the
-/// compaction frontier (`write`), and whether a decided move is still
-/// owed. A fresh cursor starts at zero. Between passes the table is
-/// mid-compaction: the caller may append (new elements are visited) or
-/// continue the sweep, and nothing else — any other use observes
-/// mid-compaction order or corrupts the cursor. Every sweep must run to
-/// completion; abandoning one leaves duplicates behind the frontier.
+/// compaction frontier (`write`), and the still-unpaid units of the
+/// decided move (`owed`, zero when no move is owed). A fresh cursor
+/// starts at zero. Between passes the table is mid-compaction: the
+/// caller may append (new elements are visited) or continue the sweep,
+/// and nothing else — any other use observes mid-compaction order or
+/// corrupts the cursor. Every sweep must run to completion; abandoning
+/// one leaves duplicates behind the frontier.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IndexCursor {
     read: usize,
     write: usize,
-    moving: bool,
+    owed: u8,
 }
+
+/// One placed element costs two units (both entries relocate), paid in
+/// unit steps so a pass with any positive credit makes progress: it
+/// either decides a new element or pays toward the owed move.
+const MOVE_COST: u8 = 2;
 
 impl IndexCursor {
     /// A cursor before the first element.
@@ -508,7 +644,7 @@ impl IndexCursor {
         Self {
             read: 0,
             write: 0,
-            moving: false,
+            owed: 0,
         }
     }
 
@@ -534,29 +670,19 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
         credit: &mut Credit<C>,
         mut visit: impl FnMut(&K, &V) -> Step,
     ) -> Walk {
-        use std::ops::Bound::{Excluded, Unbounded};
-        #[cfg(feature = "test-hook")]
-        let mut fired = 0u64;
-        let range = match from.position() {
-            Some(after) => self.inner.range((Excluded(after), Unbounded)),
-            None => self.inner.range(..),
-        };
-        for (key, value) in range {
-            if credit.try_unit().is_err() {
-                return Walk::Yielded;
-            }
-            #[cfg(feature = "test-hook")]
-            {
-                fired += 1;
-                crate::test_hook::fire(fired);
-            }
+        let mut paid = Visits::btree_from(&self.inner, from.position(), credit);
+        for (key, value) in &mut paid {
             let step = visit(key, value);
             from.after = Some(key.clone());
             if matches!(step, Step::Stop) {
                 return Walk::Stopped;
             }
         }
-        Walk::Completed
+        if paid.exhausted() {
+            Walk::Yielded
+        } else {
+            Walk::Completed
+        }
     }
 
     /// Decide every entry from `from` in key order, pre-debiting one unit
@@ -581,29 +707,14 @@ impl<K: Ord + Clone, V> Metered<BTreeMap<K, V>> {
         K: MemoryOnly,
         V: MemoryOnly,
     {
-        use std::ops::Bound::{Excluded, Unbounded};
         // Phase 1: collect the pass's keys, one paid unit each. The pass
         // is bounded by the credit: it ends at the first refusal.
-        #[cfg(feature = "test-hook")]
-        let mut fired = 0u64;
+        let mut paid = Visits::btree_from(&self.inner, from.position(), credit);
         let mut batch = Vec::new();
-        let mut exhausted = false;
-        let range = match from.position() {
-            Some(after) => self.inner.range((Excluded(after), Unbounded)),
-            None => self.inner.range(..),
-        };
-        for (key, _) in range {
-            if credit.try_unit().is_err() {
-                exhausted = true;
-                break;
-            }
-            #[cfg(feature = "test-hook")]
-            {
-                fired += 1;
-                crate::test_hook::fire(fired);
-            }
+        for (key, _) in &mut paid {
             batch.push(key.clone());
         }
+        let exhausted = paid.exhausted();
         // Phase 2: decide the paid batch. Removals never disturb the key
         // order of what remains, so the cursor stays sound.
         for key in &batch {
@@ -691,28 +802,13 @@ impl<T: Ord + Clone> Metered<BTreeSet<T>> {
     where
         T: MemoryOnly,
     {
-        use std::ops::Bound::{Excluded, Unbounded};
         // Phase 1: collect the pass's elements, one paid unit each.
-        #[cfg(feature = "test-hook")]
-        let mut fired = 0u64;
+        let mut paid = Visits::set_from(&self.inner, from.position(), credit);
         let mut batch = Vec::new();
-        let mut exhausted = false;
-        let range = match from.position() {
-            Some(after) => self.inner.range((Excluded(after), Unbounded)),
-            None => self.inner.range(..),
-        };
-        for element in range {
-            if credit.try_unit().is_err() {
-                exhausted = true;
-                break;
-            }
-            #[cfg(feature = "test-hook")]
-            {
-                fired += 1;
-                crate::test_hook::fire(fired);
-            }
+        for element in &mut paid {
             batch.push(element.clone());
         }
+        let exhausted = paid.exhausted();
         // Phase 2: decide the paid batch.
         for element in &batch {
             if !keep(element) {
@@ -742,10 +838,11 @@ impl<T: Ord> Metered<BTreeSet<T>> {
 impl<T> Metered<Vec<T>> {
     /// Decide every element from `index` in order, pre-debiting one unit
     /// per visit and two units per element placed (each swap relocates
-    /// two entries), dropping rejected elements by incremental
-    /// compaction, so the order of what remains never changes. A yielded
-    /// pass resumes where it left off (a decided move is never
-    /// re-decided), so a vector larger than one allowance finishes over
+    /// two entries), paid in unit steps so any positive credit makes
+    /// progress, dropping rejected elements by incremental compaction,
+    /// so the order of what remains never changes. A yielded pass
+    /// resumes where it left off (a decided move is never re-decided),
+    /// so a vector larger than one allowance finishes over
     /// passes; a completed pass truncates to the kept elements, so the
     /// caller resets the cursor for a fresh sweep. Dropped values are
     /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
@@ -763,21 +860,15 @@ impl<T> Metered<Vec<T>> {
     where
         T: MemoryOnly,
     {
-        #[cfg(feature = "test-hook")]
-        let mut fired = 0u64;
+        let mut visits = Visits::new();
         loop {
             if index.read >= self.inner.len() {
                 self.inner.truncate(index.write);
                 return Walk::Completed;
             }
-            if !index.moving {
-                if credit.try_unit().is_err() {
+            if index.owed == 0 {
+                if visits.one(credit).is_err() {
                     return Walk::Yielded;
-                }
-                #[cfg(feature = "test-hook")]
-                {
-                    fired += 1;
-                    crate::test_hook::fire(fired);
                 }
                 if !keep(&mut self.inner[index.read]) {
                     index.read += 1;
@@ -788,15 +879,21 @@ impl<T> Metered<Vec<T>> {
                     index.read += 1;
                     continue;
                 }
-                index.moving = true;
+                index.owed = MOVE_COST;
             }
-            if credit.try_units(2).is_err() {
+            // Pay one unit toward the owed move; the swap lands once
+            // fully paid, so a pass with any positive credit makes
+            // progress. Moves are charged, not visited, so they never
+            // fire the hook.
+            if credit.try_unit().is_err() {
                 return Walk::Yielded;
             }
-            self.inner.swap(index.write, index.read);
-            index.moving = false;
-            index.write += 1;
-            index.read += 1;
+            index.owed -= 1;
+            if index.owed == 0 {
+                self.inner.swap(index.write, index.read);
+                index.write += 1;
+                index.read += 1;
+            }
         }
     }
 
@@ -813,10 +910,11 @@ impl<T> Metered<Vec<T>> {
 impl<T> Metered<VecDeque<T>> {
     /// Decide every element from `index` in order, pre-debiting one unit
     /// per visit and two units per element placed (each swap relocates
-    /// two entries), dropping rejected elements by incremental
-    /// compaction, so the order of what remains never changes. A yielded
-    /// pass resumes where it left off (a decided move is never
-    /// re-decided), so a deque larger than one allowance finishes over
+    /// two entries), paid in unit steps so any positive credit makes
+    /// progress, dropping rejected elements by incremental compaction,
+    /// so the order of what remains never changes. A yielded pass
+    /// resumes where it left off (a decided move is never re-decided),
+    /// so a deque larger than one allowance finishes over
     /// passes; a completed pass truncates to the kept elements, so the
     /// caller resets the cursor for a fresh sweep. Dropped values are
     /// freed in place, so they must be [`MemoryOnly`]: nothing dropped
@@ -834,21 +932,15 @@ impl<T> Metered<VecDeque<T>> {
     where
         T: MemoryOnly,
     {
-        #[cfg(feature = "test-hook")]
-        let mut fired = 0u64;
+        let mut visits = Visits::new();
         loop {
             if index.read >= self.inner.len() {
                 self.inner.truncate(index.write);
                 return Walk::Completed;
             }
-            if !index.moving {
-                if credit.try_unit().is_err() {
+            if index.owed == 0 {
+                if visits.one(credit).is_err() {
                     return Walk::Yielded;
-                }
-                #[cfg(feature = "test-hook")]
-                {
-                    fired += 1;
-                    crate::test_hook::fire(fired);
                 }
                 if !keep(&mut self.inner[index.read]) {
                     index.read += 1;
@@ -859,15 +951,21 @@ impl<T> Metered<VecDeque<T>> {
                     index.read += 1;
                     continue;
                 }
-                index.moving = true;
+                index.owed = MOVE_COST;
             }
-            if credit.try_units(2).is_err() {
+            // Pay one unit toward the owed move; the swap lands once
+            // fully paid, so a pass with any positive credit makes
+            // progress. Moves are charged, not visited, so they never
+            // fire the hook.
+            if credit.try_unit().is_err() {
                 return Walk::Yielded;
             }
-            self.inner.swap(index.write, index.read);
-            index.moving = false;
-            index.write += 1;
-            index.read += 1;
+            index.owed -= 1;
+            if index.owed == 0 {
+                self.inner.swap(index.write, index.read);
+                index.write += 1;
+                index.read += 1;
+            }
         }
     }
 
@@ -1884,5 +1982,153 @@ mod tests {
         let mut credit = Credit::units(2);
         assert_eq!(table.scan(&mut credit, |_| Step::Continue), Walk::Yielded);
         assert_eq!(*seen.borrow(), vec![1, 2]);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_yielded_scan_mut_fires_only_the_paid_prefix() {
+        let mut table = Metered::new(vec![1u32, 2, 3]);
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(2);
+        assert_eq!(
+            table.scan_mut(&mut credit, |_| Step::Continue),
+            Walk::Yielded
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2]);
+        assert_eq!(credit.spent(), 2);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_yielded_btree_retain_fires_only_the_paid_prefix() {
+        let mut table = btree(&[(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
+        let mut from = Cursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(2);
+        assert_eq!(
+            table.retain(&mut from, &mut credit, |_, _| true),
+            Walk::Yielded
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2]);
+        assert_eq!(credit.spent(), 2);
+        assert_eq!(from.position(), Some(&2));
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_yielded_set_retain_fires_only_the_paid_prefix() {
+        let mut table = Metered::new(BTreeSet::from([1u32, 2, 3, 4, 5]));
+        let mut from = Cursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(2);
+        assert_eq!(
+            table.retain(&mut from, &mut credit, |_| true),
+            Walk::Yielded
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2]);
+        assert_eq!(credit.spent(), 2);
+        assert_eq!(from.position(), Some(&2));
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_yielded_vec_retain_fires_only_the_paid_prefix() {
+        let mut table = Metered::new(vec![1u32, 2, 3, 4, 5]);
+        let mut index = IndexCursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(2);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |_| true),
+            Walk::Yielded
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2]);
+        assert_eq!(credit.spent(), 2);
+        assert_eq!(index.position(), 2);
+    }
+
+    #[cfg(feature = "test-hook")]
+    #[test]
+    fn hook_yielded_deque_retain_fires_only_the_paid_prefix() {
+        let mut table = Metered::new(VecDeque::from([1u32, 2, 3, 4, 5]));
+        let mut index = IndexCursor::new();
+        let (_guard, seen) = held_hook();
+        let mut credit = Credit::units(2);
+        assert_eq!(
+            table.retain(&mut index, &mut credit, |_| true),
+            Walk::Yielded
+        );
+        assert_eq!(*seen.borrow(), vec![1, 2]);
+        assert_eq!(credit.spent(), 2);
+        assert_eq!(index.position(), 2);
+    }
+
+    #[test]
+    fn vec_retain_finishes_on_one_unit_credits() {
+        // The minimum-credit shape: fresh one-unit credits over many
+        // passes must finish the retain, since every pass with a
+        // positive credit either decides an element or pays toward the
+        // owed move. Table [0, 1, 2, 3] keeping odds: 4 visits plus 2
+        // moves at 2 units each is 8 units over exactly 8 passes.
+        let mut table = Metered::new(vec![0u32, 1, 2, 3]);
+        let mut index = IndexCursor::new();
+        let mut total_spent = 0u64;
+        let mut passes = 0u32;
+        let mut trace = Vec::new();
+        loop {
+            passes += 1;
+            assert!(passes <= 64, "one-unit passes must not starve: {trace:?}");
+            let mut credit = Credit::units(1);
+            let walk = table.retain(&mut index, &mut credit, |element| *element % 2 == 1);
+            trace.push((walk, credit.spent()));
+            total_spent += credit.spent();
+            if walk == Walk::Completed {
+                break;
+            }
+        }
+        assert_eq!(passes, 8, "every pass spends its unit: {trace:?}");
+        assert_eq!(total_spent, 8, "4 visits plus 2 moves at 2 units");
+        let mut credit = Credit::units(8);
+        let mut kept = Vec::new();
+        assert_eq!(
+            table.scan(&mut credit, |element| {
+                kept.push(*element);
+                Step::Continue
+            }),
+            Walk::Completed
+        );
+        assert_eq!(kept, vec![1, 3]);
+    }
+
+    #[test]
+    fn deque_retain_finishes_on_one_unit_credits() {
+        // The Vec twin over a deque: same shape, same exact totals.
+        let mut table = Metered::new(VecDeque::from([0u32, 1, 2, 3]));
+        let mut index = IndexCursor::new();
+        let mut total_spent = 0u64;
+        let mut passes = 0u32;
+        let mut trace = Vec::new();
+        loop {
+            passes += 1;
+            assert!(passes <= 64, "one-unit passes must not starve: {trace:?}");
+            let mut credit = Credit::units(1);
+            let walk = table.retain(&mut index, &mut credit, |element| *element % 2 == 1);
+            trace.push((walk, credit.spent()));
+            total_spent += credit.spent();
+            if walk == Walk::Completed {
+                break;
+            }
+        }
+        assert_eq!(passes, 8, "every pass spends its unit: {trace:?}");
+        assert_eq!(total_spent, 8, "4 visits plus 2 moves at 2 units");
+        let mut credit = Credit::units(8);
+        let mut kept = Vec::new();
+        assert_eq!(
+            table.scan(&mut credit, |element| {
+                kept.push(*element);
+                Step::Continue
+            }),
+            Walk::Completed
+        );
+        assert_eq!(kept, vec![1, 3]);
     }
 }

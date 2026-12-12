@@ -3400,13 +3400,843 @@ fn semantic_stop_counts_carry_ring_loss_as_lost() {
     lane.note_shed_calls(7);
     lane.note_events_ring_loss(11);
     let mut coordinator = coordinator();
-    let counts = SemanticStopCounts::read(&lane, &mut coordinator);
+    let counts = SemanticStopCounts::read(&mut lane, &mut coordinator);
     assert_eq!(counts.shed, 7, "shed counts drained calls only");
     assert_eq!(counts.lost, 11, "ring loss reads as lost records");
     assert_eq!(
         crate::inventory_semantics::semantic_stop_line(68, 5, 7, 11, 0, 12, 3, 2, 1),
         "p11scope: semantic calls: collected 68, joined 5, shed 7, lost 11, bindings 0, refused 12, \
              hook misses 3, eras 2, instances 1"
+    );
+}
+
+/// The deferred unarmed-retry rows' repeats, after a publish.
+fn unarmed_retry_rows(coordinator: &mut InventoryCoordinator<OsProcessSource>) -> Vec<u64> {
+    coordinator.registry_mut().publish();
+    let registry = coordinator.registry();
+    registry
+        .gaps()
+        .iter()
+        .zip(registry.gap_repeats())
+        .filter(|(gap, _)| {
+            gap.subject == crate::inventory_present::JOINT_BIRTH_DEFERRED_SUBJECT
+                && gap.reason == crate::inventory_present::JOINT_BIRTH_RETRY_FULL_REASON
+        })
+        .map(|(_, repeats)| *repeats)
+        .collect()
+}
+
+/// Every stop path reads its counts through the one reader, which
+/// first drains the lane's undisclosed unarmed-at-cap tally: the
+/// funnel (read by the stop line just after) and the counted row
+/// carry the exact count, and a second read adds nothing.
+#[test]
+fn semantic_stop_counts_drain_the_unarmed_retry_tally() {
+    let mut lane = joint_lane(WindDownIo::completing(), false);
+    lane.pose_retry_unarmed_for_test(37);
+    let mut coordinator = coordinator();
+    let _ = SemanticStopCounts::read(&mut lane, &mut coordinator);
+    assert_eq!(coordinator.joint_birth_funnel().retry_unarmed_at_cap, 37);
+    assert_eq!(unarmed_retry_rows(&mut coordinator), vec![37]);
+    let _ = SemanticStopCounts::read(&mut lane, &mut coordinator);
+    assert_eq!(
+        coordinator.joint_birth_funnel().retry_unarmed_at_cap,
+        37,
+        "drained once, never double counted"
+    );
+    assert_eq!(unarmed_retry_rows(&mut coordinator), vec![37]);
+}
+
+/// The final dispatcher drains a still-seated lane's tally (one
+/// that armed past its stop disclosure, or never reached one)
+/// with one commit, before the final view; an empty tally commits
+/// nothing.
+#[test]
+fn final_dispatcher_drains_a_seated_lane_unarmed_tally() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    driver.semantic = Some(joint_lane(WindDownIo::completing(), false));
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(driver.commit_calls, 0, "nothing to drain commits nothing");
+    driver
+        .semantic
+        .as_mut()
+        .expect("seated")
+        .pose_retry_unarmed_for_test(9);
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(driver.commit_calls, 1, "the unarmed leg commits once");
+    assert_eq!(
+        driver.coordinator.joint_birth_funnel().retry_unarmed_at_cap,
+        9
+    );
+    assert_eq!(
+        committed_unarmed_retry_rows(driver.coordinator),
+        vec![9],
+        "the final commit itself published the row"
+    );
+}
+
+/// A failed final unarmed commit is named, never silent: the
+/// commit error stages as its own gap and the row stays staged
+/// (nothing claims it published).
+#[test]
+fn final_dispatcher_names_a_failed_unarmed_commit() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut lane = joint_lane(WindDownIo::completing(), false);
+    lane.pose_retry_unarmed_for_test(9);
+    driver.semantic = Some(lane);
+    fail_next_classic_commit_for_test("posed final commit failure");
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(driver.commit_calls, 1, "the unarmed leg tried once");
+    assert!(
+        committed_unarmed_retry_rows(driver.coordinator).is_empty(),
+        "a failed commit published nothing"
+    );
+    assert_eq!(
+        driver
+            .coordinator
+            .registry()
+            .staged_scope_gaps_for_test()
+            .into_iter()
+            .filter(|(subject, _)| subject == "unarmed retry disclosure commit failed")
+            .map(|(_, reason)| reason)
+            .collect::<Vec<_>>(),
+        vec!["posed final commit failure".to_string()],
+        "the failed commit is named with its error"
+    );
+    assert_eq!(
+        unarmed_retry_rows(driver.coordinator),
+        vec![9],
+        "the row stays staged for a later commit"
+    );
+}
+
+/// The deferred unarmed-retry rows' repeats already committed:
+/// reads the published registry without publishing.
+fn committed_unarmed_retry_rows(coordinator: &InventoryCoordinator<OsProcessSource>) -> Vec<u64> {
+    let registry = coordinator.registry();
+    registry
+        .gaps()
+        .iter()
+        .zip(registry.gap_repeats())
+        .filter(|(gap, _)| {
+            gap.subject == crate::inventory_present::JOINT_BIRTH_DEFERRED_SUBJECT
+                && gap.reason == crate::inventory_present::JOINT_BIRTH_RETRY_FULL_REASON
+        })
+        .map(|(_, repeats)| *repeats)
+        .collect()
+}
+
+/// Committed gaps for one subject on a bare coordinator, read
+/// without publishing.
+fn committed_subject_count(
+    coordinator: &InventoryCoordinator<OsProcessSource>,
+    subject: &str,
+) -> usize {
+    coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == subject)
+        .count()
+}
+
+/// Where the cross-module terminal fixture seats its lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalSeatForTest {
+    /// The seated lane, its finish begun (Polling).
+    Seated,
+    /// A Joint promotion winding, its finish begun (Polling).
+    Winding,
+    /// No lane: the publication stands with no owner (the lane is
+    /// held for exit beside the driver).
+    Orphan,
+}
+
+/// The operator line a drop-path abandon warns.
+pub(crate) fn drop_abandon_line_for_test() -> String {
+    ClassicDriver::held_live_publication_line(None, true).expect("an abandon is owed a line")
+}
+
+/// Drive one terminal path of a headless driver over `coordinator`
+/// with `lane` seated as asked (test only): the real-machine fixtures
+/// hand in a coordinator whose publication a real machine left in a
+/// given phase. The settle bound is zero, so a settling path holds at
+/// once. The direct stop runs its real settle hook, the stuck path
+/// its real hold, the final path the real dispatcher and the drop
+/// path the real drop; the retained entry and block call the owner
+/// with their path (their call sites are pinned by the owner guard).
+/// Returns the owner's typed records and the warned lines.
+pub(crate) fn run_terminal_path_for_test(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    mut lane: crate::inventory_semantics::AttestedSemanticLane,
+    seat: TerminalSeatForTest,
+    path: TerminalPath,
+) -> (Vec<TerminalPublicationRecord>, Vec<String>) {
+    lane.set_test_joint_machine(true);
+    let headless = headless_display();
+    let _ = take_terminal_records_for_test();
+    let _ = take_warned_for_test();
+    pose_terminal_settle_bound_for_test(Some(Duration::ZERO));
+    {
+        let mut driver = driver_with_display(coordinator, headless.display);
+        match seat {
+            TerminalSeatForTest::Seated => {
+                driver.semantic = Some(lane);
+                driver.joint_finish = JointFinishDriver::Polling;
+                driver.joint_commit_pending = true;
+            }
+            TerminalSeatForTest::Winding => {
+                driver.retiring = Some(RetiringDomain {
+                    domain: lane.domain(),
+                    completion: None,
+                    winding: Some(WindingLane {
+                        lane: Some(lane),
+                        finish: JointFinishDriver::Polling,
+                        joint: true,
+                        joined: false,
+                        stop_disclosed: false,
+                    }),
+                });
+            }
+            TerminalSeatForTest::Orphan => ExitRetention::hold(lane),
+        }
+        match path {
+            TerminalPath::DirectStop => driver.settle_joint_finish(),
+            TerminalPath::RetainedStuck => {
+                driver.hold_stuck_retained_joint_publication(Duration::from_secs(1))
+            }
+            TerminalPath::FinalDispatch => {
+                driver.commit_terminal_disclosures_for_final(true, false)
+            }
+            TerminalPath::RetainedEntry | TerminalPath::RetainedDispose => {
+                driver.own_terminal_joint_publications(path)
+            }
+            TerminalPath::Drop => {}
+        }
+    }
+    pose_terminal_settle_bound_for_test(None);
+    (take_terminal_records_for_test(), take_warned_for_test())
+}
+
+/// The owner's backstop: an arm that leaves its publication
+/// standing (posed by skipping the arm) is still resolved before
+/// the path commits, named "its owner left it standing", and the
+/// record says Abandoned.
+#[test]
+fn terminal_owner_backstop_resolves_a_skipped_arm() {
+    let mut coordinator = coordinator();
+    coordinator.pose_pending_joint_publication_for_test();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let _ = take_terminal_records_for_test();
+    SKIP_OWNER_ARM_FOR_TEST.with(|skip| skip.set(true));
+    driver.own_terminal_joint_publications(TerminalPath::FinalDispatch);
+    SKIP_OWNER_ARM_FOR_TEST.with(|skip| skip.set(false));
+    assert!(
+        !driver.coordinator.publication_pending(),
+        "the backstop resolved it"
+    );
+    let records = take_terminal_records_for_test();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].owner, PublicationOwner::Orphan);
+    assert_eq!(records[0].resolution, TerminalResolution::Abandoned);
+    let named: Vec<String> = driver
+        .coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "unfinished joint publication abandoned")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert_eq!(
+        named,
+        vec![format!(
+            "{}; its owner left it standing",
+            TerminalPath::FinalDispatch.cause()
+        )]
+    );
+}
+
+/// The drop's operator line warns only for an abandon: a drop with
+/// nothing standing records NothingStood and warns no abandon line
+/// (the condition's true direction; the cells pin the abandon side).
+#[test]
+fn drop_with_nothing_standing_warns_no_abandon_line() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let _ = take_terminal_records_for_test();
+    let _ = take_warned_for_test();
+    {
+        let driver = driver_with_display(&mut coordinator, headless.display);
+        assert!(!driver.coordinator.publication_pending());
+    }
+    let records = take_terminal_records_for_test();
+    let drops: Vec<_> = records
+        .iter()
+        .filter(|record| record.path == TerminalPath::Drop)
+        .collect();
+    assert_eq!(drops.len(), 1, "{records:?}");
+    assert_eq!(drops[0].owner, PublicationOwner::Nothing);
+    assert_eq!(drops[0].resolution, TerminalResolution::NothingStood);
+    let line = drop_abandon_line_for_test();
+    let warned = take_warned_for_test();
+    assert_eq!(
+        warned.iter().filter(|warned| **warned == line).count(),
+        0,
+        "no abandon, no drop line: {warned:?}"
+    );
+}
+
+/// The total abandon over every combination of the publication's
+/// phase flags, posed (the real-machine cells pin the reachable
+/// ones; the context-only, registry-only and unapplied-bound
+/// shapes have no real fixture): the lane-owned and the ownerless
+/// abandon both leave nothing pending, the arm is the expected
+/// one, a resolved phase stages exactly one named gap, and the
+/// plain commit after it succeeds.
+#[test]
+fn joint_abandon_is_total_over_every_phase_combination() {
+    use crate::discovery::engine::inventory_coordinator::{
+        JointAbandonOutcome, RegistryJointPhase,
+    };
+    let mut cells = 0;
+    for ownerless in [false, true] {
+        for context in [false, true] {
+            for registry in [
+                RegistryJointPhase::Absent,
+                RegistryJointPhase::UnappliedUnbound,
+                RegistryJointPhase::UnappliedBound,
+                RegistryJointPhase::AppliedUnbound,
+                RegistryJointPhase::AppliedBound,
+            ] {
+                let cell = format!("ownerless={ownerless} context={context} {registry:?}");
+                let mut coordinator = coordinator();
+                if context {
+                    coordinator.pose_pending_joint_publication_for_test();
+                }
+                let flags = match registry {
+                    RegistryJointPhase::Absent => None,
+                    RegistryJointPhase::UnappliedUnbound => Some((false, false)),
+                    RegistryJointPhase::UnappliedBound => Some((false, true)),
+                    RegistryJointPhase::AppliedUnbound => Some((true, false)),
+                    RegistryJointPhase::AppliedBound => Some((true, true)),
+                };
+                if let Some((applied, bound)) = flags {
+                    coordinator
+                        .registry_mut()
+                        .pose_joint_phase_for_test(applied, bound);
+                }
+                let phase = coordinator.joint_publication_phase();
+                assert_eq!(
+                    (phase.context, phase.registry),
+                    (context, registry),
+                    "{cell}"
+                );
+                let record = if ownerless {
+                    coordinator.abandon_ownerless_joint_publication("posed".to_string())
+                } else {
+                    let mut lane = joint_lane(WindDownIo::completing(), false);
+                    coordinator.abandon_unfinished_joint_publication(
+                        &mut lane,
+                        None,
+                        "posed".to_string(),
+                    )
+                };
+                let expected = match (context, registry) {
+                    (false, RegistryJointPhase::Absent) => JointAbandonOutcome::NothingPending,
+                    (true, RegistryJointPhase::Absent) => JointAbandonOutcome::ContextReleased,
+                    (
+                        _,
+                        RegistryJointPhase::UnappliedUnbound | RegistryJointPhase::UnappliedBound,
+                    ) => JointAbandonOutcome::CancelledUnapplied,
+                    (_, RegistryJointPhase::AppliedUnbound | RegistryJointPhase::AppliedBound) => {
+                        JointAbandonOutcome::FinishedFromRecord
+                    }
+                };
+                assert_eq!(record.outcome, expected, "{cell}");
+                assert_eq!(record.lane_owned, !ownerless, "{cell}");
+                assert!(!coordinator.publication_pending(), "{cell}: nothing pends");
+                let named = coordinator
+                    .registry()
+                    .staged_scope_gaps_for_test()
+                    .into_iter()
+                    .filter(|(subject, _)| subject == "unfinished joint publication abandoned")
+                    .count();
+                let resolved = usize::from(expected != JointAbandonOutcome::NothingPending);
+                assert_eq!(named, resolved, "{cell}: one named gap per resolved phase");
+                coordinator
+                    .commit_batch(false)
+                    .unwrap_or_else(|error| panic!("{cell}: plain commit: {error:#}"));
+                cells += 1;
+            }
+        }
+    }
+    assert_eq!(cells, 20);
+}
+
+/// The retained path's terminal owner: a retained run (the real
+/// loop suspended it) drains beside a winding whose finish still
+/// owns an unfinished publication. The retained entry settles or
+/// holds the winding before any retained commit, so the drain
+/// ends with the hold's named cause (no refused commit), the
+/// drained unarmed-retry row and the abandon publish exactly
+/// once, and nothing pends.
+#[test]
+fn retained_path_resolves_a_winding_publication_before_its_commits() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut seated = joint_lane(WindDownIo::completing(), false);
+    seated.set_scripted_joint_begin_for_test(Some(Ok(())));
+    seated.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
+    driver.semantic = Some(seated);
+    driver.joint_commit_pending = true;
+    let outcome = super::tests::retain_with_cause(
+        &mut driver,
+        crate::inventory_capture::ZeroPassCause::OperatorStop,
+        None,
+    );
+    let (run, error) = super::tests::retained_run_of(outcome);
+    // The lane that suspended the loop leaves; a winding whose
+    // finish strands its publication stays beside the run.
+    if let Some(lane) = driver.semantic.take() {
+        ExitRetention::hold(lane);
+    }
+    driver.joint_commit_pending = false;
+    winding_with_pending_publication(&mut driver, None, true);
+    let _ = take_terminal_records_for_test();
+    pose_terminal_settle_bound_for_test(Some(Duration::from_millis(120)));
+    let stop_now = || false;
+    let clock = super::tests::consume_clock(&stop_now);
+    let (_stopped, error, _zero_pass) = driver.consume_retained_run_with_bound(
+        run,
+        error,
+        &clock,
+        &mut |_, _| Ok(()),
+        Duration::from_secs(5),
+    );
+    pose_terminal_settle_bound_for_test(None);
+    // The held winding keeps its typed cause as the run error, as
+    // on the direct stop's bound hold.
+    assert_eq!(
+        error.map(|error| error.to_string()).as_deref(),
+        Some("joint finish settle bound reached"),
+        "the hold names its cause"
+    );
+    assert!(!driver.coordinator.publication_pending(), "nothing pends");
+    assert_eq!(
+        winding_state(&driver),
+        (JointFinishDriver::Abandoned, false)
+    );
+    let records = take_terminal_records_for_test();
+    let entry: Vec<_> = records
+        .iter()
+        .filter(|record| record.path == TerminalPath::RetainedEntry)
+        .collect();
+    assert_eq!(entry.len(), 1, "{records:?}");
+    assert_eq!(entry[0].owner, PublicationOwner::Winding);
+    assert_eq!(entry[0].resolution, TerminalResolution::Abandoned);
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(
+        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        1
+    );
+}
+
+/// The winding settle's completion: a winding whose begun finish
+/// publishes after two pending polls completes its publication on
+/// every path that settles a winding (the direct stop, the
+/// retained entry and the retained block). The owner records
+/// Finished, the finish is Published with its lane still owned by
+/// the winding, no hold, abandon or bound gap stages, and the
+/// commit after it publishes none of them.
+#[test]
+fn winding_settle_completes_a_publishing_finish() {
+    use crate::discovery::engine::inventory_coordinator::BatchReceipt;
+    for path in [
+        TerminalPath::DirectStop,
+        TerminalPath::RetainedEntry,
+        TerminalPath::RetainedDispose,
+    ] {
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        let receipt = BatchReceipt {
+            engine_facts: 0,
+            engine_published: 0,
+            registry_facts: 0,
+            registry_published: 0,
+            registry_applied: 0,
+        };
+        winding_with_pending_publication(
+            &mut driver,
+            Some(vec![
+                Ok(JointCommitProgress::Pending),
+                Ok(JointCommitProgress::Pending),
+                Ok(JointCommitProgress::Published(receipt)),
+            ]),
+            true,
+        );
+        let polls_before = winding_polls(&driver);
+        let _ = take_terminal_records_for_test();
+        pose_terminal_settle_bound_for_test(Some(Duration::from_secs(5)));
+        crate::inventory_semantics::scripted_finish_completes_posed_for_test(true);
+        match path {
+            TerminalPath::DirectStop => {
+                driver.on_stop_requested();
+                driver.settle_joint_finish();
+            }
+            _ => driver.own_terminal_joint_publications(path),
+        }
+        crate::inventory_semantics::scripted_finish_completes_posed_for_test(false);
+        pose_terminal_settle_bound_for_test(None);
+        let records = take_terminal_records_for_test();
+        let owned: Vec<_> = records
+            .iter()
+            .filter(|record| record.path == path)
+            .collect();
+        assert_eq!(owned.len(), 1, "{path:?}: {records:?}");
+        assert_eq!(owned[0].owner, PublicationOwner::Winding, "{path:?}");
+        assert_eq!(
+            owned[0].resolution,
+            TerminalResolution::Finished,
+            "{path:?}: the settle completed the winding's publication"
+        );
+        assert!(!driver.coordinator.publication_pending(), "{path:?}");
+        assert_eq!(
+            winding_state(&driver),
+            (JointFinishDriver::Published, true),
+            "{path:?}: published, never held"
+        );
+        assert_eq!(
+            winding_polls(&driver) - polls_before,
+            3,
+            "{path:?}: the settle stepped every scripted poll"
+        );
+        assert_eq!(driver.joint_first_error, None, "{path:?}");
+        driver
+            .coordinator
+            .commit_batch(false)
+            .expect("the commit after the completed publication runs");
+        for subject in [
+            "unfinished joint publication abandoned",
+            "joint finish settle bound reached",
+            "joint finish held for exit",
+        ] {
+            assert_eq!(
+                committed_subject_count(driver.coordinator, subject),
+                0,
+                "{path:?}: {subject}"
+            );
+        }
+    }
+}
+
+/// The winding lane's finish polls so far.
+fn winding_polls(driver: &ClassicDriver<'_>) -> usize {
+    driver
+        .retiring
+        .as_ref()
+        .and_then(|retiring| retiring.winding.as_ref())
+        .and_then(|winding| winding.lane.as_ref())
+        .expect("the winding holds its lane")
+        .finish_poll_calls_for_test()
+}
+
+/// The retained drain bounds a begun seated finish that keeps
+/// polling Pending without completing, a shape the machine's
+/// no-progress watchdog does not end (a scripted poll bypasses
+/// it, as a finish that keeps making progress would reset it):
+/// past the settle bound the drain escalates the finish, the hold
+/// abandons the standing publication with its named gap, and the
+/// drain ends with the bound's cause long before the stuck bound.
+/// A late second signal is the test's fail-safe, so a missing
+/// bound fails on the cause instead of hanging.
+#[test]
+fn retained_drain_bounds_a_finish_that_never_completes() {
+    let started = Instant::now();
+    let fail_safe = move || started.elapsed() > Duration::from_secs(20);
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut seated = joint_lane(WindDownIo::completing(), false);
+    seated.set_scripted_joint_begin_for_test(Some(Ok(())));
+    seated.set_scripted_commit_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
+    driver.semantic = Some(seated);
+    driver.joint_commit_pending = true;
+    let outcome = super::tests::retain_with_cause(
+        &mut driver,
+        crate::inventory_capture::ZeroPassCause::OperatorStop,
+        None,
+    );
+    let (run, error) = super::tests::retained_run_of(outcome);
+    // The seated finish is begun and never completes; its
+    // publication stands.
+    driver.joint_commit_pending = false;
+    driver.joint_finish = JointFinishDriver::Polling;
+    driver
+        .semantic
+        .as_mut()
+        .expect("the seated lane")
+        .set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending)));
+    driver.coordinator.pose_pending_joint_publication_for_test();
+    driver.second_signal = Some(&fail_safe);
+    let _ = take_terminal_records_for_test();
+    pose_terminal_settle_bound_for_test(Some(Duration::from_millis(150)));
+    let stop_now = || false;
+    let clock = super::tests::consume_clock(&stop_now);
+    let (_stopped, error, _zero_pass) = driver.consume_retained_run_with_bound(
+        run,
+        error,
+        &clock,
+        &mut |_, _| Ok(()),
+        Duration::from_secs(60),
+    );
+    pose_terminal_settle_bound_for_test(None);
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the drain ends at the settle bound"
+    );
+    assert_eq!(
+        error.map(|error| error.to_string()).as_deref(),
+        Some("joint finish settle bound reached"),
+        "the bound names its cause"
+    );
+    assert!(!driver.coordinator.publication_pending(), "nothing pends");
+    assert_eq!(driver.joint_finish, JointFinishDriver::Abandoned);
+    assert!(driver.semantic.is_none(), "the lane is held for exit");
+    for (subject, count) in [
+        ("joint finish settle bound reached", 1),
+        ("unfinished joint publication abandoned", 1),
+        ("retained joint publication timed out", 0),
+    ] {
+        assert_eq!(
+            committed_subject_count(driver.coordinator, subject),
+            count,
+            "{subject}"
+        );
+    }
+}
+
+/// A Joint promotion wind-down whose finish is Polling with its
+/// unfinished publication standing, a posed unarmed tally of 5,
+/// and a scripted finish poll (`None` keeps the lane's default).
+fn winding_with_pending_publication(
+    driver: &mut ClassicDriver<'_>,
+    poll: Option<Vec<Result<JointCommitProgress, crate::inventory_semantics::SemanticRefusal>>>,
+    pending: bool,
+) {
+    let mut lane = joint_lane(WindDownIo::completing(), false);
+    lane.set_scripted_finish_begin_for_test(Some(Ok(())));
+    match poll {
+        Some(queue) => lane.set_scripted_finish_poll_queue_for_test(queue),
+        None => lane.set_scripted_finish_poll_for_test(Some(Ok(JointCommitProgress::Pending))),
+    }
+    lane.pose_retry_unarmed_for_test(5);
+    driver.semantic = Some(lane);
+    install_promotion_for_wind_down(driver);
+    driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
+    let winding = driver
+        .retiring
+        .as_ref()
+        .and_then(|retiring| retiring.winding.as_ref())
+        .expect("the promotion winds down");
+    assert_eq!(
+        winding.finish,
+        JointFinishDriver::Polling,
+        "the finish is begun"
+    );
+    if pending {
+        driver.coordinator.pose_pending_joint_publication_for_test();
+    }
+}
+
+/// The winding's finish state and whether its lane is still held
+/// by the winding (not by the exit retention).
+fn winding_state(driver: &ClassicDriver<'_>) -> (JointFinishDriver, bool) {
+    let winding = driver
+        .retiring
+        .as_ref()
+        .and_then(|retiring| retiring.winding.as_ref())
+        .expect("the winding stays retiring");
+    (winding.finish, winding.lane.is_some())
+}
+
+/// The stop owns a winding finish stranded mid-publication: the
+/// settle steps it, the bound holds the winding lane for exit,
+/// the hold abandons the publication, and the stop's final
+/// commit publishes the drained unarmed row with the abandon and
+/// the bound, each exactly once.
+#[test]
+fn stop_during_winding_pending_publication_publishes_the_unarmed_row() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    winding_with_pending_publication(&mut driver, None, true);
+    pose_terminal_settle_bound_for_test(Some(Duration::from_millis(120)));
+    let started = Instant::now();
+    driver.on_stop_requested();
+    driver.settle_joint_finish();
+    pose_terminal_settle_bound_for_test(None);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the settle ends at its bound"
+    );
+    assert!(
+        !driver.coordinator.publication_pending(),
+        "the hold abandoned the winding's publication"
+    );
+    assert_eq!(
+        winding_state(&driver),
+        (JointFinishDriver::Abandoned, false),
+        "the winding lane is held for exit"
+    );
+    assert_eq!(
+        driver.joint_first_error.as_deref(),
+        Some("joint finish settle bound reached"),
+        "the bound keeps its own cause"
+    );
+    driver
+        .coordinator
+        .commit_batch(false)
+        .expect("the stop's final commit runs past the abandoned publication");
+    assert_eq!(
+        driver.coordinator.joint_birth_funnel().retry_unarmed_at_cap,
+        5
+    );
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    for subject in [
+        "unfinished joint publication abandoned",
+        "joint finish settle bound reached",
+        "joint finish held for exit",
+    ] {
+        assert_eq!(
+            committed_subject_count(driver.coordinator, subject),
+            1,
+            "{subject} publishes once"
+        );
+    }
+}
+
+/// A second operator signal holds the stranded winding at once:
+/// same abandon and row, its own cause, no bound gap.
+#[test]
+fn stop_during_winding_pending_publication_second_signal_holds_at_once() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    winding_with_pending_publication(&mut driver, None, true);
+    driver.second_signal = Some(&|| true);
+    driver.on_stop_requested();
+    driver.settle_joint_finish();
+    assert_eq!(
+        winding_state(&driver),
+        (JointFinishDriver::Abandoned, false)
+    );
+    assert_eq!(
+        driver.joint_first_error.as_deref(),
+        Some("second stop during joint finish")
+    );
+    driver
+        .coordinator
+        .commit_batch(false)
+        .expect("the final commit runs");
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(
+        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        1
+    );
+    assert_eq!(
+        committed_subject_count(driver.coordinator, "joint finish settle bound reached"),
+        0,
+        "no bound was reached"
+    );
+}
+
+/// A winding finish whose own step latches a disposition holds
+/// through the step's abandon path, before any bound: the
+/// publication abandons and the row publishes.
+#[test]
+fn stop_during_winding_pending_publication_latched_step_abandons() {
+    use crate::inventory_semantics::SemanticRefusal;
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    winding_with_pending_publication(
+        &mut driver,
+        Some(vec![Err(SemanticRefusal::Unavailable)]),
+        true,
+    );
+    pose_terminal_settle_bound_for_test(Some(Duration::from_secs(30)));
+    let started = Instant::now();
+    driver.on_stop_requested();
+    driver.settle_joint_finish();
+    pose_terminal_settle_bound_for_test(None);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the latch ends the settle long before its bound"
+    );
+    assert_eq!(
+        winding_state(&driver),
+        (JointFinishDriver::Abandoned, false)
+    );
+    assert!(!driver.coordinator.publication_pending());
+    driver
+        .coordinator
+        .commit_batch(false)
+        .expect("the final commit runs");
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(
+        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        1
+    );
+    assert_eq!(
+        committed_subject_count(driver.coordinator, "joint finish settle bound reached"),
+        0
+    );
+}
+
+/// Healthy twin: a Polling winding with no publication pending
+/// blocks no commit, so the stop leaves it to the drop hold as
+/// before (never stepped), and the stop disclosure's row
+/// publishes with the final commit.
+#[test]
+fn stop_during_winding_without_publication_keeps_the_drop_hold() {
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    winding_with_pending_publication(&mut driver, None, false);
+    driver.on_stop_requested();
+    driver.settle_joint_finish();
+    assert_eq!(
+        winding_state(&driver),
+        (JointFinishDriver::Polling, true),
+        "the winding stays for the drop hold"
+    );
+    let polls = driver
+        .retiring
+        .as_ref()
+        .and_then(|retiring| retiring.winding.as_ref())
+        .and_then(|winding| winding.lane.as_ref())
+        .expect("winding lane")
+        .finish_poll_calls_for_test();
+    assert_eq!(polls, 0, "nothing steps a winding with no publication");
+    driver
+        .coordinator
+        .commit_batch(false)
+        .expect("the final commit runs");
+    assert_eq!(committed_unarmed_retry_rows(driver.coordinator), vec![5]);
+    assert_eq!(
+        committed_subject_count(driver.coordinator, "promotion wind-down held for exit"),
+        1
+    );
+    assert_eq!(
+        committed_subject_count(driver.coordinator, "unfinished joint publication abandoned"),
+        0
     );
 }
 
@@ -4482,8 +5312,8 @@ fn joint_stop_counts_once_gate_agrees_across_callers() {
         display: &mut display,
     };
     // Already disclosed: both callers stay silent.
-    let probe = scripted_lane();
-    let counts = SemanticStopCounts::read(&probe, &mut coordinator);
+    let mut probe = scripted_lane();
+    let counts = SemanticStopCounts::read(&mut probe, &mut coordinator);
     let mut winding = WindingLane {
         lane: None,
         finish: JointFinishDriver::NotBegun,

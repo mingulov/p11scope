@@ -31,6 +31,7 @@ pub(super) fn filtered_late_grant_for_registered_key_names_gap_and_counts_once()
             .expect("grant installed");
         grant.origin = Some(CollectedCallOrigin::scripted(999));
         grant.registration = Some(0);
+        scene.registry.origin_grant_keys.insert(key.clone());
     }
     let first = AdmittedInstanceCall::scripted(
         key.clone(),
@@ -360,5 +361,43 @@ pub(super) fn genuine_birth_with_only_staged_mapping_still_fits() {
         scene.registry.instance_state.records.len(),
         1,
         "the drain mints only the genuine row"
+    );
+}
+
+/// Validation drops origin grants that no staged row proves this
+/// epoch: an unstaged posed origin is gone after publish, and the
+/// origin set tracks the drop.
+#[test]
+pub(super) fn unstaged_origin_grant_drops_at_validation() {
+    let mut scene = UnlinkedScene::new();
+    let key = scene.key(1);
+    assert!(
+        scene
+            .registry
+            .install_joint_receipt(key.clone(), birth_receipt_with_cut(41)),
+        "the grant installs"
+    );
+    {
+        let grant = scene
+            .registry
+            .joint_grants
+            .get_mut(&key)
+            .expect("grant installed");
+        grant.origin = Some(CollectedCallOrigin::scripted(999));
+        grant.registration = Some(0);
+        scene.registry.origin_grant_keys.insert(key.clone());
+    }
+    assert!(
+        scene.registry.joint_grants.contains_key(&key),
+        "precondition: the posed origin is installed"
+    );
+    scene.registry.publish();
+    assert!(
+        !scene.registry.joint_grants.contains_key(&key),
+        "validation drops the unstaged origin"
+    );
+    assert!(
+        scene.registry.origin_grant_set_matches_for_test(),
+        "the origin set tracks the drop"
     );
 }

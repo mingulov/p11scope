@@ -177,22 +177,27 @@ pub(super) fn p6_genuine_birth_behind_churn_still_registers() {
                     let module = scene
                         .registry
                         .scripted_module_edge(scene.module.clone(), scene.caller);
-                    scene
-                        .registry
-                        .instance_state
-                        .negatives
-                        .push(NegativeRecord {
-                            domain: scene.domain,
-                            cookie: 777,
-                            exec: 0,
-                            router: 0,
-                            module,
-                            barrier: 0,
-                            reasons: 0,
-                            kind: NegativeKind::Task,
-                            retirement: Some(InstanceReason::InstanceRetired),
-                            authority_exhausted: false,
-                        });
+                    assert!(
+                        scene
+                            .registry
+                            .retain_negative(
+                                NegativeRecord {
+                                    domain: scene.domain,
+                                    cookie: 777,
+                                    exec: 0,
+                                    router: 0,
+                                    module,
+                                    barrier: 0,
+                                    reasons: 0,
+                                    kind: NegativeKind::Task,
+                                    retirement: Some(InstanceReason::InstanceRetired),
+                                    authority_exhausted: false,
+                                },
+                                None,
+                            )
+                            .is_some(),
+                        "the Task negative files"
+                    );
                     1
                 }
                 Self::BoundChurn => {

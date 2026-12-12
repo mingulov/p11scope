@@ -196,7 +196,7 @@ fn joint_machine_zero_initial_work_never_observes_empty() {
 // birth validator and scoped native-reader builder below that boundary.
 struct MachineNativeRows {
     publisher: NativePublisher,
-    rows: std::collections::BTreeMap<crate::semantics_objects::ObjectDomain, NativeBirthRows>,
+    rows: std::collections::BTreeMap<crate::semantics_objects::ObjectDomain, Vec<NativeBirthRows>>,
     reads: Cell<(usize, usize)>,
     preparations: Vec<(
         crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
@@ -840,12 +840,14 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
                 .map_err(|reason| *reason),
         ));
         let witness = result?;
-        assert!(
-            self.native
-                .rows
-                .insert(witness.receipt().domain(), rows)
-                .is_none()
-        );
+        // A domain may birth again (reseed recovery consumes a fresh
+        // witness); production retains every witness, so the harness
+        // keeps them all instead of asserting one.
+        self.native
+            .rows
+            .entry(witness.receipt().domain())
+            .or_default()
+            .push(rows);
         Ok(witness)
     }
 
@@ -1013,7 +1015,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
             .native
             .rows
             .iter_mut()
-            .map(|(domain, rows)| (*domain, rows))
+            .flat_map(|(domain, rows)| rows.iter_mut().map(|row| (*domain, row)))
             .collect();
         let mut native = HeldCommitNative {
             io,
@@ -5152,6 +5154,443 @@ fn joint_machine_abandon_drops_a_stranded_collected_batch() {
         .expect("a later plain commit succeeds past the abandoned publication");
 }
 
+/// A real three-call machine driven past its audit until the commit
+/// applies its registry phase. With `pool_pressure` the semantic pool
+/// has no room left when the commit applies, so the seal-target
+/// binding allocation refuses and the phase stays applied but unbound;
+/// the pressure is released before return. Without it the targets
+/// bind on the same poll.
+fn applied_publication_scene(pool_pressure: bool) -> MachineScene {
+    use crate::inventory_semantics::JointServiceProgress;
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    let pid = std::process::id();
+    fixture.scene.push(pid, 0, "C_SignInit", 2);
+    fixture.scene.push(pid, 0, "C_SignUpdate", 3);
+    fixture.scene.push(pid, 0, "C_SignFinal", 4);
+    fixture.reach_phase("Audited");
+    let room = {
+        let coordinator = &fixture.scene.real.scene.coordinator;
+        assert!(
+            coordinator.publication_pending(),
+            "the audit pends its publication"
+        );
+        assert!(
+            !coordinator.registry().joint_publication_applied(),
+            "no poll applied it yet"
+        );
+        let snapshot = coordinator.registry().semantic_resource_snapshot();
+        snapshot.limit_bytes - snapshot.charged_bytes
+    };
+    if pool_pressure {
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .clamp_semantic_resource_room_for_test(0);
+    }
+    let mut applied = false;
+    for _ in 0..64 {
+        let step = fixture.service(1);
+        if fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .joint_publication_applied()
+        {
+            applied = true;
+            break;
+        }
+        match step {
+            Ok(JointServiceProgress::Published) => break,
+            Ok(JointServiceProgress::Pending) => {}
+            Err(reason) => panic!("the commit refused before it applied: {reason:?}"),
+        }
+    }
+    if pool_pressure {
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .clamp_semantic_resource_room_for_test(room);
+    }
+    assert!(applied, "the commit applied its registry phase");
+    assert!(
+        fixture.scene.real.scene.coordinator.publication_pending(),
+        "the applied publication still pends"
+    );
+    fixture
+}
+
+/// A scene's named abandon gaps, published or still staged.
+fn abandon_gaps(fixture: &MachineScene) -> Vec<String> {
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    registry
+        .gaps()
+        .iter()
+        .map(|gap| (gap.subject.clone(), gap.reason.clone()))
+        .chain(registry.staged_scope_gaps_for_test())
+        .filter(|(subject, _)| subject == "unfinished joint publication abandoned")
+        .map(|(_, reason)| reason)
+        .collect()
+}
+
+/// Pool pressure on the commit's seal-target binding leaves the real
+/// publication applied but unbound. The abandon finishes it from the
+/// registry's record: nothing pends, one named gap says why, and the
+/// later plain commit succeeds. (Before the total abandon this phase
+/// stayed standing, silently, with no gap.)
+#[test]
+fn joint_machine_abandon_finishes_an_applied_unbound_publication() {
+    use crate::discovery::engine::inventory_coordinator::{
+        JointAbandonOutcome, JointFrameEvidence, RegistryJointPhase,
+    };
+    let mut fixture = applied_publication_scene(true);
+    assert_eq!(
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .joint_publication_phase()
+            .registry,
+        RegistryJointPhase::AppliedUnbound,
+        "the binding allocation refused after the apply"
+    );
+    let frame = fixture.machine.take_abandoned_frame();
+    assert!(frame.is_some(), "the Audited phase retains its frame");
+    let before = fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .published_revision();
+    let record = {
+        let scene = &mut fixture.scene.real;
+        scene
+            .scene
+            .coordinator
+            .abandon_unfinished_joint_publication(
+                &mut scene.lane,
+                frame,
+                "test abandon".to_string(),
+            )
+    };
+    assert_eq!(record.phase.registry, RegistryJointPhase::AppliedUnbound);
+    assert!(record.phase.context, "the coordinator held its context");
+    assert_eq!(record.evidence, JointFrameEvidence::Matching);
+    assert_eq!(record.outcome, JointAbandonOutcome::FinishedFromRecord);
+    assert!(
+        !fixture.scene.real.scene.coordinator.publication_pending(),
+        "nothing pends past the abandon"
+    );
+    assert_eq!(
+        abandon_gaps(&fixture),
+        vec!["test abandon; it applied before its seal targets bound".to_string()]
+    );
+    // The record finish completes the publication: releases flush and
+    // the applied facts publish at a new revision.
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    assert!(
+        registry.published_revision() > before,
+        "the finish publishes"
+    );
+    assert_eq!(registry.published_revision(), registry.facts_revision());
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .commit_batch(false)
+        .expect("the later plain commit succeeds");
+}
+
+/// Every applied real phase abandons without its frame too (a hold
+/// whose machine is not at its audit hands none): finished from the
+/// record, named, nothing pending, the plain commit succeeds.
+#[test]
+fn joint_machine_abandon_finishes_applied_phases_without_their_frame() {
+    use crate::discovery::engine::inventory_coordinator::{
+        JointAbandonOutcome, JointFrameEvidence, RegistryJointPhase,
+    };
+    for (pressure, phase, reason) in [
+        (
+            true,
+            RegistryJointPhase::AppliedUnbound,
+            "test abandon; it applied before its seal targets bound",
+        ),
+        (
+            false,
+            RegistryJointPhase::AppliedBound,
+            "test abandon; its frame was not retained",
+        ),
+    ] {
+        let mut fixture = applied_publication_scene(pressure);
+        assert_eq!(
+            fixture
+                .scene
+                .real
+                .scene
+                .coordinator
+                .joint_publication_phase()
+                .registry,
+            phase
+        );
+        let record = {
+            let scene = &mut fixture.scene.real;
+            scene
+                .scene
+                .coordinator
+                .abandon_unfinished_joint_publication(
+                    &mut scene.lane,
+                    None,
+                    "test abandon".to_string(),
+                )
+        };
+        assert_eq!(record.evidence, JointFrameEvidence::Missing, "{phase:?}");
+        assert_eq!(
+            record.outcome,
+            JointAbandonOutcome::FinishedFromRecord,
+            "{phase:?}"
+        );
+        assert!(
+            !fixture.scene.real.scene.coordinator.publication_pending(),
+            "{phase:?}: nothing pends"
+        );
+        assert_eq!(
+            abandon_gaps(&fixture),
+            vec![reason.to_string()],
+            "{phase:?}"
+        );
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .commit_batch(false)
+            .expect("the later plain commit succeeds");
+    }
+}
+
+/// A frame that is not the retained phase's original: a real Audited
+/// machine's frame beside a registry phase posed for another
+/// publication (applied, targets bound). The abandon names the frame
+/// Foreign, finishes from the record with its own clause, and leaves
+/// nothing pending; the plain commit after it succeeds.
+#[test]
+fn joint_machine_abandon_finishes_beside_a_foreign_frame() {
+    use crate::discovery::engine::inventory_coordinator::{
+        JointAbandonOutcome, JointFrameEvidence, RegistryJointPhase,
+    };
+    let mut fixture = unapplied_publication_scene();
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .pose_joint_phase_for_test(true, true);
+    let frame = fixture.machine.take_abandoned_frame();
+    assert!(frame.is_some(), "the Audited phase retains its frame");
+    let record = {
+        let scene = &mut fixture.scene.real;
+        scene
+            .scene
+            .coordinator
+            .abandon_unfinished_joint_publication(
+                &mut scene.lane,
+                frame,
+                "test abandon".to_string(),
+            )
+    };
+    assert_eq!(record.phase.registry, RegistryJointPhase::AppliedBound);
+    assert_eq!(record.evidence, JointFrameEvidence::Foreign);
+    assert_eq!(record.outcome, JointAbandonOutcome::FinishedFromRecord);
+    assert!(
+        !fixture.scene.real.scene.coordinator.publication_pending(),
+        "nothing pends past the abandon"
+    );
+    assert_eq!(
+        abandon_gaps(&fixture),
+        vec!["test abandon; its frame did not match".to_string()]
+    );
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .commit_batch(false)
+        .expect("the later plain commit succeeds");
+}
+
+/// A real Audited, not yet applied publication, for the terminal
+/// path cells.
+fn unapplied_publication_scene() -> MachineScene {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 2);
+    fixture.reach_phase("Audited");
+    assert!(fixture.scene.real.scene.coordinator.publication_pending());
+    fixture
+}
+
+/// The terminal-path × real-phase cells: for every reachable real
+/// phase (unapplied, applied-unbound under pool pressure,
+/// applied-bound) and every terminal path, the one terminal owner
+/// resolves the standing publication whether a seated lane or a
+/// winding owns it: one typed record names the path, the owner and
+/// the phase, nothing pends, one named abandon gap stages, and the
+/// plain commit after it succeeds. The settle bound is zero, so the
+/// settling paths hold at once. A drop-path abandon warns its operator
+/// line once (no commit follows the drop).
+///
+/// The phase dimension is real (a real machine leaves each phase).
+/// The path dimension is the real entry for the direct stop, the
+/// stuck hold, the final dispatcher and the drop; the retained entry
+/// and the retained block call the owner directly with their path
+/// (their real call sites are pinned by the owner census; the real
+/// retained entry is driven by the retained winding twin). Of the 54
+/// cells, the 3 Seated × RetainedDispose cells are owner-arm unit
+/// cells: production disposes a block through the owner only when no
+/// seated Joint lane resumes it.
+#[test]
+fn terminal_paths_resolve_every_real_publication_phase() {
+    use crate::discovery::engine::inventory_coordinator::RegistryJointPhase;
+    use crate::inventory::{PublicationOwner, TerminalPath, TerminalResolution};
+    use crate::inventory::{TerminalSeatForTest, run_terminal_path_for_test};
+    let paths = [
+        TerminalPath::DirectStop,
+        TerminalPath::RetainedEntry,
+        TerminalPath::RetainedStuck,
+        TerminalPath::RetainedDispose,
+        TerminalPath::FinalDispatch,
+        TerminalPath::Drop,
+    ];
+    let mut cells = 0;
+    for phase in [
+        RegistryJointPhase::UnappliedUnbound,
+        RegistryJointPhase::AppliedUnbound,
+        RegistryJointPhase::AppliedBound,
+    ] {
+        for seat in [
+            TerminalSeatForTest::Seated,
+            TerminalSeatForTest::Winding,
+            TerminalSeatForTest::Orphan,
+        ] {
+            for path in paths {
+                let mut fixture = match phase {
+                    RegistryJointPhase::UnappliedUnbound => unapplied_publication_scene(),
+                    RegistryJointPhase::AppliedUnbound => applied_publication_scene(true),
+                    RegistryJointPhase::AppliedBound => applied_publication_scene(false),
+                    RegistryJointPhase::Absent | RegistryJointPhase::UnappliedBound => {
+                        unreachable!("not a real phase cell")
+                    }
+                };
+                let cell = format!("{phase:?} {seat:?} {path:?}");
+                assert_eq!(
+                    fixture
+                        .scene
+                        .real
+                        .scene
+                        .coordinator
+                        .joint_publication_phase()
+                        .registry,
+                    phase,
+                    "{cell}: the real machine left this phase"
+                );
+                let real = &mut fixture.scene.real;
+                let spare = RealScene::new(1);
+                let lane = std::mem::replace(&mut real.lane, spare.lane);
+                let (records, warned) =
+                    run_terminal_path_for_test(&mut real.scene.coordinator, lane, seat, path);
+                let owned: Vec<_> = records
+                    .iter()
+                    .filter(|record| record.path == path)
+                    .collect();
+                let expected_owner = match seat {
+                    TerminalSeatForTest::Seated => PublicationOwner::Seated,
+                    TerminalSeatForTest::Winding => PublicationOwner::Winding,
+                    TerminalSeatForTest::Orphan => PublicationOwner::Orphan,
+                };
+                let retained_seated = seat == TerminalSeatForTest::Seated
+                    && matches!(
+                        path,
+                        TerminalPath::RetainedEntry | TerminalPath::RetainedDispose
+                    );
+                assert_eq!(owned.len(), 1, "{cell}: one owner pass: {records:?}");
+                let drop_line = crate::inventory::drop_abandon_line_for_test();
+                if path == TerminalPath::Drop || retained_seated {
+                    assert_eq!(
+                        warned.iter().filter(|line| **line == drop_line).count(),
+                        1,
+                        "{cell}: the drop abandon warns once: {warned:?}"
+                    );
+                }
+                assert_eq!(owned[0].owner, expected_owner, "{cell}");
+                assert_eq!(owned[0].phase.registry, phase, "{cell}");
+                if retained_seated {
+                    // The retained seated commit poll resumes it; the
+                    // drop that ends the fixture then abandons it.
+                    assert_eq!(
+                        owned[0].resolution,
+                        TerminalResolution::SeatedCommitResumes,
+                        "{cell}"
+                    );
+                    let dropped: Vec<_> = records
+                        .iter()
+                        .filter(|record| record.path == TerminalPath::Drop)
+                        .collect();
+                    assert_eq!(dropped.len(), 1, "{cell}");
+                    assert_eq!(
+                        dropped[0].resolution,
+                        TerminalResolution::Abandoned,
+                        "{cell}"
+                    );
+                } else {
+                    assert_eq!(owned[0].resolution, TerminalResolution::Abandoned, "{cell}");
+                }
+                assert!(
+                    !fixture.scene.real.scene.coordinator.publication_pending(),
+                    "{cell}: nothing pends"
+                );
+                let named = abandon_gaps(&fixture);
+                assert_eq!(named.len(), 1, "{cell}: one named abandon: {named:?}");
+                if seat == TerminalSeatForTest::Orphan {
+                    assert!(
+                        named[0].starts_with(&format!("{}; no lane owned it", path.cause())),
+                        "{cell}: the owner names the ownerless abandon: {named:?}"
+                    );
+                } else {
+                    // An owned publication is resolved by its owner's
+                    // arm (with its lane), never by the ownerless arm
+                    // or the backstop.
+                    assert!(
+                        !named[0].contains("no lane owned it")
+                            && !named[0].contains("its owner left it standing"),
+                        "{cell}: the owner's arm resolved it: {named:?}"
+                    );
+                }
+                fixture
+                    .scene
+                    .real
+                    .scene
+                    .coordinator
+                    .commit_batch(false)
+                    .unwrap_or_else(|error| panic!("{cell}: the plain commit succeeds: {error:#}"));
+                cells += 1;
+            }
+        }
+    }
+    assert_eq!(cells, 54, "every real phase × seat × path cell ran");
+}
+
 #[test]
 fn joint_finish_completion_certifies_the_final_drain() {
     // A healthy joint finish proves its own drain (Q observed, discovery
@@ -6717,8 +7156,9 @@ fn joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending() {
         original_negative
     );
 
-    // A genuine later Continued call remains direct S1. It cannot consume
-    // the old absence or recreate a New after the exact claim refusal.
+    // A genuine later Continued call remains direct S1. Its birth is
+    // offered with the call but refuses at the exact claim (never
+    // native): it cannot consume the old absence or recreate a New.
     fixture
         .scene
         .push(std::process::id(), 1, "C_CreateObject", 4);
@@ -6730,18 +7170,16 @@ fn joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending() {
         .coordinator
         .prepared_semantic_batch()
         .unwrap();
-    let mut continued = prepared
-        .current_receipts()
-        .iter()
-        .filter(|receipt| receipt.endpoint().file_slot == 1);
     assert!(
-        continued
-            .next()
+        prepared
+            .current_receipts()
+            .iter()
+            .find(|receipt| receipt.endpoint().file_slot == 1)
             .expect("the same provider has an actual Continued Current")
             .birth_quantum()
-            .is_none()
+            .is_some(),
+        "the genuine call's Continued observation offers its birth"
     );
-    assert!(continued.all(|receipt| receipt.birth_quantum().is_none()));
     fixture.published();
     assert_eq!(
         s1(&fixture, 1),
@@ -19783,7 +20221,7 @@ fn joint_machine_unhealthy_reseed_refuses_before_install() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -24791,7 +25229,7 @@ fn joint_birth_reservation_keeps_original_until_one_install() {
             .real
             .scene
             .coordinator
-            .prepare_joint_births(
+            .decide_joint_births(
                 &ingested,
                 &scene.producers,
                 &mut births,
@@ -24814,6 +25252,27 @@ fn joint_birth_reservation_keeps_original_until_one_install() {
         assert_eq!(native_calls, if refuse_storage { 0 } else { 2 });
         assert_eq!(disposition.installed, native_calls);
         assert_eq!(births.as_slice().len(), native_calls);
+        if !refuse_storage {
+            assert!(
+                !scene
+                    .real
+                    .scene
+                    .coordinator
+                    .registry()
+                    .origin_grant_keys_for_test()
+                    .is_empty(),
+                "the storage installs synced the origin set"
+            );
+        }
+        assert!(
+            scene
+                .real
+                .scene
+                .coordinator
+                .registry()
+                .origin_grant_set_matches_for_test(),
+            "the origin set tracks the grant map after installs"
+        );
         if refuse_storage {
             assert!(
                 scene
@@ -24875,7 +25334,7 @@ fn joint_birth_reservation_keeps_original_until_one_install() {
             .real
             .scene
             .coordinator
-            .prepare_joint_births(
+            .decide_joint_births(
                 &ingested,
                 &scene.producers,
                 &mut births,
@@ -25100,7 +25559,7 @@ fn joint_birth_skips_a_plain_s1_admission_without_a_claim() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -25191,7 +25650,7 @@ fn joint_birth_reservation_refuses_foreign_or_late_subject() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -25222,7 +25681,7 @@ fn joint_birth_reservation_refuses_foreign_or_late_subject() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -25269,7 +25728,7 @@ fn joint_birth_reservation_refuses_foreign_or_late_subject() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &other_ingested,
             &other.producers,
             &mut retained,
@@ -25291,7 +25750,7 @@ fn joint_birth_reservation_refuses_foreign_or_late_subject() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &other_ingested,
             &other.producers,
             &mut retained,
@@ -25339,7 +25798,7 @@ fn joint_birth_first_refused_claim_blocks_later_same_key_original() {
     let roles = coordinator.joint_capture().ledger().roles_for_test();
     let mut births = RetainedJointBirths::new();
     let result = coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -25446,6 +25905,47 @@ fn staged_birth_refusals<Source: crate::discovery::caller_registry::ProcessSourc
         .collect()
 }
 
+/// The staged loss-window rows, in stage order.
+fn staged_window_losses<Source: crate::discovery::caller_registry::ProcessSource>(
+    coordinator: &crate::discovery::engine::inventory_coordinator::InventoryCoordinator<Source>,
+) -> Vec<String> {
+    coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth unavailable; retained S1")
+        .map(|(_, reason)| reason)
+        .filter(|reason| reason.starts_with("joint_window_loss_"))
+        .collect()
+}
+
+/// The staged batch-wide deferral rows, in stage order.
+fn staged_deferred_losses<Source: crate::discovery::caller_registry::ProcessSource>(
+    coordinator: &crate::discovery::engine::inventory_coordinator::InventoryCoordinator<Source>,
+) -> Vec<String> {
+    coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth deferred; retained S1 until re-offer")
+        .map(|(_, reason)| reason)
+        .collect()
+}
+
+/// The staged taint-expiry rows, in stage order.
+fn staged_taint_expiries<Source: crate::discovery::caller_registry::ProcessSource>(
+    coordinator: &crate::discovery::engine::inventory_coordinator::InventoryCoordinator<Source>,
+) -> Vec<String> {
+    let subject = crate::inventory_present::JOINT_TAINT_EXPIRED_SUBJECT;
+    coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(row_subject, _)| row_subject == subject)
+        .map(|(_, reason)| reason)
+        .collect()
+}
+
 /// A refused first claim keeps its incarnation S1 and names why: an
 /// observed New candidate is never dropped without a disclosure. Same
 /// shape as `joint_birth_first_refused_claim_blocks_later_same_key_original`.
@@ -25467,7 +25967,7 @@ fn joint_birth_refused_claim_discloses_retained_s1() {
     let roles = coordinator.joint_capture().ledger().roles_for_test();
     let mut births = RetainedJointBirths::new();
     let result = coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -25505,7 +26005,7 @@ fn joint_birth_refused_claim_discloses_retained_s1() {
         "the refused claim is disclosed exactly once"
     );
     let repeated = coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -25863,7 +26363,7 @@ fn joint_birth_full_registration_table_refuses_before_new() {
     );
     let mut births = RetainedJointBirths::new();
     let result = coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &fixture.scene.producers,
             &mut births,
@@ -25990,7 +26490,7 @@ fn joint_birth_full_registration_table_discloses_retained_s1() {
     assert!(staged_birth_refusals(coordinator).is_empty());
     let mut births = RetainedJointBirths::new();
     let result = coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &fixture.scene.producers,
             &mut births,
@@ -26066,7 +26566,7 @@ fn joint_birth_transient_capacity_defers_for_reoffer() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -26159,7 +26659,7 @@ fn joint_birth_batch_deferral_skips_healthy_joint_feeds() {
             .clamp_semantic_resource_room_for_test(0);
         let mut births = RetainedJointBirths::new();
         let result = coordinator
-            .prepare_joint_births(
+            .decide_joint_births(
                 &ingested,
                 &scene.producers,
                 &mut births,
@@ -26211,6 +26711,1251 @@ fn joint_birth_batch_deferral_skips_healthy_joint_feeds() {
             );
         }
     }
+}
+
+/// An empty Births pass (no birth-bearing offers) still runs the
+/// pass epilogue: it flushes a pending loss-window outage and
+/// sweeps expired taints, instead of bypassing both.
+#[test]
+fn joint_loss_window_empty_pass_flushes_pending_outage_and_sweeps() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    // A two-pass outage pends: predecessor + capacity, 4 refused.
+    let causes = [
+        "joint_birth_predecessor_first".to_string(),
+        "joint_birth_registration_Capacity".to_string(),
+    ];
+    coordinator.pose_joint_loss_window_for_test(0, 2, &causes);
+    coordinator.pose_joint_loss_window_for_test(0, 2, &causes);
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (2, 4),
+        "the outage pends before the empty pass"
+    );
+    // One taint expires on this pass's clock.
+    let adapter = coordinator.joint_capture_mut().adapter_mut();
+    adapter.taint_image_for_test((4242, 4242));
+    for _ in 0..crate::semantics_objects::journal::TAINT_TTL_PASSES {
+        adapter.tick_fallback_backoff();
+    }
+    // Empty the receipts: the pass decides nothing.
+    let taken = coordinator
+        .take_prepared_current_for_birth_test()
+        .expect("the batch carries receipts before the take");
+    assert!(!taken.is_empty(), "the take removes the batch's offers");
+    let mut births = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("an empty pass decides before any consume"),
+        )
+        .expect("an empty pass decides");
+    assert_eq!(result.installed, 0, "an empty pass installs nothing");
+    assert!(
+        result.reoffers.is_empty(),
+        "an empty pass re-offers nothing"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (0, 0),
+        "the empty pass flushed the outage"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one flush row: {windows:?}");
+    assert!(
+        windows[0].contains("predecessor_Capacity"),
+        "the flush keeps both causes: {}",
+        windows[0]
+    );
+    assert!(windows[0].contains("w=1"), "first window: {}", windows[0]);
+    assert!(windows[0].contains("n=4"), "four refused: {}", windows[0]);
+    let expiries = staged_taint_expiries(coordinator);
+    assert_eq!(expiries.len(), 1, "the empty pass sweeps: {expiries:?}");
+    assert!(
+        expiries[0].contains("pruned=0"),
+        "nothing claimed the foreign image: {}",
+        expiries[0]
+    );
+}
+
+/// An unlinked Births pass still runs the pass epilogue: it
+/// flushes a pending loss-window outage and sweeps expired taints.
+/// The unlinked drops themselves stay out of the window (counted
+/// exactly in the funnel beside the once-per-lane disclosure), so
+/// the pass never accumulates.
+#[test]
+fn joint_loss_window_unlinked_pass_flushes_pending_outage_and_sweeps() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let domain = scene.real.lane.domain();
+    // The drain cut's events share the producers' allocation (the
+    // cells-test unlinked recipe), so owner validation passes and
+    // the pass reaches the unlinked guard instead of ForeignCapture.
+    let events = scene
+        .drain
+        .consumption_cut()
+        .expect("the drain holds a cut")
+        .events()
+        .clone();
+    scene.producers = SessionDrainProducers::test_pair_unlinked(domain, events);
+    let coordinator = &mut scene.real.scene.coordinator;
+    let causes = [
+        "joint_birth_predecessor_first".to_string(),
+        "joint_birth_registration_Capacity".to_string(),
+    ];
+    coordinator.pose_joint_loss_window_for_test(0, 2, &causes);
+    coordinator.pose_joint_loss_window_for_test(0, 2, &causes);
+    let adapter = coordinator.joint_capture_mut().adapter_mut();
+    adapter.taint_image_for_test((4242, 4242));
+    for _ in 0..crate::semantics_objects::journal::TAINT_TTL_PASSES {
+        adapter.tick_fallback_backoff();
+    }
+    let mut births = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("an unlinked pass decides before any consume"),
+        )
+        .expect("an unlinked pass decides");
+    assert_eq!(result.installed, 0, "an unlinked pass installs nothing");
+    assert!(
+        result.reoffers.is_empty(),
+        "an unlinked pass re-offers nothing"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (0, 0),
+        "the unlinked pass flushed without accumulating"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one flush row: {windows:?}");
+    assert!(
+        windows[0].contains("predecessor_Capacity") && windows[0].contains("n=4"),
+        "the flush keeps the linked-era outage: {}",
+        windows[0]
+    );
+    assert_eq!(
+        staged_taint_expiries(coordinator).len(),
+        1,
+        "the unlinked pass sweeps"
+    );
+}
+
+/// A resource-room deferral accumulates the whole batch into the
+/// loss window as capacity pressure: every delayed offer counts,
+/// and the stop flush names the outage with its exact flow count.
+#[test]
+fn joint_loss_window_resource_deferral_accumulates_capacity() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    coordinator.pose_joint_loss_window_for_test(
+        0,
+        1,
+        &["joint_birth_predecessor_first".to_string()],
+    );
+    coordinator
+        .registry()
+        .clamp_semantic_resource_room_for_test(0);
+    let mut births = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a deferred pass decides before any consume"),
+        )
+        .expect("a pressured pass defers");
+    assert_eq!(result.installed, 0, "a deferred pass installs nothing");
+    assert_eq!(
+        result.reoffers.len(),
+        1,
+        "the pressured batch re-offers its birth"
+    );
+    assert!(
+        result
+            .reoffers
+            .iter()
+            .all(|reoffer| reoffer.caller.is_none()),
+        "a batch-wide re-offer names no caller"
+    );
+    let (passes, refused) = coordinator.joint_loss_window_pending_for_test();
+    assert_eq!(passes, 2, "the deferral is one more pass");
+    assert!(refused > 1, "the batch delayed its offers: {refused}");
+    assert_eq!(
+        staged_deferred_losses(coordinator),
+        ["joint_birth_deferred_resource_capacity"],
+        "the delay keeps its counted gap"
+    );
+    assert!(
+        coordinator.disclose_settled_aggregates_for_final(),
+        "the stop flush stages the trailing outage"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one stop row: {windows:?}");
+    assert!(
+        windows[0].contains("predecessor_Capacity"),
+        "resource pressure rows as Capacity: {}",
+        windows[0]
+    );
+    assert!(
+        windows[0].contains(&format!("n={refused}")),
+        "the stop row keeps the exact flow count: {}",
+        windows[0]
+    );
+    assert!(
+        !coordinator.disclose_settled_aggregates_for_final(),
+        "a second stop flush stages nothing"
+    );
+}
+
+/// A per-key registration deferral accumulates through the
+/// normal tail as capacity pressure: killing the instance limit
+/// fails the key's reservation (not the batch-wide plan), so the
+/// re-offer names its caller and the tail observes the pass.
+#[test]
+fn joint_loss_window_per_key_deferral_accumulates_capacity() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    coordinator.pose_joint_loss_window_for_test(
+        0,
+        1,
+        &["joint_birth_predecessor_first".to_string()],
+    );
+    coordinator.registry_mut().reference_instance_limit(0);
+    let mut births = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a deferred pass decides before any consume"),
+        )
+        .expect("a pressured pass defers");
+    assert_eq!(result.installed, 0, "a deferred pass installs nothing");
+    assert_eq!(
+        result.reoffers.len(),
+        1,
+        "the pressured batch re-offers its birth"
+    );
+    assert!(
+        result.reoffers[0].caller.is_some(),
+        "a per-key re-offer names its caller"
+    );
+    let (passes, refused) = coordinator.joint_loss_window_pending_for_test();
+    assert_eq!(passes, 2, "the deferral is one more pass");
+    assert!(refused > 1, "the batch delayed its offers: {refused}");
+    assert_eq!(
+        staged_deferred_losses(coordinator),
+        ["joint_birth_deferred_registration_Capacity"],
+        "the delay keeps its counted gap"
+    );
+    assert!(
+        coordinator.disclose_settled_aggregates_for_final(),
+        "the stop flush stages the trailing outage"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one stop row: {windows:?}");
+    assert!(
+        windows[0].contains("predecessor_Capacity"),
+        "registration pressure rows as Capacity: {}",
+        windows[0]
+    );
+    assert!(
+        windows[0].contains(&format!("n={refused}")),
+        "the stop row keeps the exact flow count: {}",
+        windows[0]
+    );
+}
+
+/// A batch-wide transient plan failure accumulates the whole
+/// batch into the loss window: room that passes the early
+/// association reserve but fails the plan's storage reserve fails
+/// the plan with Storage, and the exit defers (caller-less
+/// re-offers) instead of refusing final. Staged volume makes the
+/// plan's reserve exceed the early one; the room boundary is
+/// bisected, not hardcoded, so the byte math stays free to move.
+#[test]
+fn joint_loss_window_registration_storage_deferral_accumulates() {
+    use crate::attach::BirthObservationRefusal;
+    use crate::discovery::caller_registry::instance_input::AdmittedInstance;
+    use crate::inventory_semantics::RetainedJointBirths;
+    // Stage bulk without births, so the plan's reserve (over
+    // staged rows) exceeds the early reserve (over birth-bearing
+    // offers) and a room band fails exactly the plan.
+    fn stage_bulk<Source: crate::discovery::caller_registry::ProcessSource>(
+        coordinator: &mut crate::discovery::engine::inventory_coordinator::InventoryCoordinator<
+            Source,
+        >,
+    ) {
+        let (key, caller) = {
+            let batch = coordinator.prepared_semantic_batch().unwrap();
+            let input = batch.admissions().next().expect("one admission");
+            (input.instance_key_for_test(), input.journal_binding().3)
+        };
+        for _ in 0..40 {
+            coordinator
+                .registry_mut()
+                .note_instance(AdmittedInstance::scripted(key.clone(), caller));
+        }
+    }
+    // The deferred gap (if any) for one room value on a fresh
+    // scene. A non-panicking consume keeps the far side of the
+    // boundary on the normal tail.
+    let probe = |room: usize| -> String {
+        let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+        let coordinator = &mut scene.real.scene.coordinator;
+        stage_bulk(coordinator);
+        coordinator
+            .registry()
+            .clamp_semantic_resource_room_for_test(room);
+        let mut births = RetainedJointBirths::new();
+        coordinator
+            .decide_joint_births(
+                &ingested,
+                &scene.producers,
+                &mut births,
+                |_, _, _, _, _, _| Err(BirthObservationRefusal::Stopped),
+            )
+            .expect("every room decides");
+        staged_deferred_losses(coordinator)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        probe(0),
+        "joint_birth_deferred_resource_capacity",
+        "no room fails the early reserve"
+    );
+    assert!(
+        probe(1 << 20).is_empty(),
+        "ample room reaches the normal tail"
+    );
+    // Bisect the first room past the early reserve: the plan's
+    // own reserve must fail there with Storage.
+    let (mut lo, mut hi) = (0usize, 1usize << 20);
+    assert_eq!(probe(lo), "joint_birth_deferred_resource_capacity");
+    assert!(probe(hi).is_empty());
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if probe(mid) == "joint_birth_deferred_resource_capacity" {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    assert_eq!(
+        probe(hi),
+        "joint_birth_deferred_registration_Storage",
+        "the first room past the early reserve fails the plan"
+    );
+    // The twin proper: that boundary room drives the exit against
+    // a pending outage, and the stop flush names it Storage-bred
+    // Capacity with the exact flow count.
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    coordinator.pose_joint_loss_window_for_test(
+        0,
+        1,
+        &["joint_birth_predecessor_first".to_string()],
+    );
+    stage_bulk(coordinator);
+    coordinator
+        .registry()
+        .clamp_semantic_resource_room_for_test(hi);
+    let mut births = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a deferred pass decides before any consume"),
+        )
+        .expect("a pressured pass defers");
+    assert_eq!(result.installed, 0, "a deferred pass installs nothing");
+    assert!(
+        !result.reoffers.is_empty(),
+        "the pressured batch re-offers its births"
+    );
+    assert!(
+        result
+            .reoffers
+            .iter()
+            .all(|reoffer| reoffer.caller.is_none()),
+        "a batch-wide re-offer names no caller"
+    );
+    let (passes, refused) = coordinator.joint_loss_window_pending_for_test();
+    assert_eq!(passes, 2, "the deferral is one more pass");
+    assert!(refused > 1, "the batch delayed its offers: {refused}");
+    assert!(
+        coordinator.disclose_settled_aggregates_for_final(),
+        "the stop flush stages the trailing outage"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one stop row: {windows:?}");
+    assert!(
+        windows[0].contains("predecessor_Capacity"),
+        "Storage pressure rows as Capacity: {}",
+        windows[0]
+    );
+    assert!(
+        windows[0].contains(&format!("n={refused}")),
+        "the stop row keeps the exact flow count: {}",
+        windows[0]
+    );
+}
+
+/// A final registration refusal accumulates the whole batch into
+/// the loss window with its exact flow count: the batch-wide
+/// verdict refuses every offer, not just the one staled grant.
+#[test]
+fn joint_loss_window_registration_refusal_accumulates_final_count() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    use crate::semantics_objects::journal::BirthKind;
+    let (mut scene, ingested, attached, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    // Stale one grant's origin past the staged window, so the plan
+    // reads a final SubjectMismatch instead of building.
+    let key = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admissions()
+        .next()
+        .expect("the prepared batch carries an admission")
+        .instance_key_for_test();
+    let proof = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, result)| *result)
+        .next()
+        .expect("one claim")
+        .expect("claim ok");
+    let receipt =
+        BootstrapReceipt::scripted(proof, BirthKind::ExecMarker, 0, attached.generation());
+    assert!(
+        coordinator
+            .registry_mut()
+            .install_joint_receipt(key.clone(), receipt),
+        "the stale grant installs"
+    );
+    assert!(
+        coordinator
+            .registry_mut()
+            .pose_joint_grant_stale_origin_for_test(&key, usize::MAX),
+        "the grant's origin goes stale past staged"
+    );
+    let mut births = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a refused pass decides before any consume"),
+        )
+        .expect("a final refusal still decides");
+    assert_eq!(result.installed, 0, "a refused pass installs nothing");
+    assert!(
+        result.reoffers.is_empty(),
+        "a final refusal re-offers nothing"
+    );
+    assert_eq!(
+        staged_birth_refusals(coordinator),
+        ["joint_birth_registration_SubjectMismatch"],
+        "the verdict keeps its counted gap"
+    );
+    let (passes, refused) = coordinator.joint_loss_window_pending_for_test();
+    assert_eq!(passes, 1, "the refusal is one pass");
+    assert!(refused > 0, "the verdict counts every offer");
+    assert!(
+        coordinator.disclose_settled_aggregates_for_final(),
+        "the stop flush stages the trailing outage"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one stop row: {windows:?}");
+    assert!(
+        windows[0].contains("other") && windows[0].contains(&format!("n={refused}")),
+        "the stop row keeps the exact flow count: {}",
+        windows[0]
+    );
+}
+
+/// An all-duplicate batch-wide deferral delays nothing, so its
+/// pass only flushes: no delay gap, no accumulation, and a
+/// pending outage rows exactly as it stood.
+#[test]
+fn joint_loss_window_duplicate_deferral_flushes_without_delay() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    use crate::semantics_objects::journal::BirthKind;
+    let (mut scene, ingested, attached, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    coordinator.pose_joint_loss_window_for_test(
+        0,
+        1,
+        &["joint_birth_predecessor_first".to_string()],
+    );
+    // Hold the feed Joint (mirrors the joint arm of the deferral
+    // twin above), so the pressured batch finds only duplicates.
+    use crate::discovery::caller_registry::instance_input::AdmittedInstance;
+    let (key, caller) = {
+        let batch = coordinator.prepared_semantic_batch().unwrap();
+        let input = batch.admissions().next().expect("one admission");
+        (input.instance_key_for_test(), input.journal_binding().3)
+    };
+    let proof = {
+        coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .claims()
+            .map(|(_, result)| *result)
+            .next()
+            .expect("one claim")
+            .expect("claim ok")
+    };
+    let receipt =
+        BootstrapReceipt::scripted(proof, BirthKind::ExecMarker, 0, attached.generation());
+    assert!(
+        coordinator
+            .registry_mut()
+            .install_joint_receipt(key.clone(), receipt),
+        "the grant installs"
+    );
+    coordinator
+        .registry_mut()
+        .note_instance(AdmittedInstance::scripted(key, caller));
+    coordinator.registry_mut().publish();
+    coordinator
+        .registry()
+        .clamp_semantic_resource_room_for_test(0);
+    let mut births = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a deferred pass decides before any consume"),
+        )
+        .expect("a pressured pass defers");
+    assert_eq!(result.installed, 0, "a deferred pass installs nothing");
+    assert!(result.reoffers.is_empty(), "duplicates re-offer nothing");
+    assert!(
+        staged_deferred_losses(coordinator).is_empty(),
+        "a delay of nothing discloses nothing"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (0, 0),
+        "the duplicate pass flushed without accumulating"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one flush row: {windows:?}");
+    assert!(
+        windows[0].contains("predecessor") && windows[0].contains("n=1"),
+        "the flush keeps the outage as it stood: {}",
+        windows[0]
+    );
+}
+
+/// D2 structural exit: a refused Births preparation terminates
+/// the batch (fail closed) instead of retaining it — the twin
+/// drives Phase::Births itself through the machine, never
+/// prepare twice by hand. A stale claim cursor faults the
+/// staged batch; the Births service accounts it once as a
+/// typed, counted terminal row, marks it decided, and advances
+/// past Births (Ok, never Unavailable: no latch, no retry).
+/// The restored batch then publishes, and a second quantum
+/// publishes normally, proving the lane continues.
+#[test]
+fn joint_machine_births_refusal_terminates_and_advances() {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    fixture
+        .scene
+        .push(std::process::id(), 0, "C_CreateObject", 2);
+    // Drive to the Births step with a staged prepared batch.
+    for _ in 0..512 {
+        if fixture.machine.diagnostic_snapshot_for_test().0 == "Births" {
+            break;
+        }
+        fixture.service(1).expect("pre-Births services advance");
+    }
+    assert_eq!(
+        fixture.machine.diagnostic_snapshot_for_test().0,
+        "Births",
+        "reached the Births step"
+    );
+    let coordinator = &mut fixture.scene.real.scene.coordinator;
+    let batch = coordinator
+        .prepared_semantic_batch()
+        .expect("a batch is staged at the Births step");
+    let expected = batch
+        .current_receipts()
+        .iter()
+        .filter(|receipt| receipt.birth_quantum().is_some())
+        .count();
+    assert!(expected > 0, "non-vacuous: the staged batch bears births");
+    let len = batch.entry_count();
+    let (passes_before, refused_before) = coordinator.joint_loss_window_pending_for_test();
+    let prior = coordinator
+        .pose_prepared_claim_cursor_for_test(len + 1)
+        .expect("a prepared batch is pending");
+    // The Births service terminals the faulted batch: Ok, never
+    // Unavailable (pre-D2 this retained Births on refusal).
+    fixture
+        .service(1)
+        .expect("D2: Births terminals, never retains");
+    assert_eq!(
+        fixture.machine.diagnostic_snapshot_for_test().0,
+        "Staging",
+        "the machine advanced past Births"
+    );
+    // One typed, counted terminal row; the batch marked decided.
+    let coordinator = &fixture.scene.real.scene.coordinator;
+    let staged: Vec<String> = coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth unavailable; retained S1")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert!(
+        staged
+            .iter()
+            .any(|reason| reason == "joint_birth_terminal_Admission"),
+        "the terminal gap row names the refusal: {staged:?}"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(true),
+        "the terminal batch is marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (passes_before + 1, refused_before + expected as u64),
+        "the terminal pass accumulated exactly once"
+    );
+    // Restore the staged cursor so downstream staging sees the
+    // batch the machine staged; the quantum publishes, and a
+    // second quantum publishes normally (no latch).
+    let prior_cursor = fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .pose_prepared_claim_cursor_for_test(prior)
+        .expect("the batch is still pending");
+    assert_eq!(prior_cursor, len + 1, "restored the faulted cursor");
+    fixture.published_labeled("d2-terminal-restored", None);
+    fixture
+        .scene
+        .push(std::process::id(), 0, "C_CreateObject", 3);
+    fixture.published_labeled("d2-post-terminal", None);
+}
+
+/// D2 owner rule: a batch that is not this lane's refuses through
+/// the wrapper untouched — the refusal re-raises (so the machine
+/// retains Births as before), the batch is never marked decided,
+/// and no loss row or window charge lands. Only preparation's
+/// pre-existing funnel note stands, counting every formed offer
+/// exactly. The consume closure never runs.
+#[test]
+fn joint_births_foreign_batch_retains_untouched() {
+    use crate::attach::capture::NativeDomainId;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let formed = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
+    assert!(formed > 0, "non-vacuous: the batch carries birth offers");
+    let coordinator = &mut scene.real.scene.coordinator;
+    coordinator.pose_joint_loss_window_for_test(
+        0,
+        2,
+        &[
+            "joint_birth_predecessor_first".to_string(),
+            "joint_birth_registration_Capacity".to_string(),
+        ],
+    );
+    let gaps_before = coordinator.registry().staged_scope_gaps_for_test().len();
+    let foreign = crate::attach::SessionDrainProducers::test_pair(
+        NativeDomainId::mint(),
+        crate::events::EventsDomain::test_standin(0xc011),
+    );
+    let mut births = RetainedJointBirths::new();
+    let refused = coordinator
+        .decide_joint_births(&ingested, &foreign, &mut births, |_, _, _, _, _, _| {
+            panic!("a refused pass decides before any consume")
+        })
+        .err()
+        .expect("a foreign batch re-raises");
+    assert_eq!(
+        refused,
+        crate::semantics_objects::journal::joint_driver::RawQuantumRefusal::ForeignCapture,
+        "the owner refusal reaches the machine (retain), never a terminal row"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(false),
+        "a foreign batch is never marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (1, 2),
+        "the refused pass preserves the posed outage"
+    );
+    assert!(
+        staged_window_losses(coordinator).is_empty(),
+        "the refused pass rows nothing"
+    );
+    assert_eq!(
+        coordinator.registry().staged_scope_gaps_for_test().len(),
+        gaps_before,
+        "no gap stages for another lane's batch"
+    );
+    assert_eq!(
+        coordinator.joint_birth_funnel().prepare_owner,
+        formed,
+        "only the funnel notes the drop, exactly"
+    );
+}
+
+/// A foreign error pass preserves the posed outage, and the retry
+/// with the lane's producers decides it: the retry accounts exactly
+/// one pass over the preserved outage and counts every refused
+/// offer, marks the batch decided, and rows nothing before the
+/// window cadence (pass 2 of 60).
+#[test]
+fn joint_births_foreign_error_then_deciding_retry_accounts_once() {
+    use crate::attach::BirthObservationRefusal;
+    use crate::attach::capture::NativeDomainId;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let formed = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
+    assert!(formed > 0, "non-vacuous: the batch carries birth offers");
+    let coordinator = &mut scene.real.scene.coordinator;
+    coordinator.pose_joint_loss_window_for_test(
+        0,
+        2,
+        &[
+            "joint_birth_predecessor_first".to_string(),
+            "joint_birth_registration_Capacity".to_string(),
+        ],
+    );
+    let foreign = crate::attach::SessionDrainProducers::test_pair(
+        NativeDomainId::mint(),
+        crate::events::EventsDomain::test_standin(0xc011),
+    );
+    let mut births = RetainedJointBirths::new();
+    coordinator
+        .decide_joint_births(&ingested, &foreign, &mut births, |_, _, _, _, _, _| {
+            panic!("a refused pass decides before any consume")
+        })
+        .err()
+        .expect("a foreign batch refuses");
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (1, 2),
+        "the error pass preserves the outage"
+    );
+    assert!(
+        staged_window_losses(coordinator).is_empty(),
+        "the error pass rows nothing"
+    );
+    // The retry decides the same batch with the lane's producers:
+    // every birth refuses at the native consume, so the deciding
+    // pass accumulates exactly one more pass over the outage.
+    let mut retry = RetainedJointBirths::new();
+    coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut retry,
+            |_, _, _, _, _, _| Err(BirthObservationRefusal::Stopped),
+        )
+        .expect("the retry decides");
+    let (passes, refused) = coordinator.joint_loss_window_pending_for_test();
+    assert_eq!(passes, 2, "error plus retry is one accounted pass");
+    assert_eq!(
+        refused,
+        2 + formed,
+        "the deciding pass counted every refused offer"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(true),
+        "the retry marks the batch decided"
+    );
+    assert!(
+        staged_window_losses(coordinator).is_empty(),
+        "pass 2 owes no window row before the cadence"
+    );
+}
+
+/// A batch that fails the entry preamble terminalizes through the
+/// wrapper: one typed counted row naming the variant, the batch
+/// marked decided, and the pass accumulated exactly once.
+#[test]
+fn joint_births_preamble_refusal_terminalizes_through_wrapper() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    let expected = coordinator
+        .prepared_semantic_batch()
+        .expect("a batch is staged")
+        .current_receipts()
+        .iter()
+        .filter(|receipt| receipt.birth_quantum().is_some())
+        .count();
+    assert!(expected > 0, "non-vacuous: the batch bears births");
+    coordinator.misalign_next_prepared_ordinal_for_test();
+    let (passes_before, refused_before) = coordinator.joint_loss_window_pending_for_test();
+    let mut births = RetainedJointBirths::new();
+    let disposition = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a refused pass decides before any consume"),
+        )
+        .expect("the wrapper terminalizes a preamble refusal");
+    let pass = disposition.pass.expect("a terminal pass accounts");
+    assert_eq!(pass.installed, 0, "nothing installs on refusal");
+    assert_eq!(
+        pass.refused, expected,
+        "the terminal pass counts birth-bearing receipts"
+    );
+    assert_eq!(
+        pass.causes,
+        vec!["joint_birth_terminal_Admission".to_string()],
+        "the terminal cause names the refusal variant"
+    );
+    let staged: Vec<String> = coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth unavailable; retained S1")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert!(
+        staged
+            .iter()
+            .any(|reason| reason == "joint_birth_terminal_Admission"),
+        "the terminal gap row names the refusal: {staged:?}"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(true),
+        "the terminal batch is marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (passes_before + 1, refused_before + expected as u64),
+        "the terminal pass accumulated exactly once"
+    );
+}
+
+/// A batch with a duplicated (image, router) association refuses at
+/// the duplicate gate and terminalizes through the wrapper: the
+/// funnel names the gate, one typed row names the variant, and the
+/// pass accumulates exactly once. The trigger needs two receipts
+/// sharing one instance, which no fixture poses, so the gate arm is
+/// forced and everything downstream pins.
+#[test]
+fn joint_births_duplicate_refusal_terminalizes_through_wrapper() {
+    use crate::discovery::engine::inventory_coordinator::semantics::ForcePrepareRefusal;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let formed = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
+    assert!(formed > 0, "non-vacuous: the batch carries birth offers");
+    let coordinator = &mut scene.real.scene.coordinator;
+    coordinator.force_prepare_refusal_for_test(ForcePrepareRefusal::Duplicate);
+    let expected = coordinator
+        .prepared_semantic_batch()
+        .expect("a batch is staged")
+        .current_receipts()
+        .iter()
+        .filter(|receipt| receipt.birth_quantum().is_some())
+        .count();
+    let (passes_before, refused_before) = coordinator.joint_loss_window_pending_for_test();
+    let mut births = RetainedJointBirths::new();
+    let disposition = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a refused pass decides before any consume"),
+        )
+        .expect("the wrapper terminalizes a duplicate refusal");
+    let pass = disposition.pass.expect("a terminal pass accounts");
+    assert_eq!(
+        pass.causes,
+        vec!["joint_birth_terminal_Admission".to_string()],
+        "the terminal cause names the refusal variant"
+    );
+    assert_eq!(
+        coordinator.joint_birth_funnel().prepare_duplicate,
+        formed,
+        "the funnel names the duplicate gate with every offer"
+    );
+    let staged: Vec<String> = coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth unavailable; retained S1")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert!(
+        staged
+            .iter()
+            .any(|reason| reason == "joint_birth_terminal_Admission"),
+        "the terminal gap row names the refusal: {staged:?}"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(true),
+        "the terminal batch is marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (passes_before + 1, refused_before + expected as u64),
+        "the terminal pass accumulated exactly once"
+    );
+}
+
+/// An overflowing instance-count sum refuses at the capacity-count
+/// gate and terminalizes through the wrapper: the funnel names the
+/// gate, one typed row names the Capacity variant, and the pass
+/// accumulates exactly once. The trigger needs a `usize`-scale
+/// sum, which no fixture poses, so the gate arm is forced and
+/// everything downstream pins.
+#[test]
+fn joint_births_capacity_count_refusal_terminalizes_through_wrapper() {
+    use crate::discovery::engine::inventory_coordinator::semantics::ForcePrepareRefusal;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let formed = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
+    assert!(formed > 0, "non-vacuous: the batch carries birth offers");
+    let coordinator = &mut scene.real.scene.coordinator;
+    let expected = coordinator
+        .prepared_semantic_batch()
+        .expect("a batch is staged")
+        .current_receipts()
+        .iter()
+        .filter(|receipt| receipt.birth_quantum().is_some())
+        .count();
+    coordinator.force_prepare_refusal_for_test(ForcePrepareRefusal::CapacityCount);
+    let (passes_before, refused_before) = coordinator.joint_loss_window_pending_for_test();
+    let mut births = RetainedJointBirths::new();
+    let disposition = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a refused pass decides before any consume"),
+        )
+        .expect("the wrapper terminalizes a capacity refusal");
+    let pass = disposition.pass.expect("a terminal pass accounts");
+    assert_eq!(
+        pass.causes,
+        vec!["joint_birth_terminal_Capacity".to_string()],
+        "the terminal cause names the refusal variant"
+    );
+    assert_eq!(
+        coordinator.joint_birth_funnel().prepare_capacity_count,
+        formed,
+        "the funnel names the capacity-count gate with every offer"
+    );
+    let staged: Vec<String> = coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth unavailable; retained S1")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert!(
+        staged
+            .iter()
+            .any(|reason| reason == "joint_birth_terminal_Capacity"),
+        "the terminal gap row names the refusal: {staged:?}"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(true),
+        "the terminal batch is marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (passes_before + 1, refused_before + expected as u64),
+        "the terminal pass accumulated exactly once"
+    );
+}
+
+/// An overflowing association allocation refuses at the
+/// capacity-bytes gate and terminalizes through the wrapper: the
+/// funnel names the gate, one typed row names the Capacity variant,
+/// and the pass accumulates exactly once. The trigger needs a
+/// `usize`-scale allocation, which no fixture poses, so the gate
+/// arm is forced and everything downstream pins.
+#[test]
+fn joint_births_capacity_bytes_refusal_terminalizes_through_wrapper() {
+    use crate::discovery::engine::inventory_coordinator::semantics::ForcePrepareRefusal;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let formed = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
+    assert!(formed > 0, "non-vacuous: the batch carries birth offers");
+    let coordinator = &mut scene.real.scene.coordinator;
+    let expected = coordinator
+        .prepared_semantic_batch()
+        .expect("a batch is staged")
+        .current_receipts()
+        .iter()
+        .filter(|receipt| receipt.birth_quantum().is_some())
+        .count();
+    coordinator.force_prepare_refusal_for_test(ForcePrepareRefusal::CapacityBytes);
+    let (passes_before, refused_before) = coordinator.joint_loss_window_pending_for_test();
+    let mut births = RetainedJointBirths::new();
+    let disposition = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a refused pass decides before any consume"),
+        )
+        .expect("the wrapper terminalizes a capacity refusal");
+    let pass = disposition.pass.expect("a terminal pass accounts");
+    assert_eq!(
+        pass.causes,
+        vec!["joint_birth_terminal_Capacity".to_string()],
+        "the terminal cause names the refusal variant"
+    );
+    assert_eq!(
+        coordinator.joint_birth_funnel().prepare_capacity_bytes,
+        formed,
+        "the funnel names the capacity-bytes gate with every offer"
+    );
+    let staged: Vec<String> = coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth unavailable; retained S1")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert!(
+        staged
+            .iter()
+            .any(|reason| reason == "joint_birth_terminal_Capacity"),
+        "the terminal gap row names the refusal: {staged:?}"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(true),
+        "the terminal batch is marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (passes_before + 1, refused_before + expected as u64),
+        "the terminal pass accumulated exactly once"
+    );
+}
+
+/// A Births pass with no staged batch refuses at the admission gate
+/// and terminalizes with zero affected: the typed row still stages
+/// (nothing lost silently), the pass accumulates, and nothing is
+/// marked decided because nothing was staged.
+#[test]
+fn joint_births_unstaged_refusal_terminalizes_with_zero_affected() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    assert!(
+        coordinator.clear_staged_semantic_batch_for_test(),
+        "non-vacuous: a batch was staged, now dropped"
+    );
+    assert!(
+        coordinator.prepared_semantic_batch().is_none(),
+        "non-vacuous: no batch is staged"
+    );
+    let (passes_before, refused_before) = coordinator.joint_loss_window_pending_for_test();
+    let mut births = RetainedJointBirths::new();
+    let disposition = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a refused pass decides before any consume"),
+        )
+        .expect("the wrapper terminalizes an unstaged pass");
+    let pass = disposition.pass.expect("a terminal pass accounts");
+    assert_eq!(pass.installed, 0, "nothing installs on refusal");
+    assert_eq!(pass.refused, 0, "no staged batch means zero affected");
+    assert_eq!(
+        pass.causes,
+        vec!["joint_birth_terminal_Admission".to_string()],
+        "the terminal cause names the refusal variant"
+    );
+    let coordinator = &scene.real.scene.coordinator;
+    let staged: Vec<String> = coordinator
+        .registry()
+        .staged_scope_gaps_for_test()
+        .into_iter()
+        .filter(|(subject, _)| subject == "Joint birth unavailable; retained S1")
+        .map(|(_, reason)| reason)
+        .collect();
+    assert!(
+        staged
+            .iter()
+            .any(|reason| reason == "joint_birth_terminal_Admission"),
+        "the terminal gap row names the refusal: {staged:?}"
+    );
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        None,
+        "nothing staged, nothing marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (passes_before, refused_before),
+        "a zero-affected terminal observes flush-only, like a birthless pass"
+    );
+}
+
+/// A batch with no birth-bearing receipts decides birthless: zero
+/// accounting, the batch marked decided, the window flushed but not
+/// advanced, and no window row staged. The staged receipts move out
+/// through the birth-verifier handoff, leaving `current` empty.
+#[test]
+fn joint_births_birthless_pass_observes_flush_only() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    let taken = coordinator.take_prepared_current_for_birth_test();
+    assert!(
+        taken.as_ref().is_some_and(|current| !current.is_empty()),
+        "non-vacuous: birth-bearing receipts were staged, now taken"
+    );
+    drop(taken);
+    let (passes_before, refused_before) = coordinator.joint_loss_window_pending_for_test();
+    let mut births = RetainedJointBirths::new();
+    let disposition = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a birthless pass binds no birth"),
+        )
+        .expect("a birthless pass decides");
+    assert_eq!(disposition.installed, 0, "nothing installs without births");
+    let pass = disposition.pass.expect("a birthless pass accounts");
+    assert_eq!(
+        (pass.installed, pass.refused),
+        (0, 0),
+        "a birthless pass counts nothing"
+    );
+    assert!(pass.causes.is_empty(), "a birthless pass names no cause");
+    assert_eq!(
+        coordinator.prepared_births_decided_for_test(),
+        Some(true),
+        "the birthless batch is marked decided"
+    );
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        (passes_before, refused_before),
+        "a birthless pass flushes without advancing the window"
+    );
+    assert!(
+        staged_window_losses(coordinator).is_empty(),
+        "a birthless pass stages no window row"
+    );
+}
+
+/// A repeat decision on an already-decided batch is not a pass:
+/// it observes nothing and rows nothing, leaving the window and
+/// the staged gaps exactly as the deciding pass left them.
+#[test]
+fn joint_loss_window_repeat_decision_observes_nothing() {
+    use crate::attach::BirthObservationRefusal;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    let mut births = RetainedJointBirths::new();
+    coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| Err(BirthObservationRefusal::Stopped),
+        )
+        .expect("the first decision decides");
+    let pending = coordinator.joint_loss_window_pending_for_test();
+    assert!(pending.0 > 0, "the deciding pass accumulated");
+    let gaps = coordinator.registry().staged_scope_gaps_for_test().len();
+    let mut repeat = RetainedJointBirths::new();
+    let result = coordinator
+        .decide_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut repeat,
+            |_, _, _, _, _, _| Err(BirthObservationRefusal::Stopped),
+        )
+        .expect("a repeat decision still answers");
+    assert_eq!(result.installed, 0, "a repeat installs nothing");
+    assert!(result.reoffers.is_empty(), "a repeat re-offers nothing");
+    assert_eq!(
+        coordinator.joint_loss_window_pending_for_test(),
+        pending,
+        "the repeat observes nothing"
+    );
+    assert_eq!(
+        coordinator.registry().staged_scope_gaps_for_test().len(),
+        gaps,
+        "the repeat rows nothing"
+    );
+}
+
+/// The stop flush rows a trailing outage exactly once: the first
+/// settled-aggregate finish stages it, an empty window stages
+/// nothing, and a repeat finds the window drained.
+#[test]
+fn joint_loss_window_stop_flush_rows_trailing_outage_once() {
+    let (mut scene, _, _, _) = prepared_birth_originals(1, false, false);
+    let coordinator = &mut scene.real.scene.coordinator;
+    assert!(
+        !coordinator.disclose_settled_aggregates_for_final(),
+        "an empty window stages nothing"
+    );
+    coordinator.pose_joint_loss_window_for_test(
+        0,
+        2,
+        &[
+            "joint_birth_predecessor_first".to_string(),
+            "joint_birth_registration_Capacity".to_string(),
+        ],
+    );
+    assert!(
+        coordinator.disclose_settled_aggregates_for_final(),
+        "the stop flush stages the trailing outage"
+    );
+    let windows = staged_window_losses(coordinator);
+    assert_eq!(windows.len(), 1, "one stop row: {windows:?}");
+    assert!(
+        windows[0].contains("predecessor_Capacity") && windows[0].contains("n=2"),
+        "the stop row keeps causes and count: {}",
+        windows[0]
+    );
+    assert!(
+        !coordinator.disclose_settled_aggregates_for_final(),
+        "a repeat finds the window drained"
+    );
+    assert_eq!(
+        staged_window_losses(coordinator).len(),
+        1,
+        "the repeat rows nothing"
+    );
 }
 
 /// Batch-wide transient deferral re-offers a mixed multi-partition
@@ -26350,7 +28095,7 @@ fn joint_birth_batch_deferral_reoffers_mixed_partition_receipt() {
         .clamp_semantic_resource_room_for_test(0);
     let mut births = RetainedJointBirths::new();
     let result = coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -26418,7 +28163,7 @@ fn joint_birth_queued_registrations_preserve_actual_first_slot() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -42476,6 +44221,144 @@ fn joint_machine_h0_slow_drain_with_transient_refusal_publishes() {
     );
 }
 
+/// NB4: a scan delayed past the first call's initial scan
+/// opportunity must not silently end the birth retry. File 0's
+/// scans fail, holding the machine in AwaitH0 with the routed
+/// call waiting (the delay); the fault clears, the refresh
+/// scan resolves the waiter, and the delayed call still
+/// births — exactly once, like the undelayed control. A
+/// silently-ended retry would birth zero times against the
+/// control's one (or strand the waiter without its birth).
+#[test]
+fn joint_machine_delayed_scan_still_births_after_resolve() {
+    fn drive(fault_file0: bool) -> (usize, Vec<(u32, String)>) {
+        let mut fixture = MachineScene::new(2);
+        fixture.prime(2);
+        // Changed base/epoch forces scan interest on file 0.
+        {
+            let mut held = fixture.scene.real.h0.0.borrow_mut();
+            let (base, epoch, global) = held.io.scan_input(0);
+            held.io
+                .scan_inputs
+                .insert(0, (base + 0x20_000, epoch + 1, global));
+            if fault_file0 {
+                held.io.script.fail_file = Some(0);
+            }
+        }
+        for (file, sequence) in [(0, 3), (1, 4)] {
+            fixture
+                .scene
+                .push(std::process::id(), file, "C_SignInit", sequence);
+        }
+        // Drive until the machine holds AwaitH0 with file 0's
+        // call route-waiting (the delay), or — without fault —
+        // until it leaves AwaitH0 behind.
+        for _ in 0..128 {
+            fixture.service(1).unwrap();
+            let held = fixture.scene.real.h0.0.borrow();
+            let waiting = held.capture.awaiting.len();
+            let phase = fixture.machine.diagnostic_snapshot_for_test().0;
+            if fault_file0 && waiting == 1 && phase == "AwaitH0" {
+                break;
+            }
+            if !fault_file0 && phase != "AwaitH0" {
+                break;
+            }
+        }
+        if fault_file0 {
+            {
+                let held = fixture.scene.real.h0.0.borrow();
+                assert_eq!(
+                    held.capture.awaiting.len(),
+                    1,
+                    "precondition: one route-waiting call holds the delay"
+                );
+            }
+            assert_eq!(
+                fixture.machine.diagnostic_snapshot_for_test().0,
+                "AwaitH0",
+                "precondition: the delay holds AwaitH0"
+            );
+            assert!(
+                fixture
+                    .machine
+                    .retained_raw_for_test()
+                    .unwrap()
+                    .h0_waiting()
+            );
+            // The delay ends: file 0 scans normally from here,
+            // and the refresh scan resolves the waiter (proving
+            // the hold was scan-caused, not otherwise stuck).
+            fixture.scene.real.h0.0.borrow_mut().io.script.fail_file = None;
+            for _ in 0..128 {
+                fixture.service(1).unwrap();
+                if fixture.scene.real.h0.0.borrow().capture.awaiting.is_empty() {
+                    break;
+                }
+            }
+            assert!(
+                fixture.scene.real.h0.0.borrow().capture.awaiting.is_empty(),
+                "the delayed scan resolves the waiter"
+            );
+        } else {
+            assert_ne!(
+                fixture.machine.diagnostic_snapshot_for_test().0,
+                "AwaitH0",
+                "precondition: the control never waits"
+            );
+        }
+        fixture.published_labeled("nb4-delayed-scan", None);
+        let feeds = fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .joint_feeds();
+        let outcomes = fixture
+            .native
+            .birth_outcomes
+            .iter()
+            .map(|(file, result)| {
+                (
+                    *file,
+                    match result {
+                        Ok(birth) => format!("birth({birth:?})"),
+                        Err(reason) => format!("refused({reason:?})"),
+                    },
+                )
+            })
+            .collect();
+        (feeds, outcomes)
+    }
+
+    let (control_feeds, control_outcomes) = drive(false);
+    let control_births: Vec<_> = control_outcomes
+        .iter()
+        .filter(|(file, outcome)| *file == 0 && outcome.starts_with("birth("))
+        .collect();
+    assert_eq!(
+        control_births.len(),
+        1,
+        "non-vacuous: the control births file 0 exactly once: {control_outcomes:?}"
+    );
+    let (delayed_feeds, delayed_outcomes) = drive(true);
+    let delayed_births: Vec<_> = delayed_outcomes
+        .iter()
+        .filter(|(file, outcome)| *file == 0 && outcome.starts_with("birth("))
+        .collect();
+    assert_eq!(
+        delayed_births.len(),
+        1,
+        "the delayed call births exactly once after its scan resolves: {delayed_outcomes:?}"
+    );
+    assert_eq!(
+        delayed_feeds, control_feeds,
+        "the delay changes no feed selection: \
+         delayed outcomes={delayed_outcomes:?} control outcomes={control_outcomes:?}"
+    );
+}
+
 /// A truly stuck waiter set (awaiting with no job, no retained hold and
 /// no future deadline) must still be bounded: the guard expires the
 /// waiters as unobserved and publishes the transaction with its joined
@@ -45292,7 +47175,7 @@ fn joint_birth_per_key_resource_skips_healthy_joint_duplicate() {
             let mut births = RetainedJointBirths::new();
             let mut consumes = 0;
             let disposition = coordinator
-                .prepare_joint_births(
+                .decide_joint_births(
                     &ingested,
                     &scene.producers,
                     &mut births,
@@ -45685,7 +47568,7 @@ fn decide_and_finish_births(
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             ingested,
             &scene.producers,
             births,
@@ -45820,7 +47703,7 @@ fn joint_birth_funnel_accounts_every_offer() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -45941,7 +47824,7 @@ fn joint_birth_funnel_counts_unclaimed_batch_drops() {
     let formed = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
     assert!(formed > 0, "the batch carries birth offers");
     let mut births = RetainedJointBirths::new();
-    scene
+    let refused = scene
         .real
         .scene
         .coordinator
@@ -45953,6 +47836,11 @@ fn joint_birth_funnel_counts_unclaimed_batch_drops() {
         )
         .err()
         .expect("an unclaimed batch refuses");
+    assert_eq!(
+        refused,
+        crate::semantics_objects::journal::joint_driver::RawQuantumRefusal::Admission,
+        "the cursor gate names its variant (retain-vs-terminal keys off it)"
+    );
     assert_eq!(
         scene
             .real
@@ -45981,7 +47869,7 @@ fn joint_birth_funnel_counts_entry_preamble_drops() {
         .coordinator
         .misalign_next_prepared_ordinal_for_test();
     let mut births = RetainedJointBirths::new();
-    scene
+    let refused = scene
         .real
         .scene
         .coordinator
@@ -45993,6 +47881,11 @@ fn joint_birth_funnel_counts_entry_preamble_drops() {
         )
         .err()
         .expect("a misaligned batch refuses");
+    assert_eq!(
+        refused,
+        crate::semantics_objects::journal::joint_driver::RawQuantumRefusal::Admission,
+        "the preamble gate names its variant (retain-vs-terminal keys off it)"
+    );
     assert_eq!(
         scene
             .real
@@ -46506,7 +48399,7 @@ fn joint_reoffer_declines_registered_key_without_evicting() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -46619,7 +48512,7 @@ fn joint_reoffer_evicts_touched_never_joint_registered_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -46682,7 +48575,7 @@ fn joint_reoffer_evicts_unregistered_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -46793,7 +48686,7 @@ fn joint_reoffer_declines_receipted_touched_registered_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -46917,7 +48810,7 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -46950,6 +48843,19 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
         "the deferred registration names its delay exactly once"
     );
     let coordinator = &mut scene.real.scene.coordinator;
+    let unavailable_before: Vec<String> = coordinator
+        .registry()
+        .staged_gaps_for_test()
+        .iter()
+        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
+        .map(|gap| gap.reason.clone())
+        .collect();
+    assert!(
+        unavailable_before
+            .iter()
+            .any(|reason| reason.starts_with("joint_birth_capacity_held blocker=")),
+        "setup named the held wall: {unavailable_before:?}"
+    );
     let mut capture = scene.real.h0.0.borrow_mut();
     assert!(
         coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
@@ -46966,16 +48872,19 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
         (1, 0, 0),
         "the armed re-offer counts as armed"
     );
-    assert!(
-        scene
-            .real
-            .scene
-            .coordinator
-            .registry()
-            .staged_gaps_for_test()
-            .iter()
-            .all(|gap| gap.subject != JOINT_BIRTH_UNAVAILABLE_SUBJECT),
-        "an armed re-offer lands no final gap"
+    let unavailable_after: Vec<String> = scene
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .staged_gaps_for_test()
+        .iter()
+        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
+        .map(|gap| gap.reason.clone())
+        .collect();
+    assert_eq!(
+        unavailable_before, unavailable_after,
+        "an armed re-offer lands no final gap of its own"
     );
 }
 
@@ -47030,7 +48939,7 @@ fn joint_reoffer_declines_retired_caller_stranded_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -47147,7 +49056,7 @@ fn joint_reoffer_declines_authority_exhausted_stranded_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -47268,7 +49177,7 @@ fn joint_reoffer_declines_image_retired_stranded_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -47392,7 +49301,7 @@ fn joint_reoffer_declines_exact_exhausted_stranded_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -47515,7 +49424,7 @@ fn joint_reoffer_evicts_exact_retired_stranded_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -47626,7 +49535,7 @@ fn joint_reoffer_declines_staged_grant_stranded_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -47730,7 +49639,7 @@ fn joint_reoffer_stranded_eviction_failure_reports_exhausted() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -47764,7 +49673,7 @@ fn joint_reoffer_stranded_eviction_failure_reports_exhausted() {
         (0, 0, 1),
         "the failed eviction counts as exhausted"
     );
-    let finals: Vec<_> = scene
+    let finals: Vec<String> = scene
         .real
         .scene
         .coordinator
@@ -47772,11 +49681,23 @@ fn joint_reoffer_stranded_eviction_failure_reports_exhausted() {
         .staged_gaps_for_test()
         .into_iter()
         .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
+        .map(|gap| gap.reason.clone())
         .collect();
     assert_eq!(
-        finals.len(),
-        1,
-        "the original refusal lands final exactly once"
+        finals
+            .iter()
+            .filter(|reason| !reason.starts_with("joint_birth_capacity_held")
+                && !reason.starts_with("joint_birth_reoffer_no_evict"))
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["semantic_resource_capacity"],
+        "the original refusal lands final exactly once: {finals:?}"
+    );
+    assert!(
+        finals
+            .iter()
+            .any(|reason| reason == "joint_birth_reoffer_no_evict unprotected_no_reoffer_birth"),
+        "the failed eviction names its missing birth state: {finals:?}"
     );
 }
 
@@ -47826,7 +49747,7 @@ fn joint_reoffer_declines_full_registry_stranded_key() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -48032,7 +49953,7 @@ fn joint_reoffer_declines_mixed_partition_receipted_observation() {
         .clamp_semantic_resource_room_for_test(0);
     let mut births = RetainedJointBirths::new();
     let disposition = coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -48215,7 +50136,7 @@ fn joint_reoffer_evicts_only_eligible_of_two_observations() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -48450,7 +50371,7 @@ fn joint_reoffer_declines_two_stranded_rows_one_free_slot() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -48655,7 +50576,7 @@ fn joint_reoffer_declines_two_stranded_rows_despite_free_slots() {
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -49011,7 +50932,7 @@ fn doomed_segment_birth_refusals_with(
         .real
         .scene
         .coordinator
-        .prepare_joint_births(
+        .decide_joint_births(
             &ingested,
             &scene.producers,
             &mut births,
@@ -49069,6 +50990,464 @@ fn doomed_segment_birth_refusals_with(
         .map(|gap| gap.reason)
         .collect();
     (reasons, deferred, disposition.reoffers.len())
+}
+
+/// Count published plus staged birth-unavailable gaps with one reason.
+fn unavailable_gaps(scene: &JointScene, reason: &str) -> usize {
+    use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
+    let registry = scene.real.scene.coordinator.registry();
+    let staged = registry.staged_gaps_for_test();
+    registry
+        .gaps()
+        .iter()
+        .chain(staged.iter())
+        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT && gap.reason == reason)
+        .count()
+}
+
+/// v080 joint-wedge (b) strand: a fallback-doomed feed with staged calls
+/// (production: seals never cover a receiptless feed, so staging never
+/// drains — diag-b1 disposed 540+504 at its fences) must keep re-arming:
+/// every pass offers one more birth and the doom names it, until a mint
+/// unlocks and the lane resumes. RED before the fix: the reseed queue
+/// requires drained staging, so re-arm strands once the fence backlog
+/// refills — offers stop, doom gaps stop, silence. Twin (green):
+/// `joint_birth_names_successor_backoff_before_install` pins the first
+/// named doom.
+#[test]
+fn joint_wedge_doomed_feed_rearms_despite_staged_calls() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    use crate::semantics_objects::journal::{BirthKind, BootstrapReceipt, FallbackFence};
+
+    let image = ImageIdentity {
+        task_cookie: 71,
+        exec_id: 0,
+    };
+    // Q1: healthy install.
+    let (mut scene, ingested_q1, attached, _grant) = prepared_birth_originals(1, false, false);
+    let mut births = RetainedJointBirths::new();
+    let (installed_q1, _) =
+        decide_and_finish_births(&mut scene, &ingested_q1, &attached, &mut births);
+    assert!(installed_q1 > 0, "Q1 installs, pinning a live table");
+    // Commit through the real reduce path so the feed stages (production:
+    // seals never cover a receiptless feed, so nothing drains it here).
+    scene
+        .real
+        .scene
+        .coordinator
+        .commit_batch_with_semantics(false, Some(&mut scene.real.lane))
+        .unwrap();
+    scene.real.scene.coordinator.registry_mut().publish();
+    let pid = std::process::id();
+    let caller = scene
+        .real
+        .scene
+        .coordinator
+        .semantic_bindings()
+        .find_by_image(scene.real.lane.domain(), image)
+        .expect("Q1 bound the image")
+        .caller();
+    let files = vec![0u32];
+    // Q2: re-arm directly (the first doomed offer must form), drive,
+    // then doom the segment and pose the chain-1 fence with a full
+    // backoff.
+    assert!(
+        scene
+            .real
+            .h0
+            .0
+            .borrow_mut()
+            .capture
+            .rearm_image_for_reseed(image)
+            > 0,
+        "Q2 re-arms its key so the doomed birth forms"
+    );
+    let (ingested_q2, proof) = drive_birth_quantum(&mut scene, pid, caller, &files, 3);
+    let key = scene
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .expect("Q2 prepared")
+        .admissions()
+        .next()
+        .expect("Q2 admitted")
+        .instance_key_for_test()
+        .clone();
+    let doomed = BootstrapReceipt::scripted(proof, BirthKind::AttachObserved, 7, 0);
+    scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .pose_fallback_segment_for_test(&key, false, doomed);
+    scene
+        .real
+        .scene
+        .coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .pose_fallback_fence_for_test(
+            &proof,
+            FallbackFence {
+                fence: 7,
+                chain: 1,
+                wait: crate::semantics_key_use::RESEED_COOLDOWN_PASSES,
+            },
+        );
+    // The doom probe fires despite staged calls (Q1+Q2 staged, never
+    // sealed: the production receiptless condition).
+    {
+        let coordinator = &scene.real.scene.coordinator;
+        let batch = coordinator.prepared_semantic_batch().expect("Q2 prepared");
+        let input = batch.admissions().next().expect("Q2 admitted");
+        assert!(
+            coordinator
+                .registry()
+                .joint_reselect_segment_doomed(input, &proof),
+            "the doom probe fires for the staged doomed feed"
+        );
+    }
+    let mut births = RetainedJointBirths::new();
+    let (installed_q2, _) =
+        decide_and_finish_births(&mut scene, &ingested_q2, &attached, &mut births);
+    assert_eq!(installed_q2, 0, "the doomed birth installs nothing");
+    scene
+        .real
+        .scene
+        .coordinator
+        .commit_batch_with_semantics(false, Some(&mut scene.real.lane))
+        .unwrap();
+    assert_eq!(
+        unavailable_gaps(&scene, "joint_birth_install_successor_backoff"),
+        1,
+        "Q2 names the backoff wait"
+    );
+    // Three Births-tail passes (cooldown tick, backoff tick, reseed
+    // queue, drain, re-arm — exactly the machine's tail): the doomed
+    // feed must re-arm despite its staged calls.
+    for pass in 0..3 {
+        scene.real.scene.coordinator.tick_reseed_cooldowns();
+        scene
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .tick_fallback_backoff();
+        let queued = scene
+            .real
+            .scene
+            .coordinator
+            .queue_reseed_for_awaiting_feeds();
+        assert!(
+            queued >= 1,
+            "pass {pass}: the doomed feed re-arms despite staged calls"
+        );
+        for image in scene.real.scene.coordinator.drain_joint_reseed_queue() {
+            scene
+                .real
+                .scene
+                .coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .clear_bootstraps_for_reseed(image.task_cookie, image.exec_id);
+            let rearmed = scene
+                .real
+                .h0
+                .0
+                .borrow_mut()
+                .capture
+                .rearm_image_for_reseed(image);
+            assert!(rearmed > 0, "pass {pass}: the drain re-arms the image");
+        }
+    }
+    // Q3: the re-armed offer forms and the standing backoff names it
+    // (three ticks of twenty served: the wait stands).
+    let formed_before = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
+    let (ingested_q3, _) = drive_birth_quantum(&mut scene, pid, caller, &files, 4);
+    let mut births = RetainedJointBirths::new();
+    let (installed_q3, _) =
+        decide_and_finish_births(&mut scene, &ingested_q3, &attached, &mut births);
+    assert_eq!(installed_q3, 0, "still doomed while the backoff stands");
+    let formed_after = scene.real.h0.0.borrow().capture.birth_offer_counts().0;
+    assert!(formed_after > formed_before, "Q3 forms its re-armed offer");
+    assert_eq!(
+        unavailable_gaps(&scene, "joint_birth_install_successor_backoff"),
+        2,
+        "Q3 names the standing backoff"
+    );
+}
+
+/// [`decide_and_finish_births`] with READY marker rows: a retry birth
+/// carries no absence, so it consumes through the exec-marker arm
+/// (like the handoff re-mint twin), not the absence arm.
+fn decide_and_finish_births_ready(
+    scene: &mut JointScene,
+    ingested: &IngestedRaw,
+    attached: &crate::attach::AttachedSemanticSet,
+    births: &mut crate::inventory_semantics::RetainedJointBirths,
+) -> (usize, usize) {
+    let h0 = scene.real.h0.clone();
+    let publisher = NativePublisher::build();
+    let disposition = scene
+        .real
+        .scene
+        .coordinator
+        .decide_joint_births(
+            ingested,
+            &scene.producers,
+            births,
+            |candidate, absence, input, binding, proof, adapter| {
+                let (row, control, _) =
+                    publisher.publish_stamped(&["0", "1"], attached.generation());
+                let mut rows = NativeBirthRows { row, control };
+                let mut owned = h0.0.borrow_mut();
+                let HeldH0 { capture, io, .. } = &mut *owned;
+                capture.validate_birth_candidate(io, &candidate, false)?;
+                let witness = capture.finish_birth(
+                    candidate, absence, input, binding, attached, proof, adapter, &mut rows,
+                )?;
+                Ok(witness)
+            },
+        )
+        .unwrap();
+    while scene
+        .real
+        .scene
+        .coordinator
+        .stage_next_prepared_admission(false, true)
+    {}
+    assert!(
+        scene
+            .real
+            .scene
+            .coordinator
+            .finish_prepared_semantic_batch(&scene.real.lane)
+    );
+    (disposition.installed, disposition.reoffers.len())
+}
+
+/// Count published plus staged gaps with one subject and reason.
+fn subject_gaps(scene: &JointScene, subject: &str, reason: &str) -> usize {
+    let registry = scene.real.scene.coordinator.registry();
+    let staged = registry.staged_gaps_for_test();
+    registry
+        .gaps()
+        .iter()
+        .chain(staged.iter())
+        .filter(|gap| gap.subject == subject && gap.reason == reason)
+        .count()
+}
+
+/// v080 joint-wedge (b) resume: once a mint unlocks (a superseding
+/// birth reaches a fallback-doomed feed whose staging never drained),
+/// the birth installs and the drain reseeds Joint in place — disposing
+/// the doomed backlog first, counted under the segment's reason —
+/// instead of refusing AlreadySelected/NoSegment forever. RED before
+/// the fix: the birth refused `Install(AlreadySelected)` and the feed
+/// stayed S1Only with no reentry. The mint itself is pinned at the
+/// adapter (quarantine-end past a fenced live key); the posed claim
+/// mimics it here.
+#[test]
+fn joint_wedge_superseding_birth_reseeds_staged_doomed_feed() {
+    use crate::inventory_present::{JOINT_REENTRY_COMPLETED_REASON, JOINT_REENTRY_SUBJECT};
+    use crate::inventory_semantics::RetainedJointBirths;
+    use crate::semantics_objects::journal::{BirthKind, BootstrapReceipt, FallbackFence};
+
+    let image = ImageIdentity {
+        task_cookie: 71,
+        exec_id: 0,
+    };
+    // Q1: healthy install, committed (the feed stages through reduce).
+    let (mut scene, ingested_q1, attached, _grant) = prepared_birth_originals(1, false, false);
+    let mut births = RetainedJointBirths::new();
+    let (installed_q1, _) =
+        decide_and_finish_births(&mut scene, &ingested_q1, &attached, &mut births);
+    assert!(installed_q1 > 0, "Q1 installs, pinning a live table");
+    scene
+        .real
+        .scene
+        .coordinator
+        .commit_batch_with_semantics(false, Some(&mut scene.real.lane))
+        .unwrap();
+    scene.real.scene.coordinator.registry_mut().publish();
+    let pid = std::process::id();
+    let caller = scene
+        .real
+        .scene
+        .coordinator
+        .semantic_bindings()
+        .find_by_image(scene.real.lane.domain(), image)
+        .expect("Q1 bound the image")
+        .caller();
+    let files = vec![0u32];
+    // Q2: doom the segment and pose the chain-1 fence; commit so the
+    // doomed feed stages (production: nothing drains a receiptless
+    // feed).
+    assert!(
+        scene
+            .real
+            .h0
+            .0
+            .borrow_mut()
+            .capture
+            .rearm_image_for_reseed(image)
+            > 0,
+        "Q2 re-arms its key so the doomed birth forms"
+    );
+    let (ingested_q2, proof) = drive_birth_quantum(&mut scene, pid, caller, &files, 3);
+    let key = scene
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .expect("Q2 prepared")
+        .admissions()
+        .next()
+        .expect("Q2 admitted")
+        .instance_key_for_test()
+        .clone();
+    // The doomed receipt's cut sits at genesis: the reseed's fresh
+    // receipt must cut strictly above it (NoProgress otherwise).
+    let doomed = BootstrapReceipt::scripted(proof, BirthKind::AttachObserved, 0, 0);
+    scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .pose_fallback_segment_for_test(&key, false, doomed);
+    scene
+        .real
+        .scene
+        .coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .pose_fallback_fence_for_test(
+            &proof,
+            FallbackFence {
+                fence: 7,
+                chain: 1,
+                wait: crate::semantics_key_use::RESEED_COOLDOWN_PASSES,
+            },
+        );
+    let mut births = RetainedJointBirths::new();
+    let (installed_q2, _) =
+        decide_and_finish_births(&mut scene, &ingested_q2, &attached, &mut births);
+    assert_eq!(installed_q2, 0, "the doomed birth installs nothing");
+    scene
+        .real
+        .scene
+        .coordinator
+        .commit_batch_with_semantics(false, Some(&mut scene.real.lane))
+        .unwrap();
+    // The production prelude always voids early: raise a real void
+    // fence so the reseed consume can fall back past broken novelty.
+    {
+        let owner = scene.real.scene.coordinator.joint_capture_mut();
+        owner.adapter_mut().break_stream_for_test();
+        assert!(
+            owner
+                .void_ingest_break()
+                .expect("the test void fits its ledger"),
+            "the broken stream raises one void fence"
+        );
+    }
+    // Twenty Births-tail passes (cooldown tick, backoff tick, reseed
+    // queue, drain, re-arm — exactly the machine's tail): the doomed
+    // feed re-arms every pass despite staged calls, and the backoff
+    // serves out.
+    for pass in 0..20 {
+        scene.real.scene.coordinator.tick_reseed_cooldowns();
+        scene
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .tick_fallback_backoff();
+        assert!(
+            scene
+                .real
+                .scene
+                .coordinator
+                .queue_reseed_for_awaiting_feeds()
+                >= 1,
+            "pass {pass}: the doomed feed re-arms despite staged calls"
+        );
+        for image in scene.real.scene.coordinator.drain_joint_reseed_queue() {
+            scene
+                .real
+                .scene
+                .coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .clear_bootstraps_for_reseed(image.task_cookie, image.exec_id);
+            assert!(
+                scene
+                    .real
+                    .h0
+                    .0
+                    .borrow_mut()
+                    .capture
+                    .rearm_image_for_reseed(image)
+                    > 0,
+                "pass {pass}: the drain re-arms the image"
+            );
+        }
+    }
+    // Q3: the mint unlocked (posed superseding claim standing in for
+    // the adapter-pinned mint): the birth installs and the drain
+    // reseeds Joint in place. READY rows: the retry carries no
+    // absence, so it consumes exec-marker.
+    let (ingested_q3, _) = drive_birth_quantum(&mut scene, pid, caller, &files, 4);
+    scene
+        .real
+        .scene
+        .coordinator
+        .pose_first_claim_superseding_for_test();
+    let q3_input = scene
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .expect("Q3 prepared")
+        .admissions()
+        .next()
+        .expect("Q3 admitted")
+        .clone();
+    let mut births = RetainedJointBirths::new();
+    let (installed_q3, _) =
+        decide_and_finish_births_ready(&mut scene, &ingested_q3, &attached, &mut births);
+    assert_eq!(
+        installed_q3, 1,
+        "the superseding birth installs past the doom"
+    );
+    scene
+        .real
+        .scene
+        .coordinator
+        .commit_batch_with_semantics(false, Some(&mut scene.real.lane))
+        .unwrap();
+    scene.real.scene.coordinator.registry_mut().publish();
+    assert_eq!(
+        subject_gaps(
+            &scene,
+            JOINT_REENTRY_SUBJECT,
+            JOINT_REENTRY_COMPLETED_REASON
+        ),
+        1,
+        "the reseed names its reentry"
+    );
+    assert!(
+        !scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .admitted_feed_is_s1only(&q3_input),
+        "the feed resumes Joint"
+    );
 }
 
 /// The machine's Births arm is the only pass unit that drains a
@@ -49326,3 +51705,345 @@ fn joint_disposed_terminal_check_is_metered() {
         "one delivery per paid unit, then the advance"
     );
 }
+
+// Visit-meter twins for the deciding pass: each scenario runs at
+// two grant-map sizes (64 and 4096 background grants) and asserts
+// the measured pass stays bounded by the stride plus the batch.
+// See `jut_meter` for the registry-level twins and the method.
+
+/// One scripted birth receipt, minted like the Joint scenes: real
+/// fixture admission, real key attestation, scripted receipt.
+fn meter_receipt() -> crate::semantics_objects::journal::BootstrapReceipt {
+    use crate::semantics_objects::journal::tests::AttestationFixture;
+    use crate::semantics_objects::journal::{
+        BirthKind, BootstrapReceipt, JournalAdapter, JournalLimits, SessionClosureGrant,
+    };
+    let mut fixture = AttestationFixture::new(ImageIdentity {
+        task_cookie: 71,
+        exec_id: 0,
+    });
+    let mut adapter = JournalAdapter::new(JournalLimits::policy());
+    let grant = SessionClosureGrant::observe(fixture.attachment());
+    let _ = adapter.install_closure_grant(&grant);
+    let admitted = fixture.admit_function("C_SignInit");
+    let proof = adapter.attest_key(&admitted).expect("key attests");
+    BootstrapReceipt::scripted(
+        proof,
+        BirthKind::ExecMarker,
+        0,
+        fixture.attachment().generation(),
+    )
+}
+
+/// Install `n` background joint grants on the scene's registry.
+/// The ghost keys never match the scene's staged rows, so grant
+/// scans walk the whole map while verdicts stay unchanged.
+fn install_background_grants(scene: &mut JointScene, n: u64) {
+    use crate::attach::capture::NativeDomainId;
+    use crate::discovery::instances::InstanceId;
+    let receipt = meter_receipt();
+    let domain = NativeDomainId::try_mint().expect("fresh domain");
+    let module = crate::discovery::caller_registry::ModuleKey::Physical {
+        dev_major: 31,
+        dev_minor: 31,
+        ino: 31031,
+        sha256: None,
+    };
+    for router in 0..n {
+        let key = crate::discovery::caller_registry::instance_input::InstanceKey::scripted(
+            domain,
+            ImageIdentity {
+                task_cookie: 300_000 + router,
+                exec_id: 3,
+            },
+            InstanceId::from_raw(300_000 + router),
+            module.clone(),
+        );
+        assert!(
+            scene
+                .real
+                .scene
+                .coordinator
+                .registry_mut()
+                .install_joint_receipt(key, receipt),
+            "background grant {router} of {n} installs"
+        );
+    }
+}
+
+/// Zero the registry visit meters on the scene's coordinator.
+fn meter_reset(scene: &JointScene) {
+    scene
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .reset_registry_visits_for_test();
+    scene
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .reset_instance_visits_for_test();
+}
+
+/// Current (registry, instance) visit readings.
+fn meter_visits(scene: &JointScene) -> (usize, usize) {
+    (
+        scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .registry_visits_for_test(),
+        scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .instance_visits_for_test(),
+    )
+}
+
+/// A deciding pass installs its births identically over 64 or
+/// 4096 background grants: the grant map is never scanned per pass.
+#[test]
+fn meter_decide_ok_visits_stay_bounded() {
+    use crate::inventory_semantics::RetainedJointBirths;
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    // Full table minus the scene's own two births: background
+    // grants must leave headroom or the verdict (not the scan)
+    // changes under the twin.
+    for n in [64u64, 4094] {
+        let (mut scene, ingested, attached, _grant) = prepared_birth_originals(2, false, false);
+        install_background_grants(&mut scene, n);
+        let mut births = RetainedJointBirths::new();
+        let h0 = scene.real.h0.clone();
+        let publisher = NativePublisher::build();
+        let mut native_calls = 0;
+        meter_reset(&scene);
+        let disposition = scene
+            .real
+            .scene
+            .coordinator
+            .decide_joint_births(
+                &ingested,
+                &scene.producers,
+                &mut births,
+                |candidate, absence, input, binding, proof, adapter| {
+                    native_calls += 1;
+                    let (row, control, _) =
+                        publisher.publish_stamped(&["0", "0"], attached.generation());
+                    let mut rows = NativeBirthRows { row, control };
+                    let mut owned = h0.0.borrow_mut();
+                    let HeldH0 { capture, io, .. } = &mut *owned;
+                    capture.validate_birth_candidate(io, &candidate, false)?;
+                    let witness = capture.finish_birth(
+                        candidate, absence, input, binding, &attached, proof, adapter, &mut rows,
+                    )?;
+                    Ok(witness)
+                },
+            )
+            .unwrap();
+        assert_eq!(native_calls, 2, "both births consume over {n} grants");
+        assert_eq!(
+            disposition.installed, 2,
+            "both births install over {n} grants"
+        );
+        let (registry, instance) = meter_visits(&scene);
+        assert!(
+            registry <= 128,
+            "decide registry visits {registry} stay batch-shaped over {n} grants"
+        );
+        assert!(
+            instance <= 128,
+            "decide instance visits {instance} stay batch-shaped over {n} grants"
+        );
+        seen.push((registry, instance));
+    }
+    assert!(
+        seen[1].0 <= seen[0].0 + 64,
+        "decide registry visits do not grow with grants: {seen:?}"
+    );
+    assert!(
+        seen[1].1 <= seen[0].1 + 64,
+        "decide instance visits do not grow with grants: {seen:?}"
+    );
+}
+
+/// Every forced refusal arm terminalizes identically over 64 or
+/// 4096 background grants: error exits scan no more than the
+/// deciding pass.
+#[test]
+fn meter_decide_refusal_visits_stay_bounded() {
+    use crate::discovery::engine::inventory_coordinator::semantics::ForcePrepareRefusal;
+    use crate::inventory_semantics::RetainedJointBirths;
+    for arm in [
+        ForcePrepareRefusal::Duplicate,
+        ForcePrepareRefusal::CapacityCount,
+        ForcePrepareRefusal::CapacityBytes,
+    ] {
+        let mut seen: Vec<(usize, usize)> = Vec::new();
+        for n in [64u64, 4096] {
+            let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+            install_background_grants(&mut scene, n);
+            let expected = {
+                let coordinator = &mut scene.real.scene.coordinator;
+                coordinator.force_prepare_refusal_for_test(arm);
+                coordinator
+                    .prepared_semantic_batch()
+                    .expect("a batch is staged")
+                    .current_receipts()
+                    .iter()
+                    .filter(|receipt| receipt.birth_quantum().is_some())
+                    .count()
+            };
+            let mut births = RetainedJointBirths::new();
+            meter_reset(&scene);
+            let disposition = scene
+                .real
+                .scene
+                .coordinator
+                .decide_joint_births(
+                    &ingested,
+                    &scene.producers,
+                    &mut births,
+                    |_, _, _, _, _, _| panic!("a refused pass decides before any consume"),
+                )
+                .expect("the wrapper terminalizes the refusal");
+            let pass = disposition.pass.expect("a terminal pass accounts");
+            assert_eq!(pass.installed, 0, "nothing installs on refusal");
+            assert_eq!(
+                pass.refused, expected,
+                "the terminal pass counts birth-bearing receipts"
+            );
+            let (registry, instance) = meter_visits(&scene);
+            assert!(
+                registry <= 128,
+                "{arm:?} registry visits {registry} stay batch-shaped over {n} grants"
+            );
+            assert!(
+                instance <= 128,
+                "{arm:?} instance visits {instance} stay batch-shaped over {n} grants"
+            );
+            seen.push((registry, instance));
+        }
+        assert!(
+            seen[1].0 <= seen[0].0 + 64,
+            "{arm:?} registry visits do not grow with grants: {seen:?}"
+        );
+        assert!(
+            seen[1].1 <= seen[0].1 + 64,
+            "{arm:?} instance visits do not grow with grants: {seen:?}"
+        );
+    }
+}
+
+/// A foreign batch refuses before preparation at any grant-map
+/// size: the owner check probes, never scans.
+#[test]
+fn meter_decide_foreign_visits_stay_bounded() {
+    use crate::attach::capture::NativeDomainId;
+    use crate::inventory_semantics::RetainedJointBirths;
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    for n in [64u64, 4096] {
+        let (mut scene, ingested, _, _) = prepared_birth_originals(1, false, false);
+        install_background_grants(&mut scene, n);
+        let foreign = crate::attach::SessionDrainProducers::test_pair(
+            NativeDomainId::mint(),
+            crate::events::EventsDomain::test_standin(0xc011),
+        );
+        let mut births = RetainedJointBirths::new();
+        meter_reset(&scene);
+        scene
+            .real
+            .scene
+            .coordinator
+            .decide_joint_births(&ingested, &foreign, &mut births, |_, _, _, _, _, _| {
+                panic!("a refused pass decides before any consume")
+            })
+            .err()
+            .expect("a foreign batch refuses");
+        let (registry, instance) = meter_visits(&scene);
+        assert!(
+            registry <= 64,
+            "foreign registry visits {registry} stay trivial over {n} grants"
+        );
+        assert!(
+            instance <= 64,
+            "foreign instance visits {instance} stay trivial over {n} grants"
+        );
+        seen.push((registry, instance));
+    }
+    assert!(
+        seen[1].0 <= seen[0].0 + 64,
+        "foreign registry visits do not grow with grants: {seen:?}"
+    );
+    assert!(
+        seen[1].1 <= seen[0].1 + 64,
+        "foreign instance visits do not grow with grants: {seen:?}"
+    );
+}
+
+/// Past-cap re-offers on an unprotected ghost exhaust without
+/// scanning: the decline/exhaust/disclose path probes at any
+/// grant-map size. (Protected-key declines reach the same
+/// no-evict gate the direct `jut_meter` evict twin pins; the
+/// scripted scenes never align registry routers with capture
+/// routers, so a protected key is unposable here.)
+#[test]
+fn meter_reoffer_past_cap_visits_stay_bounded() {
+    use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    for n in [64u64, 4096] {
+        let (mut scene, _, _, _) = prepared_birth_originals(1, false, false);
+        install_background_grants(&mut scene, n);
+        let reoffer = BirthReoffer {
+            caller: None,
+            image: ImageIdentity {
+                task_cookie: 777_777,
+                exec_id: 7,
+            },
+            file: 0,
+            reason: "joint_birth_predecessor_first".to_string(),
+            transient_pressure: true,
+        };
+        meter_reset(&scene);
+        for _ in 0..4 {
+            let coordinator = &mut scene.real.scene.coordinator;
+            let mut h0 = scene.real.h0.0.borrow_mut();
+            coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer);
+        }
+        assert_eq!(
+            scene
+                .real
+                .scene
+                .coordinator
+                .joint_birth_funnel()
+                .reoffer_exhausted,
+            4,
+            "four ghost declines exhaust over {n} grants"
+        );
+        let (registry, instance) = meter_visits(&scene);
+        assert!(
+            registry <= 128,
+            "reoffer registry visits {registry} stay bounded over {n} grants"
+        );
+        assert!(
+            instance <= 128,
+            "reoffer instance visits {instance} stay bounded over {n} grants"
+        );
+        seen.push((registry, instance));
+    }
+    assert!(
+        seen[1].0 <= seen[0].0 + 64,
+        "reoffer registry visits do not grow with grants: {seen:?}"
+    );
+    assert!(
+        seen[1].1 <= seen[0].1 + 64,
+        "reoffer instance visits do not grow with grants: {seen:?}"
+    );
+}
+
+#[path = "joint_births_tail_meter.rs"]
+mod births_tail_meter;

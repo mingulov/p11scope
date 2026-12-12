@@ -350,6 +350,12 @@
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
+      "site": "src/semantics_objects/journal/tests.rs",
+      "kind": "include_str",
+      "detail": "taint.rs",
+      "reason": "dual-visible: target module-walked; row authorizes the use"
+    },
+    {
       "site": "src/uretprobe_hazard.rs",
       "kind": "include_str",
       "detail": "uretprobe_hazard.rs",

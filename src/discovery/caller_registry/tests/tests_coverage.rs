@@ -855,3 +855,65 @@ pub(super) fn a_regression_demotes_its_interval_and_restarts_only_from_the_detec
         "a new interval starts at the detecting read, not the baseline"
     );
 }
+
+/// A registration landing after its pair's physical use drained
+/// re-examines the pair: the insert dirties it, so the earlier
+/// physical use is disclosed even though no edge moved.
+#[test]
+pub(super) fn late_registration_after_drained_physical_use_discloses_the_gap() {
+    use crate::discovery::caller_registry::NativeDomainId;
+    use crate::discovery::caller_registry::instance_input::{AdmittedInstance, InstanceKey};
+    use crate::discovery::instances::InstanceId;
+
+    let mut registry = registry();
+    let keys = mapped(
+        &mut registry,
+        CallerId(0),
+        &[("/lib/a.so", 11, AdmissionState::Admitted)],
+    );
+    registry.observe_entries(CallerId(0), &keys[0], 3, 100);
+    registry.publish();
+    assert!(registry.gaps().is_empty(), "no registration yet, so no gap");
+    let domain = NativeDomainId::try_mint().expect("fresh domain");
+    let key = InstanceKey::scripted(
+        domain,
+        p11scope_ebpf_common::ImageIdentity {
+            task_cookie: 9,
+            exec_id: 1,
+        },
+        InstanceId::from_raw(9),
+        keys[0].clone(),
+    );
+    registry.note_instance(AdmittedInstance::scripted_at(key, CallerId(0), 500));
+    registry.publish();
+    assert!(
+        registry.gaps().iter().any(|gap| gap.subject
+            == "physical provider use preceded first observed semantic registration"),
+        "the earlier physical use is disclosed: {:?}",
+        registry.gaps()
+    );
+}
+
+/// The pass clock expires rose marks without a clearing sweep:
+/// entries observed in one publication read active, then quiet
+/// after an entries-free publication.
+#[test]
+pub(super) fn entry_rose_marks_expire_at_the_next_publication() {
+    let mut registry = registry();
+    let keys = mapped(
+        &mut registry,
+        CallerId(0),
+        &[("/lib/a.so", 11, AdmissionState::Admitted)],
+    );
+    registry.observe_entries(CallerId(0), &keys[0], 3, 145);
+    registry.publish();
+    assert!(
+        registry.entry_rose_this_pass(edge_of(&registry, CallerId(0), &keys[0])),
+        "entries observed this publication read active"
+    );
+    registry.publish();
+    assert!(
+        !registry.entry_rose_this_pass(edge_of(&registry, CallerId(0), &keys[0])),
+        "the mark expires after an entries-free publication"
+    );
+}

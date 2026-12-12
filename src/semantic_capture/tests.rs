@@ -143,6 +143,179 @@ mod current_receipts_tests {
         );
     }
 
+    // NOTE (birth-offer gating): a call-less New scan is unreachable
+    // through ticks (scan jobs schedule only from awaiting calls, and
+    // awaiting calls record first-call first; refresh jobs target
+    // existing bindings, so they never pose a first sighting
+    // either). The scan-site sighting wire itself is pinned by
+    // direct `accept_scan` twins below
+    // (`scan_site_call_less_new_scan_offers_no_birth` +
+    // `scan_site_first_call_new_scan_offers_birth`); its probe,
+    // `birth_sighting_may_offer`, is twinned at the router
+    // (`birth_sighting_offers_only_with_a_routed_call`), and the
+    // acceptance lane verifies quiet keys stay silent (no idle
+    // NoAdmission rows).
+
+    /// Scan-site sighting wire (M10): a call-less New scan with an
+    /// armed birth cut offers no birth — the wire (not the cut)
+    /// withholds it. Dropping `&& sighting_may_offer` forms the
+    /// birth and fails this test.
+    #[test]
+    fn scan_site_call_less_new_scan_offers_no_birth() {
+        use crate::attach::image_query::{CompleteEpochs, acquire_test_scan};
+        use crate::discovery::instances::MapRange;
+        use crate::semantics_objects::journal::JournalBirthCut;
+        use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
+        let domain = NativeDomainId::mint();
+        let mut io = ScriptIo::small(domain);
+        let mut capture = super::capture(&io);
+        let endpoint = io.endpoint(0).expect("slot 0 scripted");
+        let image = ImageIdentity {
+            task_cookie: 0x51,
+            exec_id: 7,
+        };
+        let fence = capture.router.fence();
+        let proof = acquire_test_scan(
+            io.domain,
+            image,
+            endpoint.file_slot,
+            CompleteEpochs {
+                local: 2,
+                global: 0,
+                fault: 0,
+                sticky: 0,
+                record_flags: 0,
+            },
+            vec![MapRange::new(0x1000, 0x2000, 0, true)],
+            fence,
+        )
+        .expect("stable acquisition");
+        let job = ScanJob {
+            image,
+            endpoint,
+            slot: 0,
+            pin: io.pin.clone(),
+            deadline: io.now + Duration::from_secs(60),
+            birth_cut: Some((JournalBirthCut::for_test(domain, 1, 1), Q::scripted(5))),
+        };
+        let mut report = TickReport::default();
+        capture.accept_scan(&mut io, proof, &job, fence, &mut report);
+        assert_eq!(report.observations, vec![ObserveOutcome::New]);
+        assert_eq!(report.current.len(), 1, "the scan forms its receipt");
+        assert!(
+            report.current[0].birth.is_none(),
+            "a call-less sighting offers no birth"
+        );
+        assert_eq!(
+            capture.birth_offers_formed, 0,
+            "no offer counted without a call"
+        );
+    }
+
+    /// Twin: the same armed New scan after its first routed call
+    /// offers the birth through the wire (the probe opens, the cut
+    /// carries it).
+    #[test]
+    fn scan_site_first_call_new_scan_offers_birth() {
+        use crate::attach::image_query::{CompleteEpochs, acquire_test_scan};
+        use crate::discovery::instances::MapRange;
+        use crate::semantics_objects::journal::JournalBirthCut;
+        use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
+        let domain = NativeDomainId::mint();
+        let mut io = ScriptIo::small(domain);
+        let mut capture = super::capture(&io);
+        let endpoint = io.endpoint(0).expect("slot 0 scripted");
+        let image = ImageIdentity {
+            task_cookie: 0x51,
+            exec_id: 7,
+        };
+        capture
+            .router
+            .note_routed_call(image, endpoint.file_slot, Some(Q::scripted(5)));
+        let fence = capture.router.fence();
+        let proof = acquire_test_scan(
+            io.domain,
+            image,
+            endpoint.file_slot,
+            CompleteEpochs {
+                local: 2,
+                global: 0,
+                fault: 0,
+                sticky: 0,
+                record_flags: 0,
+            },
+            vec![MapRange::new(0x1000, 0x2000, 0, true)],
+            fence,
+        )
+        .expect("stable acquisition");
+        let job = ScanJob {
+            image,
+            endpoint,
+            slot: 0,
+            pin: io.pin.clone(),
+            deadline: io.now + Duration::from_secs(60),
+            birth_cut: Some((JournalBirthCut::for_test(domain, 1, 1), Q::scripted(5))),
+        };
+        let mut report = TickReport::default();
+        capture.accept_scan(&mut io, proof, &job, fence, &mut report);
+        assert_eq!(report.observations, vec![ObserveOutcome::New]);
+        assert_eq!(report.current.len(), 1, "the scan forms its receipt");
+        assert!(
+            report.current[0].birth.is_some(),
+            "the first call opens the sighting offer"
+        );
+        assert_eq!(
+            capture.birth_offers_formed, 1,
+            "one offer counted with its call"
+        );
+    }
+
+    /// Every scan pass repays one re-offer spend per key: three
+    /// spends block until the next tick, which re-opens exactly one.
+    #[test]
+    fn scan_pass_resumes_spent_reoffer_budgets() {
+        use crate::attach::image_query::{CompleteEpochs, acquire_test_scan};
+        use crate::discovery::instances::MapRange;
+        let mut io = ScriptIo::new(NativeDomainId::mint());
+        let mut capture = super::capture(&io);
+        let domain = io.domain;
+        let image = io.current_image;
+        let fence = capture.router.fence();
+        let proof = || {
+            acquire_test_scan(
+                domain,
+                image,
+                0,
+                CompleteEpochs {
+                    local: 1,
+                    global: 0,
+                    fault: 0,
+                    sticky: 0,
+                    record_flags: 0,
+                },
+                vec![MapRange::new(0x1000, 0x2000, 0, true)],
+                fence,
+            )
+            .unwrap()
+        };
+        for _ in 0..3 {
+            let scan = proof();
+            capture.router.observe(scan);
+            assert!(capture.reoffer_birth_for(image, 0));
+        }
+        let scan = proof();
+        capture.router.observe(scan);
+        assert!(
+            !capture.reoffer_birth_for(image, 0),
+            "three spends block the fourth"
+        );
+        io.semantic_call("C_Sign", 0, 0);
+        capture.tick_with(&mut io).unwrap();
+        assert!(
+            capture.reoffer_birth_for(image, 0),
+            "the scan pass repays one spend"
+        );
+    }
     #[test]
     fn joined_refresh_rotates_after_refusal_with_one_shared_scan_slot() {
         let mut io = ScriptIo::new(NativeDomainId::mint());
@@ -2571,13 +2744,30 @@ fn joint_birth_witness_uses_actual_new_once() {
     let mut raw = harness.collect();
     let (mut report, admitted) = harness.route(&mut raw);
     assert_eq!(report.observations, vec![ObserveOutcome::Continued]);
+    // The later call re-arms a Continued candidate, but finishing it
+    // refuses: the sealed marker is already published, so the first
+    // birth stays the only seal.
+    let rebirth = report
+        .take_current()
+        .pop()
+        .unwrap()
+        .into_birth_candidate()
+        .expect("the later call re-arms a Continued candidate");
     assert!(
-        report
-            .take_current()
-            .pop()
-            .unwrap()
-            .into_birth_candidate()
-            .is_err()
+        harness
+            .capture
+            .finish_birth(
+                rebirth,
+                None,
+                &admitted,
+                harness.fixture.binding_for_collected(harness.caller),
+                harness.fixture.attachment(),
+                &proof,
+                &harness.adapter,
+                &mut rows,
+            )
+            .is_err(),
+        "the sealed birth refuses its duplicate"
     );
     let (collection, _) = harness.ingest(raw, &admitted);
     assert_eq!(harness.seal(collection, &witness, &mut rows, &mut model), 1);
@@ -5708,13 +5898,36 @@ fn joint_native_freshness_alone_cannot_authorize_absence_birth() {
     let mut quiet = harness.collect();
     let (mut report, admitted) = harness.route(&mut quiet);
     assert_eq!(report.observations, vec![ObserveOutcome::Continued]);
-    assert!(
-        report
-            .take_current()
-            .pop()
-            .unwrap()
-            .into_birth_candidate()
-            .is_err(),
+    // The quiet call re-arms a Continued candidate, but freshness
+    // still cannot authorize an absence birth: it finishes only as
+    // attach-observed, which claims nothing (no prior negative, no
+    // absence).
+    let renewed = report
+        .take_current()
+        .pop()
+        .unwrap()
+        .into_birth_candidate()
+        .expect("the quiet call re-arms a Continued candidate");
+    let publisher = NativePublisher::build();
+    let (row, control, _) =
+        publisher.publish_stamped(&["0", "0"], harness.fixture.attachment().generation());
+    let mut rows = NativeBirthRows { row, control };
+    let rebirth = harness
+        .capture
+        .finish_birth(
+            renewed,
+            None,
+            &admitted,
+            harness.fixture.binding_for_collected(harness.caller),
+            harness.fixture.attachment(),
+            &proof,
+            &harness.adapter,
+            &mut rows,
+        )
+        .expect("the quiet rebirth finishes attach-observed");
+    assert_eq!(
+        rebirth.receipt().birth(),
+        crate::semantics_objects::journal::BirthKind::AttachObserved,
         "an already-present quiet provider cannot renew actual H0 novelty"
     );
     quiet.classify_ordinary(&admitted).unwrap();

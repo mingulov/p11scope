@@ -77,22 +77,27 @@ pub(super) fn staged_only_row_with_module_independent_negative_keeps_no_priority
         scene
             .registry
             .note_instance(AdmittedInstance::scripted(genuine.clone(), genuine_caller));
-        scene
-            .registry
-            .instance_state
-            .negatives
-            .push(NegativeRecord {
-                domain: scene.domain,
-                cookie,
-                exec,
-                router,
-                module,
-                barrier: 0,
-                reasons: 0,
-                kind,
-                retirement: Some(InstanceReason::InstanceRetired),
-                authority_exhausted: false,
-            });
+        assert!(
+            scene
+                .registry
+                .retain_negative(
+                    NegativeRecord {
+                        domain: scene.domain,
+                        cookie,
+                        exec,
+                        router,
+                        module,
+                        barrier: 0,
+                        reasons: 0,
+                        kind,
+                        retirement: Some(InstanceReason::InstanceRetired),
+                        authority_exhausted: false,
+                    },
+                    None,
+                )
+                .is_some(),
+            "{kind:?}: the negative files"
+        );
         let input = AdmittedInstanceCall::scripted(
             genuine,
             genuine_caller,

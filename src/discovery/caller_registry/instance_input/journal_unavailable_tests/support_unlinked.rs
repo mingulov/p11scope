@@ -18,8 +18,15 @@ pub(super) struct UnlinkedScene {
 
 impl UnlinkedScene {
     pub(super) fn new() -> Self {
-        let mut registry =
-            CallerRegistry::new(RegistryLimits::new(8, 8, 8, 8, 8, 8).expect("limits"));
+        Self::with_limits(8)
+    }
+
+    /// Same scene with a uniform registry limit (drain twins
+    /// register more feeds than the default cap of 8 retains).
+    pub(super) fn with_limits(limit: usize) -> Self {
+        let mut registry = CallerRegistry::new(
+            RegistryLimits::new(limit, limit, limit, limit, limit, limit).expect("limits"),
+        );
         let domain = NativeDomainId::try_mint().expect("fresh domain");
         let caller = CallerId(7);
         let module = ModuleKey::Physical {
@@ -52,11 +59,41 @@ impl UnlinkedScene {
     }
 
     pub(super) fn register(&mut self, router: u64) -> (InstanceKey, RegistryInstanceId) {
-        let key = self.key(router);
+        self.register_key(self.key(router))
+    }
+
+    /// Register one custom key (dup-image twins share an image
+    /// across routers, which [`key`] never builds).
+    ///
+    /// [`key`]: UnlinkedScene::key
+    pub(super) fn register_key(&mut self, key: InstanceKey) -> (InstanceKey, RegistryInstanceId) {
         let id = RegistryInstanceId::from_raw(self.next_id);
         self.next_id += 1;
         self.registry
             .note_instance(AdmittedInstance::scripted(key.clone(), self.caller));
+        self.registry.publish();
+        assert!(
+            self.registry.feed_mode_for_test(id).is_some(),
+            "registration retains the instance"
+        );
+        (key, id)
+    }
+
+    /// Register one router observed at `observed_ns`, for
+    /// ordering pins (folds move the pair's observed floor).
+    pub(super) fn register_at(
+        &mut self,
+        router: u64,
+        observed_ns: u64,
+    ) -> (InstanceKey, RegistryInstanceId) {
+        let key = self.key(router);
+        let id = RegistryInstanceId::from_raw(self.next_id);
+        self.next_id += 1;
+        self.registry.note_instance(AdmittedInstance::scripted_at(
+            key.clone(),
+            self.caller,
+            observed_ns,
+        ));
         self.registry.publish();
         assert!(
             self.registry.feed_mode_for_test(id).is_some(),

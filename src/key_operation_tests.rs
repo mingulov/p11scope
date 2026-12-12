@@ -25259,6 +25259,144 @@ fn key_operation_reseeded_segment_watchdog_trip_unmarks() {
     );
 }
 
+/// v080 joint-wedge (b) reseed: a fallback-doomed feed whose staging never
+/// drained (seals never cover a receiptless feed) reseeds onto a
+/// superseding receipt: the reseed disposes the staged backlog first,
+/// counted under the segment's reason, instead of refusing NoSegment
+/// forever. RED before the fix: `try_reselect_joint` refused NoSegment
+/// and the lane never resumed.
+#[test]
+fn key_operation_doomed_awaiting_reseed_disposes_staged_first() {
+    let mut scene = JointScene::new();
+    let bootstrap = scene.bootstrap();
+    let mut staging = JointStaging::select_joint(Some(&bootstrap));
+    for _ in 0..3 {
+        prepare_call(
+            &mut scene,
+            &mut staging,
+            &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+        );
+    }
+    assert_eq!(staging.staged_len(), 3, "three calls staged");
+    let old = BootstrapReceipt::scripted(
+        bootstrap.proof(),
+        BirthKind::AttachObserved,
+        1,
+        bootstrap.closure_generation(),
+    );
+    staging.pose_fallback_segment_for_test(false, old);
+    assert!(
+        !staging.reseed_eligible(),
+        "the staged backlog blocks plain reseed"
+    );
+    assert!(
+        staging.reseed_doomed_awaiting(),
+        "the doomed feed awaits its mint"
+    );
+    let fresh = BootstrapReceipt::scripted(
+        bootstrap.proof().superseding_for_test(),
+        BirthKind::AttachObserved,
+        2,
+        bootstrap.closure_generation(),
+    );
+    assert_eq!(
+        staging.try_reselect_joint(&fresh),
+        Ok(()),
+        "the reseed installs"
+    );
+    assert_eq!(staging.staged_len(), 0, "the backlog disposed");
+    assert_eq!(
+        staging.degraded_fallback_direct(),
+        3,
+        "each disposed call counts under the segment's reason"
+    );
+    assert_eq!(
+        staging.pending_releases_for_test(),
+        3,
+        "each disposed call releases its ledger charge"
+    );
+    assert_eq!(staging.mode(), FeedMode::Joint, "the feed resumes Joint");
+}
+
+/// v080 joint-wedge guard twins: only a fallback-doomed feed disposes
+/// its backlog ahead of a reseed. A loss-ended feed with staged calls
+/// (its seals still drain it) refuses NoSegment and keeps staging;
+/// a stuck-barred feed names its bar (not the backlog) and keeps
+/// staging for the lift. (Watchdog-tripped feeds cannot stage, so
+/// the tripped arm needs no twin: tripped implies empty staging.)
+#[test]
+fn key_operation_loss_staged_feed_keeps_staging_on_superseding() {
+    use crate::semantics_key_use::ReselectRefusal;
+    let mut scene = JointScene::new();
+    let bootstrap = scene.bootstrap();
+    let mut staging = JointStaging::select_joint(Some(&bootstrap));
+    for _ in 0..2 {
+        prepare_call(
+            &mut scene,
+            &mut staging,
+            &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+        );
+    }
+    staging.pose_void_ended_for_test(7);
+    assert!(
+        !staging.reseed_doomed_awaiting(),
+        "loss is not doom: seals still drain this feed"
+    );
+    let fresh = BootstrapReceipt::scripted(
+        bootstrap.proof().superseding_for_test(),
+        BirthKind::AttachObserved,
+        2,
+        bootstrap.closure_generation(),
+    );
+    assert_eq!(
+        staging.try_reselect_joint(&fresh),
+        Err(ReselectRefusal::NoSegment),
+        "loss plus backlog waits for seals, never disposes"
+    );
+    assert_eq!(staging.staged_len(), 2, "staging intact");
+    assert_eq!(staging.mode(), FeedMode::S1Only);
+}
+
+#[test]
+fn key_operation_barred_staged_feed_names_its_bar_on_superseding() {
+    use crate::semantics_key_use::ReselectRefusal;
+    let mut scene = JointScene::new();
+    let bootstrap = scene.bootstrap();
+    let mut staging = JointStaging::select_joint(Some(&bootstrap));
+    for _ in 0..2 {
+        prepare_call(
+            &mut scene,
+            &mut staging,
+            &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+        );
+    }
+    let old = BootstrapReceipt::scripted(
+        bootstrap.proof(),
+        BirthKind::AttachObserved,
+        1,
+        bootstrap.closure_generation(),
+    );
+    staging.pose_fallback_segment_for_test(false, old);
+    staging.pose_stuck_bar_for_test();
+    assert!(
+        !staging.reseed_doomed_awaiting(),
+        "barred feeds wait for their lift, not offers"
+    );
+    let fresh = BootstrapReceipt::scripted(
+        bootstrap.proof().superseding_for_test(),
+        BirthKind::AttachObserved,
+        2,
+        bootstrap.closure_generation(),
+    );
+    assert_eq!(
+        staging.try_reselect_joint(&fresh),
+        Err(ReselectRefusal::StuckBarred),
+        "the bar names itself, not the backlog"
+    );
+    assert_eq!(staging.staged_len(), 2, "staging intact for the lift");
+    assert_eq!(staging.mode(), FeedMode::S1Only);
+}
+
 /// A fresh proof never reseeds onto a stuck-degraded feed until a
 /// void opens a new era: piling a fresh segment onto stuck audits
 /// re-arms the stuck session and spends the lane's interruption

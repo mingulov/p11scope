@@ -52,6 +52,35 @@ pub(super) fn incomplete_absence_marks_edge_and_module_uncertain_never_ended() {
     );
 }
 
+/// An incomplete absence never proves an unload: the uncertain
+/// edge blocks the verdict, and a later retire ends the edge
+/// without supplying the missing proof — unknown, never unloaded.
+#[test]
+pub(super) fn incomplete_absence_then_retire_reads_unknown_never_unloaded() {
+    let mut registry = registry();
+    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = info.key.clone();
+    registry.note_mapping(CallerId(0), 50, info, 100);
+    registry.publish();
+    let id = registry.module_id_for(&key).unwrap();
+    registry.note_module_absent(CallerId(0), id, false, 200);
+    registry.publish();
+    assert_eq!(
+        registry.edge(CallerId(0), id).unwrap().mapping,
+        MappingState::Uncertain
+    );
+    assert!(
+        !registry.module(id).unwrap().unloaded_observed,
+        "an uncertain edge blocks the unload verdict"
+    );
+    registry.retire_caller(CallerId(0), "test exit".into(), 300);
+    registry.publish();
+    assert_eq!(
+        registry.module(id).unwrap().lifecycle,
+        ModuleLifecycle::Unknown
+    );
+}
+
 #[test]
 pub(super) fn same_path_distinct_objects_are_distinct_modules() {
     let mut registry = registry();

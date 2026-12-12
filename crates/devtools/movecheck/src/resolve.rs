@@ -2966,6 +2966,34 @@ mod tests {
             found.test_roots,
             ["crates/x/tests/it.rs".to_owned()].into_iter().collect()
         );
+        // Autodiscovery under a NESTED manifest joins the manifest
+        // directory (the Devin-2 shape): dropping it orphans nested
+        // roots and the old false proof returns (spark F1).
+        let found = discover(
+            "crates/x/Cargo.toml",
+            "[package]\nname = \"x\"\n",
+            &[
+                "crates/x/tests/foo.rs",
+                "crates/x/src/bin/sub/main.rs",
+                "crates/x/src/main.rs",
+            ],
+        )
+        .unwrap();
+        let roots: HashSet<&str> = found.roots.iter().map(String::as_str).collect();
+        assert_eq!(
+            roots,
+            [
+                "crates/x/tests/foo.rs",
+                "crates/x/src/bin/sub/main.rs",
+                "crates/x/src/main.rs",
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            found.test_roots,
+            ["crates/x/tests/foo.rs".to_owned()].into_iter().collect()
+        );
         // A virtual manifest contributes no roots.
         let found = discover("Cargo.toml", "[workspace]\n", &["src/lib.rs"]).unwrap();
         assert!(found.roots.is_empty());
@@ -3053,7 +3081,7 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(error.contains("escapes its package"), "{error}");
+        assert!(error.contains("escapes the repository top"), "{error}");
     }
 
     #[test]
@@ -3133,7 +3161,7 @@ mod tests {
             (
                 "[package]\nname = \"t\"\n[lib]\npath = \"../lib.rs\"\n",
                 &[],
-                "escapes its package",
+                "escapes the repository top",
             ),
             (
                 "[package]\nname = \"t\"\nbuild = 42\n",

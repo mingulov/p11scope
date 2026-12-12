@@ -2897,6 +2897,7 @@ mod tests {
     #[test]
     fn parent_module_table() {
         let loaded: HashSet<String> = ["src/a.rs".to_owned()].into_iter().collect();
+        let engine_loaded: HashSet<String> = ["src/engine.rs".to_owned()].into_iter().collect();
         let empty: HashSet<String> = HashSet::new();
         // (root, crate roots, loaded set, expected proof)
         let rows: &[(&str, &[&str], &HashSet<String>, ParentProof)] = &[
@@ -2974,6 +2975,33 @@ mod tests {
                 &[],
                 &loaded,
                 ParentProof::Unknown("src/a.rs is #[path]-loaded".to_owned()),
+            ),
+            // A `#[path]`-loaded ancestor renames the module path, so
+            // the filename proof is unprovable (savant 4).
+            (
+                "src/a/b.rs",
+                &[],
+                &loaded,
+                ParentProof::Unknown(
+                    "src/a/b.rs has a #[path]-loaded ancestor src/a.rs".to_owned(),
+                ),
+            ),
+            (
+                "src/engine/parent.rs",
+                &[],
+                &engine_loaded,
+                ParentProof::Unknown(
+                    "src/engine/parent.rs has a #[path]-loaded ancestor src/engine.rs".to_owned(),
+                ),
+            ),
+            (
+                "src/engine/parent/child.rs",
+                &[],
+                &engine_loaded,
+                ParentProof::Unknown(
+                    "src/engine/parent/child.rs has a #[path]-loaded ancestor src/engine.rs"
+                        .to_owned(),
+                ),
             ),
             (
                 "src/type.rs",

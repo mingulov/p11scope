@@ -388,12 +388,34 @@ mod tests {
         assert_eq!(truncate_text(&wide, 500), "x".repeat(499));
     }
 
-    /// The batch pumps both pipes past their buffers: 4000 files of
-    /// 1 KiB each exceed the 64 KiB pipe buffer in both directions
-    /// (~76 KiB of queries, ~4 MiB of responses), so writing all
-    /// queries before reading deadlocks (M1 hang).
+    /// The batch pumps both pipes past any host's buffers: queries
+    /// and responses each exceed twice the host's pipe capacity cap,
+    /// so writing all queries before reading deadlocks on every host
+    /// (M1 hang), not just 64 KiB-pipe ones (savant 8). A regression
+    /// fails on a timeout instead of hanging the suite.
     #[test]
     fn batch_show_round_trips_past_pipe_buffers() {
+        // Pipes this process spawns never exceed the cap (only a
+        // privileged `F_SETPIPE_SZ` grows past it); default 1 MiB off
+        // Linux or when unreadable.
+        let cap: usize = std::fs::read_to_string("/proc/sys/fs/pipe-max-size")
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .filter(|size| *size > 0)
+            .unwrap_or(1_048_576);
+        // 4000 queries of `HEAD:<rel>\n` past twice the cap: pad the
+        // rels (200-byte components stay under NAME_MAX).
+        let per_query = 2 * cap / 4000 + 16;
+        let pad_len = per_query.saturating_sub("HEAD:src//f0000.rs\n".len());
+        let mut pad = String::new();
+        let mut rest = pad_len;
+        while rest > 0 {
+            let take = rest.min(200);
+            pad.push_str(&"e".repeat(take));
+            pad.push('/');
+            rest -= take;
+        }
+        let body_len = (2 * cap / 4000).max(1024);
         let top = std::env::temp_dir().join(format!(
             "movecheck-batch-scale-{}-{}",
             std::process::id(),
@@ -417,19 +439,39 @@ mod tests {
         git(&["config", "commit.gpgsign", "false"]);
         let mut paths = Vec::new();
         for index in 0..4000 {
-            let rel = format!("src/f{index:04}.rs");
-            let body = format!("// {index}\n{}\n", "x".repeat(1024));
-            std::fs::create_dir_all(top.join("src")).unwrap();
-            std::fs::write(top.join(&rel), &body).unwrap();
+            let rel = format!("src/{pad}f{index:04}.rs");
+            let body = format!("// {index}\n{}\n", "x".repeat(body_len));
+            let path = top.join(&rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &body).unwrap();
             paths.push(rel);
         }
         git(&["add", "-A"]);
         git(&["commit", "-qm", "scale"]);
-        let shown = batch_show(&top, "HEAD", &paths).unwrap();
+        let queries: usize = paths.iter().map(|rel| "HEAD:".len() + rel.len() + 1).sum();
+        assert!(
+            queries >= 2 * cap,
+            "queries {queries} do not exceed twice the pipe cap {cap}"
+        );
+        let (send, recv) = std::sync::mpsc::channel();
+        let worker_top = top.clone();
+        let worker_paths = paths.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(batch_show(&worker_top, "HEAD", &worker_paths));
+        });
+        let shown = match recv.recv_timeout(std::time::Duration::from_secs(300)) {
+            Ok(result) => result.unwrap(),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("batch_show timed out (stdin pump regressed?)")
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("batch_show worker died")
+            }
+        };
         assert_eq!(shown.len(), paths.len());
         for (index, (rel, text)) in shown.iter().enumerate() {
             assert_eq!(rel, &paths[index]);
-            let expect = format!("// {index}\n{}\n", "x".repeat(1024));
+            let expect = format!("// {index}\n{}\n", "x".repeat(body_len));
             assert_eq!(text, &expect, "{rel}");
         }
         std::fs::remove_dir_all(&top).ok();

@@ -647,6 +647,47 @@ fn helper() -> u32 {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
         must_mention: None,
     },
+    // A plain crate root needs `#[path]` for its split child: a
+    // plain declaration would resolve beside the root, so only a
+    // `#[path]` value bridges the policy child directory (savant 2).
+    Case {
+        kind: EditKind::MoveFn, name: "plain-crate-root-split-needs-path",
+        base: &[("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "lib/child.rs"]
+mod child;
+
+use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/lib/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/lib.rs
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
+        must_mention: None,
+    },
     Case {
         kind: EditKind::MoveMethod, name: "move-method-to-child",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -4846,6 +4887,61 @@ pub(in crate::engine) fn secret() -> u32 {
         allowed: &[],
         must_mention: None,
     },
+    // A `#[path]`-loaded ANCESTOR renames the module path: the
+    // filename proof of the parent module is unprovable, so the
+    // `pub(super)`-to-`pub(in …)` widening refuses (savant 4). The
+    // root itself is ordinary here; only `src/engine.rs` is loaded.
+    Case {
+        kind: EditKind::RefusalVisPubInUnprovable, name: "vis-pub-in-loaded-ancestor-refused",
+        base: &[
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(super) fn secret() -> u32 {
+    7
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        head: &[
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(in crate::engine) use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/engine/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/engine/parent.rs
+use super::*;
+
+pub(in crate::engine) fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &["src/engine.rs"], expect: Expect::Refusal("cannot prove the parent module"),
+        allowed: &[],
+        must_mention: None,
+    },
     Case {
         kind: EditKind::ForwardMultilinePathDecl, name: "forward-multiline-path-decl",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -5452,6 +5548,47 @@ fn helper() -> u32 {
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
         allowed: &[AllowedKind::NewFileHeader],
         must_mention: Some("other than #[path]"),
+    },
+    // A `cfg_attr`-carried `#[path]` on an extraction refuses: the
+    // file is one file, but the declaration names it only under an
+    // unproven cfg (savant 3). The pairing branch must consult the
+    // graph edge, not its hard-set `is_path`.
+    Case {
+        kind: EditKind::CfgAttrDeclRejected, name: "cfg-attr-extraction-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[cfg_attr(unix, path = "sub/child.rs")]
+mod child {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[cfg_attr(unix, path = "sub/child.rs")]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("conditional"),
+        allowed: &[],
+        must_mention: None,
     },
     Case {
         kind: EditKind::VisChangedSameFile, name: "vis-r7-shape-unmoved",
@@ -9528,6 +9665,30 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         roots: &["crates/devtools/movecheck/tests/cli.rs"],
         test_roots: &["crates/devtools/movecheck/tests/cli.rs"],
         force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["crates/devtools/movecheck/tests/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "pathloaded-nested-decoy",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/engine/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "plain-crate-root-split-needs-path",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "vis-pub-in-loaded-ancestor-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &["src/engine/parent.rs"],
         force_unstemmed: &[],
         occupants: &[],
     },

@@ -1288,6 +1288,24 @@ fn add_dependency(dependencies: &mut Vec<(String, String)>, from: &str, to: &str
     }
 }
 
+/// The profile's declared capture scope, when the input proves
+/// it: exactly schema v3 with `capture.scope` exactly one of the
+/// enum values. v2, absent, empty, wrong-case, non-string and
+/// foreign values are unknown, never copied through as provenance.
+/// Mirrors `declared_profile_scope` in
+/// `scripts/upgrade_artifact_validation.py`: one truth table on
+/// both sides, pinned by `cbom_tests` and the checker scope tests.
+fn declared_profile_scope(schema: &str, capture: Option<&Value>) -> Option<String> {
+    if schema != SCHEMA_PROFILE_V3 {
+        return None;
+    }
+    let scope = capture?.get("scope").and_then(str_of)?;
+    match scope {
+        "pid" | "cgroup" | "system" => Some(scope.to_string()),
+        _ => None,
+    }
+}
+
 fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
     let mut out = Projection {
         source_schema: schema.to_string(),
@@ -1298,9 +1316,9 @@ fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
             .to_string(),
     );
     out.object_observations = "absent".to_string();
+    out.scope_note = declared_profile_scope(schema, value.get("capture"));
     let capture = value.get("capture");
     if let Some(capture) = capture {
-        out.scope_note = capture.get("scope").and_then(str_of).map(str::to_string);
         let start = capture.get("start").and_then(str_of);
         let end = capture.get("end").and_then(str_of);
         if let (Some(start), Some(end)) = (start, end) {

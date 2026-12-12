@@ -29,6 +29,8 @@ except ModuleNotFoundError:
     import json_schema
 
 INVENTORY_SCHEMA = "p11scope/inventory/v1"
+PROFILE_SCHEMA = "p11scope/observed-profile/v3"
+PROFILE_SCOPE_ENUM = ("pid", "cgroup", "system")
 PROFILE_INPUT_NOTE = (
     "profile input: mechanisms are capture-global, without caller, usage-edge or key linkage"
 )
@@ -527,6 +529,25 @@ def cbom_inventory_errors(document, source) -> list[str]:
     return errors
 
 
+def declared_profile_scope(profile):
+    """The profile's declared capture scope, or None when undeclared.
+
+    Only schema v3 with capture.scope exactly one of pid/cgroup/system
+    counts as declared; v2, absent, empty, wrong-case, non-string and
+    foreign values are unknown. Mirrors declared_profile_scope in
+    src/inventory/cbom/input.rs: one truth table on both sides.
+    """
+    if not isinstance(profile, dict):
+        return None
+    if profile.get("schema") != PROFILE_SCHEMA:
+        return None
+    capture = profile.get("capture")
+    if not isinstance(capture, dict):
+        return None
+    scope = capture.get("scope")
+    return scope if scope in PROFILE_SCOPE_ENUM else None
+
+
 def cbom_profile_errors(document, profile) -> list[str]:
     """Exact profile-to-cbom flow-through plus schema shape and positive payload."""
     if not isinstance(document, dict):
@@ -541,7 +562,7 @@ def cbom_profile_errors(document, profile) -> list[str]:
     start = capture.get("start")
     end = capture.get("end")
     window = f"{start}..{end} (capture wall clock)" if nonempty_string(start) and nonempty_string(end) else ""
-    scope = capture.get("scope")
+    scope = declared_profile_scope(profile)
     modules = capture.get("modules") if isinstance(capture.get("modules"), list) else []
     mechanisms = profile.get("mechanisms") if isinstance(profile.get("mechanisms"), list) else []
     mechanism_ids = {
@@ -560,11 +581,11 @@ def cbom_profile_errors(document, profile) -> list[str]:
         "p11scope:keys": "0",
         "p11scope:object_observations": "absent",
     }
-    if nonempty_string(scope):
+    if scope is not None:
         expected["p11scope:scope"] = scope
     errors = []
     props = compare_cbom_properties(document, expected, errors)
-    if not nonempty_string(scope) and "p11scope:scope" in props:
+    if scope is None and "p11scope:scope" in props:
         errors.append("cbom property 'p11scope:scope' is present for a scope-free source")
     if not errors:
         errors.extend(product_schema_errors(document, CBOM_SCHEMA_FILE, "cbom"))

@@ -51,6 +51,15 @@ fn planted_mirror_row(file: &str, path: &str, role: &str) -> Row {
     row
 }
 
+fn planted_hit(file: &str, path: &str, name: &str, nth: usize) -> Hit {
+    Hit {
+        file: file.to_owned(),
+        path: path.to_owned(),
+        name: name.to_owned(),
+        nth,
+    }
+}
+
 fn planted_item(sha: &str, kind: &str, test_context: bool, idents: &[&str]) -> ResolvedItem {
     ResolvedItem {
         sha256: sha.to_owned(),
@@ -126,7 +135,7 @@ fn negative_impl_ordinal() {
 fn negative_twin_method_ordinal() {
     // Two trait impls each define `from`: the bare path is ambiguous
     // and each twin resolves by file-order ordinal; an ordinal row
-    // covers the collapsed reverse hit.
+    // covers only the twin hit it pins, and only for a claimed name.
     let parsed = resolve_file(
         "struct T;\nstruct A;\nstruct B;\nimpl From<A> for T {\n fn from(_: A) -> Self { T }\n}\nimpl From<B> for T {\n fn from(_: B) -> Self { T }\n}\n",
     )
@@ -138,11 +147,6 @@ fn negative_twin_method_ordinal() {
     assert_ne!(first.sha256, second.sha256);
     let err = resolve_path(&parsed, "T::from[2]").expect_err("ordinal 2 is out of range");
     assert!(err.contains("out of range"), "wrong error: {err}");
-    let hit = Hit {
-        file: "src/snippet.rs".to_owned(),
-        path: "T::from".to_owned(),
-        name: "A".to_owned(),
-    };
     let row = planted_row(
         "CALLERS.md",
         "src/snippet.rs",
@@ -155,7 +159,38 @@ fn negative_twin_method_ordinal() {
         ("src/snippet.rs".to_owned(), "T::from[0]".to_owned()),
         planted_item(ZERO_SHA, "method", false, &["A"]),
     );
-    assert!(cover_failures(&[row], &resolved, &[hit]).is_empty());
+    let own = planted_hit("src/snippet.rs", "T::from", "A", 0);
+    assert!(cover_failures(std::slice::from_ref(&row), &resolved, &[own]).is_empty());
+    // Same twin, unclaimed name: uncovered.
+    let unclaimed = planted_hit("src/snippet.rs", "T::from", "B", 0);
+    let cover = cover_failures(std::slice::from_ref(&row), &resolved, &[unclaimed]);
+    assert_eq!(cover.len(), 1, "unclaimed name must RED: {cover:?}");
+    // Same name, other twin: uncovered — no ordinal row covers every
+    // twin use.
+    let other = planted_hit("src/snippet.rs", "T::from", "A", 1);
+    let cover = cover_failures(&[row], &resolved, &[other]);
+    assert_eq!(cover.len(), 1, "other twin must RED: {cover:?}");
+}
+
+#[test]
+fn negative_cover_requires_claim() {
+    // A row at the hit's path that does not claim the hit's name
+    // covers nothing: coverage is keyed by (file, path, name).
+    let row = planted_row(
+        "CALLERS.md",
+        "src/x.rs",
+        "consumer",
+        ZERO_SHA,
+        &["CollectionControl"],
+    );
+    let hit = planted_hit("src/x.rs", "consumer", "CgroupWalkBudget", 0);
+    let cover = cover_failures(&[row], &BTreeMap::new(), &[hit]);
+    assert_eq!(cover.len(), 1, "unclaimed hit must RED: {cover:?}");
+    assert!(
+        cover[0].contains("uncovered use"),
+        "wrong error: {}",
+        cover[0]
+    );
 }
 
 #[test]
@@ -226,17 +261,9 @@ fn negative_nontest_mod_row_covers_exact_only() {
     assert!(check_row_rules(&row, &item).is_empty());
     let mut resolved = BTreeMap::new();
     resolved.insert(("src/x.rs".to_owned(), "helpers".to_owned()), item);
-    let own = Hit {
-        file: "src/x.rs".to_owned(),
-        path: "helpers".to_owned(),
-        name: "Ported".to_owned(),
-    };
+    let own = planted_hit("src/x.rs", "helpers", "Ported", 0);
     assert!(cover_failures(std::slice::from_ref(&row), &resolved, &[own]).is_empty());
-    let inner = Hit {
-        file: "src/x.rs".to_owned(),
-        path: "helpers::user".to_owned(),
-        name: "Ported".to_owned(),
-    };
+    let inner = planted_hit("src/x.rs", "helpers::user", "Ported", 0);
     let cover = cover_failures(&[row], &resolved, &[inner]);
     assert_eq!(cover.len(), 1, "descendant must stay uncovered: {cover:?}");
     assert!(

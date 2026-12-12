@@ -335,11 +335,16 @@ pub const DEFINING_FILES: &[&str] = &[
 ];
 
 /// One reverse hit: `name` used as an ident inside `path` of `file`.
+/// `nth` is the producing item's index among same-path items in file
+/// order (the resolver's `[N]` selector); 0 when the path is unique.
+/// Twin uses bind to the twin row that pins them — no ordinal row
+/// covers every twin use.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Hit {
     pub file: String,
     pub path: String,
     pub name: String,
+    pub nth: usize,
 }
 
 /// Collect hits for `names` over file texts. Pure over text input
@@ -364,12 +369,13 @@ pub fn collect_hits(
             continue;
         }
         for (path, items) in &resolved.items {
-            for item in items {
+            for (nth, item) in items.iter().enumerate() {
                 for name in names.intersection(&item.idents) {
                     hits.push(Hit {
                         file: file.clone(),
                         path: path.clone(),
                         name: name.clone(),
+                        nth,
                     });
                 }
             }
@@ -417,10 +423,15 @@ pub fn tripwire_failures(file: &str, text: &str, resolved: &ResolvedFile) -> Vec
     }
 }
 
-/// Coverage: every hit needs an exact row, a test-ancestor row, or a
-/// parent-type row for `::impl` header hits (one-time classified at
-/// author time against the p11-refs evidence; the base is immutable so
-/// the classification cannot rot).
+/// Coverage: every hit needs an exact row claiming its name, a
+/// test-ancestor row, or a parent-type row for `::impl` header hits
+/// (one-time classified at author time against the p11-refs evidence;
+/// the base is immutable so the classification cannot rot). Twin hits
+/// bind to the twin row with the same index: `path[N]` covers only
+/// `nth == N` uses. Test-ancestor rows cover wholesale by design (the
+/// anti-blanket rule already confines that power to test modules);
+/// `::impl` header hits are covered by the parent-type row, whose
+/// claims verify against the type's own tokens rather than the header.
 pub fn cover_failures(
     rows: &[Row],
     resolved: &BTreeMap<(String, String), ResolvedItem>,
@@ -437,19 +448,20 @@ pub fn cover_failures(
     for hit in hits {
         let empty = Vec::new();
         let file_rows = by_file.get(hit.file.as_str()).unwrap_or(&empty);
+        // Exact pin: the bare path (unique items) or `path[N]` for the
+        // Nth twin — the same selector the forward resolver demands,
+        // so a row that resolves is the row that covers. A bare row at
+        // a twin path still fails forward (ambiguous), loudly.
+        let pinned = format!("{}[{}]", hit.path, hit.nth);
         let covered = file_rows.iter().any(|row| {
-            row.path == hit.path
-                || (is_strict_ancestor(&row.path, &hit.path)
-                    && is_test_module_row(resolved, row))
-                // Twin paths (`Type::impl`, twin methods): an ordinal
-                // row `path[N]` covers the collapsed hit.
-                || row.path.starts_with(&format!("{}[", hit.path))
-                || (hit.path.ends_with("::impl")
-                    && row.path == hit.path.trim_end_matches("::impl"))
+            (((row.path == hit.path && hit.nth == 0) || row.path == pinned)
+                && row.claims.iter().any(|claim| claim == &hit.name))
+                || (is_strict_ancestor(&row.path, &hit.path) && is_test_module_row(resolved, row))
+                || (hit.path.ends_with("::impl") && row.path == hit.path.trim_end_matches("::impl"))
         });
         if !covered {
             failures.push(format!(
-                "uncovered use: {} {} names {} (add a row or a test-ancestor row)",
+                "uncovered use: {} {} names {} (add a row claiming it or a test-ancestor row)",
                 hit.file, hit.path, hit.name
             ));
         }

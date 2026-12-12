@@ -1227,10 +1227,20 @@ class BrowserCells(unittest.TestCase):
             }
             self.assertGreater(
                 len(browser_modules), 0, "browser softokn module missing")
+            browser_callers = {
+                caller.get("id")
+                for caller in report.get("callers") or []
+                if _live_exe_names_firefox(
+                    ((((caller.get("image") or {}).get("exe") or {}).get("path")
+                      or "").lower()))
+            }
+            self.assertGreater(
+                len(browser_callers), 0, "browser caller missing")
             browser_instances = {
                 instance.get("id")
                 for instance in report.get("instances") or []
                 if instance.get("module") in browser_modules
+                and instance.get("caller") in browser_callers
             }
             self.assertGreater(
                 len(browser_instances), 0,
@@ -1337,7 +1347,9 @@ class BrowserCells(unittest.TestCase):
                 for category in ("sign", "verify")]
         report.write_text(json.dumps({
             "modules": [{"id": "m0", "paths": ["/fake/libsoftokn3.so"]}],
-            "instances": [{"id": "i0", "module": "m0"}],
+            "callers": [{"id": "c0", "pid": 110,
+                         "image": {"exe": {"path": "/fake/firefox"}}}],
+            "instances": [{"id": "i0", "module": "m0", "caller": "c0"}],
             "object_observations": {"status": "populated",
                                     "key_operations": rows},
             "observation": {"semantic_capture": {"events_lost": 0}},
@@ -1384,17 +1396,35 @@ class BrowserCells(unittest.TestCase):
         self.assertEqual((kept[0] / "observer.err").read_bytes(),
                          err.read_bytes())
 
-    def _attach_after_rows_rig(self, rows, warm_served=1):
+    def _attach_after_rows_rig(self, rows, warm_served=1, *, peer_module=None,
+                               browser_exe="/fake/firefox", dangle_instance=False):
         """Run the real FF-ATTACH-AFTER body over synthetic browser rows.
 
         The three servers open in the cell's order: warm, plain, cc.
+        With ``peer_module``, an unrelated caller joins on that module
+        (the same Softoken ``m0`` or another module ``m1``).
+        ``browser_exe`` renames the browser caller's exe;
+        ``dangle_instance`` leaves the browser instance's caller
+        unresolving.
         """
         cell = self.work / "rows-cell"
         cell.mkdir()
         report = cell / "inventory.json"
+        callers = [{"id": "c0", "pid": 110,
+                    "image": {"exe": {"path": browser_exe}}}]
+        instances = [{"id": "i0", "module": "m0",
+                      "caller": "c9" if dangle_instance else "c0"}]
+        modules = [{"id": "m0", "paths": ["/fake/libsoftokn3.so"]}]
+        if peer_module:
+            if peer_module != "m0":
+                modules.append({"id": peer_module, "paths": ["/fake/other.so"]})
+            callers.append({"id": "c1", "pid": 220,
+                            "image": {"exe": {"path": "/fake/unrelated"}}})
+            instances.append({"id": "i1", "module": peer_module, "caller": "c1"})
         report.write_text(json.dumps({
-            "modules": [{"id": "m0", "paths": ["/fake/libsoftokn3.so"]}],
-            "instances": [{"id": "i0", "module": "m0"}],
+            "modules": modules,
+            "callers": callers,
+            "instances": instances,
             "object_observations": {"status": "populated",
                                     "key_operations": rows},
             "observation": {"semantic_capture": {"events_lost": 0}},
@@ -1477,6 +1507,68 @@ class BrowserCells(unittest.TestCase):
                 self._attach_after_row("verify", "rsa", 2048)])
         self.assertIn("no completed RSA client-cert sign on the browser",
                       str(caught.exception))
+
+    def test_ff_attach_after_two_callers_browser_sign_still_counts(self):
+        """An unrelated user of the same provider is not itself a failure."""
+        other = self._attach_after_row("sign", "generic_secret")
+        other["instance"] = "i1"
+        self._attach_after_rows_rig([
+            self._attach_after_row("sign", "rsa"),
+            self._attach_after_row("verify", "rsa", 2048),
+            other], peer_module="m0")
+
+    def test_ff_attach_after_unrelated_sign_cannot_cover_browser(self):
+        """Only the unrelated application signed with RSA: the sign leg
+        must fail, since no completed RSA sign sits on the browser."""
+        other = self._attach_after_row("sign", "rsa")
+        other["instance"] = "i1"
+        with self.assertRaisesRegex(
+                AssertionError, "no completed RSA client-cert sign on the browser"):
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "generic_secret"),
+                self._attach_after_row("verify", "rsa", 2048),
+                other], peer_module="m0")
+
+    def test_ff_attach_after_unrelated_provider_does_not_count(self):
+        """Control: a non-Softoken peer sign is already rejected."""
+        other = self._attach_after_row("sign", "rsa")
+        other["instance"] = "i1"
+        with self.assertRaisesRegex(
+                AssertionError, "no completed RSA client-cert sign on the browser"):
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "generic_secret"),
+                self._attach_after_row("verify", "rsa", 2048),
+                other], peer_module="m1")
+
+    def test_ff_attach_after_unrelated_verify_cannot_cover_browser(self):
+        """Converse: only the unrelated application verified with RSA."""
+        other = self._attach_after_row("verify", "rsa", 2048)
+        other["instance"] = "i1"
+        with self.assertRaisesRegex(
+                AssertionError, "no completed browser verify row"):
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "rsa"),
+                other], peer_module="m0")
+
+    def test_ff_attach_after_missing_browser_caller_fails(self):
+        """No firefox caller at all fails closed, never counts softokn
+        rows as browser rows."""
+        with self.assertRaisesRegex(
+                AssertionError, "browser caller missing"):
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "rsa"),
+                self._attach_after_row("verify", "rsa", 2048)],
+                browser_exe="/fake/unrelated")
+
+    def test_ff_attach_after_dangling_instance_caller_fails(self):
+        """A softokn instance whose caller resolves to nothing is not
+        a browser instance."""
+        with self.assertRaisesRegex(
+                AssertionError, "no live browser softokn instance"):
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "rsa"),
+                self._attach_after_row("verify", "rsa", 2048)],
+                dangle_instance=True)
 
     def _warm_rig(self, warm_visit):
         """Drive observe_first_system's browser-first path with fakes.
@@ -4096,6 +4188,16 @@ def _folded_exe_names_firefox(exe_path):
     ``exe_path`` is the already-lowered ``exe.path`` string. The
     match anchors to the binary basename: a firefox directory
     component alone must not count as a folded browser caller.
+    """
+    return exe_path.rsplit("/", 1)[-1].startswith("firefox")
+
+
+def _live_exe_names_firefox(exe_path):
+    """True when a live caller exe path names the browser.
+
+    ``exe_path`` is the already-lowered ``image.exe.path`` string.
+    The match anchors to the binary basename, like the folded twin:
+    a firefox directory component alone must not count.
     """
     return exe_path.rsplit("/", 1)[-1].startswith("firefox")
 

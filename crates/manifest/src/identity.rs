@@ -26,8 +26,9 @@ use std::path::Path;
 
 #[cfg(feature = "identify")]
 use crate::elf::{
-    ElfAbi, ExportWalk, classified_validated_object, exports_matching_in_object,
-    function_starts_in_object,
+    ElfAbi, ExportWalk, MAX_BOUNDED_PROOF_BYTES, classified_object, classified_validated_object,
+    exports_matching_in_object, exports_proof_within_prefix, function_starts_in_object,
+    read_capped_prefix, validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
@@ -286,6 +287,49 @@ pub fn inspect_file_with_reader(
     inspect_file_with_reader_exporting(file, reader, &[])
 }
 
+/// Identity for a parsed object with a whole-file SHA-256: the GNU
+/// build ID when exactly one valid one is present (1..=64 bytes),
+/// else the digest with a note. Shared by the whole-file and bounded
+/// inspections so both report the same identities for complete bytes.
+// object reads the build-id from PT_NOTE program headers too, so a
+// stripped section table does not lose it (review finding, 2026-08-11).
+#[cfg(feature = "identify")]
+fn identify_parsed_object(object: &object::File<'_>, sha256: &str) -> ObjectIdentity {
+    match object.build_id() {
+        Ok(Some(id)) if id.is_empty() || id.len() > MAX_BUILD_ID_BYTES => ObjectIdentity {
+            kind: IdentityKind::Sha256,
+            value: Some(sha256.to_string()),
+            sha256: Some(sha256.to_string()),
+            reusable: true,
+            note: Some(format!(
+                "GNU build-id is {} bytes (expected 1..={MAX_BUILD_ID_BYTES}); using SHA-256",
+                id.len()
+            )),
+        },
+        Ok(Some(id)) => ObjectIdentity {
+            kind: IdentityKind::GnuBuildId,
+            value: Some(hex(id)),
+            sha256: Some(sha256.to_string()),
+            reusable: true,
+            note: None,
+        },
+        Ok(None) => ObjectIdentity {
+            kind: IdentityKind::Sha256,
+            value: Some(sha256.to_string()),
+            sha256: Some(sha256.to_string()),
+            reusable: true,
+            note: None,
+        },
+        Err(error) => ObjectIdentity {
+            kind: IdentityKind::Sha256,
+            value: Some(sha256.to_string()),
+            sha256: Some(sha256.to_string()),
+            reusable: true,
+            note: Some(format!("build-id read failed: {error}")),
+        },
+    }
+}
+
 /// [`inspect_file_with_reader`] that also records the `.dynsym` definitions
 /// of `wanted` (see [`InspectedObject::exports`]) from the same bytes.
 #[cfg(feature = "identify")]
@@ -308,45 +352,7 @@ pub fn inspect_file_with_reader_exporting(
     // the export walk below; the executable ranges arrive validated with it.
     let (object, abi, executable_ranges) = classified_validated_object(&data)?;
     let sha256 = hex(&digest);
-    let mut note = None;
-    // object reads the build-id from PT_NOTE program headers too, so a
-    // stripped section table does not lose it (review finding, 2026-08-11).
-    let identity = match object.build_id() {
-        Ok(Some(id)) if id.is_empty() || id.len() > MAX_BUILD_ID_BYTES => ObjectIdentity {
-            kind: IdentityKind::Sha256,
-            value: Some(sha256.clone()),
-            sha256: Some(sha256.clone()),
-            reusable: true,
-            note: Some(format!(
-                "GNU build-id is {} bytes (expected 1..={MAX_BUILD_ID_BYTES}); using SHA-256",
-                id.len()
-            )),
-        },
-        Ok(Some(id)) => ObjectIdentity {
-            kind: IdentityKind::GnuBuildId,
-            value: Some(hex(id)),
-            sha256: Some(sha256.clone()),
-            reusable: true,
-            note: None,
-        },
-        Ok(None) => ObjectIdentity {
-            kind: IdentityKind::Sha256,
-            value: Some(sha256.clone()),
-            sha256: Some(sha256.clone()),
-            reusable: true,
-            note,
-        },
-        Err(error) => {
-            note = Some(format!("build-id read failed: {error}"));
-            ObjectIdentity {
-                kind: IdentityKind::Sha256,
-                value: Some(sha256.clone()),
-                sha256: Some(sha256),
-                reusable: true,
-                note,
-            }
-        }
-    };
+    let identity = identify_parsed_object(&object, &sha256);
     let walk = if wanted.is_empty() {
         ExportWalk::default()
     } else {
@@ -361,6 +367,125 @@ pub fn inspect_file_with_reader_exporting(
         getter_present: walk.getter_present,
         witness_fault: walk.witness_fault,
         function_starts,
+    })
+}
+
+/// An inspection that retains at most [`MAX_BOUNDED_PROOF_BYTES`]:
+/// the inspected proof plus whether its exports answer is
+/// authoritative. Files past the retention are proven from their
+/// leading prefix with an unavailable identity (a prefix digest is
+/// not the file's identity); found exports stay sound positives
+/// from real bytes, but a miss under `exports_authoritative == false`
+/// is unproven, never a negative. The authoritative flag folds the
+/// exports witness fault in: a faulted walk is partial even over
+/// whole bytes.
+#[cfg(feature = "identify")]
+#[derive(Debug)]
+pub struct BoundedInspection {
+    pub inspected: InspectedObject,
+    pub exports_authoritative: bool,
+    pub file_len: u64,
+}
+
+#[cfg(feature = "identify")]
+impl BoundedInspection {
+    /// The named reason a partial proof is unproven, or `None` when
+    /// the exports answer is authoritative.
+    pub fn partial_reason(&self) -> Option<String> {
+        if self.exports_authoritative {
+            return None;
+        }
+        let retained = self.file_len.min(MAX_BOUNDED_PROOF_BYTES);
+        if self.inspected.witness_fault {
+            return Some(format!(
+                "exports witness is incomplete for {file_len} bytes (fault past {retained} retained)",
+                file_len = self.file_len,
+            ));
+        }
+        if retained < self.file_len {
+            return Some(format!(
+                "prefix proof only: {retained} of {file_len} bytes retained; exports past the retention are unproven",
+                file_len = self.file_len,
+            ));
+        }
+        Some(
+            "whole bytes retained but no dynamic symbol table found in them; \
+             segment-side exports are unproven"
+                .to_string(),
+        )
+    }
+}
+
+/// [`inspect_file_with_reader_exporting`] that retains at most
+/// [`MAX_BOUNDED_PROOF_BYTES`], for callers that check untrusted
+/// files without their own byte budget (the file-learning drain,
+/// doctor): the bounds probe runs first, so over-cap tables and
+/// non-ELF files refuse with their named reasons before any large
+/// retention, and files past the retention are proven from their
+/// leading prefix with an unavailable identity (a prefix digest is
+/// not the file's identity). Complete files report the same identity
+/// the whole-file path would. Read errors keep their precedence over
+/// parse errors, exactly as on the whole-file path. Never a mapping,
+/// for the same reason as the whole-file path.
+#[cfg(feature = "identify")]
+pub fn inspect_file_with_reader_bounded(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    wanted: &[&str],
+) -> Result<BoundedInspection, String> {
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("not a regular file".into());
+    }
+    let file_len = metadata.len();
+    let complete = file_len <= MAX_BOUNDED_PROOF_BYTES;
+    let (data, digest) = if complete {
+        let (data, digest) = read_object_bytes_with(file, reader)?;
+        (data, Some(digest))
+    } else {
+        (read_capped_prefix(file, reader, file_len)?, None)
+    };
+    // Segments validate against the true file length: corrupt
+    // headers refuse exactly as on the whole-file path (identical
+    // when complete), while honest truncation past the retained
+    // prefix parses on.
+    let (object, abi) = classified_object(&data)?;
+    let executable_ranges = validated_segment_ranges(&object, file_len)?;
+    let walk = if wanted.is_empty() {
+        ExportWalk::default()
+    } else {
+        exports_matching_in_object(&object, wanted)
+    };
+    let exports_authoritative = exports_proof_within_prefix(&data) && !walk.witness_fault;
+    let retained = data.len() as u64;
+    let identity = if complete {
+        let sha256 = hex(&digest.expect("a complete read streams its digest"));
+        identify_parsed_object(&object, &sha256)
+    } else {
+        ObjectIdentity {
+            kind: IdentityKind::Unavailable,
+            value: None,
+            sha256: None,
+            reusable: false,
+            note: Some(format!(
+                "prefix proof only: {retained} of {file_len} bytes retained; identity unproven"
+            )),
+        }
+    };
+    Ok(BoundedInspection {
+        inspected: InspectedObject {
+            identity,
+            executable_ranges,
+            abi,
+            exports: walk.exports,
+            getter_present: walk.getter_present,
+            witness_fault: walk.witness_fault,
+            function_starts: function_starts_in_object(&object),
+        },
+        exports_authoritative,
+        file_len,
     })
 }
 

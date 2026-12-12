@@ -71,6 +71,15 @@ pub const MAX_DT_NEEDED_NAME_BYTES: usize = 4096;
 /// Backstops thousands of at-cap names; real totals are kilobytes.
 pub const MAX_DT_NEEDED_TOTAL_BYTES: usize = 1024 * 1024;
 
+/// Bound on the bytes the bounded proof retains for one file: 128 MiB.
+/// Files past it are proven from their leading prefix (headers, tables,
+/// and whatever spans land inside) while the proof reports whether the
+/// exports answer is authoritative; nothing is ever skipped for its
+/// size. The bound clears every real object with headroom (57.7 MiB
+/// max span end over 6,356 system ELFs, pandoc's `.dynstr`) while a
+/// hostile sparse file stays a bounded transient instead of an OOM.
+pub const MAX_BOUNDED_PROOF_BYTES: u64 = 128 * 1024 * 1024;
+
 // Dynamic spans carry no fixed cap here: they are only sized, and the
 // scan refuses them against the whole window it charges them to (see
 // `ElfTableBounds::span_refusal`), cached per object on the demand-paged
@@ -227,6 +236,7 @@ pub fn is_gate_refusal_reason(reason: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 struct ElfHeaderLayout {
     ehdr: usize,
+    o_phoff: usize,
     o_shoff: usize,
     o_phentsize: usize,
     o_phnum: usize,
@@ -241,6 +251,7 @@ struct ElfHeaderLayout {
 
 const ELF_LAYOUT64: ElfHeaderLayout = ElfHeaderLayout {
     ehdr: 64,
+    o_phoff: 32,
     o_shoff: 40,
     o_phentsize: 54,
     o_phnum: 56,
@@ -255,6 +266,7 @@ const ELF_LAYOUT64: ElfHeaderLayout = ElfHeaderLayout {
 
 const ELF_LAYOUT32: ElfHeaderLayout = ElfHeaderLayout {
     ehdr: 52,
+    o_phoff: 28,
     o_shoff: 32,
     o_phentsize: 42,
     o_phnum: 44,
@@ -356,6 +368,7 @@ pub fn table_bounds_from_header(
     };
     let ElfHeaderLayout {
         ehdr,
+        o_phoff: _,
         o_shoff,
         o_phentsize,
         o_phnum,
@@ -763,6 +776,11 @@ pub struct ElfSnapshot {
     interpreter: Option<Range<usize>>,
     executable_ranges: Vec<(u64, u64)>,
     table_bounds: ElfTableBounds,
+    /// Length the segment ranges were validated against: the whole
+    /// file for [`ElfSnapshot::read`], the true file length for a
+    /// retained prefix (ranges past the prefix are honest truncation,
+    /// not corruption).
+    validated_len: u64,
 }
 
 /// Table bounds for bytes already in memory (mappings, snapshots):
@@ -847,7 +865,7 @@ fn parse(data: &[u8]) -> Result<object::File<'_>, String> {
 /// range must lie within the `data_len` bytes actually present. Returns the
 /// executable file ranges for the snapshot's attachability index. Both
 /// query paths refuse corrupt headers here, before any address translation.
-fn validated_segment_ranges(
+pub(crate) fn validated_segment_ranges(
     object: &object::File<'_>,
     data_len: u64,
 ) -> Result<Vec<(u64, u64)>, String> {
@@ -1016,7 +1034,8 @@ impl ElfSnapshot {
         let table_bounds = gate_table_bounds(&data)?;
         let (object, abi) = classified_object(&data)?;
         let interpreter = interpreter(&object)?;
-        let executable_ranges = validated_segment_ranges(&object, data.len() as u64)?;
+        let validated_len = data.len() as u64;
+        let executable_ranges = validated_segment_ranges(&object, validated_len)?;
 
         Ok(Self {
             data,
@@ -1024,7 +1043,63 @@ impl ElfSnapshot {
             interpreter,
             executable_ranges,
             table_bounds,
+            validated_len,
         })
+    }
+
+    /// Snapshot over a retained prefix of a `file_len`-byte file: the
+    /// capped-prefix probe already applied the header-table refusals,
+    /// so the gate here only re-derives bounds for charging (spans
+    /// past the prefix size as zero — the authoritative flag, not a
+    /// refusal, reports them). Segments validate against the true
+    /// file length: corrupt headers (ranges past EOF, overflowing
+    /// arithmetic) refuse exactly as on the whole-file path, while
+    /// honest truncation past the retained prefix parses on.
+    fn from_prefix(data: Vec<u8>, file_len: u64) -> Result<Self, String> {
+        let table_bounds = gate_table_bounds(&data)?;
+        let (object, abi) = classified_object(&data)?;
+        let interpreter = interpreter(&object)?;
+        let executable_ranges = validated_segment_ranges(&object, file_len)?;
+
+        Ok(Self {
+            data,
+            abi,
+            interpreter,
+            executable_ranges,
+            table_bounds,
+            validated_len: file_len,
+        })
+    }
+
+    /// [`read`](Self::read) that retains at most
+    /// [`MAX_BOUNDED_PROOF_BYTES`]: files past it are proven from
+    /// their leading prefix. Returns the snapshot plus whether its
+    /// exports answers are authoritative (see
+    /// [`exports_proof_within_prefix`]): a miss under `false` is
+    /// unproven, never a negative, while found exports stay sound
+    /// positives from real bytes. Refusals (non-ELF, over-cap
+    /// tables, read failures) carry their named reasons. Never a
+    /// mapping.
+    pub fn read_bounded(file: &std::fs::File) -> Result<(Self, bool), String> {
+        use std::os::unix::fs::FileExt as _;
+        let metadata = file
+            .metadata()
+            .map_err(|error| format!("metadata failed: {error}"))?;
+        if !metadata.file_type().is_file() {
+            return Err("not a regular file".into());
+        }
+        let file_len = metadata.len();
+        if file_len <= MAX_BOUNDED_PROOF_BYTES {
+            return Ok((Self::read(file)?, true));
+        }
+        let data = read_capped_prefix(
+            file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            file_len,
+        )?;
+        let snapshot = Self::from_prefix(data, file_len)?;
+        let authoritative = exports_proof_within_prefix(&snapshot.data);
+        Ok((snapshot, authoritative))
     }
 
     pub fn abi(&self) -> ElfAbi {
@@ -1113,7 +1188,12 @@ impl ElfSnapshot {
     pub fn exports_matching(&self, wanted: &[&str]) -> Result<Vec<(String, u64)>, String> {
         // The bytes were validated at construction, so the shared validation
         // always passes here; the walk still goes through the one entry.
-        let (object, _, _) = classified_validated_object(&self.data)?;
+        // Ranges re-validate against the construction length (the whole
+        // file, or the true file length under a retained prefix), so an
+        // honestly truncated prefix walks its retained tables instead of
+        // refusing ranges the constructor admitted.
+        let (object, _) = classified_object(&self.data)?;
+        let _ = validated_segment_ranges(&object, self.validated_len)?;
         Ok(exports_matching_in_object(&object, wanted).exports)
     }
 
@@ -1431,6 +1511,249 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
         getter_present,
         witness_fault,
     }
+}
+
+/// Whether an exports answer parsed from `data` (a retained prefix,
+/// or whole bytes) is authoritative: every byte the exports walk
+/// could touch is inside `data`, and no dynamic symbols hide where
+/// the parser cannot see them.
+///
+/// The parse itself proves the first half: `object` reads program
+/// headers, the section table, the symbol tables, and their linked
+/// string tables eagerly, so a successful parse over a prefix means
+/// every exports-relevant byte landed inside it (tables past the
+/// prefix fail the parse instead). What the parse cannot prove is
+/// the second half: `object` finds dynamic symbols through section
+/// headers only, so a file without `SHT_DYNSYM` that still carries a
+/// `PT_DYNAMIC` segment may export names the walk never sees. That
+/// shape — and only that shape, plus corrupt headers — reports
+/// false: found exports stay sound positives (real bytes never
+/// fabricate a name), but a miss is unproven, never a negative. No I/O.
+pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
+    fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<u64> {
+        let slice = bytes.get(at..at + N)?;
+        let mut padded = [0u8; 8];
+        padded[..N].copy_from_slice(slice);
+        Some(u64::from_le_bytes(padded))
+    }
+    let class = data.get(4).copied().unwrap_or(0);
+    let Some(layout) = elf_header_layout(class) else {
+        return false;
+    };
+    if data.len() < layout.ehdr {
+        return false;
+    }
+    // File offsets are class-width (8 bytes on 64-bit, 4 on 32-bit).
+    let wide = layout.w_size == 8;
+    let Some(phoff) = (if wide {
+        word::<8>(data, layout.o_phoff)
+    } else {
+        word::<4>(data, layout.o_phoff)
+    }) else {
+        return false;
+    };
+    let Some(phentsize) = word::<2>(data, layout.o_phentsize) else {
+        return false;
+    };
+    let Some(e_phnum) = word::<2>(data, layout.o_phnum) else {
+        return false;
+    };
+    let Some(shoff) = (if wide {
+        word::<8>(data, layout.o_shoff)
+    } else {
+        word::<4>(data, layout.o_shoff)
+    }) else {
+        return false;
+    };
+    let Some(shentsize) = word::<2>(data, layout.o_shentsize) else {
+        return false;
+    };
+    let Some(e_shnum) = word::<2>(data, layout.o_shnum) else {
+        return false;
+    };
+    let phentsize = phentsize as usize;
+    let mut phnum = e_phnum as usize;
+    let shentsize = shentsize as usize;
+    let mut shnum = e_shnum as usize;
+    // Extended counts live in section 0; read the real ones (a
+    // prefix that cannot even name its tables proves nothing).
+    if (phnum == 0xffff || shnum == 0) && shoff != 0 {
+        if shentsize != layout.shdr {
+            return false;
+        }
+        let Some(end) = shoff.checked_add(layout.shdr as u64) else {
+            return false;
+        };
+        if end > data.len() as u64 {
+            return false;
+        }
+        let first_at = shoff as usize;
+        let Some(first) = data.get(first_at..first_at + layout.shdr) else {
+            return false;
+        };
+        // Extended counts: the real program count rides section 0's
+        // info, the real section count its size (mirrors the bounds
+        // gate's extended-count rules).
+        if phnum == 0xffff {
+            let Some(real) = word::<4>(first, layout.o_info) else {
+                return false;
+            };
+            phnum = real as usize;
+        }
+        if shnum == 0 {
+            let size = if layout.w_size == 8 {
+                word::<8>(first, layout.o_size)
+            } else {
+                word::<4>(first, layout.o_size)
+            };
+            let Some(size) = size else {
+                return false;
+            };
+            let Ok(size) = usize::try_from(size) else {
+                return false;
+            };
+            shnum = size;
+        }
+    }
+    // Program headers: present and inside the data (the parse
+    // requires them, so this only fires on corrupt headers).
+    let phdr = layout.phdr;
+    if phentsize != 0 && phentsize != phdr {
+        return false;
+    }
+    let table_len = (phnum as u64).saturating_mul(phdr as u64);
+    let Some(ph_end) = phoff.checked_add(table_len) else {
+        return false;
+    };
+    if ph_end > data.len() as u64 {
+        return false;
+    }
+    let has_dynamic_segment = (0..phnum).any(|index| {
+        let at = phoff as usize + index * phdr;
+        data.get(at..at + 4) == Some(elf::PT_DYNAMIC.to_le_bytes().as_slice())
+    });
+    // No section table: authoritative only when no dynamic segment
+    // could carry unseen exports.
+    if shoff == 0 || shnum == 0 {
+        return !has_dynamic_segment;
+    }
+    if shentsize != layout.shdr {
+        return false;
+    }
+    let table_len = (shnum as u64).saturating_mul(layout.shdr as u64);
+    let Some(sh_end) = shoff.checked_add(table_len) else {
+        return false;
+    };
+    if sh_end > data.len() as u64 {
+        return false;
+    }
+    let shoff = shoff as usize;
+    // Section field offsets follow the class layout (offset just
+    // before size, link just before info).
+    let o_off = layout.o_size.saturating_sub(layout.w_size);
+    let o_link = layout.o_info.saturating_sub(4);
+    let section_span = |entry: &[u8]| -> Option<(u64, u64)> {
+        let off = {
+            let mut padded = [0u8; 8];
+            padded[..layout.w_size].copy_from_slice(&entry[o_off..o_off + layout.w_size]);
+            u64::from_le_bytes(padded)
+        };
+        let len = {
+            let mut padded = [0u8; 8];
+            padded[..layout.w_size]
+                .copy_from_slice(&entry[layout.o_size..layout.o_size + layout.w_size]);
+            u64::from_le_bytes(padded)
+        };
+        let end = off.checked_add(len)?;
+        (end <= data.len() as u64).then_some((off, len))
+    };
+    let mut found_dynsym = false;
+    for index in 0..shnum {
+        let at = shoff + index.saturating_mul(layout.shdr);
+        let Some(entry) = data.get(at..at + layout.shdr) else {
+            return false;
+        };
+        if u32::from_le_bytes(entry[4..8].try_into().unwrap()) != elf::SHT_DYNSYM {
+            continue;
+        }
+        let Some(_) = section_span(entry) else {
+            return false;
+        };
+        let link = u32::from_le_bytes(entry[o_link..o_link + 4].try_into().unwrap()) as usize;
+        if link >= shnum {
+            return false;
+        }
+        let linked = shoff + link.saturating_mul(layout.shdr);
+        let Some(linked) = data.get(linked..linked + layout.shdr) else {
+            return false;
+        };
+        let Some(_) = section_span(linked) else {
+            return false;
+        };
+        found_dynsym = true;
+        break;
+    }
+    // The first dynamic symbol table and its strings are inside the
+    // data exactly when the walk's bytes are; without one, a dynamic
+    // segment may still carry exports the section-driven walk misses.
+    if found_dynsym {
+        true
+    } else {
+        !has_dynamic_segment
+    }
+}
+
+/// Read the leading `[0, min(file_len, MAX_BOUNDED_PROOF_BYTES))`
+/// prefix of `file` for a bounded proof. The bounds probe runs first
+/// through the same reader, so over-cap tables and non-ELF files
+/// refuse with their named reasons before any large retention; past
+/// the probe the retention is one bounded read in 1 MiB chunks.
+/// Short reads loop; a clean EOF before the retention ends is a
+/// short-read error (the length moved under the read), and any read
+/// failure propagates. Never a mapping.
+#[cfg(feature = "identify")]
+pub(crate) fn read_capped_prefix(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    file_len: u64,
+) -> Result<Vec<u8>, String> {
+    let mut reader = reader;
+    let (bounds, _) = read_table_bounds_with(|bytes, offset| reader(file, bytes, offset), file_len);
+    bounds?;
+    let retain = file_len.min(MAX_BOUNDED_PROOF_BYTES);
+    let Ok(retain_usize) = usize::try_from(retain) else {
+        return Err("bounded retention does not fit usize".to_string());
+    };
+    let mut data = Vec::new();
+    data.try_reserve(retain_usize)
+        .map_err(|error| format!("cannot retain {retain} bytes for a bounded proof: {error}"))?;
+    let mut done = 0usize;
+    while done < retain_usize {
+        let want = (retain_usize - done).min(1024 * 1024);
+        data.resize(done + want, 0);
+        let mut at = done;
+        loop {
+            match reader(file, &mut data[at..done + want], at as u64) {
+                Ok(0) => {
+                    data.truncate(done);
+                    return Err(format!("short read: {done} of {retain} bytes"));
+                }
+                Ok(read) => {
+                    at += read;
+                    if at == done + want {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => {
+                    data.truncate(done);
+                    return Err(format!("read failed: {error}"));
+                }
+            }
+        }
+        done += want;
+    }
+    Ok(data)
 }
 
 /// File offsets of proven function entries: every `STT_FUNC` definition in
@@ -1782,6 +2105,18 @@ pub fn exports_matching(
     ElfSnapshot::read(file)?.exports_matching(wanted)
 }
 
+/// [`exports_matching`] that retains at most [`MAX_BOUNDED_PROOF_BYTES`].
+/// Returns the matches plus whether the answer is authoritative: under
+/// `false` a miss is unproven, never a negative, while found matches
+/// stay sound positives from real bytes. Never a mapping.
+pub fn exports_matching_bounded(
+    file: &std::fs::File,
+    wanted: &[&str],
+) -> Result<(Vec<(String, u64)>, bool), String> {
+    let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
+    Ok((snapshot.exports_matching(wanted)?, authoritative))
+}
+
 /// DT_NEEDED library names of an ELF object, in dynamic-section order.
 /// Parsed from a read-only mapping with the same classification and
 /// segment-range validation as the export queries, so corrupt headers
@@ -1866,13 +2201,31 @@ pub fn symbol_file_offset(file: &std::fs::File, name: &str) -> Result<Option<u64
         .map(|fact| fact.file_offset))
 }
 
+/// [`symbol_file_offset`] that retains at most [`MAX_BOUNDED_PROOF_BYTES`].
+/// Returns the offset plus whether the answer is authoritative: under
+/// `false` a miss is unproven, never a negative, while a found offset
+/// stays a sound translation from validated headers. Never a mapping.
+pub fn symbol_file_offset_bounded(
+    file: &std::fs::File,
+    name: &str,
+) -> Result<(Option<u64>, bool), String> {
+    let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
+    Ok((
+        snapshot.defined_symbol(name)?.map(|fact| fact.file_offset),
+        authoritative,
+    ))
+}
+
 /// File offset of the ELF entry point, or `Ok(None)` when no loaded segment
 /// covers it. Lets a statically linked observer attach its self-probe to its
 /// own entry point when there is no libc mapping to borrow (the entry point
 /// itself never runs during the check — the probe is dropped immediately —
 /// so this only proves attach works, exactly like the libc-anchored probe).
+/// Reads through the bounded snapshot: the entry translation is pure
+/// arithmetic over validated segments, so a retained prefix answers it
+/// exactly.
 pub fn entry_file_offset(file: &std::fs::File) -> Result<Option<u64>, String> {
-    let snapshot = ElfSnapshot::read(file)?;
+    let (snapshot, _) = ElfSnapshot::read_bounded(file)?;
     let object = parse(&snapshot.data)?;
     Ok(file_offset(&object, object.entry()))
 }

@@ -2,9 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use object::elf;
 use p11scope_manifest::elf::{
-    ElfAbi, ElfSnapshot, entry_file_offset, exports_matching, needed_libraries, read_export_facts,
-    read_export_facts_bounded, read_table_bounds_with, symbol_file_offset,
-    table_bounds_from_header,
+    ElfAbi, ElfSnapshot, entry_file_offset, exports_matching, exports_matching_bounded,
+    needed_libraries, read_export_facts, read_export_facts_bounded, read_table_bounds_with,
+    symbol_file_offset, symbol_file_offset_bounded, table_bounds_from_header,
 };
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
@@ -2581,9 +2581,7 @@ fn bounds_probe_propagates_section_table_io_errors() {
     // straight into mapping the unreadable pages).
     let reader = scripted_probe_reader(
         &bytes,
-        |offset, _| {
-            (offset >= shoff).then(|| std::io::Error::other("EIO"))
-        },
+        |offset, _| (offset >= shoff).then(|| std::io::Error::other("EIO")),
         0,
         false,
     );
@@ -3198,5 +3196,88 @@ fn dynamic_name_total_stays_bounded() {
     assert!(
         error.contains("1048576"),
         "the refusal names the total bound: {error}"
+    );
+}
+
+#[test]
+fn bounded_snapshot_variants_agree_with_legacy_on_small_files() {
+    let d = tmp("elf-bounded-parity");
+    let provider = cc_so(&d, "provider", provider_source());
+    for path in [provider, PathBuf::from("/proc/self/exe")] {
+        let file = std::fs::File::open(&path).unwrap();
+        let legacy = ElfSnapshot::read(&file).unwrap();
+        let (bounded, authoritative) = ElfSnapshot::read_bounded(&file).unwrap();
+        assert!(authoritative, "{path:?}: whole bytes stay authoritative");
+        assert_eq!(bounded.abi(), legacy.abi(), "{path:?}");
+        assert_eq!(bounded.interpreter(), legacy.interpreter(), "{path:?}");
+        assert_eq!(
+            format!("{:?}", bounded.table_bounds()),
+            format!("{:?}", legacy.table_bounds()),
+            "{path:?}"
+        );
+        for probe in [0u64, 1, 0x1000, 0x10000] {
+            assert_eq!(
+                bounded.is_executable_offset(probe),
+                legacy.is_executable_offset(probe),
+                "{path:?} at {probe:#x}"
+            );
+        }
+        let wanted = ["C_GetFunctionList", "C_Sign"];
+        assert_eq!(
+            exports_matching_bounded(&file, &wanted).unwrap(),
+            (exports_matching(&file, &wanted).unwrap(), true),
+            "{path:?}"
+        );
+        assert_eq!(
+            symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap(),
+            (
+                symbol_file_offset(&file, "C_GetFunctionList").unwrap(),
+                true
+            ),
+            "{path:?}"
+        );
+        assert_eq!(
+            symbol_file_offset_bounded(&file, "C_NotThere").unwrap().0,
+            None,
+            "{path:?}: a miss stays a miss"
+        );
+    }
+}
+
+#[test]
+fn bounded_snapshot_proves_a_fifty_gigabyte_prefix() {
+    let d = tmp("elf-bounded-50g");
+    let provider = cc_so(&d, "provider", provider_source());
+    let original = std::fs::read(&provider).unwrap();
+    let path = d.join("fifty.so");
+    std::fs::write(&path, &original).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(50 * 1024 * 1024 * 1024).unwrap();
+    drop(file);
+
+    // Fifty gibibytes complete on bounded memory: the tables land
+    // early, so every bounded query answers authoritatively from the
+    // prefix — and the legacy entry query (migrated inside) too.
+    let file = std::fs::File::open(&path).unwrap();
+    let wanted = ["C_GetFunctionList"];
+    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    assert!(authoritative);
+    assert_eq!(exports.len(), 1);
+    assert_eq!(exports[0].0, "C_GetFunctionList");
+    let (symbol, authoritative) = symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap();
+    assert!(authoritative);
+    assert_eq!(symbol, Some(exports[0].1));
+    let (missing, authoritative) = symbol_file_offset_bounded(&file, "C_NotThere").unwrap();
+    assert!(authoritative);
+    assert_eq!(missing, None);
+    let legacy = std::fs::File::open(&provider).unwrap();
+    assert_eq!(
+        entry_file_offset(&file).unwrap(),
+        entry_file_offset(&legacy).unwrap(),
+        "the entry translation is pure arithmetic over validated segments"
     );
 }

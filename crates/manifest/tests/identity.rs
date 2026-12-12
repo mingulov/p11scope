@@ -4,8 +4,8 @@ use object::elf;
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
 use p11scope_manifest::identity::{
     IdentityKind, KernelSelfMappingProbe, MappingFileKey, SelfMappedFallback, UnboundedProbeBudget,
-    identify, inspect_file, inspect_file_with_reader_exporting, open_object,
-    self_mapped_fallback_detailed,
+    identify, inspect_file, inspect_file_with_reader_bounded, inspect_file_with_reader_exporting,
+    open_object, self_mapped_fallback_detailed,
 };
 use p11scope_manifest::maps::{Device, ObjectKey, executable_file_keys, parse_maps};
 use std::os::unix::fs::FileExt as _;
@@ -592,4 +592,256 @@ fn self_mapped_fallback_reports_inconclusive_on_stat_errors() {
         SelfMappedFallback::Inconclusive,
         "a statable file decides (agree or split), never inconclusive"
     );
+}
+
+/// Fifty gibibytes, sparse: the hostile shape is a valid ELF header
+/// over a file no observer could retain whole.
+const FIFTY_GIB: u64 = 50 * 1024 * 1024 * 1024;
+
+/// Retention bound mirrored from the crate: the exact-note tests pin
+/// this value, so a drift fails loudly here instead of silently.
+const RETENTION: u64 = 128 * 1024 * 1024;
+
+/// A positioned reader over `file` that counts every byte it serves.
+fn counting_reader<'a>(
+    file: &'a std::fs::File,
+    total: &'a std::cell::Cell<u64>,
+) -> impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize> + 'a {
+    move |_, bytes, offset| {
+        let read = file.read_at(bytes, offset)?;
+        total.set(total.get() + read as u64);
+        Ok(read)
+    }
+}
+
+/// Probe bytes the bounds probe moves for `bytes` (complete header):
+/// 64 for the header, the section table when one is named, section 0
+/// for extended counts.
+fn probe_bytes_for(bytes: &[u8]) -> u64 {
+    let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap());
+    let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap());
+    let shentsize = u16::from_le_bytes(bytes[58..60].try_into().unwrap()) as u64;
+    let shnum = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as u64;
+    let mut total = 64u64;
+    if (phnum == 0xffff || shnum == 0) && shoff != 0 && shentsize == 64 {
+        total += 64;
+    }
+    if shoff != 0 && shnum > 0 {
+        total += shnum * shentsize;
+    }
+    total
+}
+
+#[test]
+fn bounded_inspect_caps_retention_with_an_exact_note() {
+    let d = tmpdir("identity-bounded-200m");
+    let so = cc_provider(&d, "provider.so");
+    let original = std::fs::read(&so).unwrap();
+    let probe = probe_bytes_for(&original);
+    let path = d.join("grown.so");
+    std::fs::write(&path, &original).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(200 * 1024 * 1024).unwrap();
+
+    let total = std::cell::Cell::new(0u64);
+    let bounded =
+        inspect_file_with_reader_bounded(&file, counting_reader(&file, &total), INSPECT_REGISTRY)
+            .unwrap();
+    // Retention is exact: the probe plus one capped prefix, and the
+    // note names both numbers (a raised, lowered, or removed cap
+    // changes one of them).
+    assert_eq!(
+        total.get(),
+        RETENTION + probe,
+        "the bounded proof moves the probe plus exactly one retention"
+    );
+    assert_eq!(bounded.file_len, 200 * 1024 * 1024);
+    assert_eq!(
+        bounded.inspected.identity.note.as_deref(),
+        Some("prefix proof only: 134217728 of 209715200 bytes retained; identity unproven"),
+        "the unavailable identity names the exact retention"
+    );
+    assert_eq!(bounded.inspected.identity.kind, IdentityKind::Unavailable);
+    assert!(!bounded.inspected.identity.reusable);
+    // The tables land early, so the exports answer from the prefix
+    // is authoritative — and the real export is a sound positive.
+    assert!(bounded.exports_authoritative);
+    assert_eq!(bounded.partial_reason(), None);
+    assert!(
+        bounded
+            .inspected
+            .exports
+            .iter()
+            .any(|(name, _)| name == "C_GetFunctionList"),
+        "the prefix proves the real export: {:?}",
+        bounded.inspected.exports
+    );
+}
+
+#[test]
+fn bounded_inspect_refuses_non_elf_before_any_retention() {
+    let d = tmpdir("identity-bounded-magic");
+    let path = d.join("magic-only.so");
+    std::fs::write(&path, [0x7fu8, b'E', b'L', b'F', 0, 0, 0, 0]).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(FIFTY_GIB).unwrap();
+
+    // ELF magic over zeros: the header probe refuses after its own
+    // 64 bytes, before any prefix retention starts.
+    let total = std::cell::Cell::new(0u64);
+    let error =
+        inspect_file_with_reader_bounded(&file, counting_reader(&file, &total), INSPECT_REGISTRY)
+            .expect_err("magic over zeros is not an ELF object");
+    assert!(
+        error.contains("not parseable"),
+        "the refusal names the format: {error}"
+    );
+    assert_eq!(
+        total.get(),
+        64,
+        "a refused file moves only the header probe"
+    );
+}
+
+#[test]
+fn bounded_inspect_proves_a_fifty_gigabyte_prefix() {
+    let d = tmpdir("identity-bounded-50g");
+    let so = cc_provider(&d, "provider.so");
+    let original = std::fs::read(&so).unwrap();
+    let path = d.join("fifty.so");
+    std::fs::write(&path, &original).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(FIFTY_GIB).unwrap();
+
+    // The hostile shape completes on bounded memory: the tables land
+    // early, so the prefix proves the export authoritatively while
+    // the identity stays honestly unavailable.
+    let total = std::cell::Cell::new(0u64);
+    let bounded =
+        inspect_file_with_reader_bounded(&file, counting_reader(&file, &total), INSPECT_REGISTRY)
+            .unwrap();
+    assert_eq!(bounded.file_len, FIFTY_GIB);
+    assert_eq!(
+        bounded.inspected.identity.note.as_deref(),
+        Some("prefix proof only: 134217728 of 53687091200 bytes retained; identity unproven"),
+    );
+    assert!(bounded.exports_authoritative);
+    assert!(
+        bounded
+            .inspected
+            .exports
+            .iter()
+            .any(|(name, _)| name == "C_GetFunctionList"),
+        "the fifty-gigabyte prefix proves the real export"
+    );
+    assert!(
+        total.get() <= RETENTION + 2 * 1024 * 1024,
+        "fifty gibibytes in, ~one retention out: {}",
+        total.get()
+    );
+}
+
+#[test]
+fn bounded_inspect_marks_sectionless_dynamic_files_partial() {
+    let d = tmpdir("identity-bounded-sectionless");
+    let so = cc_provider(&d, "provider.so");
+    let mut bytes = std::fs::read(&so).unwrap();
+    // Drop the section table from the header: the parser still sees
+    // the segments (notes, dynamic) but no dynamic symbol table.
+    bytes[40..48].copy_from_slice(&0u64.to_le_bytes());
+    bytes[60..62].copy_from_slice(&0u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&0u16.to_le_bytes());
+    let path = d.join("sectionless.so");
+    std::fs::write(&path, &bytes).unwrap();
+
+    let file = open_object(&path).unwrap();
+    let legacy = inspect_file_with_reader_exporting(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        INSPECT_REGISTRY,
+    )
+    .unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        INSPECT_REGISTRY,
+    )
+    .unwrap();
+    // Same bytes, same identity — but the empty exports answer is
+    // partial (the section-driven walk cannot see segment-side
+    // dynamic symbols), never a negative.
+    assert_eq!(bounded.inspected.identity, legacy.identity);
+    assert!(bounded.inspected.exports.is_empty());
+    assert!(
+        !bounded.exports_authoritative,
+        "a section-less dynamic file proves no exports negative"
+    );
+    assert_eq!(
+        bounded.partial_reason().as_deref(),
+        Some(
+            "whole bytes retained but no dynamic symbol table found in them; \
+             segment-side exports are unproven"
+        ),
+    );
+}
+
+#[test]
+fn bounded_inspect_matches_legacy_on_small_files() {
+    let d = tmpdir("identity-bounded-parity");
+    let so = cc_provider(&d, "provider.so");
+    for path in [so, PathBuf::from("/proc/self/exe")] {
+        let file = open_object(&path).unwrap();
+        let legacy = inspect_file_with_reader_exporting(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            INSPECT_REGISTRY,
+        )
+        .unwrap();
+        let bounded = inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            INSPECT_REGISTRY,
+        )
+        .unwrap();
+        assert_eq!(bounded.inspected.identity, legacy.identity, "{path:?}");
+        assert_eq!(bounded.inspected.abi, legacy.abi, "{path:?}");
+        assert_eq!(
+            bounded.inspected.executable_ranges, legacy.executable_ranges,
+            "{path:?}"
+        );
+        assert_eq!(bounded.inspected.exports, legacy.exports, "{path:?}");
+        assert_eq!(
+            bounded.inspected.getter_present, legacy.getter_present,
+            "{path:?}"
+        );
+        assert_eq!(
+            bounded.inspected.witness_fault, legacy.witness_fault,
+            "{path:?}"
+        );
+        assert_eq!(
+            bounded.inspected.function_starts, legacy.function_starts,
+            "{path:?}"
+        );
+        assert_eq!(
+            bounded.exports_authoritative, !legacy.witness_fault,
+            "{path:?}"
+        );
+        assert_eq!(
+            bounded.partial_reason().is_none(),
+            bounded.exports_authoritative,
+            "{path:?}"
+        );
+    }
 }

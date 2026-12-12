@@ -1,7 +1,7 @@
 {
   "generated": {
-    "from_sha": "bf502e5453a5b825cb876a442792e0e831160303",
-    "utc": "2026-12-11T19:41:15Z",
+    "from_sha": "6129a7c3bd7055b53f4b010d323562de714ec36e",
+    "utc": "2026-12-12T04:21:17Z",
     "guards": 800,
     "counts": {
       "killed": 315,
@@ -86,12 +86,12 @@
       "lineno": 1197,
       "fingerprint": "31813ebea707"
     },
-    "matrix_fixture_transcription_matches_source:call:require:ad0ec9714abe:0": {
+    "matrix_fixture_transcription_matches_source.defines:call:require:a3c850a8c7ec:0": {
       "status": "KILLED",
       "routing": "lane-owned",
-      "func": "matrix_fixture_transcription_matches_source",
+      "func": "matrix_fixture_transcription_matches_source.defines",
       "lineno": 1222,
-      "fingerprint": "ad0ec9714abe"
+      "fingerprint": "a3c850a8c7ec"
     },
     "matrix_fixture_transcription_matches_source:call:require:cd6ad1922850:0": {
       "status": "KILLED",
@@ -114,12 +114,12 @@
       "lineno": 1277,
       "fingerprint": "d150ca611f51"
     },
-    "matrix_fixture_transcription_matches_source:call:require:835ecba1b212:0": {
+    "matrix_fixture_transcription_matches_source.pinned_line:call:require:4d070252f12f:0": {
       "status": "KILLED",
       "routing": "lane-owned",
-      "func": "matrix_fixture_transcription_matches_source",
+      "func": "matrix_fixture_transcription_matches_source.pinned_line",
       "lineno": 1287,
-      "fingerprint": "835ecba1b212"
+      "fingerprint": "4d070252f12f"
     },
     "matrix_fixture_transcription_matches_source:call:require:3c18ebde4cd3:0": {
       "status": "KILLED",
@@ -611,19 +611,19 @@
       "lineno": 3389,
       "fingerprint": "9e0083ba48d7"
     },
-    "exact_profile_v3_selection:call:uint:9c04b4de92e7:0": {
+    "exact_profile_v3_selection.module_ref:call:uint:de6ac2557f5a:0": {
       "status": "SURVIVOR",
       "routing": "platform",
-      "func": "exact_profile_v3_selection",
+      "func": "exact_profile_v3_selection.module_ref",
       "lineno": 3393,
-      "fingerprint": "9c04b4de92e7"
+      "fingerprint": "de6ac2557f5a"
     },
-    "exact_profile_v3_selection:call:require:5ac8e61d301f:0": {
+    "exact_profile_v3_selection.module_ref:call:require:92e3e6b1bffd:0": {
       "status": "KILLED",
       "routing": "platform",
-      "func": "exact_profile_v3_selection",
+      "func": "exact_profile_v3_selection.module_ref",
       "lineno": 3394,
-      "fingerprint": "5ac8e61d301f"
+      "fingerprint": "92e3e6b1bffd"
     },
     "exact_profile_v3_selection:call:require:d92a0e015298:0": {
       "status": "SURVIVOR",
@@ -4188,12 +4188,12 @@
       "lineno": 5842,
       "fingerprint": "3ed5c6dc38c3"
     },
-    "version_canary_scan_shape:call:require:7ded342353db:0": {
+    "version_canary_scan_shape.anchored:call:require:77040887cd71:0": {
       "status": "KILLED",
       "routing": "lane-owned",
-      "func": "version_canary_scan_shape",
+      "func": "version_canary_scan_shape.anchored",
       "lineno": 5848,
-      "fingerprint": "7ded342353db"
+      "fingerprint": "77040887cd71"
     },
     "version_canary_scan_shape:call:require:bda2ab153386:0": {
       "status": "KILLED",
@@ -4300,12 +4300,12 @@
       "lineno": 5960,
       "fingerprint": "9ad7fe08eb24"
     },
-    "exact_canary_surface_records:call:require:2653c48475a6:0": {
+    "exact_canary_surface_records.take:call:require:e94170caa601:0": {
       "status": "KILLED",
       "routing": "lane-owned",
-      "func": "exact_canary_surface_records",
+      "func": "exact_canary_surface_records.take",
       "lineno": 5977,
-      "fingerprint": "2653c48475a6"
+      "fingerprint": "e94170caa601"
     },
     "exact_canary_surface_records:call:take:2291edc3b13c:0": {
       "status": "KILLED",

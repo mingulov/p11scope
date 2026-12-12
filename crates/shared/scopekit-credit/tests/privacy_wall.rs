@@ -2,10 +2,12 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! One privacy harness for both views of the wall. Each case compiles
 //! with the pinned `rustc` under `--error-format=json` and asserts
-//! EXACTLY ONE error with the exact expected code and primary span
-//! (file plus covered source text). A widened visibility compiles the
-//! probe (zero errors); a cascaded second error breaks the count; a
-//! wrong expectation breaks the code or span match. The doc-tests on
+//! EXACTLY ONE error with the exact expected code and primary span:
+//! file name plus every coordinate (byte, line, column, start and end)
+//! plus the covered source text. Moving the offending expression by a
+//! byte or a line breaks the coordinates, so the expectations below
+//! are position-pinned; a widened visibility compiles the probe (zero
+//! errors); a cascaded second error breaks the count. The doc-tests on
 //! [`Table`](crate::Table) and [`Metered`](crate::Metered) illustrate
 //! the same failures but prove nothing: rustdoc ignores the error-code
 //! labels on stable, so only this harness checks codes.
@@ -393,6 +395,10 @@ struct Span {
     file: String,
     start: usize,
     end: usize,
+    line_start: usize,
+    column_start: usize,
+    line_end: usize,
+    column_end: usize,
 }
 
 struct Diag {
@@ -447,6 +453,10 @@ fn diagnostics_of(case: &str, text: &str) -> Vec<Diag> {
                     file: text_of("file_name"),
                     start: num_of("byte_start"),
                     end: num_of("byte_end"),
+                    line_start: num_of("line_start"),
+                    column_start: num_of("column_start"),
+                    line_end: num_of("line_end"),
+                    column_end: num_of("column_end"),
                 },
                 field("is_primary").as_bool().unwrap_or(false),
             ));
@@ -492,18 +502,98 @@ fn summarize(errors: &[&Diag]) -> String {
         .join(" | ")
 }
 
+/// The pinned expectation for one case: error code plus the primary
+/// span's file name, every coordinate, and covered text. Absolute
+/// paths are not portable across checkouts, so the file matches by
+/// suffix; everything else compares exactly.
+struct Expected {
+    code: &'static str,
+    file: &'static str,
+    text: &'static str,
+    byte_start: usize,
+    byte_end: usize,
+    line_start: usize,
+    column_start: usize,
+    line_end: usize,
+    column_end: usize,
+}
+
+/// The error itself must match: code, then the primary span's file,
+/// every coordinate, then the covered text. Coordinates come before
+/// text so a moved expression fails on position even where the text
+/// alone would still match.
+fn assert_error_matches(case: &str, error: &Diag, expected: &Expected) {
+    assert_eq!(
+        error.code.as_deref(),
+        Some(expected.code),
+        "{case}: code is {:?}, want {}",
+        error.code,
+        expected.code,
+    );
+    let primary = error
+        .spans
+        .iter()
+        .find(|(_, primary)| *primary)
+        .map(|(span, _)| span)
+        .unwrap_or_else(|| panic!("{case}: the one error has no primary span"));
+    assert!(
+        primary.file.ends_with(expected.file),
+        "{case}: span file is {}, want suffix {}",
+        primary.file,
+        expected.file
+    );
+    assert_eq!(
+        primary.start, expected.byte_start,
+        "{case}: byte_start is {}, want {}",
+        primary.start, expected.byte_start
+    );
+    assert_eq!(
+        primary.end, expected.byte_end,
+        "{case}: byte_end is {}, want {}",
+        primary.end, expected.byte_end
+    );
+    assert_eq!(
+        primary.line_start, expected.line_start,
+        "{case}: line_start is {}, want {}",
+        primary.line_start, expected.line_start
+    );
+    assert_eq!(
+        primary.column_start, expected.column_start,
+        "{case}: column_start is {}, want {}",
+        primary.column_start, expected.column_start
+    );
+    assert_eq!(
+        primary.line_end, expected.line_end,
+        "{case}: line_end is {}, want {}",
+        primary.line_end, expected.line_end
+    );
+    assert_eq!(
+        primary.column_end, expected.column_end,
+        "{case}: column_end is {}, want {}",
+        primary.column_end, expected.column_end
+    );
+    let bytes = std::fs::read(&primary.file)
+        .unwrap_or_else(|e| panic!("{case}: cannot read {}: {e}", primary.file));
+    let covered = bytes.get(primary.start..primary.end).unwrap_or_else(|| {
+        panic!(
+            "{case}: span {}..{} out of bounds in {}",
+            primary.start, primary.end, primary.file
+        )
+    });
+    assert_eq!(
+        covered,
+        expected.text.as_bytes(),
+        "{case}: span covers {:?}, want {:?}",
+        String::from_utf8_lossy(covered),
+        expected.text
+    );
+}
+
 /// The whole proof in one assert: the run failed with exactly one
-/// spanned error, carrying `expected_code`, whose primary span sits in
-/// `expected_file` and covers exactly `expected_text`. The abort
-/// trailer's own error count is cross-checked, so even a spanless
-/// second error trips the case.
-fn assert_single_error(
-    case: &str,
-    output: &Output,
-    expected_code: &str,
-    expected_file: &str,
-    expected_text: &str,
-) {
+/// spanned error, and that error matches. The abort trailer's own
+/// error count is cross-checked, so even a spanless second error
+/// trips the case.
+fn assert_single_error(case: &str, output: &Output, expected: &Expected) {
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     if output.status.success() {
@@ -541,36 +631,7 @@ fn assert_single_error(
         ["1"],
         "{case}: abort trailer must count exactly one error: {abort_count:?}"
     );
-    let error = real[0];
-    assert_eq!(
-        error.code.as_deref(),
-        Some(expected_code),
-        "{case}: code is {:?}, want {expected_code}: {}",
-        error.code,
-        summarize(&real)
-    );
-    let primary = error
-        .spans
-        .iter()
-        .find(|(_, primary)| *primary)
-        .map(|(span, _)| span)
-        .unwrap_or_else(|| panic!("{case}: the one error has no primary span"));
-    assert!(
-        primary.file.ends_with(expected_file),
-        "{case}: span file is {}, want suffix {expected_file}",
-        primary.file
-    );
-    let bytes = std::fs::read(&primary.file)
-        .unwrap_or_else(|e| panic!("{case}: cannot read {}: {e}", primary.file));
-    let covered = bytes
-        .get(primary.start..primary.end)
-        .unwrap_or_else(|| panic!("{case}: span out of bounds: {}", summarize(&real)));
-    assert_eq!(
-        covered,
-        expected_text.as_bytes(),
-        "{case}: span covers {:?}, want {expected_text:?}",
-        String::from_utf8_lossy(covered)
-    );
+    assert_error_matches(case, real[0], expected);
 }
 
 // ---------------------------------------------------------------------------
@@ -630,6 +691,87 @@ const EXTERNAL_TABLE: &str = "use scopekit_credit::Table;\nfn evil<C: Table>(tab
 const EXTERNAL_FIELD: &str = "use scopekit_credit::Metered;\nfn evil(table: &Metered<Vec<u8>>) {\n    let _ = table.inner;\n}\n";
 const EXTERNAL_MODULE: &str = "use scopekit_credit::metered::inner;\nfn evil() {}\n";
 
+/// Pinned primary spans, captured from the pinned rustc. Any move of
+/// the offending expression (or any edit above it) changes these and
+/// goes red; refresh them from a failing run's `is ...` lines.
+const EXPECT_FIELD: Expected = Expected {
+    code: "E0616",
+    file: "probe.rs",
+    text: "0",
+    byte_start: 741,
+    byte_end: 742,
+    line_start: 16,
+    column_start: 17,
+    line_end: 16,
+    column_end: 18,
+};
+const EXPECT_VISITS: Expected = Expected {
+    code: "E0603",
+    file: "probe.rs",
+    text: "Visits",
+    byte_start: 936,
+    byte_end: 942,
+    line_start: 23,
+    column_start: 40,
+    line_end: 23,
+    column_end: 46,
+};
+const EXPECT_DRIVE: Expected = Expected {
+    code: "E0603",
+    file: "probe.rs",
+    text: "drive",
+    byte_start: 1163,
+    byte_end: 1168,
+    line_start: 31,
+    column_start: 19,
+    line_end: 31,
+    column_end: 24,
+};
+const EXPECT_TABLE: Expected = Expected {
+    code: "E0599",
+    file: "probe.rs",
+    text: "scan_iter",
+    byte_start: 1478,
+    byte_end: 1487,
+    line_start: 41,
+    column_start: 19,
+    line_end: 41,
+    column_end: 28,
+};
+const EXPECT_EXTERNAL_TABLE: Expected = Expected {
+    code: "E0599",
+    file: "external_table.rs",
+    text: "scan_iter",
+    byte_start: 77,
+    byte_end: 86,
+    line_start: 3,
+    column_start: 19,
+    line_end: 3,
+    column_end: 28,
+};
+const EXPECT_EXTERNAL_FIELD: Expected = Expected {
+    code: "E0616",
+    file: "external_field.rs",
+    text: "inner",
+    byte_start: 84,
+    byte_end: 89,
+    line_start: 3,
+    column_start: 19,
+    line_end: 3,
+    column_end: 24,
+};
+const EXPECT_EXTERNAL_MODULE: Expected = Expected {
+    code: "E0603",
+    file: "external_module.rs",
+    text: "metered",
+    byte_start: 21,
+    byte_end: 28,
+    line_start: 1,
+    column_start: 22,
+    line_end: 1,
+    column_end: 29,
+};
+
 /// Compile one external snippet against the fresh rlib. Returns the
 /// output plus the scratch dir: the span file must stay readable
 /// until the case has asserted, so the caller cleans up.
@@ -653,81 +795,45 @@ fn compile_external(case: &str, source: &str) -> (Output, PathBuf) {
 #[test]
 fn wall_refuses_the_wrapper_field() {
     let output = compile_in_crate("scopekit_probe_field");
-    assert_single_error("scopekit_probe_field", &output, "E0616", "probe.rs", "0");
+    assert_single_error("scopekit_probe_field", &output, &EXPECT_FIELD);
 }
 
 #[test]
 fn wall_refuses_the_visit_driver_type() {
     let output = compile_in_crate("scopekit_probe_visits");
-    assert_single_error(
-        "scopekit_probe_visits",
-        &output,
-        "E0603",
-        "probe.rs",
-        "Visits",
-    );
+    assert_single_error("scopekit_probe_visits", &output, &EXPECT_VISITS);
 }
 
 #[test]
 fn wall_refuses_the_paid_loop_driver() {
     let output = compile_in_crate("scopekit_probe_drive");
-    assert_single_error(
-        "scopekit_probe_drive",
-        &output,
-        "E0603",
-        "probe.rs",
-        "drive",
-    );
+    assert_single_error("scopekit_probe_drive", &output, &EXPECT_DRIVE);
 }
 
 #[test]
 fn wall_refuses_raw_iteration_through_the_bound() {
     let output = compile_in_crate("scopekit_probe_table");
-    assert_single_error(
-        "scopekit_probe_table",
-        &output,
-        "E0599",
-        "probe.rs",
-        "scan_iter",
-    );
+    assert_single_error("scopekit_probe_table", &output, &EXPECT_TABLE);
 }
 
 #[test]
 fn external_table_has_no_raw_iteration() {
     let (output, scratch) = compile_external("external_table", EXTERNAL_TABLE);
-    assert_single_error(
-        "external_table",
-        &output,
-        "E0599",
-        "external_table.rs",
-        "scan_iter",
-    );
+    assert_single_error("external_table", &output, &EXPECT_EXTERNAL_TABLE);
     std::fs::remove_dir_all(&scratch).ok();
 }
 
 #[test]
 fn external_crate_cannot_touch_the_field() {
     let (output, scratch) = compile_external("external_field", EXTERNAL_FIELD);
-    assert_single_error(
-        "external_field",
-        &output,
-        "E0616",
-        "external_field.rs",
-        "inner",
-    );
+    assert_single_error("external_field", &output, &EXPECT_EXTERNAL_FIELD);
     std::fs::remove_dir_all(&scratch).ok();
 }
 
 #[test]
 fn external_crate_cannot_name_the_module() {
     let (output, scratch) = compile_external("external_module", EXTERNAL_MODULE);
-    assert_single_error(
-        "external_module",
-        &output,
-        "E0603",
-        "external_module.rs",
-        "metered",
-    );
+    assert_single_error("external_module", &output, &EXPECT_EXTERNAL_MODULE);
     std::fs::remove_dir_all(&scratch).ok();
 }
 
@@ -811,5 +917,66 @@ mod json_tests {
         }
         let deep = "[".repeat(100);
         assert!(JsonParser::parse(&deep).is_err());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Standing negative controls: shifted coordinates must be rejected.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod controls {
+    use super::{EXPECT_FIELD, assert_error_matches, diagnostics_of};
+
+    /// A real probe_field error line. If probe.rs moves, the sanity
+    /// test below goes red: refresh this line and EXPECT_FIELD together.
+    const GOLDEN_FIELD: &str = r#"{"$message_type":"diagnostic","message":"field `0` of struct `Inner` is private","code":{"code":"E0616","explanation":"Attempted to access a private field on a struct.\n\nErroneous code example:\n\n```compile_fail,E0616\nmod some_module {\n    pub struct Foo {\n        x: u32, // So `x` is private in here.\n    }\n\n    impl Foo {\n        pub fn new() -> Foo { Foo { x: 0 } }\n    }\n}\n\nlet f = some_module::Foo::new();\nprintln!(\"{}\", f.x); // error: field `x` of struct `some_module::Foo` is private\n```\n\nIf you want to access this field, you have two options:\n\n1) Set the field public:\n\n```\nmod some_module {\n    pub struct Foo {\n        pub x: u32, // `x` is now public.\n    }\n\n    impl Foo {\n        pub fn new() -> Foo { Foo { x: 0 } }\n    }\n}\n\nlet f = some_module::Foo::new();\nprintln!(\"{}\", f.x); // ok!\n```\n\n2) Add a getter function:\n\n```\nmod some_module {\n    pub struct Foo {\n        x: u32, // So `x` is still private in here.\n    }\n\n    impl Foo {\n        pub fn new() -> Foo { Foo { x: 0 } }\n\n        // We create the getter function here:\n        pub fn get_x(&self) -> &u32 { &self.x }\n    }\n}\n\nlet f = some_module::Foo::new();\nprintln!(\"{}\", f.get_x()); // ok!\n```\n"},"level":"error","spans":[{"file_name":"/home/user/src/m/p11scope-ws/p11scope/.worktrees/v081-x6-credit-api/crates/shared/scopekit-credit/src/metered/probe.rs","byte_start":741,"byte_end":742,"line_start":16,"line_end":16,"column_start":17,"column_end":18,"is_primary":true,"text":[{"text":"    table.inner.0.len()","highlight_start":17,"highlight_end":18}],"label":"private field","suggested_replacement":null,"suggestion_applicability":null,"expansion":null}],"children":[],"rendered":"error[E0616]: field `0` of struct `Inner` is private\n  --> /home/user/src/m/p11scope-ws/p11scope/.worktrees/v081-x6-credit-api/crates/shared/scopekit-credit/src/metered/probe.rs:16:17\n   |\n16 |     table.inner.0.len()\n   |                 ^ private field\n\n"}"#;
+    /// The golden parsed, with its file rewritten to this checkout's
+    /// probe.rs (the captured absolute path is not portable).
+    fn golden_diag(line: &str) -> super::Diag {
+        let mut diags = diagnostics_of("control", line);
+        assert_eq!(diags.len(), 1);
+        let mut diag = diags.pop().expect("one diag");
+        let here = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("metered")
+            .join("probe.rs");
+        diag.spans[0].0.file = here.display().to_string();
+        diag
+    }
+
+    /// Calibration: the unshifted golden matches. A red here means
+    /// probe.rs moved and the golden plus EXPECT_FIELD need a joint
+    /// refresh — not that the wall broke.
+    #[test]
+    fn golden_matches_current_expectations() {
+        let diag = golden_diag(GOLDEN_FIELD);
+        assert_error_matches("control-sanity", &diag, &EXPECT_FIELD);
+    }
+
+    /// One byte right: byte coordinates must reject.
+    #[test]
+    #[should_panic(expected = "byte_start is")]
+    fn control_byte_shift_is_rejected() {
+        let shifted = GOLDEN_FIELD.replace(
+            "\"byte_start\":741,\"byte_end\":742",
+            "\"byte_start\":742,\"byte_end\":743",
+        );
+        assert!(shifted != GOLDEN_FIELD, "shift must apply");
+        let diag = golden_diag(&shifted);
+        assert_error_matches("control-byte", &diag, &EXPECT_FIELD);
+    }
+
+    /// One line down: line coordinates must reject.
+    #[test]
+    #[should_panic(expected = "line_start is")]
+    fn control_line_shift_is_rejected() {
+        let shifted = GOLDEN_FIELD.replace(
+            "\"line_start\":16,\"line_end\":16",
+            "\"line_start\":17,\"line_end\":17",
+        );
+        assert!(shifted != GOLDEN_FIELD, "shift must apply");
+        let diag = golden_diag(&shifted);
+        assert_error_matches("control-line", &diag, &EXPECT_FIELD);
     }
 }

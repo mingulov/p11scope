@@ -8,14 +8,26 @@
 //! and `via` (`sink:<callee>` for the shared atomic path, `allow:<id>` for
 //! an allowlisted write). `[[allow]]` entries carry `id`, `lang`, `file`,
 //! `function`, `shape` (scanner-derived shape string), `rhs` (expected
-//! right-hand-side descriptor) and a one-line `reason`. Every allow entry
-//! must be consumed by at least one real site; stale entries fail.
+//! right-hand-side descriptor), a `role` from the fixed taxonomy below,
+//! and a one-line `reason`. Every allow entry must be consumed by at
+//! least one real site; stale entries fail.
+//!
+//! Roles: `owned` (exactly one writer by construction: this-thread keys,
+//! single-owner leases, single-threaded walks, guards that withhold
+//! contenders), `claimed` (exactly one writer by atomic protocol:
+//! CAS-claim/seqlock winners), `idempotent` (every writer stores the same
+//! value), `last-wins` (any racing value is acceptable: diagnostics,
+//! proof observations, best-effort extrema).
 
 use std::collections::BTreeSet;
 
 use super::{Site, read_source, repo_root};
 
 const TABLE_PATH: &str = "tests/bpf_atomic_sites.toml";
+
+/// Fixed allow-role taxonomy: a new role needs a loader change, so the
+/// report's role table can never silently gain a fifth bucket.
+pub const ALLOW_ROLES: &[&str] = &["owned", "claimed", "idempotent", "last-wins"];
 
 #[derive(Clone, Debug)]
 pub struct AllowEntry {
@@ -25,6 +37,7 @@ pub struct AllowEntry {
     pub function: String,
     pub shape: String,
     pub rhs: String,
+    pub role: String,
     pub reason: String,
 }
 
@@ -97,8 +110,14 @@ impl Allowlist {
                 function: get_string(table, "function", &format!("allow[{index}]")),
                 shape: get_string(table, "shape", &format!("allow[{index}]")),
                 rhs: get_string(table, "rhs", &format!("allow[{index}]")),
+                role: get_string(table, "role", &format!("allow[{index}]")),
                 reason: get_string(table, "reason", &format!("allow[{index}]")),
             };
+            assert!(
+                ALLOW_ROLES.contains(&entry.role.as_str()),
+                "{TABLE_PATH}: allow[{index}] bad role {:?}",
+                entry.role
+            );
             assert!(
                 entry.lang == "rust" || entry.lang == "c",
                 "{TABLE_PATH}: allow[{index}] bad lang"
@@ -173,6 +192,10 @@ impl Allowlist {
             .collect()
     }
 
+    pub fn roles(&self) -> BTreeSet<String> {
+        self.entries.iter().map(|entry| entry.role.clone()).collect()
+    }
+
     /// Empty records for RED controls: no allow entries, so every
     /// mutable map-value access in a snippet is a violation.
     pub fn empty() -> Self {
@@ -182,4 +205,12 @@ impl Allowlist {
             used: Vec::new(),
         }
     }
+}
+
+#[test]
+fn allow_roles_cover_taxonomy() {
+    let mut roles = Allowlist::load_lang("rust").roles();
+    roles.extend(Allowlist::load_lang("c").roles());
+    let expected: BTreeSet<String> = ALLOW_ROLES.iter().map(|role| role.to_string()).collect();
+    assert_eq!(roles, expected, "taxonomy drift: every role needs a witness");
 }

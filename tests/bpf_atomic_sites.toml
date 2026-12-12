@@ -96,6 +96,7 @@ file = "main.rs"
 function = "counter_add"
 shape = "method_write:write_volatile"
 rhs = "lit:1"
+role = "owned"
 reason = "per-CPU sticky health cell: each CPU writes only its own cell"
 
 [[allow]]
@@ -105,6 +106,7 @@ file = "main.rs"
 function = "counter_max"
 shape = "method_write:write_volatile"
 rhs = "lit:1"
+role = "owned"
 reason = "per-CPU sticky health cell: each CPU writes only its own cell"
 
 [[allow]]
@@ -114,6 +116,7 @@ file = "main.rs"
 function = "account_return"
 shape = "deref_member_store:stats.max_ns"
 rhs = "ident:delta"
+role = "last-wins"
 reason = "best-effort racy max on the ordinary path (documented in account_return)"
 [[allow]]
 id = "c-counter-bank-proof-unhealthy-cell"
@@ -122,6 +125,7 @@ file = "counter_bank_proof.c"
 function = "unhealthy"
 shape = "deref_store"
 rhs = "lit:1"
+role = "owned"
 reason = "per-CPU sticky health cell: each CPU writes only its own cell"
 
 [[allow]]
@@ -131,6 +135,7 @@ file = "counter_bank_timing.c"
 function = "unhealthy"
 shape = "deref_store"
 rhs = "lit:1"
+role = "owned"
 reason = "per-CPU sticky health cell: each CPU writes only its own cell"
 
 [[allow]]
@@ -140,6 +145,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_query_cover"
 shape = "member_store:ctl.failed"
 rhs = "lit:1"
+role = "idempotent"
 reason = "sticky failure flag: all writers store 1"
 
 [[allow]]
@@ -149,6 +155,7 @@ file = "image_bank_proof.c"
 function = "bank_write"
 shape = "member_store:record.state"
 rhs = "ident:IMG_POISONED"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -158,6 +165,7 @@ file = "image_bank_proof.c"
 function = "bank_write"
 shape = "member_store:record.exec_id"
 rhs = "ident:exec_id"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -167,6 +175,7 @@ file = "image_bank_proof.c"
 function = "bank_write"
 shape = "member_store:record.state"
 rhs = "ident:IMG_READY"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -176,6 +185,7 @@ file = "image_bank_proof.c"
 function = "bank_write"
 shape = "member_store:record.seq"
 rhs = "binop:+"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -185,6 +195,7 @@ file = "image_bank_proof.c"
 function = "bank_enter_fail"
 shape = "member_store:account.start_insert_errno"
 rhs = "ident:rc"
+role = "last-wins"
 reason = "last-wins diagnostic errno publish (any value is a true recent errno)"
 
 [[allow]]
@@ -194,6 +205,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_a"
 shape = "member_store:account.obs_cookie"
 rhs = "ident:observed"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -203,6 +215,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_a"
 shape = "member_store:account.obs_ip"
 rhs = "ident:ip"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -212,6 +225,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_a"
 shape = "member_store:account.stash_cookie"
 rhs = "ident:observed"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -221,6 +235,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_a"
 shape = "member_store:account.stash_ip"
 rhs = "ident:ip"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -230,6 +245,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_b"
 shape = "member_store:account.obs_cookie"
 rhs = "ident:observed"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -239,6 +255,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_b"
 shape = "member_store:account.obs_ip"
 rhs = "ident:ip"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -248,6 +265,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_b"
 shape = "member_store:account.stash_cookie"
 rhs = "ident:observed"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -257,6 +275,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_enter_b"
 shape = "member_store:account.stash_ip"
 rhs = "ident:ip"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -266,6 +285,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_ref"
 shape = "member_store:account.obs_cookie"
 rhs = "ident:cookie"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -275,6 +295,7 @@ file = "image_bank_proof.c"
 function = "p11_bank_ref"
 shape = "member_store:account.obs_ip"
 rhs = "ident:ip"
+role = "last-wins"
 reason = "last-wins observation publish (no in-kernel readers; proof accounting)"
 
 [[allow]]
@@ -284,6 +305,7 @@ file = "image_identity.c"
 function = "identity_help_reprepare"
 shape = "index_store:select.folded"
 rhs = "lit:0"
+role = "idempotent"
 reason = "idempotent wait-free helping zero (all writers store 0)"
 
 [[allow]]
@@ -293,6 +315,7 @@ file = "image_identity_query.c"
 function = "image_write"
 shape = "macro_store:IMG_STORE"
 rhs = "ident:IMG_POISONED"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -302,6 +325,7 @@ file = "image_identity_query.c"
 function = "image_write"
 shape = "macro_store:IMG_STORE"
 rhs = "ident:exec_id"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -311,6 +335,7 @@ file = "image_identity_query.c"
 function = "image_write"
 shape = "macro_store:IMG_STORE"
 rhs = "ident:IMG_READY"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -320,6 +345,7 @@ file = "image_identity_query.c"
 function = "image_write"
 shape = "macro_store:IMG_STORE"
 rhs = "binop:+"
+role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
@@ -329,6 +355,7 @@ file = "image_identity_query.c"
 function = "p11_image_query"
 shape = "macro_store:IMG_STORE"
 rhs = "lit:1"
+role = "idempotent"
 reason = "sticky failure flag: all writers store 1"
 
 [[allow]]
@@ -338,6 +365,7 @@ file = "instance_epoch.c"
 function = "inst_calibrate"
 shape = "member_store:calib.vm_start"
 rhs = "ident:start"
+role = "owned"
 reason = "calibration fill for the configured tid only (single-threaded by gate)"
 
 [[allow]]
@@ -347,6 +375,7 @@ file = "instance_epoch.c"
 function = "inst_calibrate"
 shape = "member_store:calib.dev"
 rhs = "ident:dev"
+role = "owned"
 reason = "calibration fill for the configured tid only (single-threaded by gate)"
 
 [[allow]]
@@ -356,6 +385,7 @@ file = "instance_epoch.c"
 function = "inst_calibrate"
 shape = "member_store:calib.ino"
 rhs = "ident:ino"
+role = "owned"
 reason = "calibration fill for the configured tid only (single-threaded by gate)"
 
 [[allow]]
@@ -365,6 +395,7 @@ file = "instance_epoch.c"
 function = "p11_instance_exec"
 shape = "member_store:rec.exec_attach_gen"
 rhs = "deref"
+role = "owned"
 reason = "exec-path record publish (exec serializes writers)"
 
 [[allow]]
@@ -374,6 +405,7 @@ file = "instance_epoch.c"
 function = "p11_instance_exec_birth"
 shape = "member_store:rec.exec_attach_gen"
 rhs = "ident:gen"
+role = "owned"
 reason = "exec-path record publish (exec serializes writers)"
 
 [[allow]]
@@ -383,6 +415,7 @@ file = "loader_gate.c"
 function = "p11_loader_gate_admit"
 shape = "member_store:row.disposition"
 rhs = "ident:LOADER_GATE_DISP_NONE"
+role = "claimed"
 reason = "claim-guarded row publish (CAS-claim winner is single writer)"
 
 [[allow]]
@@ -392,6 +425,7 @@ file = "loader_gate.c"
 function = "p11_loader_gate_admit"
 shape = "member_store:row.last_gen"
 rhs = "ident:generation"
+role = "claimed"
 reason = "claim-guarded row publish (CAS-claim winner is single writer)"
 
 [[allow]]
@@ -401,6 +435,7 @@ file = "loader_gate.c"
 function = "p11_loader_gate_ack"
 shape = "member_store:row.disposition"
 rhs = "ident:LOADER_GATE_DISP_NONE"
+role = "idempotent"
 reason = "idempotent pre-clear before the reclaim CAS linearization point"
 
 [[allow]]
@@ -410,6 +445,7 @@ file = "loader_gate.c"
 function = "p11_loader_gate_ack"
 shape = "member_store:row.acked"
 rhs = "lit:0"
+role = "idempotent"
 reason = "idempotent pre-clear before the reclaim CAS linearization point"
 
 [[allow]]
@@ -419,6 +455,7 @@ file = "loader_gate.c"
 function = "p11_loader_gate_ack"
 shape = "member_store:row.state"
 rhs = "ident:LOADER_GATE_EMPTY"
+role = "claimed"
 reason = "post-CAS reclaim publish (CAS winner is single writer)"
 
 [[allow]]
@@ -428,6 +465,7 @@ file = "loader_gate.c"
 function = "gate_hit_tail"
 shape = "member_store:row.disposition"
 rhs = "ident:LOADER_GATE_DISP_NONE"
+role = "claimed"
 reason = "claim-guarded row publish (CAS-claim winner is single writer)"
 
 [[allow]]
@@ -437,6 +475,7 @@ file = "loader_gate.c"
 function = "gate_hit_tail"
 shape = "member_store:row.last_gen"
 rhs = "ident:gen"
+role = "claimed"
 reason = "claim-guarded row publish (CAS-claim winner is single writer)"
 
 [[allow]]
@@ -446,6 +485,7 @@ file = "loader_gate.c"
 function = "p11_loader_gate_hit"
 shape = "member_store:row.disposition"
 rhs = "ident:LOADER_GATE_DISP_NONE"
+role = "claimed"
 reason = "claim-guarded row publish (CAS-claim winner is single writer)"
 
 [[allow]]
@@ -455,6 +495,7 @@ file = "loader_gate.c"
 function = "p11_loader_gate_hit"
 shape = "member_store:row.last_gen"
 rhs = "ident:generation"
+role = "claimed"
 reason = "claim-guarded row publish (CAS-claim winner is single writer)"
 
 [[allow]]
@@ -464,6 +505,7 @@ file = "object_journal.c"
 function = "p11_journal_settle_prepare"
 shape = "member_store:row.phase"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -473,6 +515,7 @@ file = "object_journal.c"
 function = "p11_journal_settle_prepare"
 shape = "member_store:row.sequence"
 rhs = "member:row.phase"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -482,6 +525,7 @@ file = "object_journal.c"
 function = "p11_journal_settle_prepare"
 shape = "member_store:row.thread"
 rhs = "member:row.sequence"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -491,6 +535,7 @@ file = "object_journal.c"
 function = "p11_journal_remove"
 shape = "member_store:found.thread"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -500,6 +545,7 @@ file = "object_journal.c"
 function = "p11_journal_remove"
 shape = "member_store:found.sequence"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -509,6 +555,7 @@ file = "object_journal.c"
 function = "p11_journal_remove"
 shape = "member_store:found.phase"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -518,6 +565,7 @@ file = "object_journal.c"
 function = "p11_journal_combined_remove"
 shape = "member_store:row.thread"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -527,6 +575,7 @@ file = "object_journal.c"
 function = "p11_journal_combined_remove"
 shape = "member_store:row.sequence"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -536,6 +585,7 @@ file = "object_journal.c"
 function = "p11_journal_combined_remove"
 shape = "member_store:row.phase"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row scrub before delete (per-thread key, single writer)"
 
 [[allow]]
@@ -545,6 +595,7 @@ file = "object_journal.c"
 function = "p11_journal_thread"
 shape = "member_store:owner.journal_thread"
 rhs = "ident:ticket"
+role = "owned"
 reason = "single-owner task-cell publish"
 
 [[allow]]
@@ -554,6 +605,7 @@ file = "object_journal.c"
 function = "p11_journal_next_sequence"
 shape = "member_incr:owner.journal_sequence"
 rhs = "none"
+role = "owned"
 reason = "single-owner task-cell sequence (sequential nesting only)"
 
 [[allow]]
@@ -563,6 +615,7 @@ file = "prearm_witness.c"
 function = "pw_unmap_one"
 shape = "member_store:slotrec.s_dev"
 rhs = "member:key.s_dev"
+role = "owned"
 reason = "calibration fill for the configured tid only (single-threaded by gate)"
 
 [[allow]]
@@ -572,6 +625,7 @@ file = "prearm_witness.c"
 function = "pw_unmap_one"
 shape = "member_store:slotrec.i_ino"
 rhs = "member:key.i_ino"
+role = "owned"
 reason = "calibration fill for the configured tid only (single-threaded by gate)"
 
 [[allow]]
@@ -581,6 +635,7 @@ file = "prearm_witness.c"
 function = "pw_unmap_one"
 shape = "member_store:slotrec.hits"
 rhs = "lit:1"
+role = "owned"
 reason = "calibration fill for the configured tid only (single-threaded by gate)"
 
 [[allow]]
@@ -590,6 +645,7 @@ file = "prearm_witness.c"
 function = "pw_unmap_one"
 shape = "deref_store"
 rhs = "ident:calib_mm"
+role = "owned"
 reason = "calibration fill for the configured tid only (single-threaded by gate)"
 
 [[allow]]
@@ -599,6 +655,7 @@ file = "prearm_witness.c"
 function = "pw_depart_one"
 shape = "member_store:e.stuck"
 rhs = "lit:1"
+role = "idempotent"
 reason = "sticky stuck flag after CAS exhaustion"
 
 [[allow]]
@@ -608,6 +665,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.task"
 rhs = "lit:0"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -617,6 +675,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.mm"
 rhs = "lit:0"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -626,6 +685,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.count"
 rhs = "lit:0"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -635,6 +695,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.task"
 rhs = "ident:task"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -644,6 +705,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.start_seq"
 rhs = "deref-binop:&"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -653,6 +715,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.map_count"
 rhs = "lit:0"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -662,6 +725,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.member"
 rhs = "lit:0"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -671,6 +735,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.mm"
 rhs = "ident:mm"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -680,6 +745,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.member"
 rhs = "ident:member"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -689,6 +755,7 @@ file = "prearm_witness.c"
 function = "pw_walk_one"
 shape = "member_store:r.map_count"
 rhs = "ident:map_count"
+role = "owned"
 reason = "single-threaded walk state (read-syscall context)"
 
 [[allow]]
@@ -698,6 +765,7 @@ file = "selected_detailed_baseline.c"
 function = "p11_inventory_image_baseline"
 shape = "member_store:ctl.failed"
 rhs = "lit:1"
+role = "idempotent"
 reason = "sticky failure flag: all writers store 1"
 
 [[allow]]
@@ -707,6 +775,7 @@ file = "selected_detailed.c"
 function = "p11_selected_bootstrap"
 shape = "member_store:ctl.failed"
 rhs = "lit:1"
+role = "idempotent"
 reason = "sticky flag: all writers store 1"
 
 [[allow]]
@@ -716,6 +785,7 @@ file = "selected_detailed.c"
 function = "p11_selected_bootstrap"
 shape = "member_store:ctl.emitted"
 rhs = "lit:1"
+role = "idempotent"
 reason = "sticky flag: all writers store 1"
 
 [[allow]]
@@ -725,6 +795,7 @@ file = "task_owner.c"
 function = "p11_owner_discovery_insert"
 shape = "index_store:owner.discovery_cookies"
 rhs = "member:key.cookie"
+role = "owned"
 reason = "single-owner task-cell directory insert"
 
 [[allow]]
@@ -734,6 +805,7 @@ file = "task_owner.c"
 function = "p11_owner_discovery_insert"
 shape = "member_compound:owner.occupied"
 rhs = "ident:bit"
+role = "owned"
 reason = "single-owner task-cell directory insert"
 
 [[allow]]
@@ -743,6 +815,7 @@ file = "task_owner.c"
 function = "p11_owner_discovery_insert"
 shape = "member_compound:owner.selection_domains"
 rhs = "ident:bit"
+role = "owned"
 reason = "single-owner task-cell directory insert"
 
 [[allow]]
@@ -752,6 +825,7 @@ file = "task_owner.c"
 function = "p11_owner_lease"
 shape = "index_store:words"
 rhs = "lit:0"
+role = "owned"
 reason = "single-owner lease init (current-task-only writers)"
 
 [[allow]]
@@ -761,6 +835,7 @@ file = "task_owner.c"
 function = "p11_owner_lease"
 shape = "member_store:owner.journal_thread"
 rhs = "ident:journal_thread"
+role = "owned"
 reason = "single-owner lease init (current-task-only writers)"
 
 [[allow]]
@@ -770,6 +845,7 @@ file = "task_owner.c"
 function = "p11_owner_lease"
 shape = "member_store:owner.journal_sequence"
 rhs = "ident:journal_sequence"
+role = "owned"
 reason = "single-owner lease init (current-task-only writers)"
 
 [[allow]]
@@ -779,6 +855,7 @@ file = "task_owner.c"
 function = "p11_owner_lease"
 shape = "member_store:owner.original_pid_tgid"
 rhs = "call:owner_pid_tgid"
+role = "owned"
 reason = "single-owner lease init (current-task-only writers)"
 
 [[allow]]
@@ -788,6 +865,7 @@ file = "task_owner.c"
 function = "p11_owner_lease"
 shape = "member_store:owner.flags"
 rhs = "ident:OWNER_LEASED"
+role = "owned"
 reason = "single-owner lease init (current-task-only writers)"
 
 [[allow]]
@@ -797,6 +875,7 @@ file = "task_owner.c"
 function = "release_empty"
 shape = "member_store:owner.selection_domains"
 rhs = "lit:0"
+role = "owned"
 reason = "single-owner lease release (clear on return)"
 
 [[allow]]
@@ -806,6 +885,7 @@ file = "task_owner.c"
 function = "release_empty"
 shape = "member_store:owner.original_pid_tgid"
 rhs = "lit:0"
+role = "owned"
 reason = "single-owner lease release (clear on return)"
 
 [[allow]]
@@ -815,6 +895,7 @@ file = "task_owner.c"
 function = "release_empty"
 shape = "member_store:owner.flags"
 rhs = "lit:0"
+role = "owned"
 reason = "single-owner lease release (clear on return)"
 
 [[allow]]
@@ -824,6 +905,7 @@ file = "task_owner.c"
 function = "object_scrub_side"
 shape = "index_store:words"
 rhs = "lit:0"
+role = "owned"
 reason = "owned-row zero before delete"
 
 [[allow]]
@@ -833,6 +915,7 @@ file = "task_owner.c"
 function = "object_rollback_insert"
 shape = "member_incr:owner.start_count"
 rhs = "none"
+role = "owned"
 reason = "single-owner task-cell count (sequential nesting only)"
 
 [[allow]]
@@ -842,6 +925,7 @@ file = "task_owner.c"
 function = "object_side_alloc"
 shape = "member_store:side.descriptor_index"
 rhs = "ident:index"
+role = "owned"
 reason = "owned fresh-row init (this thread owns the key)"
 
 [[allow]]
@@ -851,6 +935,7 @@ file = "task_owner.c"
 function = "object_side_alloc"
 shape = "member_store:side.action"
 rhs = "ident:action"
+role = "owned"
 reason = "owned fresh-row init (this thread owns the key)"
 
 [[allow]]
@@ -860,6 +945,7 @@ file = "task_owner.c"
 function = "object_side_alloc"
 shape = "member_store:side.task_cookie"
 rhs = "call:start_u64"
+role = "owned"
 reason = "owned fresh-row init (this thread owns the key)"
 
 [[allow]]
@@ -869,6 +955,7 @@ file = "task_owner.c"
 function = "object_side_alloc"
 shape = "member_store:side.exec_id"
 rhs = "call:start_u64"
+role = "owned"
 reason = "owned fresh-row init (this thread owns the key)"
 
 [[allow]]
@@ -878,6 +965,7 @@ file = "task_owner.c"
 function = "object_side_alloc"
 shape = "member_store:side.entry_ns"
 rhs = "call:start_u64"
+role = "owned"
 reason = "owned fresh-row init (this thread owns the key)"
 
 [[allow]]
@@ -887,6 +975,7 @@ file = "task_owner.c"
 function = "object_side_alloc"
 shape = "member_store:side.phase"
 rhs = "ident:OBJECT_PHASE_ENTRY"
+role = "owned"
 reason = "owned fresh-row init (this thread owns the key)"
 
 [[allow]]
@@ -896,6 +985,7 @@ file = "task_owner.c"
 function = "remove_start"
 shape = "member_incr:owner.start_count"
 rhs = "none"
+role = "owned"
 reason = "single-owner task-cell count (sequential nesting only)"
 
 [[allow]]
@@ -905,6 +995,7 @@ file = "task_owner.c"
 function = "p11_owner_start_insert"
 shape = "member_incr:owner.start_count"
 rhs = "none"
+role = "owned"
 reason = "single-owner task-cell count (sequential nesting only)"
 
 [[allow]]
@@ -914,6 +1005,7 @@ file = "task_owner.c"
 function = "begin_owned_start"
 shape = "member_incr:owner.start_count"
 rhs = "none"
+role = "owned"
 reason = "single-owner task-cell count (sequential nesting only)"
 
 [[allow]]
@@ -923,6 +1015,7 @@ file = "task_owner.c"
 function = "directory_clear"
 shape = "member_compound:owner.occupied"
 rhs = "complex"
+role = "owned"
 reason = "single-owner task-cell directory clear"
 
 [[allow]]
@@ -932,6 +1025,7 @@ file = "task_owner.c"
 function = "directory_clear"
 shape = "member_compound:owner.selection_domains"
 rhs = "complex"
+role = "owned"
 reason = "single-owner task-cell directory clear"
 
 [[allow]]
@@ -941,6 +1035,7 @@ file = "task_owner.c"
 function = "directory_clear"
 shape = "index_store:owner.discovery_cookies"
 rhs = "lit:0"
+role = "owned"
 reason = "single-owner task-cell directory clear"
 
 [[allow]]
@@ -950,6 +1045,7 @@ file = "vma_identity.c"
 function = "p11_anchor_vma"
 shape = "deref_store"
 rhs = "ident:addr"
+role = "owned"
 reason = "conflict-guarded slot publish (contested installs withheld)"
 
 [[allow]]
@@ -959,6 +1055,7 @@ file = "vma_identity.c"
 function = "p11_anchor_vma"
 shape = "deref_store"
 rhs = "binop:+"
+role = "owned"
 reason = "conflict-guarded slot publish (contested installs withheld)"
 
 [[site]]
@@ -2012,6 +2109,7 @@ file = "task_owner.c"
 function = "begin_owned_start"
 shape = "deref_store"
 rhs = "ternary"
+role = "owned"
 reason = "fresh own-thread START row field publish (this transaction owns the key)"
 
 [[allow]]
@@ -2021,6 +2119,7 @@ file = "task_owner.c"
 function = "begin_owned_start"
 shape = "deref_store"
 rhs = "member:seed.task_cookie"
+role = "owned"
 reason = "fresh own-thread START row field publish (this transaction owns the key)"
 
 [[allow]]
@@ -2030,6 +2129,7 @@ file = "task_owner.c"
 function = "begin_owned_start"
 shape = "deref_store"
 rhs = "member:seed.exec_id"
+role = "owned"
 reason = "fresh own-thread START row field publish (this transaction owns the key)"
 
 [[allow]]
@@ -2039,6 +2139,7 @@ file = "task_owner.c"
 function = "begin_owned_start"
 shape = "deref_store"
 rhs = "member:seed.object_required"
+role = "owned"
 reason = "fresh own-thread START row field publish (this transaction owns the key)"
 
 [[site]]

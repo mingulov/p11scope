@@ -194,14 +194,17 @@ jobs:
       # architecture/movecheck-refusals.tsv; it may change only when that
       # file becomes a strict subset of the epoch's exact rows. The two
       # non-move pins do the same for architecture/movecheck-nonmoves.tsv
-      # and its immutable epoch.
+      # and its immutable epoch. The range pin is sha256 over
+      # architecture/movecheck-range.tsv and never changes: the proven
+      # range is frozen, and post-end commits are out of scope.
       - name: Verify the lane splits are move-only
         shell: bash
         env:
           SPLIT_REFUSALS_EPOCH_PIN: 664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4
           SPLIT_REFUSALS_PIN: 664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4
           SPLIT_NONMOVES_EPOCH_PIN: 424c058cd8fa2c1dbc1fd280757539e6a45f86eaa22624229db41bab9a1ded82
-          SPLIT_NONMOVES_PIN: 424c058cd8fa2c1dbc1fd280757539e6a45f86eaa22624229db41bab9a1ded82
+          SPLIT_NONMOVES_PIN: e5a78371193a79ff41906f2fe6f5aa1ca35449988338d1ae8269a5ece9cfffb4
+          SPLIT_RANGE_PIN: 49be21da4c6691028af0e609770ba7fd8894536046309f2c60ccede3cc24d7fd
         run: scripts/ci/split-proof.sh movecheck
   # Strict lib-test ledger for default and P0. List-only until
   # v073-regtools lands scripts/dev/test-ledger.py; then this step is

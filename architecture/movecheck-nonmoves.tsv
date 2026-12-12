@@ -102,9 +102,3 @@ ea3a612b032d11aeda4d483c5dea87b234d7ea13	test: keep cargo-free self-tests off th
 6a82a50b4bf85a296b34858c89234e3a24f98c7e	test: record hostenv parity from the current tree unless lane base is requested
 897045d00679a8ea93d14d0870feebe365b137db	style: apply rustfmt to the recorder guard pin table
 7c26b49bdd7ac7abb3da7af8f16fae8531e2e371	test: cover the regroup command-line parser with unit tests
-0682c4db7ff21cb26d633926ee993e14553848c4	ci: rewire split-proof to the movecheck tool with a refusal allowlist
-08376499c3d0d534f87be2ac3d9c7fcd0896a0e3	ci: fail the split-proof gate closed on headers, growth and errors
-e0edc5fa89440b7d717650e0c5c68446cf849254	test: pin movecheck refusal epoch rows
-91424f9c32cb9449da61e966c4af55d1d4f7e441	ci: enforce structural movecheck routing and refusal epochs
-1e244f03cfcc2a0197f0451255d173085a5bc37f	test: pin exact refusal epoch violations
-fb790a8a8efbe2c473ba595f16bbe67f210062ec	test: cover same-count refusal byte drift

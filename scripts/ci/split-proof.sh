@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # split-proof.sh: the split-lane light gate (plan r1 5.1, hosted row).
-# Subcommands: source-set | ledger [--baseline FILE] | movecheck [--base REF].
+# Subcommands: source-set | ledger [--baseline FILE] | movecheck.
 # The config matrix lives in split-proof.yml until v073-regtools lands
 # architecture/check-configs.toml. Run from the repository root.
 # SPLIT_CARGO, SPLIT_TOOLCHAIN and SPLIT_TARGET_DIR adapt to the runner;
@@ -264,27 +264,24 @@ check_epoch_allowlist() { # verify one TSV allowlist against its immutable epoch
     echo "split-proof movecheck: $c_allow rows=$c_rows epoch_rows=$c_epoch_rows epoch=$c_state pins=sha256:$(printf '%s' "$c_pin" | cut -c1-12).../sha256:$(printf '%s' "$c_epochpin" | cut -c1-12)... ok"
 }
 
-cmd_movecheck() { # every lane commit touching .rs files goes through movecheck; non-moves need an allowlist row
-    ref=dev/v0.8.0-on-main
-    if [ "${1:-}" = "--base" ]; then
-        ref=${2:?}
-        shift 2
-    fi
-    if [ $# -gt 0 ]; then echo "usage: $0 movecheck [--base REF]" >&2; exit 2; fi
-    git rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || { echo "split-proof movecheck: base $ref is not available (fetch it first)" >&2; exit 1; }
-    if ! base=$(git merge-base HEAD "$ref" 2>"$WORK/git.err"); then
-        echo "split-proof movecheck: no merge base of HEAD with $ref" >&2
-        cat "$WORK/git.err" >&2
-        exit 1
-    fi
-    # There is no status routing: every commit touching any .rs file goes
-    # to movecheck, because an item moved between two existing modules is
-    # two pure modifications yet a real move. The split-from header is
-    # metadata consumed by movecheck, never the shell's routing oracle;
-    # movecheck's header violations stay RED. Merges are rejected before
-    # the tool under the linear-lane rule. Every repository query status
-    # is checked explicitly: an inspection error is RED, never evidence
-    # of a non-merge or of an untouched tree.
+cmd_movecheck() { # one-time proof over the frozen ledger range; post-end commits are out of scope
+    if [ $# -gt 0 ]; then echo "usage: $0 movecheck" >&2; exit 2; fi
+    # The split proof covers exactly the frozen range recorded in
+    # architecture/movecheck-range.tsv: base and end SHAs plus the full
+    # `git rev-list base..end` list. The range is immutable (one pin, no
+    # working/epoch split, no shrink): any drift in count or SHAs is RED
+    # with a typed range reason, and an end that is not an ancestor of
+    # HEAD means the proven history was rewritten, also RED. Commits after
+    # the recorded end are out of scope and never need rows, so ordinary
+    # future work stays green without allowlist growth.
+    # There is no status routing: every in-range commit touching any .rs
+    # file goes to movecheck, because an item moved between two existing
+    # modules is two pure modifications yet a real move. The split-from
+    # header is metadata consumed by movecheck, never the shell's routing
+    # oracle; movecheck's header violations stay RED. Merges are rejected
+    # before the tool under the linear-lane rule. Every repository query
+    # status is checked explicitly: an inspection error is RED, never
+    # evidence of a non-merge or of an untouched tree.
     # Two allowlists share one lifecycle. The approved refusals (split
     # commits movecheck cannot model) and the approved non-moves (ordinary
     # commits that change behavior) each live in an immutable epoch file
@@ -294,6 +291,65 @@ cmd_movecheck() { # every lane commit touching .rs files goes through movecheck;
     # or add a row. A commit listed in both files is RED: it is either a
     # refused split or a non-move, never both.
     TAB=$(printf '\t')
+    rangefile=architecture/movecheck-range.tsv
+    rangepin=${SPLIT_RANGE_PIN:-}
+    case "$rangepin" in '') echo "split-proof movecheck: range SPLIT_RANGE_PIN is not set (the workflow pins the frozen range ledger hash)" >&2; exit 1 ;; esac
+    valid_sha256_pin "$rangepin" || { echo "split-proof movecheck: range SPLIT_RANGE_PIN is not a sha256 hex digest" >&2; exit 1; }
+    if ! git show "HEAD:$rangefile" >"$WORK/range-file" 2>"$WORK/git.err"; then
+        echo "split-proof movecheck: range cannot read $rangefile at HEAD" >&2
+        cat "$WORK/git.err" >&2
+        exit 1
+    fi
+    rangegot=$(sha256sum <"$WORK/range-file" | cut -d' ' -f1)
+    [ "$rangegot" = "$rangepin" ] || { echo "split-proof movecheck: range $rangefile differs from its pin (want $rangepin, got $rangegot); the frozen range never changes" >&2; exit 1; }
+    : >"$WORK/range-list"
+    rangebase=; rangeend=
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ''|'#'*) continue ;; esac
+        if [ -z "$rangebase" ]; then
+            case "$line" in "base$TAB"*) rangebase=${line#base"$TAB"} ;; *) echo "split-proof movecheck: range first data line is not base<tab>sha: $line" >&2; exit 1 ;; esac
+            case "$rangebase" in *[!0-9a-f]*|'') echo "split-proof movecheck: range base is not a full SHA: $line" >&2; exit 1 ;; esac
+            [ "${#rangebase}" -eq 40 ] || { echo "split-proof movecheck: range base is not a full SHA: $line" >&2; exit 1; }
+        elif [ -z "$rangeend" ]; then
+            case "$line" in "end$TAB"*) rangeend=${line#end"$TAB"} ;; *) echo "split-proof movecheck: range second data line is not end<tab>sha: $line" >&2; exit 1 ;; esac
+            case "$rangeend" in *[!0-9a-f]*|'') echo "split-proof movecheck: range end is not a full SHA: $line" >&2; exit 1 ;; esac
+            [ "${#rangeend}" -eq 40 ] || { echo "split-proof movecheck: range end is not a full SHA: $line" >&2; exit 1; }
+        else
+            case "$line" in *[!0-9a-f]*|'') echo "split-proof movecheck: range row is not a full SHA: $line" >&2; exit 1 ;; esac
+            [ "${#line}" -eq 40 ] || { echo "split-proof movecheck: range row is not a full SHA: $line" >&2; exit 1; }
+            printf '%s\n' "$line" >>"$WORK/range-list"
+        fi
+    done <"$WORK/range-file"
+    [ -n "$rangebase" ] && [ -n "$rangeend" ] || { echo "split-proof movecheck: range ledger is missing its base/end lines" >&2; exit 1; }
+    [ -s "$WORK/range-list" ] || { echo "split-proof movecheck: range ledger holds no commits" >&2; exit 1; }
+    rangedup=$(sort "$WORK/range-list" | uniq -d)
+    [ -z "$rangedup" ] || { echo "split-proof movecheck: range duplicate commit(s): $rangedup" >&2; exit 1; }
+    if ! git merge-base --is-ancestor "$rangeend" HEAD 2>"$WORK/git.err"; then
+        echo "split-proof movecheck: range end-not-ancestor: $rangeend is not an ancestor of HEAD (the proven history was rewritten)" >&2
+        cat "$WORK/git.err" >&2
+        exit 1
+    fi
+    if ! git merge-base --is-ancestor "$rangebase" "$rangeend" 2>"$WORK/git.err"; then
+        echo "split-proof movecheck: range base-not-ancestor: $rangebase is not an ancestor of $rangeend" >&2
+        cat "$WORK/git.err" >&2
+        exit 1
+    fi
+    if ! git rev-list "$rangebase..$rangeend" >"$WORK/live-list" 2>"$WORK/git.err"; then
+        echo "split-proof movecheck: range cannot list $rangebase..$rangeend" >&2
+        cat "$WORK/git.err" >&2
+        exit 1
+    fi
+    recorded=$(grep -c . "$WORK/range-list" || true)
+    livecount=$(grep -c . "$WORK/live-list" || true)
+    [ "$recorded" -eq "$livecount" ] || { echo "split-proof movecheck: range count-mismatch: ledger records $recorded commits, $rangebase..$rangeend lists $livecount" >&2; exit 1; }
+    if ! cmp -s "$WORK/range-list" "$WORK/live-list"; then
+        rangediff=$(awk 'NR==FNR{r[NR]=$0;next}{if($0!=r[FNR]){print FNR": want "r[FNR]" got "$0;exit}}' "$WORK/range-list" "$WORK/live-list")
+        echo "split-proof movecheck: range sha-mismatch at ${rangediff:-unknown position}" >&2
+        exit 1
+    fi
+    echo "split-proof movecheck: range base=$rangebase end=$rangeend commits=$recorded ok"
+    base=$rangebase
+    end=$rangeend
     allow=architecture/movecheck-refusals.tsv
     epochfile=architecture/movecheck-refusals-epoch.tsv
     epoch_rows_expected=22
@@ -306,8 +362,8 @@ cmd_movecheck() { # every lane commit touching .rs files goes through movecheck;
     nmepochpin=${SPLIT_NONMOVES_EPOCH_PIN:-}
     check_epoch_allowlist "$allow" "$epochfile" "$pin" "$epochpin" "$epoch_rows_expected" parse_refusal_rows ref SPLIT_REFUSALS_PIN SPLIT_REFUSALS_EPOCH_PIN
     check_epoch_allowlist "$nmallow" "$nmepochfile" "$nmpin" "$nmepochpin" "$nmepoch_rows_expected" parse_nonmove_rows nm SPLIT_NONMOVES_PIN SPLIT_NONMOVES_EPOCH_PIN
-    if ! git rev-list --reverse "$base..HEAD" >"$WORK/lane" 2>"$WORK/git.err"; then
-        echo "split-proof movecheck: cannot list the checked range $base..HEAD" >&2
+    if ! git rev-list --reverse "$base..$end" >"$WORK/lane" 2>"$WORK/git.err"; then
+        echo "split-proof movecheck: cannot list the checked range $base..$end" >&2
         cat "$WORK/git.err" >&2
         exit 1
     fi
@@ -316,12 +372,12 @@ cmd_movecheck() { # every lane commit touching .rs files goes through movecheck;
     while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || continue
         sha=${line%%"$TAB"*}
-        grep -q -x -F -e "$sha" "$WORK/lane" || { echo "split-proof movecheck: stale row: $sha is not in the checked range $base..HEAD" >&2; failed=$((failed + 1)); }
+        grep -q -x -F -e "$sha" "$WORK/lane" || { echo "split-proof movecheck: stale row: $sha is not in the checked range $base..$end" >&2; failed=$((failed + 1)); }
     done <"$WORK/ref-rows"
     while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || continue
         sha=${line%%"$TAB"*}
-        grep -q -x -F -e "$sha" "$WORK/lane" || { echo "split-proof movecheck: stale non-move row: $sha in $nmallow is not in the checked range $base..HEAD" >&2; failed=$((failed + 1)); }
+        grep -q -x -F -e "$sha" "$WORK/lane" || { echo "split-proof movecheck: stale non-move row: $sha in $nmallow is not in the checked range $base..$end" >&2; failed=$((failed + 1)); }
     done <"$WORK/nm-rows"
     if ! run_cargo "build --locked --offline --manifest-path crates/devtools/movecheck/Cargo.toml" >"$WORK/cargo.log" 2>&1; then
         echo "split-proof movecheck: cannot build movecheck" >&2

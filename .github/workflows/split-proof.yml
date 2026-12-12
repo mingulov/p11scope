@@ -119,7 +119,10 @@ jobs:
   # toolchain and suites the userspace-only build never needs.
   movecheck:
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    # Full-range per-commit verification is serial: every lane commit that
+    # touches a .rs file runs the movecheck tool once (about 190 runs on
+    # the integrated split), so the bound matches the longest lanes.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,12 +192,16 @@ jobs:
       # sha256 over architecture/movecheck-refusals-epoch.tsv and never
       # changes. The working pin is sha256 over
       # architecture/movecheck-refusals.tsv; it may change only when that
-      # file becomes a strict subset of the epoch's exact rows.
+      # file becomes a strict subset of the epoch's exact rows. The two
+      # non-move pins do the same for architecture/movecheck-nonmoves.tsv
+      # and its immutable epoch.
       - name: Verify the lane splits are move-only
         shell: bash
         env:
           SPLIT_REFUSALS_EPOCH_PIN: 664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4
           SPLIT_REFUSALS_PIN: 664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4
+          SPLIT_NONMOVES_EPOCH_PIN: 424c058cd8fa2c1dbc1fd280757539e6a45f86eaa22624229db41bab9a1ded82
+          SPLIT_NONMOVES_PIN: 424c058cd8fa2c1dbc1fd280757539e6a45f86eaa22624229db41bab9a1ded82
         run: scripts/ci/split-proof.sh movecheck
   # Strict lib-test ledger for default and P0. List-only until
   # v073-regtools lands scripts/dev/test-ledger.py; then this step is

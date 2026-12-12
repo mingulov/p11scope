@@ -1227,6 +1227,23 @@ impl ClassicDriver<'_> {
                 );
             }
         }
+        // The terminal commits above can latch coverage for the first
+        // time: a staged current receipt validates only at
+        // finalization, past the counts snapshot. Re-read the cause
+        // past the last commit that can set it and name a late latch
+        // on its own line. The snapshot already named an earlier
+        // latch (or the winding stop did), so this emits only when
+        // the snapshot was unlatched: healthy and already-named
+        // holds stay byte-identical. Outside the counts once-gate
+        // like the settlement refresh below: the counts still
+        // disclose exactly once.
+        if counts.coverage_cause.is_none()
+            && let Some(cause) = lane.coverage_failure_cause()
+        {
+            warn.emit(&crate::inventory_semantics::semantic_coverage_failed_line(
+                &cause,
+            ));
+        }
         // Re-emit the cumulative diagnostic settlement summary when
         // the terminal commits applied calls past the disclosure:
         // the last settlement line then always carries the final

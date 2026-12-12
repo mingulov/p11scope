@@ -227,6 +227,14 @@ pub(crate) struct WindDownIo {
     submitted: bool,
     /// Scripted EVENTS ring-loss counter reads (cumulative).
     pub(crate) ring_loss: std::collections::VecDeque<u64>,
+    /// Scripted audit refusal that latches coverage when the lane
+    /// validates a current receipt through it: the exit-hold
+    /// late-latch twins pose their first cause here. `None` keeps
+    /// the legacy Attachment refusal and never latches.
+    pub(crate) validate_audit_latch: Option<crate::semantic_capture::CoverageFailureCause>,
+    /// Whether the scripted audit refusal above already latched.
+    /// Shared so the test observes the latch past the hold.
+    pub(crate) audit_latched: Rc<Cell<bool>>,
 }
 
 impl Drop for WindDownIo {
@@ -255,6 +263,8 @@ impl WindDownIo {
             drop_spy: None,
             submitted: false,
             ring_loss: std::collections::VecDeque::new(),
+            validate_audit_latch: None,
+            audit_latched: Rc::new(Cell::new(false)),
         }
     }
 
@@ -278,6 +288,8 @@ impl WindDownIo {
             drop_spy: None,
             submitted: false,
             ring_loss: std::collections::VecDeque::new(),
+            validate_audit_latch: None,
+            audit_latched: Rc::new(Cell::new(false)),
         }
     }
 
@@ -362,11 +374,28 @@ impl crate::inventory_semantics::LaneTestIo for WindDownIo {
         }
     }
 
+    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
+        // The scripted audit latch reads back only once validation
+        // ran through it; unscripted lanes report none, as before.
+        if self.audit_latched.get() {
+            self.validate_audit_latch.clone()
+        } else {
+            None
+        }
+    }
+
     fn validate_current(
         &mut self,
         _receipt: &crate::semantic_capture::CurrentPartitionReceipt,
         _report: &mut crate::semantic_capture::TickReport,
     ) -> Result<(), crate::semantic_capture::CurrentReceiptRefusal> {
+        if self.validate_audit_latch.is_some() {
+            // The production receipt re-read latches the permanent
+            // cause before the validation refuses; the scripted
+            // twin latches its posed cause the same way.
+            self.audit_latched.set(true);
+            return Err(crate::semantic_capture::CurrentReceiptRefusal::Audit);
+        }
         Err(crate::semantic_capture::CurrentReceiptRefusal::Attachment)
     }
 
@@ -7538,6 +7567,324 @@ fn stop_disclosure_names_latched_coverage_cause() {
     let mut coordinator = coordinator();
     let counts = SemanticStopCounts::read(&lane, &mut coordinator);
     assert_eq!(counts.coverage_cause, None, "the default reports no cause");
+}
+
+/// The late-latch twins' posed first cause: a terminal validation
+/// that fails its receipt re-read, fixed time for exact assertions.
+fn terminal_commit_latch_cause() -> crate::semantic_capture::CoverageFailureCause {
+    use crate::semantic_capture::{CoverageFailureCause, CoverageFailureTrigger};
+    CoverageFailureCause {
+        trigger: CoverageFailureTrigger::ReceiptRead {
+            refusal: crate::semantic_capture::CurrentReceiptRefusal::Audit,
+        },
+        at_ns: 4242,
+    }
+}
+
+/// Stage one unvalidated current receipt in the lane's domain: the
+/// hold's terminal commits finalize it, so its validation (and the
+/// scripted latch) runs past the stop disclosure.
+fn stage_unvalidated_current_receipt(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    domain: crate::attach::capture::NativeDomainId,
+) {
+    use crate::attach::image_query::CompleteEpochs;
+    use crate::discovery::identity::PinnedObjectId;
+    use crate::semantic_capture::{CurrentPartitionReceipt, Endpoint, TickReport};
+    let pid = std::process::id();
+    let pins = crate::discovery::identity::test_fixture::real_scan_pin(
+        &std::env::current_exe().unwrap(),
+        None,
+        1,
+        "held-test-image",
+    );
+    let watched = pins.retain_inventory_target(PinnedObjectId(0)).unwrap();
+    let receipt = CurrentPartitionReceipt::scripted(
+        domain,
+        p11scope_ebpf_common::ImageIdentity {
+            task_cookie: 9,
+            exec_id: 9,
+        },
+        std::sync::Arc::new(crate::process::PidPin::open(pid).unwrap()),
+        Endpoint {
+            object: PinnedObjectId(0),
+            file_slot: 0,
+            offset: 0x1200,
+        },
+        0,
+        watched,
+        CompleteEpochs {
+            local: 0,
+            global: 0,
+            fault: 0,
+            sticky: 0,
+            record_flags: 0,
+        },
+        0,
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+        Vec::new(),
+    );
+    let batch = crate::inventory_semantics::SemanticBatch::from_tick_report(
+        domain,
+        TickReport::scripted(Vec::new(), vec![receipt]),
+        Vec::new(),
+        0,
+    )
+    .expect("one receipt respects lane bounds");
+    coordinator.stage_semantic_batch(batch);
+}
+
+/// The refused receipt rows the terminal commit recorded.
+fn refused_receipt_rows(
+    coordinator: &InventoryCoordinator<OsProcessSource>,
+) -> Vec<(String, String)> {
+    coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == "semantic receipt refused")
+        .map(|gap| (gap.subject.clone(), gap.reason.clone()))
+        .collect()
+}
+
+#[test]
+fn hold_names_coverage_latched_by_terminal_commit() {
+    // The exit hold discloses from a pre-commit snapshot, then its
+    // terminal commits finalize the staged receipt: the validation
+    // latches there, and the hold must still name it at stop.
+    take_warned_for_test();
+    let cause = terminal_commit_latch_cause();
+    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    assert_eq!(
+        expected,
+        "p11scope: semantic coverage failed: receipt-read refusal=audit at=4242"
+    );
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(cause.clone());
+    let latched = Rc::clone(&io.audit_latched);
+    let mut lane = joint_lane(io, false);
+    let mut coordinator = coordinator();
+    stage_unvalidated_current_receipt(&mut coordinator, lane.domain());
+    lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
+    assert!(
+        lane.joint_finish_disposition_required(),
+        "the twin latches the lane"
+    );
+    assert!(
+        !latched.get(),
+        "the latch is still unset at hold entry: {latched:?}"
+    );
+    let mut display = None;
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    let _ = ClassicDriver::hold_joint_lane_for_exit(
+        lane,
+        &mut coordinator,
+        "joint finish disposition required",
+        "joint finish abandoned for exit",
+        &mut warn,
+        None,
+    );
+    assert!(
+        latched.get(),
+        "the terminal commit validated the staged receipt"
+    );
+    let warned = take_warned_for_test();
+    let stop = warned
+        .iter()
+        .position(|line| line.starts_with("p11scope: semantic calls:"));
+    let coverage: Vec<usize> = warned
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("semantic coverage failed"))
+        .map(|(index, _)| index)
+        .collect();
+    assert!(
+        stop.is_some(),
+        "the live hold still discloses its stop line: {warned:?}"
+    );
+    assert_eq!(
+        coverage.len(),
+        1,
+        "the hold names the late latch exactly once: {warned:?}"
+    );
+    assert_eq!(warned[coverage[0]], expected, "the line names the cause");
+    assert!(
+        stop < coverage.first().copied(),
+        "the coverage line follows the pre-commit stop line: {warned:?}"
+    );
+    assert_eq!(
+        refused_receipt_rows(&coordinator),
+        vec![(
+            "semantic receipt refused".to_string(),
+            format!("audit coverage-cause={cause}"),
+        )],
+        "the terminal commit's receipt row names the latch"
+    );
+}
+
+#[test]
+fn hold_names_terminal_commit_latch_for_already_disclosed_winding() {
+    // The winding twin: a stop path already disclosed (and armed the
+    // once-gate) while unlatched, so the later hold stays silent on
+    // counts; its terminal commits latch, and the coverage line must
+    // still go out exactly once.
+    take_warned_for_test();
+    let cause = terminal_commit_latch_cause();
+    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(cause.clone());
+    let latched = Rc::clone(&io.audit_latched);
+    let mut lane = joint_lane(io, false);
+    let mut coordinator = coordinator();
+    stage_unvalidated_current_receipt(&mut coordinator, lane.domain());
+    lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
+    assert!(
+        lane.joint_finish_disposition_required(),
+        "the twin latches the lane"
+    );
+    let mut display = None;
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    let mut disclosed = true;
+    let _ = ClassicDriver::hold_joint_lane_for_exit(
+        lane,
+        &mut coordinator,
+        "joint finish disposition required",
+        "joint finish abandoned for exit",
+        &mut warn,
+        Some(&mut disclosed),
+    );
+    assert!(
+        latched.get(),
+        "the terminal commit validated the staged receipt"
+    );
+    let warned = take_warned_for_test();
+    assert!(
+        !warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the already-disclosed hold stays silent on counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the hold still names the late latch once: {warned:?}"
+    );
+    assert_eq!(
+        refused_receipt_rows(&coordinator),
+        vec![(
+            "semantic receipt refused".to_string(),
+            format!("audit coverage-cause={cause}"),
+        )],
+        "the terminal commit's receipt row names the latch"
+    );
+}
+
+#[test]
+fn unlatched_hold_names_terminal_commit_latch() {
+    // The second terminal-commit arm: a requested but unlatched hold
+    // (settle bound, second stop) admits no abandon, but its forced
+    // finish still commits, still finalizes the staged receipt, and
+    // must still name the latch it sets.
+    take_warned_for_test();
+    let cause = terminal_commit_latch_cause();
+    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(cause.clone());
+    let latched = Rc::clone(&io.audit_latched);
+    let mut lane = joint_lane(io, false);
+    lane.mark_collected_finish_requested();
+    assert!(
+        !lane.joint_finish_disposition_required(),
+        "the twin holds a not-latched lane"
+    );
+    let mut coordinator = coordinator();
+    stage_unvalidated_current_receipt(&mut coordinator, lane.domain());
+    let mut display = None;
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    let _ = ClassicDriver::hold_joint_lane_for_exit(
+        lane,
+        &mut coordinator,
+        "settle bound",
+        "joint finish abandoned for exit",
+        &mut warn,
+        None,
+    );
+    assert!(
+        latched.get(),
+        "the forced-finish commit validated the staged receipt"
+    );
+    let warned = take_warned_for_test();
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the unlatched hold names its commit latch once: {warned:?}"
+    );
+    assert_eq!(
+        refused_receipt_rows(&coordinator),
+        vec![(
+            "semantic receipt refused".to_string(),
+            format!("audit coverage-cause={cause}"),
+        )],
+        "the terminal commit's receipt row names the latch"
+    );
+}
+
+#[test]
+fn hold_does_not_repeat_pre_latched_coverage_cause() {
+    // The negative twin: a cause latched before the hold is already
+    // named by the pre-commit disclosure, so the post-commit
+    // re-read must not emit it a second time.
+    take_warned_for_test();
+    let cause = terminal_commit_latch_cause();
+    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(cause.clone());
+    let latched = Rc::clone(&io.audit_latched);
+    latched.set(true);
+    let mut lane = joint_lane(io, false);
+    let mut coordinator = coordinator();
+    stage_unvalidated_current_receipt(&mut coordinator, lane.domain());
+    lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
+    assert!(
+        lane.joint_finish_disposition_required(),
+        "the twin latches the lane"
+    );
+    let mut display = None;
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    let _ = ClassicDriver::hold_joint_lane_for_exit(
+        lane,
+        &mut coordinator,
+        "joint finish disposition required",
+        "joint finish abandoned for exit",
+        &mut warn,
+        None,
+    );
+    let warned = take_warned_for_test();
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "a pre-latched hold names its cause exactly once: {warned:?}"
+    );
 }
 
 // `#[path]` cannot escape an inline module's virtual directory,

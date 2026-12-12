@@ -373,7 +373,9 @@ int p11_image_query(struct image_iter_task *ctx)
         IMG_STORE(ctl->failed, 1);
         return 1;
     }
-    IMG_STORE(ctl->visits, IMG_READ(ctl->visits) + 1);
+    /* Shared control cell: the increment is atomic, never a plain
+     * read-modify-write that a concurrent reader would lose. */
+    __sync_fetch_and_add(&ctl->visits, 1);
     struct image_query_row row;
     row.generation = ctl->generation;
     row.cookie = 0;
@@ -469,6 +471,8 @@ int p11_image_query(struct image_iter_task *ctx)
         IMG_STORE(ctl->failed, 1);
         return 1;
     }
-    IMG_STORE(ctl->emitted, IMG_READ(ctl->emitted) + 1);
+    /* Shared control cell: the increment is atomic, never a plain
+     * read-modify-write that a concurrent reader would lose. */
+    __sync_fetch_and_add(&ctl->emitted, 1);
     return 0;
 }

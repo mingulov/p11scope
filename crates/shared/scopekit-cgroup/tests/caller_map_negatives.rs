@@ -13,13 +13,13 @@ mod roles;
 
 use check::{
     Hit, ORACLE_SPANS, Row, check_attribution, check_row_rules, code_spans, collect_hits,
-    count_failures, cover_failures, crate_dir, load_rows, mention_failures,
+    count_failures, cover_failures, crate_dir, load_rows, looks_like_repo_path, mention_failures,
     mirrors_complete_failures, mirrors_top_names, oracle_cuts_present, parse_fences, path_failures,
     span_names, tripwire_failures, verify_forward,
 };
 use resolve::{
-    ResolvedFile, ResolvedItem, base_file_text, is_strict_ancestor, resolve_file, resolve_path,
-    workspace_root,
+    ResolvedFile, ResolvedItem, assert_base_available, base_file_text, is_strict_ancestor,
+    resolve_file, resolve_path, workspace_root,
 };
 use roles::{
     crate_defined_paths, crate_ident_union, defined_key, mirrors_role_failures, role_copy_failures,
@@ -871,4 +871,65 @@ fn unit_defined_key() {
     assert_eq!(defined_key("user()"), "user");
     assert_eq!(defined_key("Type::impl[1]"), "Type::impl");
     assert_eq!(defined_key("Enum::Variant"), "Enum::Variant");
+}
+
+#[test]
+fn negative_mistyped_items_fence() {
+    // A mistyped fence header must RED, never silently skip the rows
+    // beneath it.
+    let docs = vec![(
+        "MIRRORS.md".to_owned(),
+        format!("```items extra\nsrc/x.rs\tuser\t{ZERO_SHA}\t-\tported fn\n```\n"),
+    )];
+    let errors = parse_fences(&docs).expect_err("mistyped fence must RED");
+    assert_eq!(errors.len(), 1, "want exactly the header: {errors:?}");
+    assert!(errors[0].contains("mistyped"), "wrong error: {}", errors[0]);
+}
+
+#[test]
+fn negative_count_unpinned_doc() {
+    // Fence rows in a doc with no EXPECTED_COUNTS pin RED: new docs
+    // cannot smuggle rows past the tripwire.
+    let rows = vec![planted_row("NEWDOC.md", "src/x.rs", "user", ZERO_SHA, &[])];
+    let failures = count_failures(&rows, &[("X.md", 0)]);
+    assert_eq!(failures.len(), 1, "want exactly the pin: {failures:?}");
+    assert!(
+        failures[0].contains("no EXPECTED_COUNTS pin"),
+        "wrong error: {}",
+        failures[0]
+    );
+}
+
+#[test]
+fn negative_base_unavailable() {
+    // Outside a tree holding the pinned base, the gate fails with its
+    // loud error instead of resolving against whatever HEAD is.
+    let temp = tempfile::tempdir().expect("tempdir");
+    let err = assert_base_available(temp.path()).expect_err("bare dir must RED");
+    assert!(err.contains("not resolvable"), "wrong error: {err}");
+}
+
+#[test]
+fn unit_repo_path_shape() {
+    // `looks_like_repo_path` admits only repo-relative slash paths;
+    // absolute, ephemeral, spaced, and URL spans stay out of scope.
+    for (span, want) in [
+        ("src/x.rs", true),
+        ("crates/shared/scopekit-cgroup", true),
+        ("/abs/x.rs", false),
+        ("tmp/x", false),
+        ("target/y", false),
+        ("a b/c", false),
+        ("https://x/y", false),
+        ("name", false),
+    ] {
+        assert_eq!(looks_like_repo_path(span), want, "{span}");
+    }
+}
+
+#[test]
+fn unit_code_spans_multiline() {
+    // Backtick runs may span lines; an unclosed run still REDs.
+    let spans = code_spans("X.md", "a `one\ntwo` b").expect("spans");
+    assert_eq!(spans, vec!["one\ntwo".to_owned()]);
 }

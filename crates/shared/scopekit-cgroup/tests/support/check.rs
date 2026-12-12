@@ -61,6 +61,14 @@ pub fn parse_fences(docs: &[(String, String)]) -> Result<Vec<Row>, Vec<String>> 
         let mut in_fence = false;
         for (index, line) in text.lines().enumerate() {
             let trimmed = line.trim_end();
+            // A mistyped header (```items extra) must RED, never
+            // silently skip validation of the rows beneath it. Only
+            // outside a fence: inside, such a line is a malformed row
+            // and keeps its row error.
+            if !in_fence && trimmed.starts_with("```items") && trimmed != "```items" {
+                errors.push(format!("{doc}: mistyped ```items fence header {trimmed:?}"));
+                continue;
+            }
             if trimmed == "```items" {
                 if in_fence {
                     errors.push(format!("{doc}: nested ```items fence"));

@@ -341,6 +341,10 @@ pub fn discover_roots(
                 roots.insert(candidate);
             }
         }
+        // Any explicit `[[bin]]` suppresses the `src/main.rs`
+        // shorthand entirely (probes P20-P22), whatever the
+        // explicit names: the shorthand has no name to conflict by.
+        let mut has_explicit_bin = false;
         for (kind, auto_name, auto_dir, is_test) in [
             ("bin", "autobins", "src/bin", false),
             ("test", "autotests", "tests", true),
@@ -348,6 +352,9 @@ pub fn discover_roots(
             ("example", "autoexamples", "examples", false),
         ] {
             if let Some(list) = table.get(kind).and_then(toml::Value::as_array) {
+                if kind == "bin" && !list.is_empty() {
+                    has_explicit_bin = true;
+                }
                 for entry in list {
                     let table = entry.as_table().ok_or_else(|| MoveError::Unsupported {
                         file: manifest_rel.clone(),
@@ -378,7 +385,7 @@ pub fn discover_roots(
                     let candidate = join_dir(&dir, "src/main.rs");
                     if rs_files.contains(&candidate)
                         && !explicit_paths.contains(&candidate)
-                        && !explicit.contains(&("bin".to_owned(), "main".to_owned()))
+                        && !has_explicit_bin
                     {
                         roots.insert(candidate);
                     }
@@ -472,15 +479,15 @@ fn join_package_path(manifest_rel: &str, dir: &str, path: &str) -> Result<String
     } else {
         dir.split('/').collect()
     };
-    let depth = stack.len();
     for segment in path.split('/') {
         if segment.is_empty() || segment == "." {
             continue;
         }
         if segment == ".." {
-            // Popping below the manifest directory (or past the top)
-            // escapes the package.
-            if stack.pop().is_none() || stack.len() < depth {
+            // Cargo joins `..` lexically, in and out of the package
+            // alike (probes P24-P25); only popping past the
+            // repository top is unmappable.
+            if stack.pop().is_none() {
                 return Err(unsupported(format!(
                     "target path `{path}` escapes its package"
                 )));
@@ -2617,6 +2624,27 @@ mod tests {
     }
 
     #[test]
+    fn macro_attr_bracket_without_mark_ignored() {
+        // A bracket group without `#` is array syntax, not an
+        // attribute: never a loader shape.
+        let stream: proc_macro2::TokenStream = "[path = \"x.rs\"]".parse().unwrap();
+        assert!(macro_attr_path_values(&stream).is_empty());
+    }
+
+    #[test]
+    fn token_path_ident_value_refuses_strict_skips_lenient() {
+        // `path = <ident>` is not a literal: strict refuses, lenient
+        // skips without recording a value.
+        let stream: proc_macro2::TokenStream = "path = SOME_CONST".parse().unwrap();
+        let mut values = Vec::new();
+        let error = path_values_in_tokens(&stream, &mut values, true).unwrap_err();
+        assert!(error.contains("non-string"), "{error}");
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, false).unwrap();
+        assert!(values.is_empty());
+    }
+
+    #[test]
     fn walk_positions() {
         // (source, expected refusal needle or success)
         let rows: &[(&str, Option<&str>)] = &[
@@ -2809,6 +2837,15 @@ mod tests {
         assert!(found.includes.iter().all(|hit| hit.value.is_none()));
     }
 
+    #[test]
+    fn walk_include_adjacent_literals_unprovable() {
+        // Adjacent literals never concatenate in Rust: `include!`
+        // with two literals is unprovable, not the first of them.
+        let found = walk("fn f() {\n    include!(\"a\" \"b\");\n}\n").unwrap();
+        assert_eq!(found.includes.len(), 1);
+        assert!(found.includes[0].value.is_none());
+    }
+
     /// Discover roots over one manifest plus the `.rs` set.
     fn discover(
         manifest_rel: &str,
@@ -2947,6 +2984,105 @@ mod tests {
                 .collect()
         );
         // No manifest at all: tested through `build_graph` (no roots).
+    }
+
+    #[test]
+    fn discovery_auto_flags_off_exclude() {
+        // Every auto flag gates its shorthand: `autolib = false`
+        // drops `src/lib.rs` like the other flags drop theirs.
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\nautolib = false\nautobenches = false\nautoexamples = false\n",
+            &["src/lib.rs", "benches/b.rs", "examples/e.rs"],
+        )
+        .unwrap();
+        assert!(found.roots.is_empty());
+    }
+
+    #[test]
+    fn discovery_explicit_bin_suppresses_main_shorthand() {
+        // Any explicit `[[bin]]` suppresses the `src/main.rs`
+        // shorthand (probes P20-P22), whatever its name.
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\n[[bin]]\nname = \"tool\"\npath = \"src/other.rs\"\n",
+            &["src/other.rs", "src/main.rs"],
+        )
+        .unwrap();
+        assert_eq!(
+            found.roots,
+            ["src/other.rs".to_owned()].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn discovery_custom_build_path_registers() {
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\nbuild = \"tools/build.rs\"\n",
+            &["tools/build.rs", "src/lib.rs"],
+        )
+        .unwrap();
+        assert!(found.roots.contains("tools/build.rs"));
+        assert!(found.roots.contains("src/lib.rs"));
+    }
+
+    #[test]
+    fn discovery_dotdot_paths_join_lexically() {
+        // Cargo joins `..` in target paths lexically, inside the
+        // package (P24) and out to the repository (P25); only
+        // climbing past the repository top refuses.
+        let found = discover(
+            "crates/x/Cargo.toml",
+            "[package]\nname = \"x\"\n[lib]\npath = \"bins/../lib.rs\"\n",
+            &["crates/x/lib.rs"],
+        )
+        .unwrap();
+        assert!(found.roots.contains("crates/x/lib.rs"));
+        let found = discover(
+            "crates/x/Cargo.toml",
+            "[package]\nname = \"x\"\n[[bin]]\nname = \"tool\"\npath = \"../../shared/tool.rs\"\n",
+            &["shared/tool.rs"],
+        )
+        .unwrap();
+        assert!(found.roots.contains("shared/tool.rs"));
+        let error = discover(
+            "crates/x/Cargo.toml",
+            "[package]\nname = \"x\"\n[lib]\npath = \"../../../lib.rs\"\n",
+            &["lib.rs"],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("escapes its package"), "{error}");
+    }
+
+    #[test]
+    fn discovery_explicit_path_suppresses_auto_kind() {
+        // An auto candidate at an explicit target's path never
+        // double-roots: the file keeps its explicit kind only (the
+        // fail-closed direction; cargo suppresses by path).
+        let found = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\n[[bin]]\nname = \"tool\"\npath = \"tests/foo.rs\"\n",
+            &["tests/foo.rs"],
+        )
+        .unwrap();
+        assert!(found.roots.contains("tests/foo.rs"));
+        assert!(!found.test_roots.contains("tests/foo.rs"));
+    }
+
+    #[test]
+    fn discovery_ambiguous_autodiscovery_refuses() {
+        // A file and a subdirectory main sharing a stem is a
+        // duplicate target name in cargo (P26): refuse, never guess.
+        let error = discover(
+            "Cargo.toml",
+            "[package]\nname = \"t\"\n",
+            &["src/bin/tool.rs", "src/bin/tool/main.rs"],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("ambiguous autodiscovered"), "{error}");
     }
 
     #[test]
@@ -3536,6 +3672,64 @@ mod tests {
     }
 
     #[test]
+    fn graph_all_path_targets_excludes_plain() {
+        // The path-target union never carries plain loads, however
+        // reachable.
+        let graph = build(
+            &[
+                ("src/lib.rs", "pub mod a;\n#[path = \"b.rs\"]\npub mod b;\n"),
+                ("src/a.rs", "pub fn f() {}\n"),
+                ("src/b.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        let all = graph.all_path_targets();
+        assert_eq!(all, ["src/b.rs".to_owned()].into_iter().collect());
+    }
+
+    #[test]
+    fn graph_path_loads_count_reached_only() {
+        // A `#[path]` edge in dead code resolves (ownership-free)
+        // but never counts as a load.
+        let graph = build(
+            &[
+                ("src/lib.rs", "pub mod a;\n"),
+                ("src/a.rs", "pub fn f() {}\n"),
+                ("src/dead.rs", "#[path = \"x.rs\"]\nmod x;\n"),
+                ("src/x.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs"],
+            &[],
+        )
+        .unwrap();
+        let (plain, conditional) = graph.path_loads();
+        assert!(plain.is_empty());
+        assert!(conditional.is_empty());
+    }
+
+    #[test]
+    fn graph_conflict_precheck_reports_before_use() {
+        // A root conflicted before its visit reports the conflict
+        // itself, not a use-site ownership failure: `src/vic.rs` is
+        // seeded directory-owned, then plain-loaded (stem) by the
+        // earlier root before its own visit runs.
+        let error = build(
+            &[
+                ("src/lib.rs", "pub mod vic;\n"),
+                ("src/vic.rs", "pub mod inner;\n"),
+                ("src/vic/inner.rs", "pub fn f() {}\n"),
+            ],
+            &["src/lib.rs", "src/vic.rs"],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("conflicting module ownership"), "{error}");
+    }
+
+    #[test]
     fn graph_dead_top_level_path_resolves_ownership_free() {
         let graph = build(
             &[
@@ -3596,6 +3790,18 @@ mod tests {
         let edge = graph.edge("src/lib.rs", 2, "nested").unwrap();
         assert_eq!(edge.targets[0].target, "src/nested/mod.rs");
         assert!(edge.targets[0].loadable);
+    }
+
+    #[test]
+    fn join_base_leading_dotdot_escapes() {
+        // A base starting with `..` (an inline `#[path]` climbing
+        // above the declaring file's directory past the top) pops
+        // past the repository top: fail-closed, never resolved
+        // in-tree.
+        assert_eq!(
+            join_module_path("../x", "y.rs"),
+            Err(PathJoinError::EscapesTop)
+        );
     }
 
     #[test]

@@ -2837,6 +2837,64 @@ mod tests {
     }
 
     #[test]
+    fn pick_decl_target_prefers_tied_child() {
+        // Conditional declarations carry several targets; the one
+        // naming the split child wins over source order.
+        let targets = vec![("src/a.rs".to_owned(), true), ("src/b.rs".to_owned(), true)];
+        let children: HashMap<String, String> = [("src/b.rs".to_owned(), "src/lib.rs".to_owned())]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            pick_decl_target(&targets, &children, "src/lib.rs"),
+            ("src/b.rs".to_owned(), true)
+        );
+    }
+
+    #[test]
+    fn pair_plain_target_beside_mod_rs_roots() {
+        // `mod.rs` roots pair beside the file (their directory),
+        // never under a stem; plain files pair under the stem.
+        let empty = HashSet::new();
+        assert_eq!(
+            pair_plain_target("src/a/mod.rs", "child", &empty),
+            "src/a/child.rs"
+        );
+        assert_eq!(
+            pair_plain_target("src/parent.rs", "child", &empty),
+            "src/parent/child.rs"
+        );
+    }
+
+    #[test]
+    fn decl_targets_skips_empty_edges() {
+        // An edge without targets (dead code) is no declaration.
+        use crate::resolve::{GraphInput, build_graph};
+        let sources = vec![("src/dead.rs".to_owned(), "pub mod x;\n".to_owned())];
+        let none = HashSet::new();
+        let extra: Vec<String> = Vec::new();
+        let graph = build_graph(&GraphInput {
+            sources: &sources,
+            extra_paths: &extra,
+            symlinks: &none,
+            explicit_roots: &none,
+            explicit_test_roots: &none,
+            rev: "test",
+        })
+        .unwrap();
+        let decl = ModDecl {
+            name: "x".to_owned(),
+            chain: Vec::new(),
+            line: 1,
+            envelope: String::new(),
+            envelope_bare: String::new(),
+            vis_private: false,
+            path_values: Vec::new(),
+            has_other_attrs: false,
+        };
+        assert!(decl_targets("src/dead.rs", &decl, &graph).is_none());
+    }
+
+    #[test]
     fn parent_module_table() {
         let loaded: HashSet<String> = ["src/a.rs".to_owned()].into_iter().collect();
         let empty: HashSet<String> = HashSet::new();

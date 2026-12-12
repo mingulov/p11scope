@@ -3341,6 +3341,60 @@ fn terminal_refresh_restarts_the_traversal_after_stop() {
     );
 }
 
+// Diagnostic for KI-21, not a claim about a privileged capture. Simulate
+// the pre-stop allowance ending after cookie 2. Cookie 1 first appears
+// behind that cursor before retirement; cookie 3 is the known tail.
+fn ki21_late_prefix(batch_supported: bool, late: u64) {
+    use crate::inventory_capture::{TerminalRefreshStep, terminal_refresh_step};
+    let mut rows = FakeRows {
+        batch_supported,
+        ..Default::default()
+    };
+    rows.insert(key(2, 0), Some(value(40, 0)));
+    rows.insert(key(3, 0), Some(value(41, 0)));
+    let mut cursor = CallerUseCursor::new(8);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let prefix = cursor.read_with(&mut rows, 1, deadline, 8, |_| Some(0), |_, _| None);
+    assert!(prefix.row_bound_reached && !prefix.sweep_completed);
+    assert_eq!(prefix.rows.len(), 1);
+    assert_eq!(prefix.rows[0].0.image.task_cookie, 2);
+    assert!(prefix.faults.is_empty() && prefix.read_failures.is_empty());
+    let _ = cursor.refresh_with(&mut rows, 1, deadline);
+    rows.insert(key(late, 0), Some(value(42, 0)));
+    // The cursor operation at begin_stop(), then the read/refresh pair.
+    cursor.restart_refresh_traversal();
+    let tail = cursor.read_with(&mut rows, 8, deadline, 8, |_| Some(0), |_, _| None);
+    let refreshed = cursor.refresh_with(&mut rows, 8, deadline);
+    assert!(tail.sweep_completed && tail.read_failures.is_empty() && tail.faults.is_empty());
+    assert!(refreshed.read_failures.is_empty() && refreshed.gaps.is_empty());
+    assert_eq!(refreshed.visited, 3);
+    let exact = refreshed.sweep_completed && !refreshed.sweep_gaps;
+    let step = terminal_refresh_step(exact, false, false);
+    assert!(
+        cursor.occupancy() == 3 || step != TerminalRefreshStep::FinishExact,
+        "KI-21: terminal refresh visited all 3, but first-sight rows = {} and step = {step:?}",
+        cursor.occupancy()
+    );
+}
+
+#[test]
+fn ki21_late_suffix_is_a_control() {
+    ki21_late_prefix(false, 4);
+    ki21_late_prefix(true, 4);
+}
+
+#[test]
+#[ignore = "KI-21: prospective terminal-discovery contract, per-key refresh"]
+fn ki21_terminal_prefix_per_key() {
+    ki21_late_prefix(false, 1);
+}
+
+#[test]
+#[ignore = "KI-21: prospective terminal-discovery contract, batch refresh"]
+fn ki21_terminal_prefix_batch() {
+    ki21_late_prefix(true, 1);
+}
+
 #[test]
 fn count_refresh_re_reads_seen_rows_in_order_across_quanta() {
     let mut rows = FakeRows::default();

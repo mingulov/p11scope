@@ -4272,6 +4272,10 @@ def main():
         # deleted row elsewhere, so exact-duplicate pairs fail.
         _seen_old = {}
         _seen_copy = {}
+        # (row index, old file, old item, copy file, copy item) per
+        # mirrored row with a well-formed pair (Leg B input; hash
+        # verification outcome does not matter here).
+        _mirrored_pairs = []
         for _i, _row in enumerate(mrows):
             if not isinstance(_row, dict):
                 continue
@@ -4423,6 +4427,8 @@ def main():
                        for s in _csegs):
                 fail(f"MIRRORS.toml row {_i}: bad copy item {_ci!r}")
                 continue
+            if _state == "mirrored":
+                _mirrored_pairs.append((_i, _old, _item, _cpath, _ci))
             _chits = resolve_item_identity(test_facts, _cpath, _csegs)
             if _state == "switched":
                 # Absence is the claim; no hash applies to a removed
@@ -4486,6 +4492,10 @@ def main():
             if fnmatch.fnmatch(fn, "differential_*.rs"))
         _pin_files.append(f"{LANE_DIR}/src/maps_read.rs")
         _pin_count = 0
+        # (file, item, span text) per pin that resolves and cuts
+        # (Leg B input; the pin's own hash verdict does not matter
+        # here — presence plus current content defines the pair).
+        _pin_texts = []
         for _pf in _pin_files:
             try:
                 with open(os.path.join(root, _pf), encoding="utf-8",
@@ -4570,6 +4580,7 @@ def main():
                         f"{_pf}:{_plno}: pin {_ppath} {_pitem}")
                     if _ptext is None:
                         continue
+                    _pin_texts.append((_ppath, _pitem, _ptext))
                     _cur = bound_item_hash(
                         _ppath, rust_item_tokens(_ptext))
                     if _cur != _phash:
@@ -4600,6 +4611,59 @@ def main():
                                  f"(offset {_poff})")
                             continue
         print(f"oracle-pins: {_pin_count} tuples in {len(_pin_files)} files")
+
+        # Leg B: the mirrored row set equals the pinned-and-twinned
+        # pair set, derived from the code itself (no count literal).
+        # A pinned app item with a verbatim twin in the lane
+        # differential files must have a mirrored row; a mirrored
+        # row must claim such a pair (Leg A owns uniqueness, so a
+        # doubled row fails there, not here). Pairing compares
+        # token streams only (file-free): binding lives in the
+        # row/pin hashes, not in the pairing rule. No new resolve
+        # calls: pins reuse their §3g span text, copies enumerate
+        # test facts directly.
+        _copy_hashes = {}
+        if facts is not None:
+            for _cfile, _cfe in test_facts.items():
+                if not _cfile.startswith(LANE_DIR + "/tests/differential_"):
+                    continue
+                if not _cfile.endswith(".rs"):
+                    continue
+                for _d in _cfe.get("defs", []):
+                    if not _d.get("has_body", True):
+                        continue
+                    _dp = _d.get("path") or [_d.get("name", "")]
+                    if len(_dp) < 2 or not _dp[0].startswith("oracle"):
+                        continue
+                    _ckey = (_cfile, "::".join(_dp))
+                    if _ckey in _copy_hashes:
+                        continue
+                    _ctx = _span_text(_cfile, _d.get("span"),
+                                      "mirror row-set")
+                    if _ctx is not None:
+                        _copy_hashes[_ckey] = token_hash(
+                            rust_item_tokens(_ctx))
+        _derived = set()
+        for (_pf0, _pi0, _ptx0) in _pin_texts:
+            _ph0 = token_hash(rust_item_tokens(_ptx0))
+            for _ckey, _chh in _copy_hashes.items():
+                if _chh == _ph0:
+                    _derived.add(((_pf0, _pi0), _ckey))
+        _rowed = set()
+        _rowed_at = {}
+        for (_ri, _ro, _rm, _rc, _rci) in _mirrored_pairs:
+            _rkey = ((_ro, _rm), (_rc, _rci))
+            _rowed.add(_rkey)
+            _rowed_at.setdefault(_rkey, _ri)
+        print(f"mirror row-set: {len(_rowed)} mirrored pairs, "
+              f"{len(_derived)} pinned-twinned pairs")
+        for (_do, _dc) in sorted(_derived - _rowed):
+            fail(f"mirrored pair {_do[0]}:{_do[1]} = "
+                 f"{_dc[0]}:{_dc[1]} has no mirrored row")
+        for (_do, _dc) in sorted(_rowed - _derived):
+            fail(f"MIRRORS.toml row {_rowed_at[(_do, _dc)]}: "
+                 f"mirrored pair {_do[0]}:{_do[1]} = "
+                 f"{_dc[0]}:{_dc[1]} is not a pinned verbatim pair")
 
     # --- 4. set equality on full tuples --------------------------------------
     cited = {}

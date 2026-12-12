@@ -754,6 +754,15 @@ def stage_layout(checker_text, base):
         # baseline loudly (ModuleNotFoundError), never silently.
         shutil.copy(ROOT / "scripts" / "_canary_emit.py",
                     scripts / "_canary_emit.py")
+        # The split-tree checker reads producer sources through
+        # scripts/lib/splitsources.py (top-level import). Link the
+        # import closure instead of copying it: splitsources resolves
+        # its tool paths from its own location, so only the tree copy
+        # reaches the Rust split tool and the producer sources. The
+        # sweep mutates checker text only, never this reader.
+        (scripts / "lib").mkdir(exist_ok=True)
+        (scripts / "lib" / "splitsources.py").symlink_to(
+            ROOT / "scripts" / "lib" / "splitsources.py")
         # The product-schema boundary loads its engine beside itself and
         # the committed schema above it, mirroring the tree layout; a
         # stage missing either fails closed at the first entry.

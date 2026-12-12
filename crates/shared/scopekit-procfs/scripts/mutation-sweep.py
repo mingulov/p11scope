@@ -1858,6 +1858,32 @@ def batch_src2(root):
             indented = "\n".join("    " + ln if ln.strip() else ln
                                  for ln in ("pub " + body).split("\n"))
             fh.write("\nmod oracle {\n" + indented + "\n}\n")
+        # P-mirror-copyreloc: row 8's copy moves verbatim to another
+        # lane file and the row follows it. File-binding must drift
+        # (same tokens, other file); Leg B stays quiet (the moved
+        # copy is twinned and rowed). The R19 pin above the moved
+        # const stays: it targets the app item, which never moves.
+        fp = os.path.join(work, f"{LANE}/tests/differential_maps.rs")
+        text = open(fp, encoding="utf-8").read()
+        const = ('    pub const MAPS_CEILING_REASON: &str =\n'
+                 '        "capture /proc maps byte ceiling reached; '
+                 'remaining mappings were not read";\n')
+        assert text.count(const) == 1, "S2 copyreloc anchor moved"
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(const, ""))
+        fp = os.path.join(work, f"{LANE}/tests/differential_misc.rs")
+        with open(fp, "a", encoding="utf-8") as fh:
+            fh.write("\nmod oracle {\n" + const + "}\n")
+        fp = os.path.join(work, f"{LANE}/MIRRORS.toml")
+        text = open(fp, encoding="utf-8").read()
+        old = ('copy_file = "tests/differential_maps.rs"\n'
+               'copy_item = "oracle::MAPS_CEILING_REASON"\n')
+        assert text.count(old) == 1, "S2 copyreloc row anchor moved"
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(
+                old,
+                'copy_file = "tests/differential_misc.rs"\n'
+                'copy_item = "oracle::MAPS_CEILING_REASON"\n'))
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         facts2dir = tempfile.mkdtemp(prefix="mutsweep-s2-")
         facts2 = os.path.join(facts2dir, "facts.json")
@@ -1952,10 +1978,14 @@ def batch_src2(root):
             "batch S2: no mirror-copydup red"
         assert s2_gaps == sorted(S2_GAPS), \
             f"batch S2: gap table:\n{s2_gaps}\nwant:\n{sorted(S2_GAPS)}"
-        print("batch S2: 52 red + 1 gap-table + 6 absence (6 old + "
+        assert any("content drift" in ln and "MIRRORS.toml row 8:" in ln
+                   and "copy item " in ln
+                   for ln in out.splitlines()), \
+            "batch S2: no mirror-copyreloc red"
+        print("batch S2: 53 red + 1 gap-table + 6 absence (6 old + "
               "19 top-level MISSING + 9 unpinned + 2 unlisted-libc + "
               "2 sibling + §6a stale + 2 cfg-product + 3 attr-product + "
-              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 2 mirror + "
+              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 3 mirror + "
               "1 gap-table + 1 fail-only + 4 cfg-absence + "
               "1 attr-absence)", flush=True)
     finally:

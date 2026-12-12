@@ -199,6 +199,14 @@ fn build_tree(spec: &[(String, String)], sandbox: &Path, tag: &str) -> Built {
                 let _ = std::fs::remove_dir_all(&target);
                 std::os::unix::fs::symlink(outside.join("ofile"), &target).expect("symlink");
             }
+            "INFILE" => {
+                let dir = root.join(&rel);
+                std::fs::write(dir.join("real"), b"99\n").expect("inside target");
+                let target = dir.join("cgroup.procs");
+                let _ = std::fs::remove_file(&target);
+                let _ = std::fs::remove_dir_all(&target);
+                std::os::unix::fs::symlink("real", &target).expect("symlink");
+            }
             other => panic!("bad link kind {other:?}"),
         }
     }
@@ -354,7 +362,7 @@ fn walk_corpus_replays_oracle_outcomes() {
         replayed += 1;
     }
     let _ = std::fs::remove_dir_all(&sandbox);
-    assert_eq!(replayed, 52, "every corpus vector must replay");
+    assert_eq!(replayed, 56, "every corpus vector must replay");
 }
 
 fn run_case(case: &str, spec: &[(String, String)], sandbox: &Path, tag: &str) -> String {
@@ -485,9 +493,14 @@ fn run_case(case: &str, spec: &[(String, String)], sandbox: &Path, tag: &str) ->
             answers.push(format!("{pid}:{}", fmt_answer(samples.answer(*pid))));
         }
         outcome.push_str(&format!(
-            " sans={} sout={}",
+            " sans={} sout={} swork={}/{}/{}/{}/{}",
             answers.join(","),
-            fmt_outcome(samples.outcome)
+            fmt_outcome(samples.outcome),
+            samples.work.directories,
+            samples.work.members,
+            samples.work.membership_bytes,
+            samples.work.path_bytes,
+            samples.work.peak_open_fds,
         ));
     }
     built.cleanup();

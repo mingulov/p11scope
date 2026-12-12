@@ -90,7 +90,7 @@ fn corpora_are_well_formed_unique_and_counted() {
 
     let walk = corpus_cases(include_str!("corpus/walk_trees.txt"), 't');
     assert_unique(&walk, 't');
-    assert_eq!(walk.len(), 52, "walk vector count");
+    assert_eq!(walk.len(), 56, "walk vector count");
     for (case, _, recorded) in &walk {
         for token in ["p=", "u=", "un=", "treesh=", "files="] {
             assert!(recorded.contains(token), "walk [{case}]: missing {token}");

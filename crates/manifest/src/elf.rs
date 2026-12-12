@@ -1090,7 +1090,12 @@ impl ElfSnapshot {
         }
         let file_len = metadata.len();
         if file_len <= MAX_BOUNDED_PROOF_BYTES {
-            return Ok((Self::read(file)?, true));
+            // Whole bytes still run the verifier: a complete file
+            // without a section table (or without `SHT_DYNSYM` under
+            // a `PT_DYNAMIC`) proves no negative either.
+            let snapshot = Self::read(file)?;
+            let authoritative = exports_proof_within_prefix(&snapshot.data);
+            return Ok((snapshot, authoritative));
         }
         let data = read_capped_prefix(
             file,
@@ -1514,21 +1519,23 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
 }
 
 /// Whether an exports answer parsed from `data` (a retained prefix,
-/// or whole bytes) is authoritative: every byte the exports walk
-/// could touch is inside `data`, and no dynamic symbols hide where
-/// the parser cannot see them.
+/// or whole bytes) is authoritative: every byte the symbol walks
+/// could touch is inside `data`, and no symbols hide where the
+/// parser cannot see them.
 ///
 /// The parse itself proves the first half: `object` reads program
 /// headers, the section table, the symbol tables, and their linked
 /// string tables eagerly, so a successful parse over a prefix means
 /// every exports-relevant byte landed inside it (tables past the
 /// prefix fail the parse instead). What the parse cannot prove is
-/// the second half: `object` finds dynamic symbols through section
-/// headers only, so a file without `SHT_DYNSYM` that still carries a
-/// `PT_DYNAMIC` segment may export names the walk never sees. That
-/// shape — and only that shape, plus corrupt headers — reports
-/// false: found exports stay sound positives (real bytes never
-/// fabricate a name), but a miss is unproven, never a negative. No I/O.
+/// the second half: `object` finds symbols through section headers
+/// only, so a file without `SHT_DYNSYM` that still carries a
+/// `PT_DYNAMIC` segment may export names the walk never sees, and a
+/// file without any section table hides its static symbols from the
+/// defined-symbol walk too. Those shapes — plus corrupt headers —
+/// report false: found exports stay sound positives (real bytes
+/// never fabricate a name), but a miss is unproven, never a
+/// negative. No I/O.
 pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<u64> {
         let slice = bytes.get(at..at + N)?;
@@ -1632,10 +1639,12 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
         let at = phoff as usize + index * phdr;
         data.get(at..at + 4) == Some(elf::PT_DYNAMIC.to_le_bytes().as_slice())
     });
-    // No section table: authoritative only when no dynamic segment
-    // could carry unseen exports.
+    // No section table: no symbol table is in view at all, so
+    // neither the exports walk (segment-side dynamic symbols may
+    // hide) nor the defined-symbol walk (static symbols may hide)
+    // proves a negative — even for static files.
     if shoff == 0 || shnum == 0 {
-        return !has_dynamic_segment;
+        return false;
     }
     if shentsize != layout.shdr {
         return false;

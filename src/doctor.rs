@@ -1359,15 +1359,19 @@ fn loader_facts_from(samples: &[String]) -> (bool, bool, bool) {
 
 /// One loader sample: the `(bound, hook, state)` triple for the
 /// executable at `exe`, or `None` when it offers no loader to assess
-/// (unreadable, unparseable, or statically linked: no `PT_INTERP`).
-/// A dynamic executable whose loader cannot be bound is `Some` of the
-/// negative classification, never `None`.
+/// (unreadable, unparseable, statically linked with no `PT_INTERP`,
+/// or a prefix proof that cannot show one). A dynamic executable
+/// whose loader cannot be bound is `Some` of the negative
+/// classification, never `None` — and a loader miss under a partial
+/// proof is doubt (unbound), never absence.
 fn loader_sample_at(exe: &str) -> Option<(bool, bool, bool)> {
     let unbound = (false, false, false);
     let Ok(file) = std::fs::File::open(exe) else {
         return None;
     };
-    let Ok(snapshot) = p11scope_manifest::elf::ElfSnapshot::read(&file) else {
+    // The flag is irrelevant here: a miss and a doubt both offer no
+    // sample, so both collapse to `None` exactly as before.
+    let Ok((snapshot, _)) = p11scope_manifest::elf::ElfSnapshot::read_bounded(&file) else {
         return None;
     };
     let interpreter = snapshot.interpreter()?;
@@ -1377,23 +1381,30 @@ fn loader_sample_at(exe: &str) -> Option<(bool, bool, bool)> {
     let Ok(loader) = std::fs::File::open(&interpreter) else {
         return Some(unbound);
     };
-    let Ok(loader) = p11scope_manifest::elf::ElfSnapshot::read(&loader) else {
+    let Ok((loader, loader_authoritative)) =
+        p11scope_manifest::elf::ElfSnapshot::read_bounded(&loader)
+    else {
         return Some(unbound);
     };
-    let hook = loader
-        .defined_symbol("_dl_debug_state")
-        .ok()
-        .flatten()
-        .is_some_and(|hook| loader.is_executable_offset(hook.file_offset));
+    // A found symbol is a sound positive from real bytes; a miss or
+    // a parse failure under whole bytes keeps the legacy negative
+    // classification, while the same under a partial proof is doubt.
+    let hook = match loader.defined_symbol("_dl_debug_state") {
+        Ok(Some(hook)) => loader.is_executable_offset(hook.file_offset),
+        Ok(None) if loader_authoritative => false,
+        Err(_) if loader_authoritative => false,
+        _ => return Some(unbound),
+    };
     let state_bytes = match loader.abi() {
         p11scope_manifest::elf::ElfAbi::Lp64 => 28,
         p11scope_manifest::elf::ElfAbi::Ilp32 => 16,
     };
-    let state = loader
-        .defined_symbol_virtual_address("_r_debug", state_bytes)
-        .ok()
-        .flatten()
-        .is_some();
+    let state = match loader.defined_symbol_virtual_address("_r_debug", state_bytes) {
+        Ok(Some(_)) => true,
+        Ok(None) if loader_authoritative => false,
+        Err(_) if loader_authoritative => false,
+        _ => return Some(unbound),
+    };
     Some((true, hook, state))
 }
 
@@ -1496,10 +1507,24 @@ pub(crate) fn self_probe_anchor() -> Result<(PathBuf, u64)> {
     if let Ok(libc) = own_libc_path() {
         let file =
             std::fs::File::open(&libc).with_context(|| format!("open {}", libc.display()))?;
-        let offset = p11scope_manifest::elf::symbol_file_offset(&file, "getpid")
-            .map_err(anyhow::Error::msg)?
-            .ok_or_else(|| anyhow::anyhow!("getpid not exported by {}", libc.display()))?;
-        return Ok((libc, offset));
+        // A found offset is a sound translation from validated
+        // headers; a miss under a partial proof is unproven, never
+        // "not exported".
+        let (offset, authoritative) =
+            p11scope_manifest::elf::symbol_file_offset_bounded(&file, "getpid")
+                .map_err(anyhow::Error::msg)?;
+        match (offset, authoritative) {
+            (Some(offset), _) => return Ok((libc, offset)),
+            (None, true) => {
+                return Err(anyhow::anyhow!("getpid not exported by {}", libc.display()));
+            }
+            (None, false) => {
+                return Err(anyhow::anyhow!(
+                    "getpid unproven in {} (prefix proof only)",
+                    libc.display()
+                ));
+            }
+        }
     }
     let maps = std::fs::read("/proc/self/maps").context("/proc/self/maps")?;
     static_probe_anchor(&maps, self_probe_anchor as *const () as usize as u64)
@@ -1609,10 +1634,16 @@ fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
             ) {
                 return Err("executable identity mismatch");
             }
-            if !p11scope_manifest::elf::exports_matching(&file, &wanted)
-                .map_err(|_| "executable identity unreadable")?
-                .is_empty()
-            {
+            // Found exports are sound positives from real bytes; an
+            // empty answer under a partial proof is unreadable (doubt),
+            // while the same under whole bytes skips a non-provider.
+            let (exports, authoritative) =
+                p11scope_manifest::elf::exports_matching_bounded(&file, &wanted)
+                    .map_err(|_| "executable identity unreadable")?;
+            if exports.is_empty() && !authoritative {
+                return Err("executable identity unreadable");
+            }
+            if !exports.is_empty() {
                 providers += 1;
             }
         }
@@ -5029,6 +5060,258 @@ mod tests {
         assert_eq!(loader_facts_from(&[]), (false, false, false));
         child.kill().expect("the control process dies");
         child.wait().expect("the control process is reaped");
+    }
+
+    /// Read the `PT_INTERP` path out of an ELF64 executable's
+    /// bytes: the path, its file range, and the program-header entry
+    /// (for shrinking the length after a redirect).
+    fn interp_path_of(bytes: &[u8]) -> (String, usize, usize, usize) {
+        let phoff = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+        let phentsize = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as usize;
+        let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+        for index in 0..phnum {
+            let at = phoff + index * phentsize;
+            if u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) != 3 {
+                continue;
+            }
+            let off = u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap()) as usize;
+            let len = u64::from_le_bytes(bytes[at + 32..at + 40].try_into().unwrap()) as usize;
+            let bytes = &bytes[off..off + len];
+            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+            return (
+                String::from_utf8_lossy(&bytes[..end]).into_owned(),
+                off,
+                len,
+                at,
+            );
+        }
+        panic!("no PT_INTERP in the fixture");
+    }
+
+    /// Point `bytes`' `PT_INTERP` at `target`: the path must fit, and
+    /// the length shrinks to it (a shorter path over a longer field
+    /// would read as an embedded NUL, which the parser refuses).
+    fn redirect_interp(bytes: &mut [u8], target: &str) {
+        let (_, off, len, entry) = interp_path_of(bytes);
+        assert!(
+            target.len() + 1 <= len,
+            "the {}-byte redirect fits the {}-byte interpreter field: {target}",
+            target.len() + 1,
+            len,
+        );
+        bytes[off..off + target.len()].copy_from_slice(target.as_bytes());
+        bytes[off + target.len()] = 0;
+        let shrunk = (target.len() + 1) as u64;
+        bytes[entry + 32..entry + 40].copy_from_slice(&shrunk.to_le_bytes());
+        bytes[entry + 40..entry + 48].copy_from_slice(&shrunk.to_le_bytes());
+    }
+
+    /// A dynamic executable whose loader lost its section table is
+    /// doubt, never a bound negative: the section-driven walk cannot
+    /// see the loader's hook or state, so the sample is unbound.
+    #[test]
+    fn loader_sample_at_marks_a_sectionless_loader_unbound() {
+        let dir = tempfile::tempdir().expect("a fixture directory");
+        let c = dir.path().join("hello.c");
+        let exe = dir.path().join("hello");
+        std::fs::write(&c, "int main(void){return 0;}\n").unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-o"])
+                .arg(&exe)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&exe).unwrap();
+        let (interp, _, _, _) = interp_path_of(&bytes);
+        // The redirected loader lives at a short /tmp path (read,
+        // never executed) so it fits any host interpreter field.
+        let redirected = format!("/tmp/l{}.so", std::process::id());
+        let mut loader = std::fs::read(&interp).expect("the system loader reads");
+        loader[40..48].copy_from_slice(&0u64.to_le_bytes());
+        loader[60..62].copy_from_slice(&0u16.to_le_bytes());
+        loader[62..64].copy_from_slice(&0u16.to_le_bytes());
+        std::fs::write(&redirected, &loader).unwrap();
+        let mut patched = bytes.clone();
+        redirect_interp(&mut patched, &redirected);
+        let patched_exe = dir.path().join("hello-patched");
+        std::fs::write(&patched_exe, &patched).unwrap();
+
+        assert_eq!(
+            loader_sample_at(&patched_exe.to_string_lossy()),
+            Some((false, false, false)),
+            "a section-less loader is unbound doubt, not a bound negative"
+        );
+        let _ = std::fs::remove_file(&redirected);
+    }
+
+    /// Fifty gibibytes of prefix prove exactly what the whole bytes
+    /// would: a grown executable samples like its small twin, and a
+    /// grown loader binds like its small twin — on bounded memory.
+    #[test]
+    fn loader_sample_at_proves_a_fifty_gigabyte_prefix() {
+        const FIFTY_GIB: u64 = 50 * 1024 * 1024 * 1024;
+        let dir = tempfile::tempdir().expect("a fixture directory");
+        let c = dir.path().join("hello.c");
+        let exe = dir.path().join("hello");
+        std::fs::write(&c, "int main(void){return 0;}\n").unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-o"])
+                .arg(&exe)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&exe).unwrap();
+        // Differential only: whatever the host loader offers, the
+        // grown twins must offer the same (never pinned absolute, so
+        // a libc without the hook still passes).
+        let expected =
+            loader_sample_at(&exe.to_string_lossy()).expect("the small executable samples");
+
+        // The executable grown sparse: same sample, bounded reads.
+        let grown_exe = dir.path().join("hello-grown");
+        std::fs::write(&grown_exe, &bytes).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&grown_exe)
+            .unwrap();
+        file.set_len(FIFTY_GIB).unwrap();
+        drop(file);
+        assert_eq!(
+            loader_sample_at(&grown_exe.to_string_lossy()),
+            Some(expected),
+            "a fifty-gigabyte executable samples like its small twin"
+        );
+
+        // The loader grown sparse behind a redirected interpreter.
+        let (interp, _, _, _) = interp_path_of(&bytes);
+        let redirected = format!("/tmp/lg{}.so", std::process::id());
+        let loader = std::fs::read(&interp).expect("the system loader reads");
+        std::fs::write(&redirected, &loader).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&redirected)
+            .unwrap();
+        file.set_len(FIFTY_GIB).unwrap();
+        drop(file);
+        let mut patched = bytes.clone();
+        redirect_interp(&mut patched, &redirected);
+        let patched_exe = dir.path().join("hello-loader-grown");
+        std::fs::write(&patched_exe, &patched).unwrap();
+        assert_eq!(
+            loader_sample_at(&patched_exe.to_string_lossy()),
+            Some(expected),
+            "a fifty-gigabyte loader binds like its small twin"
+        );
+        let _ = std::fs::remove_file(&redirected);
+    }
+
+    /// The readability proof survives a fifty-gigabyte executable
+    /// mapping: the target maps a grown provider `PROT_EXEC`, the
+    /// proof reads it bounded, and the provider counts.
+    #[test]
+    fn target_readability_survives_a_fifty_gigabyte_mapping() {
+        use crate::fixture_guard::DieWithParent as _;
+        use std::io::Read as _;
+
+        const FIFTY_GIB: u64 = 50 * 1024 * 1024 * 1024;
+        let dir = tempfile::tempdir().expect("a fixture directory");
+        let c = dir.path().join("vendor.c");
+        let so = dir.path().join("libvendor.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&so).unwrap();
+        let grown = dir.path().join("libgrown.so");
+        std::fs::write(&grown, &bytes).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&grown)
+            .unwrap();
+        file.set_len(FIFTY_GIB).unwrap();
+        drop(file);
+
+        // A child that maps the grown file executable, then signals
+        // readiness on stdout (a blocking byte, never a sleep).
+        let mapper_c = dir.path().join("mapper.c");
+        std::fs::write(
+            &mapper_c,
+            r#"
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    int fd = open(argv[1], O_RDONLY);
+    if (fd < 0) return 1;
+    off_t len = lseek(fd, 0, SEEK_END);
+    void *p = mmap(NULL, (size_t)len, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0);
+    if (p == MAP_FAILED) return 2;
+    if (write(STDOUT_FILENO, "R", 1) != 1) return 3;
+    pause();
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let mapper = dir.path().join("mapper");
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-O2", "-o"])
+                .arg(&mapper)
+                .arg(&mapper_c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut child = std::process::Command::new(&mapper)
+            .arg(&grown)
+            .stdout(std::process::Stdio::piped())
+            .die_with_parent()
+            .spawn()
+            .expect("the mapping child spawns");
+        let mut ready = [0u8; 1];
+        child
+            .stdout
+            .as_mut()
+            .expect("the child pipes readiness")
+            .read_exact(&mut ready)
+            .expect("the child maps before the proof runs");
+        assert_eq!(ready, [b'R']);
+
+        let providers =
+            assess_target_readability(child.id()).expect("the proof completes on bounded memory");
+        assert!(providers >= 1, "the grown provider counts: {providers}");
+        child.kill().expect("the mapping child dies");
+        child.wait().expect("the mapping child is reaped");
+    }
+
+    /// The self-probe anchor still binds: the observer's own libc (or
+    /// its own text on static builds) offers an attach offset.
+    #[test]
+    fn self_probe_anchor_binds() {
+        let (path, offset) = self_probe_anchor().expect("the anchor binds");
+        if path.to_string_lossy().contains("libc") {
+            assert!(offset > 0, "getpid sits past the headers: {offset:#x}");
+        }
     }
 
     /// HIGH-5: a restrictive sysctl is only a limit for a process that

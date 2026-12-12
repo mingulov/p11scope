@@ -23,8 +23,8 @@ pub struct KindRow {
     /// `#[path]`.
     pub path_loaded: bool,
     /// The recipe declaration form to use (`<child>` is the child
-    /// stem). Tests-out extractions from plain crate roots stay plain
-    /// instead (`verify` requires `mod <child>;` there).
+    /// stem). Tests-out extractions from plain crate roots need it
+    /// too (`verify` requires `#[path]` there, like recipe splits).
     pub decl: String,
     /// The child directory (repo-relative, trailing `/` unless empty).
     pub child_dir: String,

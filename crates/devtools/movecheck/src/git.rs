@@ -403,9 +403,11 @@ mod tests {
             .and_then(|text| text.trim().parse().ok())
             .filter(|size| *size > 0)
             .unwrap_or(1_048_576);
-        // 4000 queries of `HEAD:<rel>\n` past twice the cap: pad the
-        // rels (200-byte components stay under NAME_MAX).
-        let per_query = 2 * cap / 4000 + 16;
+        // Queries of `HEAD:<rel>\n` past twice the cap: pad the
+        // rels (200-byte components stay under NAME_MAX), clamped so
+        // the rel stays well under PATH_MAX on any host; the file
+        // count scales up instead when the clamp binds.
+        let per_query = (2 * cap / 4000 + 16).min(2900);
         let pad_len = per_query.saturating_sub("HEAD:src//f0000.rs\n".len());
         let mut pad = String::new();
         let mut rest = pad_len;
@@ -415,7 +417,10 @@ mod tests {
             pad.push('/');
             rest -= take;
         }
-        let body_len = (2 * cap / 4000).max(1024);
+        // One query runs about `per_query` bytes, so this many files
+        // push the batch past twice the cap (4000 on ordinary hosts).
+        let count = (2 * cap / per_query + 128).max(4000);
+        let body_len = (2 * cap / count).max(1024);
         let top = std::env::temp_dir().join(format!(
             "movecheck-batch-scale-{}-{}",
             std::process::id(),
@@ -438,7 +443,7 @@ mod tests {
         git(&["config", "user.email", "movecheck@example.com"]);
         git(&["config", "commit.gpgsign", "false"]);
         let mut paths = Vec::new();
-        for index in 0..4000 {
+        for index in 0..count {
             let rel = format!("src/{pad}f{index:04}.rs");
             let body = format!("// {index}\n{}\n", "x".repeat(body_len));
             let path = top.join(&rel);

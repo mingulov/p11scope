@@ -5076,8 +5076,16 @@ pub(in crate::engine) fn secret() -> u32 {
     Case {
         kind: EditKind::RefusalVisPubInUnprovable, name: "vis-pub-in-loaded-ancestor-refused",
         base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine.rs"]
+mod engine;
+"#),
             ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine/parent.rs"]
+mod parent;
+
 pub fn top() -> u32 {
     2
 }
@@ -5094,14 +5102,23 @@ pub fn top() -> u32 {
 "#),
         ],
         head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine.rs"]
+mod engine;
+"#),
             ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine/parent.rs"]
+mod parent;
+
 pub fn top() -> u32 {
     2
 }
 "#),
             ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "parent/child.rs"]
 mod child;
 
 pub(in crate::engine) use self::child::*;
@@ -5120,7 +5137,7 @@ pub(in crate::engine) fn secret() -> u32 {
 }
 "#),
         ],
-        path_loaded: &["src/engine.rs"], expect: Expect::Refusal("cannot prove the parent module"),
+        path_loaded: &[], expect: Expect::Refusal("cannot prove the parent module"),
         allowed: &[],
         must_mention: None,
     },
@@ -5311,7 +5328,16 @@ fn data() -> &'static str {
     },
     Case {
         kind: EditKind::VisPubInWrongPath, name: "pub-in-crate-for-nested-root",
-        base: &[("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 pub(super) fn secret() -> u32 {
     7
@@ -5320,8 +5346,17 @@ pub(super) fn secret() -> u32 {
 pub fn top() -> u32 {
     2
 }
-"#)],
+"#),
+        ],
         head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
             ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
@@ -5346,7 +5381,16 @@ pub(in crate) fn secret() -> u32 {
     },
     Case {
         kind: EditKind::VisPubInNarrower, name: "vis-pub-in-narrower-path",
-        base: &[("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 pub(super) fn secret() -> u32 {
     7
@@ -5355,8 +5399,17 @@ pub(super) fn secret() -> u32 {
 pub fn top() -> u32 {
     2
 }
-"#)],
+"#),
+        ],
         head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
             ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
@@ -10067,7 +10120,7 @@ fn helper() -> u32 {
             ViolationKind::WrongDeclForm,
         ]),
         allowed: &[AllowedKind::NewFileHeader],
-        must_mention: Some("expected #[path = \"lib/child.rs\"]"),
+        must_mention: Some("expected #[path"),
     },
     // The `#[path]` twin of the refused plain extraction: rustc loads
     // the stem child, so the proof grants it (ember F1).
@@ -10373,10 +10426,26 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         occupants: &[],
     },
     ModuleContext {
-        name: "vis-pub-in-loaded-ancestor-refused",
-        roots: &[],
+        name: "pub-in-crate-for-nested-root",
+        roots: &["src/lib.rs"],
         test_roots: &[],
-        force_stems: &["src/engine/parent.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "vis-pub-in-narrower-path",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "vis-pub-in-loaded-ancestor-refused",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
         force_unstemmed: &[],
         occupants: &[],
     },

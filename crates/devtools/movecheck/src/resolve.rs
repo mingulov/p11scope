@@ -443,8 +443,10 @@ fn target_name(manifest_rel: &str, kind: &str, table: &toml::Table) -> Result<St
 }
 
 /// An explicit target's file: `path` or the kind default, joined to
-/// the manifest directory. Absolute paths and escapes past the
-/// repository top refuse (cargo rejects both).
+/// the manifest directory. Escapes past the repository top refuse
+/// (cargo rejects those); absolute paths refuse as deliberate
+/// over-strictness (cargo accepts them, but they can never map to the
+/// repository, so fail-closed refusal is the only safe answer).
 fn target_path(
     manifest_rel: &str,
     dir: &str,
@@ -630,6 +632,10 @@ pub struct ModHit {
     /// Under a `cfg_attr`-carried `#[path]` on an inline module: the
     /// directory is unprovable without its cfg.
     pub tainted: bool,
+    /// Under a direct `#[path]` on an enclosing inline module: the
+    /// directory segments are substituted, not derived from the
+    /// module names (the module path behind them stays exact).
+    pub chain_subst: bool,
     /// Under a direct `#[cfg]` (own or inherited): the edge is
     /// conditional (accounted, never equality-compared).
     pub conditional: bool,
@@ -760,6 +766,8 @@ struct Position {
     dir_segs: Vec<String>,
     /// Under a `cfg_attr`-carried `#[path]` on an inline module.
     tainted: bool,
+    /// Under a direct `#[path]` on an enclosing inline module.
+    subst: bool,
     /// Under a direct `#[cfg]` (own or inherited).
     gated: bool,
     /// The first absolute inline `#[path]` value, if any.
@@ -795,12 +803,14 @@ impl PathCollector {
             chain: Vec::new(),
             dir_segs: Vec::new(),
             tainted: false,
+            subst: false,
             gated: false,
             absolute_inline: None,
         };
         for frame in &self.inline_stack {
             position.chain.push(frame.ident.clone());
             position.tainted |= frame.cfg_path;
+            position.subst |= frame.path.is_some();
             position.gated |= frame.gated;
             match &frame.path {
                 None => position.dir_segs.push(unraw_ident(&frame.ident).to_owned()),
@@ -851,6 +861,7 @@ impl<'ast> syn::visit::Visit<'ast> for PathCollector {
                         item_line: node.span().start().line,
                         in_block: self.block_depth > 0,
                         tainted: position.tainted,
+                        chain_subst: position.subst,
                         conditional: position.gated | own_gated,
                     });
                 }
@@ -1233,6 +1244,54 @@ pub struct GraphInput<'a> {
     pub rev: &'a str,
 }
 
+/// One reached load of a file: which declaration loaded it and
+/// what its chain carried. Provenance inputs, merged after the walk.
+#[derive(Debug, Clone)]
+struct LoaderRecord {
+    /// The declaring file (repo-relative).
+    file: String,
+    /// Enclosing inline modules, outermost first, as written.
+    chain: Vec<String>,
+    /// The declared name, as written.
+    name: String,
+    /// The `mod` token line, for refusal sites.
+    line: usize,
+    /// Under `#[cfg]` or `cfg_attr`-valued: unprovable without its cfg.
+    conditional: bool,
+    /// A direct `#[path]` on an enclosing inline module substituted
+    /// the directory chain.
+    chain_subst: bool,
+    /// Loaded by a `#[path]` edge. The module names stay exact, but
+    /// the file no longer sits at its natural layout position, so
+    /// the chain stays unproven (fail closed).
+    loaded_by_path: bool,
+}
+
+/// A reached file's merged module-path provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Provenance {
+    /// Every loader agrees and the whole chain is unconditional,
+    /// naturally loaded and substitution-free: the `crate`-led
+    /// module path.
+    Clean(Vec<String>),
+    /// The loaders agree on the names but some step is conditional
+    /// or substituted (path, reason).
+    Dirty(Vec<String>, String),
+    /// Loaders disagree, or a loader's own path is unproven.
+    Conflicted(String),
+}
+
+/// The proven module path of a file: `Known` with the `crate`-led
+/// segments only when the loader graph proves it; `Unknown` with the
+/// reason otherwise. Never inferred from the filename.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModulePathProof {
+    /// The proven `crate`-led module path segments.
+    Known(Vec<String>),
+    /// The module path is unprovable, with the reason.
+    Unknown(String),
+}
+
 /// The module graph of one revision (or side): proven roots,
 /// proven per-file ownership, and every declaration's resolved edge.
 /// Loads (what rustc expands) cover reached files only; edges cover
@@ -1259,6 +1318,10 @@ pub struct ModuleGraph {
     /// `(file, line, module)` of reached inline `#[path]`
     /// substitutions no nested declaration consumes, in file order.
     unused_subst: Vec<(String, usize, String)>,
+    /// Loader records per loadable target (reached files only).
+    loaders: HashMap<String, Vec<LoaderRecord>>,
+    /// Merged module-path provenance per file.
+    mod_paths: HashMap<String, Provenance>,
 }
 
 impl ModuleGraph {
@@ -1270,6 +1333,21 @@ impl ModuleGraph {
     /// True when the roots reach the file (what rustc expands).
     pub fn is_reached(&self, file: &str) -> bool {
         self.reached.contains(file)
+    }
+
+    /// The proven module path of `file`: `Known` with the
+    /// `crate`-led segments only when every loader agrees and the
+    /// whole reached chain is unconditional and substitution-free;
+    /// `Unknown` with the reason otherwise. A bare filename proves
+    /// nothing: unreached files are always `Unknown`.
+    pub fn module_path(&self, file: &str) -> ModulePathProof {
+        match self.mod_paths.get(file) {
+            Some(Provenance::Clean(path)) => ModulePathProof::Known(path.clone()),
+            Some(Provenance::Dirty(_, reason)) | Some(Provenance::Conflicted(reason)) => {
+                ModulePathProof::Unknown(reason.clone())
+            }
+            None => ModulePathProof::Unknown(format!("{file} is not reached from any crate root")),
+        }
     }
 
     /// Reached inline `#[path]` substitutions no nested declaration
@@ -1474,6 +1552,8 @@ pub fn build_graph(input: &GraphInput) -> Result<ModuleGraph, MoveError> {
         reached: HashSet::new(),
         unused_subst: Vec::new(),
         ownership_conflicts: HashSet::new(),
+        loaders: HashMap::new(),
+        mod_paths: HashMap::new(),
     };
     let mut state = WalkState {
         input,
@@ -1578,7 +1658,118 @@ pub fn build_graph(input: &GraphInput) -> Result<ModuleGraph, MoveError> {
             );
         }
     }
+    graph.mod_paths = resolve_mod_paths(&graph);
     Ok(graph)
+}
+
+/// Merge every file's loader records into module-path provenance:
+/// roots seed `crate`; each loader extends its own file's path with
+/// its chain and name. Anything `#[path]`-loaded, conditional,
+/// substituted, disagreed or unrecorded stays unproven, never
+/// guessed; dirt propagates down the whole subtree.
+fn resolve_mod_paths(graph: &ModuleGraph) -> HashMap<String, Provenance> {
+    let mut memo: HashMap<String, Provenance> = HashMap::new();
+    let mut files: Vec<&String> = graph.loaders.keys().collect();
+    files.extend(graph.roots.iter());
+    files.extend(graph.reached.iter());
+    files.sort();
+    files.dedup();
+    for file in files {
+        let mut stack = Vec::new();
+        file_provenance(graph, file, &mut stack, &mut memo);
+    }
+    memo
+}
+
+fn file_provenance(
+    graph: &ModuleGraph,
+    file: &str,
+    stack: &mut Vec<String>,
+    memo: &mut HashMap<String, Provenance>,
+) -> Provenance {
+    if let Some(done) = memo.get(file) {
+        return done.clone();
+    }
+    // Defensive: the walk refuses cycles, so re-entry cannot happen
+    // on a built graph; fail closed if it ever does.
+    if stack.contains(&file.to_owned()) {
+        return Provenance::Conflicted(format!("cyclic module load reaching `{file}`"));
+    }
+    stack.push(file.to_owned());
+    let mut paths: Vec<Vec<String>> = Vec::new();
+    let mut dirty: Option<String> = None;
+    let mut conflicted: Option<String> = None;
+    if graph.roots.contains(file) {
+        paths.push(vec!["crate".to_owned()]);
+    }
+    if let Some(loaders) = graph.loaders.get(file) {
+        for loader in loaders {
+            let parent = file_provenance(graph, &loader.file, stack, memo);
+            let (mut path, parent_clean) = match parent {
+                Provenance::Clean(path) => (path, true),
+                Provenance::Dirty(path, reason) => {
+                    if dirty.is_none() {
+                        dirty = Some(reason);
+                    }
+                    (path, false)
+                }
+                Provenance::Conflicted(reason) => {
+                    if conflicted.is_none() {
+                        conflicted = Some(reason);
+                    }
+                    continue;
+                }
+            };
+            path.extend(
+                loader
+                    .chain
+                    .iter()
+                    .map(|segment| unraw_ident(segment).to_owned()),
+            );
+            path.push(unraw_ident(&loader.name).to_owned());
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+            if parent_clean {
+                if loader.chain_subst && dirty.is_none() {
+                    dirty = Some(format!(
+                        "{file} is reached through an inline `#[path]` substitution at {}:{}",
+                        loader.file, loader.line
+                    ));
+                } else if loader.conditional && dirty.is_none() {
+                    dirty = Some(format!(
+                        "{file} is reached through a conditional declaration at {}:{}",
+                        loader.file, loader.line
+                    ));
+                } else if loader.loaded_by_path && dirty.is_none() {
+                    dirty = Some(format!("{file} is #[path]-loaded"));
+                }
+            }
+        }
+    }
+    stack.pop();
+    let proven = if paths.len() > 1 {
+        let mut shown: Vec<String> = paths.iter().map(|path| path.join("::")).collect();
+        shown.sort();
+        Provenance::Conflicted(format!(
+            "{file} has loaders that disagree ({})",
+            shown.join(" vs ")
+        ))
+    } else if let Some(reason) = conflicted {
+        Provenance::Conflicted(format!(
+            "{file} has a loader whose module path is unproven: {reason}"
+        ))
+    } else if paths.is_empty() {
+        Provenance::Conflicted(format!(
+            "{file} is reached but no loader record explains it"
+        ))
+    } else if let Some(reason) = dirty {
+        Provenance::Dirty(paths.pop().expect("one path"), reason)
+    } else {
+        Provenance::Clean(paths.pop().expect("one path"))
+    };
+    memo.insert(file.to_owned(), proven.clone());
+    proven
 }
 
 /// Refusal with a `rev:file` site.
@@ -1687,6 +1878,21 @@ impl WalkState<'_> {
                     Ownership::Stem
                 };
                 self.mark_ownership(graph, &target.target, kind);
+                if target.loadable {
+                    graph
+                        .loaders
+                        .entry(target.target.clone())
+                        .or_default()
+                        .push(LoaderRecord {
+                            file: rel.clone(),
+                            chain: hit.chain.clone(),
+                            name: hit.name.clone(),
+                            line: hit.line,
+                            conditional: edge.conditional,
+                            chain_subst: hit.chain_subst,
+                            loaded_by_path: edge.is_path,
+                        });
+                }
                 if self.files.contains(&target.target) {
                     self.visit_file(graph, target.target.clone(), stack)?;
                 }

@@ -24,7 +24,7 @@ use crate::collect::{
     Container, EnvelopeFrame, ItemKind, ModDecl, NormItem, VisDetail, chain_key, collect_file,
     show_chain,
 };
-use crate::resolve::ModuleGraph;
+use crate::resolve::{ModuleGraph, ModulePathProof};
 
 /// Schema id of the JSON report.
 pub const SCHEMA: &str = "p11scope-movecheck/1";
@@ -655,21 +655,27 @@ impl<'o> State<'o> {
         // is a FORM issue, never a lone declaration. The resolver owns
         // rustc truth (ownership, joins, refusals); pairing owns
         // authorial intent. (`#[path]` declarations pair by their
-        // resolved target: the value IS the intent.)
+        // resolved target: the value IS the intent.) A plain
+        // declaration grants only where the pairing target coincides
+        // with rustc's own resolution — plain roots require `#[path]`,
+        // so they never grant plain — and any divergence lands in
+        // the form arms below, never in a grant.
         let resolved: ResolvedDecl = if decl.path_values.is_empty() {
             // The pairing target stands alone (a top-level `#[path]`
             // would join onto the file's directory, as before). But
             // `is_path` comes from the graph edge, not the empty
             // direct values: a `cfg_attr`-carried `path` names a
             // conditional target the tests-out guard must refuse.
-            let edge_is_path = self
-                .opts
-                .head_graph
-                .edge(root, decl.line, &decl.name)
-                .is_some_and(|edge| edge.is_path);
+            // The display base comes from the edge too when the graph
+            // resolved the declaration.
+            let edge = self.opts.head_graph.edge(root, decl.line, &decl.name);
+            let edge_is_path = edge.is_some_and(|found| found.is_path);
+            let base = edge
+                .map(|found| found.base.clone())
+                .unwrap_or_else(|| dirname(root));
             ResolvedDecl {
                 targets: vec![(pair_plain_target(root, &decl.name, &self.head_loaded), true)],
-                base: dirname(root),
+                base,
                 is_path: edge_is_path,
             }
         } else {
@@ -769,24 +775,18 @@ impl<'o> State<'o> {
 
     /// Check a validated declaration's R4 form against the head
     /// module graph: `#[path]` exactly when the declaration is nested
-    /// or the root is a test root or `#[path]`-loaded — plus, for
-    /// recipe splits, when the root is a plain crate root (its plain
-    /// declarations resolve beside itself, so only a `#[path]` value
-    /// can bridge the policy child directory; extractions from plain
-    /// roots name their file under the stem directory and stay plain).
-    /// The resolved
-    /// target must equal the exact flat child path. The displayed
-    /// `#[path]` value is relative to the declaration's joined base,
-    /// so a nested declaration expects a `..`-rewritten value.
-    /// Returns the expected form and whether it holds.
-    fn decl_form(
-        &self,
-        root: &str,
-        decl: &ModDecl,
-        target: &str,
-        base: &str,
-        tests_out: bool,
-    ) -> (String, bool) {
+    /// or the root is a test root, `#[path]`-loaded, or a plain crate
+    /// root (its plain declarations resolve beside itself, so only a
+    /// `#[path]` value can bridge the policy child directory).
+    /// Recipe splits and tests-out extractions share this rule with
+    /// no carve-out: a plain declaration in a plain crate root loads
+    /// beside the root, never the child, so granting it would prove
+    /// a tree rustc rejects. The resolved target must equal the exact
+    /// flat child path. The displayed `#[path]` value is relative to
+    /// the declaration's joined base, so a nested declaration expects
+    /// a `..`-rewritten value. Returns the expected form and whether
+    /// it holds.
+    fn decl_form(&self, root: &str, decl: &ModDecl, target: &str, base: &str) -> (String, bool) {
         let prefix = if base.is_empty() {
             String::new()
         } else {
@@ -797,7 +797,9 @@ impl<'o> State<'o> {
         let mut needs_path = !decl.chain.is_empty()
             || graph.test_roots.contains(root)
             || self.head_loaded.contains(root);
-        if !tests_out && !is_mod_rs(root) && graph.roots.contains(root) {
+        if !is_mod_rs(root) && graph.roots.contains(root) {
+            // A plain crate root resolves its plain declarations
+            // beside itself, so naming the policy child takes a path.
             needs_path = true;
         }
         let expected = if needs_path {
@@ -820,10 +822,11 @@ impl<'o> State<'o> {
         (expected, form_ok)
     }
 
-    /// Form check for a tests-out declaration: `#[path]` exactly when the
-    /// root is a test root or `#[path]`-loaded (a plain crate root
-    /// resolves beside itself, so its extractions stay plain). The
-    /// attributes and visibility already match by envelope equality.
+    /// Form check for a tests-out declaration: `#[path]` exactly when
+    /// the root is a test root, `#[path]`-loaded, or a plain crate
+    /// root (extractions bridge the policy child directory exactly
+    /// like recipe splits). The attributes and visibility already
+    /// match by envelope equality.
     /// Conditional targets refuse: the extraction file is one file,
     /// but the declaration names it only under an unproven cfg.
     fn validate_testsout_form(
@@ -841,7 +844,7 @@ impl<'o> State<'o> {
                 "conditional `#[path]` targets for an extraction (active target unprovable)",
             ));
         }
-        let (expected, form) = self.decl_form(root, decl, target, &resolved.base, true);
+        let (expected, form) = self.decl_form(root, decl, target, &resolved.base);
         if !form {
             self.violate(
                 ViolationKind::WrongDeclForm,
@@ -893,7 +896,7 @@ impl<'o> State<'o> {
             let _ = self.consume_head_decl(root, &decl.name, &decl.chain);
             return;
         }
-        let (expected, form) = self.decl_form(root, decl, target, base, false);
+        let (expected, form) = self.decl_form(root, decl, target, base);
         if form {
             self.recipe_pairs
                 .insert((root.to_owned(), target.to_owned()));
@@ -1932,13 +1935,12 @@ enum ParentProof {
     Unknown(String),
 }
 
-/// The parent module of root `root`: crate roots (from the head
-/// module graph, never by filename) have no parent; otherwise the
-/// ordinary layout proves it (`src/a/b.rs` is `crate::a::b` with
-/// parent `crate::a`; `src/a.rs` has parent `crate`; `mod.rs` names
-/// its directory). `#[path]`-loaded roots, roots with a
-/// `#[path]`-loaded ancestor, and non-`src` layouts cannot be proven:
-/// a loader may rename the module path.
+/// The parent module of root `root`, proven from the head loader
+/// graph: crate roots have no parent; any other file's parent is its
+/// proven module path minus its own segment. Loaded files,
+/// substituted or conditional chains, disagreeing loaders and
+/// unreached files cannot be proven: the caller refuses instead of
+/// guessing from the filename.
 fn expected_parent_module(
     root: &str,
     graph: &ModuleGraph,
@@ -1950,45 +1952,14 @@ fn expected_parent_module(
     if graph.roots.contains(root) {
         return ParentProof::NoParent;
     }
-    let Some(rest) = root.strip_prefix("src/") else {
-        return ParentProof::Unknown(format!("{root} is outside src/ and tests/"));
-    };
-    let Some(stem) = rest.strip_suffix(".rs") else {
-        return ParentProof::Unknown(format!("{root} is not a .rs file"));
-    };
-    let mut segments: Vec<&str> = stem.split('/').collect();
-    if is_mod_rs(root) {
-        segments.pop();
-        if segments.is_empty() {
-            return ParentProof::Unknown(format!("{root} is an orphan mod.rs"));
-        }
-    }
-    for segment in &segments {
-        if syn::parse_str::<syn::Ident>(segment).is_err() {
-            return ParentProof::Unknown(format!("{root} has a non-module segment"));
-        }
-    }
-    // Every parent segment must come from its natural file: a
-    // `#[path]`-loaded `<dirs>.rs` or `<dirs>/mod.rs` at any level
-    // above the file renames the module path (savant 4).
-    let mut dir = String::from("src");
-    for level in &segments[..segments.len() - 1] {
-        dir.push('/');
-        dir.push_str(level);
-        let plain = format!("{dir}.rs");
-        if head_loaded.contains(&plain) {
-            return ParentProof::Unknown(format!("{root} has a #[path]-loaded ancestor {plain}"));
-        }
-        let nested = format!("{dir}/mod.rs");
-        if head_loaded.contains(&nested) {
-            return ParentProof::Unknown(format!("{root} has a #[path]-loaded ancestor {nested}"));
-        }
-    }
-    segments.pop();
-    if segments.is_empty() {
-        ParentProof::Known("crate".to_owned())
-    } else {
-        ParentProof::Known(format!("crate::{}", segments.join("::")))
+    match graph.module_path(root) {
+        ModulePathProof::Known(path) => match path.split_last() {
+            Some((_, [])) | None => {
+                ParentProof::Unknown(format!("{root} has an empty module path"))
+            }
+            Some((_, parent)) => ParentProof::Known(parent.join("::")),
+        },
+        ModulePathProof::Unknown(reason) => ParentProof::Unknown(reason),
     }
 }
 
@@ -2862,6 +2833,34 @@ mod tests {
         .unwrap()
     }
 
+    /// A module graph over real fixture sources, so parent proofs run
+    /// against loader records: explicit roots plus `(rel, text)` files
+    /// (roots without a listed file get empty ones).
+    fn proof_tree(roots: &[&str], files: &[(&str, &str)]) -> ModuleGraph {
+        use crate::resolve::{GraphInput, build_graph};
+        let mut sources: Vec<(String, String)> = files
+            .iter()
+            .map(|(rel, text)| ((*rel).to_owned(), (*text).to_owned()))
+            .collect();
+        for root in roots {
+            if !sources.iter().any(|(rel, _)| rel == root) {
+                sources.push(((*root).to_owned(), String::new()));
+            }
+        }
+        let explicit: HashSet<String> = roots.iter().map(|root| (*root).to_owned()).collect();
+        let none = HashSet::new();
+        let extra: Vec<String> = Vec::new();
+        build_graph(&GraphInput {
+            sources: &sources,
+            extra_paths: &extra,
+            symlinks: &none,
+            explicit_roots: &explicit,
+            explicit_test_roots: &none,
+            rev: "test",
+        })
+        .unwrap()
+    }
+
     #[test]
     fn pick_decl_target_prefers_tied_child() {
         // Conditional declarations carry several targets; the one
@@ -2923,154 +2922,229 @@ mod tests {
     #[test]
     fn parent_module_table() {
         let loaded: HashSet<String> = ["src/a.rs".to_owned()].into_iter().collect();
-        let engine_loaded: HashSet<String> = ["src/engine.rs".to_owned()].into_iter().collect();
-        let nested_loaded: HashSet<String> = ["src/a/b/mod.rs".to_owned()].into_iter().collect();
         let empty: HashSet<String> = HashSet::new();
-        // (root, crate roots, loaded set, expected proof)
-        let rows: &[(&str, &[&str], &HashSet<String>, ParentProof)] = &[
+        // (root, crate roots, tree files, loaded set, expected proof).
+        // Every Known row runs against loader records; every Unknown
+        // row names the unproven step. Filenames prove nothing.
+        type Row<'a> = (
+            &'a str,
+            &'a [&'a str],
+            &'a [(&'a str, &'a str)],
+            &'a HashSet<String>,
+            ParentProof,
+        );
+        let rows: &[Row<'_>] = &[
             (
                 "src/a/b.rs",
-                &[],
+                &["src/lib.rs"],
+                &[
+                    ("src/lib.rs", "mod a;\n"),
+                    ("src/a.rs", "mod b;\n"),
+                    ("src/a/b.rs", ""),
+                ],
                 &empty,
                 ParentProof::Known("crate::a".to_owned()),
             ),
             (
                 "src/b.rs",
-                &[],
+                &["src/lib.rs"],
+                &[("src/lib.rs", "mod b;\n"), ("src/b.rs", "")],
                 &empty,
                 ParentProof::Known("crate".to_owned()),
             ),
             (
                 "src/a/mod.rs",
-                &[],
+                &["src/lib.rs"],
+                &[("src/lib.rs", "mod a;\n"), ("src/a/mod.rs", "")],
                 &empty,
                 ParentProof::Known("crate".to_owned()),
             ),
             (
                 "src/a/b/mod.rs",
-                &[],
+                &["src/lib.rs"],
+                &[
+                    ("src/lib.rs", "mod a;\n"),
+                    ("src/a.rs", "mod b;\n"),
+                    ("src/a/b/mod.rs", ""),
+                ],
                 &empty,
                 ParentProof::Known("crate::a".to_owned()),
             ),
-            ("src/lib.rs", &["src/lib.rs"], &empty, ParentProof::NoParent),
-            // A filename alone never proves roothood: an unrooted
-            // `lib.rs` is an ordinary module.
+            (
+                "src/lib.rs",
+                &["src/lib.rs"],
+                &[("src/lib.rs", "")],
+                &empty,
+                ParentProof::NoParent,
+            ),
+            // A filename alone proves nothing: an unrooted `lib.rs`
+            // is unreached, not an ordinary module.
             (
                 "src/lib.rs",
                 &[],
+                &[("src/lib.rs", "")],
                 &empty,
-                ParentProof::Known("crate".to_owned()),
+                ParentProof::Unknown("src/lib.rs is not reached from any crate root".to_owned()),
             ),
             (
                 "src/main.rs",
                 &["src/main.rs"],
+                &[("src/main.rs", "")],
                 &empty,
                 ParentProof::NoParent,
             ),
             (
                 "tests/foo.rs",
                 &["tests/foo.rs"],
+                &[("tests/foo.rs", "")],
                 &empty,
                 ParentProof::NoParent,
             ),
+            // A subdirectory crate root is still a root (graph roots,
+            // never filename position).
             (
-                "tests/foo.rs",
-                &[],
-                &empty,
-                ParentProof::Unknown("tests/foo.rs is outside src/ and tests/".to_owned()),
-            ),
-            (
-                "crates/x/tests/y.rs",
-                &["crates/x/tests/y.rs"],
+                "src/bin/sub/main.rs",
+                &["src/bin/sub/main.rs"],
+                &[("src/bin/sub/main.rs", "")],
                 &empty,
                 ParentProof::NoParent,
             ),
             (
                 "benches/b.rs",
                 &["benches/b.rs"],
+                &[("benches/b.rs", "")],
                 &empty,
                 ParentProof::NoParent,
             ),
             (
-                "benches/b.rs",
-                &[],
-                &empty,
-                ParentProof::Unknown("benches/b.rs is outside src/ and tests/".to_owned()),
-            ),
-            (
                 "src/a.rs",
                 &[],
+                &[("src/a.rs", "")],
                 &loaded,
                 ParentProof::Unknown("src/a.rs is #[path]-loaded".to_owned()),
             ),
-            // A `#[path]`-loaded ancestor renames the module path, so
-            // the filename proof is unprovable (savant 4).
-            (
-                "src/a/b.rs",
-                &[],
-                &loaded,
-                ParentProof::Unknown(
-                    "src/a/b.rs has a #[path]-loaded ancestor src/a.rs".to_owned(),
-                ),
-            ),
+            // An inline `#[path]` substitution anywhere on the reached
+            // chain renames the directories, so the parent is
+            // unprovable even though the module names stay exact.
             (
                 "src/engine/parent.rs",
-                &[],
-                &engine_loaded,
+                &["src/lib.rs"],
+                &[
+                    (
+                        "src/lib.rs",
+                        "#[path = \"engine\"]\nmod renamed {\n    mod parent;\n}\n",
+                    ),
+                    ("src/engine/parent.rs", ""),
+                ],
+                &empty,
                 ParentProof::Unknown(
-                    "src/engine/parent.rs has a #[path]-loaded ancestor src/engine.rs".to_owned(),
-                ),
-            ),
-            (
-                "src/engine/parent/child.rs",
-                &[],
-                &engine_loaded,
-                ParentProof::Unknown(
-                    "src/engine/parent/child.rs has a #[path]-loaded ancestor src/engine.rs"
+                    "src/engine/parent.rs is reached through an inline `#[path]` substitution at src/lib.rs:3"
                         .to_owned(),
                 ),
             ),
+            // Substitution taints the whole subtree below it, not
+            // just the directly substituted edge.
             (
-                "src/a/b/c.rs",
-                &[],
-                &nested_loaded,
+                "src/engine/parent/child.rs",
+                &["src/lib.rs"],
+                &[
+                    (
+                        "src/lib.rs",
+                        "#[path = \"engine\"]\nmod renamed {\n    mod parent;\n}\n",
+                    ),
+                    ("src/engine/parent.rs", "mod child;\n"),
+                    ("src/engine/parent/child.rs", ""),
+                ],
+                &empty,
                 ParentProof::Unknown(
-                    "src/a/b/c.rs has a #[path]-loaded ancestor src/a/b/mod.rs".to_owned(),
+                    "src/engine/parent.rs is reached through an inline `#[path]` substitution at src/lib.rs:3"
+                        .to_owned(),
                 ),
             ),
+            // A conditional loader is unprovable without its cfg.
             (
-                "src/type.rs",
-                &[],
+                "src/c.rs",
+                &["src/lib.rs"],
+                &[
+                    ("src/lib.rs", "#[cfg(unix)]\nmod c;\n"),
+                    ("src/c.rs", ""),
+                ],
                 &empty,
-                ParentProof::Unknown("src/type.rs has a non-module segment".to_owned()),
+                ParentProof::Unknown(
+                    "src/c.rs is reached through a conditional declaration at src/lib.rs:2"
+                        .to_owned(),
+                ),
             ),
+            // A `#[path]`-loaded file is unproven even when the
+            // loaded set does not name it (provenance, not the set).
             (
-                "src/a-b/c.rs",
-                &[],
+                "src/loaded.rs",
+                &["src/lib.rs"],
+                &[
+                    ("src/lib.rs", "#[path = \"loaded.rs\"]\nmod engine;\n"),
+                    ("src/loaded.rs", ""),
+                ],
                 &empty,
-                ParentProof::Unknown("src/a-b/c.rs has a non-module segment".to_owned()),
+                ParentProof::Unknown("src/loaded.rs is #[path]-loaded".to_owned()),
             ),
+            // Loaded dirt propagates down the whole subtree.
             (
-                "src/mod.rs",
-                &[],
+                "src/parent.rs",
+                &["src/lib.rs"],
+                &[
+                    ("src/lib.rs", "#[path = \"loaded.rs\"]\nmod engine;\n"),
+                    ("src/loaded.rs", "mod parent;\n"),
+                    ("src/parent.rs", ""),
+                ],
                 &empty,
-                ParentProof::Unknown("src/mod.rs is an orphan mod.rs".to_owned()),
+                ParentProof::Unknown("src/loaded.rs is #[path]-loaded".to_owned()),
             ),
+            // Disagreeing loaders refuse: the file is two modules.
             (
-                "src/foo.txt",
-                &[],
+                "src/a.rs",
+                &["src/lib.rs"],
+                &[
+                    ("src/lib.rs", "mod a;\n#[path = \"a.rs\"]\nmod b;\n"),
+                    ("src/a.rs", ""),
+                ],
                 &empty,
-                ParentProof::Unknown("src/foo.txt is not a .rs file".to_owned()),
+                ParentProof::Unknown(
+                    "src/a.rs has loaders that disagree (crate::a vs crate::b)".to_owned(),
+                ),
             ),
+            // Agreeing loaders prove (a duplicate declaration is a
+            // move-proof violation elsewhere, not an ambiguous name).
             (
-                "srcmap/a.rs",
-                &[],
+                "src/a.rs",
+                &["src/lib.rs"],
+                &[("src/lib.rs", "mod a;\nmod a;\n"), ("src/a.rs", "")],
                 &empty,
-                ParentProof::Unknown("srcmap/a.rs is outside src/ and tests/".to_owned()),
+                ParentProof::Known("crate".to_owned()),
+            ),
+            // Raw identifiers unraw to module names.
+            (
+                "src/type/child.rs",
+                &["src/lib.rs"],
+                &[
+                    ("src/lib.rs", "mod r#type;\n"),
+                    ("src/type.rs", "mod child;\n"),
+                    ("src/type/child.rs", ""),
+                ],
+                &empty,
+                ParentProof::Known("crate::type".to_owned()),
+            ),
+            // Reachedness is required: a present but unloaded file
+            // proves nothing.
+            (
+                "src/stray.rs",
+                &["src/lib.rs"],
+                &[("src/lib.rs", ""), ("src/stray.rs", "")],
+                &empty,
+                ParentProof::Unknown("src/stray.rs is not reached from any crate root".to_owned()),
             ),
         ];
-        for (index, (root, roots, loaded, expected)) in rows.iter().enumerate() {
-            let graph = proof_graph(roots);
+        for (index, (root, roots, files, loaded, expected)) in rows.iter().enumerate() {
+            let graph = proof_tree(roots, files);
             assert_eq!(
                 &expected_parent_module(root, &graph, loaded),
                 expected,
@@ -3137,6 +3211,27 @@ mod tests {
         vis_pair(&before, &after, root, &graph, loaded)
     }
 
+    /// [`pair`] against a real loader tree (`src/lib.rs` loads
+    /// `engine`, which loads `parent`): the parent proof runs on
+    /// provenance, with parent `crate::engine` for
+    /// `src/engine/parent.rs`.
+    fn pair_in(
+        before: VisDetail,
+        after: VisDetail,
+        root: &str,
+        loaded: &HashSet<String>,
+    ) -> VisVerdict {
+        let graph = proof_tree(
+            &["src/lib.rs"],
+            &[
+                ("src/lib.rs", "mod engine;\n"),
+                ("src/engine.rs", "mod parent;\n"),
+                ("src/engine/parent.rs", ""),
+            ],
+        );
+        vis_pair(&before, &after, root, &graph, loaded)
+    }
+
     #[test]
     fn vis_pair_matrix() {
         let empty: HashSet<String> = HashSet::new();
@@ -3172,7 +3267,7 @@ mod tests {
         // `pub(super)` becomes exactly the parent path; the raw text is
         // recorded for the report.
         assert_eq!(
-            pair(
+            pair_in(
                 VisDetail::Super,
                 VisDetail::InPath("crate :: engine".to_owned()),
                 "src/engine/parent.rs",
@@ -3181,7 +3276,7 @@ mod tests {
             VisVerdict::Ok(vec!["crate :: engine".to_owned()])
         );
         assert_eq!(
-            pair(
+            pair_in(
                 VisDetail::Super,
                 VisDetail::InPath("crate::engine".to_owned()),
                 "src/engine/parent.rs",
@@ -3192,7 +3287,7 @@ mod tests {
         // A wider, narrower or foreign path is a breach.
         for target in ["crate", "crate::engine::parent", "crate::other"] {
             assert_eq!(
-                pair(
+                pair_in(
                     VisDetail::Super,
                     VisDetail::InPath(target.to_owned()),
                     "src/engine/parent.rs",
@@ -3289,7 +3384,16 @@ mod tests {
         let empty: HashSet<String> = HashSet::new();
         let loaded: HashSet<String> = ["src/engine/parent.rs".to_owned()].into_iter().collect();
         let graph = proof_graph(&[]);
-        // A field widening to the exact parent path passes.
+        // A field widening to the exact parent path passes (proven
+        // against a real loader tree).
+        let tree = proof_tree(
+            &["src/lib.rs"],
+            &[
+                ("src/lib.rs", "mod engine;\n"),
+                ("src/engine.rs", "mod parent;\n"),
+                ("src/engine/parent.rs", ""),
+            ],
+        );
         let base = vis_item(
             "src/engine/parent.rs",
             VisDetail::Pub,
@@ -3301,7 +3405,7 @@ mod tests {
             vec![VisDetail::InPath("crate :: engine".to_owned())],
         );
         assert!(matches!(
-            vis_transition(&base, &head, &graph, &empty),
+            vis_transition(&base, &head, &tree, &empty),
             VisVerdict::Ok(_)
         ));
         // A definite breach beats an unprovable field: violation, not

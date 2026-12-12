@@ -18,6 +18,13 @@
 //! as rustc joins it, refusing anything unprovable. Whether a root is
 //! itself `#[path]`-loaded decides the required declaration form.
 //!
+//! Every grant that depends on a module path or a loaded file comes
+//! from the loader graph (what the resolver walked, with every
+//! direct or `cfg_attr` `#[path]` substitution on the whole reached
+//! chain, inline modules included). A substituted, conditional, or
+//! otherwise unproven step makes the answer unknown and the verdict
+//! refuses; no filename-layout inference grants anything.
+//!
 //! Subcommand helpers: [`items`] (per-file inventory for cut planning),
 //! [`kind`] (the declaration row that applies to a file), [`git`] (revision
 //! reads), [`moves::where_moved`] (item-to-file mapping for ports).

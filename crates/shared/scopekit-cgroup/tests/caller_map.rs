@@ -1173,11 +1173,30 @@ fn negative_ellipsis_path() {
 
 #[test]
 fn negative_span_short() {
-    // Off-by-one cut cannot cover whole items: RED either way.
+    // Off-by-one cut breaks the span parse (line 259 closes an item):
+    // the cut error names the span.
     let (_docs, rows) = load_rows();
     let root = workspace_root();
     let failures = mirrors_complete_failures(&root, &rows, &[(13, 258), (424, 671)]);
-    assert!(!failures.is_empty(), "short span must RED");
+    assert!(
+        failures.iter().any(|f| f.contains("span 13-258:")),
+        "want the cut error: {failures:?}"
+    );
+}
+
+#[test]
+fn negative_span_dropped() {
+    // Spans that parse but do not cover the fence: the comparison
+    // (not the cut parser) must RED.
+    let (_docs, rows) = load_rows();
+    let root = workspace_root();
+    let failures = mirrors_complete_failures(&root, &rows, &[(13, 259)]);
+    assert_eq!(failures.len(), 1, "want exactly the comparison: {failures:?}");
+    assert!(
+        failures[0].contains("span enumeration differs"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]

@@ -527,6 +527,24 @@ fn oversized_and_empty_build_ids_fall_back_to_sha256() {
         let (desc_at, descsz_at) = gnu_build_id_note(&original);
         let mut patched = original.clone();
         patched[descsz_at..descsz_at + 4].copy_from_slice(&descsz.to_le_bytes());
+        // The note parser bounds its walk by the note section's size,
+        // so the section must grow with the descriptor: otherwise the
+        // parser errors before the length cap is ever consulted.
+        let shoff = u64::from_le_bytes(patched[0x28..0x30].try_into().unwrap()) as usize;
+        let shentsize = u16::from_le_bytes(patched[0x3a..0x3c].try_into().unwrap()) as usize;
+        let shnum = u16::from_le_bytes(patched[0x3c..0x3e].try_into().unwrap()) as usize;
+        let mut grown = false;
+        for index in 0..shnum {
+            let at = shoff + index * shentsize;
+            let sh_type = u32::from_le_bytes(patched[at + 4..at + 8].try_into().unwrap());
+            let sh_offset = u64::from_le_bytes(patched[at + 24..at + 32].try_into().unwrap());
+            if sh_type == 7 && sh_offset <= desc_at as u64 {
+                let size = desc_at as u64 + descsz as u64 - sh_offset;
+                patched[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
+                grown = true;
+            }
+        }
+        assert!(grown, "{case}: the build-id note section grows");
         let path = d.join(format!("build-id-{case}.so"));
         std::fs::write(&path, &patched).unwrap();
         // The descriptor must really be present: an out-of-range
@@ -553,8 +571,8 @@ fn oversized_and_empty_build_ids_fall_back_to_sha256() {
         assert_eq!(id.value.as_deref().unwrap().len(), 64);
         let note = id.note.as_deref().unwrap_or("");
         assert!(
-            note.contains("build-id"),
-            "{case}: the fallback names the rejected build-id: {note:?}"
+            note.contains("expected 1..=64"),
+            "{case}: the fallback names the length cap, not a parser error: {note:?}"
         );
     }
 }

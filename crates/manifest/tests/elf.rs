@@ -3281,3 +3281,47 @@ fn bounded_snapshot_proves_a_fifty_gigabyte_prefix() {
         "the entry translation is pure arithmetic over validated segments"
     );
 }
+
+#[test]
+fn bounded_snapshot_marks_a_sectionless_prefix_partial() {
+    let d = tmp("elf-bounded-sectionless-prefix");
+    let provider = cc_so(&d, "provider", provider_source());
+    let mut bytes = std::fs::read(&provider).unwrap();
+    // Drop the section table: no symbol table is in view, so no miss
+    // proves a negative — over a prefix exactly as over whole bytes.
+    bytes[40..48].copy_from_slice(&0u64.to_le_bytes());
+    bytes[60..62].copy_from_slice(&0u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&0u16.to_le_bytes());
+    let path = d.join("sectionless-big.so");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(200 * 1024 * 1024).unwrap();
+    drop(file);
+
+    // Past the retention every bounded query parses the prefix — and
+    // every miss stays unproven, never a negative.
+    let file = std::fs::File::open(&path).unwrap();
+    let wanted = ["C_GetFunctionList"];
+    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    assert!(exports.is_empty());
+    assert!(
+        !authoritative,
+        "a section-less prefix proves no exports negative"
+    );
+    let (missing, authoritative) = symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap();
+    assert_eq!(missing, None);
+    assert!(
+        !authoritative,
+        "a section-less prefix proves no symbol negative"
+    );
+    let (snapshot, authoritative) = ElfSnapshot::read_bounded(&file).unwrap();
+    assert!(
+        !authoritative,
+        "a section-less prefix snapshot stays partial"
+    );
+    assert_eq!(snapshot.defined_symbol("C_GetFunctionList").unwrap(), None);
+}

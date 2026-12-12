@@ -559,6 +559,18 @@ WRAPPERS = {
     "read_link_relative": ("call:read_link_relative", "held"),
 }
 
+# Beside-crate ports of a product wrapper, each explicitly justified:
+# the port mirrors the product def by construction (same name, same
+# table role), so §6a attribution follows the product def while it
+# exists. A shared def NOT in this table keeps participating: twin
+# defs of other wrappers stay red until justified here, and when the
+# product def is gone (post-swap) the single remaining port def
+# attributes. (Justified: hostenv's open_fd_count_in pairs with
+# src/fd_budget.rs:215; the port's own call sites still row by name.)
+PORT_WRAPPER_DEFS = frozenset({
+    ("crates/shared/scopekit-hostenv/src/fd.rs", "open_fd_count_in"),
+})
+
 # #: Selecting argv positions per tabled wrapper (METHOD-form convention:
 # indices into the call's args; "receiver" means the method receiver).
 # The positions whose operand selects the read target; every other argv
@@ -4762,18 +4774,22 @@ def main():
                     continue  # a trait decl is not a definition
                 if is_test_file(_path) or _d.get("test_context") is True:
                     continue
-                if _path.startswith("crates/shared/"):
-                    continue  # a beside-crate port mirrors the product
-                    # wrapper by construction (same name, same table
-                    # role): attribution follows the product def, whose
-                    # call sites keep their tags. The port's own call
-                    # sites still row by name, and after a swap the
-                    # product def is gone, so the single port def
-                    # attributes again. Two product defs still fail
-                    # below.
                 wdefs.setdefault(_d["name"], []).append((_path, _d))
         for wname, (_wtag, _wrole) in WRAPPERS.items():
             defs = wdefs.get(wname, [])
+            _unshared = [(p, d) for p, d in defs
+                         if not p.startswith("crates/shared/")]
+            if _unshared:
+                # A justified port twin steps aside for the product
+                # def; any other shared def stays and trips the
+                # ambiguity check below.
+                defs = _unshared + [
+                    (p, d) for p, d in defs
+                    if p.startswith("crates/shared/")
+                    and (p, wname) not in PORT_WRAPPER_DEFS
+                ]
+            # No product def (post-swap): the shared def(s) attribute;
+            # two of them still fail below.
             if not defs:
                 fail(f"wrapper `{wname}` has no prod definition (stale table?)")
                 continue

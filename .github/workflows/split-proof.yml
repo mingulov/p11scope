@@ -120,8 +120,9 @@ jobs:
   movecheck:
     runs-on: ubuntu-26.04
     # Full-range per-commit verification is serial: every lane commit that
-    # touches a .rs file runs the movecheck tool once (about 190 runs on
-    # the integrated split), so the bound matches the longest lanes.
+    # touches a .rs file runs the movecheck tool once (110 runs on the
+    # frozen 186-commit range; measured WALL=5257s serial with the release
+    # binary on a loaded 12-core box), so 360 keeps headroom without a raise.
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

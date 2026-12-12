@@ -4256,6 +4256,31 @@ def main():
             fail("MIRRORS.toml: no [[mirrors]] rows")
             mrows = []
 
+        # Leg A: every mirrored pair is rowed exactly once. A
+        # duplicated row would double-count one pair and hide a
+        # deleted row elsewhere, so exact-duplicate pairs fail.
+        _seen_old = {}
+        _seen_copy = {}
+        for _i, _row in enumerate(mrows):
+            if not isinstance(_row, dict):
+                continue
+            if _row.get("old_file") and _row.get("item"):
+                _okey = (_row.get("old_file"), _row.get("item"))
+                if _okey in _seen_old:
+                    fail(f"MIRRORS.toml row {_i}: duplicate old pair "
+                         f"{_okey[0]}:{_okey[1]} (first at row "
+                         f"{_seen_old[_okey]})")
+                else:
+                    _seen_old[_okey] = _i
+            if _row.get("copy_file") and _row.get("copy_item"):
+                _ckey = (_row.get("copy_file"), _row.get("copy_item"))
+                if _ckey in _seen_copy:
+                    fail(f"MIRRORS.toml row {_i}: duplicate copy pair "
+                         f"{_ckey[0]}:{_ckey[1]} (first at row "
+                         f"{_seen_copy[_ckey]})")
+                else:
+                    _seen_copy[_ckey] = _i
+
         def _old_path_refusal(path):
             # Old items are product code: the beside port, test files,
             # and devtools can never hold one. Shared with §3g pins.

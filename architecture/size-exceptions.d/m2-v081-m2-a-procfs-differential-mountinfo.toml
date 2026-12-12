@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.8.1 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails.
+schema = "p11scope-size-exception/2"
+path = "crates/shared/scopekit-procfs/tests/differential_mountinfo.rs"
+max_lines = 1327
+reason = "Stage-A differential suite with frozen oracles for the mount-table port; splitting it before the B-stage swap would churn the parity surface."
+planned_fix = "Split at the crate's B-stage swap if it stays over 1,000 lines."

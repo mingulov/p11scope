@@ -3166,13 +3166,13 @@ fn shortlived_stream_finish_fails_without_writing_when_unset() {
 /// This file's own source, for the cell-activation pin (see the
 /// `host_btf` self-pin idiom), read through the split-source helper
 /// so the pin follows file moves.
-fn r071c_cell_file() -> String {
+fn r071c_cell_file() -> &'static str {
     crate::test_support::split_sources::read("src/regress071_privileged_tests.rs")
 }
 
 /// The `cell_c_inner` body, between its signature and the next
 /// banner comment.
-fn cell_c_inner_body() -> String {
+fn cell_c_inner_body() -> &'static str {
     r071c_cell_file()
         .split_once("\nfn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {")
         .expect("cell_c_inner exists")
@@ -3180,7 +3180,6 @@ fn cell_c_inner_body() -> String {
         .split_once("\n// ---")
         .expect("cell_c_inner ends before the next banner")
         .0
-        .to_string()
 }
 
 /// The activation contract on the extracted cell body: exactly one
@@ -3214,7 +3213,7 @@ fn check_cell_c_activation(body: &str) -> Result<(), String> {
 
 #[test]
 fn shortlived_stream_cell_activation_is_pinned() {
-    check_cell_c_activation(&cell_c_inner_body()).expect("cell activation pinned");
+    check_cell_c_activation(cell_c_inner_body()).expect("cell activation pinned");
     // Non-vacuity probes: bypass, removal, transposition and literal
     // edits of the extracted body are all rejected.
     let body = cell_c_inner_body();

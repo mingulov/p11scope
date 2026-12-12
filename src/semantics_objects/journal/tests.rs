@@ -20576,14 +20576,10 @@ fn object_journal_claims_by_key_prune_rebuilds() {
 /// fails it.
 #[test]
 fn object_journal_uses_quorum_mint_has_no_history_scan() {
-    let source = include_str!("taint.rs");
-    let body = source
-        .split_once("pub(crate) fn mint_uses_successor(")
-        .expect("mint follows")
-        .1
-        .split_once("pub(crate) fn sweep_expired_taints(")
-        .expect("sweep follows mint")
-        .0;
+    let body = crate::test_support::split_sources::item_body(
+        "src/semantics_objects/journal.rs",
+        "JournalAdapter::mint_uses_successor",
+    );
     let code: String = body
         .lines()
         .filter(|line| !line.trim_start().starts_with("//"))

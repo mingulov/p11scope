@@ -22,7 +22,7 @@ use std::borrow::Borrow;
 use std::cell::RefCell;
 
 #[cfg(test)]
-#[path = "joint/d4_births_reach.rs"]
+#[path = "joint/d4_births_reach_tests.rs"]
 mod d4_births_reach;
 #[path = "joint/machine.rs"]
 mod machine;

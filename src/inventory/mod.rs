@@ -1588,6 +1588,7 @@ pub(crate) use promotion_driver_tests::{
 };
 
 #[cfg(test)]
+#[path = "terminal_owner_guard_tests.rs"]
 mod terminal_owner_guard;
 
 #[cfg(test)]

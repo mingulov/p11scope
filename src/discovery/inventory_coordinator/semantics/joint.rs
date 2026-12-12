@@ -3872,8 +3872,9 @@ mod tests {
     /// retoken or removal fails loudly here.
     #[test]
     fn prepare_joint_births_pins_association_capacity_site() {
-        let source = include_str!("joint.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production(
+            "src/discovery/inventory_coordinator/semantics/joint.rs",
+        );
         let start = production
             .find("pub(crate) fn prepare_joint_births(")
             .expect("Births phase present");
@@ -4308,8 +4309,9 @@ mod tests {
     /// second `pass: None` is a silent exit and fails here.
     #[test]
     fn births_epilogue_call_sites_are_pinned() {
-        let source = include_str!("joint.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production(
+            "src/discovery/inventory_coordinator/semantics/joint.rs",
+        );
         let calls = production
             .matches("Self::observe_births_pass_outcome(")
             .count();

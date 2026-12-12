@@ -97,6 +97,35 @@ def run_checker(cwd, facts=None, dump=None):
     return out.returncode, out.stdout + out.stderr
 
 
+def run_emit(cwd, facts):
+    argv = ["python3", "-I", os.path.join(cwd, CHECKER),
+           "--emit-mirror-gaps", "--facts", facts, cwd]
+    out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+                         timeout=1500)
+    return out.returncode, out.stdout + out.stderr
+
+
+def mirror_gaps(out):
+    """Strict-schema gap records from an `--emit-mirror-gaps` run."""
+    gaps = sorted(ln for ln in out.splitlines()
+                  if ln.startswith("MIRROR-GAP\t"))
+    for ln in gaps:
+        f = ln.split("\t")
+        kind = f[1] if len(f) > 1 else ""
+        if kind in ("dup-old", "dup-copy"):
+            assert len(f) == 6, f"bad {kind} record: {ln!r}"
+            int(f[2])
+            int(f[3])
+        elif kind == "unrowed":
+            assert len(f) == 6, f"bad unrowed record: {ln!r}"
+        elif kind == "rowed-underived":
+            assert len(f) == 7, f"bad rowed-underived record: {ln!r}"
+            int(f[2])
+        else:
+            raise AssertionError(f"unknown gap kind: {ln!r}")
+    return gaps
+
+
 def apply(path, old, new, count=1):
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
@@ -1041,44 +1070,13 @@ M = [
      "pub const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;",
      "pub const MAX_MOUNTINFO_BYTES: u64 = 63 * 1024 * 1024;",
      ["content drift", "row 10"]),
-    # M24+ are row-set mutants (M13-M23 are F1-batch labels).
-    # M24 appends before M25 deletes (cumulative-application order:
-    # M25's anchor is the last block, which M24 extends).
+    # Row-set mutants (ex delete/duplicate M24/M25) moved to the
+    # typed batch MT below (exact gap-table decisions); M26+ are
+    # leg mutants decided by markers. M13-M23 are F1-batch labels.
     ("M26", MIRRORS,
      'copy_item = "oracle_pure::mount_super_options_for_tmpfs_device"\n',
      'copy_item = "oracle_pure::mount_super_options_for_tmpfs_devicZ"\n',
      ["resolves 0x", "devicZ"]),
-    ("M24", MIRRORS,
-     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
-     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
-     'copy_file = "tests/differential_status.rs"\n'
-     'copy_item = "oracle::parse_status_hwm_kb"\n'
-     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
-     'state = "mirrored"\n',
-     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
-     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
-     'copy_file = "tests/differential_status.rs"\n'
-     'copy_item = "oracle::parse_status_hwm_kb"\n'
-     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
-     'state = "mirrored"\n'
-     '\n[[mirrors]]\n'
-     'old_file = "src/discovery/identity/file_proofs_mounts.rs"\n'
-     'item = "tmpfs_row_super_options_for_device"\n'
-     'old_hash = "1646e1c7335b000cb83340c776622c19408136001a00dd6683e16bc9c2813131"\n'
-     'copy_file = "tests/differential_mountinfo.rs"\n'
-     'copy_item = "oracle_pure::tmpfs_row_super_options_for_device"\n'
-     'copy_hash = "27a308c00aa0aefa052de67a6db278ed2e7114292c3b1d48df623d5617f93f28"\n'
-     'state = "mirrored"\n',
-     ["duplicate old pair", "tmpfs_row_super_options_for_device"]),
-    ("M25", MIRRORS,
-     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
-     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
-     'copy_file = "tests/differential_status.rs"\n'
-     'copy_item = "oracle::parse_status_hwm_kb"\n'
-     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
-     'state = "mirrored"\n',
-     "",
-     ["has no mirrored row", "parse_status_hwm_kb"]),
     ("M27", MIRRORS,
      'copy_file = "tests/differential_stat.rs"\ncopy_item = "oracle::parse_task_state"\n'
      'copy_hash = "25e95f6e60875cd46f1b766fd7ae9468a27d307d0a62f5d8df3f80f7ae43ccf9"\n'
@@ -1106,6 +1104,111 @@ M = [
      "schema = 3\n",
      ["schema != 4"]),
 ]
+
+# Typed row-set batch: delete/duplicate/rename-row mutants decided
+# by exact gap-table equality (strict MIRROR-GAP records from
+# --emit-mirror-gaps), not log substrings. One checker run per
+# mutant: gap tables do not attribute cumulatively.
+# (id, path-rel, old, new, [expected gap lines, sorted]).
+MT = [
+    # T01 (ex M24): duplicated row pair (dup lands at index 48).
+    ("T01", MIRRORS,
+     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
+     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
+     'copy_file = "tests/differential_status.rs"\n'
+     'copy_item = "oracle::parse_status_hwm_kb"\n'
+     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
+     'state = "mirrored"\n',
+     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
+     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
+     'copy_file = "tests/differential_status.rs"\n'
+     'copy_item = "oracle::parse_status_hwm_kb"\n'
+     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
+     'state = "mirrored"\n'
+     '\n[[mirrors]]\n'
+     'old_file = "src/discovery/identity/file_proofs_mounts.rs"\n'
+     'item = "tmpfs_row_super_options_for_device"\n'
+     'old_hash = "1646e1c7335b000cb83340c776622c19408136001a00dd6683e16bc9c2813131"\n'
+     'copy_file = "tests/differential_mountinfo.rs"\n'
+     'copy_item = "oracle_pure::tmpfs_row_super_options_for_device"\n'
+     'copy_hash = "27a308c00aa0aefa052de67a6db278ed2e7114292c3b1d48df623d5617f93f28"\n'
+     'state = "mirrored"\n',
+     ["MIRROR-GAP\tdup-copy\t48\t5\t"
+      "crates/shared/scopekit-procfs/tests/differential_mountinfo.rs\t"
+      "oracle_pure::tmpfs_row_super_options_for_device",
+      "MIRROR-GAP\tdup-old\t48\t5\t"
+      "src/discovery/identity/file_proofs_mounts.rs\t"
+      "tmpfs_row_super_options_for_device"]),
+    # T02 (ex M25): deleted row (the pinned twin pair is unrowed).
+    ("T02", MIRRORS,
+     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
+     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
+     'copy_file = "tests/differential_status.rs"\n'
+     'copy_item = "oracle::parse_status_hwm_kb"\n'
+     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
+     'state = "mirrored"\n',
+     "",
+     ["MIRROR-GAP\tunrowed\tsrc/timing.rs\tparse_status_hwm_kb\t"
+      "crates/shared/scopekit-procfs/tests/differential_status.rs\t"
+      "oracle::parse_status_hwm_kb"]),
+    # T03: renamed old item (the claimed pair is underived and the
+    # true pair is unrowed).
+    ("T03", MIRRORS,
+     'item = "mapped_path"\n',
+     'item = "mapped_patZ"\n',
+     ["MIRROR-GAP\trowed-underived\t1\t"
+      "crates/manifest/src/maps.rs\tmapped_patZ\t"
+      "crates/shared/scopekit-procfs/tests/differential_maps.rs\t"
+      "oracle::mapped_path",
+      "MIRROR-GAP\tunrowed\tcrates/manifest/src/maps.rs\tmapped_path\t"
+      "crates/shared/scopekit-procfs/tests/differential_maps.rs\t"
+      "oracle::mapped_path"]),
+]
+
+# S2's predicted gap table (P-mirror-norow unrowed + P-mirror-oldlit
+# rowed-underived; copydup dedups by pair and stays quiet).
+S2_GAPS = [
+    "MIRROR-GAP\trowed-underived\t8\t"
+    "src/discovery/scan/acquire.rs\tMAPS_CEILING_REASON\t"
+    "crates/shared/scopekit-procfs/tests/differential_maps.rs\t"
+    "oracle::MAPS_CEILING_REASON",
+    "MIRROR-GAP\tunrowed\tsrc/discovery/retained_member.rs\tparse_stat\t"
+    "crates/shared/scopekit-procfs/tests/differential_stat.rs\t"
+    "oracle::parse_stat",
+]
+
+
+def batch_mirror(cwd):
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    with open(BACKUP_META, "w", encoding="utf-8") as fh:
+        fh.write(backup_head(cwd))
+    with open(os.path.join(cwd, MIRRORS), encoding="utf-8") as fh:
+        pristine = fh.read()
+    with open(os.path.join(BACKUP_DIR, MIRRORS.replace("/", "_")),
+              "w", encoding="utf-8") as fh:
+        fh.write(pristine)
+    code, out = run_emit(cwd, FACTS)
+    gaps = mirror_gaps(out)
+    assert code == 0 and not gaps, \
+        f"batch MT: pristine not gap-free: exit {code} gaps {gaps[:3]}"
+    print("batch MT: pristine gap-free", flush=True)
+    try:
+        for _id, rel, old, new, want in MT:
+            assert rel == MIRRORS, f"batch MT: {_id} touches {rel}"
+            apply(os.path.join(cwd, rel), old, new)
+            code, out = run_emit(cwd, FACTS)
+            gaps = mirror_gaps(out)
+            assert code != 0, f"batch MT: {_id} stayed green!"
+            assert gaps == sorted(want), \
+                f"batch MT: {_id} gap table:\n{gaps}\nwant:\n{sorted(want)}"
+            with open(os.path.join(cwd, rel), "w", encoding="utf-8") as fh:
+                fh.write(pristine)
+            print(f"batch MT: {_id} red ({len(want)} gaps)", flush=True)
+    finally:
+        with open(os.path.join(cwd, MIRRORS), "w", encoding="utf-8") as fh:
+            fh.write(pristine)
+        with open(os.path.join(cwd, MIRRORS), encoding="utf-8") as fh:
+            assert fh.read() == pristine, "restore failed for MIRRORS.toml"
 
 O = [
     ("O01", f"{LANE}/tests/differential_stat.rs",
@@ -1561,6 +1664,12 @@ S2_SIBLING = '''fn sweep_sib_zz() {
 S2_SIBLING_WANTS = ["exact:parse_stat", "call:read:literal"]
 
 
+def _s2_emit_gaps(work, facts):
+    code, out = run_emit(work, facts)
+    assert code != 0, "batch S2: emit run stayed green!"
+    return mirror_gaps(out)
+
+
 def batch_src2(root):
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True,
@@ -1736,8 +1845,14 @@ def batch_src2(root):
                                  for ln in ("pub " + body).split("\n"))
             fh.write("\nmod oracle {\n" + indented + "\n}\n")
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
-        code, out = run_checker(work)
-        assert code != 0, "batch S2: checker stayed green!"
+        facts2dir = tempfile.mkdtemp(prefix="mutsweep-s2-")
+        facts2 = os.path.join(facts2dir, "facts.json")
+        try:
+            code, out = run_checker(work, dump=facts2)
+            assert code != 0, "batch S2: checker stayed green!"
+            s2_gaps = _s2_emit_gaps(work, facts2)
+        finally:
+            shutil.rmtree(facts2dir, ignore_errors=True)
         for p, sym, kind in [w for (_r, _f, _p, w) in probes]:
             assert any(ln.startswith("  - MISSING row for ")
                        and p in ln and f"`{sym}`" in ln and f"`{kind}`" in ln
@@ -1821,15 +1936,14 @@ def batch_src2(root):
                    and "MountinfoStep" in ln
                    for ln in out.splitlines()), \
             "batch S2: no mirror-copydup red"
-        assert any("has no mirrored row" in ln and "parse_stat" in ln
-                   and "oracle::parse_stat" in ln
-                   for ln in out.splitlines()), \
-            "batch S2: no mirror-norow red"
-        print("batch S2: 52 red + 6 absence (6 old + 19 top-level "
-              "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
-              "§6a stale + 2 cfg-product + 3 attr-product + "
-              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 3 mirror + "
-              "1 fail-only + 4 cfg-absence + 1 attr-absence)", flush=True)
+        assert s2_gaps == sorted(S2_GAPS), \
+            f"batch S2: gap table:\n{s2_gaps}\nwant:\n{sorted(S2_GAPS)}"
+        print("batch S2: 52 red + 1 gap-table + 6 absence (6 old + "
+              "19 top-level MISSING + 9 unpinned + 2 unlisted-libc + "
+              "2 sibling + §6a stale + 2 cfg-product + 3 attr-product + "
+              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 2 mirror + "
+              "1 gap-table + 1 fail-only + 4 cfg-absence + "
+              "1 attr-absence)", flush=True)
     finally:
         cleanup()
         shutil.rmtree(os.path.join(root, LANE, "scripts", "__pycache__"),
@@ -1966,6 +2080,9 @@ def run_selected(cwd, selection):
                 batch_o_drift(cwd)
         elif name == "Q":
             batch_equiv(cwd, select)
+        elif name == "MT":
+            assert select is None, "MT takes no slice"
+            batch_mirror(cwd)
         elif name == "DUP":
             assert select is None, "DUP takes no slice"
             batch_dup(cwd)
@@ -2024,7 +2141,7 @@ def main():
     if only_spec is not None:
         selection = parse_only(only_spec)
         replay = {"F1", "R3", "G", "T", "T12", "D1", "D1F", "D1F9",
-                  "AT", "D2", "D2F", "D2G", "M", "O", "Q"}
+                  "AT", "D2", "D2F", "D2G", "M", "O", "Q", "MT"}
         # Fresh-only selections (S/S2/DUP/E/C) never touch FACTS and
         # self-guard (clean-tree or pattern asserts); skip the baseline
         # run so a scratch export plus fresh extraction fits one call.
@@ -2057,6 +2174,7 @@ def main():
                               ("D2", D2), ("D2F", D2F), ("D2G", D2G),
                               ("M", M)):
             batch(name, mutants, cwd)
+        batch_mirror(cwd)
         batch_equiv(cwd)
         batch_src2(cwd)
         batch_emit_closed(cwd)

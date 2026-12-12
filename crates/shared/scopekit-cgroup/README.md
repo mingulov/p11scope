@@ -11,7 +11,7 @@ walk) together with the retained endpoint family
 
 This crate takes no app callers in this lane: it is a behavioral
 reproduction proved against the in-app copies, ready for the
-81 swap lane to repoint the seams listed in `CALLERS.md`.
+82-Y4 swap lane to repoint the seams listed in `CALLERS.md`.
 
 - `DIFFS.md` — every difference between the two cgroup owners
   and this crate's deliberate behavior per difference.
@@ -25,8 +25,8 @@ reproduction proved against the in-app copies, ready for the
 - `walk` — bounded per-pass candidate walk over a retained cgroupfs
   root (8-limit policy, per-pass `CgroupWalkBudget`, `CgroupWalkState`
   resume cursor, `CollectionControl` cancellation/deadline/clock),
-  plus finite-reason leaf membership reads (`sample_members`,
-  `sample_candidates_from_fd`). Named syscall layer: `stream.rs`
+  plus finite-reason leaf membership reads (`sample_members`).
+  Named syscall layer: `stream.rs`
   owns every libc/`openat2`/`getdents64` use; no ownership metadata is
   consulted (gap audit A30 — the walk attests presence, never trust).
 - `membership` — the systemd-scope grammar parser (11 container
@@ -40,7 +40,7 @@ reproduction proved against the in-app copies, ready for the
 - **Bounded or it does not ship**: no unbounded directory walks.
   Per-pass budgets plus a resume cursor produce the same converged
   result as an unbounded walk
-  (`bounded_resume_equals_unbounded_and_iterates_limited_passes`);
+  (`sliced_walks_converge_to_the_unbounded_union_and_model`);
   per-pass traversal order stays fs-dependent and is covered by
   convergence and boundary vectors, not pinned.
 - **Budgets become credits**: the walk budget is transcribed locally
@@ -59,9 +59,9 @@ reproduction proved against the in-app copies, ready for the
 ## Proof
 
 - 157 differential vectors across 4 oracle corpora (see `ORACLE.md`).
-- Bounded-resume property suite (`tests/properties.rs`).
+- Bounded-resume property suite (`tests/property.rs`).
 - Public-API guard suite (`tests/api_guards.rs`, 10 guards).
-- 46-mutant targeted sweep, all killed or reasoned (`MUTATION.md`).
+- 40-mutant targeted sweep, all killed or reasoned (`MUTATION.md`).
 
 Run the lane gate:
 
@@ -76,4 +76,19 @@ mise exec -- cargo +1.99.1 run --offline --manifest-path \
   crates/shared/scopekit-cgroup/oracle/Cargo.toml -- \
   <walk|membership|acquire|retained> --check \
   crates/shared/scopekit-cgroup/tests/corpus/<area>.txt
+```
+
+## Cited items
+
+App items named above, one row each (copies of the `MIRRORS.md`
+rows; the `caller_map` test resolves every copy).
+
+```items
+src/scope/inventory_cgroup.rs	CollectionControl	5481bb199f593dffc0326b3a959a51d13ac17d15299386b8d251c10116d8318f	-	ported type
+src/scope/inventory_cgroup.rs	CgroupWalkBudget	05da2d12fbdef8c92d8bf3d87b2c135f2441f88d7587fca7ff8b99d890508271	-	ported type
+src/scope/inventory_cgroup.rs	CgroupWalkState	62a9e413ccade66b8b2f8ce50dc687bba8ee2f95efdf0d773249b10dc4598b0b	-	ported type
+src/scope/inventory_cgroup.rs	sample_members	9f2cac52d55648df58bfbbccaa574e5f7b43e97cc3b4faee51c5fee8dc504042	-	ported fn
+src/caller_metadata/acquisition.rs	MembershipSource	a4bd3622f3a71bf4382659a17ee52d6f21b4c0c4145446533ec8b8ced7ea13c0	-	ported type
+src/process/cgroup_context.rs	RetainedCgroupSource	ee446a4c3a244237ca5bac8be4ebfee1340a17457233f2c15086b0fda2605cd5	-	ported type
+src/process/cgroup_context.rs	acquire_retained_cgroup_sample	8a77bea93d9e414bb15c5090d7cfbb2f3e3803350e71fa7e4a40340bdd78e431	-	ported fn
 ```

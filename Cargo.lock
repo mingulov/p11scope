@@ -884,6 +884,9 @@ name = "scopekit-cgroup"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
  "tempfile",
 ]
 

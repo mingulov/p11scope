@@ -18,7 +18,7 @@ mod oracle {
     use std::io::Read;
     use std::path::PathBuf;
 
-    // oracle-pin: crates/manifest/src/maps.rs:82:parse_maps:def
+    // oracle-pin: file=crates/manifest/src/maps.rs item=parse_maps hash=5bdff9694e5823ca2b9c4847f36cded58cdad54103e5f4637f3b95911f86adce
     pub fn parse_maps(bytes: &[u8]) -> Result<Vec<MapEntry>, String> {
         bytes
             .split(|byte| *byte == b'\n')
@@ -31,7 +31,7 @@ mod oracle {
             .collect()
     }
 
-    // oracle-pin: crates/manifest/src/maps.rs:95:executable_file_keys:def
+    // oracle-pin: file=crates/manifest/src/maps.rs item=executable_file_keys hash=cee62c294dda816e7d6a6c560a7c85c5d7c8b2cbff9b91d1bb4d6ebc47773c6c
     // (key shape only: mount_id is always 0).
     pub fn executable_file_keys(entries: &[MapEntry]) -> BTreeSet<(u64, u64, u64)> {
         entries
@@ -119,7 +119,7 @@ mod oracle {
         value.parse().map_err(|_| format!("invalid {name}"))
     }
 
-    // oracle-pin: crates/manifest/src/maps.rs:293:mapped_path:def
+    // oracle-pin: file=crates/manifest/src/maps.rs item=mapped_path hash=098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078
     pub fn mapped_path(raw: &[u8]) -> MappedPath {
         let unusable = if raw.windows(4).any(|window| window == b"\\012") {
             Some("ambiguous \\012 pathname")
@@ -141,7 +141,7 @@ mod oracle {
         }
     }
 
-    // oracle-pin: src/discovery/scan/acquire.rs:968:MapsReadBudget:def, src/discovery/scan/acquire.rs:788:read_maps_bytes_with_buffers:def, src/discovery/scan/acquire.rs:767:read_maps_with_limits:def, src/discovery/scan/acquire.rs:934:read_maps_checked:def
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MapsReadBudget hash=6a0ce0ab8d7fddd397c39f52bce67c10ee6e9b65fa08c89d90ef4d30ce08303b, file=src/discovery/scan/acquire.rs item=read_maps_bytes_with_buffers hash=71fece111def19ad6bee3a6c6f09bb5cf36e67486eb46c21fbf0a5c161e822e1, file=src/discovery/scan/acquire.rs item=read_maps_with_limits hash=4e0075e3b4b6d4f7ad252555c88d735ec0c2f9a8e7ba874204afa3d3e7317ace, file=src/discovery/scan/acquire.rs item=read_maps_checked hash=798e19a62499382ba5aa2588eb68ba30a30383038da19813d8c9b8e72a8e4cb7
     // with CaptureWorkBudget replaced by the same trait the port uses
     // (names and signatures verbatim).
     pub trait MapsReadBudget {
@@ -288,7 +288,7 @@ mod oracle {
         Ok(reasons)
     }
 
-    // oracle-pin: crates/manifest/src/identity.rs:803:parse_probed_maps_line:def, crates/manifest/src/identity.rs:771:split_field:def, crates/manifest/src/identity.rs:777:parse_hex_field:def, crates/manifest/src/identity.rs:787:parse_decimal_field:def
+    // oracle-pin: file=crates/manifest/src/identity.rs item=parse_probed_maps_line hash=2818a51d201d1873bcbe8292e81efe803b169f0d1def7b297622d1f6348cb605, file=crates/manifest/src/identity.rs item=split_field hash=a08a7e818b37c02ba000a9a38139e5cbded930d955ecf613416dafe7a2785dd4, file=crates/manifest/src/identity.rs item=parse_hex_field hash=50ec1907583dd4eb453a2032b9f6db0dfbbd96a2589df91034919911c795db53, file=crates/manifest/src/identity.rs item=parse_decimal_field hash=1ed419cbe2203d996f8ccb5227ac6fbcbb6d71d468d6a929490789db77ec73ed
     // (with the 771/777/787 helpers).
     pub fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<ObjectKey>, ()> {
         let mut fields = line

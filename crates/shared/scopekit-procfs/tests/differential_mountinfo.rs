@@ -15,7 +15,7 @@ use std::io::Read;
 // ---------------------------------------------------------------------------
 
 mod oracle_pure {
-    // oracle-pin: src/discovery/scan/witness.rs:986:unescape_mountinfo_field:def
+    // oracle-pin: file=src/discovery/scan/witness.rs item=unescape_mountinfo_field hash=429470e88ecfc1252967d6f103a6ae9739c79f491fa3a137fa2cf9a1e69bf761
     pub fn unescape_mountinfo_field(field: &str) -> String {
         field
             .replace("\\040", " ")
@@ -24,7 +24,7 @@ mod oracle_pure {
             .replace("\\134", "\\")
     }
 
-    // oracle-pin: src/fanotify.rs:690:unescape_mountinfo:def
+    // oracle-pin: file=src/fanotify.rs item=unescape_mountinfo hash=16fe66387453199d91ca6d09ad1ab32edf4fdca645c89f0fe0eda559af53cb24
     pub fn unescape_mountinfo(field: &str) -> std::path::PathBuf {
         use std::os::unix::ffi::OsStringExt;
         let mut out = Vec::with_capacity(field.len());
@@ -50,7 +50,7 @@ mod oracle_pure {
         std::path::PathBuf::from(std::ffi::OsString::from_vec(out))
     }
 
-    // oracle-pin: src/discovery/identity/file_proofs_mounts.rs:57:mount_super_options:def
+    // oracle-pin: file=src/discovery/identity/file_proofs_mounts.rs item=mount_super_options hash=a395d94a6965ca01db7744e2053c0d27311694ab76d956b0972bdfc9b71020ec
     pub fn mount_super_options(mountinfo: &str, mnt_id: u64) -> Option<&str> {
         let want = mnt_id.to_string();
         mountinfo.lines().find_map(|line| {
@@ -64,7 +64,7 @@ mod oracle_pure {
         })
     }
 
-    // oracle-pin: src/discovery/identity/file_proofs_mounts.rs:35:tmpfs_row_super_options_for_device:def
+    // oracle-pin: file=src/discovery/identity/file_proofs_mounts.rs item=tmpfs_row_super_options_for_device hash=d842369a9e1a27db4ecbc1caa497abc1806cc0b709267be2d603280152ba2ea6
     fn tmpfs_row_super_options_for_device(row: &str, major: u64, minor: u64) -> Option<&str> {
         let fields: Vec<&str> = row.split_ascii_whitespace().collect();
         let (row_major, row_minor) = fields.get(2)?.split_once(':')?;
@@ -81,7 +81,7 @@ mod oracle_pure {
         Some(after[2])
     }
 
-    // oracle-pin: src/discovery/identity/file_proofs_mounts.rs:21:mount_super_options_for_tmpfs_device:def
+    // oracle-pin: file=src/discovery/identity/file_proofs_mounts.rs item=mount_super_options_for_tmpfs_device hash=3668c98867fe47db70851b02280119d2d623af935d440c93cc22c567b65ead44
     pub fn mount_super_options_for_tmpfs_device(
         mountinfo: &str,
         major: u64,
@@ -92,7 +92,7 @@ mod oracle_pure {
             .find_map(|line| tmpfs_row_super_options_for_device(line, major, minor))
     }
 
-    // oracle-pin: src/fanotify.rs:680:parse_mount_identity:def
+    // oracle-pin: file=src/fanotify.rs item=parse_mount_identity hash=072be912bd4b8abada3b29ab44f5f5204b9192fa16731b4757ae34edaf7b8a53
     pub fn parse_mount_identity(mount_id: &str, dev: &str) -> Option<(u64, u32, u32)> {
         let (major, minor) = dev.split_once(':')?;
         Some((
@@ -102,7 +102,7 @@ mod oracle_pure {
         ))
     }
 
-    // oracle-pin: src/discovery/scan/witness.rs:1002:overlay_row_for:def
+    // oracle-pin: file=src/discovery/scan/witness.rs item=overlay_row_for hash=616c68f11e3b7733e41a0a6273b784f46fd73ce9f51305eea2eb63bc4de17529
     pub fn overlay_row_for(mountinfo: &str, merged: &std::path::Path) -> Option<(String, String)> {
         let merged_str = merged.to_string_lossy();
         let mut best: Option<(usize, String, String)> = None;
@@ -151,7 +151,7 @@ mod oracle_pure {
         best.map(|(_, opts, rel)| (opts, rel))
     }
 
-    // oracle-pin: src/discovery/scan/witness.rs:1119:overlay_upperdir:def
+    // oracle-pin: file=src/discovery/scan/witness.rs item=overlay_upperdir hash=5ba511f600cd524f345968a2419d655d2d2786e62213956d6957a8d69437abe9
     pub fn overlay_upperdir(super_opts: &str) -> Option<String> {
         super_opts
             .split(',')
@@ -160,7 +160,7 @@ mod oracle_pure {
             .map(unescape_mountinfo_field)
     }
 
-    // oracle-pin: src/discovery/scan/witness.rs:1131:overlay_lowerdirs:def
+    // oracle-pin: file=src/discovery/scan/witness.rs item=overlay_lowerdirs hash=1a41f48c138b89edc40bddf0ca40a5f8580ce42a6d364819f8d07e8e5b69c51e
     pub fn overlay_lowerdirs(super_opts: &str) -> Option<Vec<String>> {
         let mut lowers = Vec::new();
         for opt in super_opts.split(',') {
@@ -194,7 +194,7 @@ mod oracle_pure {
         Some(lowers)
     }
 
-    // oracle-pin: src/discovery/scan/witness.rs:1090:lower_rooted_candidates_from_mountinfo:def
+    // oracle-pin: file=src/discovery/scan/witness.rs item=lower_rooted_candidates_from_mountinfo hash=dd0a77a7ba539d772ea6a9b106868aa0f59f98c6f16c4ef63aa90ec885448b6a
     pub fn lower_rooted_candidates_from_mountinfo(
         mountinfo: &str,
         merged: &std::path::Path,
@@ -222,7 +222,7 @@ mod oracle_pure {
         out
     }
 
-    // oracle-pin: src/discovery/scan/witness.rs:1075:lower_candidates_from_mountinfo:def
+    // oracle-pin: file=src/discovery/scan/witness.rs item=lower_candidates_from_mountinfo hash=aff2cf4d4e7409b9a5e4d0b29fdb6b08344a5e00c425bf3d3a0457d4fe86819c
     pub fn lower_candidates_from_mountinfo(
         mountinfo: &str,
         merged: &std::path::Path,
@@ -233,7 +233,7 @@ mod oracle_pure {
             .collect()
     }
 
-    // oracle-pin: src/discovery/scan/witness.rs:1175:upper_rooted_candidate_from_mountinfo:def
+    // oracle-pin: file=src/discovery/scan/witness.rs item=upper_rooted_candidate_from_mountinfo hash=0c3dee8e879b6a01636cac6c218bee13d85409dd2692920f84e0f5ca43045735
     pub fn upper_rooted_candidate_from_mountinfo(
         mountinfo: &str,
         merged: &std::path::Path,
@@ -247,7 +247,7 @@ mod oracle_pure {
 }
 
 // ---------------------------------------------------------------------------
-// oracle-pin: src/discovery/scan/acquire.rs:486:read_mountinfo_pass:def, src/discovery/scan/acquire.rs:276:scan_mountinfo_segment:def, src/discovery/scan/acquire.rs:379:drain_mountinfo_segment:def
+// oracle-pin: file=src/discovery/scan/acquire.rs item=read_mountinfo_pass hash=d8450e03ceacfb39d65585f0a1d4ed667b3a806750d4993ac5325ee1b1fe62af, file=src/discovery/scan/acquire.rs item=scan_mountinfo_segment hash=84744d38714d332767cda2f9e6f3a6abaf26d2a8a7d356a011d746d28a3b4db7, file=src/discovery/scan/acquire.rs item=drain_mountinfo_segment hash=dfde768e1e422732784e514794b95dad8eef97fa8ff01d914d4f053d4bfe35d7
 // Frozen oracle: the resumable pass loop (logic verbatim;
 // CaptureWorkBudget replaced by a scripted fake with the same method names).
 // ---------------------------------------------------------------------------

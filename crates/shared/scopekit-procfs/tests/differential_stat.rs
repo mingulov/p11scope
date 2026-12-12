@@ -20,7 +20,7 @@ use std::io;
 mod oracle {
     use std::io;
 
-    // oracle-pin: src/process.rs:2560:read_stat_bytes:def
+    // oracle-pin: file=src/process.rs item=read_stat_bytes hash=367fe96d451a51661688e80b651995b5c4952996f9a0a341a8f490778ede2ab9
     pub fn read_stat_bytes<R: io::Read>(mut file: R) -> io::Result<String> {
         const STAT_BUF_BYTES: usize = 4096;
         let mut buf = [0u8; STAT_BUF_BYTES];
@@ -46,12 +46,12 @@ mod oracle {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"))
     }
 
-    // oracle-pin: src/process.rs:2621:stat_state_is_dead:def
+    // oracle-pin: file=src/process.rs item=stat_state_is_dead hash=71d3b94b91158615344922a99c5f8444192b3d2c0089e849e48859971c5382e1
     pub fn stat_state_is_dead(state: &str) -> bool {
         state == "Z" || state == "X" || state == "x"
     }
 
-    // oracle-pin: src/process.rs:2645:stat_state_live_word:def
+    // oracle-pin: file=src/process.rs item=stat_state_live_word hash=1fa574afb8e56c4a3f67e63843d7e7bf1678ebaba0944f4aa52e210f201f2dd1
     pub fn stat_state_live_word(stat: &str) -> bool {
         let Some(end) = stat.rfind(')') else {
             return false;
@@ -64,7 +64,7 @@ mod oracle {
             && !stat_state_is_dead(state)
     }
 
-    // oracle-pin: src/process.rs:2745:stat_pair_from_stat:def
+    // oracle-pin: file=src/process.rs item=stat_pair_from_stat hash=1c881da5a8fa084845ce6c0abec06412050cfe366cca555858a099e10ec14971
     pub fn stat_pair_from_stat(stat: &str) -> (Option<u64>, Option<u32>) {
         let Some(end) = stat.rfind(')') else {
             return (None, None);
@@ -82,14 +82,14 @@ mod oracle {
         (start_time, ppid)
     }
 
-    // oracle-pin: src/process.rs:2762:start_time_from_stat:def
+    // oracle-pin: file=src/process.rs item=start_time_from_stat hash=cb44e7a974907fbdee925eeea94c871c98318829e9d068b7262243e4371a61c3
     pub fn start_time_from_stat(stat: &str) -> io::Result<u64> {
         stat_pair_from_stat(stat)
             .0
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "stat starttime"))
     }
 
-    // oracle-pin: src/process.rs:2787:stat_flags_from_stat_text:def
+    // oracle-pin: file=src/process.rs item=stat_flags_from_stat_text hash=c3a1fdb2a7f2be0efaa6ee009e72e02c6871161b70dc04c6c1de6393eb1b2715
     pub fn stat_flags_from_stat_text(stat: &str) -> Option<u32> {
         let end = stat.rfind(')')?;
         stat[end + 1..]
@@ -99,7 +99,7 @@ mod oracle {
             .ok()
     }
 
-    // oracle-pin: src/discovery/pause.rs:3400:parse_task_state:def
+    // oracle-pin: file=src/discovery/pause.rs item=parse_task_state hash=f04dff967a149a234006cf4433825edcf0efa9298cbb0992c70832f5a5b6c531
     pub fn parse_task_state(stat: &[u8]) -> Option<u8> {
         let close = stat.iter().rposition(|byte| *byte == b')')?;
         (stat.get(close + 1) == Some(&b' '))
@@ -107,7 +107,7 @@ mod oracle {
             .flatten()
     }
 
-    // oracle-pin: src/discovery/pause.rs:3522:parse_task_start:def
+    // oracle-pin: file=src/discovery/pause.rs item=parse_task_start hash=71798e2e232d9669a8656cb39e2b925ef1456379502a6f60e9a4177968eddeea
     pub fn parse_task_start(stat: &[u8]) -> Option<u64> {
         let close = stat.iter().rposition(|byte| *byte == b')')?;
         let tail = stat.get(close + 1..)?;
@@ -118,7 +118,7 @@ mod oracle {
         std::str::from_utf8(field).ok()?.parse().ok()
     }
 
-    // oracle-pin: src/timing.rs:481:parse_stat_cpu_ms:def
+    // oracle-pin: file=src/timing.rs item=parse_stat_cpu_ms hash=9f775bfca199ae0b4d631b303275a057a3a1c72671d7b9f1bedd1f3dc6415787
     pub fn parse_stat_cpu_ms(stat: &str, ticks_per_sec: u64) -> Option<(u64, u64)> {
         if ticks_per_sec == 0 {
             return None;
@@ -131,13 +131,13 @@ mod oracle {
         Some((to_ms(utime)?, to_ms(stime)?))
     }
 
-    // oracle-pin: src/timing.rs:473:parse_statm_rss_kb:def
+    // oracle-pin: file=src/timing.rs item=parse_statm_rss_kb hash=a3743a148695a94cf0a46cff06ca73d34f524d1f006aa94e5874ce7bc28ec8c7
     pub fn parse_statm_rss_kb(statm: &str, page_kb: u64) -> Option<u64> {
         let resident_pages: u64 = statm.split_ascii_whitespace().nth(1)?.parse().ok()?;
         resident_pages.checked_mul(page_kb)
     }
 
-    // oracle-pin: src/discovery/engine.rs:4283:newcomer_arrival_possible:shape
+    // oracle-pin: file=src/discovery/engine.rs item=newcomer_arrival_possible hash=08a77a04d0a892ab4343b1eefe23948a47319907fd3f448b0aa35c1e33b5cdb6 shape=8:5687370d8b878675e6d22f978ce179361ee90dce4cb07b3848b9fb141df68f5e
     // shape (dead word + field-20 threads).
     pub fn engine_dead_and_threads(stat: &str) -> (bool, Option<u64>) {
         let Some(end) = stat.rfind(')') else {
@@ -149,7 +149,7 @@ mod oracle {
         (dead, threads)
     }
 
-    // oracle-pin: src/discovery/retained_member.rs:591:parse_stat:shape
+    // oracle-pin: file=src/discovery/retained_member.rs item=parse_stat hash=546878e1f4afa82ecf3c1fa4844e8c86352f149836e18fcc29a157edadc7b722 shape=1:ecf3a79db65b56bbf123fb16af399712b578febbdad37ff1e4874fcaaeff4add
     // shape (birth + state char).
     pub fn retained_pair(stat: &str) -> Option<(u64, char)> {
         let end = stat.rfind(')')?;
@@ -159,7 +159,7 @@ mod oracle {
         Some((birth, state))
     }
 
-    // oracle-pin: src/attach/inventory/capture.rs:1938:read_leader_stat:def
+    // oracle-pin: file=src/attach/inventory/capture.rs item=read_leader_stat hash=ef05ec0d064cdb3d83576dd2dca2de086f09cf6c77c6dd0c04bc415d63bc5cae
     // field logic (error shape kept).
     pub fn leader_fields(stat: &str) -> io::Result<(char, u64, u64)> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "stat fields");
@@ -180,7 +180,7 @@ mod oracle {
         Ok((state, flags, start_time))
     }
 
-    // oracle-pin: src/process/leader_exit.rs:194:stat_at:def, src/process/view_filesystem.rs:211:task_from_stat:def
+    // oracle-pin: file=src/process/leader_exit.rs item=stat_at hash=48b4ee2e5c7dafdd1486861cd920eb62f2756999927461d642e8416285dd9f4d, file=src/process/view_filesystem.rs item=task_from_stat hash=6f029c17f78acc4bb16e968107df444c7f60133d95ca752a3fac21105da8cdee
     pub fn task_triple(stat: &str) -> Option<(u64, u8, u32)> {
         let end = stat.rfind(')')?;
         Some((

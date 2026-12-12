@@ -639,7 +639,7 @@ mod tests {
 
     /// Frozen oracle for the private probe-line parser (verbatim
     /// `crates/manifest/src/identity.rs` logic at base `656260c35`).
-    // oracle-pin: crates/manifest/src/identity.rs:803:parse_probed_maps_line:def
+    // oracle-pin: file=crates/manifest/src/identity.rs item=parse_probed_maps_line hash=2818a51d201d1873bcbe8292e81efe803b169f0d1def7b297622d1f6348cb605
     #[cfg(test)]
     mod probe_oracle {
         use crate::maps::{Device, ObjectKey};

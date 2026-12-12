@@ -7,8 +7,8 @@ use scopekit_procfs::status as procfs;
 
 mod oracle {
     // The shared Tgid acceptance (shape pins).
-    // oracle-pin: src/process/view_filesystem.rs:671:validate_with:shape, src/discovery/retained_member.rs:618:read_relative_tgid:shape
-    // oracle-pin: src/process/leader_exit.rs:254:member_tgid:shape, src/process/leader_exit.rs:609:task_tgid:shape
+    // oracle-pin: file=src/process/view_filesystem.rs item=ColdFilesystem::validate_with hash=eed700ff5a0afbd7a5901e655433868e430cfd9f5512c112e4cfe93113feb77f shape=33:e2238ef10b8b1747227dc8a40e637ffbfcfc38c6569a33602ff83caed1107f62, file=src/discovery/retained_member.rs item=read_relative_tgid hash=d47d92883653f44cef30e4b246adbdd6703f66a5fc2e50e17939db9698deb52f shape=5:68795d02fa72b4edf96e12e72103737d5150aff29de51d45821480444e5225f1
+    // oracle-pin: file=src/process/leader_exit.rs item=OsExitIo::member_tgid hash=873219cb468958572ec307a515fd9c0f8c27bf74f6d0e22c6a01724d94c4a367 shape=1:4c4b9cd806db8daf4cc0372b71814b61ea8f4be2e9315fec2ec1405145bd6b33, file=src/process/leader_exit.rs item=OsExitIo::task_tgid hash=82ca18100442fd99adcaa5a93bd2ca9b3da76a0e3bc57e9470dd35c330c8fddc shape=1:85f2f58cba62f5d5bd1265e6e5b399a2d70725a82f7e38d9e4ad9053a60d5d9e
     pub fn status_tgid(status: &str) -> Option<u32> {
         status
             .lines()
@@ -16,12 +16,12 @@ mod oracle {
             .and_then(|value| value.trim().parse::<u32>().ok())
     }
 
-    // oracle-pin: src/pidns.rs:178:nspid_field:def
+    // oracle-pin: file=src/pidns.rs item=nspid_field hash=eb58d9588452889fb0c363ad1d236e242406f7a7a7dedf81e6f55f0c4c4e2454
     fn nspid_field(status: &str) -> Option<&str> {
         status.lines().find_map(|line| line.strip_prefix("NSpid:"))
     }
 
-    // oracle-pin: src/pidns.rs:185:parse_nspid:def
+    // oracle-pin: file=src/pidns.rs item=parse_nspid hash=19d8435c40e73266271ba7e51fc5478c499afec334e6d992fadabd9941f36a4a
     pub fn parse_nspid(status: &str) -> Option<Vec<u32>> {
         let values: Vec<u32> = nspid_field(status)?
             .split_whitespace()
@@ -31,12 +31,12 @@ mod oracle {
         (!values.is_empty()).then_some(values)
     }
 
-    // oracle-pin: src/pidns.rs:197:nspid_is_container_init:def
+    // oracle-pin: file=src/pidns.rs item=nspid_is_container_init hash=98bd278797f25577cf322bacb4d123221a3804e7ca66f21ef737414f1fc2b058
     pub fn nspid_is_container_init(nspid: &[u32]) -> bool {
         nspid.len() > 1 && nspid.last() == Some(&1) && nspid.first() != Some(&1)
     }
 
-    // oracle-pin: src/timing.rs:499:parse_status_hwm_kb:def
+    // oracle-pin: file=src/timing.rs item=parse_status_hwm_kb hash=1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a
     pub fn parse_status_hwm_kb(status: &str) -> Option<u64> {
         status
             .lines()
@@ -45,7 +45,7 @@ mod oracle {
             .and_then(|value| value.parse().ok())
     }
 
-    // oracle-pin: src/timing.rs:508:parse_io_bytes:def
+    // oracle-pin: file=src/timing.rs item=parse_io_bytes hash=2838b29aba6a9e335cd22c4505033f1a3d8944c530ede02f5fb2f11913a05401
     pub fn parse_io_bytes(io: &str) -> Option<(u64, u64)> {
         let mut read_bytes = None;
         let mut write_bytes = None;
@@ -85,7 +85,7 @@ mod oracle {
             .ok()
     }
 
-    // oracle-pin: crates/discover/src/isolation.rs:876:read_fence_context:shape
+    // oracle-pin: file=crates/discover/src/isolation.rs item=read_fence_context hash=41aa6dae5bbb05c534d2c43bd7ede6c30f1b9495005252376917a9642cf000d3 shape=10:1b2ca27720759565b6a26e28d0336d89e8d3a3f56e287001c3467b5276ac4578
     pub fn status_threads(status: &str) -> Option<u32> {
         status
             .lines()

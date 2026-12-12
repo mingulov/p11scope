@@ -3013,48 +3013,6 @@ def defname_of(line):
     return m.group(1) if m else None
 
 
-def find_test(root, test):
-    """Locate differential test `test`: (file, attached attrs, body).
-    Attrs are the #[...] lines directly above the fn (doc comments and
-    blanks skipped); the body ends at the next fn/attr or +8000 chars."""
-    base = os.path.join(root, LANE_DIR, "tests")
-    try:
-        names = sorted(
-            n for n in os.listdir(base)
-            if n.startswith("differential_") and n.endswith(".rs")
-        )
-    except OSError:
-        return None
-    for name in names:
-        try:
-            text = open(os.path.join(base, name), encoding="utf-8", errors="replace").read()
-        except OSError:
-            continue
-        m = re.search(r"fn\s+" + re.escape(test) + r"\s*\(", text)
-        if not m:
-            continue
-        before = text[: m.start()].split("\n")
-        attrs = []
-        for ln in reversed(before[:-1]):
-            s = ln.strip()
-            if not s or s.startswith("///") or s.startswith("//!"):
-                continue
-            if s.startswith("#["):
-                attrs.append(s)
-                continue
-            break
-        rest = text[m.start():]
-        nxt = re.search(r"\n(?:pub\s+)?fn\s+[A-Za-z_]", rest[1:])
-        nxta = re.search(r"\n#\[", rest[1:])
-        end = len(rest)
-        if nxt:
-            end = min(end, nxt.start() + 1)
-        if nxta:
-            end = min(end, nxta.start() + 1)
-        return {"file": name, "attrs": attrs, "body": rest[: min(end, 8000)]}
-    return None
-
-
 def split_cells(line):
     """Split a markdown table row on unescaped pipes."""
     return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
@@ -3418,6 +3376,100 @@ def main():
                 test_facts[f["path"]] = f
             else:
                 prod_facts[f["path"]] = f
+    facts_by_path = {}
+    if facts is not None:
+        for f in facts.get("files", []):
+            facts_by_path[f["path"]] = f
+
+    # --- item-identity family (rows, pins, headers) ------------------------
+    # ONE exact resolver for all three layers: a (file, full-path)
+    # pair names THE item only when the parser reports exactly one
+    # def with that path in that file. Bare names, suffixes, regexes
+    # and substrings never resolve here (round 2). §3f keeps its own
+    # suffix resolver: schema-2 rows record bare old items and its
+    # verdicts are verified green; unifying it is a schema migration,
+    # not this fix.
+    def resolve_item_identity(facts_map, path, segs):
+        """Exact full-path def lookup: None (file unknown), [] / [d] / [...]."""
+        fe = facts_map.get(path)
+        if fe is None:
+            return None
+        return [d for d in fe.get("defs", [])
+                if (d.get("path") or [d.get("name", "")]) == segs]
+
+    _file_lines_cache: dict[str, list] = {}
+
+    def _cached_lines(path, where):
+        lines = _file_lines_cache.get(path)
+        if lines is None:
+            try:
+                with open(os.path.join(root, path)) as _f:
+                    lines = _f.read().split("\n")
+            except OSError:
+                fail(f"{where}: cannot read {path}")
+                return None
+            _file_lines_cache[path] = lines
+        return lines
+
+    def _span_text(path, span, where):
+        # Item-anchored read: the extractor span (not a positional
+        # cut) on the file that holds the item today. The spans
+        # come from the same syn authority as every other check,
+        # so no cargo round-trip is needed inside the checker.
+        lines = _cached_lines(path, where)
+        if lines is None:
+            return None
+        if not isinstance(span, dict):
+            fail(f"{where}: malformed span")
+            return None
+        start, end = span.get("start_line"), span.get("end_line")
+        if type(start) is not int or type(end) is not int or \
+                start < 1 or end > len(lines) or start > end:
+            fail(f"{where}: span [{start}, {end}] out of range")
+            return None
+        return "\n".join(lines[start - 1:end])
+
+    def _check_row_enclosing(p, lno, sym, rowno):
+        # L1: the row's (file, line) resolves through the parser to
+        # the enclosing item; the row sym must name it. A fn line
+        # carries the fn's path tail, anything else `<top>` — the
+        # same contract the §4 records keep via FileModel, so a row
+        # can never sit on a regex/parser divergence (22214 such
+        # lines exist tree-wide; zero are rowed). Files outside the
+        # facts belong to §4 (EXTRA), not to this check.
+        where = f"CALLERS.md:{rowno}"
+        fe = facts_by_path.get(p)
+        if fe is None:
+            return
+        cands = [d for d in fe.get("defs", [])
+                 if isinstance(d.get("span"), dict)
+                 and d["span"].get("start_line", 1) <= lno
+                 <= d["span"].get("end_line", -1)]
+        if not cands:
+            if sym != "<top>":
+                fail(f"{where}: row {p}:{lno} sym `{sym}` but the "
+                     f"parser finds no enclosing item")
+            return
+        def _width(d):
+            s = d["span"]
+            return s.get("end_line", -1) - s.get("start_line", 1)
+
+        width = min(_width(d) for d in cands)
+        narrow = [d for d in cands if _width(d) == width]
+        if len(narrow) > 1:
+            fail(f"{where}: row {p}:{lno} sits in {len(narrow)} "
+                 f"same-span items (ambiguous)")
+            return
+        deep = narrow[0]
+        tail = (deep.get("path") or [deep.get("name", "")])[-1]
+        if deep.get("kind") == "fn":
+            if tail != sym:
+                fail(f"{where}: row {p}:{lno} sym `{sym}` disagrees "
+                     f"with parser enclosing `{tail}`")
+        elif sym != "<top>":
+            fail(f"{where}: row {p}:{lno} sym `{sym}` is inside "
+                 f"{deep.get('kind')} `{tail}`, not a fn "
+                 f"(want `<top>`)")
     # Exact-layer test lookup from the extractor's `test_spans`
     # (records carry their own `test_context`).
     spans_by_file: dict[str, list] = {}
@@ -3951,6 +4003,8 @@ def main():
     # --- 3e. SELF rows (lane-src reads) ---------------------------------------
     lane_src = LANE_DIR + "/src/"
     for p, lno, sym, kind, target, testtup, disp, _owner, _reason, rowno in site_rows:
+        if facts is not None:
+            _check_row_enclosing(p, lno, sym, rowno)
         full = os.path.join(root, p)
         raw_line = ""
         if os.path.isfile(full):
@@ -4004,18 +4058,111 @@ def main():
             if n.rsplit("::", 1)[-1] != tlast:
                 fail(f"CALLERS.md:{rowno}: test new `{n}` does not match target `{target}`")
                 continue
-            ft = find_test(root, t)
-            if ft is None:
-                fail(f"CALLERS.md:{rowno}: test `{t}` not found in differential_*.rs")
+            # L3: test headers resolve through the parser. The test
+            # fn is exactly one `fn` def across the differential
+            # files; `o`/`n` must be real resolved calls inside its
+            # span (a comment or string naming them is not a call).
+            # Each violation is reported independently (no early
+            # skip past a sibling check on the same row).
+            if facts is None:
                 continue
-            if not any(a == "#[test]" for a in ft["attrs"]):
-                fail(f"CALLERS.md:{rowno}: test `{t}` ({ft['file']}) lacks #[test]")
-            if any(a.startswith("#[ignore") for a in ft["attrs"]):
-                fail(f"CALLERS.md:{rowno}: test `{t}` ({ft['file']}) is ignored")
-            if o not in ft["body"]:
-                fail(f"CALLERS.md:{rowno}: test `{t}` body does not reference `{o}`")
-            if n not in ft["body"]:
-                fail(f"CALLERS.md:{rowno}: test `{t}` body does not reference `{n}`")
+            _tdefs = [(fp, d) for fp, fe in sorted(test_facts.items())
+                      for d in fe.get("defs", [])
+                      if d.get("name") == t and d.get("kind") == "fn"]
+            if not _tdefs:
+                fail(f"CALLERS.md:{rowno}: test `{t}` not found in "
+                     f"differential_*.rs")
+                continue
+            if len(_tdefs) > 1:
+                fail(f"CALLERS.md:{rowno}: test `{t}` resolves "
+                     f"{len(_tdefs)}x in differential_*.rs "
+                     f"(want exactly once)")
+                continue
+            _tfile, _tdef = _tdefs[0]
+            _tspan = _tdef.get("span") or {}
+            _ts, _te = _tspan.get("start_line"), _tspan.get("end_line")
+            _kw = _tdef.get("keyword_line")
+            if type(_ts) is not int or type(_te) is not int or \
+                    type(_kw) is not int:
+                fail(f"CALLERS.md:{rowno}: test `{t}` has a malformed "
+                     f"span")
+                continue
+            _tlines = _cached_lines(
+                _tfile, f"CALLERS.md:{rowno}: test `{t}`")
+            if _tlines is None:
+                continue
+            _attrs = []
+            for _al in reversed(_tlines[:_kw - 1]):
+                _s = _al.strip()
+                if not _s or _s.startswith("///") or \
+                        _s.startswith("//!"):
+                    continue
+                if _s.startswith("#["):
+                    _attrs.append(_s)
+                    continue
+                break
+            if not any(a == "#[test]" for a in _attrs):
+                fail(f"CALLERS.md:{rowno}: test `{t}` ({_tfile}) "
+                     f"lacks #[test]")
+            if any(a.startswith("#[ignore") for a in _attrs):
+                fail(f"CALLERS.md:{rowno}: test `{t}` ({_tfile}) "
+                     f"is ignored")
+            _tfe = test_facts.get(_tfile) or {}
+            _tcalls = [c for c in _tfe.get("calls", [])
+                       if type(c.get("line")) is int
+                       and _ts <= c["line"] <= _te]
+            _osegs = o.split("::")
+            if len(_osegs) != 2 or not all(_osegs):
+                fail(f"CALLERS.md:{rowno}: oracle `{o}` is not a "
+                     f"two-segment path")
+            else:
+                if not any(c.get("segments") == _osegs
+                           and c.get("resolution") == "resolved"
+                           and (c.get("resolved") or []) == _osegs
+                           for c in _tcalls):
+                    fail(f"CALLERS.md:{rowno}: test `{t}` body has no "
+                         f"`{o}` call")
+                _ohits = resolve_item_identity(test_facts, _tfile, _osegs)
+                if not _ohits:
+                    fail(f"CALLERS.md:{rowno}: oracle `{o}` unresolved "
+                         f"in {_tfile}")
+                elif len(_ohits) > 1:
+                    fail(f"CALLERS.md:{rowno}: oracle `{o}` resolves "
+                         f"{len(_ohits)}x in {_tfile} "
+                         f"(want exactly once)")
+            _nsegs = n.split("::")
+            if len(_nsegs) != 2 or not all(_nsegs):
+                fail(f"CALLERS.md:{rowno}: new `{n}` is not a "
+                     f"two-segment path")
+            else:
+                _nres = [c.get("resolved") for c in _tcalls
+                         if c.get("segments") == _nsegs
+                         and c.get("resolution") == "resolved"
+                         and isinstance(c.get("resolved"), list)
+                         and len(c["resolved"]) == 3
+                         and c["resolved"][0] == "scopekit_procfs"
+                         and c["resolved"][-1] == _nsegs[-1]]
+                if not _nres:
+                    fail(f"CALLERS.md:{rowno}: test `{t}` body has no "
+                         f"`{n}` call")
+                elif any(r != _nres[0] for r in _nres):
+                    fail(f"CALLERS.md:{rowno}: new `{n}` resolves to "
+                         f"several modules in test `{t}`")
+                else:
+                    _nfile = f"{LANE_DIR}/src/{_nres[0][1]}.rs"
+                    if _nfile not in prod_facts:
+                        fail(f"CALLERS.md:{rowno}: new `{n}` resolves "
+                             f"outside the lane ({_nfile} not in facts)")
+                    else:
+                        _nhits = resolve_item_identity(
+                            prod_facts, _nfile, [_nsegs[-1]])
+                        if not _nhits:
+                            fail(f"CALLERS.md:{rowno}: new `{n}` "
+                                 f"unresolved in {_nfile}")
+                        elif len(_nhits) > 1:
+                            fail(f"CALLERS.md:{rowno}: new `{n}` "
+                                 f"resolves {len(_nhits)}x in {_nfile} "
+                                 f"(want exactly once)")
             continue
         if testtup is not None:
             fail(f"CALLERS.md:{rowno}: test linkage is for parser targets only "
@@ -4115,31 +4262,8 @@ def main():
                 return "is a test file (old items are product code)"
             return None
 
-        _file_lines_cache: dict[str, list] = {}
-
-        def _span_text(path, span, where):
-            # Item-anchored read: the extractor span (not a positional
-            # cut) on the file that holds the item today. The spans
-            # come from the same syn authority as every other check,
-            # so no cargo round-trip is needed inside the checker.
-            lines = _file_lines_cache.get(path)
-            if lines is None:
-                try:
-                    with open(os.path.join(root, path)) as _f:
-                        lines = _f.read().split("\n")
-                except OSError:
-                    fail(f"{where}: cannot read {path}")
-                    return None
-                _file_lines_cache[path] = lines
-            if not isinstance(span, dict):
-                fail(f"{where}: malformed span")
-                return None
-            start, end = span.get("start_line"), span.get("end_line")
-            if type(start) is not int or type(end) is not int or \
-                    start < 1 or end > len(lines) or start > end:
-                fail(f"{where}: span [{start}, {end}] out of range")
-                return None
-            return "\n".join(lines[start - 1:end])
+        # `_span_text`/`_cached_lines` live in the hoisted
+        # item-identity family above (shared with rows and pins).
 
         def _check_mirror_content(where, old_path, old_def, copy_path,
                                   copy_def):
@@ -4254,13 +4378,21 @@ def main():
 
         # --- 3g. oracle-pin verification ----------------------------------
         # Every `// oracle-pin:` header in the differential tests and the
-        # maps probe oracle is checker input: comma-separated
-        # `path:line:item:def|shape` tuples resolved through the same
-        # extractor authority as §3f. `def` pins must sit on the item's
-        # keyword line; `shape` pins must sit inside the item's span;
-        # def pins that name a MIRRORS old item must agree with the
-        # row's old side. Any other `file.rs:line` provenance comment
-        # is a non-canonical pin and fails.
+        # maps probe oracle is checker input: comma-separated groups of
+        # `file=<path> item=<full::path> hash=<sha256>
+        # [shape=<offset>:<sha256>]`. The item resolves through the ONE
+        # exact function (zero or several matches fail); its current
+        # token stream must hash to the recorded freeze hash
+        # (`rust_item_tokens`, the §3f normalization: comments,
+        # whitespace, visibility and trailing commas are not identity).
+        # A shape group additionally freezes one line: the offset above
+        # the keyword line whose line tokens must hash equal (shape pins
+        # are line-positional by design: reflow above the shape line
+        # means re-freezing the pin). There is no pin↔MIRRORS value
+        # agreement anymore: with no line coordinates on either side it
+        # would be vacuous (pin == source and source == copy already
+        # imply pin == copy). Any other `file.rs:line` provenance
+        # comment is a non-canonical pin and fails.
         _pin_files = sorted(
             f"{LANE_DIR}/tests/{fn}"
             for fn in os.listdir(os.path.join(root, LANE_DIR, "tests"))
@@ -4286,61 +4418,98 @@ def main():
                 if not _body:
                     fail(f"{_pf}:{_plno}: empty oracle-pin")
                     continue
-                for _tup in _body.split(","):
+                for _grp in _body.split(","):
                     _pin_count += 1
-                    _parts = _tup.strip().split(":")
-                    if len(_parts) != 4 or not all(_parts):
-                        fail(f"{_pf}:{_plno}: malformed oracle-pin tuple "
-                             f"{_tup.strip()!r}")
+                    _kv = {}
+                    _bad = False
+                    for _tok in _grp.split():
+                        if "=" not in _tok:
+                            _bad = True
+                            break
+                        _k, _v = _tok.split("=", 1)
+                        if _k in _kv or not _k or not _v:
+                            _bad = True
+                            break
+                        _kv[_k] = _v
+                    if _bad or set(_kv) - {"file", "item", "hash", "shape"} \
+                            or {"file", "item", "hash"} - set(_kv):
+                        fail(f"{_pf}:{_plno}: malformed oracle-pin group "
+                             f"{_grp.strip()!r}")
                         continue
-                    _ppath, _pspec, _pitem, _pmark = _parts
-                    try:
-                        _pno = int(_pspec)
-                    except ValueError:
-                        _pno = -1
-                    if _pno <= 0:
-                        fail(f"{_pf}:{_plno}: bad pin line {_pspec!r}")
+                    _ppath, _pitem = _kv["file"], _kv["item"]
+                    _phash, _pshape = _kv["hash"], _kv.get("shape")
+                    _pmark = "shape" if _pshape is not None else "def"
+                    _segs = _pitem.split("::")
+                    if not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s)
+                               for s in _segs):
+                        fail(f"{_pf}:{_plno}: bad pin item {_pitem!r}")
                         continue
-                    if _pmark not in ("def", "shape"):
-                        fail(f"{_pf}:{_plno}: bad pin marker {_pmark!r}")
+                    if not re.fullmatch(r"[0-9a-f]{64}", _phash):
+                        fail(f"{_pf}:{_plno}: bad pin hash {_phash!r}")
                         continue
+                    _poff, _ptok = None, None
+                    if _pshape is not None:
+                        _sm = re.fullmatch(r"(\d+):([0-9a-f]{64})", _pshape)
+                        if _sm is None:
+                            fail(f"{_pf}:{_plno}: bad pin shape "
+                                 f"{_pshape!r}")
+                            continue
+                        _poff, _ptok = int(_sm.group(1)), _sm.group(2)
                     _pref = _old_path_refusal(_ppath)
                     if _pref is not None:
                         fail(f"{_pf}:{_plno}: pin target {_ppath} {_pref}")
                         continue
                     if facts is None:
                         continue
-                    _pfe = prod_facts.get(_ppath)
-                    if _pfe is None:
+                    _phits = resolve_item_identity(
+                        prod_facts, _ppath, _segs)
+                    if _phits is None:
                         fail(f"{_pf}:{_plno}: pin target {_ppath} not in "
                              f"extractor facts")
                         continue
-                    _pdefs = [d for d in _pfe.get("defs", [])
-                              if d.get("name") == _pitem]
-                    if _pmark == "def":
-                        _pok = any(d.get("keyword_line") == _pno
-                                   for d in _pdefs)
-                    else:
-                        _pok = any(
-                            isinstance(d.get("span"), dict) and
-                            d["span"].get("start_line", 1) <= _pno <=
-                            d["span"].get("end_line", -1)
-                            for d in _pdefs)
-                    if not _pok:
-                        fail(f"{_pf}:{_plno}: pin {_ppath}:{_pno} "
-                             f"{_pitem} ({_pmark}) unresolved")
+                    if not _phits:
+                        fail(f"{_pf}:{_plno}: pin {_ppath} {_pitem} "
+                             f"({_pmark}) unresolved")
                         continue
-                    if _pmark == "def":
-                        for _mr in mrows:
-                            if not isinstance(_mr, dict):
-                                continue
-                            _mi = _mr.get("item", "").split("::")[-1]
-                            if _mr.get("old_file") == _ppath and _mi == _pitem:
-                                if _mr.get("old_line") != _pno:
-                                    fail(f"{_pf}:{_plno}: pin "
-                                         f"{_ppath}:{_pno} disagrees with "
-                                         f"MIRRORS old_line "
-                                         f"{_mr.get('old_line')}")
+                    if len(_phits) > 1:
+                        fail(f"{_pf}:{_plno}: pin {_ppath} {_pitem} "
+                             f"({_pmark}) resolves {len(_phits)}x "
+                             f"(want exactly once)")
+                        continue
+                    _pdef = _phits[0]
+                    _ptext = _span_text(
+                        _ppath, _pdef.get("span"),
+                        f"{_pf}:{_plno}: pin {_ppath} {_pitem}")
+                    if _ptext is None:
+                        continue
+                    _cur = token_hash(rust_item_tokens(_ptext))
+                    if _cur != _phash:
+                        fail(f"{_pf}:{_plno}: pin {_ppath} {_pitem} "
+                             f"content drift (recorded {_phash[:16]} vs "
+                             f"current {_cur[:16]})")
+                        continue
+                    if _pshape is not None:
+                        _pkw = _pdef.get("keyword_line")
+                        _pspan = _pdef.get("span") or {}
+                        _pline = _pkw + _poff \
+                            if type(_pkw) is int else -1
+                        if _pline < _pspan.get("start_line", 1) or \
+                                _pline > _pspan.get("end_line", -1):
+                            fail(f"{_pf}:{_plno}: pin {_ppath} {_pitem} "
+                                 f"shape offset {_poff} lands outside "
+                                 f"the item span")
+                            continue
+                        _slines = _cached_lines(
+                            _ppath, f"{_pf}:{_plno}: pin {_ppath} {_pitem}")
+                        if _slines is None or _pline > len(_slines):
+                            continue
+                        _stok = token_hash(rust_item_tokens(
+                            _slines[_pline - 1]))
+                        if _stok != _ptok:
+                            fail(f"{_pf}:{_plno}: pin {_ppath} {_pitem} "
+                                 f"shape token mismatch at line {_pline} "
+                                 f"(offset {_poff})")
+                            continue
         print(f"oracle-pins: {_pin_count} tuples in {len(_pin_files)} files")
 
     # --- 4. set equality on full tuples --------------------------------------

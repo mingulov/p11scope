@@ -1038,33 +1038,75 @@ M = [
 
 O = [
     ("O01", f"{LANE}/tests/differential_stat.rs",
-     "// oracle-pin: src/process.rs:2560:read_stat_bytes:def",
-     "// oracle-pin: src/discovery/engine.rs:2560:read_stat_bytes:def",
-     ["unresolved", "engine.rs:2560"]),
-    ("O02", f"{LANE}/tests/differential_stat.rs",
-     "// oracle-pin: src/process.rs:2621:stat_state_is_dead:def",
-     "// oracle-pin: src/process.rs:1:stat_state_is_dead:def",
-     ["unresolved", "src/process.rs:1"]),
+     "file=src/process.rs item=stat_state_is_dead",
+     "file=src/discovery/engine.rs item=stat_state_is_dead",
+     ["unresolved", "engine.rs"]),
+    ("O02", f"{LANE}/tests/differential_maps.rs",
+     "item=parse_maps "
+     "hash=5bdff9694e5823ca2b9c4847f36cded58cdad54103e5f4637f3b95911f86adce",
+     "item=parse_maps",
+     ["malformed"]),
     ("O03", f"{LANE}/tests/differential_stat.rs",
-     "oracle-pin: src/process.rs:2645:stat_state_live_word:def",
-     "old-pin: src/process.rs:2645:stat_state_live_word:def",
+     "// oracle-pin: file=src/process.rs item=stat_state_live_word "
+     "hash=1fa574afb8e56c4a3f67e63843d7e7bf1678ebaba0944f4aa52e210f201f2dd1",
+     "// old-pin: src/process.rs:2645:stat_state_live_word:def",
      ["non-canonical"]),
-    # Round 2: pins must anchor to THE item (file + full path + hash).
+    # Round 2: pins anchor to THE item (file + full path + hash).
     # O04: wrong file holding a same-named item (free fn vs method).
     ("O04", f"{LANE}/tests/differential_misc.rs",
-     "// oracle-pin: src/discovery/retained_member.rs:504:open_proc_dir:def",
-     "// oracle-pin: src/process.rs:1608:open_proc_dir:def",
+     "file=src/discovery/retained_member.rs item=open_proc_dir",
+     "file=src/process.rs item=open_proc_dir",
      ["unresolved", "open_proc_dir"]),
-    # O05a/b: shape line slid into another same-named span (a test
-    # double): 254 -> 697 (ScriptedIo), 609 -> 902 (ScriptedFinalExit).
+    # O05a/b: shape offset slid out of THE item into another
+    # same-named span (a test double): member 1 -> 444 (line 697),
+    # task 1 -> 294 (line 902).
     ("O05a", f"{LANE}/tests/differential_status.rs",
-     "leader_exit.rs:254:member_tgid:shape",
-     "leader_exit.rs:697:member_tgid:shape",
+     "item=OsExitIo::member_tgid "
+     "hash=873219cb468958572ec307a515fd9c0f8c27bf74f6d0e22c6a01724d94c4a367 "
+     "shape=1:4c4b9cd806db8daf4cc0372b71814b61ea8f4be2e9315fec2ec1405145bd6b33",
+     "item=OsExitIo::member_tgid "
+     "hash=873219cb468958572ec307a515fd9c0f8c27bf74f6d0e22c6a01724d94c4a367 "
+     "shape=444:4c4b9cd806db8daf4cc0372b71814b61ea8f4be2e9315fec2ec1405145bd6b33",
      ["shape", "member_tgid"]),
     ("O05b", f"{LANE}/tests/differential_status.rs",
-     "leader_exit.rs:609:task_tgid:shape",
-     "leader_exit.rs:902:task_tgid:shape",
+     "item=OsExitIo::task_tgid "
+     "hash=82ca18100442fd99adcaa5a93bd2ca9b3da76a0e3bc57e9470dd35c330c8fddc "
+     "shape=1:85f2f58cba62f5d5bd1265e6e5b399a2d70725a82f7e38d9e4ad9053a60d5d9e",
+     "item=OsExitIo::task_tgid "
+     "hash=82ca18100442fd99adcaa5a93bd2ca9b3da76a0e3bc57e9470dd35c330c8fddc "
+     "shape=294:85f2f58cba62f5d5bd1265e6e5b399a2d70725a82f7e38d9e4ad9053a60d5d9e",
      ["shape", "task_tgid"]),
+    # O05c: shape offset inside the span but on the wrong line.
+    ("O05c", f"{LANE}/tests/differential_status.rs",
+     "item=read_relative_tgid "
+     "hash=d47d92883653f44cef30e4b246adbdd6703f66a5fc2e50e17939db9698deb52f "
+     "shape=5:68795d02fa72b4edf96e12e72103737d5150aff29de51d45821480444e5225f1",
+     "item=read_relative_tgid "
+     "hash=d47d92883653f44cef30e4b246adbdd6703f66a5fc2e50e17939db9698deb52f "
+     "shape=6:68795d02fa72b4edf96e12e72103737d5150aff29de51d45821480444e5225f1",
+     ["shape token mismatch", "read_relative_tgid"]),
+    # O06a: recorded hash flipped on a MIRRORS-rowed item (the pin
+    # fires while §3f stays green: source == copy still holds).
+    ("O06a", f"{LANE}/tests/differential_stat.rs",
+     "item=read_stat_bytes "
+     "hash=367fe96d451a51661688e80b651995b5c4952996f9a0a341a8f490778ede2ab9",
+     "item=read_stat_bytes "
+     "hash=367fe96d451a51661688e80b651995b5c4952996f9a0a341a8f490778ede2ab8",
+     ["content drift", "read_stat_bytes"]),
+    # O07-O09: pin field validators.
+    ("O07", f"{LANE}/tests/differential_maps.rs",
+     "item=executable_file_keys",
+     "item=executable-file-keys",
+     ["bad pin item"]),
+    ("O08", f"{LANE}/tests/differential_maps.rs",
+     "item=mapped_path "
+     "hash=098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078",
+     "item=mapped_path hash=ZZZ",
+     ["bad pin hash"]),
+    ("O09", f"{LANE}/tests/differential_status.rs",
+     "shape=33:e2238ef10b8b1747227dc8a40e637ffbfcfc38c6569a33602ff83caed1107f62",
+     "shape=33:ZZZ",
+     ["bad pin shape"]),
 ]
 
 M24_DUP_LINE = "| `crates/manifest/src/maps.rs:82` | `parse_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \\| maps::parse_maps |\n"
@@ -1085,6 +1127,42 @@ def batch_dup(cwd):
     finally:
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(text)
+
+
+def batch_o_drift(cwd):
+    # O06b: true source drift. One body token of the shape-pinned
+    # OsExitIo::member_tgid changes under a replayed FACTS dump: the
+    # edit is line-count neutral, so the replayed spans stay valid
+    # and only the pin's recomputed hash moves. Runs in a scratch
+    # export because §0 refuses dirty product sources in place.
+    work = tempfile.mkdtemp(prefix="o06b-")
+    try:
+        archive = subprocess.run(
+            ["git", "archive", "HEAD"], cwd=cwd, capture_output=True,
+            check=True, timeout=300)
+        subprocess.run(["tar", "-x", "-C", work], input=archive.stdout,
+                       check=True, timeout=300)
+        fp = os.path.join(work, "src/process/leader_exit.rs")
+        with open(fp, encoding="utf-8") as fh:
+            text = fh.read()
+        old = ('        let text = read_relative(member.as_fd(), c"status", '
+               "STATUS_BYTES)?;\n"
+               "        text.lines()\n"
+               '            .find_map(|line| line.strip_prefix("Tgid:"))\n'
+               "            .ok_or(())?\n"
+               "            .trim()\n"
+               "            .parse()\n"
+               "            .map_err(|_| ())\n")
+        assert text.count(old) == 1, "O06b anchor moved"
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, old.replace("|_|", "|_e|", 1)))
+        code, out = run_checker(work, facts=FACTS)
+        assert code != 0, "batch O06b: checker stayed green on drift!"
+        assert "content drift" in out and "member_tgid" in out, \
+            "batch O06b: drift markers absent"
+        print("batch O06b: 1/1 red (true drift)", flush=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def scratch_worktree(root, prefix):
@@ -1511,6 +1589,19 @@ def batch_src2(root):
             assert fh.read().endswith("}\n"), "S2 L3t anchor moved"
         with open(fp, "a", encoding="utf-8") as fh:
             fh.write("\n" + dup + "\n")
+        # P-amb: two same-path items in one product file plus a pin
+        # naming that path (the hash is a dummy: ambiguity fires
+        # before any hash is read).
+        fp = os.path.join(work, "src/timing.rs")
+        with open(fp, encoding="utf-8") as fh:
+            assert fh.read().endswith("}\n"), "S2 amb anchor moved"
+        with open(fp, "a", encoding="utf-8") as fh:
+            fh.write("\nconst sweep_amb_zz: u8 = 1;\n"
+                     "const sweep_amb_zz: u8 = 2;\n")
+        fp = os.path.join(work, f"{LANE}/tests/differential_misc.rs")
+        with open(fp, "a", encoding="utf-8") as fh:
+            fh.write("// oracle-pin: file=src/timing.rs "
+                     "item=sweep_amb_zz hash=" + "0" * 64 + "\n")
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"
@@ -1583,10 +1674,13 @@ def batch_src2(root):
         assert "status_fields_match_the_oracle" in out \
             and "resolves 2x" in out, \
             "batch S2: no L3t duplicate-test red"
-        print("batch S2: 48 red + 6 absence (6 old + 19 top-level "
+        assert any("resolves 2x" in ln and ": pin " in ln
+                   for ln in out.splitlines()), \
+            "batch S2: no amb-pin red"
+        print("batch S2: 49 red + 6 absence (6 old + 19 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
               "§6a stale + 2 cfg-product + 3 attr-product + "
-              "1 unlisted-nix + 3 L3-header + 1 fail-only + "
+              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 1 fail-only + "
               "4 cfg-absence + 1 attr-absence)", flush=True)
     finally:
         cleanup()
@@ -1720,6 +1814,8 @@ def run_selected(cwd, selection):
                 mutants = [mutants[i] for i in select]
                 name = f"{name}:{select[0]}-{select[-1]}"
             batch(name, mutants, cwd)
+            if name == "O":
+                batch_o_drift(cwd)
         elif name == "Q":
             batch_equiv(cwd, select)
         elif name == "DUP":

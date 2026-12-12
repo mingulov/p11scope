@@ -4490,6 +4490,91 @@ sys.exit(130)
 '''
 
 
+class KI33ForkTests(unittest.TestCase):
+    """KI-33 cgroup-fork KNOWN-FAILING: the exact one-child PARTIAL
+    shape on profile-cgroup reports the typed record, never PASS;
+    any other shape stays FAIL."""
+
+    CELL = "profile-cgroup"
+
+    @classmethod
+    def oracle(cls):
+        return runpy.run_path(str(ORACLE))
+
+    @classmethod
+    def evidence(cls):
+        return {
+            "gap_classes": {"observation": {"status": "lossy",
+                                            "causes": ["pid_descendant_gaps"]}},
+            "skipped": [],
+            "modules_skipped": [],
+            "completeness": "PARTIAL",
+            "verdict_detail": "concrete_gap",
+            "pid_descendant_gaps": 1,
+            "pid_descendant_gaps_admitted": 1,
+        }
+
+    @classmethod
+    def expected(cls, attempts=500):
+        oracle = cls.oracle()
+        return {name: attempts for name in oracle["NAMES"]}
+
+    def test_exact_fork_shape_reports_the_record(self):
+        oracle = self.oracle()
+        signature = oracle["ki33_fork_signature"](
+            self.evidence(), self.CELL, self.expected(), [4242])
+        self.assertEqual(signature, {"cell": self.CELL,
+                                     "branch": "cgroup_fork_exact_counts"})
+
+    def test_gap_shape_mutations_stay_fail(self):
+        oracle = self.oracle()
+        base = self.evidence()
+        cases = []
+        exact = dict(base["gap_classes"]["observation"])
+        cases.append(("exact", dict(base, gap_classes={"observation": exact})))
+        lossy = dict(exact, status="exact")
+        cases.append(("exact-status", dict(base, gap_classes={"observation": lossy})))
+        causes = dict(exact, causes=["pid_descendant_gaps", "skipped"])
+        cases.append(("extra-cause", dict(base, gap_classes={"observation": causes})))
+        cases.append(("skip-row", dict(
+            base, skipped=[{"name": "x", "reason": "y"}])))
+        cases.append(("module-skip", dict(
+            base, modules_skipped=[{"name": "x"}])))
+        cases.append(("complete", dict(base, completeness="COMPLETE")))
+        cases.append(("two-gaps", dict(base, pid_descendant_gaps=2)))
+        cases.append(("unadmitted", dict(base, pid_descendant_gaps_admitted=0)))
+        for label, mutated in cases:
+            with self.subTest(label):
+                seen = oracle["ki33_fork_signature"](
+                    mutated, self.CELL, self.expected(), [4242])
+                if label == "exact":
+                    self.assertIsNotNone(seen)
+                else:
+                    self.assertIsNone(seen)
+
+    def test_ledger_shape_mutations_stay_fail(self):
+        oracle = self.oracle()
+        base = self.evidence()
+        self.assertIsNone(oracle["ki33_fork_signature"](
+            base, self.CELL, self.expected(), []),
+            "no child must stay FAIL")
+        self.assertIsNone(oracle["ki33_fork_signature"](
+            base, self.CELL, self.expected(), [4242, 4243]),
+            "two children must stay FAIL")
+        self.assertIsNone(oracle["ki33_fork_signature"](
+            base, self.CELL, self.expected(attempts=499), [4242]),
+            "short ledger must stay FAIL")
+
+    def test_other_cells_stay_fail(self):
+        oracle = self.oracle()
+        base = self.evidence()
+        for cell in ("metrics-cgroup", "profile-pid", "system",
+                     "counter-counts-system"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(oracle["ki33_fork_signature"](
+                    base, cell, self.expected(), [4242]))
+
+
 class RockyF1Tests(unittest.TestCase):
     """Rocky F1 carve-out (controller ruling fix1): the exact fanotify-
     unavailable shape on the system-scope profile cells files the typed

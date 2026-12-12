@@ -277,7 +277,11 @@ class SummaryTests(unittest.TestCase):
 
 
 class EmitJudgedTests(unittest.TestCase):
-    def test_known_gap_becomes_expected_failure(self):
+    def test_gap_text_without_typed_record_stays_failed(self):
+        # The wrapper files profile-cgroup expected-failure only from
+        # the oracle's typed known-failure record (exact qualification
+        # equality), never from a detail substring: a failed gap
+        # verdict stays failed even when it names the gap class.
         oracle_row = json.dumps({
             "cell": "profile-cgroup", "pass": False,
             "detail": "lossy or unknown observation gap class",
@@ -287,8 +291,27 @@ class EmitJudgedTests(unittest.TestCase):
             (tmp / "results.jsonl").write_text("")
             body = f"emit_judged profile-cgroup 1 '{oracle_row}'; echo EMIT_RC=$?; cat results.jsonl"
             proc = run_shell(body, cwd=tmp)
+        self.assertIn("EMIT_RC=1", proc.stdout,
+                      f"untyped gap must stay failed with rc 1, got: {proc.stdout}\n{proc.stderr}")
+        lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
+        self.assertTrue(lines, f"no emitted row in: {proc.stdout}")
+        row = json.loads(lines[-1])
+        self.assertEqual(row["cell"], "profile-cgroup")
+        self.assertFalse(row["pass"])
+        self.assertEqual(row["qualification"], "failed")
+
+    def test_typed_known_record_becomes_expected_failure(self):
+        oracle_row = json.dumps({
+            "cell": "profile-cgroup", "pass": False,
+            "detail": "KNOWN-FAILING (KI-33): owned counts match; disclosed fork gap",
+            "qualification": "expected-failure"})
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            (tmp / "results.jsonl").write_text("")
+            body = f"emit_judged profile-cgroup 1 '{oracle_row}'; echo EMIT_RC=$?; cat results.jsonl"
+            proc = run_shell(body, cwd=tmp)
         self.assertIn("EMIT_RC=0", proc.stdout,
-                      f"known gap must emit expected with rc 0, got: {proc.stdout}\n{proc.stderr}")
+                      f"typed record must emit expected with rc 0, got: {proc.stdout}\n{proc.stderr}")
         # Last line should be the emitted row.
         lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
         self.assertTrue(lines, f"no emitted row in: {proc.stdout}")
@@ -297,6 +320,29 @@ class EmitJudgedTests(unittest.TestCase):
         self.assertFalse(row["pass"])
         self.assertEqual(row["qualification"], "expected-failure")
         self.assertIn("product fix lane", row["detail"])
+
+    def test_nonqualifying_profile_cgroup_stays_failed(self):
+        # Uncertain evidence on profile-cgroup is not the typed
+        # record and is not a pass: it stays failed, never filed as
+        # expected and never reported as an unexpected pass.
+        oracle_row = json.dumps({
+            "cell": "profile-cgroup", "pass": False,
+            "detail": "shared, unresolved or unpinned module count domain",
+            "qualification": "nonqualifying"})
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            (tmp / "results.jsonl").write_text("")
+            body = f"emit_judged profile-cgroup 2 '{oracle_row}'; echo EMIT_RC=$?; cat results.jsonl"
+            proc = run_shell(body, cwd=tmp)
+        self.assertIn("EMIT_RC=1", proc.stdout,
+                      f"nonqualifying must stay failed with rc 1, got: {proc.stdout}\n{proc.stderr}")
+        lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
+        self.assertTrue(lines, f"no emitted row in: {proc.stdout}")
+        row = json.loads(lines[-1])
+        self.assertEqual(row["cell"], "profile-cgroup")
+        self.assertFalse(row["pass"])
+        self.assertEqual(row["qualification"], "failed")
+        self.assertNotIn("UNEXPECTED PASS", row["detail"])
 
     def test_qualified_pass_becomes_unexpected_pass(self):
         oracle_row = json.dumps({
@@ -395,12 +441,14 @@ class ForkQualificationContractTests(unittest.TestCase):
     The oracle and the extracted shell wrapper both run for real.
     """
 
-    def judge(self, count):
+    def judge(self, count, mutate=None):
         fixture = breadth.MetricsCgroupForkPinTests()
 
         def disclose(report, ledger, receipt):
             fixture.disclose_fork(report, ledger, report_calls=count,
                                   ledger_calls=500)
+            if mutate is not None:
+                mutate(report, ledger, receipt)
 
         result = fixture.run_case(disclose, cell="profile-cgroup", want=1)
         with tempfile.TemporaryDirectory() as raw:
@@ -410,15 +458,60 @@ class ForkQualificationContractTests(unittest.TestCase):
             proc = run_shell(command, cwd=tmp)
             outcome = json.loads((tmp / "results.jsonl").read_text())
         self.assertFalse(outcome["pass"])
-        return proc.returncode, outcome["qualification"]
+        return result, proc.returncode, outcome["qualification"]
 
     def test_equal_totals_keep_the_known_disclosure(self):
-        self.assertEqual(self.judge(500), (0, "expected-failure"))
+        result, rc, qual = self.judge(500)
+        # The typed record, not a text match: the oracle itself
+        # reports the known failure.
+        self.assertEqual(result["qualification"], "expected-failure")
+        self.assertEqual((rc, qual), (0, "expected-failure"))
 
     def test_disclosure_must_not_qualify_an_owned_count_deficit(self):
         for count in (499, 250):
             with self.subTest(observed_per_target=count):
-                self.assertEqual(self.judge(count), (1, "failed"))
+                result, rc, qual = self.judge(count)
+                self.assertEqual(result["qualification"], "failed")
+                self.assertEqual((rc, qual), (1, "failed"))
+
+    def test_exact_counts_with_unresolved_owner_stay_failed(self):
+        # Devin repro 1: every count exact, but one target's
+        # publishing module is unresolved, so the total is
+        # unattributable and the typed record must not issue.
+        def mutate(report, ledger, receipt):
+            target = report["functions"][0]
+            target["module"] = None
+            target["module_unresolved"] = True
+
+        result, rc, qual = self.judge(500, mutate)
+        self.assertEqual(result["qualification"], "failed")
+        self.assertNotIn("lossy or unknown observation gap class",
+                         result["detail"])
+        self.assertEqual((rc, qual), (1, "failed"))
+
+    def test_exact_counts_with_digestless_owner_stay_failed(self):
+        # Devin repro 2: every count exact, but one target's module
+        # lacks its digest, so ownership is unpinned.
+        def mutate(report, ledger, receipt):
+            report["functions"][0]["module"]["sha256"] = None
+
+        result, rc, qual = self.judge(500, mutate)
+        self.assertEqual(result["qualification"], "failed")
+        self.assertNotIn("lossy or unknown observation gap class",
+                         result["detail"])
+        self.assertEqual((rc, qual), (1, "failed"))
+
+    def test_exact_counts_with_halted_kernel_stay_failed(self):
+        # Devin repro 3: every count exact, but the kernel capture
+        # halted, so the run's authority checks cannot pass.
+        def mutate(report, ledger, receipt):
+            report["evidence"]["kernel_control"]["capture_halted"] = True
+
+        result, rc, qual = self.judge(500, mutate)
+        self.assertEqual(result["qualification"], "failed")
+        self.assertNotIn("lossy or unknown observation gap class",
+                         result["detail"])
+        self.assertEqual((rc, qual), (1, "failed"))
 
 
 class ScriptTextTests(unittest.TestCase):

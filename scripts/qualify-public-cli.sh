@@ -295,6 +295,9 @@ PY
 # to expected-failure. Args: cell oracle_rc oracle_json_line. Unknown failure
 # signatures are never masked: they stay failed. Oracle passes and (for
 # trace-cgroup) smoke where a gap was expected become unexpected passes.
+# profile-cgroup files only from the oracle's typed known-failure
+# record (exact qualification equality), never from a detail
+# substring; its failed and nonqualifying verdicts stay failed.
 emit_judged() {
   local cell=$1 rc=$2 line=$3
   local reason=""
@@ -316,20 +319,25 @@ emit_judged() {
     result "$cell" 1 "UNEXPECTED PASS ($reason may have landed): [$qual] $detail" expected-failure
     return 1
   fi
+  if [ "$cell" = profile-cgroup ]; then
+    if [ "$rc" = 1 ] && [ "$qual" = "expected-failure" ]; then
+      result "$cell" 0 "$reason: [$qual] $detail" expected-failure
+      return 0
+    fi
+    if [ "$qual" = "failed" ]; then
+      printf '%s\n' "$line" | tee -a results.jsonl
+      return 1
+    fi
+    result "$cell" 0 "$detail" failed
+    return 1
+  fi
   if [ "$rc" = 2 ]; then
     result "$cell" 1 "UNEXPECTED PASS ($reason may have landed): smoke [$qual] $detail" expected-failure
     return 1
   fi
   local known=0
-  case "$cell" in
-    profile-cgroup)
-      case "$detail" in
-        *lossy\ or\ unknown\ observation\ gap\ class*) known=1 ;;
-      esac ;;
-    trace-cgroup)
-      case "$detail" in
-        *trace\ lossy\ or\ unknown\ observation*) known=1 ;;
-      esac ;;
+  case "$detail" in
+    *trace\ lossy\ or\ unknown\ observation*) known=1 ;;
   esac
   if [ "$known" = 1 ]; then
     result "$cell" 0 "$reason: [$qual] $detail" expected-failure

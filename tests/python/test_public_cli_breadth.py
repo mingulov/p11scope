@@ -2418,13 +2418,16 @@ class MetricsCgroupForkPinTests(unittest.TestCase):
         result = self.run_case(mutate, cell="metrics-pid", want=1)
         self.assertIn(self.GAP, result["detail"])
 
-    def test_metrics_cgroup_fork_partial_shape_on_profile_cgroup_fails(self):
-        # C10: the arm is cell-gated; the same shape on the profile
-        # twin still fails (that cell keeps its expected-failure).
+    def test_metrics_cgroup_fork_partial_shape_on_profile_cgroup_files_typed(self):
+        # C10: the metrics arm is cell-gated; the same shape on the
+        # profile twin reports the typed KI-33 record instead of
+        # passing (that cell keeps its expected-failure, now issued
+        # by the oracle only after every other check passes).
         def mutate(d, l, r):
             self.disclose_fork(d, l)
         result = self.run_case(mutate, cell="profile-cgroup", want=1)
-        self.assertIn(self.GAP, result["detail"])
+        self.assertEqual(result["qualification"], "expected-failure")
+        self.assertIn("KNOWN-FAILING (KI-33)", result["detail"])
 
     def test_metrics_cgroup_fork_partial_event_loss_fails(self):
         # C11: owned loss beside the fork shape fails at the loss

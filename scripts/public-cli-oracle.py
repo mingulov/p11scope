@@ -1148,6 +1148,45 @@ def ki47_burst_signature(evidence, cell):
     return {"cell": cell, "branch": KI47_BRANCH}
 
 
+def ki33_fork_signature(evidence, cell, expected, workload_children):
+    """Typed KI-33 signature for the exact profile-cgroup fork shape, else None.
+
+    The cgroup workload forks one child mid-run: PARTIAL/concrete_gap
+    with the lone admitted descendant gap, no skip or module rows, the
+    single workload child, and the full per-target ledger (500 each).
+    The shape alone only opens the gap gate; the judge raises the
+    record at the end, after counts, ownership, kernel, attach and
+    terminal checks have all passed.
+    """
+    if cell != "profile-cgroup":
+        return None
+    if not isinstance(evidence, dict):
+        return None
+    gap_classes = evidence.get("gap_classes")
+    observation = gap_classes.get("observation", {}) if isinstance(gap_classes, dict) else {}
+    if observation.get("status") != "lossy":
+        return None
+    if observation.get("causes") != ["pid_descendant_gaps"]:
+        return None
+    if evidence.get("skipped") != []:
+        return None
+    if evidence.get("modules_skipped") != []:
+        return None
+    if (evidence.get("completeness"), evidence.get("verdict_detail")) != ("PARTIAL", "concrete_gap"):
+        return None
+    gaps = evidence.get("pid_descendant_gaps")
+    admitted = evidence.get("pid_descendant_gaps_admitted")
+    if type(gaps) is not int or type(admitted) is not int:
+        return None
+    if not (gaps == 1 and admitted == 1):
+        return None
+    if len(workload_children) != 1:
+        return None
+    if not all(type(attempts) is int and attempts == 500 for attempts in expected.values()):
+        return None
+    return {"cell": cell, "branch": "cgroup_fork_exact_counts"}
+
+
 def rocky_f1_gap_signature(evidence, cell):
     """Typed rocky-f1 signature for the exact F1 fanotify shape, else None.
 
@@ -1211,10 +1250,10 @@ def owned_counts(report, evidence, receipt, physical, expected, errinfo):
     mismatch, an unsettled return, a renamed target or a foreign
     publishing module); returns the function rows and the
     uncertainty notes that keep a cell from qualifying without
-    contradicting it. judge() runs this after the gap gate on every
-    cell, and before the gap gate on profile-cgroup, so a shortfall
-    there raises the count detail instead of the gap text the
-    wrapper would file as the known cgroup-fork failure.
+    contradicting it. judge() runs this after the gap gate; on the
+    profile-cgroup fork path the KI-33 arm opens the gate so a
+    shortfall raises the count detail here, while the typed record
+    issues at the end only when every check has passed.
     """
     provider = identity(receipt["provider_before"])
     admitted = evidence.get("discovery")
@@ -1477,6 +1516,12 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and len(workload_children) == 1
         and all(type(attempts) is int and attempts == 500
                 for attempts in expected.values()))
+    # KI-33 arm: the same fork disclosure on profile-cgroup opens the
+    # gap gate so every later check can still contradict it; the typed
+    # record issues at the end, after counts, ownership, kernel,
+    # attach and terminal checks have all passed.
+    ki33_signature = ki33_fork_signature(evidence, cell, expected, workload_children)
+    ok_ki33_fork = ki33_signature is not None
     # Loader-quiet lane 2026-11-17 (K1, v0.8.0 integration): system-scope
     # captures of short-lived workloads (mt-system's forked children) race
     # loader arming against exit: a view alive at arm time but gone before
@@ -1620,16 +1665,10 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                 # ok_exact and the ambient arms no longer pass it.
                 require(ok_cgroup_fork, gap_detail)
             else:
-                gap_ok = (ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                          or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
-                          or ok_partial_exact or ok_ki47_burst)
-                if cell == "profile-cgroup" and not gap_ok:
-                    # The wrapper files this cell's gap text as the known
-                    # cgroup-fork failure, so the gap qualifies only with
-                    # exact owned counts: a shortfall raises the count
-                    # detail here instead of the maskable gap text.
-                    owned_counts(report, evidence, receipt, physical, expected, errinfo)
-                require(gap_ok, gap_detail)
+                require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
+                        or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
+                        or ok_partial_exact or ok_ki47_burst or ok_ki33_fork,
+                        gap_detail)
         else:
             require(ok_exact, "lossy or unknown observation gap class")
     if cell in MT_SYSTEM_CELLS:
@@ -1671,6 +1710,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     partial_exact = (not relaxed and ok_partial_exact)
     cgroup_fork_partial = (cell == "metrics-cgroup" and ok_cgroup_fork)
     ki47_burst = (not relaxed and ok_ki47_burst)
+    ki33_fork = (not relaxed and ok_ki33_fork)
     if (relaxed or ambient or partial_exact or ki47_burst) and evidence.get("pid_descendant_gaps", 0) > 0:
         # The pre-terminal observation pin plus terminal consistency already
         # prove the single observation class: any nonzero multi_rebuild_gaps
@@ -1706,6 +1746,13 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     if cell in COUNTER_MODES:
         counter_judge(evidence, rows, cell)
     if uncertainty:
+        if ki33_fork:
+            # The fork record needs proven counts: unattributable
+            # evidence fails outright, never files, and its detail
+            # never names the gap class.
+            raise EvidenceError(
+                "profile-cgroup fork gap with unattributable owned counts: "
+                + "; ".join(dict.fromkeys(uncertainty)))
         raise Nonqualifying("; ".join(dict.fromkeys(uncertainty)))
     if ki47_burst:
         gaps = evidence.get("pid_descendant_gaps", 0)
@@ -1716,6 +1763,22 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             "successful ledger; disclosed PARTIAL burst gap: "
             f"pid_descendant_gaps={gaps}; pid_descendant_gaps_admitted={admitted}; "
             "skipped=[metrics short-lived scope]; "
+            "per-caller attribution is not established")
+    if ki33_fork:
+        # The gap gate above opened for the exact fork shape only, so
+        # every later check (retirement, kernel control, terminal
+        # authority, provider admission, functions, exact owned
+        # counts, certain ownership) already ran and passed; this
+        # record files the known gap instead of passing. Any later
+        # failure raised above and never reaches here.
+        gaps = evidence.get("pid_descendant_gaps", 0)
+        admitted = evidence.get("pid_descendant_gaps_admitted", 0)
+        raise KnownFailing(
+            ki33_signature,
+            "KNOWN-FAILING (KI-33): owned physical-provider counts match independent "
+            "successful ledger; disclosed PARTIAL fork gap: "
+            f"pid_descendant_gaps={gaps}; pid_descendant_gaps_admitted={admitted}; "
+            "skipped=[]; "
             "per-caller attribution is not established")
     if rocky_f1 is not None:
         # The gap gate above opened for the exact F1 shape only, so

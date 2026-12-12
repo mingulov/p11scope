@@ -540,8 +540,13 @@ class ClaimAttributionV073(unittest.TestCase):
                 _, errs = checker["extract_units_v073_from_texts"](*texts)
                 self.assertNotEqual(errs, [], msg=name)
         with self.subTest("inserted-bullet"):
-            probe = head.replace("### Known limitations",
-                                 "- Synthetic probe bullet.\n\n### Known limitations", 1)
+            # Probes edit the 0.7.3 section itself: a newer section
+            # above it carries the same headings.
+            pre73, sep73, sect73 = head.partition("## [0.7.3]")
+            self.assertEqual(sep73, "## [0.7.3]")
+            probe = pre73 + sep73 + sect73.replace(
+                "### Known limitations",
+                "- Synthetic probe bullet.\n\n### Known limitations", 1)
             punits, perrs = checker["extract_units_v073_from_texts"](
                 probe + sep + rest, None, kilimits)
             self.assertEqual(perrs, [])

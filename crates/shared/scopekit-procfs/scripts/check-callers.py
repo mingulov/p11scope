@@ -4430,16 +4430,21 @@ def main():
             if _state == "mirrored":
                 _mirrored_pairs.append((_i, _old, _item, _cpath, _ci))
             _chits = resolve_item_identity(test_facts, _cpath, _csegs)
-            if _state == "switched":
-                # Absence is the claim; no hash applies to a removed
-                # copy (a recorded copy_hash, if any, is ignored).
-                if _chits:
-                    fail(f"MIRRORS.toml row {_i} ({_item}): switched copy "
-                         f"still present")
-                continue
             if _chits is None:
                 fail(f"MIRRORS.toml row {_i}: copy file {_cpath} not in "
                      f"extractor facts")
+                continue
+            if _state == "switched":
+                # Absence is the claim: a switched row must not
+                # carry copy_hash (it would pin content that must
+                # be gone), and absence against an unknown file
+                # refuses above (it proves nothing).
+                if "copy_hash" in _row:
+                    fail(f"MIRRORS.toml row {_i}: switched row carries "
+                         f"copy_hash")
+                if _chits:
+                    fail(f"MIRRORS.toml row {_i} ({_item}): switched copy "
+                         f"still present")
                 continue
             if len(_chits) != 1:
                 fail(f"MIRRORS.toml row {_i}: copy item {_cpath}:{_ci} "

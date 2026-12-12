@@ -2924,6 +2924,7 @@ mod tests {
     fn parent_module_table() {
         let loaded: HashSet<String> = ["src/a.rs".to_owned()].into_iter().collect();
         let engine_loaded: HashSet<String> = ["src/engine.rs".to_owned()].into_iter().collect();
+        let nested_loaded: HashSet<String> = ["src/a/b/mod.rs".to_owned()].into_iter().collect();
         let empty: HashSet<String> = HashSet::new();
         // (root, crate roots, loaded set, expected proof)
         let rows: &[(&str, &[&str], &HashSet<String>, ParentProof)] = &[
@@ -3027,6 +3028,14 @@ mod tests {
                 ParentProof::Unknown(
                     "src/engine/parent/child.rs has a #[path]-loaded ancestor src/engine.rs"
                         .to_owned(),
+                ),
+            ),
+            (
+                "src/a/b/c.rs",
+                &[],
+                &nested_loaded,
+                ParentProof::Unknown(
+                    "src/a/b/c.rs has a #[path]-loaded ancestor src/a/b/mod.rs".to_owned(),
                 ),
             ),
             (

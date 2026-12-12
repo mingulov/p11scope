@@ -960,6 +960,86 @@ fn helper() -> u32 {
         must_mention: None,
     },
     Case {
+        kind: EditKind::HelperNamedImport, name: "root-helper-import-unknown-name",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use self::child::nope;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        // The imported name must exist in the child (Q189).
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("import of unknown name"),
+    },
+    Case {
+        kind: EditKind::DuplicateDecls, name: "duplicate-target-two-decl-names",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../a.rs"]
+    mod a;
+
+    #[path = "../a.rs"]
+    mod b;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        // Two names, one target: the second declaration dies at the
+        // named-child gate (which fires before the form check), not at
+        // the duplicate-name gate (Q153b).
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("duplicate declaration of src/parent/a.rs"),
+    },
+    Case {
         kind: EditKind::TestsOut, name: "tests-out-extraction",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
@@ -1136,6 +1216,45 @@ fn works() {
         // requires validates like the plain form elsewhere.
         path_loaded: &[], expect: Expect::MoveOnly,
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TestsRootPathForm, name: "tests-out-from-tests-root-needs-path",
+        base: &[("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "foo/child.rs"]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("tests/foo/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: tests/foo.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        // The test-root form arm is the only needs_path source for an
+        // extraction (the plain-root arm skips tests-out): dropping it
+        // flips this case to WrongDeclForm (Q141).
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
         must_mention: None,
     },
     Case {
@@ -4249,6 +4368,49 @@ fn helper() -> u32 {
         must_mention: Some("duplicate declaration"),
     },
     Case {
+        kind: EditKind::DuplicateDecls, name: "duplicate-decl-retargeted-second",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod kid;
+
+#[path = "kid2.rs"]
+mod kid;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/kid.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+            ("src/parent/kid2.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+"#),
+        ],
+        // Same name, different targets: the second declaration dies at
+        // the duplicate gate (leaving its child unnamed), not at the
+        // named-child or form gates (Q147).
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::NewFileHeader],
+        must_mention: Some("duplicate declaration"),
+    },
+    Case {
         kind: EditKind::DroppedItemInInlineMod, name: "dropped-item-in-inline-mod",
         base: &[("src/parent.rs", "mod m {\n    pub fn f() -> u32 {\n        1\n    }\n    pub fn g() -> u32 {\n        2\n    }\n}\n")],
         head: &[("src/parent.rs", "mod m {\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
@@ -5473,6 +5635,111 @@ fn helper() -> u32 {
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("unused by moved bodies"),
+    },
+    Case {
+        kind: EditKind::HelperNameNotNeeded, name: "helper-super-group-non-name-member",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use super::{top, other::deep};
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        // A super-group with a path member is not a helper import
+        // (Q193; the needle distinguishes it from the unproven-names
+        // backstop).
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("non-name member in super group"),
+    },
+    Case {
+        kind: EditKind::HelperNameNotNeeded, name: "helper-super-group-empty",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use super::{};
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        // An empty super-group proves nothing (Q194).
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("empty use group"),
+    },
+    Case {
+        kind: EditKind::HelperNameNotNeeded, name: "helper-super-group-outside-split-root",
+        base: &[("src/other.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[("src/other.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+use super::{top};
+
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        // A super-group outside a split root is not a helper import
+        // (Q195; the needle distinguishes it from the unproven-names
+        // backstop).
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[],
+        must_mention: Some("helper import outside a split root"),
     },
     Case {
         kind: EditKind::DuplicateHelperSuper, name: "duplicate-helper-super",
@@ -8102,6 +8369,83 @@ fn reflowed_arms(event: &Event) -> usize {
         must_mention: Some("reflowed_arms"),
     },
     Case {
+        kind: EditKind::FmtReflowNegativeTwin, name: "fmt-reflow-same-file-is-edit",
+        base: &[("src/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn reflowed_signature(
+    first_value: u32,
+    second_value_xxxxx: u32,
+    third_value_xxxxxx: u32,
+) -> u32 {
+    first_value + second_value_xxxxx + third_value_xxxxxx
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[("src/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn reflowed_signature(first_value: u32, second_value_xxxxx: u32, third_value_xxxxxx: u32) -> u32 {
+    first_value + second_value_xxxxx + third_value_xxxxxx
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        // Reflow slack exists only for moves: the same reflow in place
+        // is an edit, so the stage-3 matcher must skip same positions
+        // (Q175).
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some("reflowed_signature"),
+    },
+    Case {
+        kind: EditKind::FmtReflowMatchArms, name: "fmt-reflow-inside-moved-mod",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn reflowed_signature(
+        first_value: u32,
+        second_value_xxxxx: u32,
+        third_value: u32,
+    ) -> u32 {
+        first_value + second_value_xxxxx + third_value
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+mod m {
+    fn reflowed_signature(first_value: u32, second_value_xxxxx: u32, third_value: u32) -> u32 {
+        first_value + second_value_xxxxx + third_value
+    }
+}
+"#),
+        ],
+        // Positive control for the stage-3 Mod exclusion (Q177): the
+        // reflowed inner item matches through stage 3 while the module
+        // shell matches exactly, so the move proves.
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
         kind: EditKind::FmtReflowMultilineString, name: "fmt-reflow-multiline-string",
         base: &[("src/parent.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
@@ -9699,6 +10043,22 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         force_stems: &[],
         force_unstemmed: &[],
         occupants: &[],
+    },
+    ModuleContext {
+        name: "tests-out-from-tests-root-needs-path",
+        roots: &["tests/foo.rs"],
+        test_roots: &["tests/foo.rs"],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "duplicate-target-two-decl-names",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
     },
     ModuleContext {
         name: "child-outside-root-directory",

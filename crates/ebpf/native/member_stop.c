@@ -85,8 +85,12 @@ static long (*ms_probe_read_kernel)(void *dst, u32 size, const void *src) = (voi
 static MS_INLINE void ms_count(u32 index)
 {
     u64 *cell = ms_map_lookup(&MS_COUNTS, &index);
+    /* The fentry hook is preemptible, so a plain load/store increment of
+     * this per-CPU cell loses a preempting hook's increment on this CPU.
+     * The result is never consumed, so this lowers to the non-fetch BPF
+     * atomic add. */
     if (cell)
-        *cell += 1;
+        __sync_fetch_and_add(cell, 1);
 }
 
 /* Reads the mapped file's identity; 0 when every read succeeded. */

@@ -22,7 +22,9 @@ static CALLER_EVIDENCE: PerCpuArray<u64> = PerCpuArray::with_max_entries(CALLER_
 #[inline(always)]
 pub(super) fn bump_evidence(kind: CallerEvidence) {
     if let Some(value) = CALLER_EVIDENCE.get_ptr_mut(kind.counter_index()) {
-        unsafe { *value = (*value).saturating_add(1) };
+        // Atomic: uprobes are preemptible, so a plain load/store increment
+        // loses a preempting program's increment on this CPU.
+        counter_add(value, 1);
     }
 }
 

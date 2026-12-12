@@ -249,8 +249,9 @@ static OBJECT_ZERO: Array<ObjectStart> = Array::with_max_entries(1, BPF_F_RDONLY
 // Length-evidence stash (v0.8.0 keymeta Task 2, spec §8.2): one 32-byte
 // row per in-flight call at a length endpoint, keyed by the START key.
 // Journal builds only; the length programs insert on retention and
-// delete on every return path, and the stop scrub empties it after
-// quiescence. No shared row grows.
+// delete on every return path, the native START removal retires the row
+// with its START (so exit/exec cleanup cannot leak it), and the stop
+// scrub empties it after quiescence. No shared row grows.
 #[cfg(p11scope_journal_roots)]
 #[cfg(not(feature = "inventory-only"))]
 #[map]

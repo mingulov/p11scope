@@ -722,7 +722,9 @@ static PW_INLINE int pw_walk_one(struct pw_iter_task_vma *ctx)
         }
     }
     pw_add(&s->walk_vmas);
-    r->count++;
+    /* Map-value counter: the shared atomic add, never a plain
+     * read-modify-write. */
+    pw_add(&r->count);
     {
         struct mm_struct___p11pw *mm = (struct mm_struct___p11pw *)(unsigned long)r->mm;
         int map_count = 0;

@@ -99,6 +99,11 @@ unsigned char START, DISCOVERY_STATE;
 #ifndef P11SCOPE_INVENTORY_ONLY
 unsigned char OBJECT_START, OBJECT_DESCRIPTORS, OBJECT_ZERO;
 #endif
+#if defined(P11SCOPE_OBJECT_JOURNAL) && !defined(P11SCOPE_INVENTORY_ONLY)
+/* Mirrors the Rust EVIDENCE_START map the native START removal retires
+ * with its START; the generic row path serves it (absent reads -2). */
+unsigned char EVIDENCE_START;
+#endif
 #if defined(P11SCOPE_LOADER_GATE) && !defined(P11SCOPE_INVENTORY_ONLY)
 /* Map identities for the loader gate (extern in its TU). */
 unsigned char LOADER_GATE, LOADER_GATE_CTL;
@@ -242,6 +247,10 @@ static size_t key_size(void *map) {
     if (map == &OBJECT_START)
         return 16;
 #endif
+#if defined(P11SCOPE_OBJECT_JOURNAL) && !defined(P11SCOPE_INVENTORY_ONLY)
+    if (map == &EVIDENCE_START)
+        return 16;
+#endif
 #ifdef P11SCOPE_BANK_TIMING_SUITES
     if (map == &COUNTER_BANK_META || map == &COUNTER_BANK_FAULT)
         return 4;
@@ -354,6 +363,9 @@ static long update(void *map, const void *key, const void *data, u64 flags)
     else
 #endif
     if (map == &START) width = 288;
+#if defined(P11SCOPE_OBJECT_JOURNAL) && !defined(P11SCOPE_INVENTORY_ONLY)
+    if (map == &EVIDENCE_START) width = 32;
+#endif
 #ifdef P11SCOPE_BANK_TIMING_SUITES
     if (map == &COUNTER_BANK_META) width = 32;
     else if (map == &COUNTER_BANK_COMMIT) width = 16;

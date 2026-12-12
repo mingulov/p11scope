@@ -666,9 +666,11 @@ class ActualCallerTests(unittest.TestCase):
 
         No executable section may hold a fetch-form ADD (32- or 64-bit); the
         pre-existing native fetch_or forms are owned by their own checkers.
-        Each entry root holds exactly one CAS (global USAGE), the per-CPU ABI
-        evidence add, and two non-fetch adds to CALLER_USE entry_count: the hit
-        site and the lost-race site, each executed exactly once on its path.
+        Each entry root holds exactly one CAS (global USAGE), two non-fetch
+        per-CPU evidence adds (the ABI evidence cell and the caller evidence
+        cell, the latter atomic since the preemptible-uprobe fix), and two
+        non-fetch adds to CALLER_USE entry_count: the hit site and the
+        lost-race site, each executed exactly once on its path.
         """
         elf = checker.Elf(self.body)
         fetch_adds = [(name, offset) for name, (row, raw) in elf.sections.items()
@@ -681,7 +683,7 @@ class ActualCallerTests(unittest.TestCase):
             code = machine.code_of(root)
             atomics = sorted((op, immediate) for op, _, _, immediate in code
                              if op & 7 == 3 and op & 0xe0 == 0xc0)
-            self.assertEqual(atomics, [(0xdb, 0x00)] * 3 + [(0xdb, 0xf1)], root)
+            self.assertEqual(atomics, [(0xdb, 0x00)] * 4 + [(0xdb, 0xf1)], root)
             count_adds = [pc for pc, (op, _, offset, immediate) in enumerate(code)
                           if (op, offset, immediate) == (0xdb, COUNT, 0x00)]
             self.assertEqual(sorted(sites), count_adds, f"{root}: an unexecuted or extra count add")

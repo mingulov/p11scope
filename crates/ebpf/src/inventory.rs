@@ -20,7 +20,9 @@ static USAGE_EVIDENCE: PerCpuArray<u64> = PerCpuArray::with_max_entries(USAGE_EV
 
 pub(super) fn bump_usage_evidence(index: u32) {
     if let Some(value) = USAGE_EVIDENCE.get_ptr_mut(index) {
-        unsafe { *value = (*value).saturating_add(1) };
+        // Atomic: uprobes are preemptible, so a plain load/store increment
+        // loses a preempting program's increment on this CPU.
+        counter_add(value, 1);
     }
 }
 

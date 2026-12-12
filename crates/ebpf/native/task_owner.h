@@ -260,6 +260,11 @@ extern unsigned char OBJECT_START;
 extern unsigned char OBJECT_DESCRIPTORS;
 extern unsigned char OBJECT_ZERO;
 #endif
+/* The journal length stash (Rust EVIDENCE_START), retired with its START.
+ * Journal builds only, mirroring the Rust p11scope_journal_roots gate. */
+#if defined(P11SCOPE_OBJECT_JOURNAL) && !defined(P11SCOPE_INVENTORY_ONLY)
+extern unsigned char EVIDENCE_START;
+#endif
 extern unsigned char DISCOVERY_STATE;
 /* The current task's owner row, or NULL when the task is gone or holds
  * none (task_owner.c; the journal transactions key-bind it before

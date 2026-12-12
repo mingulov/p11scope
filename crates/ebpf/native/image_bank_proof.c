@@ -1026,7 +1026,9 @@ int p11_bank_query_cover(struct bank_iter_task *ctx)
         *(volatile u64 *)&ctl->failed = 1;
         return 1;
     }
-    *(volatile u64 *)&ctl->visits = *(volatile u64 *)&ctl->visits + 1;
+    /* Shared control cell: the increment is atomic, never a plain
+     * read-modify-write that a concurrent reader would lose. */
+    __sync_fetch_and_add(&ctl->visits, 1);
     row0 = bpf_map_lookup_elem(&IMAGE_QUERY_REQUESTS, &zero);
     if (!row0 || row0->generation != BANK_ROW0_GENERATION)
         return 0;
@@ -1094,8 +1096,10 @@ int p11_bank_query_cover(struct bank_iter_task *ctx)
         if (!want_inc || req_inc != want_inc) {
             struct bank_account *account = bank_account((u32)bank);
 
+            /* Shared account cell: set the sticky bit atomically, never a
+             * plain read-modify-write that a concurrent step would lose. */
             if (account)
-                account->faults |= BANK_FAULT_INC_MISMATCH;
+                __sync_fetch_and_or(&account->faults, BANK_FAULT_INC_MISMATCH);
             continue;
         }
         exec_id = *(volatile u64 *)&task->self_exec_id;
@@ -1134,7 +1138,9 @@ int p11_bank_query_cover(struct bank_iter_task *ctx)
             *(volatile u64 *)&ctl->failed = 1;
             return 1;
         }
-        *(volatile u64 *)&ctl->emitted = *(volatile u64 *)&ctl->emitted + 1;
+        /* Shared control cell: the increment is atomic, never a plain
+         * read-modify-write that a concurrent reader would lose. */
+        __sync_fetch_and_add(&ctl->emitted, 1);
     }
     return 0;
 }

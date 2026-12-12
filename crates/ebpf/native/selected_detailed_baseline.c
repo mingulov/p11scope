@@ -35,7 +35,9 @@ int p11_inventory_image_baseline(struct baseline_iter *ctx)
         ctl->failed = 1;
         return 1;
     }
-    ctl->visits++;
+    /* Shared control cell: the increment is atomic, never a plain
+     * read-modify-write that a concurrent reader would lose. */
+    __sync_fetch_and_add(&ctl->visits, 1);
     struct baseline_row row = { .generation = ctl->generation, .cookie = 0,
         .exec_id = 0, .visits = ctl->visits, .slot = (u32)ctl->count, .status = 2 };
     struct task_struct *task = ctx->task;
@@ -78,6 +80,8 @@ int p11_inventory_image_baseline(struct baseline_iter *ctx)
         ctl->failed = 1;
         return 1;
     }
-    ctl->emitted++;
+    /* Shared control cell: the increment is atomic, never a plain
+     * read-modify-write that a concurrent reader would lose. */
+    __sync_fetch_and_add(&ctl->emitted, 1);
     return 0;
 }

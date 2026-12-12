@@ -27,6 +27,11 @@ static u64 controlled_cas(u64 *cell, u64 old, u64 replacement);
 unsigned char START, OBJECT_START, OBJECT_DESCRIPTORS, OBJECT_ZERO;
 unsigned char JOURNAL_START_MAP, JOURNAL_RING;
 unsigned char INSTANCE_START, DESCRIPTORS, EVENTS, EVIDENCE;
+#if defined(P11SCOPE_OBJECT_JOURNAL)
+/* Mirrors the Rust EVIDENCE_START map the native START removal retires
+ * with its START; the generic row path serves it (absent reads -2). */
+unsigned char EVIDENCE_START;
+#endif
 static u64 producer_evidence[6];
 static unsigned producer_gaps, producer_side_lookups;
 static int producer_mode, producer_insert_fail, producer_phase_fail;
@@ -140,6 +145,10 @@ static size_t key_size(void *map)
 #ifndef P11SCOPE_INVENTORY_ONLY
     if (map == &JOURNAL_START_MAP || map == &JOURNAL_START || map == &INSTANCE_START)
         return 16;
+#if defined(P11SCOPE_OBJECT_JOURNAL)
+    if (map == &EVIDENCE_START)
+        return 16;
+#endif
     if (map == &START || map == &OBJECT_START)
         return 16;
     if (map == &OBJECT_DESCRIPTORS || map == &OBJECT_ZERO || map == &DESCRIPTORS || map == &EVIDENCE)
@@ -220,6 +229,10 @@ static long update(void *map, const void *key, const void *data, u64 flags)
         width = 288;
     else if (map == &JOURNAL_START_MAP || map == &JOURNAL_START || map == &INSTANCE_START)
         width = 24;
+#if defined(P11SCOPE_OBJECT_JOURNAL)
+    if (map == &EVIDENCE_START)
+        width = 32;
+#endif
     else if (map == &DESCRIPTORS)
         width = 18;
     else if (map == &OBJECT_START)

@@ -609,6 +609,22 @@ static __always_inline long remove_start(struct owner_control *ctl, struct threa
         return rc;
     }
     owner->start_count--;
+#if defined(P11SCOPE_OBJECT_JOURNAL) && !defined(P11SCOPE_INVENTORY_ONLY)
+    /* The journal length stash retires with its START, like the
+     * OBJECT_START side row, so a thread that exits mid-call cannot leak
+     * it: every START removal path (returns and the exit/exec cleanup
+     * sweep) passes here. Only runs after START retired, so a failed
+     * removal keeps both rows for retry. Absent (-2) is healthy: a
+     * non-length call, or a return that already abandoned its stash. A
+     * real deletion failure poisons loudly like the sibling deletes but
+     * keeps the START custody verdict: the stash is a cache, and failing
+     * the removal over it would discard a good completion. */
+    {
+        long stash = owner_map_delete(&EVIDENCE_START, key);
+        if (stash && stash != -2)
+            poison(ctl, OWNER_STATE_DELETE_FAILED);
+    }
+#endif
 #ifdef P11SCOPE_OBJECT_JOURNAL
     if (owner->journal_thread)
         (void)p11_journal_settle_finish(&journal, side == 0);

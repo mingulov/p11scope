@@ -1583,6 +1583,14 @@ mod diagnostics_runtime_tests;
 mod cgroup_runtime_tests;
 
 #[cfg(test)]
+pub(crate) use promotion_driver_tests::{
+    TerminalSeatForTest, drop_abandon_line_for_test, run_terminal_path_for_test,
+};
+
+#[cfg(test)]
+mod terminal_owner_guard;
+
+#[cfg(test)]
 mod module_init_render_tests;
 #[cfg(test)]
 mod pass_reclaim_tests;

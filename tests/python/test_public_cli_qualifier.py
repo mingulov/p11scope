@@ -12,6 +12,7 @@ the real code.
 import ast
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import splitsources
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_public_cli_breadth as breadth
 QUAL = ROOT / "scripts/qualify-public-cli.sh"
 
 
@@ -381,6 +384,41 @@ class EmitJudgedTests(unittest.TestCase):
         row = json.loads(lines[-1])
         self.assertEqual(row["qualification"], "expected-failure")
         self.assertFalse(row["pass"])
+
+
+class ForkQualificationContractTests(unittest.TestCase):
+    """An ordinary fork disclosure and a count deficit must not look alike.
+
+    The profile-cgroup fork shape (one admitted child gap, PARTIAL)
+    qualifies as the known cgroup-fork failure only with exact owned
+    counts; a shortfall against the independent ledger stays failed.
+    The oracle and the extracted shell wrapper both run for real.
+    """
+
+    def judge(self, count):
+        fixture = breadth.MetricsCgroupForkPinTests()
+
+        def disclose(report, ledger, receipt):
+            fixture.disclose_fork(report, ledger, report_calls=count,
+                                  ledger_calls=500)
+
+        result = fixture.run_case(disclose, cell="profile-cgroup", want=1)
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            command = ("emit_judged profile-cgroup 1 "
+                       + shlex.quote(json.dumps(result)))
+            proc = run_shell(command, cwd=tmp)
+            outcome = json.loads((tmp / "results.jsonl").read_text())
+        self.assertFalse(outcome["pass"])
+        return proc.returncode, outcome["qualification"]
+
+    def test_equal_totals_keep_the_known_disclosure(self):
+        self.assertEqual(self.judge(500), (0, "expected-failure"))
+
+    def test_disclosure_must_not_qualify_an_owned_count_deficit(self):
+        for count in (499, 250):
+            with self.subTest(observed_per_target=count):
+                self.assertEqual(self.judge(count), (1, "failed"))
 
 
 class ScriptTextTests(unittest.TestCase):

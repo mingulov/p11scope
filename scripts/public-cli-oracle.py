@@ -1202,6 +1202,81 @@ def run_judge(evidence):
     require(evidence.get("child_still_running") is False, "run child still running")
 
 
+def owned_counts(report, evidence, receipt, physical, expected, errinfo):
+    """Prove the owned physical-provider counts against the ledger.
+
+    Raises EvidenceError on a definite contradiction (an unadmitted
+    provider, a missing target, a count, error or return-map
+    mismatch, an unsettled return, a renamed target or a foreign
+    publishing module); returns the function rows and the
+    uncertainty notes that keep a cell from qualifying without
+    contradicting it. judge() runs this after the gap gate on every
+    cell, and before the gap gate on profile-cgroup, so a shortfall
+    there raises the count detail instead of the gap text the
+    wrapper would file as the known cgroup-fork failure.
+    """
+    provider = identity(receipt["provider_before"])
+    admitted = evidence.get("discovery")
+    require(isinstance(admitted, list) and any(identity(row) == provider for row in admitted
+            if isinstance(row, dict) and row.get("sha256") is not None), "owned provider not admitted")
+    rows = report.get("functions")
+    require(isinstance(rows, list), "missing functions")
+    observed = {}
+    unknown = []
+    uncertainty = []
+    for row in rows:
+        ownership(row)
+        require(integer(row.get("calls")), "invalid function count")
+        require(isinstance(row.get("names"), list) and all(isinstance(name, str) for name in row["names"]),
+                "invalid function names")
+        for counter in ("errors", "in_flight", "pending_returns"):
+            require(integer(row.get(counter)), "invalid function return counter: " + counter)
+        target = row.get("target")
+        require(isinstance(target, dict) and integer(target.get("file_offset")), "invalid physical target")
+        obj = target.get("object")
+        if obj is None:
+            unknown.append(row)
+            uncertainty.append("missing physical target identity; counts are unattributable")
+            continue
+        key = (*identity(obj), target["file_offset"])
+        require(key not in observed, "duplicate observed physical target")
+        observed[key] = row
+    if receipt.get("count_domain") != "owned-provider":
+        uncertainty.append("shared or unknown count domain; provider totals cannot prove per-caller coverage")
+    # Definite contradictions and coverage failures have priority over uncertainty.
+    # A null-object row at the expected offset can only keep identity unknown; it
+    # never supplies a qualifying match and never excuses a known row's deficit.
+    for name, key in physical.items():
+        want_errors, want_rv = errinfo[name]
+        if key not in observed:
+            possible = [row for row in unknown if row["target"]["file_offset"] == key[-1]]
+            require(any(row["calls"] == expected[name] and name in row["names"] and
+                        row["errors"] == want_errors and
+                        all(row[counter] == 0 for counter in ("in_flight", "pending_returns")) and
+                        (want_rv is None or row.get("rv_counts") == want_rv)
+                        for row in possible), "missing owned physical target: " + name)
+            continue
+        row = observed[key]
+        require(type(row.get("calls")) is int and row["calls"] == expected[name],
+                "owned target count differs from independent ledger: " + name)
+        require(type(row.get("errors")) is int and row["errors"] == want_errors,
+                "owned target error count differs from independent ledger: " + name)
+        for counter in ("in_flight", "pending_returns"):
+            require(type(row.get(counter)) is int and row[counter] == 0,
+                    "owned target has unsettled returns: " + name)
+        if want_rv is not None:
+            require(row.get("rv_counts") == want_rv,
+                    "owned target return map differs from independent ledger: " + name)
+        require(isinstance(row.get("names"), list) and name in row["names"],
+                "physical target semantic name differs: " + name)
+        owner = ownership(row)
+        if owner is None:
+            uncertainty.append("shared, unresolved or unpinned module count domain: " + name)
+        else:
+            require(owner == provider, "owned target has a different publishing module: " + name)
+    return rows, uncertainty
+
+
 def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=False,
           allow_66_discovery_gap=False, allow_rocky_f1_gap=False, census_text=None):
     require(cell in COUNT_CELLS | SMOKE_CELLS, "undeclared cell")
@@ -1544,10 +1619,16 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                 # ok_exact and the ambient arms no longer pass it.
                 require(ok_cgroup_fork, gap_detail)
             else:
-                require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                        or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
-                        or ok_partial_exact or ok_ki47_burst,
-                        gap_detail)
+                gap_ok = (ok_exact or ok_ambient or ok_quiet or ok_lone_gap
+                          or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
+                          or ok_partial_exact or ok_ki47_burst)
+                if cell == "profile-cgroup" and not gap_ok:
+                    # The wrapper files this cell's gap text as the known
+                    # cgroup-fork failure, so the gap qualifies only with
+                    # exact owned counts: a shortfall raises the count
+                    # detail here instead of the maskable gap text.
+                    owned_counts(report, evidence, receipt, physical, expected, errinfo)
+                require(gap_ok, gap_detail)
         else:
             require(ok_exact, "lossy or unknown observation gap class")
     if cell in MT_SYSTEM_CELLS:
@@ -1620,65 +1701,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         run_judge(evidence)
     if cell.startswith("select-endpoint-"):
         select_judge(evidence, cell, expected)
-    provider = identity(receipt["provider_before"])
-    admitted = evidence.get("discovery")
-    require(isinstance(admitted, list) and any(identity(row) == provider for row in admitted
-            if isinstance(row, dict) and row.get("sha256") is not None), "owned provider not admitted")
-    rows = report.get("functions")
-    require(isinstance(rows, list), "missing functions")
-    observed = {}
-    unknown = []
-    uncertainty = []
-    for row in rows:
-        ownership(row)
-        require(integer(row.get("calls")), "invalid function count")
-        require(isinstance(row.get("names"), list) and all(isinstance(name, str) for name in row["names"]),
-                "invalid function names")
-        for counter in ("errors", "in_flight", "pending_returns"):
-            require(integer(row.get(counter)), "invalid function return counter: " + counter)
-        target = row.get("target")
-        require(isinstance(target, dict) and integer(target.get("file_offset")), "invalid physical target")
-        obj = target.get("object")
-        if obj is None:
-            unknown.append(row)
-            uncertainty.append("missing physical target identity; counts are unattributable")
-            continue
-        key = (*identity(obj), target["file_offset"])
-        require(key not in observed, "duplicate observed physical target")
-        observed[key] = row
-    if receipt.get("count_domain") != "owned-provider":
-        uncertainty.append("shared or unknown count domain; provider totals cannot prove per-caller coverage")
-    # Definite contradictions and coverage failures have priority over uncertainty.
-    # A null-object row at the expected offset can only keep identity unknown; it
-    # never supplies a qualifying match and never excuses a known row's deficit.
-    for name, key in physical.items():
-        want_errors, want_rv = errinfo[name]
-        if key not in observed:
-            possible = [row for row in unknown if row["target"]["file_offset"] == key[-1]]
-            require(any(row["calls"] == expected[name] and name in row["names"] and
-                        row["errors"] == want_errors and
-                        all(row[counter] == 0 for counter in ("in_flight", "pending_returns")) and
-                        (want_rv is None or row.get("rv_counts") == want_rv)
-                        for row in possible), "missing owned physical target: " + name)
-            continue
-        row = observed[key]
-        require(type(row.get("calls")) is int and row["calls"] == expected[name],
-                "owned target count differs from independent ledger: " + name)
-        require(type(row.get("errors")) is int and row["errors"] == want_errors,
-                "owned target error count differs from independent ledger: " + name)
-        for counter in ("in_flight", "pending_returns"):
-            require(type(row.get(counter)) is int and row[counter] == 0,
-                    "owned target has unsettled returns: " + name)
-        if want_rv is not None:
-            require(row.get("rv_counts") == want_rv,
-                    "owned target return map differs from independent ledger: " + name)
-        require(isinstance(row.get("names"), list) and name in row["names"],
-                "physical target semantic name differs: " + name)
-        owner = ownership(row)
-        if owner is None:
-            uncertainty.append("shared, unresolved or unpinned module count domain: " + name)
-        else:
-            require(owner == provider, "owned target has a different publishing module: " + name)
+    rows, uncertainty = owned_counts(report, evidence, receipt, physical, expected, errinfo)
     if cell in COUNTER_MODES:
         counter_judge(evidence, rows, cell)
     if uncertainty:

@@ -249,6 +249,26 @@ the JSON harness, and the doc-tests stay as illustrations only.)
 All four harness cases red at once (0 passed, 4 failed); the
 post-revert rerun is green again (4 passed + 3 doc). 0 survivors.
 
+### Batch R4 — JSON proof harness + red demos (fix round)
+
+Base `074e4b440`. One harness (`tests/privacy_wall.rs`) for both
+views: each of the 4 in-crate probes and 3 external snippets is
+compiled with the pinned rustc under `--error-format=json`, and the
+case asserts exactly one error with the exact code and primary span
+(file plus covered text), cross-checked against the abort trailer's
+count. The JSON reader is a std-only parser with golden unit tests.
+Doc-tests keep plain `compile_fail` as illustrations: rustdoc ignores
+the `,EXXXX` suffixes on stable (verified: `compile_fail,E0001` on
+an E0599 failure stays green, `r4-f1-wrong-label-stays-green.log`).
+
+| Demo | Break | Red signal | Result |
+|---|---|---|---|
+| D-R4-1: expected code E0616 → E0001 | wrong expectation | `code is Some("E0616"), want E0001` (+ span) | RED (exit 101) |
+| D-R4-2: `Inner.0` → `pub(crate)` (scratch `3cbdec709`, reset) | widened visibility | `COMPILED`, exactly that case (11 passed, 1 failed) | RED (exit 101) |
+| D-R4-3: second `.0` touch in the probe | cascaded error | `expected exactly one error, found 2` (both spans listed) | RED (exit 101) |
+
+Post-demo rerun green (12 passed). 0 survivors.
+
 ## Mapped (not executed): every remaining guard has its test
 
 | Class / site | Killing test |

@@ -199,26 +199,30 @@ pub fn discover_with_self_memory(
 
 /// Discovery-wide identify budget: each distinct object's bytes are
 /// charged once, on first identification; rechecks of an already
-/// charged key stream without a debit. Rechecks are bounded by the
-/// fixed pipeline below (initial, loaded-key, revalidation, twenty
-/// selection snapshots, final, required provenance), so the total
-/// stays bounded while no file is ever refused for its own size.
-/// Shared (not threaded) so cloned candidate tables still charge the
-/// bytes they read.
+/// charged key stream without a debit, but only within the span the
+/// first identification charged. A recheck past it refuses: the key
+/// names (device, inode), so a file grown after its first
+/// identification would otherwise stream its unbounded tail free.
+/// Rechecks are further bounded by the fixed pipeline below (initial,
+/// loaded-key, revalidation, twenty selection snapshots, final,
+/// required provenance), so the total stays bounded while no file is
+/// ever refused for its own size. Shared (not threaded) so cloned
+/// candidate tables still charge the bytes they read.
 #[derive(Debug, Default)]
 struct IdentifyBudget {
     spent: Cell<u64>,
-    charged: RefCell<BTreeSet<ObjectKey>>,
+    charged: RefCell<BTreeMap<ObjectKey, u64>>,
 }
 
 impl IdentifyBudget {
-    /// False while `key` was never completely identified. A failed
-    /// attempt — partial debit, short read, unparseable bytes — leaves
-    /// the key uncharged, so the next attempt debits again instead of
+    /// The span `key`'s first identification charged, or `None` while
+    /// `key` was never completely identified. A failed attempt —
+    /// partial debit, short read, unparseable bytes — leaves the key
+    /// uncharged, so the next attempt debits again instead of
     /// streaming a bypass. Single-threaded use only: each call borrows
     /// briefly and never nests.
-    fn is_charged(&self, key: &ObjectKey) -> bool {
-        self.charged.borrow().contains(key)
+    fn charged_bytes(&self, key: &ObjectKey) -> Option<u64> {
+        self.charged.borrow().get(key).copied()
     }
 
     /// A budget with no allowance left, for tests that must fail closed.
@@ -226,7 +230,7 @@ impl IdentifyBudget {
     fn exhausted_for_test() -> Self {
         Self {
             spent: Cell::new(MAX_TOTAL_OBJECT_BYTES),
-            charged: RefCell::new(BTreeSet::new()),
+            charged: RefCell::new(BTreeMap::new()),
         }
     }
 }
@@ -732,13 +736,13 @@ fn validated_file_identity(
 /// The identify-read wrapper every object read in one discovery goes
 /// through for the opened fd's own key, plus the completion handle
 /// that marks the key charged. Reads debit while the key is uncharged
-/// and stream free once charged; the handle must run only after a
-/// complete, successful identification, so every attempt debits until
-/// one succeeds (a dropped handle warns as `unused variable: complete`).
-/// Reads fail incrementally once the cumulative
-/// allowance is gone. A file is never refused for its own size: what
-/// fits is read and hashed, and a failed inspection keeps its partial
-/// debit.
+/// and stream free within the charged span once charged; the handle
+/// must run only after a complete, successful identification, so every
+/// attempt debits until one succeeds (a dropped handle warns as
+/// `unused variable: complete`). Reads fail incrementally once the
+/// cumulative allowance is gone. A file is never refused for its own
+/// size: what fits is read and hashed, and a failed inspection keeps
+/// its partial debit.
 /// The reader/completer pair is returned as a tuple so the two stay
 /// together; boxing them only to simplify this signature would add two
 /// heap allocations per identification for no gain.
@@ -750,9 +754,24 @@ fn budgeted_reader_for(
     impl FnMut(&File, &mut [u8], u64) -> std::io::Result<usize> + '_,
     impl Fn() + '_,
 ) {
+    // The first completion records this attempt's debited bytes
+    // as the key's charged span; only the inspection below debits
+    // between here and there (the identity probe spends its own
+    // budget).
+    let spent_before = budget.spent.get();
     let reader = move |file: &File, bytes: &mut [u8], offset: u64| {
-        if budget.is_charged(&key) {
-            return file.read_at(bytes, offset);
+        if let Some(charged) = budget.charged_bytes(&key) {
+            // A recheck streams free only inside the charged span:
+            // past it the file grew after its first identification,
+            // so the tail refuses instead of streaming unbounded.
+            let within = charged.saturating_sub(offset);
+            if within == 0 && !bytes.is_empty() {
+                return Err(std::io::Error::other(format!(
+                    "recheck past the {charged}-byte charged span refused: the file grew after identification"
+                )));
+            }
+            let allowed = within.min(bytes.len() as u64) as usize;
+            return file.read_at(&mut bytes[..allowed], offset);
         }
         let left = MAX_TOTAL_OBJECT_BYTES.saturating_sub(budget.spent.get());
         let allowed = left.min(bytes.len() as u64) as usize;
@@ -768,7 +787,11 @@ fn budgeted_reader_for(
         Ok(read)
     };
     let complete = move || {
-        budget.charged.borrow_mut().insert(key);
+        // First success wins: a recheck completion must keep the
+        // span the first identification charged, not the zero bytes
+        // the free recheck debited.
+        let span = budget.spent.get().saturating_sub(spent_before);
+        budget.charged.borrow_mut().entry(key).or_insert(span);
     };
     (reader, complete)
 }
@@ -2999,6 +3022,60 @@ mod tests {
             2 * len,
             "a failed key re-debits instead of streaming free"
         );
+    }
+
+    /// Same-inode growth twin: charging records the byte span the
+    /// first identification paid for, and a recheck past it refuses
+    /// instead of streaming the unbounded tail free.
+    #[test]
+    fn recheck_past_the_charged_span_refuses() {
+        let exe = copied_owned_elf("grown-span");
+        let len = std::fs::metadata(&exe).unwrap().len();
+        let budget = IdentifyBudget::default();
+        let key = identity_and_key(&exe, &budget).unwrap().0;
+        assert_eq!(budget.spent.get(), len);
+        // Grow the same inode modestly: trailing zeros keep the
+        // headers valid, so only the charged-span gate refuses.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&exe)
+            .unwrap()
+            .set_len(len + 4096)
+            .unwrap();
+        let error = validated_identity(&exe, key, &budget).unwrap_err();
+        assert!(
+            error.contains("charged span"),
+            "a grown recheck names its gap: {error}"
+        );
+        assert_eq!(budget.spent.get(), len, "the refused tail debits nothing");
+    }
+
+    /// The fifty-gigabyte twin of the span refusal: the same inode
+    /// grown sparse refuses at the charged edge without reading the
+    /// tail, so the recheck stays bounded no matter how far the file
+    /// grew after its first identification.
+    #[test]
+    fn recheck_of_a_charged_key_grown_to_fifty_gigabytes_refuses_fast() {
+        let exe = copied_owned_elf("grown-50g");
+        let len = std::fs::metadata(&exe).unwrap().len();
+        let budget = IdentifyBudget::default();
+        let key = identity_and_key(&exe, &budget).unwrap().0;
+        // An unchanged recheck still streams free — and its
+        // completion keeps the charged span for the grown recheck.
+        validated_identity(&exe, key, &budget).unwrap();
+        assert_eq!(budget.spent.get(), len);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&exe)
+            .unwrap()
+            .set_len(50 * 1024 * 1024 * 1024)
+            .unwrap();
+        let error = validated_identity(&exe, key, &budget).unwrap_err();
+        assert!(
+            error.contains("charged span"),
+            "a 50G grown recheck names its gap: {error}"
+        );
+        assert_eq!(budget.spent.get(), len, "the refused tail debits nothing");
     }
 
     #[test]

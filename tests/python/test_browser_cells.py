@@ -4964,6 +4964,26 @@ class BrowserFoldedLeg(unittest.TestCase):
                 fold_instances=[{"id": "i-folded-1",
                                   "caller": "cf2"}])
 
+    def test_folded_leg_live_peer_rows_prove_nothing(self):
+        # Crossed-caller twin: the browser folded, but the only
+        # rows sit on a live background-owned peer instance on
+        # the browser module. Peer rows never join the owned
+        # tree, so the folded leg fails closed.
+        rows = self._folded_sign_rows(["p0"])
+        with self.assertRaisesRegex(
+                AssertionError,
+                "no sign rows joined to the controlled browser"):
+            self._ff_first_bg_rig("partial", "live_joint_feed_absent",
+                                  rows, False, softokn_peer=True,
+                                  fold_instances=[])
+
+    def test_folded_leg_peer_present_with_folded_rows_passes(self):
+        # Control: valid folded rows still pass while the live
+        # peer instance exists beside them.
+        rows = self._folded_sign_rows(["i-folded-1"])
+        self._ff_first_bg_rig("partial", "live_joint_feed_absent",
+                              rows, False, softokn_peer=True)
+
     def test_ff_first_bg_undeclared_browser_pid_fails(self):
         # A flow that never declares the controlled browser pid fails
         # closed before either leg.

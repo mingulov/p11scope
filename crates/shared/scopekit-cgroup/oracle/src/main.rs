@@ -144,7 +144,8 @@ mod retained_stub {
                         ScriptOpen::Bytes(bytes) => {
                             let name = c"oracle-membership";
                             // SAFETY: valid name pointer; the fd is checked.
-                            let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
+                            let fd =
+                                unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
                             assert!(fd >= 0, "memfd_create failed");
                             // SAFETY: memfd_create returned a newly owned fd.
                             let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -227,7 +228,10 @@ fn main() {
         eprintln!("ORACLE|{area}|{input}|{fresh}");
         if fresh != recorded {
             failures += 1;
-            eprintln!("MISMATCH line {}:\n  recorded: {recorded}\n  fresh:    {fresh}", index + 1);
+            eprintln!(
+                "MISMATCH line {}:\n  recorded: {recorded}\n  fresh:    {fresh}",
+                index + 1
+            );
         }
         if mode == "--write" {
             rewritten.push_str(&format!("{input} => {fresh}\n"));

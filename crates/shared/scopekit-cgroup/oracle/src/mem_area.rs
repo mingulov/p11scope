@@ -26,7 +26,9 @@ pub fn fmt_membership(membership: CgroupMembership) -> String {
     let pod = membership
         .pod
         .map_or("-".to_owned(), |hint| hint.uid.as_str().to_owned());
-    let reason = membership.reason.map_or("-".to_owned(), |r| format!("{r:?}"));
+    let reason = membership
+        .reason
+        .map_or("-".to_owned(), |r| format!("{r:?}"));
     format!(
         "st={:?} rs={reason} ct={container} pod={pod}",
         membership.status
@@ -229,7 +231,9 @@ fn parse_liveness(spec: &str) -> Liveness {
 pub fn run_acquire(pairs: &[(String, String)]) -> String {
     let deadline = parse_deadline(get_or(pairs, "dl", "far"));
     let shared = Shared::new(deadline);
-    shared.liveness.set(parse_liveness(get_or(pairs, "live", "alive")));
+    shared
+        .liveness
+        .set(parse_liveness(get_or(pairs, "live", "alive")));
     if get_or(pairs, "cancel", "never") == "before" {
         shared.cancelled.set(true);
     }
@@ -283,7 +287,8 @@ pub fn run_retained(pairs: &[(String, String)], root: &std::path::Path) -> Strin
         reset_scenario, set_scenario,
     };
     let deadline = parse_deadline(get_or(pairs, "dl", "far"));
-    let cancelled = std::sync::atomic::AtomicBool::new(get_or(pairs, "cancel", "never") == "before");
+    let cancelled =
+        std::sync::atomic::AtomicBool::new(get_or(pairs, "cancel", "never") == "before");
     let pin = match get_or(pairs, "pin", "alive") {
         "alive" => PinLiveness::Alive,
         "exited" => PinLiveness::Exited,
@@ -323,7 +328,10 @@ pub fn run_retained(pairs: &[(String, String)], root: &std::path::Path) -> Strin
             "fail" => ScriptOpen::Fail,
             other => panic!("bad {key} {other:?}"),
         };
-        set_scenario(pin, OpenScript::Script(vec![open("open1", "d1"), open("open2", "d2")]));
+        set_scenario(
+            pin,
+            OpenScript::Script(vec![open("open1", "d1"), open("open2", "d2")]),
+        );
     } else {
         panic!("bad mode {mode:?}");
     }
@@ -333,12 +341,17 @@ pub fn run_retained(pairs: &[(String, String)], root: &std::path::Path) -> Strin
         pin: PidPin,
         scope: std::marker::PhantomData,
     };
-    let result =
-        crate::retained_stub::context::acquire_retained_cgroup_sample(&proc_pin, &cancelled, deadline);
+    let result = crate::retained_stub::context::acquire_retained_cgroup_sample(
+        &proc_pin, &cancelled, deadline,
+    );
     let outcome = match result {
         Ok(sample) => {
             assert!(sample.started <= sample.ended, "inverted sample interval");
-            format!("ok {} opens={}", fmt_membership(sample.membership), open_count())
+            format!(
+                "ok {} opens={}",
+                fmt_membership(sample.membership),
+                open_count()
+            )
         }
         Err(refusal) => format!("err={refusal:?} opens={}", open_count()),
     };
@@ -355,4 +368,3 @@ fn set_mode(path: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod fixture");
 }
-

@@ -137,7 +137,10 @@ fn build_tree(spec: &[(String, String)], sandbox: &Path, tag: &str) -> Built {
             }
         }
         "custom" => {
-            for rel in get_or(spec, "dirs", "").split(',').filter(|s| !s.is_empty()) {
+            for rel in get_or(spec, "dirs", "")
+                .split(',')
+                .filter(|s| !s.is_empty())
+            {
                 dirs.push(PathBuf::from(rel));
             }
         }
@@ -156,16 +159,19 @@ fn build_tree(spec: &[(String, String)], sandbox: &Path, tag: &str) -> Built {
     for part in parts {
         let (rel, what) = part.split_once('=').expect("file override");
         overrides.insert(
-            if rel == "." { PathBuf::new() } else { PathBuf::from(rel) },
+            if rel == "." {
+                PathBuf::new()
+            } else {
+                PathBuf::from(rel)
+            },
             what,
         );
     }
     for dir in &dirs {
-        let what = overrides.get(dir).copied().unwrap_or_else(|| {
-            default
-                .strip_prefix("*:")
-                .unwrap_or("-")
-        });
+        let what = overrides
+            .get(dir)
+            .copied()
+            .unwrap_or_else(|| default.strip_prefix("*:").unwrap_or("-"));
         if what == "-" {
             continue;
         }
@@ -178,7 +184,10 @@ fn build_tree(spec: &[(String, String)], sandbox: &Path, tag: &str) -> Built {
     if default != "none" && !default.starts_with("*:") {
         panic!("bad files default {default:?}");
     }
-    for link in get_or(spec, "links", "").split(';').filter(|s| !s.is_empty()) {
+    for link in get_or(spec, "links", "")
+        .split(';')
+        .filter(|s| !s.is_empty())
+    {
         let (rel, kind) = link.split_once(':').expect("link spec");
         let rel = PathBuf::from(rel);
         match kind {
@@ -212,12 +221,20 @@ fn build_tree(spec: &[(String, String)], sandbox: &Path, tag: &str) -> Built {
     // still pin the same permission setup. Outcomes pin the modes' effect.
     let (mut treesh, files) = shape_hash(&root);
     treesh = codec::hash8(format!("{treesh}\nmodes={}", get_or(spec, "modes", "")).as_bytes());
-    for mode in get_or(spec, "modes", "").split(';').filter(|s| !s.is_empty()) {
+    for mode in get_or(spec, "modes", "")
+        .split(';')
+        .filter(|s| !s.is_empty())
+    {
         let (rel, oct) = mode.split_once(':').expect("mode spec");
         let mode = u32::from_str_radix(oct, 8).expect("octal mode");
         set_mode(&root.join(rel), mode);
     }
-    Built { root, outside, treesh, files }
+    Built {
+        root,
+        outside,
+        treesh,
+        files,
+    }
 }
 
 impl Built {
@@ -292,10 +309,12 @@ fn make_control(spec: &[(String, String)]) -> CollectionControl {
             control
         }
         "expired" => CollectionControl::new(Some(Instant::now() - Duration::from_secs(1))),
-        "stop1" => CollectionControl::new(None)
-            .with_operator_stop_source(Arc::new(AtomicUsize::new(1))),
-        "fork" => CollectionControl::new(Some(Instant::now() - Duration::from_secs(1)))
-            .without_deadline(),
+        "stop1" => {
+            CollectionControl::new(None).with_operator_stop_source(Arc::new(AtomicUsize::new(1)))
+        }
+        "fork" => {
+            CollectionControl::new(Some(Instant::now() - Duration::from_secs(1))).without_deadline()
+        }
         other => panic!("bad ctl {other:?}"),
     }
 }
@@ -314,8 +333,14 @@ fn locator_rel(locator: &MemberLocator) -> String {
     let rest = debug
         .strip_prefix(prefix)
         .unwrap_or_else(|| panic!("unexpected locator Debug: {debug:?}"));
-    let (path, _) = rest.split_once("\", device: ").expect("locator device field");
-    if path.is_empty() { ".".to_owned() } else { path.to_owned() }
+    let (path, _) = rest
+        .split_once("\", device: ")
+        .expect("locator device field");
+    if path.is_empty() {
+        ".".to_owned()
+    } else {
+        path.to_owned()
+    }
 }
 
 fn apply_mutation(root: &Path, mutation: &str) {
@@ -324,7 +349,10 @@ fn apply_mutation(root: &Path, mutation: &str) {
     }
     if let Some(spec) = mutation.strip_prefix("rewrite:") {
         let (rel, content) = spec.split_once(':').expect("rewrite spec");
-        write_file(&root.join(rel).join("cgroup.procs"), &codec::expand(content));
+        write_file(
+            &root.join(rel).join("cgroup.procs"),
+            &codec::expand(content),
+        );
         return;
     }
     // Displaced directories leave the walked tree entirely (a sibling
@@ -397,11 +425,16 @@ pub fn run_walk(spec: &[(String, String)], sandbox: &Path, tag: &str) -> String 
         if !carried {
             budget = CgroupWalkBudget::new(limits.clone());
         }
-        let batch: CandidateBatch = next_candidates(&root, &mut state, &mut budget, &control, quota);
+        let batch: CandidateBatch =
+            next_candidates(&root, &mut state, &mut budget, &control, quota);
         for (pid, locator) in &batch.candidates {
             union.entry(*pid).or_insert_with(|| locator_rel(locator));
         }
-        pass_outcomes.push(format!("{}:{}", fmt_outcome(batch.outcome), batch.candidates.len()));
+        pass_outcomes.push(format!(
+            "{}:{}",
+            fmt_outcome(batch.outcome),
+            batch.candidates.len()
+        ));
     }
     assert!(
         budget.used.units <= limits.work_units,
@@ -421,7 +454,10 @@ pub fn run_walk(spec: &[(String, String)], sandbox: &Path, tag: &str) -> String 
     // stable across filesystems with different getdents orders. The crate-side
     // test enforces the same membership.
     let mut locsets: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-    for set in get_or(spec, "locset", "").split(';').filter(|s| !s.is_empty()) {
+    for set in get_or(spec, "locset", "")
+        .split(';')
+        .filter(|s| !s.is_empty())
+    {
         let (pid, rels) = set.split_once(':').expect("locset spec");
         let pid: u32 = pid.parse().expect("locset pid");
         locsets.insert(pid, rels.split(',').map(str::to_owned).collect());
@@ -453,7 +489,11 @@ pub fn run_walk(spec: &[(String, String)], sandbox: &Path, tag: &str) -> String 
     );
 
     // Optional leaf-sampling phase over the converged union.
-    if let Some(sample_spec) = spec.iter().find(|(k, _)| k == "sample").map(|(_, v)| v.as_str()) {
+    if let Some(sample_spec) = spec
+        .iter()
+        .find(|(k, _)| k == "sample")
+        .map(|(_, v)| v.as_str())
+    {
         let mut parts = sample_spec.splitn(3, ':');
         let which = parts.next().expect("sample which");
         let sample_budget = parts.next().unwrap_or("fresh");
@@ -500,7 +540,11 @@ pub fn run_walk(spec: &[(String, String)], sandbox: &Path, tag: &str) -> String 
         apply_mutation(&built.root, mutation);
         // A second pre-sample mutation slot (`smut2=`): one mutation cannot
         // both break a leaf and reshape another for exhaustion.
-        if let Some(second) = spec.iter().find(|(k, _)| k == "smut2").map(|(_, v)| v.as_str()) {
+        if let Some(second) = spec
+            .iter()
+            .find(|(k, _)| k == "smut2")
+            .map(|(_, v)| v.as_str())
+        {
             apply_mutation(&built.root, second);
         }
         if sample_budget == "fresh" {

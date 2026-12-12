@@ -64,7 +64,9 @@ pub fn expand(text: &str) -> Vec<u8> {
     while let Some(start) = rest.find("{{R:") {
         out.extend(unesc(&rest[..start]));
         let tail = &rest[start + 4..];
-        let end = tail.find("}}").unwrap_or_else(|| panic!("unterminated {{{{R: in {text:?}"));
+        let end = tail
+            .find("}}")
+            .unwrap_or_else(|| panic!("unterminated {{{{R: in {text:?}"));
         let block = &tail[..end];
         let (seg, count) = block
             .rsplit_once(':')

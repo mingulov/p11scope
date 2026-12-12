@@ -4,15 +4,17 @@
 """Totality self-check: every row resolution in `check-callers.py`
 goes through the ONE exact matcher.
 
-Matchers are detected STRUCTURALLY, not by name: a def with
-at least two named parameters whose body enumerates a file's
-def list and, INSIDE that enumeration's filter, compares a
-def's full path against segments is a matcher, whatever it is
-called. A matcher whose path comparison slices the path (any
-subscript, e.g. a `[-len(segs):]` suffix match or a `[-1]`
-tail match) is a SUFFIX matcher and always fails; the surviving
-matcher must be EXACT and unique, and every row-resolution call
-site must target it.
+Matchers are detected STRUCTURALLY, not by name: a def whose
+body enumerates a file's def list and, INSIDE that
+enumeration's filter, compares a def's full path against
+segments is a matcher, whatever it is called and however many
+parameters it takes. A matcher whose path comparison slices
+the path (any subscript, e.g. a `[-len(segs):]` suffix match
+or a `[-1]` tail match) is a SUFFIX matcher and always fails;
+the surviving matcher must be EXACT and unique, live at module
+level, and own every row-resolution call site. Bare
+module-level enumerations with a path compare fail too: all
+matching lives in the one def, never inline.
 
 Span/line searches (`_check_row_enclosing`, whose defs filter
 compares `start_line <= lno <= end_line` and which only reads
@@ -35,12 +37,6 @@ import sys
 # L3-test, L3-o, L3-n, §3f-old, §3f-copy, §3g (one site each).
 # Frozen count: padding and deletion mutants kill any deviation.
 SITES = 6
-
-
-def _named_params(node):
-    args = node.args
-    return (len(args.posonlyargs) + len(args.args)
-            + len(args.kwonlyargs))
 
 
 def _is_get_call(node, key):
@@ -128,12 +124,11 @@ def _has_subscript(node):
 
 
 def _walk_pruned(node):
-    """Yield nodes under NODE without entering nested scopes."""
+    """Yield nodes under NODE without entering nested named defs."""
     stack = list(ast.iter_child_nodes(node))
     while stack:
         cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef,
-                            ast.Lambda)):
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         yield cur
         stack.extend(ast.iter_child_nodes(cur))
@@ -156,10 +151,8 @@ def _filter_compares(node, path_names):
     return out
 
 
-def _is_matcher(node):
-    if _named_params(node) < 2:
-        return None
-    path_names = _path_names(node)
+def _enumeration_evidence(node, path_names):
+    """Defs-enumerations with an in-filter path compare under NODE."""
     evidence = []
     for child in _walk_pruned(node):
         if isinstance(child, ast.comprehension):
@@ -170,6 +163,11 @@ def _is_matcher(node):
             if _iter_defs(child.iter):
                 for stmt in child.body:
                     evidence += _filter_compares(stmt, path_names)
+    return evidence
+
+
+def _is_matcher(node):
+    evidence = _enumeration_evidence(node, _path_names(node))
     if not evidence:
         return None
     if any(_has_subscript(found) for found in evidence):
@@ -203,20 +201,40 @@ def main(argv):
     except (SyntaxError, ValueError) as exc:
         print(f"TOTALITY-FAIL: cannot parse {path}: {exc}")
         return 1
-    matchers = []  # (name, lineno, EXACT/SUFFIX)
+    parent = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+    matchers = []  # (name, lineno, EXACT/SUFFIX, node)
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         shape = _is_matcher(node)
         if shape is not None:
-            matchers.append((node.name, node.lineno, shape))
-    exact = [(n, l) for (n, l, s) in matchers if s == "EXACT"]
+            matchers.append((node.name, node.lineno, shape, node))
+    exact = [(n, l, nd) for (n, l, s, nd) in matchers if s == "EXACT"]
     if len(exact) != 1 or len(matchers) != 1:
-        desc = ", ".join(f"{n}@{l}={s}" for (n, l, s) in matchers)
+        desc = ", ".join(f"{n}@{l}={s}"
+                         for (n, l, s, _nd) in matchers)
         print(f"TOTALITY-FAIL: matcher-shaped defs: [{desc}], "
               f"want exactly one EXACT matcher")
         return 1
-    one, _ = exact[0]
+    one, oneline, onode = exact[0]
+    if not isinstance(parent.get(onode), ast.Module):
+        print(f"TOTALITY-FAIL: exact matcher {one}@{oneline} is not "
+              f"at module level")
+        return 1
+    mod_names = _path_names(tree)
+    mod_evidence = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue  # def bodies belong to the def census above
+        mod_evidence += _enumeration_evidence(stmt, mod_names)
+    if mod_evidence:
+        lines = sorted({c.lineno for c in mod_evidence})
+        print(f"TOTALITY-FAIL: matcher-shaped code at module level "
+              f"(lines {lines}): all matching lives in {one}")
+        return 1
     calls = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _call_target(node) == one:

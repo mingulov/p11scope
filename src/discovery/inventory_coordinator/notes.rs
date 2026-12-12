@@ -1216,7 +1216,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// drained accumulators and stages nothing, so calling twice
     /// (or from overlapping tails) can never duplicate a row.
     pub(crate) fn disclose_settled_aggregates_for_final(&mut self) -> bool {
-        self.registry.stage_settled_aggregates()
+        let staged = self.registry.stage_settled_aggregates();
+        // A trailing loss-window outage rows with the other settled
+        // aggregates instead of dropping with the run.
+        staged | self.flush_joint_loss_window_for_final()
     }
 
     pub(super) fn note_leader_exits(&mut self, batch: &DiscoveryBatch) {

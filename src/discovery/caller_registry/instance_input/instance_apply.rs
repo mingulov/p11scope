@@ -12,13 +12,21 @@ impl CallerRegistry {
         mut shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) {
         let removed = self.joint_grants.remove(&input.key);
+        if removed.is_some() {
+            self.index_grant_remove(Self::image_router_triple(&input.key));
+            self.origin_grant_keys.remove(&input.key);
+        }
         let had_grant = removed.is_some();
+        let epoch = self.validate_epoch;
         let installed = removed.filter(|grant| match grant.origin {
-            Some(origin) => grant.application.as_ref().is_some_and(|application| {
-                Some(application.registration) == staged_position
-                    && grant.registration == staged_position
-                    && application.original == Some(origin)
-            }),
+            Some(origin) => {
+                grant.application_epoch == epoch
+                    && grant.application.as_ref().is_some_and(|application| {
+                        Some(application.registration) == staged_position
+                            && grant.registration == staged_position
+                            && application.original == Some(origin)
+                    })
+            }
             None => cfg!(test),
         });
         // A filtered grant for an already-registered key drops its
@@ -123,6 +131,8 @@ impl CallerRegistry {
                     }
                     RegistrationRefusal::NextIdOverflow { module } => {
                         self.instance_state.identity_exhausted = true;
+                        #[cfg(test)]
+                        self.note_instance_visits(self.instance_state.records.len());
                         let ids: Vec<_> = self.instance_state.records.keys().copied().collect();
                         for id in ids {
                             self.invalidate_instance(
@@ -179,7 +189,9 @@ impl CallerRegistry {
                         {
                             self.joint_feeds = self.joint_feeds.saturating_add(1);
                             self.joint_accounting = true;
-                        } else if self.joint_reseed_eligible(&input.key) {
+                        } else if self.joint_reseed_eligible(&input.key)
+                            || self.joint_doomed_awaiting(&input.key)
+                        {
                             // Health gate: a reseed that would arm into a
                             // stuck/unauditable session stays S1Only with
                             // its wait named; the next fresh proof retries
@@ -197,7 +209,10 @@ impl CallerRegistry {
                                     units: None,
                                 });
                             } else {
-                                // A voided feed reseeds onto the fresh receipt.
+                                // A voided (or doomed-awaiting) feed reseeds
+                                // onto the fresh receipt; the reseed
+                                // disposes a doomed backlog first, counted
+                                // under the segment's reason.
                                 let reseed = self
                                     .instance_state
                                     .semantics
@@ -205,6 +220,10 @@ impl CallerRegistry {
                                     .expect("retained edge")
                                     .feed
                                     .try_reselect_joint(&grant.receipt);
+                                // Reselection disposes a doomed
+                                // backlog first (releases pend):
+                                // kindle the flush.
+                                self.note_release_pending(id);
                                 match reseed {
                                     Ok(()) => {
                                         self.joint_feeds = self.joint_feeds.saturating_add(1);
@@ -322,7 +341,13 @@ impl CallerRegistry {
             } => {
                 let id = RegistryInstanceId(self.instance_state.next_id);
                 self.instance_state.next_id = next;
-                self.instance_state.by_key.insert(input.key.clone(), id);
+                // The image-router index mirrors `by_key` exactly: an
+                // overwrite first forgets the stale id, then the
+                // fresh id files.
+                if let Some(stale) = self.instance_state.by_key.insert(input.key.clone(), id) {
+                    self.index_key_remove(&input.key, stale);
+                }
+                self.index_key_insert(&input.key, id);
                 // Feed selection, once at registration: an installed Joint
                 // receipt selects Joint (consumed — one receipt, one feed);
                 // without one the feed stays S1Only, exactly as before.
@@ -356,6 +381,11 @@ impl CallerRegistry {
                         last_seen_ns: input.observed_ns,
                     },
                 );
+                self.instance_first_observed
+                    .entry((input.caller, module))
+                    .and_modify(|first| *first = (*first).min(input.observed_ns))
+                    .or_insert(input.observed_ns);
+                self.dirty_observe_pairs.insert((input.caller, module));
                 self.instance_state
                     .pairs
                     .entry((input.caller, module))

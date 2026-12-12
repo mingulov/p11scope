@@ -385,6 +385,15 @@ pub(crate) struct JointStaging {
     /// proof of health: a served cooldown plus a clean session health
     /// window ([`Self::lift_settled_stuck_bar`]).
     fresh_reseed_barred: bool,
+    /// H0 position of the staged head at the last
+    /// [`Self::tick_backlog_stuck`]: a changed head is flowing
+    /// progress and resets the streak below.
+    backlog_head_position: Option<u64>,
+    /// Consecutive Births phases the current staged head sat
+    /// unconsumed; past [`BACKLOG_HEAD_STUCK_TTL_PASSES`] on a
+    /// birth-blocked feed the registry expires it with a named
+    /// gap. Drained staging and flowing heads reset it.
+    backlog_head_stuck_passes: u32,
 }
 
 /// One charged staged-queue peek: `Yield` (no credit: retry with
@@ -442,6 +451,20 @@ pub(crate) const RESEED_COOLDOWN_PASSES: u32 = 20;
 /// abandon, inside this window. A refused reseed stays S1Only with
 /// its health gap named and retries from the next fresh proof.
 pub(crate) const RESEED_HEALTH_CLEAN_PASSES: u32 = 3;
+
+/// Births phases one staged head may sit unconsumed while every
+/// birth arm stands closed before the registry expires it with a
+/// named gap (r9 shape B: a resumable fallback feed whose backlog
+/// seals never drain holds upgrade, reseed and doomed-awaiting
+/// closed forever, so fresh births refuse Capacity for the rest
+/// of the run). Twenty passes match the stuck-degrade cooldown
+/// scale (~40 s at the documented ~2 s cadence): healthy heads
+/// seal within a pass or two and self-healing void episodes
+/// recover inside a handful of passes, while a truly wedged
+/// backlog holds the same head for hundreds of passes. Flowing
+/// heads (or an open arm) never trip this: only a stuck head on
+/// a birth-blocked feed expires, one head per pass, each counted.
+pub(crate) const BACKLOG_HEAD_STUCK_TTL_PASSES: u32 = 20;
 
 impl std::fmt::Debug for JointStaging {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -522,6 +545,8 @@ impl JointStaging {
             reseeded_last_stuck_ns: 0,
             reseeded_cooldown: 0,
             fresh_reseed_barred: false,
+            backlog_head_position: None,
+            backlog_head_stuck_passes: 0,
         }
     }
 
@@ -731,6 +756,53 @@ impl JointStaging {
             && self.reseeded_cooldown == 0
     }
 
+    /// Whether this fallback-doomed feed awaits a mint although its
+    /// staging never drained: S1Only with its ended receipt, a
+    /// non-resumable fallback window, no watchdog trip, no cooldown,
+    /// no stuck bar — [`Self::reseed_eligible`] minus drained
+    /// staging. Seals never cover a receiptless feed, so its staging
+    /// cannot drain by sealing; without this arm the reseed queue,
+    /// the doom probe and the reserve bypass all strand it once the
+    /// fence backlog refills, and offers stop with no recovery (the
+    /// joint wedge). Barred feeds wait for their void/health lift,
+    /// not offers, so they never qualify here. The reseed that
+    /// follows disposes the staged backlog first, counted under the
+    /// segment's reason (see [`Self::dispose_doomed_staged_for_reseed`]).
+    pub(crate) fn reseed_doomed_awaiting(&self) -> bool {
+        self.mode == FeedMode::S1Only
+            && self.selected_receipt.is_some()
+            && matches!(self.degraded_window, Some(DegradedWindow::Fallback))
+            && !self.segment_resumable
+            && !self.staged.is_empty()
+            && !self.watchdog_tripped
+            && self.reseeded_cooldown == 0
+            && !self.fresh_reseed_barred
+    }
+
+    /// Dispose every staged call of a doomed-awaiting feed as S1-direct
+    /// under its segment's reason, ahead of the reseed about to
+    /// install: the fallback-doomed segment will never seal them (no
+    /// receipt, no coverage), and the reseed must not inherit them.
+    /// Mirrors the watchdog trip's disposal (pop all, release each
+    /// ledger charge, advance the frontier, count each once) but
+    /// counts under the segment's degraded reason (fallback-direct)
+    /// instead of the watchdog, and latches nothing: the feed
+    /// reseeds immediately after. Returns the disposed count.
+    pub(crate) fn dispose_doomed_staged_for_reseed(&mut self) -> u64 {
+        let mut disposed = 0u64;
+        while let Some(head) = self.staged.pop_front() {
+            let bytes = head.charged_bytes();
+            let (position, native) = (head.position, head.resource_native);
+            let function = head.facts.function.clone();
+            drop(head);
+            self.release_or_pend(None, position, bytes, native);
+            self.frontier = self.frontier.max(position);
+            self.note_direct_reduction(&function);
+            disposed = disposed.saturating_add(1);
+        }
+        disposed
+    }
+
     /// Note one stuck pass on a reseeded segment (the commit lane
     /// re-armed with this feed's staged calls unsettled): streaks
     /// within [`RESEED_STUCK_STREAK_GAP_NS`] chain, longer gaps
@@ -766,6 +838,56 @@ impl JointStaging {
         self.reseeded_cooldown = self.reseeded_cooldown.saturating_sub(1);
     }
 
+    /// Tick one Births phase of backlog-head stuck time: drained
+    /// staging and a changed head reset the streak (flowing heads
+    /// are progress), while the same head still staged marches
+    /// toward [`BACKLOG_HEAD_STUCK_TTL_PASSES`], past which the
+    /// registry expires it with a named gap — but only while
+    /// every birth arm stands closed (see
+    /// [`crate::discovery::caller_registry::CallerRegistry::tick_reseed_cooldowns`]).
+    pub(crate) fn tick_backlog_stuck(&mut self) {
+        match self.staged.front().map(|head| head.position) {
+            None => {
+                self.backlog_head_position = None;
+                self.backlog_head_stuck_passes = 0;
+            }
+            Some(position) if Some(position) != self.backlog_head_position => {
+                self.backlog_head_position = Some(position);
+                self.backlog_head_stuck_passes = 0;
+            }
+            _ => {
+                self.backlog_head_stuck_passes = self.backlog_head_stuck_passes.saturating_add(1);
+            }
+        }
+    }
+
+    /// Consecutive Births phases the current staged head sat
+    /// unconsumed (see [`Self::tick_backlog_stuck`]).
+    pub(crate) fn backlog_head_stuck(&self) -> u32 {
+        self.backlog_head_stuck_passes
+    }
+
+    /// Expire one stale backlog head past its TTL: pop it
+    /// history-only (never reduced, never replayed — mirrors the
+    /// watchdog trip's disposal), advance the frontier past it,
+    /// and count it as disposed history. Returns the head's
+    /// position and stuck age for the named gap row, or `None`
+    /// when the head is still within its TTL (or staging
+    /// drained). The next head inherits a fresh TTL: the tick's
+    /// change detection resets the streak on the new position.
+    pub(crate) fn take_expired_backlog_head(&mut self) -> Option<(u64, u32)> {
+        if self.backlog_head_stuck_passes <= BACKLOG_HEAD_STUCK_TTL_PASSES {
+            return None;
+        }
+        let head = self.staged.pop_front()?;
+        let (position, bytes, native) = (head.position, head.charged_bytes(), head.resource_native);
+        drop(head);
+        self.release_or_pend(None, position, bytes, native);
+        self.frontier = self.frontier.max(position);
+        self.history_disposed = self.history_disposed.saturating_add(1);
+        Some((position, self.backlog_head_stuck_passes))
+    }
+
     /// Lift the stuck bar on fresh proof of health, without waiting for
     /// a void (owner rule: recover from fresh proof and continue): once
     /// the stuck-degrade cooldown is served and the session has
@@ -786,6 +908,30 @@ impl JointStaging {
         } else {
             false
         }
+    }
+
+    /// Whether a Births-phase tick could change this feed: a live
+    /// cooldown to serve, a stuck bar to lift (kept queued even
+    /// while the session is unhealthy, so the flip healthy lifts
+    /// it with no re-queue hook), staged heads to track, or
+    /// backlog-track residue to clear. When false the whole
+    /// per-feed tick body (both tick fns, the bar lift and the
+    /// backlog-head backstop) is a proven no-op: the cooldown
+    /// saturates at zero, the lift's gate is closed, the
+    /// backlog tracker rewrites its cleared state, and the
+    /// backstop's stuck age reads zero. The registry's tick
+    /// drain consults this instead of scanning: kindling
+    /// transitions queue the feed, each pass drains at most
+    /// 64 queued feeds, and a tick that proves boring drops the
+    /// feed until the next kindling.
+    /// (`reseeded_stuck_streak` is transition-maintained — no
+    /// tick fn reads or writes it — so it is not a leg here.)
+    pub(crate) fn needs_tick(&self) -> bool {
+        self.reseeded_cooldown > 0
+            || self.fresh_reseed_barred
+            || !self.staged.is_empty()
+            || self.backlog_head_stuck_passes > 0
+            || self.backlog_head_position.is_some()
     }
 
     /// Reseed a voided feed onto a fresh birth receipt at or above its
@@ -832,7 +978,10 @@ impl JointStaging {
     /// incarnations, foreign lineages, loss-closed or resumable
     /// segments, feeds without a selected receipt, and feeds that
     /// are not reseedable yet all proceed to the drain's own
-    /// decision. Read-only: the drain still decides.
+    /// decision — except a doomed-awaiting feed (staged backlog that
+    /// seals never cover): it probes doomed so the birth refuses
+    /// early and named instead of installing a grant no staging can
+    /// ever consume. Read-only: the drain still decides.
     pub(crate) fn reselect_segment_doomed(
         &self,
         new_proof: &crate::semantics_objects::journal::JournalDomainProof,
@@ -840,7 +989,7 @@ impl JointStaging {
         let Some(old) = self.selected_receipt.as_ref() else {
             return false;
         };
-        if !self.reseed_eligible() {
+        if !self.reseed_eligible() && !self.reseed_doomed_awaiting() {
             return false;
         }
         if !matches!(self.degraded_window, Some(DegradedWindow::Fallback)) || self.segment_resumable
@@ -930,11 +1079,35 @@ impl JointStaging {
         self.fresh_reseed_barred = true;
     }
 
+    /// Tests-only staged-head pose: push one head seals never
+    /// consume, for the stuck-backlog backstop twins (driving a
+    /// real seal stall needs machine choreography). No ledger
+    /// charge (the pose never stages through the ledger);
+    /// disposal pends the release like a ledger-less fallback.
+    #[cfg(test)]
+    pub(crate) fn push_staged_head_for_test(
+        &mut self,
+        facts: crate::semantics_edge::SemanticCall,
+        origin: crate::semantics_edge::EffectOrigin,
+        position: u64,
+    ) {
+        self.staged.push_back(StagedCall {
+            facts,
+            origin,
+            position,
+            resource_native: None,
+            resource_origin: None,
+            original_invocation: None,
+        });
+    }
+
     /// Why [`Self::try_reselect_joint`] would refuse this receipt
     /// (`None`: it would reseed), without changing the feed. The staging
     /// predicate asks it so an original staged in the reseed's own pass
     /// is never disposed as an S1-only subject of the key the reseed is
-    /// about to seal.
+    /// about to seal. A doomed-awaiting feed answers past its staged
+    /// backlog: the reseed disposes it first (counted under the
+    /// segment's reason), so staging alone never blocks the decision.
     pub(crate) fn reselect_refusal(
         &self,
         receipt: &crate::semantics_objects::journal::BootstrapReceipt,
@@ -942,11 +1115,17 @@ impl JointStaging {
         let Some(old) = self.selected_receipt.as_ref() else {
             return Some(ReselectRefusal::NoSegment);
         };
-        if !self.reseed_eligible() {
-            return Some(ReselectRefusal::NoSegment);
-        }
         let same_domain = receipt.domain() == old.domain();
         let superseding = !same_domain && receipt.proof().reseed_supersedes(&old.proof());
+        // The stuck bar names itself before any staging gate: a barred
+        // feed waits for its void/health lift, and staging (present or
+        // not) is not the blocker.
+        if superseding && self.fresh_reseed_barred {
+            return Some(ReselectRefusal::StuckBarred);
+        }
+        if !self.reseed_eligible() && !self.reseed_doomed_awaiting() {
+            return Some(ReselectRefusal::NoSegment);
+        }
         if !same_domain && !superseding {
             return Some(ReselectRefusal::ForeignReceipt);
         }
@@ -965,9 +1144,6 @@ impl JointStaging {
         {
             return Some(ReselectRefusal::BelowFence);
         }
-        if superseding && self.fresh_reseed_barred {
-            return Some(ReselectRefusal::StuckBarred);
-        }
         None
     }
 
@@ -977,6 +1153,13 @@ impl JointStaging {
     ) -> Result<(), ReselectRefusal> {
         if let Some(refusal) = self.reselect_refusal(receipt) {
             return Err(refusal);
+        }
+        // A doomed-awaiting reseed inherits no backlog: dispose the
+        // staged calls the dead segment never sealed first, counted
+        // under the segment's reason, so the fresh segment starts
+        // clean and no call is lost silently.
+        if self.reseed_doomed_awaiting() {
+            self.dispose_doomed_staged_for_reseed();
         }
         self.mode = FeedMode::Joint;
         self.selected_receipt = Some(*receipt);
@@ -1170,6 +1353,12 @@ impl JointStaging {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn staged_len(&self) -> usize {
         self.staged.len()
+    }
+
+    /// Ledger releases pended for the next ledger contact.
+    #[cfg(test)]
+    pub(crate) fn pending_releases_for_test(&self) -> usize {
+        self.pending_releases.len()
     }
 
     /// Test-only bump of the staged-queue read counter: one per
@@ -2152,6 +2341,13 @@ impl JointStaging {
                 None => ledger.release(ticket, bytes),
             }
         }
+    }
+
+    /// Test-only: whether releases still pend (the flush-queue
+    /// differential asserts none survive a flush).
+    #[cfg(test)]
+    pub(crate) fn has_pending_releases_for_test(&self) -> bool {
+        !self.pending_releases.is_empty()
     }
 
     /// Dispose staged payloads at or below `barrier` as history-only
@@ -7853,5 +8049,61 @@ mod tests {
         let mut feed = barred(old);
         feed.fresh_reseed_barred = false;
         assert!(!feed.lift_settled_stuck_bar(true));
+    }
+
+    /// Flowing heads never trip the stuck backstop: a head that
+    /// seals (pops) with a new head behind it resets the streak,
+    /// and drained staging resets it too — only the SAME
+    /// unconsumed head across the TTL expires. Kills the
+    /// never-reset mutant.
+    #[test]
+    fn flowing_backlog_heads_never_expire() {
+        fn head(position: u64) -> StagedCall {
+            StagedCall {
+                facts: SemanticCall {
+                    function: "C_Sign".into(),
+                    ..SemanticCall::default()
+                },
+                origin: EffectOrigin {
+                    function: "C_Sign".into(),
+                    session: 7,
+                    ts_ns: 0,
+                },
+                position,
+                resource_native: None,
+                resource_origin: None,
+                original_invocation: None,
+            }
+        }
+        let mut feed = JointStaging::select_s1_only();
+        feed.staged.push_back(head(41));
+        for _ in 0..BACKLOG_HEAD_STUCK_TTL_PASSES {
+            feed.tick_backlog_stuck();
+        }
+        assert_eq!(
+            feed.backlog_head_stuck(),
+            BACKLOG_HEAD_STUCK_TTL_PASSES - 1,
+            "the first tick arms the streak at zero"
+        );
+        // The head seals and the next head stages: progress.
+        feed.staged.pop_front();
+        feed.staged.push_back(head(42));
+        for _ in 0..BACKLOG_HEAD_STUCK_TTL_PASSES {
+            feed.tick_backlog_stuck();
+        }
+        assert_eq!(
+            feed.backlog_head_stuck(),
+            BACKLOG_HEAD_STUCK_TTL_PASSES - 1,
+            "a changed head restarts the streak"
+        );
+        assert!(
+            feed.take_expired_backlog_head().is_none(),
+            "flowing heads never expire"
+        );
+        assert_eq!(feed.staged.len(), 1, "nothing disposed");
+        // Drained staging resets as well.
+        feed.staged.pop_front();
+        feed.tick_backlog_stuck();
+        assert_eq!(feed.backlog_head_stuck(), 0, "drained staging resets");
     }
 }

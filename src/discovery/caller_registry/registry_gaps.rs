@@ -36,6 +36,21 @@ impl CallerRegistry {
             gap,
             terminal,
             aggregate: false,
+            repeats: 1,
+        });
+    }
+
+    /// Stage `repeats` occurrences of one gap in one staging (at
+    /// least one): a counted condition that occurred many times in
+    /// a pass discloses its exact count as the row's repeats without
+    /// staging once per occurrence.
+    pub(crate) fn record_gap_repeated(&mut self, gap: RegistryGap, repeats: u64) {
+        let terminal = self.terminal_phase;
+        self.staged.push(Mutation::RecordGap {
+            gap,
+            terminal,
+            aggregate: false,
+            repeats: repeats.max(1),
         });
     }
 
@@ -70,6 +85,7 @@ impl CallerRegistry {
             gap,
             terminal: true,
             aggregate: true,
+            repeats: 1,
         });
     }
 
@@ -151,6 +167,8 @@ impl CallerRegistry {
     /// reports partial without publishing a mutable gap identity.
     /// Shed note keys never count here: notes are not loss.
     pub(crate) fn pending_aggregate_loss(&self) -> u64 {
+        #[cfg(test)]
+        self.note_registry_visits(self.shed_aggregates.len());
         self.shed_aggregates
             .keys()
             .filter(|(_, note)| note.is_none())
@@ -167,6 +185,8 @@ impl CallerRegistry {
     /// a note-only run must still stage the disclosure or the note
     /// row would never retain.
     pub(super) fn shed_notes_pending(&self) -> bool {
+        #[cfg(test)]
+        self.note_registry_visits(self.shed_aggregates.len());
         self.shed_aggregates.keys().any(|(_, note)| note.is_some())
     }
 
@@ -464,6 +484,8 @@ impl CallerRegistry {
     /// headroom it has always used. Draining makes a repeat
     /// disclosure a silent no-op.
     pub(super) fn disclose_settled_aggregates(&mut self) {
+        #[cfg(test)]
+        self.note_registry_visits(self.shed_aggregates.len());
         for ((subject, note), aggregate) in std::mem::take(&mut self.shed_aggregates) {
             let gap = RegistryGap {
                 caller: None,
@@ -480,6 +502,8 @@ impl CallerRegistry {
             };
             self.push_gap_classified(gap, true, false, class);
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.unrouted_aggregates.len());
         for ((subject, bindings), aggregate) in std::mem::take(&mut self.unrouted_aggregates) {
             let gap = RegistryGap {
                 caller: None,
@@ -513,6 +537,8 @@ impl CallerRegistry {
             };
             self.push_gap_as(gap, true, false);
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.demoted_placed_aggregates.len());
         for ((key, subject), aggregate) in std::mem::take(&mut self.demoted_placed_aggregates) {
             let gap = RegistryGap {
                 caller: None,

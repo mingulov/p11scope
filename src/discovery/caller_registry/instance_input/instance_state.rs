@@ -8,6 +8,15 @@ pub(in crate::discovery::caller_registry) struct InstanceState {
     pub(super) records: BTreeMap<RegistryInstanceId, InstanceRecord>,
     pub(super) semantics: BTreeMap<RegistryInstanceId, InstanceSemanticRecord>,
     pub(super) by_key: HashMap<InstanceKey, RegistryInstanceId>,
+    /// Applied keys by (image cookie, image exec, router) (D3):
+    /// the re-offer eviction probes (`registered`, `evict_safe`)
+    /// match image plus router without domain or module, so they
+    /// probe this per router instead of scanning `by_key`. Each
+    /// bucket holds every matching id (distinct keys may share a
+    /// triple across domains/modules); maintained exactly with
+    /// `by_key` at its insert (with overwrite-replace) and remove.
+    pub(super) key_by_image_router:
+        HashMap<(u64, u64, crate::discovery::instances::InstanceId), Vec<RegistryInstanceId>>,
     /// Keymeta Task 7 (spec §17.5, INV-2): live instance members
     /// per (caller, module) pair, maintained with `records` on
     /// every insert and remove. Attribution probes this map
@@ -20,6 +29,16 @@ pub(in crate::discovery::caller_registry) struct InstanceState {
     pub(super) refused: u64,
     pub(super) semantic_refused: u64,
     pub(super) negatives: Vec<NegativeRecord>,
+    /// Scoped index over `negatives`: each normalized scope key
+    /// maps to ALL its Vec positions in filing order (deduped
+    /// production scopes hold exactly one; odd-filed scopes share
+    /// the list). Append-only with the Vec — positions never
+    /// shift — maintained solely by `retain_negative` on push
+    /// (merges change no position). Guards probe this instead of
+    /// scanning: five probes plus a tiny sort, position-ordered
+    /// so first-match/last-match/accumulate callers read exactly
+    /// what the scan read.
+    pub(super) neg_by_scope: HashMap<NegativeScope, Vec<usize>>,
     pub(super) negative_limit: usize,
     pub(super) negative_refused: u64,
     pub(super) negative_exhausted: bool,
@@ -69,6 +88,26 @@ pub(in crate::discovery::caller_registry) struct InstanceState {
     /// First birth-registration `Capacity` arm plus the table sizes
     /// then (diagnostics only; set once, never authority).
     pub(super) first_birth_capacity: Option<BirthCapacityLatch>,
+    /// Latest held-row `Capacity` blocker (diagnostics only; never
+    /// authority): the upgrade-block reason stashed by the fits arm
+    /// when a held row refuses with every birth arm closed. The
+    /// coordinator rows each distinct value once (see
+    /// [`crate::discovery::caller_registry::CallerRegistry::take_held_capacity_blocker_if_new`]).
+    pub(super) held_capacity_blocker: Option<String>,
+    /// Last held-row blocker already rowed (distinct-value bound).
+    pub(super) held_capacity_blocker_rowed: Option<String>,
+    /// No-evict reasons already rowed (distinct-value bound;
+    /// diagnostics only, never authority): why birth re-offers
+    /// neither evicted nor reminted.
+    pub(super) evict_unsafe_rowed: BTreeSet<String>,
+    /// Test-only instance-table visit meter: rows examined by
+    /// instance-map iterations (records, semantics, indexes,
+    /// negatives) on any path. Same upper-bound rule as
+    /// [`CallerRegistry::test_registry_visits`]; helpers live on
+    /// [`CallerRegistry`] (this struct has no impl block). Never
+    /// authority; production builds compile it out.
+    #[cfg(test)]
+    pub(in crate::discovery::caller_registry) test_instance_visits: std::cell::Cell<usize>,
 }
 
 impl Default for InstanceState {
@@ -77,6 +116,7 @@ impl Default for InstanceState {
             records: BTreeMap::new(),
             semantics: BTreeMap::new(),
             by_key: HashMap::new(),
+            key_by_image_router: HashMap::new(),
             pairs: BTreeMap::new(),
             next_id: 0,
             limit: MAX_REGISTRY_INSTANCES,
@@ -84,6 +124,7 @@ impl Default for InstanceState {
             refused: 0,
             semantic_refused: 0,
             negatives: Vec::new(),
+            neg_by_scope: HashMap::new(),
             negative_limit: MAX_INSTANCE_NEGATIVE_SCOPES,
             negative_refused: 0,
             negative_exhausted: false,
@@ -102,6 +143,11 @@ impl Default for InstanceState {
             folded_joint: FoldedJointEvidence::default(),
             registration_refused_callers: BTreeSet::new(),
             first_birth_capacity: None,
+            held_capacity_blocker: None,
+            held_capacity_blocker_rowed: None,
+            evict_unsafe_rowed: BTreeSet::new(),
+            #[cfg(test)]
+            test_instance_visits: std::cell::Cell::new(0),
         }
     }
 }

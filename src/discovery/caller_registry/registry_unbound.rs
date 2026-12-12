@@ -45,6 +45,8 @@ impl CallerRegistry {
         if self.unidentified_images.len() <= UNBOUND_RETAINED_MAX {
             return;
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified_images.len());
         let mut order: Vec<(DomainCookie, u64, u32)> = self
             .unidentified_images
             .iter()
@@ -144,6 +146,8 @@ impl CallerRegistry {
         if let Some(known) = self.unidentified_images.get_mut(&cookie) {
             known.exe = exe.clone();
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len());
         for module in self.modules.values_mut() {
             if let Some(unbound) = module.unbound_use.as_mut()
                 && let Some(known) = unbound.images.get_mut(&cookie)
@@ -167,11 +171,15 @@ impl CallerRegistry {
             resolution: ExeResolution::ExecRecordLost,
             identity_candidates: Vec::new(),
         };
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified_images.len());
         for (cookie, known) in self.unidentified_images.iter_mut() {
             if cookie.domain() == domain && known.exe.resolution == ExeResolution::NoExecRecord {
                 known.exe = lost.clone();
             }
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified_folded.len());
         let moving: Vec<UnboundFoldKey> = self
             .unidentified_folded
             .keys()
@@ -202,12 +210,16 @@ impl CallerRegistry {
             // The re-witness ring follows the flip: a refresh of a
             // flipped cookie accumulates into the lost bucket, never
             // a resurrected provisional one.
+            #[cfg(test)]
+            self.note_registry_visits(self.unidentified_fold_ring.len());
             for ring_key in self.unidentified_fold_ring.values_mut() {
                 if *ring_key == key {
                     *ring_key = target.clone();
                 }
             }
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len());
         for module in self.modules.values_mut() {
             let Some(unbound) = module.unbound_use.as_mut() else {
                 continue;
@@ -261,6 +273,10 @@ impl CallerRegistry {
         first_ns: u64,
         last_ns: u64,
     ) {
+        if let Some(id) = self.modules_by_key.get(module).copied() {
+            self.dirty_observe_pairs.insert((caller, id));
+        }
+        let pass = self.entry_pass;
         let counted_loss = self.counted_loss;
         let counted_clean_exit = self.counted_clean_exit;
         let Some(edge) = self.coverage_edge(caller, module) else {
@@ -273,7 +289,7 @@ impl CallerRegistry {
             edge.coverage.lossy = true;
         }
         if count > edge.entry_count {
-            edge.entry_rose_since_previous_pass = true;
+            edge.entry_rose_pass = pass;
             if count == MAX_EDGE_ENTRY_COUNT {
                 edge.entry_count = MAX_EDGE_ENTRY_COUNT;
                 edge.entry_saturated = true;

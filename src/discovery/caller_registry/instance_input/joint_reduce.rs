@@ -147,12 +147,22 @@ impl CallerRegistry {
                         Err(_) => StageAction::Drop,
                     }
                 };
+                // Staging may dispose below the barrier (releases
+                // pend without a ledger here): kindle the flush.
+                self.note_release_pending(id);
                 match action {
                     StageAction::Staged => {
                         self.note_quantum_touch(id);
+                        self.note_feed_changed(id);
                         return Ok(0);
                     }
-                    StageAction::CarveOut => {}
+                    // The refused stage may still have closed the
+                    // segment (failure batches close on empty
+                    // staging): sync the queues for the feed the
+                    // stage attempt just changed.
+                    StageAction::CarveOut => {
+                        self.note_feed_changed(id);
+                    }
                     StageAction::FallbackUncounted => {
                         direct_counted_in_stage = true;
                         fallback_refused = self.fallback_joint_for_order(
@@ -173,6 +183,7 @@ impl CallerRegistry {
                     }
                     StageAction::Drop => {
                         self.joint_direct_fallback = self.joint_direct_fallback.saturating_add(1);
+                        self.note_feed_changed(id);
                         return Ok(0);
                     }
                 }
@@ -295,6 +306,9 @@ impl CallerRegistry {
         debug_assert_eq!(feed.mode(), FeedMode::S1Only);
         self.joint_feeds = self.joint_feeds.saturating_sub(1);
         self.record_gap(joint_ended_gap(caller, format!("joint_fallback_{cause}")));
+        // The fallback replayed (drained) staging and closed the
+        // segment: both arms may have opened.
+        self.note_feed_changed(id);
         refused
     }
 

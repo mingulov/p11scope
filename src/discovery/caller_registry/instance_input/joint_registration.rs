@@ -4,11 +4,54 @@
 
 use super::*;
 
+/// One queued reseed image with its resume cursor: the Births tail
+/// processes it in bounded slices (journal bootstrap-cut clears
+/// first, then router re-arms), and a partly processed item returns
+/// to the queue's front carrying its cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReseedWork {
+    pub(crate) image: p11scope_ebpf_common::ImageIdentity,
+    pub(crate) cursor: ReseedCursor,
+}
+
+impl ReseedWork {
+    pub(crate) fn fresh(image: p11scope_ebpf_common::ImageIdentity) -> Self {
+        Self {
+            image,
+            cursor: ReseedCursor::Fresh,
+        }
+    }
+}
+
+/// Where one reseed work item resumes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReseedCursor {
+    /// Not opened yet.
+    Fresh,
+    /// Clearing journal bootstrap cuts at key positions
+    /// `[next, end)`; `end` is the image's key extent at open.
+    Clear { next: usize, end: usize },
+    /// Re-arming router retries from the router's cursor.
+    Rearm(crate::discovery::instances::RearmCursor),
+    /// Every slice done.
+    Done,
+}
+
 impl CallerRegistry {
     pub(crate) fn joint_registration_plan(
         &mut self,
     ) -> Result<JointRegistrationPlan<'_>, JointReceiptInstallRefusal> {
-        if self.joint_grants.iter().any(|(key, grant)| {
+        // Origin grants live beside their staged row: the origin
+        // set (batch-bounded) replaces the whole-map sweep. The
+        // predicate is unchanged; only the iteration domain
+        // narrows to keys that can satisfy its first conjunct.
+        #[cfg(test)]
+        self.note_registry_visits(self.origin_grant_keys.len());
+        if self.origin_grant_keys.iter().any(|key| {
+            let Some(grant) = self.joint_grants.get(key) else {
+                debug_assert!(false, "the origin set tracks installed grants only");
+                return false;
+            };
             grant.origin.is_some()
                 && !grant.registration.is_some_and(|at| {
                     matches!(self.staged.get(at), Some(Mutation::NoteInstance(input))
@@ -17,6 +60,8 @@ impl CallerRegistry {
         }) {
             return Err(JointReceiptInstallRefusal::SubjectMismatch);
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.staged.len());
         let count = self
             .staged
             .iter()
@@ -50,6 +95,8 @@ impl CallerRegistry {
             rows.capacity() <= count,
             "actual original index capacity was prepaid"
         );
+        #[cfg(test)]
+        self.note_registry_visits(self.staged.len());
         for (at, mutation) in self.staged.iter().enumerate() {
             let (key, registration, first_call) = match mutation {
                 Mutation::NoteInstance(input) => (&input.key, Some(at), None),
@@ -204,10 +251,13 @@ impl CallerRegistry {
         {
             return Some("joint_birth_after_calls".into());
         }
-        for negative in &self.instance_state.negatives {
-            if !negative.matches(key, semantics.module) {
-                continue;
-            }
+        for negative in self.negatives_matching(
+            key.domain,
+            key.image.task_cookie,
+            key.image.exec_id,
+            Some(key.router.get()),
+            Some(semantics.module),
+        ) {
             let cause = if negative.authority_exhausted {
                 Some(InstanceReason::AuthorityExhausted)
             } else {
@@ -228,7 +278,8 @@ impl CallerRegistry {
     /// upgrade, reseed allows calls before the birth: the closed
     /// segment's loss stays counted, and the fresh receipt (same
     /// incarnation, strictly newer cut, at/above the recorded fence)
-    /// starts a new Joint segment.
+    /// starts a new Joint segment. Twin: [`Self::joint_doomed_awaiting`]
+    /// shares these key-level gates; change both together.
     pub(super) fn joint_reseed_eligible(&self, key: &InstanceKey) -> bool {
         let Some(id) = self.instance_state.by_key.get(key).copied() else {
             return false;
@@ -248,15 +299,61 @@ impl CallerRegistry {
         if semantics.authority_exhausted {
             return false;
         }
-        for negative in &self.instance_state.negatives {
-            if !negative.matches(key, semantics.module) {
-                continue;
-            }
+        for negative in self.negatives_matching(
+            key.domain,
+            key.image.task_cookie,
+            key.image.exec_id,
+            Some(key.router.get()),
+            Some(semantics.module),
+        ) {
             if negative.authority_exhausted || negative.retirement.is_some() {
                 return false;
             }
         }
         semantics.feed.reseed_eligible()
+    }
+
+    /// Whether this key's feed awaits a mint although its staging never
+    /// drained: the same key-level gates as [`Self::joint_reseed_eligible`]
+    /// (Observed, unretired, unexhausted, negatives clear) with the
+    /// feed's doomed-awaiting arm instead of drained staging. Seals
+    /// never cover a receiptless feed, so a fallback-doomed feed's
+    /// backlog cannot drain by sealing; without this arm the reserve
+    /// bypass, the drain reseed and the reseed-acceptance probe all
+    /// strand it once the fence backlog refills (the joint wedge).
+    /// The reseed that follows disposes the backlog first, counted
+    /// under the segment's reason.
+    pub(super) fn joint_doomed_awaiting(&self, key: &InstanceKey) -> bool {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return false;
+        };
+        let Some(record) = self.instance_state.records.get(&id) else {
+            return false;
+        };
+        if record.state != InstanceLifecycle::Observed {
+            return false;
+        }
+        if self.retired.contains(record.caller) {
+            return false;
+        }
+        let Some(semantics) = self.instance_state.semantics.get(&id) else {
+            return false;
+        };
+        if semantics.authority_exhausted {
+            return false;
+        }
+        for negative in self.negatives_matching(
+            key.domain,
+            key.image.task_cookie,
+            key.image.exec_id,
+            Some(key.router.get()),
+            Some(semantics.module),
+        ) {
+            if negative.authority_exhausted || negative.retirement.is_some() {
+                return false;
+            }
+        }
+        semantics.feed.reseed_doomed_awaiting()
     }
 
     /// Whether this pass's pending grant for the admitted key would
@@ -271,7 +368,8 @@ impl CallerRegistry {
     ) -> bool {
         self.joint_grants.get(&input.key).is_some_and(|grant| {
             self.journal_linked()
-                && self.joint_reseed_eligible(&input.key)
+                && (self.joint_reseed_eligible(&input.key)
+                    || self.joint_doomed_awaiting(&input.key))
                 && self.reseed_session_healthy()
                 && feed.reselect_refusal(&grant.receipt).is_none()
         })
@@ -298,6 +396,7 @@ impl CallerRegistry {
         if self.instance_state.by_key.contains_key(&input.key)
             && !self.joint_upgrade_eligible(&input.key)
             && !self.joint_reseed_eligible(&input.key)
+            && !self.joint_doomed_awaiting(&input.key)
         {
             return Err(JointReceiptInstallRefusal::AlreadySelected);
         }
@@ -364,15 +463,31 @@ impl CallerRegistry {
     /// registration, even if a preparation caller chose the wrong sibling.
     pub(in crate::discovery::caller_registry) fn validate_joint_grants_staged(&mut self) {
         if self.joint_grants.is_empty() {
+            // The origin set tracks installed grants only: with no
+            // grants it must be empty too. A stale entry here is a
+            // sync leak that would regrow the per-pass walks with
+            // history, so fail loud instead of returning quiet.
+            debug_assert!(
+                self.origin_grant_keys.is_empty(),
+                "no grants implies no origin keys"
+            );
             return;
         }
-        for grant in self.joint_grants.values_mut() {
-            grant.application = None;
-        }
+        // A new epoch ages every stale application mark at once
+        // (no clear-all walk): only marks written below count.
+        self.validate_epoch = self.validate_epoch.saturating_add(1);
+        let epoch = self.validate_epoch;
         // A filtered grant for an already-registered key drops its
         // exempted original silently (neither S1Only-disposed nor
         // Joint-consumed). Name it, like any refused late birth.
         let mut dropped_registered: Vec<InstanceKey> = Vec::new();
+        // Drops stay sticky within the pass (a later staged row
+        // never resurrects a poisoned grant): collect them during
+        // the staged walk (which borrows `staged`) and remove with
+        // index sync afterwards.
+        let mut staged_drops: Vec<InstanceKey> = Vec::new();
+        #[cfg(test)]
+        self.note_registry_visits(self.staged.len());
         for (at, mutation) in self.staged.iter().enumerate() {
             let (key, caller, original) = match mutation {
                 Mutation::NoteInstance(input) => (&input.key, input.caller, None),
@@ -395,49 +510,78 @@ impl CallerRegistry {
                             caller,
                             original: None,
                         });
+                        grant.application_epoch = epoch;
                         true
                     }
-                    Some(registration) if registration < at && grant.application.is_some() => true,
+                    Some(registration)
+                        if registration < at
+                            && grant.application_epoch == epoch
+                            && grant.application.is_some() =>
+                    {
+                        true
+                    }
                     _ => false,
                 },
-                Some(original) => match grant.application.as_mut() {
-                    Some(application) if application.original.is_none() => {
-                        application.original = original;
-                        original == grant.origin
-                            && application.caller == caller
-                            && matches!(mutation, Mutation::ObserveInstanceSemantic(input)
-                                if grant.receipt.proof().matches_admitted(input))
+                Some(original) => {
+                    if grant.application_epoch != epoch {
+                        false
+                    } else {
+                        match grant.application.as_mut() {
+                            Some(application) if application.original.is_none() => {
+                                application.original = original;
+                                original == grant.origin
+                                    && application.caller == caller
+                                    && matches!(mutation, Mutation::ObserveInstanceSemantic(input)
+                                        if grant.receipt.proof().matches_admitted(input))
+                            }
+                            Some(_) => true,
+                            None => false,
+                        }
                     }
-                    Some(_) => true,
-                    None => false,
-                },
+                }
             };
             if !valid {
                 if self.instance_state.by_key.contains_key(key) {
                     dropped_registered.push(key.clone());
                 }
-                self.joint_grants.remove(key);
+                staged_drops.push(key.clone());
             }
         }
-        for (key, grant) in self.joint_grants.iter() {
-            if grant.origin.is_none() {
+        for key in staged_drops {
+            if self.joint_grants.remove(&key).is_some() {
+                self.index_grant_remove(Self::image_router_triple(&key));
+                self.origin_grant_keys.remove(&key);
+            }
+        }
+        // Origin grants live beside their staged row: the origin
+        // set (batch-bounded) replaces the whole-map sweep. Every
+        // surviving origin must have validated above, this epoch.
+        #[cfg(test)]
+        self.note_registry_visits(self.origin_grant_keys.len());
+        let mut unvalidated: Vec<InstanceKey> = Vec::new();
+        for key in self.origin_grant_keys.clone() {
+            let Some(grant) = self.joint_grants.get(&key) else {
+                debug_assert!(false, "the origin set tracks installed grants only");
                 continue;
-            }
-            let keep = grant.application.as_ref().is_some_and(|application| {
-                Some(application.registration) == grant.registration
-                    && application.original == grant.origin
-            });
-            if !keep && self.instance_state.by_key.contains_key(key) {
-                dropped_registered.push(key.clone());
-            }
-        }
-        self.joint_grants.retain(|_, grant| {
-            grant.origin.is_none()
-                || grant.application.as_ref().is_some_and(|application| {
+            };
+            let keep = grant.application_epoch == epoch
+                && grant.application.as_ref().is_some_and(|application| {
                     Some(application.registration) == grant.registration
                         && application.original == grant.origin
-                })
-        });
+                });
+            if !keep {
+                if self.instance_state.by_key.contains_key(&key) {
+                    dropped_registered.push(key.clone());
+                }
+                unvalidated.push(key);
+            }
+        }
+        for key in unvalidated {
+            if self.joint_grants.remove(&key).is_some() {
+                self.index_grant_remove(Self::image_router_triple(&key));
+                self.origin_grant_keys.remove(&key);
+            }
+        }
         for key in dropped_registered {
             if let Some(id) = self.instance_state.by_key.get(&key).copied()
                 && let Some(record) = self.instance_state.records.get(&id)
@@ -482,15 +626,38 @@ impl CallerRegistry {
             return false;
         };
         self.joint_grants.insert(
-            key,
+            key.clone(),
             PendingJointGrant {
                 receipt,
                 origin: None,
                 registration: None,
                 application: None,
+                application_epoch: 0,
                 _key_storage: storage,
             },
         );
+        self.index_grant_insert(Self::image_router_triple(&key));
+        true
+    }
+
+    /// Test-only stale-grant pose: mark an installed joint grant
+    /// with a scripted origin at a registration row, so the
+    /// registration plan reads it as a grant from an older window
+    /// whose staged row moved on (plan-level `SubjectMismatch`).
+    /// jut_retry poses the same state inside the module; this
+    /// exposes it to cross-module twins.
+    #[cfg(test)]
+    pub(crate) fn pose_joint_grant_stale_origin_for_test(
+        &mut self,
+        key: &InstanceKey,
+        registration: usize,
+    ) -> bool {
+        let Some(grant) = self.joint_grants.get_mut(key) else {
+            return false;
+        };
+        grant.origin = Some(CollectedCallOrigin::scripted(999));
+        grant.registration = Some(registration);
+        self.origin_grant_keys.insert(key.clone());
         true
     }
 
@@ -513,11 +680,69 @@ impl CallerRegistry {
         self.joint_feeds
     }
 
-    /// Take queued reseed images for fresh births, clearing the queue.
-    /// The Joint machine drains this after births to re-arm their
-    /// router retries.
+    /// Take queued reseed images for fresh births, clearing the queue
+    /// (tests only: the Births tail pops bounded work items instead).
+    #[cfg(test)]
     pub(crate) fn drain_joint_reseed_queue(&mut self) -> Vec<p11scope_ebpf_common::ImageIdentity> {
-        std::mem::take(&mut self.joint_reseed_queue)
+        for work in &self.joint_reseed_queue {
+            debug_assert!(
+                self.joint_reseed_queued
+                    .contains_key(&(work.image.task_cookie, work.image.exec_id)),
+                "every queued reseed image is membership-mirrored"
+            );
+        }
+        let drained = std::mem::take(&mut self.joint_reseed_queue);
+        self.joint_reseed_queued.clear();
+        drained.into_iter().map(|work| work.image).collect()
+    }
+
+    /// Push one reseed image as a fresh work item, mirroring its
+    /// membership key. The queue keeps pop order (duplicates stay
+    /// queued as their own items); the mirror counts them, so
+    /// duplicate checks probe instead of scanning the queue.
+    pub(super) fn push_joint_reseed(&mut self, image: p11scope_ebpf_common::ImageIdentity) {
+        *self
+            .joint_reseed_queued
+            .entry((image.task_cookie, image.exec_id))
+            .or_default() += 1;
+        self.joint_reseed_queue.push_back(ReseedWork::fresh(image));
+    }
+
+    /// Whether the image already waits in the reseed queue (queued or
+    /// partly processed): one probe, never a queue scan.
+    pub(super) fn joint_reseed_pending(&self, image: &p11scope_ebpf_common::ImageIdentity) -> bool {
+        self.joint_reseed_queued
+            .contains_key(&(image.task_cookie, image.exec_id))
+    }
+
+    /// Reseed work items waiting (queued or partly processed).
+    pub(crate) fn joint_reseed_waiting(&self) -> usize {
+        self.joint_reseed_queue.len()
+    }
+
+    /// Pop the next reseed work item for the Births tail. The item
+    /// stays membership-mirrored until [`Self::finish_joint_reseed`]
+    /// (a partly processed image goes back through
+    /// [`Self::requeue_joint_reseed_front`]).
+    pub(crate) fn pop_joint_reseed(&mut self) -> Option<ReseedWork> {
+        self.joint_reseed_queue.pop_front()
+    }
+
+    /// Put a partly processed reseed item back at the front with its
+    /// cursor: the next Births pass resumes it first.
+    pub(crate) fn requeue_joint_reseed_front(&mut self, work: ReseedWork) {
+        self.joint_reseed_queue.push_front(work);
+    }
+
+    /// Retire one finished reseed item from the membership mirror.
+    pub(crate) fn finish_joint_reseed(&mut self, image: p11scope_ebpf_common::ImageIdentity) {
+        let key = (image.task_cookie, image.exec_id);
+        if let Some(count) = self.joint_reseed_queued.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                self.joint_reseed_queued.remove(&key);
+            }
+        }
     }
 
     /// Queue reseed images for live Joint feeds. The machine calls
@@ -537,15 +762,77 @@ impl CallerRegistry {
     }
 
     /// Queue reseed images for feeds waiting on a rebirth: an ended
-    /// segment with drained staging and no watchdog trip. The machine
+    /// segment with drained staging and no watchdog trip, or a
+    /// fallback-doomed feed awaiting a mint whose staging never
+    /// drained (seals never cover a receiptless feed). The machine
     /// calls this every Births phase before draining: a birth refused
     /// on transient pressure retries instead of stranding the feed
     /// until the next void. Duplicates are skipped; offers stay
     /// rate-limited (one birth per image per quantum at most).
-    /// Bounded by the queue cap; the scan itself is bounded by the
-    /// registry limit. Returns how many images were queued.
+    /// Bounded by the queue cap. Each pass pops at most
+    /// [`RESEED_DRAIN_PER_PASS`] queued feeds and re-verifies the
+    /// arms at the pop: stale entries (retired feeds, applied
+    /// births, closed arms) drop, survivors re-queue to the back
+    /// (fair round-robin — still-awaiting feeds re-offer every
+    /// pass until a birth applies, exactly like the old scan).
+    /// Returns how many images were queued.
+    ///
+    /// [`RESEED_DRAIN_PER_PASS`]: super::RESEED_DRAIN_PER_PASS
     pub(crate) fn queue_reseed_for_awaiting_feeds(&mut self) -> usize {
-        self.queue_reseed_where(|record| record.feed.reseed_eligible())
+        let mut queued = 0usize;
+        // Snapshot the intake: re-queued survivors go to the back
+        // and wait for the next pass — otherwise one awaiting feed
+        // would burn the whole 64-entry budget re-popping itself.
+        let intake = self.reseed_queue.len().min(super::RESEED_DRAIN_PER_PASS);
+        for _ in 0..intake {
+            let Some(id) = self.reseed_queue.pop_front() else {
+                break;
+            };
+            #[cfg(test)]
+            self.note_registry_visits(1);
+            self.reseed_queued.remove(&id);
+            // Pop-verify: the arms may have closed since kindling
+            // (a birth applied, the watchdog tripped, the cooldown
+            // armed, the feed retired). Stale entries drop here.
+            let awaiting = self
+                .instance_state
+                .semantics
+                .get(&id)
+                .is_some_and(|record| {
+                    record.feed.reseed_eligible() || record.feed.reseed_doomed_awaiting()
+                });
+            if !awaiting {
+                continue;
+            }
+            let Some(record) = self.instance_state.records.get(&id) else {
+                continue;
+            };
+            let image = record.key.image;
+            // Survivors re-queue below: re-insert first so every
+            // exit below keeps the feed queued.
+            if self.reseed_queued.insert(id) {
+                self.reseed_queue.push_back(id);
+            }
+            if self.joint_reseed_pending(&image) {
+                continue;
+            }
+            if self.joint_reseed_queue.len() >= crate::discovery::instances::MAX_PENDING {
+                break;
+            }
+            self.push_joint_reseed(image);
+            queued += 1;
+        }
+        // Test-only differential (never a debug-wide scan on the
+        // Births path): the full-registry oracle below runs only
+        // under cfg(test), like the find_by_image differential.
+        #[cfg(test)]
+        {
+            debug_assert!(
+                self.reseed_coverage_holds(),
+                "every arms-open feed is reseed-queued (missed hook?)"
+            );
+        }
+        queued
     }
 
     /// Note one stuck pass on reseeded feeds (the commit lane re-armed
@@ -565,7 +852,12 @@ impl CallerRegistry {
                 continue;
             };
             let module = semantics.module;
-            if !semantics.feed.note_reseeded_stuck_pass(now_ns) {
+            // A stuck pass may bump the streak (no tick leg), arm the
+            // cooldown and bar (tick legs), and close the segment
+            // (reseed arms): sync the queues however the note lands.
+            let degraded = semantics.feed.note_reseeded_stuck_pass(now_ns);
+            self.note_feed_changed(*id);
+            if !degraded {
                 continue;
             }
             self.joint_feeds = self.joint_feeds.saturating_sub(1);

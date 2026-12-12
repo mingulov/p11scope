@@ -23,6 +23,9 @@ impl CallerRegistry {
         };
         let was_joint = record.feed.mode() == FeedMode::Joint;
         record.feed.pose_void_ended_for_test(fence);
+        // Poses simulate hooked production transitions: queue the
+        // work the pose kindled, so posed fixtures drain like live.
+        self.note_feed_changed(id);
         if !was_joint {
             return;
         }
@@ -36,7 +39,7 @@ impl CallerRegistry {
             return;
         };
         if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
-            self.joint_reseed_queue.push(image);
+            self.push_joint_reseed(image);
         }
     }
 
@@ -87,24 +90,28 @@ impl CallerRegistry {
         resumable: bool,
         receipt: crate::semantics_objects::journal::BootstrapReceipt,
     ) {
-        if let Some(id) = self.instance_state.by_key.get(key).copied()
-            && let Some(record) = self.instance_state.semantics.get_mut(&id)
-        {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return;
+        };
+        if let Some(record) = self.instance_state.semantics.get_mut(&id) {
             record
                 .feed
                 .pose_fallback_segment_for_test(resumable, receipt);
         }
+        self.note_feed_changed(id);
     }
 
     /// Tests-only stuck-bar pose for one applied key's feed, beside
     /// the fallback pose above.
     #[cfg(test)]
     pub(crate) fn pose_stuck_bar_for_test(&mut self, key: &InstanceKey) {
-        if let Some(id) = self.instance_state.by_key.get(key).copied()
-            && let Some(record) = self.instance_state.semantics.get_mut(&id)
-        {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return;
+        };
+        if let Some(record) = self.instance_state.semantics.get_mut(&id) {
             record.feed.pose_stuck_bar_for_test();
         }
+        self.note_feed_changed(id);
     }
 
     pub(crate) fn joint_staged_count(&self, target: &JointFeedTarget) -> Option<usize> {
@@ -249,6 +256,58 @@ impl CallerRegistry {
             .expect("registered feed")
             .feed
             .pose_mode_for_test(mode);
+        self.note_feed_changed(id);
+    }
+
+    /// Tests-only fallback-segment pose for one feed: S1Only with
+    /// the ended receipt kept (resumable or not), without retiring
+    /// anything — the stuck-backlog backstop twin poses shape B
+    /// directly, the doomed twin its open-armed sibling (driving a
+    /// real seal stall needs machine choreography).
+    #[cfg(test)]
+    pub(crate) fn pose_fallback_feed_for_test(
+        &mut self,
+        key: &InstanceKey,
+        resumable: bool,
+        receipt: crate::semantics_objects::journal::BootstrapReceipt,
+    ) {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return;
+        };
+        let Some(record) = self.instance_state.semantics.get_mut(&id) else {
+            return;
+        };
+        record
+            .feed
+            .pose_fallback_segment_for_test(resumable, receipt);
+        self.note_feed_changed(id);
+    }
+
+    /// Tests-only staged-head pose: push one head seals never
+    /// consume, for the stuck-backlog backstop twins (driving a
+    /// real seal stall needs machine choreography). No ledger
+    /// charge; disposal pends the release.
+    #[cfg(test)]
+    pub(crate) fn pose_staged_head_for_test(&mut self, key: &InstanceKey, position: u64) {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return;
+        };
+        let Some(record) = self.instance_state.semantics.get_mut(&id) else {
+            return;
+        };
+        record.feed.push_staged_head_for_test(
+            SemanticCall {
+                function: "C_Sign".into(),
+                ..SemanticCall::default()
+            },
+            EffectOrigin {
+                function: "C_Sign".into(),
+                session: 7,
+                ts_ns: 0,
+            },
+            position,
+        );
+        self.note_feed_changed(id);
     }
 
     /// Tests-only replay-frontier read: a late Joint selection must
@@ -261,6 +320,17 @@ impl CallerRegistry {
             .map(|record| record.feed.frontier_for_test())
     }
 
+    /// Tests-only backlog-stuck read: drain twins count per-feed
+    /// ticks through the stuck streak (first tick arms zero, each
+    /// further tick adds one).
+    #[cfg(test)]
+    pub(crate) fn backlog_head_stuck_for_test(&self, id: RegistryInstanceId) -> Option<u32> {
+        self.instance_state
+            .semantics
+            .get(&id)
+            .map(|record| record.feed.backlog_head_stuck())
+    }
+
     /// Tests-only staged-depth read: a retried failure must keep
     /// staging intact.
     #[cfg(test)]
@@ -269,6 +339,19 @@ impl CallerRegistry {
             .semantics
             .get(&id)
             .map(|record| record.feed.staged_len())
+    }
+
+    /// Tests-only pending-release read: the flush pin asserts a
+    /// tripped feed pends, then delivers on ledger contact.
+    #[cfg(test)]
+    pub(crate) fn feed_has_pending_releases_for_test(
+        &self,
+        id: RegistryInstanceId,
+    ) -> Option<bool> {
+        self.instance_state
+            .semantics
+            .get(&id)
+            .map(|record| record.feed.has_pending_releases_for_test())
     }
 
     /// Inspect accounting without granting publication authority.

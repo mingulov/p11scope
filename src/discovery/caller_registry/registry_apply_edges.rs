@@ -99,6 +99,7 @@ impl CallerRegistry {
                     .map_or(first_ns, |was| was.min(first_ns));
                 edge.coverage.witnessed_first_ns = Some(first);
                 self.witness_placement.edge += 1;
+                self.dirty_observe_pairs.insert((caller, id));
             }
             RowPlacement::NoMapping { key } => {
                 // The caller is identified; only its mapping is missing.

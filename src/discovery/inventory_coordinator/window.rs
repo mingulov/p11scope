@@ -211,7 +211,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.last_pass_decisions = decisions;
     }
 
-    /// Take queued reseed images for fresh births, clearing the queue.
+    /// Take queued reseed images for fresh births, clearing the queue
+    /// (tests only: the Births tail pops bounded work items).
+    #[cfg(test)]
     pub(crate) fn drain_joint_reseed_queue(&mut self) -> Vec<p11scope_ebpf_common::ImageIdentity> {
         self.registry.drain_joint_reseed_queue()
     }
@@ -228,8 +230,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.registry.queue_reseed_for_awaiting_feeds()
     }
 
-    /// Tick one quantum off every feed's stuck-degrade cooldown.
-    pub(crate) fn tick_reseed_cooldowns(&mut self) {
+    /// Tick one quantum off every queued feed's stuck-degrade
+    /// cooldown. Returns popped tick-queue entries.
+    pub(crate) fn tick_reseed_cooldowns(&mut self) -> usize {
         self.registry.tick_reseed_cooldowns()
     }
 

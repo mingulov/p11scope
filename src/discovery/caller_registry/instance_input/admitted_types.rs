@@ -53,6 +53,17 @@ impl AdmittedInstance {
             boundary: None,
         }
     }
+
+    /// Tests-only stamped registration (N1): like [`Self::scripted`]
+    /// but observed at `observed_ns`, for ordering pins.
+    pub(crate) fn scripted_at(key: InstanceKey, caller: CallerId, observed_ns: u64) -> Self {
+        Self {
+            key,
+            caller,
+            observed_ns,
+            boundary: None,
+        }
+    }
 }
 
 #[cfg(test)]

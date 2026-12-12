@@ -484,6 +484,21 @@ pub(crate) struct CallerRegistry {
     /// (no live grants), so every feed stays S1Only. Bounded by the
     /// instance limit.
     joint_grants: HashMap<instance_input::InstanceKey, instance_input::PendingJointGrant>,
+    /// Keys of origin-carrying grants (a subset of `joint_grants`,
+    /// batch-bounded: origins enter only beside their staged row
+    /// and leave at the same publish's validation). Validation and
+    /// the registration plan walk this set instead of the map.
+    origin_grant_keys: HashSet<instance_input::InstanceKey>,
+    /// Validation epoch: incremented once per grant validation;
+    /// a grant's application mark counts only when its epoch is
+    /// current (stale marks read as absent without a clear walk).
+    validate_epoch: u64,
+    /// Pending grants by (image cookie, image exec, router) (D3):
+    /// the re-offer eviction probe blocks on any mid-flight birth
+    /// for the image+routers, so it probes these counts instead of
+    /// scanning `joint_grants`. Maintained with the map at every
+    /// insert, remove and validate-retain (which rebuilds).
+    grant_by_image_router: HashMap<(u64, u64, crate::discovery::instances::InstanceId), usize>,
     joint_grant_allocation: instance_input::JointGrantTableAllocation,
     // The map and copied-key wrappers drop before retained bucket storage.
     joint_grant_storage: Option<crate::semantics_edge::resources::ResourceLease>,
@@ -505,6 +520,14 @@ pub(crate) struct CallerRegistry {
     /// observe real reads.
     #[cfg(test)]
     test_disposal_reads: std::cell::Cell<usize>,
+    /// Test-only registry visit meter: rows examined by
+    /// registry-map iterations (grants, queues, staging, gaps,
+    /// aggregates) on any path. Short-circuit scans bump the
+    /// collection length (an upper bound); the visit twins
+    /// (`jut_meter`) pose full walks so the bound reads exact.
+    /// Never authority; production builds compile it out.
+    #[cfg(test)]
+    test_registry_visits: std::cell::Cell<usize>,
     /// Current Joint-mode feeds; feeds may permanently fall back.
     joint_feeds: usize,
     /// Capture-lifetime accounting latch, set by a true Joint
@@ -525,7 +548,68 @@ pub(crate) struct CallerRegistry {
     /// queue here too (see `joint_take_reseed_spent`). Bounded;
     /// beyond the cap the feed stays S1Only with its deferred gap
     /// (no silent recovery).
-    joint_reseed_queue: Vec<p11scope_ebpf_common::ImageIdentity>,
+    /// Each entry is a work item: the image plus its resume cursor,
+    /// so the Births tail processes a bounded slice per pass and a
+    /// partly processed image resumes at the front.
+    joint_reseed_queue: VecDeque<instance_input::ReseedWork>,
+    /// Membership mirror of the reseed queue, keyed by
+    /// (task_cookie, exec_id) with the number of queued work items
+    /// for that image: the queue keeps pop order while duplicate
+    /// checks probe here instead of scanning the queue.
+    joint_reseed_queued: HashMap<(u64, u64), u32>,
+    /// Live (mapped, uncertain) edge counts per module,
+    /// maintained at every edge insert, mapping transition and
+    /// remove: module currency reads these instead of scanning
+    /// all edges per touched module.
+    module_mapping_counts: HashMap<ModuleId, (u32, u32)>,
+    /// Publication-pass clock for the per-edge rose marks: each
+    /// publication advances it once, expiring every stale mark
+    /// without a clearing sweep.
+    entry_pass: u64,
+    /// Births-phase tick work queue: feeds whose state a tick could
+    /// change ([`needs_tick`]), in kindling order. Kindling
+    /// transitions (staged push, cooldown arm, stuck pass, disposal)
+    /// push through [`note_tick_dirty`]; each Births pass drains at
+    /// most 64 entries, and a tick that proves boring drops the feed
+    /// until the next kindling. `tick_queued` dedupes membership so
+    /// a flood of kindlings cannot queue one feed twice. Replaces
+    /// the per-pass registry tick scan.
+    ///
+    /// [`needs_tick`]: crate::semantics_key_use::JointStaging::needs_tick
+    /// [`note_tick_dirty`]: CallerRegistry::note_tick_dirty
+    tick_queue: VecDeque<instance_input::RegistryInstanceId>,
+    tick_queued: HashSet<instance_input::RegistryInstanceId>,
+    /// Feeds with pending ledger releases (dedupe set beside it):
+    /// every mutation that can pend a release kindles its feed,
+    /// and the release flush drains the queue instead of walking
+    /// all feeds. Bounded by staged-plus-stride volume per pass.
+    release_queue: VecDeque<instance_input::RegistryInstanceId>,
+    release_queued: HashSet<instance_input::RegistryInstanceId>,
+    /// Min first-seen per (caller, module) pair over retained
+    /// instances, with the dirty pairs awaiting coverage
+    /// reconciliation. Maintained at instance insert/fold and at
+    /// edge entry/coverage writes; the reconcile drains the dirty
+    /// set instead of walking all instances per publish.
+    instance_first_observed: BTreeMap<(CallerId, ModuleId), u64>,
+    dirty_observe_pairs: BTreeSet<(CallerId, ModuleId)>,
+    /// Feeds awaiting a reseed birth ([`reseed_eligible`] or
+    /// [`reseed_doomed_awaiting`]), in kindling order. Maintained
+    /// by [`sync_reseed_membership`] at every segment/staging
+    /// transition plus a refresh on each tick-drain visit; each
+    /// Births pass pops at most 64 entries, re-verifies the arms,
+    /// queues one image per surviving feed, and re-queues the
+    /// survivor (like the old scan, still-awaiting feeds re-offer
+    /// every pass until a birth applies). FIFO order is fair
+    /// round-robin: every entry reaches the front. Stale entries
+    /// (retired feeds, applied births, closed arms) drop at
+    /// pop-verify. `reseed_queued` dedupes membership. Replaces
+    /// the per-pass registry reseed scan.
+    ///
+    /// [`reseed_eligible`]: crate::semantics_key_use::JointStaging::reseed_eligible
+    /// [`reseed_doomed_awaiting`]: crate::semantics_key_use::JointStaging::reseed_doomed_awaiting
+    /// [`sync_reseed_membership`]: CallerRegistry::sync_reseed_membership
+    reseed_queue: VecDeque<instance_input::RegistryInstanceId>,
+    reseed_queued: HashSet<instance_input::RegistryInstanceId>,
     /// Take-failure reseeds spent per image (task cookie, exec id):
     /// an unfenced take-failure fallback queues one reseed birth so
     /// the session recovers, but a persistently failing truth must
@@ -577,6 +661,26 @@ impl CallerRegistry {
     /// so either stage order preserves both budgets.
     fn push_gap_as(&mut self, gap: RegistryGap, terminal: bool, aggregate: bool) {
         self.push_gap_classified(gap, terminal, aggregate, GapClass::Loss);
+    }
+
+    /// [`Self::push_gap_as`] for `repeats` occurrences staged at once:
+    /// a retained row's repeat count grows by exactly `repeats`; a
+    /// suppressed identity counts once, like any suppressed row.
+    fn push_gap_repeated(
+        &mut self,
+        gap: RegistryGap,
+        terminal: bool,
+        aggregate: bool,
+        repeats: u64,
+    ) {
+        if repeats <= 1 {
+            self.push_gap_as(gap, terminal, aggregate);
+            return;
+        }
+        self.push_gap_as(gap.clone(), terminal, aggregate);
+        if let Some(&index) = self.gap_index.get(&gap) {
+            self.gap_repeats[index] = self.gap_repeats[index].saturating_add(repeats - 1);
+        }
     }
 
     /// [`Self::push_gap_as`] with the row's verdict class. A repeat

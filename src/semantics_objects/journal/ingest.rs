@@ -453,6 +453,9 @@ pub(crate) struct JointReentryCounts {
     /// alone would refuse (a capable-grounded doom, a permanent
     /// taint) or could not reach past an image taint.
     pub(crate) quarantine_ends: u64,
+    /// Successors minted on uses quorum (no establishing proof):
+    /// uses-only bindings whose keys all died.
+    pub(crate) uses_quorums: u64,
 }
 
 /// Diagnostic-only Joint void telemetry (Task 0): where stream breaks
@@ -1824,10 +1827,12 @@ impl JournalAdapter {
             }
             _ => {}
         }
+        // Budget pressure evidences its window (a void past it lifts
+        // the taint): only genuine contradictions taint permanently.
         if !self.floors.contains_key(&begin.thread())
             && self.floors.len() >= self.limits.thread_floors
         {
-            let evidence = self.contradiction_evidence(key);
+            let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
                 image,
                 TaintCause::Contradiction(JournalContradiction::FloorExhausted),
@@ -1838,7 +1843,7 @@ impl JournalAdapter {
         if !self.physical_return_floors.contains_key(&begin.pid_tgid())
             && self.physical_return_floors.len() >= self.limits.thread_floors
         {
-            let evidence = self.contradiction_evidence(key);
+            let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
                 image,
                 TaintCause::Contradiction(JournalContradiction::FloorExhausted),
@@ -1918,7 +1923,10 @@ impl JournalAdapter {
     ) -> JournalDisposition {
         if self.refused.len() >= self.limits.refused_begins {
             let key = (begin.thread(), begin.sequence());
-            let evidence = self.contradiction_evidence(key);
+            // Budget pressure evidences its window (a void past it
+            // lifts the taint): only genuine contradictions taint
+            // permanently.
+            let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
                 image,
                 TaintCause::Contradiction(JournalContradiction::RefusedOverflow),
@@ -2293,12 +2301,18 @@ impl JournalAdapter {
     /// Diagnostic-only Joint re-entry counts: the run-global
     /// re-entry events. Counts only; instrumentation only, never
     /// authority.
+    /// Current fallback pass clock (diagnostic row ordinals).
+    pub(crate) fn fallback_pass_clock(&self) -> u64 {
+        self.fallback_pass
+    }
+
     pub(crate) fn joint_reentry_counts(&self) -> JointReentryCounts {
         JointReentryCounts {
             sibling_binds: self.reentry_sibling_binds,
             incarnations: self.reentry_incarnations,
             taint_lifts: self.reentry_taint_lifts,
             quarantine_ends: self.reentry_quarantine_ends,
+            uses_quorums: self.reentry_uses_quorums,
         }
     }
 
@@ -2307,6 +2321,7 @@ impl JournalAdapter {
         self.reentry_incarnations = carried.incarnations;
         self.reentry_taint_lifts = carried.taint_lifts;
         self.reentry_quarantine_ends = carried.quarantine_ends;
+        self.reentry_uses_quorums = carried.uses_quorums;
     }
 
     pub(crate) fn carry_joint_void_counts(&mut self, carried: &JointVoidCounts) {

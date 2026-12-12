@@ -49,6 +49,7 @@ use crate::discovery::caller_registry::{
     RegistryLimits, ScopedOwnerProof, TERMINAL_GAP_RESERVE, UnboundExe, UnboundImage,
     UnknownReason, UseCoverage,
 };
+pub(crate) use crate::discovery::caller_registry::{JointFrameEvidence, RegistryJointPhase};
 use crate::discovery::inventory_attach_set::{
     AbsorbOutcome, AttachModuleKey, AttachObjectId, AttachVerdict, DecisionLog, ENDPOINT_RESOURCE,
     EndpointId, InventoryAttachSet, MEMBERSHIP_RESOURCE, ModuleMembers, TargetDelta,
@@ -173,6 +174,60 @@ struct PublicationCompletion {
     events: Vec<CallerEvent>,
     admitted: usize,
     scan_callers: usize,
+}
+
+/// The abandoning caller's frame, classified against the retained
+/// phase: none, the phase's own original, or a frame of some other
+/// publication. Each variant owns its frame, so the abandon's match
+/// names every case and needs no catch-all.
+enum JointFrameSource {
+    Missing,
+    Matching(crate::semantics_objects::journal::joint_audit::IngestedJointQuantum),
+    Foreign(crate::semantics_objects::journal::joint_audit::IngestedJointQuantum),
+}
+
+impl JointFrameSource {
+    fn evidence(&self) -> JointFrameEvidence {
+        match self {
+            JointFrameSource::Missing => JointFrameEvidence::Missing,
+            JointFrameSource::Matching(_) => JointFrameEvidence::Matching,
+            JointFrameSource::Foreign(_) => JointFrameEvidence::Foreign,
+        }
+    }
+}
+
+/// The standing Joint publication: whether the coordinator holds the
+/// publication context, and the registry half's phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JointPublicationPhase {
+    pub(crate) context: bool,
+    pub(crate) registry: RegistryJointPhase,
+}
+
+/// What one abandon did, by arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JointAbandonOutcome {
+    /// Nothing was pending.
+    NothingPending,
+    /// Only the coordinator's publication context stood; released.
+    ContextReleased,
+    /// An unapplied registry phase; cancelled.
+    CancelledUnapplied,
+    /// An applied, target-bound phase finished through its own
+    /// original frame's abandon disposal.
+    FinishedThroughFrame,
+    /// An applied phase finished from the registry's own record.
+    FinishedFromRecord,
+}
+
+/// The typed record of one abandon: the phase it met, the frame it
+/// was handed, whether a lane resolved stranded batches, and the arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JointAbandonRecord {
+    pub(crate) phase: JointPublicationPhase,
+    pub(crate) evidence: JointFrameEvidence,
+    pub(crate) lane_owned: bool,
+    pub(crate) outcome: JointAbandonOutcome,
 }
 
 struct PendingJointPublication {
@@ -634,6 +689,12 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// hold's two trip arms are pinned through it.
     #[cfg(test)]
     joint_watchdog_notes: u64,
+    /// One-shot forced prepare refusal (test pose): arms one of the
+    /// unposeable-triggers gates (duplicate association, capacity
+    /// count/bytes overflow) so its variant, funnel field and
+    /// terminal row pin end-to-end. Cleared when the gate fires.
+    #[cfg(test)]
+    test_force_prepare_refusal: Option<semantics::ForcePrepareRefusal>,
     /// Whether the run's first kept Joint hold error came from a typed
     /// no-progress overload trip (the finish or audit watchdog): the
     /// only Joint stop the terminal fold may degrade to counted gaps.
@@ -856,6 +917,36 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// Births installed this run (diagnostics): the association's
     /// installed dispositions accumulated. Saturating.
     joint_births_installed: u64,
+    /// Consecutive declined deferred-birth re-offers per observed
+    /// (image, file) key, as `(task_cookie, exec_id, file_slot)`:
+    /// a protected feed reaching MAX_BIRTH_DECLINES_PER_KEY (joint
+    /// birth module) never recovers on re-arm retries (the joint
+    /// wedge), so the lane evicts it like a stranded row when
+    /// eviction is structurally safe. Cleared when the key installs
+    /// (an evict that never installs fails fast to final exhausted
+    /// instead of re-earning grace). Only registered keys decline
+    /// (protection needs a record), so entries accrue only for
+    /// declining registered keys — bounded by the records limit,
+    /// tiny in practice (wedge callers). u32 (fix2): the streak
+    /// ordinals the ttl_exhausted row, so u8 saturated at 255 and
+    /// coalesced every later row of a forever wedge; u32 keeps rows
+    /// fresh past any run (saturation at 2^32-1 passes is
+    /// unreachable: one streak increment per Births pass).
+    birth_decline_streak: HashMap<(u64, u64, u32), u32>,
+    /// Deferred birth re-offers the Births tail has not executed
+    /// yet, in decision order: each pass executes a bounded share
+    /// (see [`semantics::BIRTHS_TAIL_UNITS_PER_PASS`]). Bounded by
+    /// the pending cap; past it a re-offer lands its original
+    /// refusal final, exactly like a lane that cannot re-offer.
+    births_reoffer_queue: VecDeque<semantics::BirthReoffer>,
+    /// The last Births tail pass's typed accounting (tests read it
+    /// instead of log text).
+    #[cfg(test)]
+    last_births_tail: Option<semantics::BirthsTailPass>,
+    /// Consecutive-pass Births loss-window tracker (r17): every
+    /// unattributed stretch lands timestamped typed rows (cadence +
+    /// flush), never coalesced repeats alone.
+    joint_loss_window: semantics::JointLossWindow,
     #[cfg(test)]
     refuse_joint_finish_publication_once: bool,
     /// Optional hints retain only their own identity-qualified source state.
@@ -2453,6 +2544,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             engine_collected_finish_calls: 0,
             #[cfg(test)]
             joint_watchdog_notes: 0,
+            #[cfg(test)]
+            test_force_prepare_refusal: None,
             joint_first_overload: false,
             semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
             scan_mint_requested: false,
@@ -2504,6 +2597,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             joint_first_rearm_seen: false,
             joint_birth_funnel: semantics::JointBirthFunnel::default(),
             joint_births_installed: 0,
+            birth_decline_streak: HashMap::new(),
+            births_reoffer_queue: VecDeque::new(),
+            #[cfg(test)]
+            last_births_tail: None,
+            joint_loss_window: semantics::JointLossWindow::default(),
             #[cfg(test)]
             refuse_joint_finish_publication_once: false,
             caller_metadata: None,

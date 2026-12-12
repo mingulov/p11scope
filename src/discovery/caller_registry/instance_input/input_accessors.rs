@@ -9,6 +9,10 @@ impl CallerRegistry {
     /// The byte pool and these counts cover both legacy and instance reducers.
     pub(crate) fn semantic_resource_occupancy(&self) -> crate::semantics_edge::S1Occupancy {
         let mut total = crate::semantics_edge::S1Occupancy::default();
+        #[cfg(test)]
+        self.note_registry_visits(self.edges.len());
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
         for reducer in self
             .edges
             .values()
@@ -41,7 +45,27 @@ impl CallerRegistry {
     }
 
     pub(crate) fn instances(&self) -> impl Iterator<Item = &InstanceRecord> {
+        // Lazy: bumps the full length at construction (an upper
+        // bound when the caller stops early).
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.records.len());
         self.instance_state.records.values()
+    }
+
+    /// Unmetered full-scan minima for the coverage differential:
+    /// pole-for-pole the pre-dirty-queue reconcile scan, without
+    /// tripping the visit meter the twins assert on.
+    #[cfg(test)]
+    pub(crate) fn reference_observe_minima_for_test(
+        &self,
+    ) -> std::collections::BTreeMap<(CallerId, ModuleId), u64> {
+        let mut full = std::collections::BTreeMap::<(CallerId, ModuleId), u64>::new();
+        for instance in self.instance_state.records.values() {
+            full.entry((instance.caller, instance.module))
+                .and_modify(|first| *first = (*first).min(instance.first_seen_ns))
+                .or_insert(instance.first_seen_ns);
+        }
+        full
     }
 
     /// Keymeta Task 7 instance attribution (spec §17.5): the proved
@@ -69,6 +93,8 @@ impl CallerRegistry {
         domain: NativeDomainId,
         image: ImageIdentity,
     ) -> Vec<(u64, RegistryInstanceId, ModuleId)> {
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.records.len());
         self.instance_state
             .records
             .values()
@@ -77,6 +103,10 @@ impl CallerRegistry {
             .collect()
     }
     pub(crate) fn instance_semantic_edges(&self) -> impl Iterator<Item = &InstanceSemanticRecord> {
+        // Lazy: bumps the full length at construction (an upper
+        // bound when the caller stops early).
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
         self.instance_state.semantics.values()
     }
     pub(crate) fn instance_limit(&self) -> usize {
@@ -128,6 +158,10 @@ impl CallerRegistry {
         self.instance_state.negative_exhausted
     }
     pub(crate) fn instance_semantic_unknown_edges(&self) -> usize {
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len());
         let live = self
             .instance_state
             .semantics
@@ -239,6 +273,8 @@ impl CallerRegistry {
         // creates the edge. Scans the staged prefix only when the
         // drained state lacks the piece; allocates nothing.
         let staged_mapping = |caller: Option<CallerId>| {
+            #[cfg(test)]
+            self.note_registry_visits(at);
             self.staged[..at].iter().any(|mutation| {
                 matches!(mutation, Mutation::NoteMapping { caller: noted, info, .. }
                     if info.key == input.key.module
@@ -262,17 +298,14 @@ impl CallerRegistry {
         // Module and Exact name a drained module id, which a
         // module the drain has not created yet cannot have (ids
         // are never reused).
-        for negative in &self.instance_state.negatives {
-            let blocked = match module {
-                Some(module) => negative.matches(&input.key, module),
-                None => {
-                    matches!(
-                        negative.kind,
-                        NegativeKind::Domain | NegativeKind::Task | NegativeKind::Image
-                    ) && negative.matches(&input.key, ModuleId(0))
-                }
-            };
-            if blocked && (negative.authority_exhausted || negative.retirement.is_some()) {
+        for negative in self.negatives_matching(
+            input.key.domain,
+            input.key.image.task_cookie,
+            input.key.image.exec_id,
+            Some(input.key.router.get()),
+            module,
+        ) {
+            if negative.authority_exhausted || negative.retirement.is_some() {
                 return false;
             }
         }

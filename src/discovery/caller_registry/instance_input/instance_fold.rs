@@ -78,6 +78,7 @@ impl CallerRegistry {
         }
         let record = self.instance_state.records.remove(&id)?;
         self.instance_state.by_key.remove(&record.key);
+        self.index_key_remove(&record.key, id);
         if let Some(members) = self
             .instance_state
             .pairs
@@ -90,6 +91,33 @@ impl CallerRegistry {
                     .remove(&(record.caller, record.module));
             }
         }
+        let pair = (record.caller, record.module);
+        match self.instance_state.pairs.get(&pair) {
+            Some(members) => {
+                #[cfg(test)]
+                self.note_instance_visits(members.len());
+                let min = members
+                    .iter()
+                    .filter_map(|member| {
+                        self.instance_state
+                            .records
+                            .get(member)
+                            .map(|row| row.first_seen_ns)
+                    })
+                    .min();
+                // Members hold records (both maintained at insert
+                // and fold), so a non-empty bucket always has a
+                // floor; the emptied pair drops below.
+                debug_assert!(min.is_some(), "pair members hold their records");
+                if let Some(first) = min {
+                    self.instance_first_observed.insert(pair, first);
+                }
+            }
+            None => {
+                self.instance_first_observed.remove(&pair);
+            }
+        }
+        self.dirty_observe_pairs.insert(pair);
         let semantic = self.instance_state.semantics.remove(&id);
         if semantic.as_ref().is_some_and(|row| row.semantics.is_some()) {
             debug_assert!(self.instance_state.occupied > 0);
@@ -202,18 +230,21 @@ impl CallerRegistry {
         let mut boundary = boundary.map(|p| p.ordinal);
         let mut reasons = 0u32;
         let mut permanent = None;
-        for negative in &self.instance_state.negatives {
-            if negative.matches_router_opt(domain, image, router, module) {
-                if negative.barrier != 0 {
-                    boundary =
-                        Some(boundary.map_or(negative.barrier, |old| old.max(negative.barrier)));
-                }
-                reasons |= negative.reasons;
-                if negative.authority_exhausted {
-                    permanent = Some(InstanceReason::AuthorityExhausted);
-                } else if let Some(reason) = negative.retirement {
-                    permanent = Some(reason);
-                }
+        for negative in self.negatives_matching(
+            domain,
+            image.task_cookie,
+            image.exec_id,
+            router.map(|router| router.get()),
+            Some(module),
+        ) {
+            if negative.barrier != 0 {
+                boundary = Some(boundary.map_or(negative.barrier, |old| old.max(negative.barrier)));
+            }
+            reasons |= negative.reasons;
+            if negative.authority_exhausted {
+                permanent = Some(InstanceReason::AuthorityExhausted);
+            } else if let Some(reason) = negative.retirement {
+                permanent = Some(reason);
             }
         }
         if let Some(reason) = permanent {

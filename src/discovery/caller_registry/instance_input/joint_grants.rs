@@ -38,6 +38,10 @@ impl CallerRegistry {
         let mut selected: Option<&ModuleKey> = None;
         // Positive catalog rows remain subject to ALL original prefix
         // negatives below; no first-positive/first-alias selection.
+        // The caller-range walk below can return early, so count its
+        // upper bound up front (like the staged-prefix bump below).
+        #[cfg(test)]
+        self.note_registry_visits(self.edges_of(binding.caller()).count());
         for edge in self.edges_of(binding.caller()) {
             let module = self.modules.get(&edge.module)?;
             if edge.mapping != MappingState::Mapped || !names_object(&module.key) {
@@ -52,6 +56,8 @@ impl CallerRegistry {
             }
             selected = Some(&module.key);
         }
+        #[cfg(test)]
+        self.note_registry_visits(end);
         for row in &self.staged[..end] {
             match row {
                 Mutation::NoteMapping {
@@ -104,6 +110,10 @@ pub(in crate::discovery::caller_registry) struct PendingJointGrant {
     pub(super) origin: Option<CollectedCallOrigin>,
     pub(super) registration: Option<usize>,
     pub(super) application: Option<JointGrantApplication>,
+    /// Validate epoch that wrote `application`: only the current
+    /// epoch's marks count (stale marks read as absent, so no
+    /// clear-all walk is needed per publish).
+    pub(super) application_epoch: u64,
     pub(super) _key_storage: ResourceLease,
 }
 /// Exact original associations re-read from the actual staged publication.
@@ -224,22 +234,35 @@ impl JointRegistrationPlan<'_> {
         // An untouched registered row holds its slot already: its
         // first call's birth selects Joint in place instead of
         // minting, so the fits gate admits it without new capacity.
-        // Any other row that fits nowhere and can no longer
-        // upgrade refuses Capacity here: an unheld row past the
-        // table limit is genuine capacity pressure, while an
+        // A doomed-awaiting row likewise needs no new slot: the drain
+        // reseeds Joint in place (disposing its backlog first,
+        // counted). Any other row that fits nowhere and can no
+        // longer upgrade refuses Capacity here: an unheld row past
+        // the table limit is genuine capacity pressure, while an
         // S1Only-held drained row that can neither upgrade nor reseed
         // could never consume the grant its late birth would reserve —
         // its birth defers for a bounded re-offer instead.
         if !fits
             && !self.registry.joint_upgrade_eligible(&input.key)
             && !self.registry.joint_reseed_eligible(&input.key)
+            && !self.registry.joint_doomed_awaiting(&input.key)
         {
             // Latch genuine capacity walls only: a held row refuses
             // for drain state (it needs no slot), so it must not
             // occupy the first-arm diagnostic slot and mask a later
-            // real capacity arm.
+            // real capacity arm. Held rows stash their upgrade-block
+            // reason instead (distinct values rowed once each at the
+            // coordinator): diagnostics only, never authority, and
+            // never a staged mutation mid-plan (the plan validates
+            // staged lengths).
             if !self.registry.instance_state.by_key.contains_key(&input.key) {
                 self.registry.latch_birth_capacity("fits");
+            } else {
+                let blocker = self
+                    .registry
+                    .joint_upgrade_block(&input.key)
+                    .unwrap_or_else(|| "joint_birth_unknown".into());
+                self.registry.instance_state.held_capacity_blocker = Some(blocker);
             }
             return Err(JointReceiptInstallRefusal::Capacity);
         }
@@ -308,6 +331,18 @@ impl crate::discovery::caller_registry::CallerRegistry {
     /// (diagnostics).
     pub(crate) fn first_birth_capacity(&self) -> Option<BirthCapacityLatch> {
         self.instance_state.first_birth_capacity
+    }
+
+    /// Take the latest held-row `Capacity` blocker stashed by the
+    /// fits arm when it differs from the last rowed value
+    /// (distinct-value bound; diagnostics only, never authority).
+    pub(crate) fn take_held_capacity_blocker_if_new(&mut self) -> Option<String> {
+        let latest = self.instance_state.held_capacity_blocker.clone()?;
+        if self.instance_state.held_capacity_blocker_rowed.as_ref() == Some(&latest) {
+            return None;
+        }
+        self.instance_state.held_capacity_blocker_rowed = Some(latest.clone());
+        Some(latest)
     }
 }
 

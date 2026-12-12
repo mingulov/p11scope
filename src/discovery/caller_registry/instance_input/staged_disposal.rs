@@ -9,10 +9,24 @@ impl CallerRegistry {
     /// staged calls no seal will now settle count once as
     /// `watchdog_no_progress` at publication. Idempotent per feed.
     pub(crate) fn note_joint_watchdog_trip(&mut self) {
-        for record in self.instance_state.semantics.values_mut() {
-            if record.feed.note_watchdog_trip() {
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
+        // The trip pends whenever it takes staging out (any
+        // mode), while only a Joint feed leaves Joint mode: kindle
+        // the flush on staged depth, count the mode exit separately.
+        let mut kindled: Vec<RegistryInstanceId> = Vec::new();
+        for (id, record) in self.instance_state.semantics.iter_mut() {
+            let had_staged = record.feed.staged_len() > 0;
+            let was_joint = record.feed.note_watchdog_trip();
+            if was_joint {
                 self.joint_feeds = self.joint_feeds.saturating_sub(1);
             }
+            if was_joint || had_staged {
+                kindled.push(*id);
+            }
+        }
+        for id in kindled {
+            self.note_release_pending(id);
         }
     }
 
@@ -53,6 +67,8 @@ impl CallerRegistry {
     /// clean pass also ticks the reseed health gate up toward its
     /// window (saturating: healthy stays healthy).
     pub(crate) fn reset_quantum_touched_feeds(&mut self) {
+        #[cfg(test)]
+        self.note_registry_visits(self.quantum_touched_feeds.len());
         self.quantum_touched_feeds.clear();
         self.passes_since_session_abandon = self
             .passes_since_session_abandon
@@ -132,6 +148,9 @@ impl CallerRegistry {
                 record.feed.drop_abandoned_staged(ledger);
             }
             debug_assert_eq!(record.feed.staged_len(), 0);
+            // The discard drained staging on a possibly-ended feed:
+            // reseed arms may have opened while the tick visit lags.
+            self.note_feed_changed(*id);
             calls = calls.saturating_add(depth as u64);
             feeds = feeds.saturating_add(1);
             stuck.push(*id);
@@ -266,6 +285,7 @@ impl CallerRegistry {
             self.staged_disposal_pending(),
             "the pose leaves a disposal pending"
         );
+        self.note_feed_changed(id);
         id
     }
 
@@ -368,6 +388,10 @@ impl CallerRegistry {
                 }
                 cursor.current = None;
                 cursor.done_upto = Some(id);
+                // The feed's disposal completed: its staging
+                // drained, which may have kindled reseed
+                // eligibility while its tick visit lags behind.
+                self.note_feed_changed(id);
                 continue;
             }
             if !gate.try_charge() {

@@ -24,8 +24,8 @@ pub(crate) use joint::{
 #[cfg(test)]
 pub(crate) use joint::{
     JointMachineIo, JointNativeIo, JointOverloadCause, LiveJointMachine, MAX_UNPAID_VOID_YIELDS,
-    StagingDetail, bind_collected_semantic_callers, with_joint_commit_io_for_births_test,
-    with_joint_commit_io_for_test,
+    StagingDetail, bind_collected_semantic_callers, scripted_finish_completes_posed_for_test,
+    with_joint_commit_io_for_births_test, with_joint_commit_io_for_test,
 };
 
 use crate::attach::capture::NativeDomainId;
@@ -1455,6 +1455,11 @@ pub(crate) struct AttestedSemanticLane {
     /// stays lane-level and real (`note_shed_calls`).
     #[cfg(test)]
     scripted_stop_counts: Option<ScriptedStopCounts>,
+    /// Tests-only posed router tally of retry arms refused at the
+    /// cap: substituted lanes carry no live capture, so the stop
+    /// drain would read zero without this.
+    #[cfg(test)]
+    scripted_retry_unarmed: u64,
     /// Tests-only mirror of the live lane's admission-deferral
     /// counters: substituted lanes count refresh reports through the
     /// same counting entry into these, so the counting-site wiring
@@ -2327,11 +2332,12 @@ pub(crate) fn joint_reentry_line(
     incarnations: u64,
     taint_lifts: u64,
     quarantine_ends: u64,
+    uses_quorums: u64,
 ) -> String {
     format!(
         "p11scope: joint re-entry: sibling_binds={sibling_binds} \
          incarnations={incarnations} taint_lifts={taint_lifts} \
-         quarantine_ends={quarantine_ends}"
+         quarantine_ends={quarantine_ends} uses_quorums={uses_quorums}"
     )
 }
 
@@ -2360,7 +2366,8 @@ pub(crate) fn joint_birth_funnel_line(
          storage_refused={} s1_finalize={} dropped_ended_domain={} \
          dropped_foreign_session={} dropped_backpressure={} dropped_no_lane={} \
          dropped_abandoned={} undecided_at_finish={} resource_ledger={} resource_table={} \
-         reoffer_armed={} reoffer_exhausted={} reoffer_declined={} oversized={oversized} \
+         reoffer_armed={} reoffer_exhausted={} reoffer_declined={} reoffer_ttl_exhausted={} \
+         reoffer_oversized={} retry_unarmed_at_cap={} rearm_unarmed={} oversized={oversized} \
          stash_shed={stashed} merge_refused={merge_refused}",
         funnel.unlinked,
         funnel.prepare_owner,
@@ -2385,6 +2392,10 @@ pub(crate) fn joint_birth_funnel_line(
         funnel.reoffer_armed,
         funnel.reoffer_exhausted,
         funnel.reoffer_declined,
+        funnel.reoffer_ttl_exhausted,
+        funnel.reoffer_oversized,
+        funnel.retry_unarmed_at_cap,
+        funnel.rearm_unarmed,
     )
 }
 
@@ -2841,6 +2852,8 @@ impl AttestedSemanticLane {
             #[cfg(test)]
             scripted_stop_counts: None,
             #[cfg(test)]
+            scripted_retry_unarmed: 0,
+            #[cfg(test)]
             test_admission_refusals: AdmissionRefusalLedger::default(),
             #[cfg(test)]
             test_scan_refusals: 0,
@@ -2885,17 +2898,12 @@ impl AttestedSemanticLane {
         }
     }
 
-    /// Re-arm the birth retry for every observed file of one voided
-    /// image on the live capture's router. Only the Joint machine
-    /// calls this, for the coordinator's reseed queue. A shell lane
-    /// has no capture and re-arms nothing. Returns how many keys
-    /// re-armed.
-    pub(crate) fn rearm_image_for_reseed(&mut self, image: ImageIdentity) -> usize {
-        #[cfg(test)]
-        self.reseed_rearm_calls.push(image);
-        self.live
-            .as_mut()
-            .map_or(0, |live| live.capture.rearm_image_for_reseed(image))
+    /// Log the images whose reseed re-arm the Births tail opened this
+    /// step (tests only; a shell lane logs them too, re-arming
+    /// nothing).
+    #[cfg(test)]
+    pub(crate) fn note_reseed_rearms_for_test(&mut self, images: &[ImageIdentity]) {
+        self.reseed_rearm_calls.extend_from_slice(images);
     }
 
     /// Tests-only reseed wiring log: every image the Joint machine
@@ -3033,6 +3041,26 @@ impl AttestedSemanticLane {
     /// re-offers nothing).
     pub(crate) fn live_capture_mut(&mut self) -> Option<&mut SemanticCapture> {
         self.live.as_deref_mut().map(|live| &mut live.capture)
+    }
+
+    /// Take the live router's undisclosed tally of retry arms the
+    /// full table refused (see `InstanceRouter::arm_birth_retry`).
+    /// Zero for a shell lane. The stop disclosure and the final
+    /// dispatcher drain it, so a refusal no later Births pass took
+    /// still reaches the funnel and the report.
+    pub(crate) fn take_retry_unarmed_at_cap(&mut self) -> u64 {
+        #[cfg(test)]
+        if self.test_io.is_some() {
+            return std::mem::take(&mut self.scripted_retry_unarmed);
+        }
+        self.live_capture_mut()
+            .map_or(0, |capture| capture.take_retry_unarmed_at_cap())
+    }
+
+    /// Pose refused retry arms on a substituted lane (tests only).
+    #[cfg(test)]
+    pub(crate) fn pose_retry_unarmed_for_test(&mut self, unarmed: u64) {
+        self.scripted_retry_unarmed = self.scripted_retry_unarmed.saturating_add(unarmed);
     }
 
     /// Lane-stash pending floor for the finalizer's disposition: the
@@ -3212,6 +3240,8 @@ impl AttestedSemanticLane {
             finish_poll_calls: 0,
             #[cfg(test)]
             scripted_stop_counts: None,
+            #[cfg(test)]
+            scripted_retry_unarmed: 0,
             #[cfg(test)]
             test_admission_refusals: AdmissionRefusalLedger::default(),
             #[cfg(test)]

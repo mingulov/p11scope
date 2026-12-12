@@ -59,6 +59,8 @@ impl CallerRegistry {
                 // exit-only cause, now or later.
                 self.counted_generic_loss = true;
                 self.counted_clean_exit = false;
+                #[cfg(test)]
+                self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
                     if let Some(state) = edge.semantics.as_mut() {
                         state.invalidate();
@@ -85,6 +87,8 @@ impl CallerRegistry {
                 // exit-only cause, now or later.
                 self.counted_generic_loss = true;
                 self.counted_clean_exit = false;
+                #[cfg(test)]
+                self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
                     // A failed or skipped count re-read leaves every
                     // counted column a lower bound: observed counts
@@ -111,6 +115,8 @@ impl CallerRegistry {
                 self.counted_loss = true;
                 self.counted_generic_loss = true;
                 self.counted_clean_exit = false;
+                #[cfg(test)]
+                self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
                     // The capture scope went unproven: bound-pair growth
                     // stages nothing more (pending first-sight installs
@@ -132,6 +138,8 @@ impl CallerRegistry {
                     self.counted_clean_exit = true;
                 }
                 self.counted_loss = true;
+                #[cfg(test)]
+                self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
                     // The PID target exited cleanly: the count ran
                     // until the exit and is a lower bound. An edge
@@ -156,6 +164,9 @@ impl CallerRegistry {
                         .witnessed_first_ns
                         .map_or(first_ns, |was| was.min(first_ns));
                     edge.coverage.witnessed_first_ns = Some(first);
+                }
+                if let Some(id) = self.modules_by_key.get(&module).copied() {
+                    self.dirty_observe_pairs.insert((caller, id));
                 }
             }
             Mutation::NoteBoundWitness {
@@ -192,6 +203,8 @@ impl CallerRegistry {
             } => {
                 // A key no module holds names no edge (`Some(None)`).
                 let module = module.map(|key| self.modules_by_key.get(&key).copied());
+                #[cfg(test)]
+                self.note_registry_visits(self.edges.len());
                 for ((_, id), edge) in self.edges.range_mut((caller, ModuleId(0))..) {
                     if edge.caller != caller {
                         break;
@@ -244,6 +257,8 @@ impl CallerRegistry {
             }
             Mutation::NotePairsUncounted { reason, at_ns } => {
                 let mut demoted = 0usize;
+                #[cfg(test)]
+                self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
                     // An interval frozen before the evidence stands.
                     if matches!(edge.coverage.watch, Watch::Watching { until_ns, .. }
@@ -271,6 +286,8 @@ impl CallerRegistry {
             Mutation::EndWatches { reason, at_ns } => {
                 if self.watches_ended_ns.is_none() {
                     self.watches_ended_ns = Some(at_ns);
+                    #[cfg(test)]
+                    self.note_registry_visits(self.edges.len());
                     for edge in self.edges.values_mut() {
                         if let Watch::Watching {
                             since_ns,
@@ -304,6 +321,8 @@ impl CallerRegistry {
                         .map_or(restart, |last| last.max(restart)),
                 );
                 let mut demoted = 0usize;
+                #[cfg(test)]
+                self.note_registry_visits(self.edges.len());
                 for edge in self.edges.values_mut() {
                     // An interval frozen before the drop window stands.
                     if matches!(edge.coverage.watch, Watch::Watching { until_ns, .. }
@@ -345,12 +364,23 @@ impl CallerRegistry {
             } => self.apply_absent(caller, module, complete_scan, at_ns, ledger.as_deref_mut()),
             Mutation::NoteMemberUnscanned { caller } => {
                 let mut modules = BTreeSet::new();
-                for edge in self
+                // One caller's range only; transitions replay
+                // after the range borrow ends so the counts stay
+                // exact.
+                let mut demoted = Vec::new();
+                #[cfg(test)]
+                self.note_registry_visits(
+                    self.edges
+                        .range((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
+                        .count(),
+                );
+                for (_, edge) in self
                     .edges
                     .range_mut((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-                    .map(|(_, edge)| edge)
-                    .filter(|edge| edge.mapping == MappingState::Mapped)
                 {
+                    if edge.mapping != MappingState::Mapped {
+                        continue;
+                    }
                     edge.mapping = MappingState::Uncertain;
                     edge.mapping_reason = Some(
                         "member was not scanned this pass; the mapping is neither confirmed nor refuted"
@@ -363,6 +393,14 @@ impl CallerRegistry {
                         state.invalidate();
                     }
                     modules.insert(edge.module);
+                    demoted.push(edge.module);
+                }
+                for module in demoted {
+                    self.note_edge_mapping_transition(
+                        module,
+                        MappingState::Mapped,
+                        MappingState::Uncertain,
+                    );
                 }
                 for module in modules {
                     self.invalidate_physical_instances(
@@ -378,7 +416,8 @@ impl CallerRegistry {
                 gap,
                 terminal,
                 aggregate,
-            } => self.push_gap_as(gap, terminal, aggregate),
+                repeats,
+            } => self.push_gap_repeated(gap, terminal, aggregate, repeats),
             Mutation::RecordNote {
                 gap,
                 kind,
@@ -585,12 +624,16 @@ impl CallerRegistry {
         };
         match self.edges.get_mut(&(caller, module)) {
             Some(edge) => {
-                if edge.mapping != MappingState::Mapped {
+                let was = edge.mapping;
+                if was != MappingState::Mapped {
                     edge.mapping = MappingState::Mapped;
                     edge.mapping_reason = None;
                 }
                 edge.mapping_evidence = evidence;
                 edge.mapping_last_seen_ns = at_ns;
+                if was != MappingState::Mapped {
+                    self.note_edge_mapping_transition(module, was, MappingState::Mapped);
+                }
             }
             None => {
                 if self.edges.len() >= self.limits.max_edges {
@@ -630,12 +673,13 @@ impl CallerRegistry {
                         entry_first_seen_ns: None,
                         entry_last_seen_ns: None,
                         entry_in_flight: false,
-                        entry_rose_since_previous_pass: false,
+                        entry_rose_pass: 0,
                         semantics: None,
                         double_loaded: false,
                         coverage: EdgeCoverage::default(),
                     },
                 );
+                self.note_edge_mapping_insert(module, MappingState::Mapped);
             }
         }
         // A reload returns the module to mapped; the unload history stays.

@@ -45,6 +45,10 @@ impl CallerRegistry {
         );
         self.instance_state.semantic_refused =
             self.instance_state.semantic_refused.saturating_add(refused);
+        // Failures dispose heads and close segments — even a Held
+        // batch may have made partial progress — so refresh both
+        // Births queues however the delivery lands.
+        self.note_feed_changed(id);
         if matches!(
             &outcome,
             FailureBatchProgress::Complete(_) | FailureBatchProgress::NegativeDelivered(_)
@@ -76,7 +80,7 @@ impl CallerRegistry {
                 if batch.audited().fence().is_some() {
                     let image = self.instance_state.records[&id].key.image;
                     if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
-                        self.joint_reseed_queue.push(image);
+                        self.push_joint_reseed(image);
                     }
                 } else {
                     let key = self.instance_state.records[&id].key.clone();

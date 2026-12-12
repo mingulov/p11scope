@@ -9,6 +9,8 @@ impl CallerRegistry {
     /// coverage (counted, witnessed, or watched). Never an input to any
     /// edge's coverage.
     pub(crate) fn usage_feed(&self) -> bool {
+        #[cfg(test)]
+        self.note_registry_visits(self.edges.len());
         self.edges
             .values()
             .any(|edge| !matches!(self.coverage(edge), UseCoverage::Unknown(_)))
@@ -23,6 +25,10 @@ impl CallerRegistry {
     }
 
     pub(crate) fn modules(&self) -> impl Iterator<Item = &ModuleRecord> {
+        // Lazy: bumps the full length at construction (an upper
+        // bound when the caller stops early).
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len());
         self.modules.values()
     }
 
@@ -36,6 +42,10 @@ impl CallerRegistry {
     }
 
     pub(crate) fn edges(&self) -> impl Iterator<Item = &EdgeRecord> {
+        // Lazy: bumps the full length at construction (an upper
+        // bound when the caller stops early).
+        #[cfg(test)]
+        self.note_registry_visits(self.edges.len());
         self.edges.values()
     }
 
@@ -107,6 +117,7 @@ impl CallerRegistry {
                 had_claims: false,
             };
         };
+        self.note_edge_mapping_remove(module, edge.mapping);
         let had_claims = edge
             .semantics
             .as_ref()
@@ -463,6 +474,8 @@ impl CallerRegistry {
             instances_folded: 0,
             has_claims: false,
         };
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len());
         for departed in self
             .modules
             .values()
@@ -639,6 +652,10 @@ impl CallerRegistry {
     /// label). One predicate with the label, so census and label agree
     /// (DR-09). Run evidence: folded edges stay counted.
     pub(crate) fn semantic_unknown_edges(&self) -> usize {
+        #[cfg(test)]
+        self.note_registry_visits(self.edges.len());
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len());
         let live = self
             .edges
             .values()
@@ -666,6 +683,8 @@ impl CallerRegistry {
     pub(crate) fn counter_census(&self) -> (usize, usize) {
         let mut observed = 0usize;
         let mut saturated = 0usize;
+        #[cfg(test)]
+        self.note_registry_visits(self.edges.len());
         for edge in self.edges.values() {
             if edge.entry_count > 0 || edge.entry_in_flight {
                 observed = observed.saturating_add(1);
@@ -675,6 +694,8 @@ impl CallerRegistry {
             }
         }
         // Run evidence, not a live census: folded edges stay observed.
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len());
         for departed in self
             .modules
             .values()

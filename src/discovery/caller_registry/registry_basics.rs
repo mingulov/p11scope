@@ -18,6 +18,8 @@ impl CallerRegistry {
         let mut mechs = (0u64, 0u64);
         let mut pending = (0u64, 0u64);
         let mut detached = (0u64, 0u64);
+        #[cfg(test)]
+        self.note_registry_visits(self.edges.len());
         for edge in self.edges.values() {
             let Some(semantics) = edge.semantics.as_ref() else {
                 continue;
@@ -35,6 +37,10 @@ impl CallerRegistry {
             detached.1 += lens.detached.bytes;
         }
         let row = |(len, bytes): (u64, u64)| crate::memory_counters::CounterRow { len, bytes };
+        // Three module walks below (unbound images, departed
+        // identities, departed mechs): one hoisted bump.
+        #[cfg(test)]
+        self.note_registry_visits(self.modules.len().saturating_mul(3));
         crate::memory_counters::RegistryLens {
             callers: counter_row(self.callers.len(), size_of::<CallerId>(), HEAP_MAP_ENTRY),
             // One range per contiguous retired-ID run, never one row
@@ -242,6 +248,9 @@ impl CallerRegistry {
             semantic_occupied: 0,
             semantic_refused: 0,
             joint_grants: HashMap::new(),
+            origin_grant_keys: HashSet::new(),
+            validate_epoch: 0,
+            grant_by_image_router: HashMap::new(),
             joint_grant_allocation: instance_input::JointGrantTableAllocation::for_entries(0)
                 .expect("empty grant table has no allocation"),
             joint_grant_storage: None,
@@ -250,11 +259,24 @@ impl CallerRegistry {
             staged_disposal: None,
             #[cfg(test)]
             test_disposal_reads: std::cell::Cell::new(0),
+            #[cfg(test)]
+            test_registry_visits: std::cell::Cell::new(0),
             joint_feeds: 0,
             joint_accounting: false,
             key_projection: None,
             joint_direct_fallback: 0,
-            joint_reseed_queue: Vec::new(),
+            joint_reseed_queue: VecDeque::new(),
+            joint_reseed_queued: HashMap::new(),
+            module_mapping_counts: HashMap::new(),
+            entry_pass: 0,
+            tick_queue: VecDeque::new(),
+            tick_queued: HashSet::new(),
+            release_queue: VecDeque::new(),
+            release_queued: HashSet::new(),
+            instance_first_observed: BTreeMap::new(),
+            dirty_observe_pairs: BTreeSet::new(),
+            reseed_queue: VecDeque::new(),
+            reseed_queued: HashSet::new(),
             joint_take_reseed_spent: BTreeMap::new(),
             foreign_unrouted_calls: 0,
             settlement_latency: None,
@@ -272,6 +294,48 @@ impl CallerRegistry {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn foreign_unrouted_calls(&self) -> u64 {
         self.foreign_unrouted_calls
+    }
+
+    /// Test-only: count registry rows a scan examined.
+    #[cfg(test)]
+    pub(super) fn note_registry_visits(&self, rows: usize) {
+        self.test_registry_visits
+            .set(self.test_registry_visits.get().saturating_add(rows));
+    }
+
+    /// Test-only registry visit meter reading.
+    #[cfg(test)]
+    pub(crate) fn registry_visits_for_test(&self) -> usize {
+        self.test_registry_visits.get()
+    }
+
+    /// Test-only registry visit meter reset.
+    #[cfg(test)]
+    pub(crate) fn reset_registry_visits_for_test(&self) {
+        self.test_registry_visits.set(0);
+    }
+
+    /// Test-only: count instance-table rows a scan examined.
+    #[cfg(test)]
+    pub(super) fn note_instance_visits(&self, rows: usize) {
+        self.instance_state.test_instance_visits.set(
+            self.instance_state
+                .test_instance_visits
+                .get()
+                .saturating_add(rows),
+        );
+    }
+
+    /// Test-only instance-table visit meter reading.
+    #[cfg(test)]
+    pub(crate) fn instance_visits_for_test(&self) -> usize {
+        self.instance_state.test_instance_visits.get()
+    }
+
+    /// Test-only instance-table visit meter reset.
+    #[cfg(test)]
+    pub(crate) fn reset_instance_visits_for_test(&self) {
+        self.instance_state.test_instance_visits.set(0);
     }
 
     /// Fold one observed `C_Initialize` return into a module's
@@ -301,6 +365,8 @@ impl CallerRegistry {
     /// may have hidden init evidence: init verdicts without observed
     /// proof read unknown then.
     pub(crate) fn semantic_events_lossy(&self) -> bool {
+        #[cfg(test)]
+        self.note_registry_visits(self.gaps.len());
         self.gaps.iter().any(|gap| {
             gap.subject == module_init::NATIVE_EVENTS_LOST
                 || gap.subject == module_init::NATIVE_EVENTS_LOSS_UNKNOWN
@@ -389,6 +455,7 @@ impl CallerRegistry {
             self.modules_by_key.insert(key, id);
             id
         });
+        let was = self.edges.get(&(caller, module)).map(|edge| edge.mapping);
         self.edges.insert(
             (caller, module),
             EdgeRecord {
@@ -405,12 +472,41 @@ impl CallerRegistry {
                 entry_first_seen_ns: None,
                 entry_last_seen_ns: None,
                 entry_in_flight: false,
-                entry_rose_since_previous_pass: false,
+                entry_rose_pass: 0,
                 semantics: None,
                 double_loaded: false,
                 coverage: EdgeCoverage::default(),
             },
         );
+        match was {
+            Some(was) => self.note_edge_mapping_transition(module, was, MappingState::Mapped),
+            None => self.note_edge_mapping_insert(module, MappingState::Mapped),
+        }
         module
+    }
+
+    /// Whether the edge's entry count rose during the latest
+    /// publication: its rose mark names this pass. The clock
+    /// advance at each publication's start expires stale marks,
+    /// so no clearing sweep walks the edges per pass.
+    pub(crate) fn entry_rose_this_pass(&self, edge: &EdgeRecord) -> bool {
+        edge.entry_rose_pass == self.entry_pass
+    }
+
+    /// The pair's observed floor from the incremental minima map
+    /// (tests only): `None` once the pair holds no instances.
+    #[cfg(test)]
+    pub(crate) fn observe_floor_for_test(&self, caller: CallerId, module: ModuleId) -> Option<u64> {
+        self.instance_first_observed.get(&(caller, module)).copied()
+    }
+
+    /// Whether any edge currently maps uncertain (tests only):
+    /// the churn twin's engagement oracle. A direct map walk,
+    /// unbumped: oracles measure nothing.
+    #[cfg(test)]
+    pub(crate) fn any_edge_uncertain_for_test(&self) -> bool {
+        self.edges
+            .values()
+            .any(|edge| edge.mapping == MappingState::Uncertain)
     }
 }

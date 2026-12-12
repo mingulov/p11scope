@@ -265,6 +265,7 @@ impl CallerRegistry {
             });
             return EntryOutcome::UnknownEdge;
         };
+        self.dirty_observe_pairs.insert((caller, id));
         let counted_loss = self.counted_loss;
         let counted_clean_exit = self.counted_clean_exit;
         let Some(edge) = self.edges.get_mut(&(caller, id)) else {
@@ -287,7 +288,7 @@ impl CallerRegistry {
         }
         let (count, overflowed) = edge.entry_count.overflowing_add(delta);
         if count > edge.entry_count {
-            edge.entry_rose_since_previous_pass = true;
+            edge.entry_rose_pass = self.entry_pass;
         }
         if count == MAX_EDGE_ENTRY_COUNT || overflowed {
             edge.entry_count = MAX_EDGE_ENTRY_COUNT;
@@ -443,12 +444,23 @@ impl CallerRegistry {
         self.retired.insert(caller);
         self.invalidate_physical_instances(caller, None, true, shared);
         let mut modules = BTreeSet::new();
-        for edge in self
+        // One caller's range only; transitions replay after the
+        // range borrow ends so the counts stay exact.
+        let mut ended = Vec::new();
+        #[cfg(test)]
+        self.note_registry_visits(
+            self.edges
+                .range((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
+                .count(),
+        );
+        for (_, edge) in self
             .edges
             .range_mut((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-            .map(|(_, edge)| edge)
-            .filter(|edge| matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain))
         {
+            if !matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain) {
+                continue;
+            }
+            let was = edge.mapping;
             edge.mapping = MappingState::Ended;
             edge.mapping_reason = Some(reason.clone());
             // A retired edge keeps its claims (retained evidence) but
@@ -458,27 +470,97 @@ impl CallerRegistry {
                 state.invalidate();
             }
             modules.insert(edge.module);
+            ended.push((edge.module, was));
+        }
+        for (module, was) in ended {
+            self.note_edge_mapping_transition(module, was, MappingState::Ended);
         }
         for module in modules {
             self.recompute_module(module);
         }
     }
 
+    /// Count one fresh edge's mapping (single owner with the
+    /// edge insert): mapped and uncertain edges hold the module's
+    /// currency; ended edges hold nothing.
+    pub(super) fn note_edge_mapping_insert(&mut self, module: ModuleId, mapping: MappingState) {
+        if matches!(mapping, MappingState::Mapped | MappingState::Uncertain) {
+            let counts = self.module_mapping_counts.entry(module).or_insert((0, 0));
+            if mapping == MappingState::Mapped {
+                counts.0 = counts.0.saturating_add(1);
+            } else {
+                counts.1 = counts.1.saturating_add(1);
+            }
+        }
+    }
+
+    /// Uncount one removed edge's mapping (single owner with the
+    /// edge remove).
+    pub(super) fn note_edge_mapping_remove(&mut self, module: ModuleId, mapping: MappingState) {
+        if !matches!(mapping, MappingState::Mapped | MappingState::Uncertain) {
+            return;
+        }
+        let Some(counts) = self.module_mapping_counts.get_mut(&module) else {
+            debug_assert!(false, "every counted edge was inserted counted");
+            return;
+        };
+        if mapping == MappingState::Mapped {
+            counts.0 = counts.0.saturating_sub(1);
+        } else {
+            counts.1 = counts.1.saturating_sub(1);
+        }
+        if *counts == (0, 0) {
+            self.module_mapping_counts.remove(&module);
+        }
+    }
+
+    /// Move one edge's mapping between currency buckets (single
+    /// owner with every mapping write): a no-op transition counts
+    /// nothing.
+    pub(super) fn note_edge_mapping_transition(
+        &mut self,
+        module: ModuleId,
+        was: MappingState,
+        now: MappingState,
+    ) {
+        if was == now {
+            return;
+        }
+        self.note_edge_mapping_remove(module, was);
+        self.note_edge_mapping_insert(module, now);
+    }
+
+    /// The currency counts match a rebuild from the edge map
+    /// (tests only): zero-count modules hold no entry.
+    #[cfg(test)]
+    pub(crate) fn module_mapping_counts_match_rebuild_for_test(&self) -> bool {
+        let mut rebuilt: HashMap<ModuleId, (u32, u32)> = HashMap::new();
+        for edge in self.edges.values() {
+            match edge.mapping {
+                MappingState::Mapped => {
+                    rebuilt.entry(edge.module).or_insert((0, 0)).0 += 1;
+                }
+                MappingState::Uncertain => {
+                    rebuilt.entry(edge.module).or_insert((0, 0)).1 += 1;
+                }
+                MappingState::Ended => {}
+            }
+        }
+        rebuilt == self.module_mapping_counts
+    }
+
     /// Module mapping currency from its edges: mapped while any edge
     /// maps it, unloaded once a complete rescan proved it gone (sticky
     /// until a mapping returns), unknown when no live mapping evidence
-    /// remains — never a confident label on missing evidence.
+    /// remains — never a confident label on missing evidence. The
+    /// currency counts replace the whole-map sweep; pure probes.
     pub(super) fn recompute_module(&mut self, module: ModuleId) {
-        let (any_mapped, any_uncertain) = self
-            .edges
-            .values()
-            .filter(|edge| edge.module == module)
-            .fold((false, false), |(mapped, uncertain), edge| {
-                (
-                    mapped || edge.mapping == MappingState::Mapped,
-                    uncertain || edge.mapping == MappingState::Uncertain,
-                )
-            });
+        let (mapped, uncertain) = self
+            .module_mapping_counts
+            .get(&module)
+            .copied()
+            .unwrap_or((0, 0));
+        let (any_mapped, any_uncertain) = (mapped > 0, uncertain > 0);
         let Some(record) = self.modules.get_mut(&module) else {
             return;
         };
@@ -500,13 +582,14 @@ impl CallerRegistry {
         shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) {
         let _ = at_ns;
-        {
+        let transition = {
             let Some(edge) = self.edges.get_mut(&(caller, module)) else {
                 return;
             };
             if edge.mapping != MappingState::Mapped && edge.mapping != MappingState::Uncertain {
                 return;
             }
+            let was = edge.mapping;
             if !complete_scan {
                 edge.mapping = MappingState::Uncertain;
                 edge.mapping_reason = Some(
@@ -526,16 +609,21 @@ impl CallerRegistry {
             if let Some(state) = edge.semantics.as_mut() {
                 state.invalidate();
             }
+            (was != edge.mapping).then_some((was, edge.mapping))
+        };
+        if let Some((was, now)) = transition {
+            self.note_edge_mapping_transition(module, was, now);
         }
         self.invalidate_physical_instances(caller, Some(module), complete_scan, shared);
         // The module unloaded only when no edge still maps it or could:
         // mapped and uncertain edges both block the verdict (an
         // incomplete scan just marked this edge uncertain, so it
-        // always blocks here).
-        let still_possible = self.edges.values().any(|edge| {
-            edge.module == module
-                && matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain)
-        });
+        // always blocks here). The currency counts probe this; the
+        // transition above already landed.
+        let still_possible = self
+            .module_mapping_counts
+            .get(&module)
+            .is_some_and(|(mapped, uncertain)| *mapped > 0 || *uncertain > 0);
         if !still_possible && let Some(record) = self.modules.get_mut(&module) {
             record.unloaded_observed = true;
         }

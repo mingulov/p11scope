@@ -32,8 +32,10 @@ pub(crate) use self::admitted_types::*;
 pub(crate) use self::evidence_tail::*;
 pub(crate) use self::instance_retirement::*;
 pub(crate) use self::instance_state::*;
+pub(crate) use self::joint_feeds::{RESEED_DRAIN_PER_PASS, TICK_DRAIN_PER_PASS};
 pub(crate) use self::joint_grant_storage::*;
 pub(crate) use self::joint_grants::*;
+pub(crate) use self::joint_registration::{ReseedCursor, ReseedWork};
 use super::{ModuleLifecycle, now_ns};
 
 pub(crate) const MAX_REGISTRY_INSTANCES: usize = 4096;
@@ -201,6 +203,10 @@ impl CallerRegistry {
         );
         self.instance_state.semantic_refused =
             self.instance_state.semantic_refused.saturating_add(refused);
+        // Seals consume heads and failures close segments — even a
+        // Held batch may have made partial progress — so refresh
+        // both Births queues however the delivery lands.
+        self.note_feed_changed(id);
         // Project once for the original completed consumer, rather than
         // rebuilding the whole model projection for each budget-one effect.
         if matches!(outcome, SealBatchProgress::Complete { .. }) {
@@ -243,6 +249,7 @@ impl CallerRegistry {
         );
         self.instance_state.semantic_refused =
             self.instance_state.semantic_refused.saturating_add(refused);
+        self.note_feed_changed(id);
         self.after_joint_delivery(id, was_joint, model);
         outcome
     }
@@ -284,6 +291,7 @@ impl CallerRegistry {
         );
         self.instance_state.semantic_refused =
             self.instance_state.semantic_refused.saturating_add(refused);
+        self.note_feed_changed(id);
         self.after_joint_delivery(id, was_joint, model);
         // Test-only mirror of the production reseed queue: a fenced
         // void ending this feed queues one reseed birth for its
@@ -299,7 +307,7 @@ impl CallerRegistry {
             if failure.fence.is_some() {
                 let image = self.instance_state.records[&id].key.image;
                 if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
-                    self.joint_reseed_queue.push(image);
+                    self.push_joint_reseed(image);
                 }
             } else {
                 let key = self.instance_state.records[&id].key.clone();
@@ -344,6 +352,8 @@ impl CallerRegistry {
         revision: u64,
     ) -> crate::key_operation_projection::ObjectObservations {
         let linked = self.journal_linked();
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
         let stagings: Vec<&JointStaging> = self
             .instance_state
             .semantics
@@ -353,6 +363,8 @@ impl CallerRegistry {
         // Calls refused before application for an unproven or
         // unbound caller never reach a feed: count them as not
         // attributed, beside the rows of every proven caller.
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.instance_calls_refused.len());
         let refused = self
             .instance_state
             .instance_calls_refused

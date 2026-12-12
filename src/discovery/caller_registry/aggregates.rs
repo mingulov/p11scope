@@ -107,6 +107,32 @@ impl SettlementLatencyHist {
     }
 }
 
+/// Every combination of the retained Joint publication's phase flags
+/// (whether its inputs applied, whether its seal targets bound), plus
+/// no retained phase at all. The terminal abandon matches it
+/// exhaustively: each arm finishes or cancels, none gives up.
+/// `UnappliedBound` cannot be built in production (targets bind only
+/// after the apply), but it is a combination of the flags, so it has
+/// its own arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RegistryJointPhase {
+    Absent,
+    UnappliedUnbound,
+    UnappliedBound,
+    AppliedUnbound,
+    AppliedBound,
+}
+
+/// How an abandoning caller's frame relates to the retained phase:
+/// no frame, the phase's own original (identity and frontier), or a
+/// frame that names some other publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JointFrameEvidence {
+    Missing,
+    Matching,
+    Foreign,
+}
+
 pub(super) struct AppliedJointPublication {
     pub(super) identity: RawQuantumIdentity,
     pub(super) frontier: Option<ConsumptionOrdinal>,

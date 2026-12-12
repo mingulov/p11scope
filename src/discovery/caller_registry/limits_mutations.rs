@@ -290,6 +290,9 @@ pub(super) enum Mutation {
         /// retained from the dedicated aggregate headroom above the
         /// shared stop-time reserve, never crowded out by it.
         aggregate: bool,
+        /// How many occurrences this one staging records (at least
+        /// one): the row's repeat count grows by exactly this many.
+        repeats: u64,
     },
     /// One typed non-loss row, retained under the ordinary gap bound.
     RecordNote {

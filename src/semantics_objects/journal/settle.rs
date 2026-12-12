@@ -193,13 +193,24 @@ pub(super) enum RetainedMember {
 /// One admitted invocation claim. `returned` keeps the H0 admission's full
 /// return-time fingerprint and `rv` its return value: END corroboration
 /// stays exact against them, and BEGIN attribution checks them through
-/// the producer's rewrite rules.
+/// the producer's rewrite rules. `filed_pass` stamps the fallback pass
+/// at filing (fix2: the taint-expiry sweep prunes only claims filed
+/// while the image was still quarantined, never fresh post-expiry
+/// claims filed during the first unblocked Claiming phase).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AdmittedJournalClaim {
     pub(super) admission: u64,
     pub(super) return_ns: u64,
     pub(super) returned: CallFingerprint,
     pub(super) rv: u64,
+    pub(super) filed_pass: u64,
+}
+
+/// Whether one claim survives its image's taint-expiry prune: it
+/// was filed at least the quarantine TTL after the taint stamp (a
+/// fresh post-expiry claim), never during the tainted era.
+pub(super) fn claim_survives_expiry(claim: &AdmittedJournalClaim, quarantined_at: u64) -> bool {
+    claim.filed_pass.saturating_sub(quarantined_at) >= TAINT_TTL_PASSES
 }
 
 /// Whether one admitted return (its full fingerprint and rv) is the
@@ -615,6 +626,9 @@ impl JournalAdapter {
                 }
             }
             vacated = claimants.is_empty();
+        }
+        if popped.is_some() {
+            self.unindex_claim(key);
         }
         if vacated {
             self.claims.edit().remove(identity);
@@ -1365,6 +1379,12 @@ impl JournalAdapter {
         image: (u64, u64),
         birth_cut: u64,
     ) -> bool {
+        // Production-dead (tests only): insurance bumps if a
+        // caller ever arrives.
+        #[cfg(test)]
+        self.note_births_visits(self.open.len());
+        #[cfg(test)]
+        self.note_births_visits(self.refused.len());
         self.open.values().all(|entry| {
             entry.image != image
                 || entry.begin_ordinal > birth_cut
@@ -1440,6 +1460,7 @@ impl JournalAdapter {
         self.retained_counts.clear();
         self.retained_census_drift = false;
         self.claims.edit().clear();
+        self.claims_by_key.clear();
         self.claim_counts = 0;
         for state in self.keys.edit().values_mut() {
             state.bootstraps.clear();

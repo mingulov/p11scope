@@ -124,6 +124,17 @@ impl JournalDomainKey {
     }
 }
 
+/// Resolution of one (image, router, caller) triple to its domain
+/// tag (fix3 B2): the mint's O(1) reverse index over the
+/// append-only `image_keys` history. `Ambiguous` sticks: history
+/// never shrinks, so two tags under one triple stay two forever —
+/// exactly what the former full scan computed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DomainTagResolution {
+    Unique(u64),
+    Ambiguous,
+}
+
 /// The first entry of an ordered map past `after` (`None` starts at the
 /// first): the resumable cursor read every recovery phase shares.
 pub(super) fn next_after<K: Ord + Copy, V>(
@@ -327,6 +338,14 @@ pub(crate) struct JournalAdapter {
     /// by exactly one, so a void stall fails at its poll. Never authority.
     #[cfg(test)]
     pub(super) test_recovery_units: std::cell::Cell<usize>,
+    /// Test-only Births-path journal visit meter: rows examined
+    /// by journal-map iterations (keys, image buckets, taints,
+    /// retained rows) the Births pass reaches (reseed bootstrap
+    /// clears, reoffer mint probes, void-scoped clears). Short
+    /// circuits bump the length (an upper bound). Never authority;
+    /// production builds compile it out.
+    #[cfg(test)]
+    test_births_visits: std::cell::Cell<usize>,
     /// The inline allowance a deciding call may spend on its own
     /// rejection (at most one credit; a budgeted caller lowers it to
     /// what its service budget has left) and what the last deciding
@@ -381,6 +400,7 @@ pub(crate) struct JournalAdapter {
     pub(super) reentry_incarnations: u64,
     pub(super) reentry_taint_lifts: u64,
     pub(super) reentry_quarantine_ends: u64,
+    pub(super) reentry_uses_quorums: u64,
     /// Diagnostic-only seal bootstrap refusal arms: which
     /// bootstrap check refused a seal, by arm. Saturating;
     /// instrumentation only, never authority.
@@ -426,8 +446,32 @@ pub(crate) struct JournalAdapter {
     /// be live: a successor mints past a permanently dead latest
     /// (refused, tainted or ended, flags that never clear), and the
     /// quarantine-end mint retires its blocked latest first. Updated
-    /// beside the one `image_keys` append.
+    /// beside both production `image_keys` appends (attestation,
+    /// quorum mint).
     pub(super) binding_latest: BTreeMap<JournalDomainKey, JournalDomainKey>,
+    /// (Image, router, caller) triple to domain-tag resolution
+    /// (fix3 B2): the mint resolves its binding with one probe
+    /// instead of walking the image's whole append-only key list
+    /// (INV-2). Updated beside both production `image_keys`
+    /// appends, like `binding_latest`; ambiguity sticks because
+    /// the history it summarizes never shrinks.
+    pub(super) binding_domain_tags: BTreeMap<((u64, u64), u64, u32), DomainTagResolution>,
+    /// Live (filed, unconverted) claims per domain key (fix3 B2):
+    /// the mint counts one doomed key's orphans with one probe
+    /// instead of scanning the whole claim store per doomed key
+    /// (INV-2). Maintained at every claim-store mutation (file,
+    /// consume, sweep prune, dead prune, void wipe); zero-count
+    /// keys leave the map. Every test mint differentially checks
+    /// it against a full scan.
+    pub(super) claims_by_key: BTreeMap<JournalDomainKey, usize>,
+    /// The last uses-quorum successor minted per binding (fix2 F2),
+    /// keyed by the binding's incarnation-0 base: the minted
+    /// incarnation plus the void era (`voided_through`) it minted
+    /// in. Bounds the mint to one successor per binding per era —
+    /// a live latest that still matches this record refuses as
+    /// AlreadyMinted instead of churning. One entry per binding
+    /// that ever quorum-minted, bounded by the key table.
+    pub(super) quorum_mints: BTreeMap<JournalDomainKey, (u32, u64)>,
     /// Test-only count of binding-incarnation resolutions, for the
     /// per-bind work bound.
     #[cfg(test)]
@@ -449,8 +493,9 @@ pub(crate) struct JournalAdapter {
     /// evidences unknown effects (a genuine inconsistency, an
     /// unaccounted abandonment, disposed raw content). A `Some` taint
     /// lifts for fresh births at/above the void fence covering it; a
-    /// `None` taint never lifts. Same cap as the taint set; entries
-    /// leave with their taint.
+    /// `None` taint never lifts by fence (the TTL quarantine still
+    /// expires it after 16 passes). Same cap as the taint set;
+    /// entries leave with their taint.
     pub(super) taint_evidence: Tracked<BTreeMap<(u64, u64), Option<u64>>>,
     pub(super) taint_overflow: Tracked<bool>,
     /// Taint-overflow key marks still owed: images whose taint
@@ -466,6 +511,37 @@ pub(crate) struct JournalAdapter {
     /// last (`None` restarts at the first pending image, wrapping
     /// past newly enqueued predecessors).
     pub(super) taint_overflow_after: Option<(u64, u64)>,
+    /// Quarantine expiry index: one `(stamp + TTL, image)` row per
+    /// retained stamped taint, moved on every restamp. Discovery pops
+    /// only due rows (one unit each), so a pass with nothing due
+    /// spends nothing and no live quarantine is ever re-examined.
+    pub(super) taint_expiry: BTreeSet<(u64, (u64, u64))>,
+    /// Images a restamp took out of the drain (their fresh
+    /// quarantine has not expired), with the tainted-era claims
+    /// their interrupted prune already dropped. They stay
+    /// sweep-owned (blocked, never lifted: the record is owed) and
+    /// rejoin the drain when their new expiry row comes due, so a
+    /// restamped image never holds the drain for other expiries.
+    pub(super) sweep_carried: BTreeMap<(u64, u64), usize>,
+    /// Expired images awaiting their bounded sweep (fix3 B2): the
+    /// prune cursors below walk the claim store once for all of
+    /// them, then each finalizes (purge, unblock, record). An image
+    /// stays blocked until its sweep finishes.
+    pub(super) sweep_pending: BTreeMap<(u64, u64), SweepPendingTaint>,
+    /// Claim-prune cursor (fix3 B2): the last identity fully
+    /// examined, plus the last claimant key finished within the
+    /// current identity. A deque that exhausts the slice resumes
+    /// from its front (keeps are idempotent, drops already
+    /// counted), so no positional claim cursor can go stale under
+    /// concurrent file/consume.
+    pub(super) sweep_claims_after: Option<CallIdentity>,
+    pub(super) sweep_claim_key_after: Option<JournalDomainKey>,
+    /// Whether the prune cycle completed for the current pending
+    /// set (fix3 B2): finalize runs only past this.
+    pub(super) sweep_prune_done: bool,
+    /// Absence-purge cursor (fix3 B2): the last derived-absence
+    /// key removed for the image currently finalizing.
+    pub(super) sweep_purge_after: Option<((u64, u64), JournalNativeKey)>,
     /// Shed-only taint provenance (JK-19b): tainted images whose only
     /// cause is a shed refusal, hence eligible to lift on timely
     /// binding. Any non-shed taint promotes the image to permanent by
@@ -478,6 +554,14 @@ pub(crate) struct JournalAdapter {
     /// sighting bound; past it the taint lands but never lifts (fail
     /// closed).
     pub(super) shed_only_taints: BTreeSet<(u64, u64)>,
+    /// Pass (`fallback_pass`) of each retained tainted image's last
+    /// taint: the TTL quarantine clock. Restamped on every taint
+    /// (even an already-tainted image's: fresh contradictions
+    /// refresh the quarantine). Entries leave with their taint.
+    pub(super) taint_passes: BTreeMap<(u64, u64), u64>,
+    /// Last taint cause per retained tainted image, for the typed
+    /// expiry row. Entries leave with their taint.
+    pub(super) taint_causes: BTreeMap<(u64, u64), TaintCause>,
     /// Terminals expected-absent because the journal deliberately
     /// released their BEGIN (JK-19b): (image, native key) pairs whose
     /// BEGIN was refused-due-to-taint, dropped by a taint, disposed
@@ -630,6 +714,8 @@ impl JournalAdapter {
             seal_apply_visits: std::cell::Cell::new(0),
             #[cfg(test)]
             test_recovery_units: std::cell::Cell::new(0),
+            #[cfg(test)]
+            test_births_visits: std::cell::Cell::new(0),
             inline_credit: SCOPED_RECOVERY_SLICE,
             inline_spent: 0,
             barrier_scan: None,
@@ -653,6 +739,7 @@ impl JournalAdapter {
             reentry_incarnations: 0,
             reentry_taint_lifts: 0,
             reentry_quarantine_ends: 0,
+            reentry_uses_quorums: 0,
             seal_bootstrap: SealBootstrapCounts::default(),
             seal_stages: SealStageCounts::default(),
             open: OpenTable::default(),
@@ -664,6 +751,9 @@ impl JournalAdapter {
             fallback_pass: 0,
             image_keys: Tracked::new(BTreeMap::new()),
             binding_latest: BTreeMap::new(),
+            binding_domain_tags: BTreeMap::new(),
+            claims_by_key: BTreeMap::new(),
+            quorum_mints: BTreeMap::new(),
             #[cfg(test)]
             binding_resolutions: std::cell::Cell::new(0),
             #[cfg(test)]
@@ -673,7 +763,16 @@ impl JournalAdapter {
             taint_overflow: Tracked::new(false),
             taint_overflow_pending: BTreeMap::new(),
             taint_overflow_after: None,
+            taint_expiry: BTreeSet::new(),
+            sweep_carried: BTreeMap::new(),
+            sweep_pending: BTreeMap::new(),
+            sweep_claims_after: None,
+            sweep_claim_key_after: None,
+            sweep_prune_done: false,
+            sweep_purge_after: None,
             shed_only_taints: BTreeSet::new(),
+            taint_passes: BTreeMap::new(),
+            taint_causes: BTreeMap::new(),
             derived_absent: BTreeMap::new(),
             lifted_images: BTreeSet::new(),
             contradictions: JournalContradictionDiagnosis::default(),
@@ -909,6 +1008,25 @@ impl JournalAdapter {
     #[cfg(test)]
     pub(crate) fn leaf_visits_for_test(&self) -> usize {
         self.test_leaf_visits.get()
+    }
+
+    /// Test-only: count journal rows a Births-path scan examined.
+    #[cfg(test)]
+    pub(super) fn note_births_visits(&self, rows: usize) {
+        self.test_births_visits
+            .set(self.test_births_visits.get().saturating_add(rows));
+    }
+
+    /// Test-only Births-path journal visit meter reading.
+    #[cfg(test)]
+    pub(crate) fn births_visits_for_test(&self) -> usize {
+        self.test_births_visits.get()
+    }
+
+    /// Test-only Births-path journal visit meter reset.
+    #[cfg(test)]
+    pub(crate) fn reset_births_visits_for_test(&self) {
+        self.test_births_visits.set(0);
     }
 
     /// Test-only cumulative paid units through adapter recovery slices
@@ -1609,14 +1727,25 @@ impl JournalAdapter {
         else {
             return false;
         };
-        self.claims
+        let mine = self
+            .claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key)
-            .or_default()
-            .push_back(AdmittedJournalClaim { admission, ..front });
+            .or_default();
+        // The pose clones the front claim's filing pass, so it keeps
+        // the production filing order (`claim_fingerprint`) only when
+        // nothing filed later sits at the back: refuse loudly at the
+        // pose rather than at a later prune.
+        assert!(
+            mine.back()
+                .is_none_or(|last| last.filed_pass <= front.filed_pass),
+            "a posed claim files in pass order"
+        );
+        mine.push_back(AdmittedJournalClaim { admission, ..front });
         self.claim_counts += 1;
+        self.index_claim(key);
         true
     }
 
@@ -1647,6 +1776,25 @@ impl JournalAdapter {
             .get_mut(&proof.key)
             .expect("posed key")
             .void_fence = key_fence;
+        true
+    }
+
+    /// Tests-only fenced doom: the exact state a void's
+    /// destroyed-proof fence leaves on a still-live key (fallback
+    /// mark recorded, the global fence at the consumed upper) —
+    /// live-flagged but unproductive, the shape the uses-quorum
+    /// mint retires past. Unlike capable doom, the key keeps
+    /// converting until the mint retires it.
+    #[cfg(test)]
+    pub(crate) fn pose_fenced_doom_for_test(&mut self, proof: &JournalDomainProof) -> bool {
+        if !self.keys.contains_key(&proof.key) {
+            return false;
+        }
+        let fenced = (*self.voided_through).max(self.consumed_through);
+        if self.fence_destroyed_proof(proof, fenced).is_none() {
+            return false;
+        }
+        *self.voided_through.edit() = fenced;
         true
     }
 
@@ -1699,6 +1847,7 @@ impl JournalAdapter {
             .entry(image)
             .or_default()
             .push(sibling);
+        self.note_binding_domain_tag(sibling);
         Some(sibling)
     }
 
@@ -1898,6 +2047,7 @@ impl JournalAdapter {
                 ..template
             });
         self.claim_counts += 1;
+        self.index_claim(key);
         true
     }
 

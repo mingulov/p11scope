@@ -21,6 +21,9 @@ use crate::semantics_objects::journal::{FaultEpoch, FaultReadError, SessionBirth
 use std::borrow::Borrow;
 use std::cell::RefCell;
 
+#[cfg(test)]
+#[path = "joint/d4_births_reach.rs"]
+mod d4_births_reach;
 #[path = "joint/machine.rs"]
 mod machine;
 #[cfg(test)]
@@ -29,14 +32,14 @@ pub(crate) use machine::JointMachineIo;
 pub(crate) use machine::JointOverloadCause;
 #[cfg(test)]
 pub(crate) use machine::MAX_UNPAID_VOID_YIELDS;
-#[cfg(test)]
-pub(crate) use machine::StagingDetail;
 pub(crate) use machine::{
     EVENTS_STAGE_SATURATED_REASON, EVENTS_STAGE_SATURATED_SUBJECT,
     JOINT_FINISH_NO_PROGRESS_TIMEOUT, JOINT_FINISH_SETTLE_TIMEOUT, JointCommitRefusal,
     JointServiceMode, JointServiceProgress, JointWorkBudget, LiveJointMachine, RUNNING_REARM_LIMIT,
     RUNNING_REARM_SUBJECT, RUNNING_REARM_WINDOW, RunningRearmRefusal,
 };
+#[cfg(test)]
+pub(crate) use machine::{StagingDetail, scripted_finish_completes_posed_for_test};
 
 /// One original negative or completed witness in the SAME paid allocation.
 /// Pending entries have no receipt and cannot implement Borrow<witness>.

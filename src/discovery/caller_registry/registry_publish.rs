@@ -194,6 +194,72 @@ impl CallerRegistry {
             .targets_bound
     }
 
+    /// The retained phase as one value: every combination of its
+    /// apply and target-binding flags.
+    pub(crate) fn joint_phase(&self) -> RegistryJointPhase {
+        match self
+            .joint_publication
+            .as_ref()
+            .map(|phase| (phase.applied.is_some(), phase.targets_bound))
+        {
+            None => RegistryJointPhase::Absent,
+            Some((false, false)) => RegistryJointPhase::UnappliedUnbound,
+            Some((false, true)) => RegistryJointPhase::UnappliedBound,
+            Some((true, false)) => RegistryJointPhase::AppliedUnbound,
+            Some((true, true)) => RegistryJointPhase::AppliedBound,
+        }
+    }
+
+    /// Whether `frame` is the retained phase's own original: same
+    /// identity and frontier. No retained phase matches no frame.
+    pub(crate) fn joint_frame_matches(&self, frame: &IngestedJointQuantum) -> bool {
+        self.joint_publication.as_ref().is_some_and(|phase| {
+            phase.identity == frame.identity() && phase.frontier == Some(frame.frontier())
+        })
+    }
+
+    /// Abandonment-only completion of an applied phase. The applied
+    /// inputs stay published (an apply cannot be undone without
+    /// losing or misattributing what it applied); the publication
+    /// completes exactly as the frame finish completes it, without
+    /// requiring bound seal targets or the original frame: an abandon
+    /// never seals or delivers, so neither is needed. Unsealed
+    /// consumers are the abandon's named loss, the same as for an
+    /// abandon after the targets bound. Returns the applied count.
+    pub(crate) fn finish_abandoned_joint_publication(
+        &mut self,
+        owner: &mut JointCaptureOwner,
+    ) -> usize {
+        let applied = self
+            .joint_publication
+            .as_ref()
+            .and_then(|phase| phase.applied)
+            .expect("an abandoned applied phase");
+        self.complete_publication(Some(owner.ledger_mut()));
+        self.joint_publication = None;
+        applied
+    }
+
+    /// Pose a retained registry phase with the given flags (test
+    /// only): the abandon arms for flag combinations no real machine
+    /// builds (`UnappliedBound`) or the context-free registry shapes.
+    #[cfg(test)]
+    pub(crate) fn pose_joint_phase_for_test(&mut self, applied: bool, targets_bound: bool) {
+        let storage = self
+            .semantic_resources
+            .reserve(std::mem::size_of::<AppliedJointPublication>())
+            .expect("the posed phase lease fits its budget");
+        self.joint_publication = Some(AppliedJointPublication {
+            identity: RawQuantumIdentity::for_test(u64::MAX),
+            frontier: None,
+            base_revision: self.facts_revision,
+            physical_prefix_end: None,
+            applied: applied.then_some(0),
+            targets_bound,
+            _storage: storage,
+        });
+    }
+
     pub(crate) fn mark_joint_publication_targets_bound(&mut self) {
         self.joint_publication
             .as_mut()
@@ -255,11 +321,13 @@ impl CallerRegistry {
         self.validate_joint_grants_staged();
         let staged = std::mem::take(&mut self.staged);
         let applied = staged.len();
-        // Per-pass activity starts quiet: advances below set it.
-        for edge in self.edges.values_mut() {
-            edge.entry_rose_since_previous_pass = false;
-        }
+        // Per-pass activity starts quiet: the clock advance
+        // expires every stale rose mark at once, and advances
+        // below stamp the new ones.
+        self.entry_pass = self.entry_pass.saturating_add(1);
         self.demoted_place_growth.clear();
+        #[cfg(test)]
+        self.note_registry_visits(staged.len());
         for (position, mutation) in staged.into_iter().enumerate() {
             let count = if observer.is_some() {
                 match &mutation {
@@ -322,16 +390,40 @@ impl CallerRegistry {
     /// proves neither missing calls nor the actual start of semantic proof.
     /// Current receipts, reducers and physical counters remain untouched.
     pub(super) fn reconcile_initial_semantic_coverage(&mut self) {
-        let mut first_observed = BTreeMap::<(CallerId, ModuleId), u64>::new();
-        for instance in self.instances() {
-            first_observed
-                .entry((instance.caller, instance.module))
-                .and_modify(|first| *first = (*first).min(instance.first_seen_ns))
-                .or_insert(instance.first_seen_ns);
+        // Differential witness: the dirty drain must reproduce the
+        // full-scan minima for every touched pair.
+        #[cfg(test)]
+        let witness: Option<BTreeMap<(CallerId, ModuleId), u64>> =
+            if std::env::var_os("P11SCOPE_FO_COVERAGE_DIFFERENTIAL").is_some() {
+                Some(self.reference_observe_minima_for_test())
+            } else {
+                None
+            };
+        // Drain only pairs dirtied since the last pass; the minima map
+        // is maintained at instance insert/fold. Retained instances bound
+        // this drain; direct edge lookups avoid scanning every edge for
+        // each registration or replacement.
+        let dirty: Vec<(CallerId, ModuleId)> = std::mem::take(&mut self.dirty_observe_pairs)
+            .into_iter()
+            .collect();
+        #[cfg(test)]
+        self.note_instance_visits(dirty.len());
+        #[cfg(test)]
+        if let Some(full) = witness {
+            for pair in &dirty {
+                debug_assert_eq!(
+                    self.instance_first_observed.get(pair).copied(),
+                    full.get(pair).copied(),
+                    "dirty-pair first-observed mismatch for {pair:?}"
+                );
+            }
         }
-        // Retained instances bound this transient index; direct edge lookups
-        // avoid scanning every edge for each registration or replacement.
-        for ((caller, module), first_observed_ns) in first_observed {
+        for (caller, module) in dirty {
+            let Some(first_observed_ns) =
+                self.instance_first_observed.get(&(caller, module)).copied()
+            else {
+                continue;
+            };
             let Some(edge) = self.edge(caller, module) else {
                 continue;
             };

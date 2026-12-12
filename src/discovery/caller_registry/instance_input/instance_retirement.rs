@@ -111,7 +111,7 @@ pub(crate) struct TakenInstance {
     pub(crate) settled_live: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub(super) enum NegativeKind {
     Domain,
@@ -119,6 +119,57 @@ pub(super) enum NegativeKind {
     Image,
     Module,
     Exact,
+}
+
+/// Index key for retained negatives: the scope fields a negative's
+/// kind actually matches on, with every non-scope field zeroed
+/// (mirrors construction: [`compact_negative`] and the Task builder
+/// leave non-scope fields zero). Two records share a key exactly
+/// when one query probes both; [`same_scope`] dedup keeps full
+/// fields, so odd-filed records (tests only) share a key but keep
+/// their rows — the index maps each key to ALL its positions.
+///
+/// [`compact_negative`]: crate::discovery::caller_registry::CallerRegistry::compact_negative
+/// [`same_scope`]: NegativeRecord::same_scope
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct NegativeScope {
+    domain: NativeDomainId,
+    kind: NegativeKind,
+    cookie: u64,
+    exec: u64,
+    router: u64,
+    module: ModuleId,
+}
+
+impl NegativeScope {
+    /// Scope key over raw parts: the probe for one kind, with
+    /// non-scope fields zeroed exactly as construction zeroes
+    /// them. Queries pass the queried parts; retained records
+    /// pass their filed parts (see [`NegativeRecord::scope_key`]).
+    pub(super) fn probe(
+        kind: NegativeKind,
+        domain: NativeDomainId,
+        cookie: u64,
+        exec: u64,
+        router: u64,
+        module: ModuleId,
+    ) -> Self {
+        let (cookie, exec, router, module) = match kind {
+            NegativeKind::Domain => (0, 0, 0, ModuleId(0)),
+            NegativeKind::Task => (cookie, 0, 0, ModuleId(0)),
+            NegativeKind::Image => (cookie, exec, 0, ModuleId(0)),
+            NegativeKind::Module => (cookie, exec, 0, module),
+            NegativeKind::Exact => (cookie, exec, router, module),
+        };
+        Self {
+            domain,
+            kind,
+            cookie,
+            exec,
+            router,
+            module,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +221,23 @@ impl NegativeRecord {
             && self.router == other.router
             && self.module == other.module
     }
+
+    /// This record's index key: its kind's scope parts with
+    /// non-scope fields zeroed. Production builders file zeroed
+    /// records, so each scope keys exactly its rows; odd-filed
+    /// records (tests only) normalize onto their kind's scope
+    /// and share its position list, keeping scan-identical query
+    /// results (every filed field still matches what it matched).
+    pub(super) fn scope_key(&self) -> NegativeScope {
+        NegativeScope::probe(
+            self.kind,
+            self.domain,
+            self.cookie,
+            self.exec,
+            self.router,
+            self.module,
+        )
+    }
     pub(super) fn matches(&self, key: &InstanceKey, module: ModuleId) -> bool {
         self.matches_router_opt(key.domain, key.image, Some(key.router), module)
     }
@@ -205,6 +273,49 @@ impl NegativeRecord {
                         && router.is_some_and(|r| self.router == r.get())
                 }
             }
+    }
+}
+
+impl CallerRegistry {
+    /// Negatives matching one query, in Vec-filing order. Probes
+    /// the scoped index — Domain, Task, Image always; Module and
+    /// Exact only when a module id is known (a module the drain
+    /// has not created yet has an id no row can name: ids are
+    /// never reused); Exact only when a router is known (a
+    /// routerless query matches no Exact row) — then sorts the
+    /// hit positions, so callers read exactly what the old full
+    /// scan read: first-match cause, last-match permanent, and
+    /// barrier/reasons accumulation all preserved, at five probes
+    /// plus a tiny sort instead of a scan per guard evaluation.
+    pub(super) fn negatives_matching(
+        &self,
+        domain: NativeDomainId,
+        cookie: u64,
+        exec: u64,
+        router: Option<u64>,
+        module: Option<ModuleId>,
+    ) -> Vec<&NegativeRecord> {
+        let mut positions: Vec<usize> = Vec::new();
+        let mut probe = |kind: NegativeKind, router: u64, module: ModuleId| {
+            let key = NegativeScope::probe(kind, domain, cookie, exec, router, module);
+            if let Some(list) = self.instance_state.neg_by_scope.get(&key) {
+                positions.extend(list.iter().copied());
+            }
+        };
+        probe(NegativeKind::Domain, 0, ModuleId(0));
+        probe(NegativeKind::Task, 0, ModuleId(0));
+        probe(NegativeKind::Image, 0, ModuleId(0));
+        if let Some(module) = module {
+            probe(NegativeKind::Module, 0, module);
+            if let Some(router) = router {
+                probe(NegativeKind::Exact, router, module);
+            }
+        }
+        positions.sort_unstable();
+        positions
+            .into_iter()
+            .map(|pos| &self.instance_state.negatives[pos])
+            .collect()
     }
 }
 

@@ -2497,6 +2497,51 @@ mod tests {
     }
 
     #[test]
+    fn oversized_table_probe_counts_linear_fallback_exactly() {
+        // One slot past the intrusive-index cutoff the probes walk
+        // the table linearly: the owner's measured fallback for
+        // oversized tables (production stays at 4,096 indexed). The
+        // walk is linear by decision, so pin its count exactly — a
+        // miss visits every slot, a hit visits its slot plus one —
+        // on both the key and the id probe.
+        let capacity = MAX_INDEXED + 1;
+        let mut table = ReservationTable::try_new(capacity).unwrap();
+        let id = table.insert(Role::Raw, key(1), None, 1, ()).unwrap();
+        table.reset_test_slot_visits_for_test();
+        assert!(table.reservation(Role::Raw, key(9_999_999)).is_none());
+        assert_eq!(
+            table.test_slot_visits_for_test(),
+            capacity,
+            "a fallback key miss counts every slot"
+        );
+        let hit = table
+            .key_slot_for_test(Role::Raw, key(1))
+            .expect("inserted row probes");
+        table.reset_test_slot_visits_for_test();
+        assert!(table.reservation(Role::Raw, key(1)).is_some());
+        assert_eq!(
+            table.test_slot_visits_for_test(),
+            hit + 1,
+            "a fallback key hit counts its slot plus one"
+        );
+        table.reset_test_slot_visits_for_test();
+        assert!(table.id_slot_for_test(ReservationId(9_999_999)).is_none());
+        assert_eq!(
+            table.test_slot_visits_for_test(),
+            capacity,
+            "a fallback id miss counts every slot"
+        );
+        let id_hit = table.id_slot_for_test(id).expect("inserted id probes");
+        table.reset_test_slot_visits_for_test();
+        assert!(table.id_slot_for_test(id).is_some());
+        assert_eq!(
+            table.test_slot_visits_for_test(),
+            id_hit + 1,
+            "a fallback id hit counts its slot plus one"
+        );
+    }
+
+    #[test]
     fn resource_reservations_index_matches_linear_model() {
         use crate::semantics_objects::journal::tests::KeepupRng;
 

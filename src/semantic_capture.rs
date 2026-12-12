@@ -2579,11 +2579,52 @@ impl SemanticCapture {
     }
 
     /// Re-arm the birth retry for every observed file of one voided
-    /// image, so its next continued observation offers one more birth
-    /// for a reseed. Only the Joint machine calls this, for the
-    /// coordinator's reseed queue. Returns how many keys re-armed.
+    /// image in one call (tests only; the Births tail re-arms in
+    /// bounded slices). Returns how many keys re-armed.
+    #[cfg(test)]
     pub(crate) fn rearm_image_for_reseed(&mut self, image: ImageIdentity) -> usize {
         self.router.rearm_image_for_reseed(image)
+    }
+
+    /// The current partition count a birth re-offer for this key walks
+    /// (see [`InstanceRouter::reoffer_partitions`]).
+    pub(crate) fn reoffer_partitions(&self, image: ImageIdentity, file: u32) -> usize {
+        self.router.reoffer_partitions(image, file)
+    }
+
+    /// Take the router's undisclosed unarmed-at-cap birth-retry arms
+    /// (see [`InstanceRouter::take_retry_unarmed_at_cap`]): the Births
+    /// tail once per pass, the terminal drains for the remainder.
+    pub(crate) fn take_retry_unarmed_at_cap(&mut self) -> u64 {
+        self.router.take_retry_unarmed_at_cap()
+    }
+
+    /// Open one voided image's reseed re-arm on the router (see
+    /// [`InstanceRouter::open_rearm`]).
+    pub(crate) fn open_rearm(
+        &mut self,
+        image: ImageIdentity,
+    ) -> Option<crate::discovery::instances::RearmCursor> {
+        self.router.open_rearm(image)
+    }
+
+    /// Re-arm one bounded slice of a voided image's observed files.
+    /// Only the coordinator's Births tail calls this, for its reseed
+    /// work items (see [`InstanceRouter::rearm_image_slice`]).
+    pub(crate) fn rearm_image_slice(
+        &mut self,
+        image: ImageIdentity,
+        cursor: crate::discovery::instances::RearmCursor,
+        limit: usize,
+    ) -> crate::discovery::instances::RearmSlice {
+        self.router.rearm_image_slice(image, cursor, limit)
+    }
+
+    /// Test-only router access for Births-tail fixtures that pose
+    /// observed files directly.
+    #[cfg(test)]
+    pub(crate) fn router_mut_for_test(&mut self) -> &mut InstanceRouter {
+        &mut self.router
     }
 
     /// Count coordinator admissions that found no binding for their
@@ -3584,7 +3625,9 @@ impl SemanticCapture {
             &producers,
         );
         // A committed absence owns this key's birth: the sighting
-        // retry ends, so a later call never offers a second birth.
+        // retry ends. A later call re-arms and may offer again,
+        // refused downstream as a duplicate (see
+        // joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending).
         if committed.is_ok() {
             self.router.end_birth_retry(binding.image(), slot);
         }
@@ -3858,9 +3901,11 @@ impl SemanticCapture {
         rows: &mut impl crate::attach::BirthRowReader,
     ) -> Result<RetainedBirthWitness, crate::attach::BirthObservationRefusal> {
         use crate::attach::BirthObservationRefusal as Refusal;
-        // A consumed candidate ends the key's sighting retry, whatever
-        // its outcome: one native birth attempt per key, as before the
-        // retry existed, and a quiet key never renews H0 novelty.
+        // A consumed candidate ends the key's sighting retry,
+        // whatever its outcome; later calls re-arm for one more
+        // attempt per call epoch (see
+        // remint_rearms_a_fresh_birth_retry). A quiet key never
+        // renews H0 novelty.
         self.router.end_birth_retry(
             candidate.receipt.image,
             candidate.receipt.endpoint.file_slot,
@@ -5810,6 +5855,17 @@ impl SemanticCapture {
             ) && let Some(watched) = watched
                 && (identity_checked || watched.check_unchanged() == Ok(true))
             {
+                // A New or AdmittedFirst sighting offers only with a
+                // routed call (probed before the retry note below
+                // consumes): a call-less sighting offers nothing but
+                // stays armed, so the birth arrives with its first
+                // call instead of wedging on a guaranteed NoAdmission.
+                let sighting =
+                    outcome == ObserveOutcome::New || outcome == ObserveOutcome::AdmittedFirst;
+                let sighting_may_offer = sighting
+                    && self
+                        .router
+                        .birth_sighting_may_offer(job.image, job.endpoint.file_slot);
                 // A sighting retry offers this quantum's birth at most
                 // once; a New or AdmittedFirst offer counts as the
                 // quantum's offer too.
@@ -5824,15 +5880,11 @@ impl SemanticCapture {
                 // refused only in this batch's later audit), and
                 // notes no mint. The coordinator re-marks the key
                 // on its next admission, whose observation mints.
-                let cooled = (outcome == ObserveOutcome::New
-                    || outcome == ObserveOutcome::AdmittedFirst)
+                let cooled = sighting
                     && self
                         .router
                         .take_birth_reoffer_cooldown(job.image, job.endpoint.file_slot);
-                let birth = if (!cooled
-                    && (outcome == ObserveOutcome::New || outcome == ObserveOutcome::AdmittedFirst))
-                    || birth_retry
-                {
+                let birth = if (!cooled && sighting && sighting_may_offer) || birth_retry {
                     job.birth_cut
                         .clone()
                         .map(|(cut, quantum)| (self.identity, cut, quantum))
@@ -5841,10 +5893,7 @@ impl SemanticCapture {
                 };
                 if birth.is_some() {
                     self.birth_offers_formed = self.birth_offers_formed.saturating_add(1);
-                } else if cooled
-                    && (outcome == ObserveOutcome::New || outcome == ObserveOutcome::AdmittedFirst)
-                    && job.birth_cut.is_some()
-                {
+                } else if cooled && sighting && sighting_may_offer && job.birth_cut.is_some() {
                     self.birth_cooled_withheld = self.birth_cooled_withheld.saturating_add(1);
                 }
                 report.current.push(CurrentPartitionReceipt {
@@ -5966,6 +6015,9 @@ impl SemanticCapture {
         anyhow::ensure!(!self.stopped, "semantic capture stopped");
         // One storage_null snapshot per scan pass for the Q1(b) gate.
         self.router.note_storage_null(io.storage_null());
+        // Re-offer budgets resume per pass (owner rule); the at-cap
+        // retry sweep budget refills with the same pass.
+        self.router.begin_scan_pass();
         let mut report = TickReport::default();
         let mut owned;
         let is_collected = collected.is_some();
@@ -6131,6 +6183,20 @@ impl SemanticCapture {
                 }
                 self.emit(Some(token), record, endpoint, route, origin, &mut report);
                 continue;
+            }
+            // A pending call is real (it joins once its scan lands):
+            // record it as the key's first call so this same tick's
+            // New scan can offer with it instead of waiting a tick
+            // and racing the offer quantum. Never a kill vector: the
+            // join notes again (or ends the retry) with its quantum.
+            if self.tick_quantum.is_some()
+                && let Some(ep) = endpoint
+            {
+                self.router.note_routed_call(
+                    record.base.event.image,
+                    ep.file_slot,
+                    self.tick_quantum,
+                );
             }
             self.awaiting.insert(
                 token,

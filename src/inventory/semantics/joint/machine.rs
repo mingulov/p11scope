@@ -323,6 +323,19 @@ pub(crate) const JOINT_FINISH_NO_PROGRESS_TIMEOUT: Duration =
 pub(crate) const JOINT_FINISH_SETTLE_TIMEOUT: Duration =
     Duration::from_millis(10 * (JOINT_FINISH_NO_PROGRESS_LIMIT as u64) * 2 + 1000);
 
+#[cfg(test)]
+thread_local! {
+    static SCRIPTED_FINISH_COMPLETES_POSED_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Make this thread's publishing scripted finish polls complete a
+/// posed coordinator publication (test only).
+#[cfg(test)]
+pub(crate) fn scripted_finish_completes_posed_for_test(on: bool) {
+    SCRIPTED_FINISH_COMPLETES_POSED_FOR_TEST.with(|cell| cell.set(on));
+}
+
 /// Named saturation gap: staging stopped at the queue bounds with the
 /// ring still holding records. The ring keeps the rest and kernel ring
 /// loss counts any overflow; the repeats count how many services
@@ -4669,13 +4682,19 @@ impl LiveJointMachine {
                 base,
             } => {
                 budget.spend(1);
+                // D2 structural exit: every pass accounts at the
+                // wrapper's single point. Only a batch that is not
+                // this lane's escapes as Err (owner refusals) and
+                // retains Births untouched, exactly as before; all
+                // other refusals terminate inside the wrapper as
+                // counted loss rows, and the machine advances.
                 let disposition = retain_on_refusal!(
                     Phase::Births {
                         original,
                         identity,
                         base
                     },
-                    coordinator.prepare_joint_births(
+                    coordinator.decide_joint_births(
                         &original,
                         &self.producers,
                         &mut self.births,
@@ -4689,45 +4708,32 @@ impl LiveJointMachine {
                         },
                     )
                 );
-                // Bounded re-offer of transiently refused births:
-                // evict each named key's router observation so a
-                // fresh instance can carry a new birth; a key the
-                // lane cannot re-offer lands its original refusal
-                // as final, exactly once.
-                for reoffer in &disposition.reoffers {
-                    match lane.live_capture_mut() {
-                        Some(capture) => {
-                            coordinator.execute_birth_reoffer(capture, reoffer);
-                        }
-                        None => coordinator.disclose_birth_reoffer_exhausted(reoffer),
-                    }
-                }
-                // Reseed births for voided feeds: re-queue images
-                // whose feeds still wait on a rebirth (a birth
-                // refused on transient pressure retries instead of
-                // stranding the feed until the next void), then clear
-                // each queued image's pinned bootstrap cuts (stale
-                // below-cut evidence would mismatch its fresh birth),
-                // then re-arm its router retry so its next continued
-                // observation offers one more birth at/above the
-                // fence. Images the lane cannot re-arm (unknown,
-                // retired, or a shell lane with no capture) stay
-                // S1Only with their deferred gap already disclosed.
-                coordinator.tick_reseed_cooldowns();
-                // The same pass unit serves every fallback successor
-                // backoff (the adapter owns that decision).
-                coordinator
-                    .joint_capture_mut()
-                    .adapter_mut()
-                    .tick_fallback_backoff();
-                coordinator.queue_reseed_for_awaiting_feeds();
-                for image in coordinator.drain_joint_reseed_queue() {
-                    coordinator
-                        .joint_capture_mut()
-                        .adapter_mut()
-                        .clear_bootstraps_for_reseed(image.task_cookie, image.exec_id);
-                    lane.rearm_image_for_reseed(image);
-                }
+                // The Births tail, bounded per step: re-offer
+                // transiently refused births (evict each named key's
+                // router observation so a fresh instance can carry a
+                // new birth; a key the lane cannot re-offer lands its
+                // original refusal as final, exactly once), tick the
+                // reseed cooldowns and fallback backoffs, re-queue
+                // images whose feeds still wait on a rebirth, then
+                // process reseed work items: clear each image's
+                // pinned bootstrap cuts (stale below-cut evidence
+                // would mismatch its fresh birth), then re-arm its
+                // router retries so its next continued observation
+                // offers one more birth at/above the fence. At most
+                // one stride of leaf units per step; the rest resumes
+                // next step from its cursor. Images the lane cannot
+                // re-arm (unknown, retired, or a shell lane with no
+                // capture) stay S1Only with their deferred gap
+                // already disclosed. Every refusal the tail meets
+                // (an oversized or capped re-offer, a retry left
+                // unarmed at the router's cap) is counted and named
+                // inside it; the typed record is test accounting.
+                let tail =
+                    coordinator.run_births_tail(disposition.reoffers, lane.live_capture_mut());
+                #[cfg(test)]
+                lane.note_reseed_rearms_for_test(&tail.rearm_started);
+                #[cfg(not(test))]
+                let _ = tail;
                 (
                     Phase::Staging {
                         original,
@@ -6219,6 +6225,13 @@ impl AttestedSemanticLane {
             .pop_front()
             .or(self.scripted_finish_poll)
         {
+            // A publishing scripted poll completes a posed publication
+            // when the test asks, as a real finish completes its own.
+            if matches!(scripted, Ok(JointCommitProgress::Published(_)))
+                && SCRIPTED_FINISH_COMPLETES_POSED_FOR_TEST.with(std::cell::Cell::get)
+            {
+                coordinator.complete_posed_joint_publication_for_test();
+            }
             // A scripted error latches like a pre-machine refusal on
             // unfinished lanes; scripted progress runs latch-free.
             if let Err(reason) = &scripted

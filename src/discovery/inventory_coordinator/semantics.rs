@@ -8,8 +8,12 @@ use super::*;
 mod finalizer;
 #[path = "semantics/joint.rs"]
 mod joint;
+pub(crate) use joint::BirthReoffer;
 pub(crate) use joint::CompletedJointFinish;
+pub(crate) use joint::JointLossWindow;
 pub(crate) use joint::SealDiagnosis;
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use joint::{BIRTHS_TAIL_UNITS_PER_PASS, BirthsTailPass};
 #[path = "semantics/promotion.rs"]
 mod promotion;
 #[cfg(test)]
@@ -44,6 +48,8 @@ pub(crate) use finalizer::{
 };
 pub(crate) use joint::BirthDisposeCause;
 pub(crate) use joint::BirthReserveArms;
+#[cfg(test)]
+pub(crate) use joint::ForcePrepareRefusal;
 pub(crate) use joint::JointBirthFunnel;
 pub(super) use joint::JointCommitInput;
 pub(crate) use joint::PreparedSemanticBatch;
@@ -1134,6 +1140,15 @@ const MAX_FOLDED_IMAGE_NEGATIVES: usize = MAX_INSTANCES;
 pub(crate) struct SemanticBindingSet {
     bindings: Vec<SemanticCallerBinding>,
     index: HashMap<CallerId, usize>,
+    /// (Domain, image cookie, image exec) to `bindings` positions
+    /// (D3): `find_by_image` probes this instead of scanning
+    /// `bindings`. Several callers may share one image (retire and
+    /// fold tests prove it), so each key holds ALL its positions
+    /// and the find reads the smallest — exactly the scan's first
+    /// match. Position sets need explicit move maintenance (below),
+    /// unlike the stable-caller `index`; the find differential
+    /// proves first-match equality on every call in tests.
+    by_image: HashMap<(NativeDomainId, u64, u64), BTreeSet<usize>>,
     cursor: usize,
     limit: usize,
     provider_limit: usize,
@@ -1246,6 +1261,7 @@ impl SemanticBindingSet {
         Self {
             bindings: Vec::new(),
             index: HashMap::new(),
+            by_image: HashMap::new(),
             cursor: 0,
             limit: MAX_INSTANCES,
             provider_limit: MAX_INSTANCES,
@@ -1299,6 +1315,10 @@ impl SemanticBindingSet {
             // lease: live bytes stay accounted until freed.
             self.bindings = bindings;
             self.index = index;
+            self.by_image.clear();
+            for (at, binding) in self.bindings.iter().enumerate() {
+                Self::note_binding_image(&mut self.by_image, binding, at);
+            }
             self.admission_images = admission_images;
             self.cursor = 0;
             self.refresh_cursor = None;
@@ -1342,8 +1362,10 @@ impl SemanticBindingSet {
         if !removed.is_empty() {
             self.bindings.retain(|binding| binding.domain() != domain);
             self.index.clear();
+            self.by_image.clear();
             for (at, binding) in self.bindings.iter().enumerate() {
                 self.index.insert(binding.caller(), at);
+                Self::note_binding_image(&mut self.by_image, binding, at);
             }
             self.admission_images
                 .retain(|_, history| history.domain != domain);
@@ -1397,11 +1419,43 @@ impl SemanticBindingSet {
     pub(crate) fn release_folded_caller(&mut self, caller: CallerId, pins: &mut Vec<Arc<PidPin>>) {
         let mut image = None;
         if let Some(at) = self.index.remove(&caller) {
+            let last = self.bindings.len() - 1;
             let binding = self.bindings.swap_remove(at);
             image = Some((binding.domain(), binding.image().task_cookie));
+            // The removed position leaves its image key; the moved
+            // tail (unless it was the removed tail itself) travels
+            // from the last position to the hole. Same-key moves
+            // stay exact: remove the hole first, then travel.
+            // Fail closed: every binding is indexed (all three
+            // insert paths maintain it), so a missing key or
+            // position is a bug, never a skip.
+            let held = binding.image();
+            let key = (binding.domain(), held.task_cookie, held.exec_id);
+            let positions = self
+                .by_image
+                .get_mut(&key)
+                .expect("every binding is image-indexed");
+            assert!(
+                positions.remove(&at),
+                "the removed position is indexed under its key"
+            );
+            if positions.is_empty() {
+                self.by_image.remove(&key);
+            }
             pins.push(binding.pin);
             if let Some(moved) = self.bindings.get(at) {
                 self.index.insert(moved.caller(), at);
+                let image = moved.image();
+                let moved_key = (moved.domain(), image.task_cookie, image.exec_id);
+                let positions = self
+                    .by_image
+                    .get_mut(&moved_key)
+                    .expect("every binding is image-indexed");
+                assert!(
+                    positions.remove(&last),
+                    "the moved tail is indexed at its old position"
+                );
+                positions.insert(at);
             }
             self.cursor = self.cursor.min(self.bindings.len());
             if self.refresh_cursor.is_some_and(|(held, _)| held == caller) {
@@ -1474,16 +1528,35 @@ impl SemanticBindingSet {
         self.index.get(&caller).map(|at| &self.bindings[*at])
     }
 
-    /// The unique binding for one Detailed image, if accepted. Images are
-    /// per-process exact, so at most one caller holds each.
+    /// The first binding for one Detailed image in `bindings`
+    /// order, if accepted. Several callers may share an image; the
+    /// index holds every position and the find reads the smallest,
+    /// exactly the former scan's first match. One index probe
+    /// (D3), never a bindings scan; the test-only differential
+    /// proves first-match equality on every call.
     pub(crate) fn find_by_image(
         &self,
         domain: NativeDomainId,
         image: ImageIdentity,
     ) -> Option<&SemanticCallerBinding> {
-        self.bindings
-            .iter()
-            .find(|binding| binding.domain() == domain && binding.image() == image)
+        let found = self
+            .by_image
+            .get(&(domain, image.task_cookie, image.exec_id))
+            .and_then(|positions| positions.first())
+            .and_then(|at| self.bindings.get(*at));
+        #[cfg(test)]
+        {
+            let scanned = self
+                .bindings
+                .iter()
+                .find(|binding| binding.domain() == domain && binding.image() == image);
+            debug_assert_eq!(
+                found.map(|binding| binding.caller()),
+                scanned.map(|binding| binding.caller()),
+                "image index matches the scan",
+            );
+        }
+        found
     }
 
     /// Whether an unrouted call's record proves a caller other than every
@@ -1596,9 +1669,26 @@ impl SemanticBindingSet {
             return Err(SemanticBindingRefusal::Capacity);
         }
         self.index.insert(binding.caller, self.bindings.len());
+        Self::note_binding_image(&mut self.by_image, &binding, self.bindings.len());
         self.bindings.push(binding);
         self.bump_revision();
         Ok(())
+    }
+
+    /// Record one binding's (domain, image) key at its `bindings`
+    /// position (D3): the single owner of `by_image` inserts
+    /// (plain insert, retire rebuild, capacity install). Takes the
+    /// map, not the set, so rebuild loops keep their bindings
+    /// borrow. Duplicate images share the key's position set; the
+    /// find reads the smallest position (first match).
+    fn note_binding_image(
+        into: &mut HashMap<(NativeDomainId, u64, u64), BTreeSet<usize>>,
+        binding: &SemanticCallerBinding,
+        at: usize,
+    ) {
+        let image = binding.image();
+        let key = (binding.domain(), image.task_cookie, image.exec_id);
+        into.entry(key).or_default().insert(at);
     }
 
     /// Select the exact H0 Arc already owned by this incarnation, if any.
@@ -5239,6 +5329,129 @@ mod binding_window_tests {
             set.proves_refused_other_caller(domain, refused_proof_image(77, 9), refused),
             "the refused image itself still proves against the same set"
         );
+    }
+
+    /// D3: the (domain, image) index serves every find — 64
+    /// bindings, each found by its image (the per-call
+    /// differential proves index == scan throughout); folded
+    /// releases drop their keys while survivors keep resolving
+    /// across the swap-move; retiring the domain drops all keys.
+    #[test]
+    fn image_index_serves_finds_across_mutations() {
+        let mut set = windowed_set(64);
+        let domain = set.bindings[0].domain();
+        let image = |cookie| ImageIdentity {
+            task_cookie: cookie,
+            exec_id: 1,
+        };
+        for cookie in 0..64u64 {
+            assert_eq!(
+                set.find_by_image(domain, image(cookie))
+                    .map(|binding| binding.caller()),
+                Some(CallerId(cookie as u32)),
+                "cookie {cookie} resolves"
+            );
+        }
+        assert!(
+            set.find_by_image(domain, image(999)).is_none(),
+            "an unbound image misses"
+        );
+        // Fold out the even callers: their keys drop, odds keep
+        // resolving across the swap-moves.
+        let mut pins = Vec::new();
+        for cookie in (0..64u64).step_by(2) {
+            assert!(set.foldable(CallerId(cookie as u32)));
+            set.release_folded_caller(CallerId(cookie as u32), &mut pins);
+        }
+        assert_eq!(set.bindings.len(), 32, "half the bindings released");
+        for cookie in 0..64u64 {
+            let found = set
+                .find_by_image(domain, image(cookie))
+                .map(|binding| binding.caller());
+            if cookie % 2 == 0 {
+                assert!(found.is_none(), "folded cookie {cookie} misses");
+            } else {
+                assert_eq!(
+                    found,
+                    Some(CallerId(cookie as u32)),
+                    "kept cookie {cookie} resolves"
+                );
+            }
+        }
+        // Retire the domain: every key drops.
+        let retired = set.retire_domain(domain);
+        assert_eq!(retired.len(), 32, "the survivors retire");
+        for cookie in 0..64u64 {
+            assert!(
+                set.find_by_image(domain, image(cookie)).is_none(),
+                "retired cookie {cookie} misses"
+            );
+        }
+    }
+
+    /// D3 corrective: duplicate (domain, image) bindings are legal
+    /// (retire and fold shapes file them) — the find returns the
+    /// first in bindings order, and folding the first promotes the
+    /// second across the swap-move (the per-call differential
+    /// proves index == scan throughout).
+    #[test]
+    fn image_index_dup_images_resolve_first_across_folds() {
+        let domain = NativeDomainId::mint();
+        let pin = Arc::new(PidPin::test_proc_only(1234));
+        let module = ModuleKey::physical(7, 7, 777, None, "/window/provider.so");
+        let image = ImageIdentity {
+            task_cookie: 5,
+            exec_id: 1,
+        };
+        let decoy = ImageIdentity {
+            task_cookie: 6,
+            exec_id: 1,
+        };
+        let mut set = SemanticBindingSet::new();
+        for caller in [10u32, 11, 12, 13] {
+            let image = if caller == 13 { decoy } else { image };
+            set.insert(SemanticCallerBinding::scripted(
+                CallerId(caller),
+                module.clone(),
+                domain,
+                image,
+                pin.clone(),
+            ))
+            .unwrap();
+        }
+        let find = |set: &SemanticBindingSet, image: ImageIdentity| {
+            set.find_by_image(domain, image)
+                .map(|binding| binding.caller())
+        };
+        assert_eq!(
+            find(&set, image),
+            Some(CallerId(10)),
+            "duplicate images resolve first in bindings order"
+        );
+        assert_eq!(
+            find(&set, decoy),
+            Some(CallerId(13)),
+            "the decoy resolves beside the duplicates"
+        );
+        let mut pins = Vec::new();
+        for (fold, next) in [
+            (10u32, Some(CallerId(11))),
+            (11, Some(CallerId(12))),
+            (12, None),
+        ] {
+            assert!(set.foldable(CallerId(fold)));
+            set.release_folded_caller(CallerId(fold), &mut pins);
+            assert_eq!(
+                find(&set, image),
+                next,
+                "folding {fold} promotes the next duplicate"
+            );
+            assert_eq!(
+                find(&set, decoy),
+                Some(CallerId(13)),
+                "the decoy survives the folds"
+            );
+        }
     }
 }
 

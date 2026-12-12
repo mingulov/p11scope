@@ -4,30 +4,252 @@
 
 use super::*;
 
+/// Feeds a Births pass ticks at most: the tick drain pops this many
+/// queued entries, then resumes next pass (per-pass bound that
+/// resumes, never a raised constant).
+pub(crate) const TICK_DRAIN_PER_PASS: usize = 64;
+
+/// Reseed-awaiting feeds a Births pass verifies at most: the reseed
+/// drain pops this many queued entries, then resumes next pass.
+pub(crate) const RESEED_DRAIN_PER_PASS: usize = 64;
+
 impl CallerRegistry {
-    /// Tick one quantum off every feed's stuck-degrade cooldown, and
-    /// lift the stuck bar of every feed whose cooldown is served while
-    /// the session is healthy. The machine calls this every Births
-    /// phase beside the reseed queue scan, after that phase's births
-    /// were offered: the pass that serves a cooldown still refuses its
-    /// births as stuck-barred, and the lifted feed re-offers on the
-    /// next pass. The scan itself is bounded by the registry limit.
-    pub(crate) fn tick_reseed_cooldowns(&mut self) {
-        // A served cooldown in a healthy session lifts the stuck bar
-        // (fresh proof of health; no void needed), so the reseed queue
-        // scan right after this tick can offer the fresh birth.
-        let healthy = self.reseed_session_healthy();
-        for record in self.instance_state.semantics.values_mut() {
-            record.feed.tick_reseed_cooldown();
-            record.feed.lift_settled_stuck_bar(healthy);
+    /// Queue one feed for its Births-phase tick. Kindling
+    /// transitions (staged push, cooldown arm, stuck pass, disposal)
+    /// call this when they make [`needs_tick`] true; the dedupe set
+    /// keeps one entry per feed however many kindlings fire.
+    ///
+    /// [`needs_tick`]: crate::semantics_key_use::JointStaging::needs_tick
+    pub(crate) fn note_tick_dirty(&mut self, id: RegistryInstanceId) {
+        if self.tick_queued.insert(id) {
+            self.tick_queue.push_back(id);
         }
     }
 
+    /// Kindle one feed's pending releases for the next flush (the
+    /// dedupe set keeps one entry per feed however many mutations
+    /// pend). Every registry path that can pend a release calls
+    /// this; the flush differential proves none is missed.
+    pub(crate) fn note_release_pending(&mut self, id: RegistryInstanceId) {
+        if self.release_queued.insert(id) {
+            self.release_queue.push_back(id);
+        }
+    }
+
+    /// Refresh one feed's reseed-awaiting membership after a
+    /// segment/staging transition or tick visit: arms-open feeds
+    /// enter the reseed queue, arms-closed feeds rely on pop-verify
+    /// to drop their stale entry (insert-only sync keeps one
+    /// mutation owner; removal is always lazy at the pop).
+    pub(crate) fn sync_reseed_membership(&mut self, id: RegistryInstanceId) {
+        let awaiting = self
+            .instance_state
+            .semantics
+            .get(&id)
+            .is_some_and(|record| {
+                record.feed.reseed_eligible() || record.feed.reseed_doomed_awaiting()
+            });
+        if awaiting && self.reseed_queued.insert(id) {
+            self.reseed_queue.push_back(id);
+        }
+    }
+
+    /// One hook for both Births work queues after a feed mutation:
+    /// queue the tick iff the feed needs one, and refresh its
+    /// reseed-awaiting membership. Callers name the feed they just
+    /// changed; evaluation is O(1) per feed, never a scan.
+    pub(crate) fn note_feed_changed(&mut self, id: RegistryInstanceId) {
+        if self
+            .instance_state
+            .semantics
+            .get(&id)
+            .is_some_and(|record| record.feed.needs_tick())
+        {
+            self.note_tick_dirty(id);
+        }
+        self.sync_reseed_membership(id);
+    }
+
+    /// Tick one quantum off every queued feed's stuck-degrade
+    /// cooldown, and lift the stuck bar of every queued feed whose
+    /// cooldown is served while the session is healthy. The machine
+    /// calls this every Births phase beside the reseed drain, after
+    /// that phase's births were offered: the pass that serves a
+    /// cooldown still refuses its births as stuck-barred, and the
+    /// lifted feed re-offers on the next pass. Each pass pops at
+    /// most [`TICK_DRAIN_PER_PASS`] queued feeds; a tick that still
+    /// needs work re-queues to the back (fair round-robin — every
+    /// entry reaches the front), a tick that proves boring drops
+    /// the feed until the next kindling. Returns popped entries.
+    pub(crate) fn tick_reseed_cooldowns(&mut self) -> usize {
+        // A served cooldown in a healthy session lifts the stuck bar
+        // (fresh proof of health; no void needed), so the reseed
+        // drain right after this tick can offer the fresh birth.
+        let healthy = self.reseed_session_healthy();
+        // Snapshot the intake: re-queued feeds go to the back and
+        // wait for the next pass — otherwise one dirty feed would
+        // burn the whole 64-entry budget re-popping itself.
+        let intake = self.tick_queue.len().min(super::TICK_DRAIN_PER_PASS);
+        let mut popped = 0usize;
+        for _ in 0..intake {
+            let Some(id) = self.tick_queue.pop_front() else {
+                break;
+            };
+            #[cfg(test)]
+            self.note_registry_visits(1);
+            self.tick_queued.remove(&id);
+            popped += 1;
+            let needs = self
+                .instance_state
+                .semantics
+                .get(&id)
+                .is_some_and(|record| record.feed.needs_tick());
+            if needs && let Some(record) = self.instance_state.semantics.get_mut(&id) {
+                record.feed.tick_reseed_cooldown();
+                record.feed.tick_backlog_stuck();
+                record.feed.lift_settled_stuck_bar(healthy);
+            }
+            // r9 shape-B backstop: a head seals never consume while
+            // every birth arm stands closed would hold the feed (and
+            // the lane's installs) forever — expire one head per
+            // visited feed per pass with a named gap, so each
+            // birth-blocked feed drains independently (the drain
+            // visits at most TICK_DRAIN_PER_PASS queued feeds, so
+            // per-feed pacing adds no new pass work) and the
+            // drained feed can reseed on the next fresh
+            // birth. Heads flow, staging drains, or any arm opens,
+            // and nothing fires: only a stuck head on a
+            // birth-blocked feed expires.
+            // Nested (no `continue`): the membership sync and
+            // re-queue below must run for every popped feed, not
+            // just expired ones.
+            let stuck = self
+                .instance_state
+                .semantics
+                .get(&id)
+                .map(|record| record.feed.backlog_head_stuck())
+                .unwrap_or(0);
+            if stuck > crate::semantics_key_use::BACKLOG_HEAD_STUCK_TTL_PASSES
+                && let Some(key) = self
+                    .instance_state
+                    .records
+                    .get(&id)
+                    .map(|record| record.key.clone())
+            {
+                let blocked = self.joint_upgrade_block(&key).is_some()
+                    && !self.joint_reseed_eligible(&key)
+                    && !self.joint_doomed_awaiting(&key);
+                if blocked
+                    && let Some((position, age)) = self
+                        .instance_state
+                        .semantics
+                        .get_mut(&id)
+                        .and_then(|record| record.feed.take_expired_backlog_head())
+                {
+                    self.note_release_pending(id);
+                    let caller = self
+                        .instance_state
+                        .records
+                        .get(&id)
+                        .map(|record| record.caller);
+                    self.record_gap(RegistryGap {
+                        caller,
+                        module: None,
+                        pid: None,
+                        subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                        reason: format!(
+                            "joint_backlog_head_expired ttl={} age={age} pos={position}",
+                            crate::semantics_key_use::BACKLOG_HEAD_STUCK_TTL_PASSES
+                        ),
+                        budget: None,
+                        units: None,
+                    });
+                }
+            }
+            // The visit may have flipped reseed arms (a served
+            // cooldown kindles eligibility; an expiry may drain
+            // staging): refresh membership while the feed is at
+            // hand, so the reseed drain needs no scan either.
+            self.sync_reseed_membership(id);
+            // Still interesting: back of the queue (fair
+            // round-robin). Boring: dropped until the next
+            // kindling transition re-queues it.
+            if self
+                .instance_state
+                .semantics
+                .get(&id)
+                .is_some_and(|record| record.feed.needs_tick())
+            {
+                self.tick_queue.push_back(id);
+                self.tick_queued.insert(id);
+            }
+        }
+        // Test-only differential (never a debug-wide scan on the
+        // Births path): the full-registry oracle below runs only
+        // under cfg(test), like the find_by_image differential.
+        #[cfg(test)]
+        {
+            debug_assert!(
+                self.tick_coverage_holds(),
+                "every needs_tick feed is tick-queued (missed kindling?)"
+            );
+        }
+        popped
+    }
+
+    /// Differential oracle for the tick queue (tests only):
+    /// every feed whose tick could change it must be queued. A
+    /// missed kindling hook fails loudly here instead of stranding
+    /// the feed's cooldown/bar/stuck work silently.
+    #[cfg(test)]
+    pub(super) fn tick_coverage_holds(&self) -> bool {
+        self.instance_state
+            .semantics
+            .values()
+            .all(|record| !record.feed.needs_tick() || self.tick_queued.contains(&record.id))
+    }
+
+    /// Queued tick entries (tests only).
+    #[cfg(test)]
+    pub(crate) fn tick_queued_len_for_test(&self) -> usize {
+        self.tick_queue.len()
+    }
+
+    /// Queued reseed-awaiting entries (tests only).
+    #[cfg(test)]
+    pub(crate) fn reseed_queued_len_for_test(&self) -> usize {
+        self.reseed_queue.len()
+    }
+
+    /// Differential oracle for the reseed queue (tests only):
+    /// every arms-open feed must be queued. A missed
+    /// transition hook fails loudly here instead of stranding the
+    /// feed without its reseed offer.
+    #[cfg(test)]
+    pub(super) fn reseed_coverage_holds(&self) -> bool {
+        self.instance_state.semantics.values().all(|record| {
+            !(record.feed.reseed_eligible() || record.feed.reseed_doomed_awaiting())
+                || self.reseed_queued.contains(&record.id)
+        })
+    }
+
+    /// Event-scoped reseed queue fill (NOT per-pass): the voided-collect
+    /// path calls this once per void to re-arm live Joint feeds, and
+    /// voids are events, not passes. The per-pass Births caller uses
+    /// the reseed-queue drain instead
+    /// ([`queue_reseed_for_awaiting_feeds`]). Do not call this from
+    /// any per-pass path: the full scan here is bounded by the
+    /// registry limit, which is exactly what the per-pass drains
+    /// avoid.
+    ///
+    /// [`queue_reseed_for_awaiting_feeds`]: CallerRegistry::queue_reseed_for_awaiting_feeds
     pub(super) fn queue_reseed_where(
         &mut self,
         mut eligible: impl FnMut(&InstanceSemanticRecord) -> bool,
     ) -> usize {
         let mut queued = 0usize;
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
         let ids: Vec<RegistryInstanceId> = self
             .instance_state
             .semantics
@@ -40,13 +262,13 @@ impl CallerRegistry {
                 continue;
             };
             let image = record.key.image;
-            if self.joint_reseed_queue.contains(&image) {
+            if self.joint_reseed_pending(&image) {
                 continue;
             }
             if self.joint_reseed_queue.len() >= crate::discovery::instances::MAX_PENDING {
                 break;
             }
-            self.joint_reseed_queue.push(image);
+            self.push_joint_reseed(image);
             queued += 1;
         }
         queued
@@ -60,7 +282,7 @@ impl CallerRegistry {
         &mut self,
         image: p11scope_ebpf_common::ImageIdentity,
     ) {
-        self.joint_reseed_queue.push(image);
+        self.push_joint_reseed(image);
     }
 
     /// Queue one take-failure reseed for an image whose Joint feed a
@@ -101,7 +323,7 @@ impl CallerRegistry {
             return false;
         }
         self.joint_take_reseed_spent.insert(spent_key, spent + 1);
-        self.joint_reseed_queue.push(image);
+        self.push_joint_reseed(image);
         true
     }
 
@@ -156,6 +378,10 @@ impl CallerRegistry {
     }
 
     pub(crate) fn joint_feed_targets(&self) -> impl Iterator<Item = JointFeedTarget> + '_ {
+        // Lazy: bumps the full length at construction (an upper
+        // bound when the caller stops early).
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
         self.instance_state.semantics.values().filter_map(|record| {
             if record.feed.mode() != FeedMode::Joint {
                 return None;
@@ -199,6 +425,10 @@ impl CallerRegistry {
     pub(crate) fn joint_history_targets(
         &self,
     ) -> impl Iterator<Item = (JointFeedTarget, FeedMode)> + '_ {
+        // Lazy: bumps the full length at construction (an upper
+        // bound when the caller stops early).
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.semantics.len());
         self.instance_state
             .semantics
             .values()
@@ -276,10 +506,175 @@ impl CallerRegistry {
         image: p11scope_ebpf_common::ImageIdentity,
         routers: &[crate::discovery::instances::InstanceId],
     ) -> bool {
-        self.instance_state.by_key.keys().any(|key| {
-            key.image.task_cookie == image.task_cookie
-                && key.image.exec_id == image.exec_id
-                && routers.contains(&key.router)
+        routers.iter().any(|router| {
+            self.instance_state
+                .key_by_image_router
+                .get(&(image.task_cookie, image.exec_id, *router))
+                .is_some_and(|bucket| !bucket.is_empty())
+        })
+    }
+
+    /// One key's image-router index triple: the (image cookie,
+    /// image exec, router) the re-offer eviction probes match
+    /// without domain or module.
+    pub(super) fn image_router_triple(
+        key: &InstanceKey,
+    ) -> (u64, u64, crate::discovery::instances::InstanceId) {
+        (key.image.task_cookie, key.image.exec_id, key.router)
+    }
+
+    /// Record one applied key's triple (D3): the single owner of
+    /// `key_by_image_router` inserts, called with `by_key`'s
+    /// insert. Buckets hold every id (no dedup: each insert names
+    /// a live row; overwrites remove the stale id first at the
+    /// call site).
+    pub(super) fn index_key_insert(&mut self, key: &InstanceKey, id: RegistryInstanceId) {
+        self.instance_state
+            .key_by_image_router
+            .entry(Self::image_router_triple(key))
+            .or_default()
+            .push(id);
+    }
+
+    /// Forget one applied key's triple (D3): the single owner of
+    /// `key_by_image_router` removes, called with `by_key`'s
+    /// remove (and on insert-overwrite for the stale id). Empty
+    /// buckets drop so emptiness stays meaningful.
+    pub(super) fn index_key_remove(&mut self, key: &InstanceKey, id: RegistryInstanceId) {
+        let triple = Self::image_router_triple(key);
+        if let Some(bucket) = self.instance_state.key_by_image_router.get_mut(&triple) {
+            bucket.retain(|kept| *kept != id);
+            if bucket.is_empty() {
+                self.instance_state.key_by_image_router.remove(&triple);
+            }
+        }
+    }
+
+    /// Count one pending grant's triple (D3): called with every
+    /// `joint_grants` insert.
+    pub(super) fn index_grant_insert(
+        &mut self,
+        triple: (u64, u64, crate::discovery::instances::InstanceId),
+    ) {
+        *self.grant_by_image_router.entry(triple).or_default() += 1;
+    }
+
+    /// Uncount one pending grant's triple (D3): called with every
+    /// `joint_grants` remove that actually removed. Zero counts
+    /// drop so presence stays meaningful.
+    pub(super) fn index_grant_remove(
+        &mut self,
+        triple: (u64, u64, crate::discovery::instances::InstanceId),
+    ) {
+        if let Some(count) = self.grant_by_image_router.get_mut(&triple) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.grant_by_image_router.remove(&triple);
+            }
+        }
+    }
+
+    /// Pending-grant triple count (tests only).
+    #[cfg(test)]
+    pub(crate) fn grant_triple_count_for_test(
+        &self,
+        cookie: u64,
+        exec: u64,
+        router: crate::discovery::instances::InstanceId,
+    ) -> usize {
+        self.grant_by_image_router
+            .get(&(cookie, exec, router))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Pending-grant keys from the base map (tests only): the
+    /// scan oracle reads this, never the triple counts.
+    #[cfg(test)]
+    pub(crate) fn joint_grant_keys_for_test(&self) -> Vec<InstanceKey> {
+        self.joint_grants.keys().cloned().collect()
+    }
+
+    /// Origin-grant keys from the incremental set (tests only).
+    #[cfg(test)]
+    pub(crate) fn origin_grant_keys_for_test(&self) -> Vec<InstanceKey> {
+        self.origin_grant_keys.iter().cloned().collect()
+    }
+
+    /// The incremental origin set tracks the grant map exactly
+    /// (tests only): every origin grant's key is present, and no
+    /// other key is.
+    #[cfg(test)]
+    pub(crate) fn origin_grant_set_matches_for_test(&self) -> bool {
+        use std::collections::HashSet;
+        let walked: HashSet<InstanceKey> = self
+            .joint_grants
+            .iter()
+            .filter(|(_, grant)| grant.origin.is_some())
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.origin_grant_keys == walked
+    }
+
+    /// Applied-key triple bucket size (tests only).
+    #[cfg(test)]
+    pub(crate) fn key_triple_len_for_test(
+        &self,
+        cookie: u64,
+        exec: u64,
+        router: crate::discovery::instances::InstanceId,
+    ) -> usize {
+        self.instance_state
+            .key_by_image_router
+            .get(&(cookie, exec, router))
+            .map_or(0, |bucket| bucket.len())
+    }
+
+    /// Rebuild the grant triple counts from the map (D3): the
+    /// validate-retain drops grants by predicate without naming
+    /// them, so it rebuilds after. The retain itself scans per
+    /// publish (event-scoped, not per-pass); the rebuild rides it.
+    /// Test-only grant-index oracle: rebuild the triple counts
+    /// from the map and report whether they match the maintained
+    /// index. Validation maintains the index incrementally now
+    /// (every insert/remove syncs), so production never rebuilds.
+    #[cfg(test)]
+    pub(super) fn grant_index_matches_rebuild_for_test(&self) -> bool {
+        let mut rebuilt: HashMap<(u64, u64, crate::discovery::instances::InstanceId), usize> =
+            HashMap::new();
+        for key in self.joint_grants.keys() {
+            *rebuilt.entry(Self::image_router_triple(key)).or_default() += 1;
+        }
+        rebuilt == self.grant_by_image_router
+    }
+
+    /// The applied-key triple index matches a rebuild from
+    /// `by_key` (D3): buckets compare order-insensitively (both
+    /// sides sort; insertion order never affects the gate, which
+    /// only ever uses a single match).
+    pub(super) fn key_index_matches_rebuild_for_test(&self) -> bool {
+        let mut rebuilt: HashMap<
+            (u64, u64, crate::discovery::instances::InstanceId),
+            Vec<RegistryInstanceId>,
+        > = HashMap::new();
+        for (key, id) in &self.instance_state.by_key {
+            rebuilt
+                .entry(Self::image_router_triple(key))
+                .or_default()
+                .push(*id);
+        }
+        if rebuilt.len() != self.instance_state.key_by_image_router.len() {
+            return false;
+        }
+        rebuilt.iter().all(|(triple, ids)| {
+            let Some(bucket) = self.instance_state.key_by_image_router.get(triple) else {
+                return false;
+            };
+            let mut want = ids.clone();
+            want.sort();
+            let mut got = bucket.clone();
+            got.sort();
+            want == got
         })
     }
 
@@ -304,68 +699,204 @@ impl CallerRegistry {
     /// more rows keep the observation (a missing key size there
     /// stays a disclosed gap). Fail closed: any refusal — or an
     /// inconsistent row — keeps the observation.
+    /// Structural eviction safety for one observed image plus its
+    /// routers, shared by birth-stranded rows and decline-capped
+    /// rows: no mid-flight grant, exactly one matching applied row,
+    /// and lattice viability for the fresh replacement. Row-state
+    /// protections (receipt, exhaustion, upgrade eligibility) stay
+    /// with the stranded predicate: a decline-capped row evicts
+    /// despite them, bounded by the decline cap. Returns the single
+    /// matching key when safe.
+    pub(crate) fn joint_image_router_evict_safe(
+        &self,
+        image: p11scope_ebpf_common::ImageIdentity,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) -> Option<InstanceKey> {
+        // A staged unapplied grant for a matching key is a birth
+        // mid-flight there; evicting would orphan it. One probe
+        // per router over the grant triple counts (D3).
+        let blocked = routers.iter().any(|router| {
+            self.grant_by_image_router
+                .get(&(image.task_cookie, image.exec_id, *router))
+                .is_some_and(|count| *count > 0)
+        });
+        if blocked {
+            return None;
+        }
+        // Displaced-row count: the atomic eviction retires every
+        // matching row but viability proves one replacement, so
+        // only a single-row observation may evict. One probe per
+        // router over the key triple buckets (D3); buckets mirror
+        // `by_key` exactly, so the count matches the scan.
+        let mut matching = None;
+        for router in routers {
+            let Some(bucket) = self.instance_state.key_by_image_router.get(&(
+                image.task_cookie,
+                image.exec_id,
+                *router,
+            )) else {
+                continue;
+            };
+            for id in bucket {
+                if matching.is_some() {
+                    return None;
+                }
+                matching = Some(*id);
+            }
+        }
+        let id = matching?;
+        // A record miss refuses eviction gracefully (never a
+        // panic): the no-matching-row arm below covers it, and
+        // `evict_unsafe_names_no_matching_row` pins the miss.
+        let key = self.instance_state.records.get(&id)?.key.clone();
+        let record = self.instance_state.by_key.get(&key).and_then(|id| {
+            self.instance_state.semantics.get(id)?;
+            self.instance_state.records.get(id)
+        })?;
+        // Shared drain lattice for the hypothetical fresh key:
+        // evict only if its registration would be accepted.
+        if !matches!(
+            self.registration_decision(
+                RegistrationKey::Fresh {
+                    domain: key.domain,
+                    image: key.image,
+                },
+                &key.module,
+                record.caller,
+                None,
+                None,
+            ),
+            RegistrationOutcome::Accept { .. }
+        ) {
+            return None;
+        }
+        Some(key)
+    }
+
+    /// Mirror of [`Self::joint_image_router_evict_safe`]: the
+    /// first gate that fails, same gates in the same order
+    /// (`None` exactly when eviction is safe). Change both
+    /// together. Diagnostics only, never authority.
+    pub(crate) fn joint_image_router_evict_unsafe_reason(
+        &self,
+        image: p11scope_ebpf_common::ImageIdentity,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) -> Option<&'static str> {
+        // Triple-index probes (D3): a mid-flight grant shares
+        // the image-router triple exactly, so one probe per router
+        // replaces the grant-map sweep.
+        if routers.iter().any(|router| {
+            self.grant_by_image_router
+                .contains_key(&(image.task_cookie, image.exec_id, *router))
+        }) {
+            return Some("mid_flight_grant");
+        }
+        // Bucket walk over the applied-key triple index: each
+        // consulted bucket holds only rows sharing the triple, and
+        // the round-trip through by_key admits exactly the rows the
+        // whole-map sweep would find. Only the single-match key is
+        // ever used, so bucket order is immaterial. Like the safe
+        // predicate, a second bucket row of any kind refuses at once
+        // (`multi_row`): the walk examines at most two rows per
+        // re-offer, inside the re-offer's own unit.
+        let mut matching = None;
+        let mut examined = 0usize;
+        for router in routers {
+            let Some(bucket) = self.instance_state.key_by_image_router.get(&(
+                image.task_cookie,
+                image.exec_id,
+                *router,
+            )) else {
+                continue;
+            };
+            for id in bucket {
+                #[cfg(test)]
+                self.note_instance_visits(1);
+                if examined > 0 {
+                    return Some("multi_row");
+                }
+                examined += 1;
+                let Some(key) = self
+                    .instance_state
+                    .records
+                    .get(id)
+                    .map(|record| &record.key)
+                else {
+                    continue;
+                };
+                if key.image.task_cookie != image.task_cookie
+                    || key.image.exec_id != image.exec_id
+                    || key.router != *router
+                {
+                    continue;
+                }
+                if self.instance_state.by_key.get(key) != Some(id) {
+                    continue;
+                }
+                if matching.is_some() {
+                    return Some("multi_row");
+                }
+                matching = Some(key.clone());
+            }
+        }
+        let Some(key) = matching else {
+            return Some("no_matching_row");
+        };
+        let Some(record) = self.instance_state.by_key.get(&key).and_then(|id| {
+            self.instance_state.semantics.get(id)?;
+            self.instance_state.records.get(id)
+        }) else {
+            return Some("no_matching_row");
+        };
+        if !matches!(
+            self.registration_decision(
+                RegistrationKey::Fresh {
+                    domain: key.domain,
+                    image: key.image,
+                },
+                &key.module,
+                record.caller,
+                None,
+                None,
+            ),
+            RegistrationOutcome::Accept { .. }
+        ) {
+            return Some("fresh_viability_refused");
+        }
+        None
+    }
+
+    /// Record one no-evict reason if never rowed (distinct-value
+    /// bound; diagnostics only, never authority). Returns whether
+    /// the caller should row it.
+    pub(crate) fn note_evict_unsafe_once(&mut self, reason: &str) -> bool {
+        self.instance_state
+            .evict_unsafe_rowed
+            .insert(reason.to_string())
+    }
+
     pub(crate) fn joint_image_router_birth_stranded(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,
         routers: &[crate::discovery::instances::InstanceId],
     ) -> bool {
-        // A staged unapplied grant for a matching key is a birth
-        // mid-flight there; evicting would orphan it.
-        if self.joint_grants.keys().any(|key| {
-            key.image.task_cookie == image.task_cookie
-                && key.image.exec_id == image.exec_id
-                && routers.contains(&key.router)
-        }) {
+        let Some(key) = self.joint_image_router_evict_safe(image, routers) else {
             return false;
-        }
-        // Displaced-row count: the atomic eviction retires every
-        // matching row but viability proves one replacement, so
-        // only a single-row observation may evict.
-        let mut matching = 0;
-        for key in self.instance_state.by_key.keys() {
-            if key.image.task_cookie != image.task_cookie
-                || key.image.exec_id != image.exec_id
-                || !routers.contains(&key.router)
-            {
-                continue;
-            }
-            matching += 1;
-            let Some((record, semantics)) = self.instance_state.by_key.get(key).and_then(|id| {
-                Some((
-                    self.instance_state.records.get(id)?,
-                    self.instance_state.semantics.get(id)?,
-                ))
-            }) else {
-                return false;
-            };
-            // Row-state protections (not drain refusals): a receipt
-            // selects Joint already, exhaustion names a hopeless
-            // row, and an upgrade-eligible row may still birth.
-            if semantics.feed.selected_receipt().is_some()
-                || semantics.authority_exhausted
-                || self.joint_upgrade_eligible(key)
-            {
-                return false;
-            }
-            // Shared drain lattice for the hypothetical fresh key:
-            // evict only if its registration would be accepted.
-            if !matches!(
-                self.registration_decision(
-                    RegistrationKey::Fresh {
-                        domain: key.domain,
-                        image: key.image,
-                    },
-                    &key.module,
-                    record.caller,
-                    None,
-                    None,
-                ),
-                RegistrationOutcome::Accept { .. }
-            ) {
-                return false;
-            }
-        }
-        matching == 1
+        };
+        let Some(semantics) = self
+            .instance_state
+            .by_key
+            .get(&key)
+            .and_then(|id| self.instance_state.semantics.get(id))
+        else {
+            return false;
+        };
+        // Row-state protections (not drain refusals): a receipt
+        // selects Joint already, exhaustion names a hopeless
+        // row, and an upgrade-eligible row may still birth.
+        semantics.feed.selected_receipt().is_none()
+            && !semantics.authority_exhausted
+            && !self.joint_upgrade_eligible(&key)
     }
 
     /// Whether the drain would refuse a reseed onto this key's feed

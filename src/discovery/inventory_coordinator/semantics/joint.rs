@@ -641,6 +641,23 @@ pub(crate) type PreparedClaim = (u64, Result<JournalDomainProof, AttestationRefu
 pub(crate) struct PreparedBirthDisposition {
     pub(crate) installed: usize,
     pub(crate) reoffers: Vec<BirthReoffer>,
+    /// This pass's window accounting, filled by every Ok exit
+    /// (the compiler enforces it: no exit compiles without
+    /// stating its accounting). The wrapper observes `Some`
+    /// exactly once at its single accounting point; `None` is
+    /// not a pass (the already-decided repeat only — pinned).
+    pub(crate) pass: Option<BirthsPassAccounting>,
+}
+
+/// One Births pass's loss-window accounting: the domain the
+/// sweep attributes to, installs, refused offers, and their
+/// cause tokens. Built by the Ok exits, observed once by the
+/// wrapper — never inside preparation.
+pub(crate) struct BirthsPassAccounting {
+    pub(crate) domain: NativeDomainId,
+    pub(crate) installed: usize,
+    pub(crate) refused: usize,
+    pub(crate) causes: Vec<String>,
 }
 
 /// One birth refused only for transient capacity, named for a
@@ -648,11 +665,256 @@ pub(crate) struct PreparedBirthDisposition {
 /// observation so a fresh instance (a distinct registration)
 /// can carry a new birth. `reason` is the original refusal,
 /// disclosed as final only if the re-offer cannot run.
+/// `transient_pressure` (fix2) marks re-offers born of
+/// resource/capacity/storage exhaustion (or the same transient
+/// skew): those never mint or retire a uses-quorum successor — a
+/// healthy key under pressure must survive, never euthanize.
+/// Only stuck-proof re-offers (predecessor-first, admission
+/// retries) may mint, and only past a dead or fenced-doomed key.
 pub(crate) struct BirthReoffer {
     pub(crate) caller: Option<CallerId>,
     pub(crate) image: p11scope_ebpf_common::ImageIdentity,
     pub(crate) file: u32,
-    reason: String,
+    pub(crate) reason: String,
+    pub(crate) transient_pressure: bool,
+}
+
+/// Births-tail leaf units per Births step: executed re-offers
+/// (each with its partition walks), cleared journal keys, re-armed
+/// router rows and the unarmed-retry disclosure together (see
+/// `InventoryCoordinator::run_births_tail`). The same stride as the
+/// tick and reseed drains.
+pub(crate) const BIRTHS_TAIL_UNITS_PER_PASS: usize = 64;
+
+/// Largest re-offer the Births tail executes, in leaf units: a
+/// fresh pass always has this many for re-offers (one unit stays
+/// with the unarmed-retry disclosure, one with a waiting reseed),
+/// so a waiting re-offer at most this costly always runs on the
+/// next pass. A costlier one (a key mapped more than 30 times at
+/// file offset zero) could never fit a pass: it lands its refusal
+/// final, counted and named.
+pub(crate) const BIRTH_REOFFER_MAX_UNITS: usize = BIRTHS_TAIL_UNITS_PER_PASS - 2;
+
+/// Leaf units one birth re-offer spends: one for the re-offer row
+/// (its queue entry and the constant probes that decide it), one
+/// per current partition for the walk that names its routers (the
+/// registry probes and quorum mints each router decides with), and
+/// one per partition for the eviction that records their loss.
+/// `partitions` is the key's current partition count (length
+/// metadata, read unpaid); a shell lane walks nothing.
+pub(crate) fn birth_reoffer_units(partitions: usize) -> usize {
+    partitions.saturating_mul(2).saturating_add(1)
+}
+
+/// One Births tail pass's typed accounting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BirthsTailPass {
+    /// Leaf units spent (at most [`BIRTHS_TAIL_UNITS_PER_PASS`]).
+    pub(crate) units: usize,
+    /// Re-offers executed (or landed final on a shell lane).
+    pub(crate) reoffers: usize,
+    /// Re-offers refused at the pending cap (landed final).
+    pub(crate) reoffers_refused_full: usize,
+    /// Re-offers too costly to ever fit a pass (more than
+    /// [`BIRTH_REOFFER_MAX_UNITS`]): landed final, one unit each.
+    pub(crate) reoffers_refused_oversized: usize,
+    /// Birth-retry arms the router left unarmed at its cap, disclosed
+    /// this pass (one unit per disclosure, whatever the count).
+    pub(crate) unarmed_disclosed: u64,
+    /// Journal keys whose bootstrap cuts cleared.
+    pub(crate) cleared: usize,
+    /// Router rows re-armed.
+    pub(crate) rearm_rows: usize,
+    /// Of those, keys holding an armed retry afterwards.
+    pub(crate) rearmed: usize,
+    /// Reseed images finished this pass.
+    pub(crate) images_done: usize,
+    /// Images whose clear finished and whose re-arm was attempted
+    /// this pass, in order (each once). The push precedes the open:
+    /// an attempt that opens nothing (no capture, no observed row,
+    /// a retired image) is listed too and ends its work at once.
+    pub(crate) rearm_started: Vec<p11scope_ebpf_common::ImageIdentity>,
+    /// Re-offers still waiting after the pass.
+    pub(crate) reoffers_waiting: usize,
+    /// Reseed work items still waiting after the pass.
+    pub(crate) reseed_waiting: usize,
+}
+
+/// Declined deferred-birth re-offers per (image, file) key before the
+/// refusal is final-capped: a protected feed that declines this often
+/// never recovers on re-arm retries (the joint wedge), so the lane
+/// evicts it like a stranded row when eviction is structurally safe.
+/// Small: each decline is already a named gap, and the eviction
+/// budget still caps the splits; transient pressure (a blip or two)
+/// drains long before the cap.
+pub(crate) const MAX_BIRTH_DECLINES_PER_KEY: u32 = 3;
+
+/// Loss-passes per window row (r17): while Births passes refuse
+/// offers without installing, a fresh typed row lands every this
+/// many passes (plus a flush row when the outage ends), so every
+/// unattributed stretch is covered by timestamped KEY-vocabulary
+/// rows inside the oracle's ±45 s window — never coalesced repeats
+/// alone. 60: half the 120 s a sign may wait.
+pub(crate) const LOSS_WINDOW_ROW_EVERY: u32 = 60;
+
+/// One emitted loss-window row: sequence, covered passes, refused
+/// offers, and the frozen reason (cause tokens + window ordinal +
+/// flow count, never coalesced).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JointLossWindowRow {
+    pub(crate) reason: String,
+}
+
+/// Consecutive-pass loss-window tracker (r17): accumulates a Births
+/// outage (passes refusing offers with zero installs) and emits a
+/// fresh typed row every [`LOSS_WINDOW_ROW_EVERY`] loss-passes plus
+/// a flush row when the outage ends (an install or a clean pass).
+/// Cause tokens reuse the oracle's loss vocabulary honestly (only
+/// causes that actually blocked); windows with none read `untyped`.
+#[derive(Debug, Default)]
+pub(crate) struct JointLossWindow {
+    passes: u32,
+    refused: u64,
+    predecessor: bool,
+    capacity: bool,
+    tainted: bool,
+    fenced: bool,
+    unresumable: bool,
+    backoff: bool,
+    other: bool,
+    seq: u64,
+}
+
+impl JointLossWindow {
+    /// Observe one Births pass: `installed` installs, `refused`
+    /// refused offers with their reason strings. Returns a row when
+    /// the cadence fires or an outage flushes, else `None`.
+    /// Stop-time flush: row any pending outage exactly once, then
+    /// reset, so a trailing outage is named at stop instead of
+    /// dropped with the run. Idempotent: a repeat finds no passes
+    /// and rows nothing.
+    pub(crate) fn flush(&mut self) -> Option<JointLossWindowRow> {
+        let row = self.flush_row();
+        self.reset();
+        row
+    }
+
+    /// Test-only read of the pending outage (passes, refused).
+    #[cfg(test)]
+    pub(crate) fn pending_for_test(&self) -> (u32, u64) {
+        (self.passes, self.refused)
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        installed: usize,
+        refused: usize,
+        causes: &[String],
+    ) -> Option<JointLossWindowRow> {
+        if refused == 0 {
+            let row = self.flush_row();
+            self.reset();
+            return row;
+        }
+        if installed > 0 {
+            let row = self.flush_row();
+            self.reset();
+            self.accumulate(refused, causes);
+            return row;
+        }
+        self.accumulate(refused, causes);
+        if self.passes.is_multiple_of(LOSS_WINDOW_ROW_EVERY) {
+            let row = self.flush_row();
+            self.reset();
+            return row;
+        }
+        None
+    }
+
+    fn accumulate(&mut self, refused: usize, causes: &[String]) {
+        self.passes = self.passes.saturating_add(1);
+        self.refused = self.refused.saturating_add(refused as u64);
+        for cause in causes {
+            if cause.contains("predecessor") {
+                self.predecessor = true;
+            } else if is_capacity_cause(cause) {
+                self.capacity = true;
+            } else if cause.contains("Tainted") {
+                self.tainted = true;
+            } else if cause.contains("fallback_fenced") {
+                self.fenced = true;
+            } else if cause.contains("unresumable") {
+                self.unresumable = true;
+            } else if cause.contains("backoff") {
+                self.backoff = true;
+            } else {
+                self.other = true;
+            }
+        }
+    }
+
+    fn flush_row(&mut self) -> Option<JointLossWindowRow> {
+        if self.passes == 0 {
+            return None;
+        }
+        let mut tokens = Vec::new();
+        if self.predecessor {
+            tokens.push("predecessor");
+        }
+        if self.capacity {
+            tokens.push("Capacity");
+        }
+        if self.tainted {
+            tokens.push("Tainted");
+        }
+        if self.fenced {
+            tokens.push("fallback_fenced");
+        }
+        if self.unresumable {
+            tokens.push("unresumable");
+        }
+        if self.backoff {
+            tokens.push("backoff");
+        }
+        if self.other {
+            tokens.push("other");
+        }
+        if tokens.is_empty() {
+            tokens.push("untyped");
+        }
+        self.seq = self.seq.saturating_add(1);
+        Some(JointLossWindowRow {
+            reason: format!(
+                "joint_window_loss_{} w={} n={}",
+                tokens.join("_"),
+                self.seq,
+                self.refused
+            ),
+        })
+    }
+
+    fn reset(&mut self) {
+        self.passes = 0;
+        self.refused = 0;
+        self.predecessor = false;
+        self.capacity = false;
+        self.tainted = false;
+        self.fenced = false;
+        self.unresumable = false;
+        self.backoff = false;
+        self.other = false;
+    }
+}
+
+/// Whether a refusal reason names capacity-class pressure: the
+/// `Capacity` token plus the lowercase `capacity` spellings
+/// (`semantic_resource_capacity`, `joint_birth_association_capacity`)
+/// and `Storage` (the registration/install Storage arm, the same
+/// transient family as `Registration(Capacity)`). Exhaustion
+/// spellings (`KeysExhausted`, `ClaimsExhausted`) stay `other`:
+/// exhaustion vocabulary is future work (spark F2), not this fix.
+fn is_capacity_cause(cause: &str) -> bool {
+    cause.contains("Capacity") || cause.contains("capacity") || cause.contains("Storage")
 }
 
 struct BirthAssociation {
@@ -663,9 +925,19 @@ struct BirthAssociation {
     // Only the group's first link holds its finite refusal. Publish it
     // after the registration plan releases the original staging index.
     refusal: Option<(Option<CallerId>, BirthRefusal)>,
-    // The (image, file) key for a transient refusal's re-offer,
-    // captured while its receipt still sits at `current`.
-    deferred: Option<(p11scope_ebpf_common::ImageIdentity, u32)>,
+    // The deferred re-offer for a re-offered refusal, captured while
+    // its receipt still sits at `current`.
+    deferred: Option<DeferredBirth>,
+}
+
+/// One deferred birth re-offer: the (image, file) re-offer key plus
+/// whether it stems from transient resource/capacity/storage
+/// pressure (fix2: pressure re-offers never mint or retire a
+/// uses-quorum successor; only stuck-proof re-offers may).
+struct DeferredBirth {
+    image: p11scope_ebpf_common::ImageIdentity,
+    file: u32,
+    transient_pressure: bool,
 }
 
 /// Diagnostic-only birth funnel: every sighting offer dropped at a
@@ -708,6 +980,18 @@ pub(crate) struct JointBirthFunnel {
     pub(crate) reoffer_armed: u64,
     pub(crate) reoffer_exhausted: u64,
     pub(crate) reoffer_declined: u64,
+    /// Re-offers past the attempt cap (TTL-exhausted): stale proof or
+    /// persistent pressure, stopped with a fresh typed row each.
+    pub(crate) reoffer_ttl_exhausted: u64,
+    /// Re-offers too costly to fit a Births pass, landed final beside
+    /// their named gap.
+    pub(crate) reoffer_oversized: u64,
+    /// Birth-retry arms left unarmed at the router's retry cap,
+    /// disclosed beside one deferred gap row whose repeats count them.
+    pub(crate) retry_unarmed_at_cap: u64,
+    /// Of those, reseed re-arm rows the tail walked but could not arm
+    /// (the tail's own shortfall: rows walked minus rows armed).
+    pub(crate) rearm_unarmed: u64,
 }
 
 impl JointBirthFunnel {
@@ -775,8 +1059,14 @@ fn retry_without_admission_deferral(
     birth_retry: bool,
     image: p11scope_ebpf_common::ImageIdentity,
     file_slot: u32,
-) -> Option<(p11scope_ebpf_common::ImageIdentity, u32)> {
-    birth_retry.then_some((image, file_slot))
+) -> Option<DeferredBirth> {
+    // A receipt-asked retry without admission: stuck proof, not
+    // capacity pressure (may mint past a dead key).
+    birth_retry.then_some(DeferredBirth {
+        image,
+        file: file_slot,
+        transient_pressure: false,
+    })
 }
 
 /// Why one observed New candidate retained S1. Keep the paid association
@@ -899,10 +1189,47 @@ fn disclose_s1_birth_deferred(
 /// matching entry, unheld keys, and S1Only-held keys still
 /// re-offer, exactly as before — and so does a mixed receipt,
 /// whose fresh partitions keep their birth.
+/// One batch entry's re-offer lookup key: the journal binding
+/// (domain, image cookie/exec, router) that receipts match.
+type EntryBindingKey = (
+    crate::attach::capture::NativeDomainId,
+    u64,
+    u64,
+    crate::discovery::instances::InstanceId,
+);
+
+/// Index one batch's admission entries by journal binding (D3):
+/// one pass here, then one probe per receipt instance in
+/// [`birth_reoffer_keys`] — never a receipts × entries nest.
+/// Buckets hold every input (duplicate bindings keep each entry:
+/// the old scan evaluated each, so the index must not collapse
+/// them); refused/missing inputs stay out, exactly as the scan
+/// skipped them.
+fn index_batch_entries(
+    batch: &PreparedSemanticBatch,
+) -> std::collections::HashMap<
+    EntryBindingKey,
+    Vec<&crate::discovery::caller_registry::instance_input::AdmittedInstanceCall>,
+> {
+    let mut by_binding = std::collections::HashMap::new();
+    for entry in &batch.entries {
+        let Some(Ok(input)) = entry.input.as_ref() else {
+            continue;
+        };
+        let (domain, image, router, _) = input.journal_binding();
+        by_binding
+            .entry((domain, image.task_cookie, image.exec_id, router))
+            .or_insert_with(Vec::new)
+            .push(input);
+    }
+    by_binding
+}
+
 fn birth_reoffer_keys(
     registry: &CallerRegistry,
     batch: &PreparedSemanticBatch,
 ) -> Vec<(p11scope_ebpf_common::ImageIdentity, u32)> {
+    let by_binding = index_batch_entries(batch);
     let mut keys: Vec<_> = batch
         .current
         .iter()
@@ -916,21 +1243,21 @@ fn birth_reoffer_keys(
             // mixed receipt re-offers, so its fresh partitions keep
             // their birth; unmatched routers need no decision.
             let mut matched = false;
-            for entry in &batch.entries {
-                let Some(Ok(input)) = entry.input.as_ref() else {
+            for router in receipt.instances() {
+                let Some(bucket) = by_binding.get(&(
+                    receipt.domain(),
+                    receipt.image().task_cookie,
+                    receipt.image().exec_id,
+                    *router,
+                )) else {
                     continue;
                 };
-                let (domain, image, router, _) = input.journal_binding();
-                if domain != receipt.domain()
-                    || image != receipt.image()
-                    || !receipt.instances().contains(&router)
-                {
-                    continue;
+                for input in bucket {
+                    if !registry.held_feed_is_healthy_duplicate(input) {
+                        return true;
+                    }
+                    matched = true;
                 }
-                if !registry.held_feed_is_healthy_duplicate(input) {
-                    return true;
-                }
-                matched = true;
             }
             !matched
         })
@@ -946,7 +1273,10 @@ fn deferred_disposition(
     batch: &PreparedSemanticBatch,
     deferred_reason: String,
     original_reason: String,
-) -> PreparedBirthDisposition {
+) -> Vec<BirthReoffer> {
+    // Batch-wide deferrals are always capacity-born (resource room,
+    // association capacity, or a transient registration refusal at
+    // the three call sites): never a mint trigger.
     let reoffers: Vec<BirthReoffer> = birth_reoffer_keys(registry, batch)
         .into_iter()
         .map(|(image, file)| BirthReoffer {
@@ -954,21 +1284,16 @@ fn deferred_disposition(
             image,
             file,
             reason: original_reason.clone(),
+            transient_pressure: true,
         })
         .collect();
     if reoffers.is_empty() {
         // Every birth-bearing receipt duplicates an installed
         // feed: nothing was delayed, so no delay is disclosed.
-        return PreparedBirthDisposition {
-            installed: 0,
-            reoffers,
-        };
+        return reoffers;
     }
     disclose_s1_birth_deferred(registry, None, deferred_reason);
-    PreparedBirthDisposition {
-        installed: 0,
-        reoffers,
-    }
+    reoffers
 }
 
 /// OD33/R-50 wedge guard: latch the lane's journal linkage from its
@@ -987,9 +1312,18 @@ fn refuse_unlinked_joint_births(
         return None;
     }
     registry.disclose_joint_journal_unavailable_once();
+    // The Births phase calls this only after the domain check, so
+    // the producers' domain is the batch's (an unlinked lane has
+    // no outage to track: zero installs, zero refused).
     Some(PreparedBirthDisposition {
         installed: 0,
         reoffers: Vec::new(),
+        pass: Some(BirthsPassAccounting {
+            domain: producers.native_domain(),
+            installed: 0,
+            refused: 0,
+            causes: Vec::new(),
+        }),
     })
 }
 
@@ -1098,6 +1432,17 @@ pub(crate) struct PreparedSemanticBatch {
     /// path against the feed-less skip on identical sequences.
     #[cfg(test)]
     test_legacy_claims: bool,
+}
+
+/// Which unposeable prepare gate a test forces (see
+/// `force_prepare_refusal_for_test`): each arm refuses with its
+/// production variant and funnel note.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ForcePrepareRefusal {
+    Duplicate,
+    CapacityCount,
+    CapacityBytes,
 }
 
 fn allocation_bytes<T>(capacity: usize) -> Option<usize> {
@@ -1509,6 +1854,41 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
+    /// D2 fault injection: overwrite the pending prepared batch's
+    /// claim cursor (a stale-claim shape), so the next Births
+    /// service hits the cursor refusal arm. Returns the prior
+    /// cursor for restore, or None when no batch is pending.
+    #[cfg(test)]
+    pub(crate) fn pose_prepared_claim_cursor_for_test(&mut self, cursor: usize) -> Option<usize> {
+        let Some(PendingSemanticBatch::Prepared(batch)) = self
+            .semantic_finalizer
+            .as_mut()
+            .and_then(|state| state.pending_semantic.as_mut())
+        else {
+            return None;
+        };
+        Some(std::mem::replace(&mut batch.claim_cursor, cursor))
+    }
+
+    /// Test-only: drop the staged semantic batch, posing the
+    /// nothing-staged state a fresh or post-finish lane holds.
+    /// Reports whether a batch was dropped.
+    #[cfg(test)]
+    pub(crate) fn clear_staged_semantic_batch_for_test(&mut self) -> bool {
+        self.semantic_finalizer
+            .as_mut()
+            .and_then(|state| state.pending_semantic.take())
+            .is_some()
+    }
+
+    /// Whether the pending prepared batch is births-decided (its
+    /// Ok tail or the D2 terminal wrapper marked it).
+    #[cfg(test)]
+    pub(crate) fn prepared_births_decided_for_test(&self) -> Option<bool> {
+        self.prepared_semantic_batch()
+            .map(|batch| batch.births_decided)
+    }
+
     /// Staging progress for diagnosis: claim cursor, stage cursor, entry
     /// count, and whether the batch domain matches the lane.
     pub(crate) fn prepared_staging_progress(
@@ -1537,6 +1917,194 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return None;
         };
         Some((batch, &mut self.joint_capture))
+    }
+
+    /// One Births-pass epilogue (fix3 B1): every pass that decides
+    /// births — the normal tail and each batch-wide Ok exit — sweeps
+    /// expired taints, rows a newly stashed held-row blocker, and
+    /// observes the pass's installs/refusals into the loss window,
+    /// exactly once per pass. Takes disjoint fields (not `&mut self`)
+    /// so early exits call it while their batch borrow is live. Err
+    /// exits never reach this: the machine retries the undecided
+    /// batch, and the deciding pass accounts. The repeat-decision
+    /// exit never reaches it either: not a pass (its deciding pass
+    /// already observed), so observing would corrupt the window.
+    // Eight explicit parameters: the four disjoint pass borrows
+    // (ungroupable — the batch borrow forbids `&mut self`) plus the
+    // pass outcome. A bundle struct would rename, not reduce them.
+    #[allow(clippy::too_many_arguments)]
+    fn observe_births_pass_outcome(
+        registry: &mut CallerRegistry,
+        capture: &mut JointCaptureOwner,
+        bindings: &SemanticBindingSet,
+        window: &mut JointLossWindow,
+        domain: NativeDomainId,
+        installed: usize,
+        refused: usize,
+        causes: &[String],
+    ) {
+        // r17: sweep TTL-expired taints every Births pass (f3's shape:
+        // permanent taint + voidless run = eternal final refusals with
+        // oracle-invisible coalesced repeats). Each expiry is a fresh
+        // typed row (pass-ordinal reason, never coalesced): the fix
+        // firing, visible. The sweep spends one 64-unit slice per
+        // pass and resumes across passes (fix3 B2).
+        let mut sweep_budget = crate::semantics_objects::journal::SCOPED_RECOVERY_SLICE;
+        for expired in capture
+            .adapter_mut()
+            .sweep_expired_taints(&mut sweep_budget)
+        {
+            let caller = bindings
+                .find_by_image(
+                    domain,
+                    p11scope_ebpf_common::ImageIdentity {
+                        task_cookie: expired.image.0,
+                        exec_id: expired.image.1,
+                    },
+                )
+                .map(|binding| binding.caller());
+            registry.record_gap(RegistryGap {
+                caller,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_TAINT_EXPIRED_SUBJECT.into(),
+                reason: format!(
+                    "{} cause={} pruned={} pass={}",
+                    crate::inventory_present::JOINT_TAINT_EXPIRED_REASON,
+                    expired.cause.map_or("unknown", |cause| cause.label()),
+                    expired.pruned_claims,
+                    expired.pass,
+                ),
+                budget: None,
+                units: None,
+            });
+        }
+        // Held-row Capacity blocker, stashed by the fits arm and
+        // rowed here (never mid-plan: the plan validates staged
+        // lengths): each distinct upgrade-block reason rows once,
+        // naming the drain state that holds refused births.
+        if let Some(blocker) = registry.take_held_capacity_blocker_if_new() {
+            registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                reason: format!("joint_birth_capacity_held blocker={blocker}"),
+                budget: None,
+                units: None,
+            });
+        }
+        // r17: loss-window row for this pass's refused offers (the
+        // outage tracker emits on cadence + flush, so every
+        // unattributed stretch lands timestamped typed rows).
+        if let Some(row) = window.observe(installed, refused, causes) {
+            registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                reason: row.reason,
+                budget: None,
+                units: None,
+            });
+        }
+    }
+
+    /// One batch-wide deferral outcome for the three pressure
+    /// exits (resource room, association capacity, transient
+    /// registration): the disposition plus its pass accounting
+    /// share this code, so all three state identically and the
+    /// wrapper observes once. A deferred batch delays every
+    /// birth-bearing offer (the per-key-consistent flow count);
+    /// an all-duplicate batch delays nothing and only flushes.
+    fn defer_batch_outcome(
+        registry: &mut CallerRegistry,
+        batch: &PreparedSemanticBatch,
+        count: usize,
+        deferred_reason: String,
+        original_reason: String,
+    ) -> PreparedBirthDisposition {
+        let reoffers =
+            deferred_disposition(registry, batch, deferred_reason, original_reason.clone());
+        let delayed = if reoffers.is_empty() { 0 } else { count };
+        PreparedBirthDisposition {
+            installed: 0,
+            reoffers,
+            pass: Some(BirthsPassAccounting {
+                domain: batch.domain,
+                installed: 0,
+                refused: delayed,
+                causes: vec![original_reason],
+            }),
+        }
+    }
+
+    /// Stop-time flush of the pending loss window (fix3 B1): the
+    /// settled-aggregate finish calls this after every lane stopped,
+    /// so a trailing outage rows exactly once instead of dropping
+    /// with the run. Returns whether a row staged; a repeat finds a
+    /// drained window and stages nothing.
+    pub(crate) fn flush_joint_loss_window_for_final(&mut self) -> bool {
+        let Some(row) = self.joint_loss_window.flush() else {
+            return false;
+        };
+        self.registry.record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+            reason: row.reason,
+            budget: None,
+            units: None,
+        });
+        true
+    }
+
+    /// Test-only pose of a pending loss-window outage: the exact
+    /// state refused Births passes leave, so early-exit twins drive
+    /// the production exit against a pending window without staging
+    /// sequential batches on one coordinator.
+    #[cfg(test)]
+    pub(crate) fn pose_joint_loss_window_for_test(
+        &mut self,
+        installed: usize,
+        refused: usize,
+        causes: &[String],
+    ) {
+        let _ = self.joint_loss_window.observe(installed, refused, causes);
+    }
+
+    /// Test-only read of the pending loss-window outage.
+    #[cfg(test)]
+    pub(crate) fn joint_loss_window_pending_for_test(&self) -> (u32, u64) {
+        self.joint_loss_window.pending_for_test()
+    }
+
+    /// Test-only arm for the prepare gates whose triggers no fixture
+    /// can pose (a duplicated association needs two receipts sharing
+    /// one instance; the capacity gates need a `usize`-scale instance
+    /// sum): the armed gate refuses with its production variant and
+    /// funnel note, so the twin pins everything downstream of the
+    /// trigger. One-shot, cleared when read.
+    #[cfg(test)]
+    pub(crate) fn force_prepare_refusal_for_test(&mut self, site: ForcePrepareRefusal) {
+        self.test_force_prepare_refusal = Some(site);
+    }
+
+    /// Take the one-shot forced arm for one gate. Takes only the
+    /// flag slot (not `&mut self`) so gates can read it while the
+    /// staged batch stays borrowed.
+    #[cfg(test)]
+    fn take_forced_prepare_refusal(
+        slot: &mut Option<ForcePrepareRefusal>,
+        site: ForcePrepareRefusal,
+    ) -> bool {
+        if *slot == Some(site) {
+            *slot = None;
+            true
+        } else {
+            false
+        }
     }
 
     /// Join the paid actual claim result to the original New exactly once.
@@ -1583,9 +2151,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return Err(RawQuantumRefusal::ForeignCapture);
         }
         if batch.births_decided {
+            // Not a pass: the wrapper observes nothing for a
+            // repeat (the loss-window and staged gaps stay exactly
+            // as the deciding pass left them).
             return Ok(PreparedBirthDisposition {
                 installed: 0,
                 reoffers: Vec::new(),
+                pass: None,
             });
         }
         if batch.claim_cursor != batch.entries.len() || batch.stage_cursor != 0 {
@@ -1626,41 +2198,73 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     self.joint_birth_funnel.unlinked.saturating_add(drops);
                 batch.births_decided = true;
             }
+            // Unlinked drops count exactly in the funnel beside the
+            // once-per-lane disclosure; the wrapper observes the
+            // zeroed accounting the guard filled (an unlinked lane
+            // has no outage to track: the window only flushes, and
+            // accumulating would restate the pinned one-disclosure
+            // contract).
             return Ok(disposition);
         }
-        let count = match batch
+        let sum = batch
             .current
             .iter()
             .filter(|receipt| receipt.birth_quantum().is_some())
             .try_fold(0usize, |count, receipt| {
                 count.checked_add(receipt.instances().len())
-            }) {
-            Some(count) => count,
-            None => {
+            });
+        let overflowed = sum.is_none();
+        #[cfg(test)]
+        let overflowed = overflowed
+            || Self::take_forced_prepare_refusal(
+                &mut self.test_force_prepare_refusal,
+                ForcePrepareRefusal::CapacityCount,
+            );
+        let count = match sum {
+            Some(count) if !overflowed => count,
+            _ => {
                 note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_capacity_count);
                 return Err(RawQuantumRefusal::Capacity);
             }
         };
         if count == 0 {
             batch.births_decided = true;
+            let domain = batch.domain;
+            // A birthless pass still observes (flush-only): the
+            // wrapper runs the sweep and the window flush.
             return Ok(PreparedBirthDisposition {
                 installed: 0,
                 reoffers: Vec::new(),
+                pass: Some(BirthsPassAccounting {
+                    domain,
+                    installed: 0,
+                    refused: 0,
+                    causes: Vec::new(),
+                }),
             });
         }
+        let sized = allocation_bytes::<BirthAssociation>(count);
+        let sizing_failed = sized.is_none();
+        #[cfg(test)]
+        let sizing_failed = sizing_failed
+            || Self::take_forced_prepare_refusal(
+                &mut self.test_force_prepare_refusal,
+                ForcePrepareRefusal::CapacityBytes,
+            );
         let reserve = self.registry.semantic_storage_reserver();
-        let bytes = match allocation_bytes::<BirthAssociation>(count) {
-            Some(bytes) => bytes,
-            None => {
+        let bytes = match sized {
+            Some(bytes) if !sizing_failed => bytes,
+            _ => {
                 note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_capacity_bytes);
                 return Err(RawQuantumRefusal::Capacity);
             }
         };
         let Ok(_association_storage) = reserve.reserve(bytes) else {
             batch.births_decided = true;
-            return Ok(deferred_disposition(
+            return Ok(Self::defer_batch_outcome(
                 &mut self.registry,
                 batch,
+                count,
                 "joint_birth_deferred_resource_capacity".into(),
                 "semantic_resource_capacity".into(),
             ));
@@ -1668,9 +2272,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut association = Vec::<BirthAssociation>::new();
         if association.try_reserve_exact(count).is_err() {
             batch.births_decided = true;
-            return Ok(deferred_disposition(
+            return Ok(Self::defer_batch_outcome(
                 &mut self.registry,
                 batch,
+                count,
                 "joint_birth_deferred_association_capacity".into(),
                 "joint_birth_association_capacity".into(),
             ));
@@ -1698,10 +2303,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         association.sort_unstable_by_key(|link| (link.image, link.router));
-        if association
+        let duplicated = association
             .windows(2)
-            .any(|pair| (pair[0].image, pair[0].router) == (pair[1].image, pair[1].router))
-        {
+            .any(|pair| (pair[0].image, pair[0].router) == (pair[1].image, pair[1].router));
+        #[cfg(test)]
+        let duplicated = duplicated
+            || Self::take_forced_prepare_refusal(
+                &mut self.test_force_prepare_refusal,
+                ForcePrepareRefusal::Duplicate,
+            );
+        if duplicated {
             note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_duplicate);
             return Err(RawQuantumRefusal::Admission);
         }
@@ -1750,17 +2361,26 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 batch.births_decided = true;
                 let refusal = BirthRefusal::Registration(refusal);
                 if refusal.transient() {
-                    return Ok(deferred_disposition(
+                    return Ok(Self::defer_batch_outcome(
                         &mut self.registry,
                         batch,
+                        count,
                         refusal.deferred_reason(),
                         refusal.reason(),
                     ));
                 }
-                disclose_s1_birth_refusal(&mut self.registry, None, refusal.reason());
+                let reason = refusal.reason();
+                disclose_s1_birth_refusal(&mut self.registry, None, reason.clone());
+                let domain = batch.domain;
                 return Ok(PreparedBirthDisposition {
                     installed: 0,
                     reoffers: Vec::new(),
+                    pass: Some(BirthsPassAccounting {
+                        domain,
+                        installed: 0,
+                        refused: count,
+                        causes: vec![reason],
+                    }),
                 });
             }
         };
@@ -1816,7 +2436,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if batch.entries[entry].defers_birth(adapter) {
                 let receipt = &batch.current[current];
                 association[first].refusal = Some((caller, BirthRefusal::PredecessorFirst));
-                association[first].deferred = Some((receipt.image(), receipt.endpoint().file_slot));
+                // Stuck proof, not pressure: may mint past a dead key.
+                association[first].deferred = Some(DeferredBirth {
+                    image: receipt.image(),
+                    file: receipt.endpoint().file_slot,
+                    transient_pressure: false,
+                });
                 continue;
             }
             let Some(binding) = self.semantic_bindings.get(input.journal_binding().3) else {
@@ -1865,7 +2490,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     &mut self.joint_birth_funnel.resource,
                 ) else {
                     association[first].refusal = Some((caller, BirthRefusal::Resource));
-                    association[first].deferred = Some(reoffer_key);
+                    association[first].deferred = Some(DeferredBirth {
+                        image: reoffer_key.0,
+                        file: reoffer_key.1,
+                        transient_pressure: true,
+                    });
                     continue;
                 };
                 Some(slot)
@@ -1886,8 +2515,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         == crate::discovery::caller_registry::instance_input::JointReceiptInstallRefusal::AlreadySelected
                         && registrations.admitted_feed_is_s1only(input);
                         let refusal = BirthRefusal::Registration(refusal);
+                        // Deferred only on transient pressure (capacity,
+                        // storage, or the same transient skew): never a
+                        // mint trigger.
                         if refusal.transient() || selected_s1only {
-                            association[first].deferred = Some(reoffer_key);
+                            association[first].deferred = Some(DeferredBirth {
+                                image: reoffer_key.0,
+                                file: reoffer_key.1,
+                                transient_pressure: true,
+                            });
                         }
                         association[first].refusal = Some((caller, refusal));
                         continue;
@@ -1977,14 +2613,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             }
             slot.retain(witness);
+            // An install clears the key's decline streak: pressure
+            // cleared for this key, so a later episode gets a fresh
+            // bounded grace instead of inheriting this one's.
+            self.birth_decline_streak.remove(&(
+                reoffer_key.0.task_cookie,
+                reoffer_key.0.exec_id,
+                reoffer_key.1,
+            ));
             installed += 1;
         }
         drop(registrations);
+        // The normal tail states its pass accounting beside every
+        // batch-wide Ok exit above; the wrapper observes once.
+        let refused_causes: Vec<String> = association
+            .iter()
+            .filter_map(|link| link.refusal.map(|(_, refusal)| refusal.reason()))
+            .collect();
+        let pass = BirthsPassAccounting {
+            domain: batch.domain,
+            installed,
+            refused: refused_causes.len(),
+            causes: refused_causes,
+        };
         let mut reoffers = Vec::new();
         for link in &association {
             if let Some((caller, refusal)) = link.refusal {
-                match link.deferred {
-                    Some((image, file)) => {
+                match &link.deferred {
+                    Some(deferred) => {
                         disclose_s1_birth_deferred(
                             &mut self.registry,
                             caller,
@@ -1992,9 +2648,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         );
                         reoffers.push(BirthReoffer {
                             caller,
-                            image,
-                            file,
+                            image: deferred.image,
+                            file: deferred.file,
                             reason: refusal.reason(),
+                            transient_pressure: deferred.transient_pressure,
                         });
                     }
                     _ => {
@@ -2008,7 +2665,104 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Ok(PreparedBirthDisposition {
             installed,
             reoffers,
+            pass: Some(pass),
         })
+    }
+
+    /// D2 structural exit: the ONLY production caller path from
+    /// Phase::Births into birth preparation, and the single
+    /// per-pass accounting point. Every Ok exit of
+    /// `prepare_joint_births` states its pass accounting in the
+    /// disposition (the struct field makes a silent exit
+    /// uncompilable), and this wrapper observes it exactly once
+    /// here — no other `observe_births_pass_outcome` call exists.
+    /// A repeat on an already-decided batch is not a pass (its
+    /// accounting is `None`: nothing observed). Err is terminal
+    /// for the batch (fail closed) EXCEPT a batch that is not
+    /// this lane's: owner refusals (`is_owner_refusal` — the
+    /// `validate_owner` set) re-raise untouched (never marked,
+    /// never charged) so the machine retains Births as before;
+    /// every other refusal is accounted once as a typed, counted
+    /// loss row with the refusal reason, the batch is marked
+    /// decided, and the machine continues with the next pass —
+    /// never latched, never retried.
+    pub(crate) fn decide_joint_births(
+        &mut self,
+        ingested: &IngestedRaw,
+        producers: &SessionDrainProducers,
+        births: &mut RetainedJointBirths,
+        consume: impl FnMut(
+            crate::semantic_capture::H0BirthCandidate,
+            Option<crate::semantic_capture::CommittedAbsenceBirth>,
+            &AdmittedInstanceCall,
+            &SemanticCallerBinding,
+            &JournalDomainProof,
+            &JournalAdapter,
+        ) -> Result<
+            crate::semantic_capture::RetainedBirthWitness,
+            crate::attach::BirthObservationRefusal,
+        >,
+    ) -> Result<PreparedBirthDisposition, RawQuantumRefusal> {
+        let disposition = match self.prepare_joint_births(ingested, producers, births, consume) {
+            Ok(disposition) => disposition,
+            // Not this lane's batch: retain untouched, exactly as
+            // before (no decided mark, no loss row — only
+            // preparation's pre-existing funnel note stands).
+            // The owner set is exhaustive by construction (a new
+            // refusal variant fails to compile until classified).
+            Err(refusal) if refusal.is_owner_refusal() => return Err(refusal),
+            Err(refusal) => {
+                let reason = format!("joint_birth_terminal_{}", refusal.code());
+                // The affected births at receipt granularity: the
+                // instance-granularity count may itself be the
+                // overflow, but birth-bearing receipts are always
+                // countable. No pending batch means no prepared
+                // births (affected zero, nothing to mark decided).
+                let (domain, affected) = match self
+                    .semantic_finalizer
+                    .as_mut()
+                    .and_then(|state| state.pending_semantic.as_mut())
+                {
+                    Some(PendingSemanticBatch::Prepared(batch)) => {
+                        let affected = batch
+                            .current
+                            .iter()
+                            .filter(|receipt| receipt.birth_quantum().is_some())
+                            .count();
+                        batch.births_decided = true;
+                        (batch.domain, affected)
+                    }
+                    _ => (producers.native_domain(), 0),
+                };
+                disclose_s1_birth_refusal(&mut self.registry, None, reason.clone());
+                PreparedBirthDisposition {
+                    installed: 0,
+                    reoffers: Vec::new(),
+                    pass: Some(BirthsPassAccounting {
+                        domain,
+                        installed: 0,
+                        refused: affected,
+                        causes: vec![reason],
+                    }),
+                }
+            }
+        };
+        // The single accounting point: every pass — Ok exits and
+        // terminal refusals alike — observes here, exactly once.
+        // Repeats carry no accounting and observe nothing.
+        if let Some(pass) = &disposition.pass {
+            Self::observe_births_pass_outcome(
+                &mut self.registry,
+                &mut self.joint_capture,
+                &self.semantic_bindings,
+                &mut self.joint_loss_window,
+                pass.domain,
+                pass.installed,
+                pass.refused,
+                &pass.causes,
+            );
+        }
+        Ok(disposition)
     }
 
     /// A deferred birth whose re-offer could not run (budget
@@ -2028,6 +2782,257 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn note_birth_reoffer_armed(&mut self) {
         self.joint_birth_funnel.reoffer_armed =
             self.joint_birth_funnel.reoffer_armed.saturating_add(1);
+    }
+
+    /// The Joint machine's Births tail, after the decision: queue
+    /// this pass's re-offers, execute a bounded share of the waiting
+    /// re-offers, tick the reseed cooldowns and fallback backoffs,
+    /// queue still-awaiting feeds, then process reseed work items.
+    /// The pass spends at most [`BIRTHS_TAIL_UNITS_PER_PASS`] leaf
+    /// units in total: one per executed re-offer, one per cleared
+    /// journal key and one per re-armed router row, and one for any
+    /// reseed slice that touched no row (an unknown, retired, empty
+    /// or shell-lane image), so every pass with work makes progress.
+    /// Re-offers leave one unit to a waiting reseed backlog, so
+    /// neither queue starves. A reseed image clears all its pinned
+    /// bootstrap cuts before any of its router retries re-arm (a
+    /// birth offered on a re-armed retry must never meet a stale
+    /// cut); a partly processed image resumes at the queue's front
+    /// with its cursor. `capture` is the lane's live capture (`None`
+    /// on a shell lane: re-offers land final, re-arms touch
+    /// nothing). Only the Joint machine calls this, once per Births
+    /// step.
+    pub(crate) fn run_births_tail(
+        &mut self,
+        reoffers: Vec<BirthReoffer>,
+        mut capture: Option<&mut crate::semantic_capture::SemanticCapture>,
+    ) -> BirthsTailPass {
+        use crate::discovery::caller_registry::instance_input::ReseedCursor;
+        let mut pass = BirthsTailPass::default();
+        for reoffer in reoffers {
+            if self.births_reoffer_queue.len() >= crate::discovery::instances::MAX_PENDING {
+                // Past the pending cap the re-offer lands its
+                // original refusal final, counted, exactly once.
+                self.disclose_birth_reoffer_exhausted(&reoffer);
+                pass.reoffers_refused_full += 1;
+                continue;
+            }
+            self.births_reoffer_queue.push_back(reoffer);
+        }
+        let mut units = BIRTHS_TAIL_UNITS_PER_PASS;
+        // Arms the router left unarmed at its retry cap since the
+        // last disclosure: counted and named first, so the
+        // disclosure never starves behind a backlog.
+        units -= self.disclose_retry_unarmed_at_cap(&mut capture, &mut pass);
+        // Each re-offer spends its full unit cost (its partition
+        // walks included) before it runs; one that does not fit
+        // what is left waits at the front for the next pass.
+        let share = units - usize::from(self.registry.joint_reseed_waiting() > 0);
+        let mut spent = 0usize;
+        while let Some(next) = self.births_reoffer_queue.front() {
+            let cost = birth_reoffer_units(capture.as_deref().map_or(0, |capture| {
+                capture.reoffer_partitions(next.image, next.file)
+            }));
+            if cost > BIRTH_REOFFER_MAX_UNITS {
+                if spent + 1 > share {
+                    break;
+                }
+                if let Some(reoffer) = self.births_reoffer_queue.pop_front() {
+                    self.disclose_birth_reoffer_oversized(&reoffer);
+                }
+                pass.reoffers_refused_oversized += 1;
+                spent += 1;
+                continue;
+            }
+            if spent + cost > share {
+                break;
+            }
+            let Some(reoffer) = self.births_reoffer_queue.pop_front() else {
+                break;
+            };
+            match capture.as_deref_mut() {
+                Some(capture) => {
+                    self.execute_birth_reoffer(capture, &reoffer);
+                }
+                None => self.disclose_birth_reoffer_exhausted(&reoffer),
+            }
+            pass.reoffers += 1;
+            spent += cost;
+        }
+        units -= spent;
+        self.tick_reseed_cooldowns();
+        // The same pass unit serves every fallback successor backoff
+        // (the adapter owns that decision).
+        self.joint_capture.adapter_mut().tick_fallback_backoff();
+        self.queue_reseed_for_awaiting_feeds();
+        while units > 0 {
+            let Some(mut work) = self.registry.pop_joint_reseed() else {
+                break;
+            };
+            let image = work.image;
+            let mut rows = 0usize;
+            loop {
+                let left = units - rows;
+                match work.cursor {
+                    ReseedCursor::Fresh => {
+                        let end = self
+                            .joint_capture
+                            .adapter()
+                            .image_key_extent(image.task_cookie, image.exec_id);
+                        work.cursor = ReseedCursor::Clear { next: 0, end };
+                    }
+                    ReseedCursor::Clear { next, end } if next < end => {
+                        if left == 0 {
+                            break;
+                        }
+                        let at = self.joint_capture.adapter_mut().clear_bootstraps_slice(
+                            image.task_cookie,
+                            image.exec_id,
+                            next,
+                            end,
+                            left,
+                        );
+                        let cleared = at.min(end).saturating_sub(next).min(left);
+                        rows += cleared;
+                        pass.cleared += cleared;
+                        work.cursor = ReseedCursor::Clear { next: at, end };
+                    }
+                    ReseedCursor::Clear { .. } => {
+                        pass.rearm_started.push(image);
+                        work.cursor = capture
+                            .as_deref_mut()
+                            .and_then(|capture| capture.open_rearm(image))
+                            .map_or(ReseedCursor::Done, ReseedCursor::Rearm);
+                    }
+                    ReseedCursor::Rearm(cursor) => {
+                        if left == 0 {
+                            break;
+                        }
+                        let Some(capture) = capture.as_deref_mut() else {
+                            work.cursor = ReseedCursor::Done;
+                            continue;
+                        };
+                        let slice = capture.rearm_image_slice(image, cursor, left);
+                        rows += slice.rows;
+                        pass.rearm_rows += slice.rows;
+                        pass.rearmed += slice.rearmed;
+                        // The rows the re-arm could not arm (table at
+                        // its cap): counted here, and named through the
+                        // router's unarmed-at-cap disclosure.
+                        self.joint_birth_funnel.rearm_unarmed = self
+                            .joint_birth_funnel
+                            .rearm_unarmed
+                            .saturating_add((slice.rows - slice.rearmed) as u64);
+                        work.cursor = slice.rest.map_or(ReseedCursor::Done, ReseedCursor::Rearm);
+                    }
+                    ReseedCursor::Done => break,
+                }
+            }
+            // A slice that touched no row still costs one unit, so a
+            // backlog of empty or void images drains at a bounded
+            // rate instead of in one pass.
+            units -= rows.max(1);
+            if work.cursor == ReseedCursor::Done {
+                self.registry.finish_joint_reseed(image);
+                pass.images_done += 1;
+            } else {
+                self.registry.requeue_joint_reseed_front(work);
+            }
+        }
+        // This pass's own re-arm shortfall discloses now when a unit
+        // is left (else first thing next pass).
+        if units > 0 {
+            units -= self.disclose_retry_unarmed_at_cap(&mut capture, &mut pass);
+        }
+        pass.units = BIRTHS_TAIL_UNITS_PER_PASS - units;
+        pass.reoffers_waiting = self.births_reoffer_queue.len();
+        pass.reseed_waiting = self.registry.joint_reseed_waiting();
+        #[cfg(test)]
+        {
+            self.last_births_tail = Some(pass.clone());
+        }
+        pass
+    }
+
+    /// Disclose the birth-retry arms the live capture's router left
+    /// unarmed at its retry cap since the last disclosure, inside
+    /// the Births tail: one unit when anything was disclosed, else
+    /// none (a shell lane has no router). The tally a pass leaves
+    /// (its stride spent re-arming) waits for the next pass or for
+    /// the terminal drain ([`Self::drain_retry_unarmed_at_cap`]).
+    fn disclose_retry_unarmed_at_cap(
+        &mut self,
+        capture: &mut Option<&mut crate::semantic_capture::SemanticCapture>,
+        pass: &mut BirthsTailPass,
+    ) -> usize {
+        let Some(capture) = capture.as_deref_mut() else {
+            return 0;
+        };
+        let unarmed = capture.take_retry_unarmed_at_cap();
+        if !self.record_retry_unarmed_at_cap(unarmed) {
+            return 0;
+        }
+        pass.unarmed_disclosed = pass.unarmed_disclosed.saturating_add(unarmed);
+        1
+    }
+
+    /// Terminal drain of a lane's undisclosed unarmed-at-cap tally:
+    /// every stop disclosure (before its funnel line) and the final
+    /// dispatcher call this, after which the lane runs no Births
+    /// pass, so no refusal ends the run uncounted. Whether a row
+    /// staged.
+    pub(crate) fn drain_retry_unarmed_at_cap(
+        &mut self,
+        lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+    ) -> bool {
+        self.record_retry_unarmed_at_cap(lane.take_retry_unarmed_at_cap())
+    }
+
+    /// The one disclosure of refused retry arms: the count adds to
+    /// the funnel, and one deferred gap row (caller-less, fixed
+    /// reason) grows its repeats by exactly that count, so the gap
+    /// output carries every refusal. Whether a row staged.
+    pub(crate) fn record_retry_unarmed_at_cap(&mut self, unarmed: u64) -> bool {
+        if unarmed == 0 {
+            return false;
+        }
+        self.joint_birth_funnel.retry_unarmed_at_cap = self
+            .joint_birth_funnel
+            .retry_unarmed_at_cap
+            .saturating_add(unarmed);
+        self.registry.record_gap_repeated(
+            RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_BIRTH_DEFERRED_SUBJECT.into(),
+                reason: crate::inventory_present::JOINT_BIRTH_RETRY_FULL_REASON.into(),
+                budget: None,
+                units: None,
+            },
+            unarmed,
+        );
+        true
+    }
+
+    /// A deferred birth whose re-offer costs more than any Births pass
+    /// can spend ([`BIRTH_REOFFER_MAX_UNITS`]) lands its original
+    /// refusal here, final, counted and named. Only
+    /// [`Self::run_births_tail`] calls this.
+    fn disclose_birth_reoffer_oversized(&mut self, reoffer: &BirthReoffer) {
+        self.joint_birth_funnel.reoffer_oversized =
+            self.joint_birth_funnel.reoffer_oversized.saturating_add(1);
+        disclose_s1_birth_refusal(
+            &mut self.registry,
+            reoffer.caller,
+            format!("{} reoffer_oversized", reoffer.reason),
+        );
+    }
+
+    /// The last Births tail pass's typed accounting (tests only).
+    #[cfg(test)]
+    pub(crate) fn last_births_tail_for_test(&self) -> Option<&BirthsTailPass> {
+        self.last_births_tail.as_ref()
     }
 
     /// Execute one deferred birth re-offer on its live capture:
@@ -2055,16 +3060,98 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             && self
                 .registry
                 .joint_image_router_birth_stranded(reoffer.image, &routers);
+        // r17 s4: every attempt counts (declines AND remints). Past
+        // the cap the re-offer rows a FRESH typed ttl_exhausted row
+        // (strikes-ordinal reason, never coalesced) and keeps trying:
+        // stopping remints would block the M1 transfer (no (X,B)
+        // filing, heads stuck forever). Remints transfer stale heads
+        // and converge; declines past cap just row. An install still
+        // resets (fresh cycle).
+        let retry_key = (
+            reoffer.image.task_cookie,
+            reoffer.image.exec_id,
+            reoffer.file,
+        );
+        let retry_count = self
+            .birth_decline_streak
+            .get(&retry_key)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.birth_decline_streak.insert(retry_key, retry_count);
+        if retry_count > MAX_BIRTH_DECLINES_PER_KEY {
+            self.disclose_birth_reoffer_ttl_exhausted(reoffer, retry_count, &routers);
+        }
         if (!protected || stranded) && capture.reoffer_birth_for(reoffer.image, reoffer.file) {
             self.note_birth_reoffer_armed();
             return true;
         }
+        // Name the no-evict outcome (diagnostics only; every row
+        // below is unchanged): a stranded row whose capture holds
+        // no birth state, or an unprotected key with none, can
+        // neither evict nor remint.
+        if stranded {
+            self.note_reoffer_no_evict(reoffer.caller, "stranded_no_reoffer_birth");
+        } else if !protected {
+            self.note_reoffer_no_evict(reoffer.caller, "unprotected_no_reoffer_birth");
+        }
         if protected && !stranded {
-            self.disclose_birth_reoffer_declined(reoffer);
+            // Bounded decline: a protected feed reaching the cap never
+            // recovers on re-arm retries (the joint wedge), so the
+            // lane evicts it like a stranded row when eviction is
+            // structurally safe — a fresh instance re-registers
+            // pristine and carries the birth. Each decline stays a
+            // named gap; the eviction budget still caps the splits,
+            // and an unevictable row lands final exhausted.
+            // Counted above (all attempts share one streak per key).
+            let count = retry_count;
+            let evictable = self
+                .registry
+                .joint_image_router_evict_safe(reoffer.image, &routers)
+                .is_some();
+            // Name the failed evict gate (diagnostics only): the
+            // decline cap is spent and structural safety refuses
+            // the eviction that would re-open births.
+            if count >= MAX_BIRTH_DECLINES_PER_KEY && !evictable {
+                let gate = self
+                    .registry
+                    .joint_image_router_evict_unsafe_reason(reoffer.image, &routers)
+                    .unwrap_or("unknown");
+                self.note_reoffer_no_evict(reoffer.caller, gate);
+            }
+            if count >= MAX_BIRTH_DECLINES_PER_KEY
+                && evictable
+                && capture.reoffer_birth_for(reoffer.image, reoffer.file)
+            {
+                // No reset here: only an install clears the streak, so
+                // a wedge that survives its evict fails fast to final
+                // exhausted (still named) instead of re-earning grace
+                // it never uses. The eviction budget still caps splits.
+                self.note_birth_reoffer_armed();
+                return true;
+            }
+            if count >= MAX_BIRTH_DECLINES_PER_KEY {
+                self.disclose_birth_reoffer_exhausted(reoffer);
+            } else {
+                self.disclose_birth_reoffer_declined(reoffer);
+            }
         } else {
             self.disclose_birth_reoffer_exhausted(reoffer);
         }
         false
+    }
+
+    /// Row one distinct no-evict reason (diagnostics only): why a
+    /// birth re-offer neither evicted nor reminted. Only
+    /// [`Self::execute_birth_reoffer`] calls this.
+    fn note_reoffer_no_evict(&mut self, caller: Option<CallerId>, reason: &str) {
+        if self.registry.note_evict_unsafe_once(reason) {
+            disclose_s1_birth_refusal(
+                &mut self.registry,
+                caller,
+                format!("joint_birth_reoffer_no_evict {reason}"),
+            );
+        }
     }
 
     /// A deferred birth whose re-offer was declined to protect its
@@ -2075,6 +3162,104 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.joint_birth_funnel.reoffer_declined =
             self.joint_birth_funnel.reoffer_declined.saturating_add(1);
         disclose_s1_birth_refusal(&mut self.registry, reoffer.caller, reoffer.reason.clone());
+    }
+
+    /// A deferred birth re-offered past the attempt cap (r17 s4):
+    /// stale proof or persistent pressure, never installing. Rows a
+    /// FRESH typed `ttl_exhausted` row (original cause plus strikes
+    /// ordinal, never coalesced) but keeps trying (r3-s1: stopping
+    /// remints blocks the M1 transfer and wedges heads forever).
+    /// When the binding is successorless (uses-only, genesis dead:
+    /// r2-s1), also mints a uses-quorum successor so the NEXT pass
+    /// binds live and attribution resumes — with its own recovery
+    /// row. Only the Joint machine calls this, once per capped
+    /// re-offer. Fix2: capacity-born re-offers never mint or retire
+    /// (a healthy key under pressure survives); stuck-proof
+    /// re-offers mint only past a dead or fenced-doomed binding key,
+    /// and every retirement counts its orphaned claims in the row.
+    pub(crate) fn disclose_birth_reoffer_ttl_exhausted(
+        &mut self,
+        reoffer: &BirthReoffer,
+        strikes: u32,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) {
+        self.joint_birth_funnel.reoffer_ttl_exhausted = self
+            .joint_birth_funnel
+            .reoffer_ttl_exhausted
+            .saturating_add(1);
+        self.registry.record_gap(RegistryGap {
+            caller: reoffer.caller,
+            module: None,
+            pid: None,
+            subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+            reason: format!("{} ttl_exhausted strikes={strikes}", reoffer.reason),
+            budget: None,
+            units: None,
+        });
+        // Capacity pressure never retires: four passes of witness or
+        // storage pressure are not proof the live key is dead. The
+        // ttl row above already names the episode; no mint follows.
+        if reoffer.transient_pressure {
+            return;
+        }
+        // Mint for every currently observed router of the key (r6-f3:
+        // first-router-only minted 69× on churn bindings while the
+        // signer's own binding starved). The mint resolves the stuck
+        // binding by caller; healthy, tainted, voidless,
+        // already-minted and raced bindings refuse silently under
+        // this row, while budget exhaustion and binding ambiguity
+        // row their own typed refusal. One row per outcome (pass
+        // plus router ordinals keep same-pass rows distinct) keeps
+        // each visible.
+        for router in routers {
+            let outcome = self.joint_capture.adapter_mut().mint_uses_successor(
+                (reoffer.image.task_cookie, reoffer.image.exec_id),
+                router.get(),
+                reoffer.caller.map(|caller| caller.0),
+            );
+            let pass = self.joint_capture.adapter().fallback_pass_clock();
+            match outcome {
+                Ok(minted) => self.registry.record_gap(RegistryGap {
+                    caller: reoffer.caller,
+                    module: None,
+                    pid: None,
+                    subject: crate::inventory_present::JOINT_USES_QUORUM_SUBJECT.into(),
+                    reason: format!(
+                        "{} uses_quorum pass={pass} router={} retired={} orphaned={}",
+                        crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON,
+                        router.get(),
+                        minted.retired,
+                        minted.orphaned_claims,
+                    ),
+                    budget: None,
+                    units: None,
+                }),
+                Err(
+                    refusal @ (crate::semantics_objects::journal::UsesQuorumRefusal::KeysExhausted
+                    | crate::semantics_objects::journal::UsesQuorumRefusal::AmbiguousBinding),
+                ) => {
+                    let cause = match refusal {
+                        crate::semantics_objects::journal::UsesQuorumRefusal::KeysExhausted => {
+                            "keys_exhausted"
+                        }
+                        _ => "ambiguous_binding",
+                    };
+                    self.registry.record_gap(RegistryGap {
+                        caller: reoffer.caller,
+                        module: None,
+                        pid: None,
+                        subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                        reason: format!(
+                            "joint_uses_quorum_refused {cause} router={} pass={pass}",
+                            router.get()
+                        ),
+                        budget: None,
+                        units: None,
+                    });
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     /// Diagnostic-only birth funnel for the stop disclosure.
@@ -2536,6 +3721,24 @@ mod tests {
         )
     }
 
+    /// The association-allocation guard overflows closed: exact small
+    /// reservations, `None` past `usize`, so the capacity-bytes gate
+    /// fails closed instead of under-reserving.
+    #[test]
+    fn allocation_bytes_overflow_fails_closed() {
+        use crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING;
+        assert_eq!(allocation_bytes::<u8>(0), Some(0));
+        assert_eq!(
+            allocation_bytes::<u8>(4),
+            Some(4 + OWNED_ALLOCATION_PADDING)
+        );
+        assert_eq!(allocation_bytes::<BirthAssociation>(usize::MAX), None);
+        assert_eq!(
+            allocation_bytes::<BirthAssociation>(usize::MAX / size_of::<BirthAssociation>() + 1),
+            None
+        );
+    }
+
     fn empty_registry() -> CallerRegistry {
         CallerRegistry::new(RegistryLimits::new(8, 8, 8, 8, 8, 8).expect("limits"))
     }
@@ -2550,14 +3753,16 @@ mod tests {
             task_cookie: 71,
             exec_id: 0,
         };
-        assert_eq!(
-            retry_without_admission_deferral(true, image, 3),
-            Some((image, 3)),
-            "retries re-offer for a fresh instance"
+        let deferred = retry_without_admission_deferral(true, image, 3)
+            .expect("retries re-offer for a fresh instance");
+        assert_eq!(deferred.image, image);
+        assert_eq!(deferred.file, 3);
+        assert!(
+            !deferred.transient_pressure,
+            "a receipt retry is stuck proof, not pressure"
         );
-        assert_eq!(
-            retry_without_admission_deferral(false, image, 3),
-            None,
+        assert!(
+            retry_without_admission_deferral(false, image, 3).is_none(),
             "plain receipts defer nothing"
         );
     }
@@ -2646,6 +3851,62 @@ mod tests {
                 "the guard runs after the admission preamble ({anchor})"
             );
         }
+    }
+
+    /// Association-capacity call-site pin: the batch-wide
+    /// `BirthAssociation` table is precharged
+    /// (`allocation_bytes`), budget-reserved, then
+    /// `try_reserve_exact`ed; an allocation failure defers the
+    /// whole batch with the
+    /// `joint_birth_deferred_association_capacity` /
+    /// `joint_birth_association_capacity` tokens through
+    /// `defer_batch_outcome` (never a silent drop), and the
+    /// precharged-capacity assert follows (never an
+    /// over-capacity table). The `try_reserve_exact` arm is
+    /// allocation-failure-only, so direct injection is
+    /// impossible: the controller accepts this pin plus the
+    /// shared healthy-prepare path (every successful
+    /// `prepare_joint_births` with births runs this allocation;
+    /// e.g. `joint_loss_window_repeat_decision_observes_nothing`
+    /// drives it directly) as the twin standard. Any reorder,
+    /// retoken or removal fails loudly here.
+    #[test]
+    fn prepare_joint_births_pins_association_capacity_site() {
+        let source = include_str!("joint.rs");
+        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let start = production
+            .find("pub(crate) fn prepare_joint_births(")
+            .expect("Births phase present");
+        let end = production[start..]
+            .find("pub(crate) fn joint_absence_parts(")
+            .expect("next phase follows the Births phase");
+        let body = &production[start..start + end];
+        let bytes = body
+            .find("allocation_bytes::<BirthAssociation>(count)")
+            .expect("the association table is precharged");
+        let reserved = body
+            .find("reserve.reserve(bytes)")
+            .expect("the reservation precedes the allocation");
+        let table = body
+            .find("association.try_reserve_exact(count)")
+            .expect("the batch-wide association table is fallibly allocated");
+        let deferred = body
+            .find("\"joint_birth_deferred_association_capacity\"")
+            .expect("the deferral token is pinned");
+        let cause = body
+            .find("\"joint_birth_association_capacity\"")
+            .expect("the loss cause is pinned");
+        let capped = body
+            .find("association.capacity() <= count")
+            .expect("the precharged-capacity assert follows");
+        assert!(
+            bytes < reserved && reserved < table,
+            "precharge, reserve, then allocate"
+        );
+        assert!(
+            table < deferred && deferred < cause && cause < capped,
+            "a failed allocation defers with both tokens before the capacity assert"
+        );
     }
 
     /// F4 unit twin: the peek mirrors the staging guard exactly — a
@@ -2857,6 +4118,7 @@ mod tests {
             image,
             file: 3,
             reason: "joint_birth_no_admission".into(),
+            transient_pressure: false,
         });
         let funnel = coordinator.joint_birth_funnel();
         assert_eq!(
@@ -2902,6 +4164,181 @@ mod tests {
         assert!(
             defer < named && named < reoffered && reoffered < binding,
             "a predecessor's call defers the birth before any binding work"
+        );
+    }
+
+    /// r17: 60 consecutive loss-passes emit a cadence row naming the
+    /// window's real causes; the 61st starts a fresh window.
+    #[test]
+    fn loss_window_rows_every_sixty_loss_passes() {
+        let mut window = JointLossWindow::default();
+        let pred = "joint_birth_predecessor_first".to_string();
+        let cap = "joint_birth_registration_Capacity".to_string();
+        for pass in 1..LOSS_WINDOW_ROW_EVERY {
+            assert!(
+                window.observe(0, 2, &[pred.clone(), cap.clone()]).is_none(),
+                "pass {pass}: silent accumulation"
+            );
+        }
+        let row = window
+            .observe(0, 2, &[pred.clone(), cap.clone()])
+            .expect("pass 60 rows");
+        assert!(
+            row.reason.contains("predecessor_Capacity"),
+            "honest cause tokens: {}",
+            row.reason
+        );
+        assert!(row.reason.contains("w=1"), "first window: {}", row.reason);
+        assert!(row.reason.contains("n=120"), "flow count: {}", row.reason);
+        assert!(
+            window.observe(0, 1, std::slice::from_ref(&pred)).is_none(),
+            "fresh window accumulates again"
+        );
+    }
+
+    /// r17: a short outage flushes one row when it ends (install or
+    /// clean pass), so sparse loss is named too — never only the
+    /// 60-cadence.
+    #[test]
+    fn loss_window_flushes_short_outages_on_end() {
+        let mut window = JointLossWindow::default();
+        let taint = "joint_birth_claim_ImageTainted".to_string();
+        assert!(window.observe(0, 1, std::slice::from_ref(&taint)).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&taint)).is_none());
+        let row = window.observe(1, 0, &[]).expect("install flushes");
+        assert!(row.reason.contains("Tainted"), "cause kept: {}", row.reason);
+        assert!(row.reason.contains("w=1"), "{}", row.reason);
+        assert!(row.reason.contains("n=2"), "{}", row.reason);
+        assert!(
+            window.observe(1, 0, &[]).is_none(),
+            "nothing pending rows nothing"
+        );
+        assert!(window.observe(0, 1, std::slice::from_ref(&taint)).is_none());
+        let row = window.observe(0, 0, &[]).expect("clean pass flushes");
+        assert!(
+            row.reason.contains("n=1"),
+            "singleton named: {}",
+            row.reason
+        );
+    }
+
+    /// r17: mixed passes (installs AND refusals) flush the pending
+    /// outage, then start a fresh one with the current refusals.
+    #[test]
+    fn loss_window_mixed_pass_flushes_then_restarts() {
+        let mut window = JointLossWindow::default();
+        let pred = "joint_birth_predecessor_first".to_string();
+        let cap = "joint_birth_registration_Capacity".to_string();
+        assert!(window.observe(0, 1, std::slice::from_ref(&pred)).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&pred)).is_none());
+        let row = window
+            .observe(1, 1, std::slice::from_ref(&cap))
+            .expect("mixed pass flushes pending");
+        assert!(row.reason.contains("predecessor"), "{}", row.reason);
+        assert!(!row.reason.contains("Capacity"), "{}", row.reason);
+        assert!(row.reason.contains("n=2"), "{}", row.reason);
+        let row = window.observe(0, 0, &[]).expect("fresh outage flushes");
+        assert!(row.reason.contains("Capacity"), "{}", row.reason);
+        assert!(!row.reason.contains("predecessor"), "{}", row.reason);
+        assert!(row.reason.contains("w=2"), "second window: {}", row.reason);
+    }
+
+    /// r17: windows whose causes lack oracle vocabulary still row
+    /// (typed `other`), so the stretch is timestamped even when
+    /// its causes need the extended vocabulary.
+    #[test]
+    fn loss_window_other_causes_still_row() {
+        let mut window = JointLossWindow::default();
+        let nadm = "joint_birth_no_admission".to_string();
+        assert!(window.observe(0, 1, std::slice::from_ref(&nadm)).is_none());
+        let row = window.observe(0, 0, &[]).expect("flush rows");
+        assert!(row.reason.contains("other"), "{}", row.reason);
+        assert!(row.reason.contains("n=1"), "{}", row.reason);
+    }
+
+    /// Every capacity-class spelling rows as Capacity: the
+    /// `Capacity` token, the lowercase `capacity` spellings, and
+    /// `Storage`. Exhaustion spellings stay `other` (future
+    /// vocabulary work, not this fix).
+    #[test]
+    fn loss_window_capacity_family_rows_capacity() {
+        for cause in [
+            "joint_birth_registration_Capacity",
+            "joint_birth_install_Capacity",
+            "semantic_resource_capacity",
+            "joint_birth_association_capacity",
+            "joint_birth_registration_Storage",
+            "joint_birth_install_Storage",
+        ] {
+            let mut window = JointLossWindow::default();
+            assert!(
+                window.observe(0, 1, &[cause.to_string()]).is_none(),
+                "{cause} accumulates"
+            );
+            let row = window.observe(1, 0, &[]).expect("mixed closes");
+            assert!(
+                row.reason.contains("Capacity") && !row.reason.contains("other"),
+                "{cause} rows as Capacity: {}",
+                row.reason
+            );
+        }
+        for cause in [
+            "joint_birth_claim_KeysExhausted",
+            "joint_birth_claim_ClaimsExhausted",
+        ] {
+            let mut window = JointLossWindow::default();
+            assert!(window.observe(0, 1, &[cause.to_string()]).is_none());
+            let row = window.observe(1, 0, &[]).expect("mixed closes");
+            assert!(
+                row.reason.contains("other"),
+                "{cause} stays other: {}",
+                row.reason
+            );
+        }
+    }
+
+    /// The single accounting point is pinned: exactly one
+    /// `observe_births_pass_outcome` call in production, inside
+    /// `decide_joint_births` (Ok exits and terminal refusals state
+    /// their accounting in the disposition; owner refusals
+    /// re-raise). A new observe call anywhere else fails here
+    /// first. The three deferral exits still share one outcome
+    /// builder, and exactly one disposition carries no accounting
+    /// (the already-decided repeat, which is not a pass): a
+    /// second `pass: None` is a silent exit and fails here.
+    #[test]
+    fn births_epilogue_call_sites_are_pinned() {
+        let source = include_str!("joint.rs");
+        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let calls = production
+            .matches("Self::observe_births_pass_outcome(")
+            .count();
+        assert_eq!(calls, 1, "one accounting point, found {calls}");
+        let wrapper = production
+            .find("pub(crate) fn decide_joint_births(")
+            .expect("the wrapper is present");
+        let after = &production[wrapper..];
+        let end = after
+            .find("\n    pub(crate) fn disclose_birth_reoffer_exhausted(")
+            .expect("the next method follows the wrapper");
+        let body = &after[..end];
+        assert!(
+            body.contains("Self::observe_births_pass_outcome("),
+            "the accounting point sits inside the wrapper"
+        );
+        assert_eq!(
+            production
+                .matches("fn observe_births_pass_outcome(")
+                .count(),
+            1,
+            "one epilogue definition"
+        );
+        let defer_calls = production.matches("Self::defer_batch_outcome(").count();
+        assert_eq!(defer_calls, 3, "three deferral exits, found {defer_calls}");
+        let nones = production.matches("pass: None").count();
+        assert_eq!(
+            nones, 1,
+            "one non-pass disposition (the repeat), found {nones}"
         );
     }
 
@@ -3128,5 +4565,99 @@ mod tests {
             vec![(upgrade_image, 3)],
             "the upgrade-eligible birth re-offers; the Joint duplicate stays final"
         );
+    }
+
+    /// D3: the entry-binding index keys every usable input by its
+    /// journal binding, keeps duplicate bindings as multi-entry
+    /// buckets in entry order (the old scan evaluated each), and
+    /// skips refused/missing inputs exactly as the scan did.
+    #[test]
+    fn batch_entry_binding_index_keeps_every_input() {
+        use crate::discovery::caller_registry::instance_input::{
+            AdmittedInstanceCall, ConversionRefusal, InstanceKey,
+        };
+        use crate::discovery::caller_registry::{CallerId, ModuleKey};
+        use crate::discovery::instances::InstanceId;
+        use crate::semantics_edge::SemanticCall;
+        use p11scope_ebpf_common::ImageIdentity;
+
+        let domain = NativeDomainId::mint();
+        let caller = CallerId(7);
+        let module = ModuleKey::Physical {
+            dev_major: 1,
+            dev_minor: 2,
+            ino: 3,
+            sha256: None,
+        };
+        let image_a = ImageIdentity {
+            task_cookie: 101,
+            exec_id: 1,
+        };
+        let image_b = ImageIdentity {
+            task_cookie: 102,
+            exec_id: 1,
+        };
+        let key_a = InstanceKey::scripted(domain, image_a, InstanceId::from_raw(1), module.clone());
+        let key_b = InstanceKey::scripted(domain, image_b, InstanceId::from_raw(2), module);
+        let input = |key: InstanceKey, ordinal: u64| {
+            AdmittedInstanceCall::scripted(key, caller, ordinal, SemanticCall::default())
+        };
+        let batch = PreparedSemanticBatch::new(
+            domain,
+            vec![
+                PreparedAdmission::new((Some(caller), 1, Ok(input(key_a.clone(), 1)))),
+                // Duplicate binding, later entry: the bucket keeps
+                // both in entry order.
+                PreparedAdmission::new((Some(caller), 2, Ok(input(key_a.clone(), 2)))),
+                PreparedAdmission::new((Some(caller), 3, Ok(input(key_b.clone(), 3)))),
+                // Refused and missing inputs stay out of the index.
+                PreparedAdmission::new((Some(caller), 4, Err(ConversionRefusal::Slot))),
+                PreparedAdmission {
+                    caller: Some(caller),
+                    token: 5,
+                    input: None,
+                    claim: None,
+                },
+            ],
+            Vec::new(),
+            crate::discovery::caller_registry::instance_input::JointRegistrationWindow::scripted_empty(),
+            PreparedH3 {
+                negatives: Vec::new(),
+                staged_positions: Vec::new(),
+                awaiting_floor: None,
+                shed_floor: None,
+                exhausted: false,
+            },
+        );
+        let index = index_batch_entries(&batch);
+        assert_eq!(index.len(), 2, "two bindings index; refused/missing skip");
+        let bucket_a = index
+            .get(&(domain, 101, 1, InstanceId::from_raw(1)))
+            .expect("binding A indexes");
+        assert_eq!(
+            bucket_a.len(),
+            2,
+            "the duplicate binding keeps both entries"
+        );
+        let entry_input = |n: usize| {
+            batch.entries[n]
+                .input
+                .as_ref()
+                .expect("scripted input")
+                .as_ref()
+                .expect("usable input")
+        };
+        assert!(
+            std::ptr::eq(bucket_a[0], entry_input(0)),
+            "bucket order is entry order (first)"
+        );
+        assert!(
+            std::ptr::eq(bucket_a[1], entry_input(1)),
+            "bucket order is entry order (second)"
+        );
+        let bucket_b = index
+            .get(&(domain, 102, 1, InstanceId::from_raw(2)))
+            .expect("binding B indexes");
+        assert_eq!(bucket_b.len(), 1, "the single binding holds one entry");
     }
 }

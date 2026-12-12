@@ -2062,7 +2062,8 @@ impl JournalAdapter {
         }
         for image in taint {
             // Unaccounted abandonments evidence unknown continuing
-            // effects: the taint never lifts, even once fenced.
+            // effects: the taint holds until the TTL quarantine
+            // expires (fences never lift it; re-taint on arrival).
             self.taint_image_at(image, TaintCause::UnclaimedInvalidation, None);
         }
         for (key, capable) in doomed {
@@ -2781,27 +2782,75 @@ impl JournalAdapter {
         true
     }
 
-    /// Clear pinned bootstrap cuts for one image's keys (reseed): a
+    /// Clear pinned bootstrap cuts for one image's keys (reseed), in
+    /// one call (tests only; the Births tail clears in bounded slices
+    /// through [`Self::clear_bootstraps_slice`]).
+    #[cfg(test)]
+    pub(crate) fn clear_bootstraps_for_reseed(&mut self, cookie: u64, exec: u64) {
+        let end = self.image_key_extent(cookie, exec);
+        let _ = self.clear_bootstraps_slice(cookie, exec, 0, end, usize::MAX);
+    }
+
+    /// Journal keys one image lists now: the end of its reseed clear.
+    /// The image's key list is append-only, so `[0, extent)` names
+    /// exactly the keys present when the reseed began; keys appended
+    /// later belong to births after it and keep their cuts. A probe
+    /// (one lookup), never a walk.
+    pub(crate) fn image_key_extent(&self, cookie: u64, exec: u64) -> usize {
+        self.image_keys.get(&(cookie, exec)).map_or(0, Vec::len)
+    }
+
+    /// Clear pinned bootstrap cuts for the image's keys at list
+    /// positions `[next, end)`, at most `limit` of them (reseed): a
     /// void-fenced image rebirthing above its fence replaces stale
     /// below-cut evidence with its fresh birth (which would otherwise
     /// mismatch its own pinned cut and stay degraded). Stream voids
     /// already cleared (no-op there); scoped voids keep pins for the
-    /// audit, so the reseed clears them here instead.
-    pub(crate) fn clear_bootstraps_for_reseed(&mut self, cookie: u64, exec: u64) {
-        if let Some(keys) = self.image_keys.get(&(cookie, exec)).cloned() {
-            for key in keys {
-                if let Some(state) = self.keys.edit().get_mut(&key) {
-                    state.bootstraps.clear();
-                }
-                // A reseed starts a new episode: a straddler tallied
-                // by the refused earlier birth belongs to that episode
-                // and never reaches a later close.
-                if let Some(marks) = self.death_marks.get_mut(&key) {
-                    marks.straddler = None;
-                    marks.straddlers_unscanned = false;
-                }
+    /// audit, so the reseed clears them here instead. Returns the
+    /// position to resume from (`end` once the image is done).
+    pub(crate) fn clear_bootstraps_slice(
+        &mut self,
+        cookie: u64,
+        exec: u64,
+        next: usize,
+        end: usize,
+        limit: usize,
+    ) -> usize {
+        let stop = end.min(next.saturating_add(limit));
+        let mut at = next;
+        #[cfg(test)]
+        let mut visited = 0usize;
+        while at < stop {
+            let Some(key) = self
+                .image_keys
+                .get(&(cookie, exec))
+                .and_then(|keys| keys.get(at))
+                .copied()
+            else {
+                // The list never shrinks; a missing row ends the
+                // image rather than spinning on it.
+                at = end;
+                break;
+            };
+            at += 1;
+            #[cfg(test)]
+            {
+                visited += 1;
+            }
+            if let Some(state) = self.keys.edit().get_mut(&key) {
+                state.bootstraps.clear();
+            }
+            // A reseed starts a new episode: a straddler tallied
+            // by the refused earlier birth belongs to that episode
+            // and never reaches a later close.
+            if let Some(marks) = self.death_marks.get_mut(&key) {
+                marks.straddler = None;
+                marks.straddlers_unscanned = false;
             }
         }
+        #[cfg(test)]
+        self.note_births_visits(visited);
+        at
     }
 
     /// Whether staged wire truth no bound key can account for sits at

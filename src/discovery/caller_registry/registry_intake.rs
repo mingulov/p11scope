@@ -324,6 +324,8 @@ impl CallerRegistry {
     /// merged summary.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn unidentified_pids(&self) -> Vec<UnboundPid> {
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified_images.len());
         let mut pids: Vec<UnboundPid> = self.unidentified_images.values().cloned().collect();
         pids.sort_by_key(|pid| (pid.first_call_ns, pid.pid_host));
         pids
@@ -339,12 +341,16 @@ impl CallerRegistry {
     /// [`Self::unidentified_images`].
     pub(crate) fn unidentified_exe_summary(&self) -> UnboundExeSummary {
         let mut merged: HashMap<UnboundExeGroupKey, UnboundExeGroup> = HashMap::new();
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified_folded.len());
         for (key, bucket) in &self.unidentified_folded {
             merged
                 .entry(key.group.clone())
                 .or_insert_with(|| UnboundExeGroup::empty(key.group.clone(), bucket.exe.clone()))
                 .merge(bucket);
         }
+        #[cfg(test)]
+        self.note_registry_visits(self.unidentified_images.len());
         for pid in self.unidentified_images.values() {
             let key = UnboundExeGroupKey::of(&pid.exe);
             merged

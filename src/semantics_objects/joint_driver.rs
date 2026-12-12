@@ -1460,6 +1460,46 @@ impl RawQuantumRefusal {
             | Self::Fault(_) => false,
         }
     }
+
+    /// Whether this refusal means the batch is not this lane's
+    /// (the `validate_owner` set): a foreign capture, a foreign
+    /// ledger, or a frontier this lane already consumed past.
+    /// The D2 wrapper re-raises these untouched (retain); every
+    /// other refusal terminalizes there as a counted loss row.
+    /// Exhaustive by construction: a new variant fails to compile
+    /// until it picks a side here.
+    pub(crate) fn is_owner_refusal(&self) -> bool {
+        match self {
+            // Not this lane's batch: retain untouched.
+            Self::ForeignCapture | Self::ForeignLedger | Self::StaleFrontier => true,
+            // Ownership-adjacent but lane-local: foreign
+            // descriptors/drains, replayed ledgers and unbound
+            // drains name a broken binding, not another lane's
+            // batch — terminalize.
+            Self::ForeignDescriptors
+            | Self::ForeignDrain
+            | Self::Ledger(super::LedgerRefusal::ReplayRefused)
+            | Self::DrainUnbound => false,
+            // Pressure, capacity and state-machine refusals are
+            // all lane-local failures — terminalize.
+            Self::Capacity
+            | Self::Allocation
+            | Self::Resource(_)
+            | Self::Ledger(super::LedgerRefusal::Full)
+            | Self::Admission
+            | Self::H0Active
+            | Self::H0Undelivered
+            | Self::IdentityExhausted
+            | Self::InvalidLimit
+            | Self::DispositionMismatch
+            | Self::H3Undisposed
+            | Self::ClosureStale
+            | Self::Stopped
+            | Self::Cut(_)
+            | Self::Cursor(_)
+            | Self::Fault(_) => false,
+        }
+    }
 }
 
 impl RawJointQuantum {
@@ -3475,6 +3515,74 @@ mod tests {
                 refusal.is_overload_shaped(),
                 *overload,
                 "overload shape of {}",
+                refusal.code()
+            );
+        }
+    }
+
+    /// The owner-refusal set is pinned: exactly the `validate_owner`
+    /// refusals re-raise untouched through the D2 wrapper. The
+    /// classifier match is exhaustive, so a new variant fails to
+    /// compile until it picks a side; this table then pins the choice.
+    #[test]
+    fn raw_quantum_refusal_owner_table() {
+        use crate::semantics_edge::resources::SemanticResourceRefusal;
+        let resource = RawQuantumRefusal::Resource(SemanticResourceRefusal {
+            limit_bytes: 1,
+            requested_bytes: 2,
+        });
+        let cases: &[(RawQuantumRefusal, bool)] = &[
+            (RawQuantumRefusal::ForeignCapture, true),
+            (RawQuantumRefusal::ForeignLedger, true),
+            (RawQuantumRefusal::StaleFrontier, true),
+            (RawQuantumRefusal::ForeignDescriptors, false),
+            (RawQuantumRefusal::ForeignDrain, false),
+            (
+                RawQuantumRefusal::Ledger(
+                    crate::semantics_objects::journal::ledger::LedgerRefusal::ReplayRefused,
+                ),
+                false,
+            ),
+            (RawQuantumRefusal::DrainUnbound, false),
+            (RawQuantumRefusal::Capacity, false),
+            (RawQuantumRefusal::Allocation, false),
+            (resource, false),
+            (
+                RawQuantumRefusal::Ledger(
+                    crate::semantics_objects::journal::ledger::LedgerRefusal::Full,
+                ),
+                false,
+            ),
+            (RawQuantumRefusal::Admission, false),
+            (RawQuantumRefusal::H0Active, false),
+            (RawQuantumRefusal::H0Undelivered, false),
+            (RawQuantumRefusal::IdentityExhausted, false),
+            (RawQuantumRefusal::InvalidLimit, false),
+            (RawQuantumRefusal::DispositionMismatch, false),
+            (RawQuantumRefusal::H3Undisposed, false),
+            (RawQuantumRefusal::ClosureStale, false),
+            (RawQuantumRefusal::Stopped, false),
+            (
+                RawQuantumRefusal::Cut(crate::semantics_objects::journal::BirthCutRefusal::Gap),
+                false,
+            ),
+            (
+                RawQuantumRefusal::Cursor(crate::events::EventsCutRefusal::Exhausted),
+                false,
+            ),
+            (
+                RawQuantumRefusal::Fault(
+                    crate::semantics_objects::journal::FaultReadError::Unreadable,
+                ),
+                false,
+            ),
+        ];
+        assert_eq!(cases.len(), 23, "one row per refusal variant");
+        for (refusal, owner) in cases {
+            assert_eq!(
+                refusal.is_owner_refusal(),
+                *owner,
+                "owner shape of {}",
                 refusal.code()
             );
         }

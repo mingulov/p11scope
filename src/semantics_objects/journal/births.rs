@@ -148,6 +148,75 @@ impl FallbackFenceDecision {
 /// successors: zero for none, else [`RESEED_COOLDOWN_PASSES`] doubled
 /// per further one, never beyond its square (finite: a backoff always
 /// ends, so the binding stays recoverable).
+/// Passes a taint blocks its image before expiring (r17): a taint is
+/// evidence of confusion, but eternal memory of a transient storm
+/// (or a resolved ambiguity) wedges the image with
+/// oracle-invisible coalesced repeats. One H0 horizon of
+/// quarantine, then expiry drops the taint, prunes the tainted
+/// era's unconsumed claims (named count), and fresh identities
+/// attest again. Fresh contradictions restamp (continuous
+/// corruption never expires into attribution).
+pub(crate) const TAINT_TTL_PASSES: u64 = 16;
+
+/// One taint whose pass quarantine expired: the image, its last
+/// cause (for the typed expiry row), and how many tainted-era
+/// claims the expiry pruned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExpiredImageTaint {
+    pub(crate) image: (u64, u64),
+    pub(crate) cause: Option<TaintCause>,
+    pub(crate) pruned_claims: usize,
+    pub(crate) pass: u64,
+}
+
+/// One expired image awaiting its bounded sweep (fix3 B2): the
+/// discovery-time cause and quarantine stamp, plus the
+/// tainted-era claims pruned so far across slices.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SweepPendingTaint {
+    pub(super) cause: Option<TaintCause>,
+    pub(super) quarantined_at: u64,
+    pub(super) pruned: usize,
+}
+
+/// One minted uses-quorum successor (fix2): the fresh key plus the
+/// counted retirement it performed — how many live keys of the
+/// stuck binding era-ended, and how many of their unconsumed claims
+/// orphaned (for the typed recovery row; never stranded silent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UsesQuorumMint {
+    pub(super) key: JournalDomainKey,
+    pub(crate) retired: usize,
+    pub(crate) orphaned_claims: usize,
+}
+
+/// Why a uses-quorum mint refused (fix2): every gate names itself
+/// so the disclosure rows the typed cause (or stays silent under
+/// the re-offer's own typed row when the episode already names it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UsesQuorumRefusal {
+    /// No binding under (image, router, caller): genesis binds
+    /// healthy without a successor.
+    NoBinding,
+    /// More than one domain tag shares (image, router, caller):
+    /// refuse rather than mint on (or retire) the wrong binding.
+    AmbiguousBinding,
+    /// The binding's latest is productively live: no proof of
+    /// death, so the key survives and its claims still convert.
+    HealthyLive,
+    /// Our own quorum successor is still the live latest of this
+    /// void era: one successor per binding per era, no churn.
+    AlreadyMinted,
+    /// The image is tainted: the TTL quarantine goes first.
+    TaintedImage,
+    /// No void ever fenced history: pre-void eras never mint.
+    Voidless,
+    /// The domain-key budget is full: fail closed like attestation.
+    KeysExhausted,
+    /// The successor incarnation already exists (a race loser).
+    KeyExists,
+}
+
 pub(super) fn fallback_backoff_passes(chain: u32) -> u32 {
     use crate::semantics_key_use::RESEED_COOLDOWN_PASSES as UNIT;
     if chain == 0 {
@@ -978,6 +1047,23 @@ impl JournalAdapter {
         (live, latest)
     }
 
+    /// Record one bound key's domain tag under its (image,
+    /// router, caller) triple. Called beside both production
+    /// `image_keys` appends; tests posing keys directly maintain it
+    /// the same way. Ambiguity sticks: once two tags share a
+    /// triple, the append-only history keeps them shared.
+    pub(super) fn note_binding_domain_tag(&mut self, key: JournalDomainKey) {
+        let triple = ((key.cookie, key.exec), key.router, key.caller);
+        self.binding_domain_tags
+            .entry(triple)
+            .and_modify(|slot| {
+                if *slot != DomainTagResolution::Unique(key.domain_tag) {
+                    *slot = DomainTagResolution::Ambiguous;
+                }
+            })
+            .or_insert(DomainTagResolution::Unique(key.domain_tag));
+    }
+
     /// Test oracle: the former full walk of the image's key list.
     #[cfg(test)]
     pub(super) fn binding_incarnations_by_scan(
@@ -1000,6 +1086,102 @@ impl JournalAdapter {
         (live, latest)
     }
 
+    /// Test oracle: the former tag-resolution scan over the image's
+    /// key list. Every test mint differentially checks the tag
+    /// index against this.
+    #[cfg(test)]
+    pub(super) fn resolve_binding_tag_by_scan(
+        &self,
+        image: (u64, u64),
+        router: u64,
+        caller: u32,
+    ) -> Option<DomainTagResolution> {
+        let mut domain_tag = None;
+        let mut ambiguous = false;
+        if let Some(keys) = self.image_keys.get(&image) {
+            for key in keys {
+                if key.router == router && key.caller == caller {
+                    match domain_tag {
+                        None => domain_tag = Some(key.domain_tag),
+                        Some(kept) if kept == key.domain_tag => {}
+                        Some(_) => {
+                            ambiguous = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if ambiguous {
+            Some(DomainTagResolution::Ambiguous)
+        } else {
+            domain_tag.map(DomainTagResolution::Unique)
+        }
+    }
+
+    /// Test oracle: the former per-key orphan scan over the claim
+    /// store. Every test mint differentially checks the per-key
+    /// claim index against this.
+    #[cfg(test)]
+    pub(super) fn orphaned_claims_by_scan(&self, key: &JournalDomainKey) -> usize {
+        self.claims
+            .values()
+            .filter_map(|claimants| claimants.get(key))
+            .map(VecDeque::len)
+            .sum()
+    }
+
+    /// Test-only full differential: the whole per-key claim index
+    /// matches a full claim-store scan. Twins call this after
+    /// filing, pruning and volume poses.
+    #[cfg(test)]
+    pub(super) fn check_claims_by_key(&self) {
+        let mut scanned: BTreeMap<JournalDomainKey, usize> = BTreeMap::new();
+        for claimants in self.claims.values() {
+            for (key, mine) in claimants {
+                if !mine.is_empty() {
+                    *scanned.entry(*key).or_insert(0) += mine.len();
+                }
+            }
+        }
+        assert_eq!(
+            self.claims_by_key, scanned,
+            "the per-key claim index matches the claim store"
+        );
+    }
+
+    /// Count one filed claim under its key (fix3 B2).
+    pub(super) fn index_claim(&mut self, key: JournalDomainKey) {
+        *self.claims_by_key.entry(key).or_insert(0) += 1;
+    }
+
+    /// Drop one consumed/pruned claim from its key's count (fix3
+    /// B2); zero-count keys leave the map. Fail loud on drift:
+    /// every test mint differentially checks this index against a
+    /// full scan, so production drift is a bug, never a count.
+    pub(super) fn unindex_claim(&mut self, key: JournalDomainKey) {
+        let count = self
+            .claims_by_key
+            .get_mut(&key)
+            .expect("removed claim was indexed");
+        *count -= 1;
+        if *count == 0 {
+            self.claims_by_key.remove(&key);
+        }
+    }
+
+    /// Drop several removed claims from one key's count (fix3 B2).
+    pub(super) fn unindex_claims(&mut self, key: JournalDomainKey, removed: usize) {
+        let count = self
+            .claims_by_key
+            .get_mut(&key)
+            .expect("removed claims were indexed");
+        *count -= removed;
+        if *count == 0 {
+            self.claims_by_key.remove(&key);
+        }
+    }
+
     pub(super) fn resolve_binding_key(&self, admitted: &AdmittedInstanceCall) -> JournalDomainKey {
         let (domain, image, router, caller) = admitted.journal_binding();
         let base = JournalDomainKey {
@@ -1012,6 +1194,19 @@ impl JournalAdapter {
         };
         let (live, latest) = self.binding_incarnations(base);
         if let Some(key) = live {
+            // A fallback-fenced live key whose backoff is served mints
+            // past itself on fresh object proof (quarantine-end, decided
+            // by the same mint rule as every other mint): the fence
+            // disposed its unknown history with counts and the wait paced
+            // it, so the halt ends instead of dooming same-proof births
+            // forever. Every other live key binds directly.
+            if self.successor_mint_rule(admitted, key, false) == Some(SuccessorRule::QuarantineEnd)
+            {
+                return JournalDomainKey {
+                    incarnation: key.incarnation.saturating_add(1),
+                    ..key
+                };
+            }
             return key;
         }
         let Some(last) = latest else {
@@ -1080,11 +1275,14 @@ impl JournalAdapter {
 
     /// The one owner of the doom/successor decision: which rule, if
     /// any, mints a fresh incarnation past the binding's latest key
-    /// (no live incarnation exists). The death rule mints for a fenced
-    /// dead key with recorded dead-frame grounding — fenced by a void
+    /// (no live incarnation exists, or the live one is fenced with its
+    /// backoff served). The death rule mints for a fenced dead key with
+    /// recorded dead-frame grounding — fenced by a void
     /// ([`Self::fence_void`]) or by a proof-destroying fallback close
-    /// ([`Self::fence_destroyed_proof`]); quarantine-end mints on new
-    /// post-fence object proof. A key whose fallback close still serves
+    /// ([`Self::fence_destroyed_proof`]); quarantine-end mints for
+    /// anything blocked (image-tainted, dead with recorded grounding,
+    /// or live with a served fallback fence) when the admission carries
+    /// new post-fence object proof. A key whose fallback close still serves
     /// its successor backoff mints under neither rule until the backoff
     /// ends ([`Self::tick_fallback_backoff`]). Every mint in
     /// [`Self::resolve_binding_key`] decides through this function. The
@@ -1109,7 +1307,8 @@ impl JournalAdapter {
             return Some(SuccessorRule::Death);
         }
         let blocked = permanently_dead
-            || self.image_taint_blocks((last.cookie, last.exec), *self.voided_through);
+            || self.image_taint_blocks((last.cookie, last.exec), *self.voided_through)
+            || self.fenced_live_quarantine_served(last);
         (blocked && self.quarantine_end_eligible(admitted, last))
             .then_some(SuccessorRule::QuarantineEnd)
     }
@@ -1305,6 +1504,31 @@ impl JournalAdapter {
         std::mem::take(&mut self.replay_resource_failure_once)
     }
 
+    /// Test-only: pose one image bucket of reseed keys directly
+    /// (key states plus the image bucket; sibling indexes stay
+    /// empty, so only bucket-scoped readers may run on the pose).
+    /// The reseed-clear twin poses many single-key images this
+    /// way: bucket work must not grow with the key population.
+    #[cfg(test)]
+    pub(crate) fn pose_image_bucket_for_test(&mut self, cookie: u64, exec: u64, incarnations: u32) {
+        for incarnation in 0..incarnations {
+            let key = JournalDomainKey {
+                domain_tag: 1,
+                caller: 7,
+                cookie,
+                exec,
+                router: 0,
+                incarnation,
+            };
+            self.image_keys
+                .edit()
+                .entry((cookie, exec))
+                .or_default()
+                .push(key);
+            self.keys.edit().insert(key, JournalDomainState::default());
+        }
+    }
+
     /// Whether a dead key's deaths are all recorded (capable
     /// grounding allowed): the recording rule quarantine-end shares
     /// with the death rule. Unrecorded (test-posed) deaths never
@@ -1356,11 +1580,32 @@ impl JournalAdapter {
         })
     }
 
+    /// Whether a live-flagged key may mint a quarantine-end successor on
+    /// fresh object proof although no death is recorded: its segment ended
+    /// in a proof-destroying fallback close (the close fenced its history
+    /// with counted disposal) and the close's successor backoff is fully
+    /// served. The fence plus the served wait substitute for recorded
+    /// death: the binding's unknown history is disposed and paced, so an
+    /// establishing call re-proves objects past it. Without a fallback
+    /// mark (or while its backoff stands) a live key mints nothing: its
+    /// births bind it directly, and the birth layer names the doom wait.
+    fn fenced_live_quarantine_served(&self, key: JournalDomainKey) -> bool {
+        self.keys
+            .get(&key)
+            .is_some_and(|state| !state.refused && !state.tainted && !state.era_ended)
+            && self
+                .death_marks
+                .get(&key)
+                .and_then(|marks| marks.fallback)
+                .is_some_and(|mark| self.fallback_wait(mark) == 0)
+    }
+
     /// Whether one admission ends its binding's quarantine: some
     /// void fenced history this run (the global fence), the
     /// binding's latest incarnation is blocked (image-tainted with
-    /// live flags, or dead with recorded grounding, capable
-    /// allowed), and this admission carries new object proof
+    /// live flags, dead with recorded grounding, capable allowed, or
+    /// live-flagged with a fallback fence whose successor backoff is
+    /// served), and this admission carries new object proof
     /// entirely after the void fence — an establishing call whose
     /// retained staged original sits above the global fence. The
     /// caller has already established that no live incarnation
@@ -1390,7 +1635,9 @@ impl JournalAdapter {
             if !self.quarantine_death_recorded(latest) {
                 return false;
             }
-        } else if !self.image_taint_blocks(image, *self.voided_through) {
+        } else if !self.image_taint_blocks(image, *self.voided_through)
+            && !self.fenced_live_quarantine_served(latest)
+        {
             return false;
         }
         let Some(fingerprint) = admitted.journal_call_fingerprint() else {
@@ -1422,6 +1669,8 @@ impl JournalAdapter {
             return_ns,
             returned: fingerprint,
             rv: admitted.s1_facts().rv,
+            // Shape probe only, never filed: no taint epoch.
+            filed_pass: 0,
         };
         self.open.values().any(|entry| {
             entry.begin_ordinal > *self.voided_through
@@ -1436,7 +1685,8 @@ impl JournalAdapter {
     }
 
     /// The latest retained incarnation when this admission ends its
-    /// binding's quarantine (no live incarnation exists and
+    /// binding's quarantine (no live incarnation exists - or the live
+    /// one is fenced with its backoff served - and
     /// [`Self::quarantine_end_eligible`] holds), else `None`. The
     /// single source for resolve/probe/bind agreement: resolve mints
     /// on it, probe bypasses the taint refusal on it, bind ends the
@@ -1455,8 +1705,15 @@ impl JournalAdapter {
             incarnation: 0,
         };
         let (live, latest) = self.binding_incarnations(base);
-        if live.is_some() {
-            return None;
+        if let Some(key) = live {
+            // A fallback-fenced live key whose backoff is served ends its
+            // quarantine on fresh proof like a recorded death (see
+            // `fenced_live_quarantine_served`); every other live key binds
+            // directly and never mints here.
+            if !self.fenced_live_quarantine_served(key) {
+                return None;
+            }
+            return self.quarantine_end_eligible(admitted, key).then_some(key);
         }
         let last = latest?;
         self.quarantine_end_eligible(admitted, last).then_some(last)
@@ -1472,6 +1729,16 @@ impl JournalAdapter {
     /// images hold no keys and never reach this path.
     pub(super) fn lift_quarantine_ended_taint(&mut self, image: (u64, u64)) -> bool {
         if !self.tainted_images.contains(&image) {
+            return false;
+        }
+        // A pending image stays blocked until its bounded sweep
+        // finishes (fix3 B2): the drain owns it, so the
+        // quarantine-end bind waits for the owed expiry record.
+        // An expired-but-undiscovered image likewise belongs to
+        // the sweep (D1): lifting it here would steal its owed
+        // record, and its tainted-era claims would prune
+        // uncounted under pressure.
+        if self.sweep_owns(image) || self.taint_expired(image) {
             return false;
         }
         if !self.image_taint_blocks(image, *self.voided_through) {
@@ -1547,12 +1814,17 @@ impl JournalAdapter {
                 .get(&last)
                 .is_some_and(|state| !state.refused && !state.tainted && !state.era_ended)
         {
+            // A live-to-dead transition: flag the dead-claim prune
+            // like every other retirement (fix2 R2 — the flag's proof
+            // is that a clean flag means nothing droppable).
+            let lived = self.key_is_live(last);
             self.keys
                 .edit()
                 .get_mut(&last)
                 .expect("quarantined key")
                 .era_ended = true;
             self.note_ended_mark(last);
+            self.claims_prune_dirty |= lived;
         }
         if quarantine_mint {
             self.lift_quarantine_ended_taint((key.cookie, key.exec));
@@ -1609,6 +1881,7 @@ impl JournalAdapter {
             if key.incarnation >= latest.incarnation {
                 *latest = key;
             }
+            self.note_binding_domain_tag(key);
         }
         let era = self.keys[&key].era;
         Ok(JournalDomainProof { key, era })
@@ -1814,6 +2087,8 @@ impl JournalAdapter {
                         .expect("fingerprint retained its return"),
                     returned: fingerprint,
                     rv: admitted.s1_facts().rv,
+                    // Stamped by `claim_fingerprint` at filing.
+                    filed_pass: 0,
                 },
             )?;
         }
@@ -2404,8 +2679,12 @@ impl JournalAdapter {
     pub(super) fn claim_fingerprint(
         &mut self,
         key: JournalDomainKey,
-        claim: AdmittedJournalClaim,
+        mut claim: AdmittedJournalClaim,
     ) -> Result<(), AttestationRefusal> {
+        // Stamp the filing pass first (fix2): every production claim
+        // carries its taint epoch, so the expiry sweep prunes only
+        // pre-expiry claims. Callers pass 0; the stamp here is truth.
+        claim.filed_pass = self.fallback_pass;
         let fingerprint = claim.returned;
         let identity = fingerprint.identity();
         #[cfg(test)]
@@ -2468,14 +2747,50 @@ impl JournalAdapter {
         // Keyed by the entry-invariant identity: two admissions for one
         // physical invocation (same thread, same entry time) are an
         // ambiguity even when their returned words differ.
-        self.claims
+        //
+        // r17: a dead key's claim is garbage (its seals refuse
+        // anyway, so it can never convert): a filing that collides
+        // with one transfers it instead of tainting. This is the
+        // eager scoped form of prune_dead_claims (which runs only
+        // under claim-store pressure, far too late for a re-mint).
+        // Same-key double-filing still taints (genuine double-ingest,
+        // pinned by the identical-begins cells): only dead olds move.
+        let dead_olds: Vec<JournalDomainKey> = self
+            .claims
+            .get(&identity)
+            .map(|claimants| {
+                claimants
+                    .keys()
+                    .filter(|old| *old != &key && !self.key_is_live(**old))
+                    .copied()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for old in &dead_olds {
+            if let Some(claimants) = self.claims.edit().get_mut(&identity)
+                && let Some(removed) = claimants.remove(old)
+            {
+                self.claim_counts = self.claim_counts.saturating_sub(removed.len());
+                self.unindex_claims(*old, removed.len());
+            }
+        }
+        let mine = self
+            .claims
             .edit()
             .entry(identity)
             .or_default()
             .entry(key)
-            .or_default()
-            .push_back(claim);
+            .or_default();
+        // Claims file in pass order: the taint-expiry prune ends a
+        // deque at its first survivor on this.
+        debug_assert!(
+            mine.back()
+                .is_none_or(|last| last.filed_pass <= claim.filed_pass),
+            "claims file in pass order"
+        );
+        mine.push_back(claim);
         self.claim_counts += 1;
+        self.index_claim(key);
         // A claim pushed for an already-dead key is pruneable, and no
         // liveness transition announced it: flag the prune explicitly.
         if !self.key_is_live(key) {
@@ -2529,11 +2844,19 @@ impl JournalAdapter {
             claimants.retain(|key, _| live.contains(key));
             !claimants.is_empty()
         });
-        self.claim_counts = self
-            .claims
-            .values()
-            .map(|m| m.values().map(VecDeque::len).sum::<usize>())
-            .sum::<usize>();
+        // The prune rebuilds the per-key claim index in its
+        // existing recount pass (fix3 B2): no new scan.
+        self.claims_by_key.clear();
+        let mut recount = 0usize;
+        for claimants in self.claims.values() {
+            for (key, mine) in claimants {
+                recount += mine.len();
+                if !mine.is_empty() {
+                    *self.claims_by_key.entry(*key).or_insert(0) += mine.len();
+                }
+            }
+        }
+        self.claim_counts = recount;
         self.claims_prune_dirty = false;
     }
 

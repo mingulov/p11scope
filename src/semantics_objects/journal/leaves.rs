@@ -604,6 +604,7 @@ impl<'a> JournalLeaves<'a> {
     /// recoveries only).
     pub(in crate::semantics_objects) fn clear_claims_and_census(&mut self) {
         self.adapter.claims.edit().clear();
+        self.adapter.claims_by_key.clear();
         self.adapter.claim_counts = 0;
         self.adapter.retained_counts.clear();
     }
@@ -1016,6 +1017,7 @@ impl<'a> JournalLeaves<'a> {
             .and_then(|claimants| claimants.remove(&claimant))
             .expect("visited claimant");
         self.adapter.claim_counts -= queue.len();
+        self.adapter.unindex_claims(claimant, queue.len());
         ClaimsStep::Removed
     }
 

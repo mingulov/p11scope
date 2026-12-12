@@ -45,12 +45,16 @@ impl CallerRegistry {
         // Completed history stands; siblings untouched; repeats
         // no-op (empty staging, no live machines).
         let (feed, reducer_slot) = (&mut state.feed, &mut state.semantics);
+        // Below-barrier disposal pends releases without a ledger;
+        // the count below kindles the release queue after the
+        // record borrow ends (with the queue refresh).
+        let mut disposed = 0;
         if feed.mode() == FeedMode::Joint {
             debug_assert!(
                 !disposal_pending,
                 "no sync fallback disposal while a budgeted disposal owns the table"
             );
-            feed.preserve_and_dispose_below_barrier(
+            disposed = feed.preserve_and_dispose_below_barrier(
                 boundary,
                 None,
                 id,
@@ -77,6 +81,12 @@ impl CallerRegistry {
             } else {
                 reducer.invalidate();
             }
+        }
+        // Below-barrier disposal may have drained staging on an
+        // ended feed: refresh both Births queues for the feed.
+        self.note_feed_changed(id);
+        if disposed > 0 {
+            self.note_release_pending(id);
         }
         let record = self
             .instance_state
@@ -127,28 +137,46 @@ impl CallerRegistry {
         input: NegativeRecord,
         mut shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) -> Option<NegativeRecord> {
-        if let Some(old) = self
+        // Merge-find through the scope list, not the Vec: same
+        // normalized scope first, then the full-field same_scope
+        // within the (usually singleton) list. A merge changes no
+        // position, so the index stands as is.
+        let scope = input.scope_key();
+        let positions: Vec<usize> = self
             .instance_state
-            .negatives
-            .iter_mut()
-            .find(|old| old.same_scope(&input))
-        {
-            old.barrier = old.barrier.max(input.barrier);
-            old.reasons |= input.reasons;
-            old.retirement = old.retirement.or(input.retirement);
-            old.authority_exhausted |= input.authority_exhausted;
-            return Some(*old);
+            .neg_by_scope
+            .get(&scope)
+            .map_or(Vec::new(), |list| list.clone());
+        for pos in positions {
+            let Some(old) = self.instance_state.negatives.get_mut(pos) else {
+                continue;
+            };
+            if old.same_scope(&input) {
+                old.barrier = old.barrier.max(input.barrier);
+                old.reasons |= input.reasons;
+                old.retirement = old.retirement.or(input.retirement);
+                old.authority_exhausted |= input.authority_exhausted;
+                return Some(*old);
+            }
         }
         if self.instance_state.negatives.len() < self.instance_state.negative_limit
             && !self.instance_state.negative_exhausted
         {
+            let pos = self.instance_state.negatives.len();
             self.instance_state.negatives.push(input);
+            self.instance_state
+                .neg_by_scope
+                .entry(scope)
+                .or_default()
+                .push(pos);
             return Some(input);
         }
         self.instance_state.negative_refused =
             self.instance_state.negative_refused.saturating_add(1);
         if !self.instance_state.negative_exhausted {
             self.instance_state.negative_exhausted = true;
+            #[cfg(test)]
+            self.note_instance_visits(self.instance_state.records.len());
             let ids: Vec<_> = self.instance_state.records.keys().copied().collect();
             for id in ids {
                 self.invalidate_instance(
@@ -181,6 +209,8 @@ impl CallerRegistry {
         let Some(negative) = self.retain_negative(negative, shared.as_deref_mut()) else {
             return;
         };
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.records.len());
         let ids: Vec<_> = self
             .instance_state
             .records
@@ -275,6 +305,8 @@ impl CallerRegistry {
         retire: bool,
         mut shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) {
+        #[cfg(test)]
+        self.note_instance_visits(self.instance_state.records.len());
         let ids: Vec<_> = self
             .instance_state
             .records
@@ -303,10 +335,24 @@ impl CallerRegistry {
         &mut self,
         ledger: &mut crate::semantics_objects::journal::StagingLedger,
     ) {
-        for record in self.instance_state.semantics.values_mut() {
-            record.feed.flush_pending_releases(ledger);
+        while let Some(id) = self.release_queue.pop_front() {
+            self.release_queued.remove(&id);
+            #[cfg(test)]
+            self.note_instance_visits(1);
+            if let Some(record) = self.instance_state.semantics.get_mut(&id) {
+                record.feed.flush_pending_releases(ledger);
+            }
         }
         self.joint_keyuse.flush_pending_shared_releases(ledger);
+        // Differential: the queue kindled every feed that pended,
+        // so no feed still holds releases after the drain.
+        #[cfg(test)]
+        for record in self.instance_state.semantics.values() {
+            debug_assert!(
+                !record.feed.has_pending_releases_for_test(),
+                "every pending release kindles its feed"
+            );
+        }
     }
 
     #[cfg(test)]

@@ -320,12 +320,14 @@ pub(crate) struct EdgeRecord {
     pub entry_first_seen_ns: Option<u64>,
     pub entry_last_seen_ns: Option<u64>,
     pub entry_in_flight: bool,
-    /// The entry count rose during the latest publication (Choice 3):
-    /// the per-pass activity signal ("rose since previous pass").
-    /// Cleared at each publication's start, set on every strict count
-    /// advance; a saturated rest, an equal re-read, and a pass without
-    /// counts all read quiet.
-    pub entry_rose_since_previous_pass: bool,
+    /// The publication pass that last raised the entry count
+    /// (Choice 3): the per-pass activity signal ("rose since
+    /// previous pass"), read against the registry's pass clock.
+    /// Stamped on every strict count advance; a saturated rest, an
+    /// equal re-read, and a pass without counts all read quiet, and
+    /// the mark expires on its own when the clock advances — no
+    /// per-pass clearing sweep.
+    pub entry_rose_pass: u64,
     /// Per-edge semantic state (S1): `None` while semantic capture
     /// stays withheld (the scan lane never materializes it), `Some`
     /// once the semantic feed observes this edge. Materialization is

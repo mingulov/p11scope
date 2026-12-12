@@ -44,7 +44,7 @@ copy_item = "oracle::parse_maps"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "mount_super_options"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::mount_super_options"
@@ -52,14 +52,14 @@ deltas = ["F1"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "mount_super_options_for_tmpfs_device"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::mount_super_options_for_tmpfs_device"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "tmpfs_row_super_options_for_device"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::tmpfs_row_super_options_for_device"
@@ -80,84 +80,84 @@ copy_item = "oracle::parse_task_state"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_CEILING_REASON"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MAPS_CEILING_REASON"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_ENTRY_CEILING_REASON"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MAPS_ENTRY_CEILING_REASON"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MAX_MOUNTINFO_BYTES"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MAX_MOUNTINFO_BYTES"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MAX_MOUNTINFO_ENTRIES"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIES"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_BYTE_STRIDE"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_BYTE_STRIDE"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_CEILING_REASON"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_CEILING_REASON"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_ENTRY_CEILING_REASON"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_ENTRY_CEILING_REASON"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_STRIDE"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_STRIDE"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MapsReadBudget"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MapsReadBudget"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoBound"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoBound"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoProgress"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoProgress"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoStep"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoStep"
@@ -165,63 +165,63 @@ deltas = ["D4"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoUtf8"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoUtf8"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/witness.rs"
 item = "lower_candidates_from_mountinfo"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::lower_candidates_from_mountinfo"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/witness.rs"
 item = "lower_rooted_candidates_from_mountinfo"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::lower_rooted_candidates_from_mountinfo"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "mountinfo_stop_parks"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::mountinfo_stop_parks"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/witness.rs"
 item = "overlay_lowerdirs"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_lowerdirs"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/witness.rs"
 item = "overlay_row_for"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_row_for"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/witness.rs"
 item = "overlay_upperdir"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_upperdir"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/witness.rs"
 item = "unescape_mountinfo_field"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::unescape_mountinfo_field"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/witness.rs"
 item = "upper_rooted_candidate_from_mountinfo"
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::upper_rooted_candidate_from_mountinfo"

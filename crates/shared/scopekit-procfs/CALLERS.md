@@ -674,7 +674,7 @@ the switch-over lane rules on each):
 |------|--------|------|---------------|------------|---------|-------|
 
 | `src/discovery/scan/acquire.rs:7` | `<top>` | `exact:mountinfo-consts-def` | product scan-local chunk const shared by several readers; the ported pass carries its own bound | - | OUT | chunk-size const consumed by the ported pass loop |
-| `*_tests.rs`, `*_tests/*`, `*/tests/*`, `*/tests.rs`, `tests/*`, `*_test_support.rs`, `*test_subject.rs`, `d4_*_cells.rs` | fixtures, polls, oracles in whole-test files; inline `mod tests` spans exempt with counts reported | TEST (blanket; every test-hit file must match) |
+| `*_tests.rs`, `*_tests/*`, `*/tests/*`, `*/tests.rs`, `tests/*`, `*_test_support.rs`, `*test_subject.rs`, `d4_*_cells.rs`, `*/test_support/*` | fixtures, polls, oracles in whole-test files; inline `mod tests` spans exempt with counts reported | TEST (blanket; every test-hit file must match) |
 
 ## 9. Filesystem-read call sites (API enumeration)
 

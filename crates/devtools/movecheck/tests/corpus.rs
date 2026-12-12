@@ -186,6 +186,7 @@ edit_kinds! {
     WrongFormPlainInPath,
     WrongFormPathInPlain,
     WrongFormPlainInTests,
+    WrongFormPlainInRoot,
     WrongFormStem,
     CommentDroppedSafety,
     CommentBlockEdited,
@@ -461,6 +462,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::WrongFormPlainInPath => "WrongFormPlainInPath",
         EditKind::WrongFormPathInPlain => "WrongFormPathInPlain",
         EditKind::WrongFormPlainInTests => "WrongFormPlainInTests",
+        EditKind::WrongFormPlainInRoot => "WrongFormPlainInRoot",
         EditKind::WrongFormStem => "WrongFormStem",
         EditKind::CommentDroppedSafety => "CommentDroppedSafety",
         EditKind::CommentBlockEdited => "CommentBlockEdited",
@@ -4748,7 +4750,16 @@ fn data() -> &'static str {
     },
     Case {
         kind: EditKind::VisSuperToPubInNested, name: "vis-pub-super-to-exact-nested-path",
-        base: &[("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 pub(super) fn secret() -> u32 {
     7
@@ -4757,8 +4768,17 @@ pub(super) fn secret() -> u32 {
 pub fn top() -> u32 {
     2
 }
-"#)],
+"#),
+        ],
         head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
             ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
@@ -6035,6 +6055,8 @@ pub fn top() -> u32 {
     2
 }
 
+fn upstream() {}
+
 mod tests {
     use super::{upstream};
 
@@ -6050,6 +6072,8 @@ mod tests {
 pub fn top() -> u32 {
     2
 }
+
+fn upstream() {}
 
 mod tests;
 "#),
@@ -6490,7 +6514,16 @@ fn helper() -> u32 {
     },
     Case {
         kind: EditKind::FacadePinExact, name: "facade-pin-exact",
-        base: &[("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 pub(super) fn secret() -> u32 {
     7
@@ -6499,8 +6532,17 @@ pub(super) fn secret() -> u32 {
 pub fn top() -> u32 {
     2
 }
-"#)],
+"#),
+        ],
         head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
             ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
@@ -6652,7 +6694,16 @@ pub fn helper() -> u32 {
     },
     Case {
         kind: EditKind::FacadeNamedPinExact, name: "facade-named-pin-exact",
-        base: &[("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 pub(super) fn secret() -> u32 {
     7
@@ -6661,8 +6712,17 @@ pub(super) fn secret() -> u32 {
 pub fn top() -> u32 {
     2
 }
-"#)],
+"#),
+        ],
         head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod engine;
+"#),
+            ("src/engine.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+"#),
             ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
@@ -9966,6 +10026,234 @@ fn helper() -> u32 {
         allowed: &[],
         must_mention: None,
     },
+    // A plain-crate-root extraction needs `#[path]` exactly like a
+    // recipe split: a plain declaration resolves beside the root
+    // (rustc E0583), never under the stem directory (ember F1).
+    Case {
+        kind: EditKind::WrongFormPlainInRoot, name: "plain-crate-root-tests-out-plain-refused",
+        base: &[("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/lib/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/lib.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Violations(&[
+            ViolationKind::EnvelopeChanged,
+            ViolationKind::Missing,
+            ViolationKind::WrongDeclForm,
+        ]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("expected #[path = \"lib/child.rs\"]"),
+    },
+    // The `#[path]` twin of the refused plain extraction: rustc loads
+    // the stem child, so the proof grants it (ember F1).
+    Case {
+        kind: EditKind::TestsOutPathForm, name: "plain-crate-root-tests-out-path-proves",
+        base: &[("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "lib/child.rs"]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/lib/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/lib.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // A `pub(super)`-to-`pub(in …)` widening under an inline-`#[path]`-
+    // substituted ancestor is unprovable: the filename segments name a
+    // module rustc rejects (E0433), and the true chain is substituted,
+    // so the parent proof refuses instead of granting (ember F2).
+    Case {
+        kind: EditKind::RefusalVisPubInUnprovable, name: "vis-pub-in-substituted-ancestor-refused",
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine"]
+pub mod renamed {
+    pub mod parent;
+}
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    pub(super) fn secret() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine"]
+pub mod renamed {
+    pub mod parent;
+}
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+"#),
+            ("src/engine/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/engine/parent.rs
+use super::*;
+
+pub(in crate::engine) fn secret() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("cannot prove the parent module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // The true-path twin of the substituted-ancestor refusal: the
+    // chain is still substituted, so even the correct `pub(in …)`
+    // path is unprovable and refuses (ember F2).
+    Case {
+        kind: EditKind::RefusalVisPubInUnprovable, name: "vis-pub-in-substituted-ancestor-true-path",
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine"]
+pub mod renamed {
+    pub mod parent;
+}
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child {
+    pub(super) fn secret() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "engine"]
+pub mod renamed {
+    pub mod parent;
+}
+"#),
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+"#),
+            ("src/engine/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/engine/parent.rs
+use super::*;
+
+pub(in crate::renamed) fn secret() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("cannot prove the parent module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Duplicate identical items across files (one stays, one moves):
+    // both match orders consume the same set, so the verdict is
+    // order-neutral (ember F3 pin).
+    Case {
+        kind: EditKind::IdenticalFnsAcrossFiles, name: "identical-fns-same-and-moved",
+        base: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn dup() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/other.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn dup() -> u32 {
+    1
+}
+"#),
+        ],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn dup() -> u32 {
+    1
+}
+"#),
+            ("src/other.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn dup() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
 ];
 
 /// Crate-shape context per corpus case: corpus files are compared
@@ -10022,6 +10310,62 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
     },
     ModuleContext {
         name: "plain-crate-root-split-needs-path",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "plain-crate-root-tests-out-plain-refused",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "plain-crate-root-tests-out-path-proves",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "vis-pub-in-substituted-ancestor-refused",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "vis-pub-in-substituted-ancestor-true-path",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "vis-pub-super-to-exact-nested-path",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "facade-pin-exact",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "facade-named-pin-exact",
         roots: &["src/lib.rs"],
         test_roots: &[],
         force_stems: &[],
@@ -10658,7 +11002,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 267, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 268, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -11412,6 +11756,224 @@ fn oracle_agrees_with_rustc_dep_info() {
         failures.is_empty(),
         "oracle RED ({} compared):\n{}",
         compared_set.len(),
+        failures.join("\n")
+    );
+}
+
+/// Scratch directory for one grant-oracle side. A distinct prefix
+/// from the dep-info oracle: both tests run in one process and must
+/// never share a materialized tree.
+fn grant_scratch(case: &str, side: &str) -> PathBuf {
+    let mut safe: String = case
+        .chars()
+        .map(|cell| {
+            if cell.is_ascii_alphanumeric() || cell == '-' || cell == '_' {
+                cell
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    safe.truncate(64);
+    std::env::temp_dir().join(format!(
+        "movecheck-grant-{}-{safe}-{side}",
+        std::process::id()
+    ))
+}
+
+/// The grant oracle: every case the proof grants (move-only, or a
+/// `TestsOut` allow on a violation verdict) must compile under rustc
+/// 1.99.1 (`--edition 2024 --crate-type lib`, each root its own
+/// crate, both sides). A grant on a tree rustc rejects is a false
+/// proof and fails the suite. Cases whose deliberate gap both sides
+/// share (the dep-info oracle's exempt pairs) are exempt here for
+/// the same stated reason, never silently.
+#[test]
+fn oracle_grants_compile_with_rustc() {
+    let rustc = resolve_oracle_rustc();
+    assert!(
+        rustc.is_some(),
+        "grant oracle needs rustc on PATH (or $RUSTC)"
+    );
+    let rustc = rustc.unwrap();
+    let version = std::process::Command::new(&rustc)
+        .arg("--version")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_else(|_| "<version query failed>".to_owned());
+    assert!(
+        version.starts_with("rustc 1.99.1"),
+        "grant oracle pins rustc 1.99.1, found {version}"
+    );
+    // Exemptions: each names a deliberate gap the pinned move is
+    // proved relatively to (shared by both sides, or the pinned
+    // violation itself), so no compiling tree exists by design.
+    const EXEMPT: &[(&str, &str)] = &[
+        (
+            "root-relative-include-moves",
+            "include! of an absolute path rustc cannot read",
+        ),
+        (
+            "extern-crate-and-trait-alias-move",
+            "extern crate has no provider on rustc 1.99 (E0463)",
+        ),
+        (
+            "nested-decl-unchanged",
+            "unchanged dangling nested decl (E0583); tolerance pin",
+        ),
+        (
+            "r16-include-with-unrelated-manifest",
+            "include! of an absolute path rustc cannot read",
+        ),
+        (
+            "absolute-include-moves",
+            "include! of an absolute path rustc cannot read",
+        ),
+        (
+            "unchanged-path-loader-tolerated",
+            "unchanged dangling #[path] loader; tolerance pin",
+        ),
+        (
+            "macro-call-moves",
+            "macro definition external to the fragment",
+        ),
+        (
+            "assoc-macro-moves",
+            "macro definition external to the fragment",
+        ),
+        (
+            "trait-macro-moves",
+            "macro definition external to the fragment",
+        ),
+        (
+            "extern-statics-move",
+            "macro definition external to the fragment",
+        ),
+        (
+            "macro-order-different-names",
+            "macro definitions external to the fragment (order pin)",
+        ),
+        (
+            "enum-union-field-vis-allowed",
+            "enum variant fields cannot carry vis qualifiers (E0449 by construction)",
+        ),
+        (
+            "testsout-helper-overproof",
+            "head broken by the pinned UseChanged violation (unresolvable helper import)",
+        ),
+        (
+            "impl-plain-moves",
+            "impl self type external to the fragment",
+        ),
+        (
+            "impl-doctest-stays",
+            "impl self type external to the fragment",
+        ),
+        (
+            "root-helper-use-child-name",
+            "child helper stays private (E0603 by construction); named-import mechanics pin",
+        ),
+        (
+            "empty-impl-moves",
+            "moved impl header names its parent-local trait without an import (E0405 by construction)",
+        ),
+        (
+            "new-impl-header-equal-to-base",
+            "new impl header names its parent-local type without an import (E0425 by construction)",
+        ),
+        (
+            "generics-and-where-kept",
+            "moved impl header names its parent-local type without an import (E0425 by construction)",
+        ),
+        (
+            "same-method-two-impls",
+            "moved impl header names its parent-local type without an import (E0425 by construction)",
+        ),
+        (
+            "trait-against-inherent",
+            "moved impl header names its parent-local type without an import (E0425 by construction)",
+        ),
+        (
+            "assoc-const-and-type-move",
+            "inherent associated types unstable (E0658 by construction) plus an unimported header type",
+        ),
+    ];
+    let mut compiled: usize = 0;
+    let mut exempted: Vec<(&str, &str)> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for case in CASES {
+        let granted = matches!(case.expect, Expect::MoveOnly)
+            || case
+                .allowed
+                .iter()
+                .any(|kind| matches!(kind, AllowedKind::TestsOut));
+        if !granted {
+            continue;
+        }
+        if let Some((_, reason)) = EXEMPT.iter().find(|(name, _)| *name == case.name) {
+            exempted.push((case.name, reason));
+            continue;
+        }
+        let context = MODULE_CONTEXTS.iter().find(|row| row.name == case.name);
+        for (side, texts) in [("base", &case.base), ("head", &case.head)] {
+            let files: Vec<FileContent> = texts
+                .iter()
+                .map(|(rel, text)| FileContent {
+                    rel: (*rel).to_owned(),
+                    text: (*text).to_owned(),
+                })
+                .collect();
+            let inputs = side_inputs(case.name, case.path_loaded, &files, side, context)
+                .expect("grant oracle inputs build like the verdict inputs");
+            let graph = match side_graph(case.name, case.path_loaded, &files, side, context) {
+                Ok(graph) => graph,
+                Err(error) => {
+                    failures.push(format!(
+                        "{}:{side}: resolver refused a granted side: {error}",
+                        case.name
+                    ));
+                    continue;
+                }
+            };
+            let dir = grant_scratch(case.name, side);
+            materialize_side(&dir, &inputs);
+            let mut roots: Vec<&String> = graph.roots.iter().collect();
+            roots.sort();
+            for (index, root) in roots.iter().enumerate() {
+                let rlib = dir.join("out").join(format!("grant{index}.rlib"));
+                let output = std::process::Command::new(&rustc)
+                    .args(["--edition", "2024", "--crate-type", "lib", root, "-o"])
+                    .arg(&rlib)
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap_or_else(|error| panic!("cannot run grant rustc: {error}"));
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let headline: String = stderr
+                        .lines()
+                        .next()
+                        .unwrap_or("<empty stderr>")
+                        .chars()
+                        .take(160)
+                        .collect();
+                    failures.push(format!("{}:{side} root {root}: {headline}", case.name));
+                } else {
+                    compiled += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "grant oracle ({version}): compiled={compiled} exempt={}",
+        exempted.len()
+    );
+    for (name, reason) in &exempted {
+        println!("grant oracle exempt: {name} ({reason})");
+    }
+    assert!(
+        failures.is_empty(),
+        "grant oracle RED ({} compiled):\n{}",
+        compiled,
         failures.join("\n")
     );
 }

@@ -352,8 +352,11 @@ class ClaimAttribution(unittest.TestCase):
 def _v073_sites(changelog, notes, kilimits):
     """{unit: 'path:line'} for 0.7.3, following the extractor's rules."""
     sites = {}
-    m = re.search(r"^## \[(?:0\.7\.3|Unreleased)\].*?(?=^## \[0\.7\.2\])",
+    m = re.search(r"^## \[0\.7\.3\].*?(?=^## \[0\.7\.2\])",
                   changelog, re.M | re.S)
+    if not m:
+        m = re.search(r"^## \[Unreleased\].*?(?=^## \[0\.7\.2\])",
+                      changelog, re.M | re.S)
     sect = m.group(0)
     for section in ("Added", "Changed", "Fixed"):
         sm = re.search(rf"^### {section}\n(.*?)(?=^### |\Z)", sect, re.M | re.S)

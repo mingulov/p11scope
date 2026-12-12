@@ -6,6 +6,19 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
+## [Unreleased]
+
+### Fixed
+
+- `p11scope inventory cbom` keeps a v3 profile's declared capture
+  scope in the exported CBOM: the JSON `metadata.properties` carry
+  `p11scope:scope`, and the concise, verbose and quiet heads name
+  the scope instead of `(scope unknown)`. Only the declared enum
+  (`pid`/`cgroup`/`system`) is kept. Anything else in the scope
+  field, and older or reduced inputs without a scope, still
+  export as unknown, so a forged scope can no longer pass as
+  provenance.
+
 ## [0.8.0] - 2026-12-14
 
 ### Changed

@@ -322,8 +322,14 @@ def extract_units_v073_from_texts(changelog, notes, kilimits):
     """
     units = {}
     errors = []
-    m = re.search(r"^## \[(?:0\.7\.3|Unreleased)\].*?(?=^## \[0\.7\.2\])",
+    # The released section wins once it exists; Unreleased claims
+    # belong to the next release, never to 0.7.3. Before the 0.7.3
+    # heading lands, Unreleased is the only source, as before.
+    m = re.search(r"^## \[0\.7\.3\].*?(?=^## \[0\.7\.2\])",
                   changelog, re.M | re.S)
+    if not m:
+        m = re.search(r"^## \[Unreleased\].*?(?=^## \[0\.7\.2\])",
+                      changelog, re.M | re.S)
     if not m:
         errors.append("CHANGELOG.md: no 0.7.3 (or Unreleased) section before 0.7.2")
         sect = ""

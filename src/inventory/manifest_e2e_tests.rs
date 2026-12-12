@@ -4515,8 +4515,13 @@ fn key_ops_through_churn_inner(
     target.wait_for("READY ", Duration::from_secs(30))?;
     let pid = target.child.id();
     println!("{tag} workload spawned pid={pid}");
-    let mut churn_evidence =
-        churn_cell::ChurnFailureEvidence::arm(&out, &observer_out, &event_log, &workload_out);
+    let mut churn_evidence = churn_cell::ChurnFailureEvidence::arm(
+        &out,
+        &observer_out,
+        &event_log,
+        &workload_out,
+        &workload.path("churn"),
+    );
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let churn = churn_cell::spawn_provider_churn(workload, module, std::sync::Arc::clone(&stop));
     let observer_log = std::fs::File::create(&observer_out)?;
@@ -4688,6 +4693,7 @@ fn key_ops_through_churn_inner(
     let verdict = judge_key_sizes_observations(observations, ledger_signs)
         .with_context(|| observer_evidence(&observer_out, &out, &format!("exited {status}")))?;
     println!("{tag} {verdict} ledger={ledger_signs} churn_modules={churn_modules}");
+    churn_cell::export_churn_success_files(&out, &event_log);
     churn_evidence.disarm();
     Ok(())
 }

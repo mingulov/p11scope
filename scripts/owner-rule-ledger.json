@@ -6,6 +6,7 @@
   "crates/devtools/call-extract/README.md",
   "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/base/third-party/README.md",
   "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/head/third-party/README.md",
+  "crates/shared/scopekit-cgroup/README.md",
   "crates/shared/scopekit-credit/README.md",
   "crates/shared/scopekit-credit/oracle/README.md",
   "deploy/Dockerfile.holder",

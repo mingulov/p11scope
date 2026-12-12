@@ -230,6 +230,47 @@ impl FakeRoot {
         std::fs::write(tool.join("Cargo.toml"), "[package]\nname = \"zz\"\n")
             .expect("fake manifest");
         std::fs::write(tool.join("src/x.rs"), "fn main() {}\n").expect("fake src");
+        // Every DEVTOOLS_READS key needs a fake file with its enclosing
+        // fn(s): the stub extractor below emits one canned call per key
+        // at a line inside the matching fn. (tool, file, fns with body
+        // lines; each fn body is 8 lines so canned lines 4..7 land
+        // inside.)
+        for (dir, file, fns) in [
+            ("cutscan", "lib.rs", vec!["depcheck", "parse"]),
+            ("cutscan", "main.rs", vec!["main", "read_allowlist"]),
+            (
+                "cutscan",
+                "mods.rs",
+                vec![
+                    "canon_path",
+                    "check_scanner_census",
+                    "closure_files_lenient",
+                    "collect_lenient",
+                    "display_path",
+                ],
+            ),
+            ("movecheck", "fmtnorm.rs", vec!["resolve_from"]),
+            ("movecheck", "lib.rs", vec!["read_source"]),
+            ("regroup", "cargo.rs", vec!["resolve_span_file"]),
+            ("regroup", "files.rs", vec!["rust_files"]),
+            ("regroup", "lib.rs", vec!["read_text"]),
+            ("regroup", "plan.rs", vec!["plan_with"]),
+            (
+                "regroup",
+                "verify.rs",
+                vec!["check_non_rust", "verify_files"],
+            ),
+        ] {
+            let dir = root.join("crates/devtools").join(dir).join("src");
+            std::fs::create_dir_all(&dir).expect("fake dev dir");
+            let mut text = String::new();
+            for name in fns {
+                text.push_str(&format!(
+                    "fn {name}() {{\n    let a = 1;\n    let b = 2;\n    let c = 3;\n    let d = 4;\n    let e = 5;\n    let f = 6;\n    let g = 7;\n}}\n"
+                ));
+            }
+            std::fs::write(dir.join(file), text).expect("fake dev src");
+        }
         let exe = tool.join("target/debug/call-extract");
         std::fs::write(&exe, "").expect("fake exe");
         #[cfg(unix)]
@@ -397,45 +438,112 @@ fn empty_p11_call_extract_refuses_without_building() {
 }
 
 /// A prebuilt extractor stand-in: echoes every input file back with
-/// empty docs, except the one DEVTOOLS_READS call the checker
-/// demands (extract.rs:extract_file:call:read, count 1) at a line
-/// inside a real `fn extract_file` in the fake root.
+/// empty docs, except one canned call per DEVTOOLS_READS key (23 keys:
+/// the call-extract read plus the cutscan/movecheck/regroup surface),
+/// each at a line inside the real enclosing fn the fake root provides.
+/// `form_override` replaces every record's form (the malformed-form
+/// test passes `"call"` so every record refuses).
 struct StubExtractor {
     path: PathBuf,
 }
 
 impl StubExtractor {
     fn create(tag: &str) -> Self {
-        Self::create_with_form(tag, "path")
+        Self::build(tag, None)
     }
 
     fn create_with_form(tag: &str, form: &str) -> Self {
+        Self::build(tag, Some(form))
+    }
+
+    fn build(tag: &str, form_override: Option<&str>) -> Self {
         let dir =
             std::env::temp_dir().join(format!("p11-stubextract-{}-{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("stub dir");
         let path = dir.join("call-extract");
-        let script: String = concat!(
+        // (path suffix, line, enclosing, form, segments or None for method).
+        // Lines sit inside the fake fns FakeRoot writes (9 lines each).
+        let calls: &[(&str, u32, &str, &str, &[&str])] = &[
+            ("call-extract/src/extract.rs", 4, "extract_file", "path", &["std", "fs", "read"]),
+            ("cutscan/src/lib.rs", 4, "depcheck", "path", &["std", "fs", "read_to_string"]),
+            ("cutscan/src/lib.rs", 13, "parse", "path", &["std", "fs", "read_to_string"]),
+            ("cutscan/src/main.rs", 4, "main", "path", &["std", "fs", "read_to_string"]),
+            ("cutscan/src/main.rs", 13, "read_allowlist", "path", &["std", "fs", "read_to_string"]),
+            ("cutscan/src/mods.rs", 4, "canon_path", "path", &["std", "fs", "canonicalize"]),
+            ("cutscan/src/mods.rs", 13, "check_scanner_census", "path", &["std", "fs", "read_to_string"]),
+            ("cutscan/src/mods.rs", 22, "closure_files_lenient", "method", &["is_file"]),
+            ("cutscan/src/mods.rs", 31, "collect_lenient", "method", &["is_file"]),
+            ("cutscan/src/mods.rs", 32, "collect_lenient", "method", &["is_file"]),
+            ("cutscan/src/mods.rs", 33, "collect_lenient", "method", &["is_file"]),
+            ("cutscan/src/mods.rs", 34, "collect_lenient", "path", &["std", "fs", "read_to_string"]),
+            ("cutscan/src/mods.rs", 40, "display_path", "path", &["std", "fs", "canonicalize"]),
+            ("movecheck/src/fmtnorm.rs", 4, "resolve_from", "method", &["is_file"]),
+            ("movecheck/src/fmtnorm.rs", 5, "resolve_from", "method", &["is_file"]),
+            ("movecheck/src/lib.rs", 4, "read_source", "path", &["std", "fs", "read_to_string"]),
+            ("regroup/src/cargo.rs", 4, "resolve_span_file", "path", &["std", "fs", "canonicalize"]),
+            ("regroup/src/cargo.rs", 5, "resolve_span_file", "path", &["std", "fs", "canonicalize"]),
+            ("regroup/src/files.rs", 4, "rust_files", "method", &["is_dir"]),
+            ("regroup/src/files.rs", 5, "rust_files", "method", &["is_file"]),
+            ("regroup/src/files.rs", 6, "rust_files", "path", &["std", "fs", "read_dir"]),
+            ("regroup/src/lib.rs", 4, "read_text", "path", &["std", "fs", "read_to_string"]),
+            ("regroup/src/plan.rs", 4, "plan_with", "method", &["is_file"]),
+            ("regroup/src/verify.rs", 4, "check_non_rust", "path", &["std", "fs", "read"]),
+            ("regroup/src/verify.rs", 5, "check_non_rust", "path", &["std", "fs", "read"]),
+            ("regroup/src/verify.rs", 13, "verify_files", "method", &["is_dir"]),
+            ("regroup/src/verify.rs", 14, "verify_files", "method", &["is_file"]),
+            ("regroup/src/verify.rs", 15, "verify_files", "path", &["std", "fs", "read_dir"]),
+        ];
+        let mut table = String::from("CALLS = [\n");
+        for (suffix, line, enclosing, form, segs) in calls {
+            let segs = segs.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
+            table.push_str(&format!(
+                "    ('{suffix}', {line}, '{enclosing}', '{form}', [{segs}]),\n"
+            ));
+        }
+        table.push_str("]\n");
+        let mut script: String = concat!(
             "#!/usr/bin/env python3\n",
             "import json, sys\n",
+            "__TABLE__",
             "files = []\n",
             "for p in sys.argv[5:]:\n",
             "    calls = []\n",
-            "    if p.endswith('src/extract.rs'):\n",
-            "        calls = [{'line': 4, 'col': 1, 'enclosing': 'extract_file',\n",
-            "                  'form': '__FORM__', 'segments': ['std', 'fs', 'read'],\n",
-            "                  'resolved': ['std', 'fs', 'read'],\n",
-            "                  'resolution': 'resolved', 'receiver_text': None,\n",
-            "                  'receiver_idents': [], 'receiver_simple': None,\n",
-            "                  'test_context': False,\n",
-            "                  'args': [{'text': 'argv_path',\n",
-            "                            'idents': ['argv_path'],\n",
-            "                            'is_bare_str': False}]}]\n",
+            "    for (suffix, line, enc, form, segs) in CALLS:\n",
+            "        if not p.endswith(suffix):\n",
+            "            continue\n",
+            "        if form == 'path':\n",
+            "            calls.append({'line': line, 'col': 1, 'enclosing': enc,\n",
+            "                          'form': '__FORM_PATH__', 'segments': segs,\n",
+            "                          'resolved': segs,\n",
+            "                          'resolution': 'resolved', 'receiver_text': None,\n",
+            "                          'receiver_idents': [], 'receiver_simple': None,\n",
+            "                          'test_context': False,\n",
+            "                          'args': [{'text': 'argv_path',\n",
+            "                                    'idents': ['argv_path'],\n",
+            "                                    'is_bare_str': False}]})\n",
+            "        else:\n",
+            "            calls.append({'line': line, 'col': 1, 'enclosing': enc,\n",
+            "                          'form': '__FORM_METHOD__', 'segments': segs,\n",
+            "                          'resolved': None,\n",
+            "                          'resolution': 'method',\n",
+            "                          'receiver_text': 'argv_path',\n",
+            "                          'receiver_idents': ['argv_path'],\n",
+            "                          'receiver_simple': 'argv_path',\n",
+            "                          'test_context': False, 'args': []})\n",
             "    files.append({'path': p, 'defs': [], 'fns': [],\n",
             "                  'calls': calls, 'macros': [], 'error': None})\n",
             "print(json.dumps({'schema': 1, 'files': files}))\n",
         )
-        .replace("__FORM__", form);
+        .replace("__TABLE__", &table);
+        match form_override {
+            None => {
+                script = script.replace("__FORM_PATH__", "path").replace("__FORM_METHOD__", "method");
+            }
+            Some(form) => {
+                script = script.replace("__FORM_PATH__", form).replace("__FORM_METHOD__", form);
+            }
+        }
         std::fs::write(&path, script).expect("write stub");
         #[cfg(unix)]
         {

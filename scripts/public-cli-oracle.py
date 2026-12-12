@@ -1060,7 +1060,8 @@ def ki47_burst_signature(evidence, cell):
     one of KI47_CELLS; observation is lossy limited to
     [skipped, pid_descendant_gaps]; the single typed metrics short-lived
     row; no modules skipped; PARTIAL/concrete_gap; gaps > 1 with
-    0 <= admitted <= gaps; zero loss counters; complete rings (every
+    0 <= admitted < gaps (the row files only past admitted); zero
+    loss counters; complete rings (every
     present ring dropped/queued/unexplained zero with consumed ==
     produced, discovery present with produced > 0); proven drain and
     quiescence (drain proven, proven stop with no post-Q record, zero
@@ -1089,7 +1090,7 @@ def ki47_burst_signature(evidence, cell):
     admitted = evidence.get("pid_descendant_gaps_admitted")
     if type(gaps) is not int or type(admitted) is not int:
         return None
-    if not (gaps > 1 and 0 <= admitted <= gaps):
+    if not (gaps > 1 and 0 <= admitted < gaps):
         return None
     for key in LOSS_COUNTERS:
         value = evidence.get(key)

@@ -4243,6 +4243,21 @@ class KI47BurstTests(unittest.TestCase):
                 self.assertIsNone(oracle["ki47_burst_signature"](evidence, cell),
                                   f"{name} cell={cell} must stay FAIL")
 
+    def test_all_admitted_split_with_row_is_not_a_burst(self):
+        # The producer files the scope row only for gaps past
+        # admitted: an all-admitted split carrying the row is
+        # contradictory evidence, never the KI-47 burst.
+        oracle = self.oracle()
+        for name, cell in (("counter-latency-system-burst-62-5.json", "counter-latency-system"),
+                           ("counter-counts-system-burst-9-0.json", "counter-counts-system")):
+            base = self.evidence(name)
+            self.assertIsNotNone(oracle["ki47_burst_signature"](base, cell),
+                                 f"{name} must stay a burst")
+            fully = copy.deepcopy(base)
+            fully["pid_descendant_gaps_admitted"] = fully["pid_descendant_gaps"]
+            self.assertIsNone(oracle["ki47_burst_signature"](fully, cell),
+                              f"{name} all-admitted with a row must stay FAIL")
+
     def test_full_judge_reports_known_failing_with_sidecar(self):
         # End-to-end: the exact burst through judge() raises KnownFailing
         # (never PASS), and main() writes the run-bound typed sidecar

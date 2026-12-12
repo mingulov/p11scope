@@ -1541,6 +1541,37 @@ class SchemaOracleAgreement(unittest.TestCase):
         owned_learned["evidence"]["completeness"] = "PARTIAL"
         CHECKER["exact_metrics_schema"](owned_learned, run=True)
 
+    def test_metrics_scope_row_follows_the_admitted_remainder(self):
+        """The scope row files for the never-observed remainder only:
+        gaps past admitted owe it, while an all-admitted capture
+        reads PARTIAL through the gap cause with no row (the
+        product rule in src/run/seal.rs)."""
+        def settled(total, admitted, rows):
+            base = CHECKER["evidence_fixture"]({})
+            base["pid_descendant_gaps"] = total
+            base["pid_descendant_gaps_admitted"] = admitted
+            base["skipped"] = list(rows)
+            shaped = CHECKER["document_fixture"](
+                base, schema=CHECKER["METRICS_SCHEMA"],
+                mode="metrics", privacy="aggregate-only")
+            shaped = CHECKER["settle_fixture_verdict"](shaped)
+            shaped["evidence"]["completeness"] = "PARTIAL"
+            return shaped
+
+        row = {"name": CHECKER["METRICS_SKIP_SUBJECT"],
+               "reason": CHECKER["METRICS_SHORT_LIVED_REASON"]}
+        owed = settled(2, 1, [dict(row)])
+        CHECKER["exact_metrics_schema"](owed)
+        with self.assertRaisesRegex(AssertionError, "owes its scope row"):
+            CHECKER["exact_metrics_schema"](settled(2, 1, []))
+        admitted = settled(1, 1, [])
+        self.assertIn(
+            "pid_descendant_gaps",
+            admitted["evidence"]["gap_classes"]["observation"]["causes"])
+        CHECKER["exact_metrics_schema"](admitted)
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_metrics_schema"](settled(1, 1, [dict(row)]))
+
     def test_gapped_metrics_scope_row_satisfies_schema_and_oracle(self):
         """A gapped v3-metrics document carrying the exact scope row
         satisfies the schema's closed skipped shape (exact keys,

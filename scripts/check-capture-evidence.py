@@ -4566,9 +4566,11 @@ def exact_metrics_gap_counts(evidence, *, run=False):
     fanotify drain exist there), so all three learned counts read
     zero; owned runs learn from their own tree through
     policy-independent staging and may carry nonzero counts. The
-    scope row files exactly when a non-owned metrics capture loses
-    short-lived processes: owned runs learn from their own tree
-    and never owe it.
+    scope row files exactly when a non-owned metrics capture holds
+    gaps past admitted: mid-run admissions scanned their mappers,
+    so an all-admitted capture reads PARTIAL through the gap cause
+    with no row. Owned runs learn from their own tree and never
+    owe it.
     """
     for field in ("pid_descendant_gaps", "multi_rebuild_gaps",
                   "pid_descendant_gaps_admitted",
@@ -4592,13 +4594,13 @@ def exact_metrics_gap_counts(evidence, *, run=False):
     require(all(row == {"name": METRICS_SKIP_SUBJECT, "reason": METRICS_SHORT_LIVED_REASON} for row in rows), f"metrics scope row is not the finite row: {rows!r}")
     if run:
         require(not rows, "owned runs learn from their own tree: no metrics scope row")
-    elif evidence["pid_descendant_gaps"] > 0:
+    elif evidence["pid_descendant_gaps"] > evidence["pid_descendant_gaps_admitted"]:
         require(
             len(rows) == 1,
             "a metrics capture that lost short-lived processes owes its scope row",
         )
     else:
-        require(not rows, "a metrics capture that lost nothing owes no scope row")
+        require(not rows, "a metrics capture with no unadmitted gap owes no scope row")
 
 
 def exact_historical_metrics_schema(document, *, run=False):

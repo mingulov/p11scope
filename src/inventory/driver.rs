@@ -1597,13 +1597,19 @@ impl ClassicDriver<'_> {
             Outcome::Pending => false,
             Outcome::Joined => {
                 let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let lane = retiring
+                let mut lane = retiring
                     .winding
                     .as_mut()
                     .expect("winding")
                     .lane
                     .take()
                     .expect("winding lane");
+                // The consume below destroys the lane: name whatever
+                // latched before it, from the shell stop cell.
+                let mut warn = WarnSink {
+                    display: &mut self.display,
+                };
+                name_latched_coverage_cause(&mut lane, &mut warn);
                 match lane.into_wound_down_session(&|| true, &mut std::io::sink()) {
                     Ok(session) => {
                         if let Some(session) = session {
@@ -1632,13 +1638,20 @@ impl ClassicDriver<'_> {
                 self.coordinator
                     .note_scope_gap("selected lane native cleanup failed".to_string(), cause);
                 let retiring = self.retiring.as_mut().expect("a winding lane retires");
-                let lane = retiring
+                let mut lane = retiring
                     .winding
                     .as_mut()
                     .expect("winding")
                     .lane
                     .take()
                     .expect("winding lane");
+                // The exit hold below takes the lane out of reach:
+                // name whatever latched before it, from the shell
+                // stop cell.
+                let mut warn = WarnSink {
+                    display: &mut self.display,
+                };
+                name_latched_coverage_cause(&mut lane, &mut warn);
                 ExitRetention::hold(lane);
                 retiring.winding = None;
                 true

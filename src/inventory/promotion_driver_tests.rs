@@ -7317,7 +7317,8 @@ fn quiet_tick_without_display_is_noop() {
 }
 
 /// Substituted lane I/O posing a latched coverage cause for the
-/// stop twin: the posed cause, nothing else scripted.
+/// stop twin and the stop-cell sync pins: the posed cause, a
+/// scripted physical cut, nothing else scripted.
 struct CoverageStopOwner {
     cause: Option<crate::semantic_capture::CoverageFailureCause>,
 }
@@ -7347,6 +7348,23 @@ impl crate::inventory_semantics::LaneTestIo for CoverageStopOwner {
             Vec::new(),
             0,
         ))
+    }
+
+    fn physical_gaps(
+        &mut self,
+        domain: crate::attach::capture::NativeDomainId,
+        _gaps: &mut Vec<crate::semantic_capture::PhysicalSemanticGap>,
+    ) -> Option<
+        Result<
+            crate::inventory_semantics::SemanticBatch,
+            crate::inventory_semantics::SemanticRefusal,
+        >,
+    > {
+        Some(Ok(crate::inventory_semantics::SemanticBatch::scripted(
+            domain,
+            Vec::new(),
+            0,
+        )))
     }
 
     fn refresh(
@@ -7527,8 +7545,10 @@ fn owner_unit_cause() -> crate::semantic_capture::CoverageFailureCause {
 
 #[test]
 fn owner_names_latched_cause_once_and_marks_named() {
-    // The single owner reads the latch directly, emits the line, and
-    // arms the lane's named-gate: a second call stays silent.
+    // The single owner reads the shell stop cell, emits the line,
+    // and arms the lane's named-gate: a second call stays silent.
+    // The latch lands through real H0 validation first, so the
+    // cell holds it before the owner ever runs.
     take_warned_for_test();
     let cause = owner_unit_cause();
     let latched_line = format!("p11scope: semantic coverage failed: {cause}");
@@ -7537,7 +7557,16 @@ fn owner_names_latched_cause_once_and_marks_named() {
         "p11scope: semantic coverage failed: health-read read=fault-cell errno=5 at=4242"
     );
     let mut lane = coverage_stop_shell_lane();
-    lane.install_test_io(Box::new(CoverageStopOwner { cause: Some(cause) }));
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(cause);
+    lane.install_test_io(Box::new(io));
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
     assert!(
         !lane.coverage_cause_named(),
         "a fresh lane owes its cause line"
@@ -7590,7 +7619,13 @@ fn owner_silent_without_latch_and_names_later_latch() {
         !lane.coverage_cause_named() && !latched.get(),
         "the silent call arms neither gate nor latch"
     );
-    latched.set(true);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the later validation latches through real H0"
+    );
     name_latched_coverage_cause(&mut lane, &mut warn);
     assert_eq!(
         take_warned_for_test(),
@@ -7645,16 +7680,14 @@ fn terminal_commit_latch_cause() -> crate::semantic_capture::CoverageFailureCaus
     }
 }
 
-/// Stage one unvalidated current receipt in the lane's domain: the
-/// hold's terminal commits finalize it, so its validation (and the
-/// scripted latch) runs past the stop disclosure.
-fn stage_unvalidated_current_receipt(
-    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+/// One scripted current receipt in the lane's domain, for direct
+/// validation or staging.
+fn scripted_current_receipt(
     domain: crate::attach::capture::NativeDomainId,
-) {
+) -> crate::semantic_capture::CurrentPartitionReceipt {
     use crate::attach::image_query::CompleteEpochs;
     use crate::discovery::identity::PinnedObjectId;
-    use crate::semantic_capture::{CurrentPartitionReceipt, Endpoint, TickReport};
+    use crate::semantic_capture::{CurrentPartitionReceipt, Endpoint};
     let pid = std::process::id();
     let pins = crate::discovery::identity::test_fixture::real_scan_pin(
         &std::env::current_exe().unwrap(),
@@ -7663,7 +7696,7 @@ fn stage_unvalidated_current_receipt(
         "held-test-image",
     );
     let watched = pins.retain_inventory_target(PinnedObjectId(0)).unwrap();
-    let receipt = CurrentPartitionReceipt::scripted(
+    CurrentPartitionReceipt::scripted(
         domain,
         p11scope_ebpf_common::ImageIdentity {
             task_cookie: 9,
@@ -7687,7 +7720,18 @@ fn stage_unvalidated_current_receipt(
         0,
         std::time::Instant::now() + std::time::Duration::from_secs(60),
         Vec::new(),
-    );
+    )
+}
+
+/// Stage one unvalidated current receipt in the lane's domain: the
+/// hold's terminal commits finalize it, so its validation (and the
+/// scripted latch) runs past the stop disclosure.
+fn stage_unvalidated_current_receipt(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    domain: crate::attach::capture::NativeDomainId,
+) {
+    use crate::semantic_capture::TickReport;
+    let receipt = scripted_current_receipt(domain);
     let batch = crate::inventory_semantics::SemanticBatch::from_tick_report(
         domain,
         TickReport::scripted(Vec::new(), vec![receipt]),
@@ -7696,6 +7740,20 @@ fn stage_unvalidated_current_receipt(
     )
     .expect("one receipt respects lane bounds");
     coordinator.stage_semantic_batch(batch);
+}
+
+/// Latch the lane through its real validation entry: the scripted
+/// audit refusal fails H0 validation, which is the production latch
+/// path the shell cell records. Returns the refusal for the caller
+/// to assert.
+fn latch_lane_through_validate(
+    lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+) -> Result<crate::inventory_semantics::LaneCoverage, crate::semantic_capture::CurrentReceiptRefusal>
+{
+    use crate::semantic_capture::TickReport;
+    let receipt = scripted_current_receipt(lane.domain());
+    let mut report = TickReport::default();
+    lane.validate_current(&receipt, &mut report)
 }
 
 /// The refused receipt rows the terminal commit recorded.
@@ -7909,17 +7967,23 @@ fn unlatched_hold_names_terminal_commit_latch() {
 
 #[test]
 fn hold_does_not_repeat_pre_latched_coverage_cause() {
-    // The negative twin: a cause latched before the hold is already
-    // named by the pre-commit disclosure, so the post-commit
-    // re-read must not emit it a second time.
+    // The negative twin: a cause latched before the hold is named
+    // once by the stop-path owner from the shell stop cell at the
+    // hold's end; the armed named-gate keeps every later owner
+    // call silent.
     take_warned_for_test();
     let cause = terminal_commit_latch_cause();
     let expected = format!("p11scope: semantic coverage failed: {cause}");
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(cause.clone());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
     let mut lane = joint_lane(io, false);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches before the hold"
+    );
     let mut coordinator = coordinator();
     stage_unvalidated_current_receipt(&mut coordinator, lane.domain());
     lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
@@ -7975,9 +8039,14 @@ fn hold_names_prelatched_cause_for_already_disclosed_winding() {
     let expected = expected_terminal_commit_latch_line();
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
     let mut lane = joint_lane(io, false);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
     let mut coordinator = coordinator();
     lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
     assert!(
@@ -8105,9 +8174,14 @@ fn join_tail_names_prelatched_cause_for_already_disclosed_winding() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
-    let lane = completed_joint_lane(io);
+    let mut lane = completed_joint_lane(io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
     driver.retiring = Some(RetiringDomain::winding(lane, true));
     let winding = driver
         .retiring
@@ -8217,9 +8291,15 @@ fn final_disclosures_name_prelatched_seated_lane() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
-    driver.semantic = Some(wind_down_lane(io));
+    let mut lane = wind_down_lane(io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
+    driver.semantic = Some(lane);
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(
         take_warned_for_test(),
@@ -8239,9 +8319,15 @@ fn final_disclosures_name_prelatched_retiring_lane() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
-    driver.retiring = Some(RetiringDomain::winding(wind_down_lane(io), false));
+    let mut lane = wind_down_lane(io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
+    driver.retiring = Some(RetiringDomain::winding(lane, false));
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(
         take_warned_for_test(),
@@ -8262,9 +8348,15 @@ fn terminal_sequence_names_prelatched_cause_once() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
-    driver.semantic = Some(wind_down_lane(io));
+    let mut lane = wind_down_lane(io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
+    driver.semantic = Some(lane);
     driver.run_semantic_terminal_sequence();
     let warned = take_warned_for_test();
     let stop = warned
@@ -8349,9 +8441,15 @@ fn final_handoff_names_prelatched_cause_once() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
-    driver.semantic = Some(completed_joint_lane(io));
+    let mut lane = completed_joint_lane(io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
+    driver.semantic = Some(lane);
     let mut sink = Vec::new();
     let wound_down = driver
         .semantic
@@ -8398,9 +8496,14 @@ fn join_tail_names_prelatched_cause_with_counts() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
-    let latched = Rc::clone(&io.audit_latched);
-    latched.set(true);
-    let lane = completed_joint_lane(io);
+    let mut lane = completed_joint_lane(io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
     driver.retiring = Some(RetiringDomain::winding(lane, true));
     driver
         .retiring
@@ -8551,6 +8654,413 @@ fn final_disclosures_name_capture_commit_latch() {
     );
 }
 
+#[test]
+fn legacy_reap_names_latched_cause_on_join() {
+    // Ember F2 Joined twin: a latched legacy winding reaps through
+    // into_wound_down_session, which consumes the lane. The reap
+    // must name the latch before consuming it; the later dispatcher
+    // stays silent.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let mut lane = wind_down_lane(io);
+    lane.finish_semantic_stop();
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
+    driver.retiring = Some(RetiringDomain::winding(lane, false));
+    assert!(
+        driver.poll_legacy_winding(),
+        "the healthy winding reaps through the join"
+    );
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the reap names the latch once and the dispatcher stays silent"
+    );
+}
+
+#[test]
+fn legacy_reap_names_latched_cause_on_failure() {
+    // Ember F2 Failed twin: a latched legacy winding whose detach
+    // fails is exit-held; the reap still names the latch first.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    io.fail_poll = true;
+    let mut lane = wind_down_lane(io);
+    lane.finish_semantic_stop();
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
+    driver.retiring = Some(RetiringDomain::winding(lane, false));
+    assert!(
+        driver.poll_legacy_winding(),
+        "the failing winding reaps through the hold"
+    );
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected],
+        "the failed reap names the latch once and the dispatcher stays silent"
+    );
+}
+
+#[test]
+fn legacy_reap_stays_silent_without_latch() {
+    // Reap healthy twin: an unlatched legacy winding reaps and the
+    // dispatcher runs with no cause line anywhere.
+    take_warned_for_test();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut lane = wind_down_lane(WindDownIo::completing());
+    lane.finish_semantic_stop();
+    driver.retiring = Some(RetiringDomain::winding(lane, false));
+    assert!(
+        driver.poll_legacy_winding(),
+        "the healthy winding reaps through the join"
+    );
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert!(
+        take_warned_for_test().is_empty(),
+        "a healthy reap and dispatcher stay silent"
+    );
+}
+
+#[test]
+fn legacy_reap_names_tick_commit_latch() {
+    // Ember F2 end-to-end chain: the terminal sequence discloses
+    // healthy, a later tick commit validates a surviving receipt
+    // and latches, the retry finds nothing staged, the wind-down
+    // transfers the lane, and the reap names the latch once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    driver.semantic = Some(wind_down_lane(io));
+    let domain = driver.semantic.as_ref().expect("lane").domain();
+    install_promotion_for_wind_down(&mut driver);
+    driver.run_semantic_terminal_sequence();
+    assert!(
+        !latched.get(),
+        "the terminal sequence discloses while still unlatched"
+    );
+    stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
+    driver
+        .commit_with_acquisition(false, None)
+        .expect("the tick commit finalizes");
+    assert!(latched.get(), "the tick commit latched the lane");
+    driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
+    assert!(
+        driver.semantic.is_none(),
+        "the wind-down transfers the lane to retiring"
+    );
+    assert!(
+        driver.poll_legacy_winding(),
+        "the transferred winding reaps through the join"
+    );
+    driver.commit_terminal_disclosures_for_final(true, false);
+    let warned = take_warned_for_test();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the terminal sequence still discloses its counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the reap names the tick-commit latch once: {warned:?}"
+    );
+}
+
+/// Pose a coverage cause on a fresh shell lane for the stop-cell
+/// sync pins: the posed cause stands in for a latch an earlier H0
+/// already set on the capture.
+fn posed_cause_pin_lane() -> (
+    crate::inventory_semantics::AttestedSemanticLane,
+    crate::semantic_capture::CoverageFailureCause,
+    String,
+) {
+    let cause = owner_unit_cause();
+    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    let mut lane = coverage_stop_shell_lane();
+    lane.install_test_io(Box::new(CoverageStopOwner {
+        cause: Some(cause.clone()),
+    }));
+    (lane, cause, expected)
+}
+
+/// Drop the cause carrier (reinstall healthy I/O over the posed
+/// one, the way a take drops the live capture), then prove the
+/// stop-path owner still names the synced cause exactly once.
+fn reinstall_carrier_and_expect_named(
+    lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+    cause: &crate::semantic_capture::CoverageFailureCause,
+    expected: &str,
+) {
+    assert_eq!(
+        lane.coverage_cell(),
+        Some(cause.clone()),
+        "the H0 close synced the cause into the shell cell"
+    );
+    lane.install_test_io(Box::new(NoCauseOwner));
+    assert_eq!(
+        lane.coverage_failure_cause(),
+        None,
+        "the reinstalled carrier holds no cause"
+    );
+    let headless = headless_display();
+    let mut display = Some(headless.display);
+    let mut warn = WarnSink {
+        display: &mut display,
+    };
+    name_latched_coverage_cause(lane, &mut warn);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected.to_string()],
+        "the owner names the synced cause after the carrier drop"
+    );
+    assert!(
+        lane.coverage_cause_named(),
+        "the emission arms the named-gate"
+    );
+}
+
+#[test]
+fn stop_cell_syncs_on_tick() {
+    // The tick wrapper syncs the capture's latch into the shell
+    // cell at its close: dropping the carrier after the tick
+    // still leaves the cause for the stop-path owner.
+    take_warned_for_test();
+    let (mut lane, cause, expected) = posed_cause_pin_lane();
+    let bindings: Vec<
+        crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+    > = Vec::new();
+    lane.tick(&bindings).expect("the scripted tick succeeds");
+    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
+}
+
+#[test]
+fn stop_cell_syncs_on_refresh() {
+    // The refresh wrapper syncs the capture's latch into the shell
+    // cell at its close: dropping the carrier after the refresh
+    // still leaves the cause for the stop-path owner.
+    take_warned_for_test();
+    let (mut lane, cause, expected) = posed_cause_pin_lane();
+    let pin = std::sync::Arc::new(PidPin::test_proc_only(std::process::id()));
+    lane.refresh_candidate(pin, 0)
+        .expect("the scripted refresh succeeds");
+    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
+}
+
+#[test]
+fn stop_cell_syncs_on_physical_gaps() {
+    // The cut wrapper syncs the capture's latch into the shell
+    // cell at its close: dropping the carrier after the cut
+    // still leaves the cause for the stop-path owner.
+    take_warned_for_test();
+    let (mut lane, cause, expected) = posed_cause_pin_lane();
+    lane.apply_physical_gaps(Vec::new())
+        .expect("the scripted cut succeeds");
+    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
+}
+
+#[test]
+fn stop_cell_syncs_on_validate_ok() {
+    // The validate wrapper syncs on its Ok exit too: a latch an
+    // earlier H0 set is still the stop's cause when this receipt
+    // validates cleanly.
+    take_warned_for_test();
+    let (mut lane, cause, expected) = posed_cause_pin_lane();
+    let receipt = scripted_current_receipt(lane.domain());
+    let mut report = crate::semantic_capture::TickReport::default();
+    lane.validate_current(&receipt, &mut report)
+        .expect("the posed validation succeeds");
+    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
+}
+
+#[test]
+fn stop_cell_syncs_on_terminal_quantum() {
+    // The terminal-quantum wrapper syncs the capture's latch into
+    // the shell cell at its close, covering the drain backend's
+    // direct capture tick: dropping the carrier after the quantum
+    // still leaves the cause for the stop-path owner.
+    take_warned_for_test();
+    let (mut lane, cause, expected) = posed_cause_pin_lane();
+    let mut coordinator = coordinator();
+    lane.service_terminal_quantum_committing(&mut coordinator, &[])
+        .expect("the scripted quantum services");
+    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
+}
+
+#[test]
+fn stop_cell_keeps_first_latch() {
+    // First-wins: a later H0 that observes a different cause must
+    // not overwrite the cell; the stop names the first latch.
+    take_warned_for_test();
+    let first = terminal_commit_latch_cause();
+    let expected = format!("p11scope: semantic coverage failed: {first}");
+    let mut lane = coverage_stop_shell_lane();
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(first.clone());
+    lane.install_test_io(Box::new(io));
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut lane),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the twin latches through real validation"
+    );
+    lane.install_test_io(Box::new(CoverageStopOwner {
+        cause: Some(owner_unit_cause()),
+    }));
+    let bindings: Vec<
+        crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+    > = Vec::new();
+    lane.tick(&bindings).expect("the scripted tick succeeds");
+    assert_eq!(
+        lane.coverage_cell(),
+        Some(first.clone()),
+        "the later H0 leaves the first latch in place"
+    );
+    reinstall_carrier_and_expect_named(&mut lane, &first, &expected);
+}
+
+#[test]
+fn retry_names_coverage_latched_by_failing_retry_commit() {
+    // Ember F4 failure-arm twin: the retry commit finalizes the
+    // staged receipt (latching first, since finalization precedes
+    // publication) but its publication fails. The retry owner
+    // still names the latch exactly once.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut io = WindDownIo::completing();
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let latched = Rc::clone(&io.audit_latched);
+    driver.semantic = Some(wind_down_lane(io));
+    let domain = driver.semantic.as_ref().expect("lane").domain();
+    install_promotion_for_wind_down(&mut driver);
+    FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
+    driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
+    assert!(
+        driver.semantic.is_some() && driver.semantic_staged,
+        "the failed Finish stays staged behind its kept lane"
+    );
+    assert!(
+        !latched.get(),
+        "nothing latched before the retry: the disclosure ran healthy"
+    );
+    // Drain the failed Finish batch #1 left pending (receiptless, so
+    // it validates nothing): the retry must finalize the receipt.
+    let kept = driver.semantic.as_mut().expect("kept lane");
+    driver
+        .coordinator
+        .commit_batch_with_semantics(false, Some(kept))
+        .expect("the drain finalizes the receiptless batch");
+    assert!(!latched.get(), "the receiptless drain latches nothing");
+    stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
+    driver
+        .semantic
+        .as_mut()
+        .expect("lane")
+        .age_staged_for_test(Instant::now() - Duration::from_secs(5));
+    // The one-shot flag was consumed by the first failure: arm it
+    // again so the retry's own publication fails past finalization.
+    FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
+    driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
+    assert!(
+        latched.get(),
+        "the failing retry commit validated the staged receipt"
+    );
+    let warned = take_warned_for_test();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.starts_with("p11scope: semantic calls:")),
+        "the terminal sequence still discloses its counts: {warned:?}"
+    );
+    let coverage: Vec<&String> = warned
+        .iter()
+        .filter(|line| line.contains("semantic coverage failed"))
+        .collect();
+    assert_eq!(
+        coverage,
+        vec![&expected],
+        "the failed retry names its commit latch once: {warned:?}"
+    );
+}
+
+#[test]
+fn final_disclosures_name_both_latched_lanes() {
+    // Ember F4 / savant-2 both-latched twin: the once-gate lives
+    // on the lane (a per-driver gate would drop the second lane's
+    // latch), so a seated and a retiring lane latched in the same
+    // run each get their own line from the final dispatcher.
+    take_warned_for_test();
+    let expected = expected_terminal_commit_latch_line();
+    let mut coordinator = coordinator();
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    let mut seated_io = WindDownIo::completing();
+    seated_io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let mut seated = wind_down_lane(seated_io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut seated),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the seated twin latches through real validation"
+    );
+    let mut retiring_io = WindDownIo::completing();
+    retiring_io.validate_audit_latch = Some(terminal_commit_latch_cause());
+    let mut retiring = wind_down_lane(retiring_io);
+    assert!(
+        matches!(
+            latch_lane_through_validate(&mut retiring),
+            Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
+        ),
+        "the retiring twin latches through real validation"
+    );
+    driver.semantic = Some(seated);
+    driver.retiring = Some(RetiringDomain::winding(retiring, false));
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(
+        take_warned_for_test(),
+        vec![expected.clone(), expected],
+        "the dispatcher names each latched lane once"
+    );
+}
+
 // `#[path]` cannot escape an inline module's virtual directory,
 // so the Driver home file joins through `include!` under the
 // contract's `joint_cells` module (§8.7).
@@ -8684,13 +9194,17 @@ mod joint_cells {
     /// detach script build their lane by hand.
     fn seat_state_lane(driver: &mut ClassicDriver<'_>, state: JointState) -> Seat {
         use crate::inventory_semantics::SemanticRefusal;
-        let mut io = WindDownIo::completing();
+        let io = WindDownIo::completing();
         let drops = Rc::new(Cell::new(0));
-        io.drop_spy = Some(Rc::clone(&drops));
         let polls = Rc::clone(&io.polls);
         let completes = Rc::clone(&io.completes);
         let finished = !matches!(state, JointState::J9 | JointState::J10 | JointState::J11);
         let mut lane = joint_lane(io, finished);
+        // The kept-lane spy watches the shell, not the I/O: a take
+        // legitimately releases the substituted I/O (production
+        // drops the live capture the same way) while keeping the
+        // shell, so an I/O spy cannot tell kept from dropped.
+        lane.set_drop_spy_for_test(Rc::clone(&drops));
         match state {
             JointState::J9 => lane.note_joint_finish_failure(SemanticRefusal::Unavailable),
             JointState::J10 => {
@@ -9897,10 +10411,12 @@ mod joint_cells {
         );
         // Then X: a foreign proof for another live winding holds with
         // its proof retained unchanged.
-        let mut io = WindDownIo::completing();
+        let io = WindDownIo::completing();
         let drops = Rc::new(Cell::new(0));
-        io.drop_spy = Some(Rc::clone(&drops));
         let mut lane = joint_lane(io, true);
+        // The kept-lane spy watches the shell, not the I/O: the
+        // take releases the substituted I/O while keeping the shell.
+        lane.set_drop_spy_for_test(Rc::clone(&drops));
         lane.set_test_joint_frame(false);
         let domain = lane.domain();
         quiesce_domain_for_retire(&mut *driver.coordinator, domain);

@@ -1206,13 +1206,17 @@ impl SemanticStopCounts {
 
 /// The single owner of the stop-time coverage-cause line: every
 /// stop path calls this after its last commit that can set the
-/// latch. Reads the latch directly (never a snapshot), emits the
-/// line exactly once per lane, and arms the lane's named-gate only
-/// by emitting — so an unlatched call never blocks a later latch,
-/// and redundant calls stay silent. Healthy lanes disclose nothing.
-/// Callers: the exit hold, the legacy terminal sequence, the final
-/// handoff, the join tail, the stale-staged retry, and the final
-/// dispatcher (seated and retiring lanes).
+/// latch. Reads the lane shell's stop cell (never the capture,
+/// never a snapshot): the cell holds the first-wins cause from
+/// the H0 entry that latched it, so takes, drops and reaps of the
+/// capture cannot lose it. Emits the line exactly once per lane,
+/// and arms the lane's named-gate only by emitting — so an
+/// unlatched call never blocks a later latch, and redundant calls
+/// stay silent. Healthy lanes disclose nothing. Callers: the exit
+/// hold, the legacy terminal sequence, the final handoff, the
+/// join tail, the stale-staged retry, the legacy reap (joined
+/// and failed arms), and the final dispatcher (seated and
+/// retiring lanes).
 pub(super) fn name_latched_coverage_cause(
     lane: &mut crate::inventory_semantics::AttestedSemanticLane,
     warn: &mut WarnSink<'_>,
@@ -1220,7 +1224,7 @@ pub(super) fn name_latched_coverage_cause(
     if lane.coverage_cause_named() {
         return;
     }
-    if let Some(cause) = lane.coverage_failure_cause() {
+    if let Some(cause) = lane.coverage_cell() {
         warn.emit(&crate::inventory_semantics::semantic_coverage_failed_line(
             &cause,
         ));
@@ -1233,8 +1237,8 @@ pub(super) fn name_latched_coverage_cause(
 /// gap (nothing recorded when nothing was refused) plus the
 /// lifetime call-count line. Counts only; no identities, paths or
 /// payloads. Never names coverage itself: the stop-path owner does
-/// that at each path's end, reading the latch directly instead of
-/// this snapshot.
+/// that at each path's end, reading the shell stop cell instead
+/// of this snapshot.
 pub(super) fn disclose_semantic_stop(
     counts: &SemanticStopCounts,
     coordinator: &mut InventoryCoordinator<OsProcessSource>,

@@ -55,6 +55,8 @@ use p11scope_ebpf_common::ImageIdentity;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::{cell::Cell, rc::Rc};
 
 /// Finite refusal; no private manifest or native record is rendered here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1219,6 +1221,15 @@ pub(crate) struct AttestedSemanticLane {
     /// cleared; the cause itself is first-wins, so a named latch
     /// never needs a second line.
     coverage_named: bool,
+    /// The lane shell's first-wins copy of the capture's latched
+    /// coverage cause, synced at every H0 entry's close (see
+    /// [`Self::sync_coverage_cell`]). The shell outlives the
+    /// capture: takes hand the live Session away, the reap
+    /// consumes the lane, and substituted test I/O drops with
+    /// the take — but the cell stays, so the stop-path owner
+    /// reads the cause from here, never from a carrier a take
+    /// may already have destroyed. Never cleared.
+    coverage_cell: Option<CoverageFailureCause>,
     /// When the lane's latest batch was staged for commit: the driver
     /// stamps it on stage and clears it on publish, bounding the wait
     /// for receipt-free evidence and backing off failed commits.
@@ -1278,6 +1289,12 @@ pub(crate) struct AttestedSemanticLane {
     /// path is exercised without a live Session.
     #[cfg(test)]
     inject_pre_machine: bool,
+    /// Tests-only lane-shell drop spy: bumped when the shell drops.
+    /// Cells proving "the lane is kept" watch this, not the I/O:
+    /// a take legitimately releases the substituted I/O (production
+    /// drops the live capture the same way) while keeping the shell.
+    #[cfg(test)]
+    drop_spy: Option<Rc<Cell<usize>>>,
     #[cfg(test)]
     test_finished: bool,
     /// Tests-only retained-frame answer, checked first by
@@ -2663,6 +2680,17 @@ type JointDriveState = (
     Option<joint::StagingDetail>,
 );
 
+/// Tests-only lane-shell drop spy: bumped when a spied shell
+/// drops. Production builds have no `Drop` here at all.
+#[cfg(test)]
+impl Drop for AttestedSemanticLane {
+    fn drop(&mut self) {
+        if let Some(spy) = &self.drop_spy {
+            spy.set(spy.get() + 1);
+        }
+    }
+}
+
 impl AttestedSemanticLane {
     pub(crate) fn with_pending_h3_continuation<R>(
         &self,
@@ -2717,6 +2745,7 @@ impl AttestedSemanticLane {
             exit_retained: false,
             wound_down_complete: false,
             coverage_named: false,
+            coverage_cell: None,
             staged_at: None,
             disclosed_calls_shed: 0,
             events_ring_loss_seen: 0,
@@ -2736,6 +2765,8 @@ impl AttestedSemanticLane {
             test_gated: false,
             #[cfg(test)]
             inject_pre_machine: false,
+            #[cfg(test)]
+            drop_spy: None,
             #[cfg(test)]
             test_finished: false,
             #[cfg(test)]
@@ -3086,6 +3117,7 @@ impl AttestedSemanticLane {
             exit_retained: false,
             wound_down_complete: false,
             coverage_named: false,
+            coverage_cell: None,
             staged_at: None,
             disclosed_calls_shed: 0,
             events_ring_loss_seen: 0,
@@ -3105,6 +3137,8 @@ impl AttestedSemanticLane {
             test_gated: false,
             #[cfg(test)]
             inject_pre_machine: false,
+            #[cfg(test)]
+            drop_spy: None,
             #[cfg(test)]
             test_finished: false,
             #[cfg(test)]
@@ -3578,8 +3612,10 @@ impl AttestedSemanticLane {
 
     /// The lane capture's latched coverage-failure cause (`None` unless
     /// coverage permanently failed): the live lane reads its capture,
-    /// substituted lanes their test I/O. Naming only; the stop-path
-    /// owner and the audit receipt rows read this.
+    /// substituted lanes their test I/O. Naming only; the audit
+    /// receipt rows read this mid-run while the capture is alive.
+    /// The stop-path owner instead reads [`Self::coverage_cell`]:
+    /// by stop time a take may already have destroyed the carrier.
     pub(crate) fn coverage_failure_cause(&self) -> Option<CoverageFailureCause> {
         #[cfg(test)]
         if let Some(io) = self.test_io.as_ref()
@@ -3597,6 +3633,26 @@ impl AttestedSemanticLane {
     /// it, and only by emitting.
     pub(crate) fn coverage_cause_named(&self) -> bool {
         self.coverage_named
+    }
+
+    /// The lane shell's first-wins latched cause for the stop-path
+    /// owner: whatever the capture held at the last H0 entry's
+    /// close, surviving every later take, drop and reap of the
+    /// capture itself. `None` unless a latch was ever synced.
+    pub(crate) fn coverage_cell(&self) -> Option<CoverageFailureCause> {
+        self.coverage_cell.clone()
+    }
+
+    /// Copy the capture's currently latched coverage cause into the
+    /// shell cell, first-wins: a filled cell never changes, so the
+    /// first latch is the one the stop names. Every H0-driving lane
+    /// entry calls this at its close (success and failure alike),
+    /// so the cell holds the latch from the moment it lands, long
+    /// before any take, drop or reap can destroy the carrier.
+    fn sync_coverage_cell(&mut self) {
+        if self.coverage_cell.is_none() {
+            self.coverage_cell = self.coverage_failure_cause();
+        }
     }
 
     /// Arm the named-gate after emitting the cause line. Only the
@@ -3969,6 +4025,12 @@ impl AttestedSemanticLane {
         self.test_joint_frame = on;
     }
 
+    /// Watch this shell's drop for the lane-kept cells.
+    #[cfg(test)]
+    pub(crate) fn set_drop_spy_for_test(&mut self, spy: Rc<Cell<usize>>) {
+        self.drop_spy = Some(spy);
+    }
+
     /// Mark the lane Joint through the machine seam (independent of
     /// the frame): substituted lanes carry no live machine.
     #[cfg(test)]
@@ -4337,11 +4399,15 @@ impl AttestedSemanticLane {
             // reads false, exactly like a taken live lane. The
             // posed decoder total goes with it too: production
             // reads unknown after the handoff (no live drain), so
-            // the tests must as well.
+            // the tests must as well. The posed io goes with it as
+            // well: production drops the live capture holding the
+            // latch here, so a post-take cause read must not find
+            // posed io the live lane no longer has.
             self.test_finished = false;
             self.test_joint_frame = false;
             self.test_joint_machine = false;
             self.scripted_decoder_malformed = None;
+            self.test_io = None;
             return Ok(None);
         }
         let Some(live) = self.live.as_mut() else {
@@ -4645,8 +4711,21 @@ impl AttestedSemanticLane {
 
     /// One H0 collect→audit→route quantum over the bound callers' stable
     /// custody Arcs. The only producer of lane call batches; a gated,
-    /// finished or shell lane refuses instead of inventing calls.
+    /// finished or shell lane refuses instead of inventing calls. At
+    /// its close (success or refusal) the latched cause, if any, is
+    /// synced into the shell stop cell.
     pub(crate) fn tick(
+        &mut self,
+        bindings: &[SemanticCallerBinding],
+    ) -> Result<SemanticBatch, SemanticRefusal> {
+        let outcome = self.tick_driving(bindings);
+        self.sync_coverage_cell();
+        outcome
+    }
+
+    /// [`tick`](Self::tick) body: drives H0; the wrapper syncs the
+    /// shell stop cell at its close.
+    fn tick_driving(
         &mut self,
         bindings: &[SemanticCallerBinding],
     ) -> Result<SemanticBatch, SemanticRefusal> {
@@ -4755,6 +4834,19 @@ impl AttestedSemanticLane {
     }
 
     fn tick_collected_inner(
+        &mut self,
+        bindings: &[SemanticCallerBinding],
+        raw: &mut RawJointQuantum,
+        q: Option<&crate::attach::CollectedFinishQ>,
+    ) -> Result<SemanticBatch, SemanticRefusal> {
+        let outcome = self.tick_collected_driving(bindings, raw, q);
+        self.sync_coverage_cell();
+        outcome
+    }
+
+    /// Collected-tick body: drives H0; the `_inner` wrapper syncs
+    /// the shell stop cell at its close.
+    fn tick_collected_driving(
         &mut self,
         bindings: &[SemanticCallerBinding],
         raw: &mut RawJointQuantum,
@@ -4887,6 +4979,24 @@ impl AttestedSemanticLane {
     }
 
     fn refresh_candidate_with_custody_inner(
+        &mut self,
+        pin: Arc<PidPin>,
+        slot: u32,
+        collected: Option<(
+            &mut RawJointQuantum,
+            &JournalAdapter,
+            &crate::attach::SessionDrainProducers,
+        )>,
+        terminal: Option<&crate::attach::CollectedFinishQ>,
+    ) -> Result<(Vec<ImageIdentity>, Arc<PidPin>), AdmissionPreparationError> {
+        let outcome = self.refresh_candidate_with_custody_driving(pin, slot, collected, terminal);
+        self.sync_coverage_cell();
+        outcome
+    }
+
+    /// Refresh body: drives H0; the `_inner` wrapper syncs the shell
+    /// stop cell at its close.
+    fn refresh_candidate_with_custody_driving(
         &mut self,
         pin: Arc<PidPin>,
         slot: u32,
@@ -5244,7 +5354,21 @@ impl AttestedSemanticLane {
 
     /// Extend only the original collected quantum through this lane's real
     /// physical-cut path. The shell cannot manufacture a collected report.
+    /// At its close (success or refusal) the latched cause, if any, is
+    /// synced into the shell stop cell.
     pub(crate) fn apply_physical_gaps_collected(
+        &mut self,
+        gaps: Vec<PhysicalSemanticGap>,
+        raw: &mut RawJointQuantum,
+    ) -> Result<SemanticBatch, SemanticRefusal> {
+        let outcome = self.apply_physical_gaps_collected_driving(gaps, raw);
+        self.sync_coverage_cell();
+        outcome
+    }
+
+    /// Collected-cut body: drives H0; the wrapper syncs the shell
+    /// stop cell at its close.
+    fn apply_physical_gaps_collected_driving(
         &mut self,
         gaps: Vec<PhysicalSemanticGap>,
         raw: &mut RawJointQuantum,
@@ -5286,7 +5410,21 @@ impl AttestedSemanticLane {
         SemanticBatch::from_tick_report(self.domain, report, negatives, now_ns())
     }
 
+    /// Apply this lane's real physical-cut path. At its close
+    /// (success or refusal) the latched cause, if any, is synced
+    /// into the shell stop cell.
     pub(crate) fn apply_physical_gaps(
+        &mut self,
+        gaps: Vec<PhysicalSemanticGap>,
+    ) -> Result<SemanticBatch, SemanticRefusal> {
+        let outcome = self.apply_physical_gaps_driving(gaps);
+        self.sync_coverage_cell();
+        outcome
+    }
+
+    /// Cut body: drives H0; the wrapper syncs the shell stop cell
+    /// at its close.
+    fn apply_physical_gaps_driving(
         &mut self,
         gaps: Vec<PhysicalSemanticGap>,
     ) -> Result<SemanticBatch, SemanticRefusal> {
@@ -5367,7 +5505,21 @@ impl AttestedSemanticLane {
     /// retained binding/router state through H0. The shell has no
     /// Session to re-prove through and refuses. In tests with
     /// substituted H0 I/O, the same H0 validation runs through it.
+    /// At its close (success or refusal) the latched cause, if any,
+    /// is synced into the shell stop cell.
     pub(crate) fn validate_current(
+        &mut self,
+        receipt: &CurrentPartitionReceipt,
+        report: &mut TickReport,
+    ) -> Result<LaneCoverage, CurrentReceiptRefusal> {
+        let outcome = self.validate_current_driving(receipt, report);
+        self.sync_coverage_cell();
+        outcome
+    }
+
+    /// Receipt-validation body: drives H0; the wrapper syncs the
+    /// shell stop cell at its close.
+    fn validate_current_driving(
         &mut self,
         receipt: &CurrentPartitionReceipt,
         report: &mut TickReport,
@@ -6514,8 +6666,21 @@ impl AttestedSemanticLane {
     /// `Ok(false)` a quiet tick, `Err` a quiesce refusal (the wait
     /// continues). In tests with substituted H0 I/O, the same
     /// service-plus-commit runs through it, past the stop gate like
-    /// the live drain.
+    /// the live drain. At its close (success or refusal) the
+    /// latched cause, if any, is synced into the shell stop cell.
     pub(crate) fn service_terminal_quantum_committing(
+        &mut self,
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
+        pins: &[Arc<PidPin>],
+    ) -> Result<bool, SemanticRefusal> {
+        let outcome = self.service_terminal_quantum_committing_driving(coordinator, pins);
+        self.sync_coverage_cell();
+        outcome
+    }
+
+    /// Terminal-quantum body: drives H0; the wrapper syncs the
+    /// shell stop cell at its close.
+    fn service_terminal_quantum_committing_driving(
         &mut self,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         pins: &[Arc<PidPin>],

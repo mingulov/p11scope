@@ -11,7 +11,7 @@
 use scopekit_cgroup::acquire::{MembershipSource, SampleRefusal};
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -101,7 +101,7 @@ impl Read for ScriptedHandle {
                 Some(Step::Poison) => self.shared.liveness.set(Liveness::Unknown),
                 Some(Step::Err) => {
                     self.shared.reads.set(self.shared.reads.get() + 1);
-                    return Err(std::io::Error::new(ErrorKind::Other, "scripted read error"));
+                    return Err(std::io::Error::other("scripted read error"));
                 }
                 Some(Step::Eof) => {
                     self.shared.reads.set(self.shared.reads.get() + 1);

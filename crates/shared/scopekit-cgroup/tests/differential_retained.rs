@@ -103,11 +103,11 @@ fn retained_corpus_replays_through_ported_engine() {
             "path" => {
                 let dir = tempfile::tempdir().expect("fixture dir");
                 match codec::get(&pairs, "file") {
-                    spec if spec == "missing" => {}
-                    spec if spec == "dir" => {
+                    "missing" => {}
+                    "dir" => {
                         std::fs::create_dir(dir.path().join("cgroup")).expect("cgroup dir");
                     }
-                    spec if spec == "noperm" => {
+                    "noperm" => {
                         std::fs::write(dir.path().join("cgroup"), b"0::/\n").expect("write");
                         set_mode(&dir.path().join("cgroup"), 0);
                     }

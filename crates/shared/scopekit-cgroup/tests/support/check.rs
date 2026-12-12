@@ -5,11 +5,14 @@
 //! rules. Included by both test targets; behavior-neutral home for
 //! the logic the ratchet split moved out of `caller_map.rs`.
 
+#![allow(dead_code)]
+
 use super::resolve::{
     ResolvedFile, ResolvedItem, assert_base_available, base_file_text, base_path_exists,
     is_strict_ancestor, item_token_idents, resolve_file, resolve_file_fast, resolve_path,
     workspace_root,
 };
+use super::roles::{role_kind_ok, role_shape_ok, split_mirror_role};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -36,8 +39,10 @@ pub fn crate_docs(crate_dir: &Path) -> Vec<(String, String)> {
 }
 
 /// One verified row: `file`, `item path`, `sha256`, comma `claims` (or
-/// `-`). The fifth TSV cell (`role`) is human documentation: parsed and
-/// validated (single line, no backticks) but never decided on.
+/// `-`), and the `role` cell. Outside MIRRORS the role is human
+/// documentation (single line, no backticks); MIRRORS roles are a
+/// checked vocabulary (`ported <kind>` vs `oracle-only <kind>`) and
+/// copies of a MIRRORS row in other docs must repeat it verbatim.
 #[derive(Clone, Debug)]
 pub struct Row {
     pub doc: String,
@@ -45,6 +50,7 @@ pub struct Row {
     pub path: String,
     pub sha: String,
     pub claims: Vec<String>,
+    pub role: String,
 }
 
 /// Extract every ```items fence row from every doc. Malformed rows RED.
@@ -98,6 +104,17 @@ pub fn parse_fences(docs: &[(String, String)]) -> Result<Vec<Row>, Vec<String>> 
             if role.is_empty() || role.contains('`') {
                 errors.push(format!("{doc}:{line_no}: bad role cell"));
             }
+            if doc == "MIRRORS.md" {
+                match split_mirror_role(role) {
+                    Some((_, kind)) if role_shape_ok(path, kind) => {}
+                    Some((_, kind)) => errors.push(format!(
+                        "{doc}:{line_no}: role kind {kind:?} contradicts path shape {path:?}"
+                    )),
+                    None => errors.push(format!(
+                        "{doc}:{line_no}: bad role cell {role:?} (want `ported <kind>` or `oracle-only <kind>`)"
+                    )),
+                }
+            }
             let mut parsed = Vec::new();
             if claims != "-" {
                 for claim in claims.split(',') {
@@ -117,6 +134,7 @@ pub fn parse_fences(docs: &[(String, String)]) -> Result<Vec<Row>, Vec<String>> 
                 path: path.to_owned(),
                 sha: sha.to_owned(),
                 claims: parsed,
+                role: role.to_owned(),
             });
         }
         if in_fence {
@@ -233,6 +251,15 @@ pub fn check_row_rules(row: &Row, item: &ResolvedItem) -> Vec<String> {
     if row.doc == "CALLERS.md" && row.claims.is_empty() {
         failures.push(format!("{here}: CALLERS rows must claim a ported item"));
     }
+    if row.doc == "MIRRORS.md"
+        && let Some((_, kind)) = split_mirror_role(&row.role)
+        && !role_kind_ok(kind, &item.kind)
+    {
+        failures.push(format!(
+            "{here}: role kind {kind:?} contradicts resolved item kind {:?}",
+            item.kind
+        ));
+    }
     for claim in &row.claims {
         if !item.idents.contains(claim) {
             failures.push(format!(
@@ -265,16 +292,20 @@ pub fn actual_block(file: &str, path: &str, item: &ResolvedItem) -> String {
     )
 }
 
-/// Reverse universe: top-level MIRRORS names only (no `::`). Variant
-/// names are deliberately excluded: bare words like `Complete` or `Pid`
-/// would match unrelated idents tree-wide. Qualified variant uses
-/// (`Enum::Variant`) always carry the enum name, so they are covered
-/// through it; bare variant uses need an explicit variant import, and a
-/// base-wide audit (see the class table) shows no external file imports
-/// one — the defining files are excluded from the walk by construction.
+/// Reverse universe: PORTED top-level MIRRORS names only (no `::`).
+/// Oracle-only rows are not ported surface: their consumers are in-app
+/// backend users, not crate callers, so they never enter the walk.
+/// Variant names are deliberately excluded: bare words like `Complete`
+/// or `Pid` would match unrelated idents tree-wide. Qualified variant
+/// uses (`Enum::Variant`) always carry the enum name, so they are
+/// covered through it; bare variant uses need an explicit variant
+/// import, and a base-wide audit (see the class table) shows no
+/// external file imports one — the defining files are excluded from
+/// the walk by construction.
 pub fn mirrors_top_names(rows: &[Row]) -> BTreeSet<String> {
     rows.iter()
         .filter(|r| r.doc == "MIRRORS.md" && !r.path.contains("::"))
+        .filter(|r| split_mirror_role(&r.role).is_some_and(|(ported, _)| ported))
         .map(|r| r.path.strip_suffix("()").unwrap_or(&r.path).to_owned())
         .collect()
 }
@@ -282,6 +313,8 @@ pub fn mirrors_top_names(rows: &[Row]) -> BTreeSet<String> {
 /// Mention universe: every MIRRORS last segment except `impl`
 /// pseudo-segments (prose never cites those; method bodies are pinned
 /// through their impl rows). Variants included: prose cites them bare.
+/// Oracle-only names included: prose cites the retained seam, and each
+/// citing doc still needs its own fence row for the name.
 pub fn mirrors_all_names(rows: &[Row]) -> BTreeSet<String> {
     rows.iter()
         .filter(|r| r.doc == "MIRRORS.md")

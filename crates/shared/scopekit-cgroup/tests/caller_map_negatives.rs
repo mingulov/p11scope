@@ -8,16 +8,21 @@
 mod check;
 #[path = "support/resolve.rs"]
 mod resolve;
+#[path = "support/roles.rs"]
+mod roles;
 
 use check::{
     Hit, ORACLE_SPANS, Row, check_attribution, check_row_rules, code_spans, collect_hits,
     count_failures, cover_failures, crate_dir, load_rows, mention_failures,
-    mirrors_complete_failures, oracle_cuts_present, parse_fences, path_failures, span_names,
-    tripwire_failures, verify_forward,
+    mirrors_complete_failures, mirrors_top_names, oracle_cuts_present, parse_fences, path_failures,
+    span_names, tripwire_failures, verify_forward,
 };
 use resolve::{
     ResolvedFile, ResolvedItem, base_file_text, is_strict_ancestor, resolve_file, resolve_path,
-    top_level_public, workspace_root,
+    workspace_root,
+};
+use roles::{
+    crate_defined_paths, crate_ident_union, defined_key, mirrors_role_failures, role_copy_failures,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,7 +38,17 @@ fn planted_row(doc: &str, file: &str, path: &str, sha: &str, claims: &[&str]) ->
         path: path.to_owned(),
         sha: sha.to_owned(),
         claims: claims.iter().map(ToString::to_string).collect(),
+        // Planted rows bypass `parse_fences` by design (fence parsing
+        // has its own negatives); the empty role skips the MIRRORS
+        // kind cross-check downstream.
+        role: String::new(),
     }
+}
+
+fn planted_mirror_row(file: &str, path: &str, role: &str) -> Row {
+    let mut row = planted_row("MIRRORS.md", file, path, ZERO_SHA, &[]);
+    row.role = role.to_owned();
+    row
 }
 
 fn planted_item(sha: &str, kind: &str, test_context: bool, idents: &[&str]) -> ResolvedItem {
@@ -686,4 +701,122 @@ fn unit_code_spans() {
     assert_eq!(spans, vec!["one".to_owned(), "two words".to_owned()]);
     assert!(code_spans("X.md", "a `oops\n").is_err());
     assert!(code_spans("X.md", "```sh\necho hi\n").is_err());
+}
+
+#[test]
+fn negative_mirror_role_vocab() {
+    let docs = vec![(
+        "MIRRORS.md".to_owned(),
+        format!("```items\nsrc/x.rs\tuser\t{ZERO_SHA}\t-\tmoved fn\n```\n"),
+    )];
+    let errors = parse_fences(&docs).expect_err("bad MIRRORS role must RED");
+    assert_eq!(errors.len(), 1, "want exactly the role: {errors:?}");
+    assert!(
+        errors[0].contains("bad role cell"),
+        "wrong error: {}",
+        errors[0]
+    );
+}
+
+#[test]
+fn negative_mirror_role_shape() {
+    // A qualified non-impl path names a variant; `fn` contradicts it.
+    let docs = vec![(
+        "MIRRORS.md".to_owned(),
+        format!("```items\nsrc/x.rs\tEnum::Variant\t{ZERO_SHA}\t-\tported fn\n```\n"),
+    )];
+    let errors = parse_fences(&docs).expect_err("shape clash must RED");
+    assert_eq!(errors.len(), 1, "want exactly the shape: {errors:?}");
+    assert!(
+        errors[0].contains("contradicts path shape"),
+        "wrong error: {}",
+        errors[0]
+    );
+}
+
+#[test]
+fn negative_mirror_role_kind() {
+    // The sha matches, so only the role/kind clash can RED.
+    let row = planted_mirror_row("src/x.rs", "user", "ported fn");
+    let item = planted_item(ZERO_SHA, "struct", false, &[]);
+    let failures = check_row_rules(&row, &item);
+    assert_eq!(failures.len(), 1, "want exactly the kind: {failures:?}");
+    assert!(
+        failures[0].contains("contradicts resolved item kind"),
+        "wrong error: {}",
+        failures[0]
+    );
+}
+
+#[test]
+fn negative_role_copy_mismatch() {
+    let rows = vec![
+        planted_mirror_row("src/x.rs", "user", "ported fn"),
+        planted_mirror_row("src/x.rs", "user", "oracle-only fn"),
+    ];
+    let failures = role_copy_failures(&rows);
+    assert_eq!(failures.len(), 1, "want exactly the copy: {failures:?}");
+    assert!(
+        failures[0].contains("role copies disagree"),
+        "wrong error: {}",
+        failures[0]
+    );
+}
+
+#[test]
+fn negative_ported_name_absent() {
+    let rows = vec![planted_mirror_row("src/x.rs", "Missing", "ported type")];
+    let defined = BTreeSet::new();
+    let idents = BTreeSet::new();
+    let failures = mirrors_role_failures(&rows, &defined, &idents);
+    assert_eq!(failures.len(), 1, "want exactly the absence: {failures:?}");
+    assert!(
+        failures[0].contains("defines no `Missing`"),
+        "wrong error: {}",
+        failures[0]
+    );
+}
+
+#[test]
+fn negative_oracle_only_name_present() {
+    let rows = vec![planted_mirror_row(
+        "src/x.rs",
+        "KeptBackend",
+        "oracle-only type",
+    )];
+    let defined = BTreeSet::new();
+    let idents: BTreeSet<String> = ["KeptBackend".to_owned()].into_iter().collect();
+    let failures = mirrors_role_failures(&rows, &defined, &idents);
+    assert_eq!(failures.len(), 1, "want exactly the leak: {failures:?}");
+    assert!(
+        failures[0].contains("crate code names `KeptBackend`"),
+        "wrong error: {}",
+        failures[0]
+    );
+}
+
+#[test]
+fn negative_crate_src_unparseable() {
+    let files = vec![("broken.rs".to_owned(), "fn broken( {\n".to_owned())];
+    assert!(crate_defined_paths(&files).is_err());
+    assert!(crate_ident_union(&files).is_err());
+}
+
+#[test]
+fn unit_mirrors_top_names_ported_only() {
+    let rows = vec![
+        planted_mirror_row("src/a.rs", "Ported", "ported type"),
+        planted_mirror_row("src/b.rs", "Kept", "oracle-only type"),
+        planted_mirror_row("src/a.rs", "Ported::Variant", "ported variant"),
+    ];
+    let names = mirrors_top_names(&rows);
+    assert_eq!(names, BTreeSet::from(["Ported".to_owned()]));
+}
+
+#[test]
+fn unit_defined_key() {
+    assert_eq!(defined_key("user"), "user");
+    assert_eq!(defined_key("user()"), "user");
+    assert_eq!(defined_key("Type::impl[1]"), "Type::impl");
+    assert_eq!(defined_key("Enum::Variant"), "Enum::Variant");
 }

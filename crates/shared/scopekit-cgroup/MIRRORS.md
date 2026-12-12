@@ -13,6 +13,15 @@ enumeration (no forgotten item, no invented one), and drives the
 reverse walk that proves no consumer is omitted. Test-gated items and
 imports are not ported surface and never appear here.
 
+The role cell is a checked claim about the crate, not prose. `ported`
+rows name items the crate defines (the test parses the crate's `src/`
+and requires the exact defined path); `oracle-only` rows name items
+the oracle executes verbatim but the crate deliberately leaves in the
+app (the test requires the crate's code tokens to name none of them).
+Only `ported` top-level names enter the reverse walk; prose may still
+cite `oracle-only` names, covered by the rows. Copies of a row in
+other docs must repeat its role verbatim.
+
 Rows below are resolver-emitted and reviewer-checked against the
 p11-refs evidence; the fence order is file order within each file.
 
@@ -119,10 +128,10 @@ src/caller_metadata/acquisition.rs	gate	90bf086de1e66ab26dd46029de4026aeb3c50a2f
 src/caller_metadata/acquisition.rs	read_complete_membership	8a189ece4dc9e5b393ae4d7b6f036fb798339de83ed86ea67720b2797cb3f165	-	ported fn
 src/caller_metadata/acquisition.rs	acquire_endpoint_sample	2c9dd7508551e52c6608d7f11248445adce23c270d4277c2450b765017b37ea2	-	ported fn
 # src/process/cgroup_context.rs
-src/process/cgroup_context.rs	RetainedCgroupSource	ee446a4c3a244237ca5bac8be4ebfee1340a17457233f2c15086b0fda2605cd5	-	ported type
-src/process/cgroup_context.rs	RetainedCgroupSource::impl[0]	d985c34d9ac56643465fa4822c218cb0e204cfc1703ffe8c4783172149a950cc	-	ported impl block
-src/process/cgroup_context.rs	RetainedCgroupSource::impl[1]	1f46e9dc45a7af2b09b2f908725828b97e10faee2122bcf7e075aa87ac7e06ce	-	ported impl block
-src/process/cgroup_context.rs	acquire_retained_cgroup_sample	8a77bea93d9e414bb15c5090d7cfbb2f3e3803350e71fa7e4a40340bdd78e431	-	ported fn
+src/process/cgroup_context.rs	RetainedCgroupSource	ee446a4c3a244237ca5bac8be4ebfee1340a17457233f2c15086b0fda2605cd5	-	oracle-only type
+src/process/cgroup_context.rs	RetainedCgroupSource::impl[0]	d985c34d9ac56643465fa4822c218cb0e204cfc1703ffe8c4783172149a950cc	-	oracle-only impl block
+src/process/cgroup_context.rs	RetainedCgroupSource::impl[1]	1f46e9dc45a7af2b09b2f908725828b97e10faee2122bcf7e075aa87ac7e06ce	-	oracle-only impl block
+src/process/cgroup_context.rs	acquire_retained_cgroup_sample	8a77bea93d9e414bb15c5090d7cfbb2f3e3803350e71fa7e4a40340bdd78e431	-	oracle-only fn
 # src/caller_metadata.rs
 src/caller_metadata.rs	MAX_CGROUP_BYTES	009a57161edf7214ff60a2389e6311680e14fbbf8d74f6bb28b8e44574e10a7e	-	ported const
 src/caller_metadata.rs	MAX_CGROUP_ROWS	3f6be67035d13f633f336b501ee94eab0e6375d08147b61b09c6fd4c1f1a0001	-	ported const

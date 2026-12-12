@@ -15,13 +15,19 @@
 mod check;
 #[path = "support/resolve.rs"]
 mod resolve;
+#[path = "support/roles.rs"]
+mod roles;
 
 use check::{
     DEFINING_FILES, EXPECTED_COUNTS, ORACLE_SPANS, collect_hits, count_failures, cover_failures,
     crate_dir, load_rows, mention_failures, mirrors_all_names, mirrors_complete_failures,
     mirrors_top_names, oracle_cuts_present, path_failures, verify_forward,
 };
-use resolve::{base_file_text, base_rs_files, extract_base_tree, workspace_root};
+use resolve::{base_file_text, base_rs_files, extract_base_tree, top_level_public, workspace_root};
+use roles::{
+    crate_defined_paths, crate_ident_union, crate_src_texts, mirrors_role_failures,
+    role_copy_failures,
+};
 use std::collections::BTreeSet;
 
 #[test]
@@ -115,6 +121,33 @@ fn mirrors_complete() {
     assert!(
         failures.is_empty(),
         "completeness failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn mirrors_roles_match_crate() {
+    let (_docs, rows) = load_rows();
+    let dir = crate_dir();
+    let files = crate_src_texts(&dir).expect("crate src texts");
+    let defined = crate_defined_paths(&files).expect("crate parses");
+    assert!(!defined.is_empty(), "crate defines no items");
+    let idents = crate_ident_union(&files).expect("crate idents");
+    let failures = mirrors_role_failures(&rows, &defined, &idents);
+    assert!(
+        failures.is_empty(),
+        "role failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn row_roles_consistent() {
+    let (_docs, rows) = load_rows();
+    let failures = role_copy_failures(&rows);
+    assert!(
+        failures.is_empty(),
+        "role-copy failures:\n{}",
         failures.join("\n")
     );
 }

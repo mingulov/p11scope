@@ -15,6 +15,8 @@
 //! imports are compiler-found on swap day, so only semantic sites (bodies,
 //! signatures, fields, statics) need rows.
 
+#![allow(dead_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

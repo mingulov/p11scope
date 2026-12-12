@@ -424,6 +424,29 @@ def main_browser_pid(match: str, browser: str) -> int:
     return int(pids[0])
 
 
+def process_start_time(pid: int) -> int | None:
+    """The /proc start-time tick for ``pid``, or None when unreadable.
+
+    The tick (field 22 of /proc/<pid>/stat) disambiguates incarnations
+    sharing a pid; the judges match it alongside the harness-declared
+    browser pid whenever both sides carry it.
+    """
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except (FileNotFoundError, PermissionError, ValueError):
+        return None
+    rest = text.rsplit(")", 1)
+    if len(rest) != 2:
+        return None
+    fields = rest[1].split()
+    if len(fields) < 20:
+        return None
+    try:
+        return int(fields[19])
+    except ValueError:
+        return None
+
+
 def wait_for_mapping(pid: int, needles: tuple[str, ...], timeout_seconds: float = 20.0) -> bool:
     """Poll ``/proc/<pid>/maps`` until a line contains one of ``needles``.
 
@@ -611,12 +634,15 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
                 extra_prefs=extra_prefs, flow_url=cc_url,
                 nss_credential=nss_credential)
             try:
+                pid = main_browser_pid(match, browser)
+                facts["browser_pid"] = pid
+                start_time = process_start_time(pid)
+                if start_time is not None:
+                    facts["browser_start_time"] = start_time
                 if browser_first:
-                    pid = main_browser_pid(match, browser)
                     if not wait_for_mapping(pid, ("libsoftokn3",)):
                         raise CellError(
                             f"{browser} pid {pid} never mapped libsoftokn3 in 20s")
-                    facts["browser_pid"] = pid
                     if warm_url is not None:
                         warm_page = (context.pages[0] if context.pages
                                      else context.new_page())

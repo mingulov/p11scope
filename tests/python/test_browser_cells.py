@@ -1042,13 +1042,20 @@ class BrowserCells(unittest.TestCase):
         # v0.8.0 inventory-rss: exited callers fold into departed_use. The
         # browser exits before the report (context closed, observer runs to
         # duration), so its callers fold; live instances hold only the
-        # background softhsm caller. Live browser instances (retained) or
-        # folded firefox identities (exited) prove observation; both missing
-        # means an empty capture.
+        # background softhsm caller. Live browser instances (retained,
+        # bound to the controlled browser tree, never the module alone)
+        # or folded firefox identities (exited) prove observation; both
+        # missing means an empty capture.
+        browser_pid = result.flow.get("browser_pid")
+        self.assertIsNotNone(
+            browser_pid, "controlled browser PID undeclared")
+        owned = _owned_browser_callers(
+            report, browser_pid, result.flow.get("browser_start_time"))
         browser_instances = {
             instance.get("id")
             for instance in report.get("instances") or []
             if instance.get("module") in browser_modules
+            and instance.get("caller") in owned
         }
         modules_by_id = {
             module.get("id"): module for module in report.get("modules") or []
@@ -1227,20 +1234,18 @@ class BrowserCells(unittest.TestCase):
             }
             self.assertGreater(
                 len(browser_modules), 0, "browser softokn module missing")
-            browser_callers = {
-                caller.get("id")
-                for caller in report.get("callers") or []
-                if _live_exe_names_firefox(
-                    ((((caller.get("image") or {}).get("exe") or {}).get("path")
-                      or "").lower()))
-            }
+            browser_pid = result.flow.get("browser_pid")
+            self.assertIsNotNone(
+                browser_pid, "controlled browser PID undeclared")
+            owned = _owned_browser_callers(
+                report, browser_pid, result.flow.get("browser_start_time"))
             self.assertGreater(
-                len(browser_callers), 0, "browser caller missing")
+                len(owned), 0, "controlled browser caller missing")
             browser_instances = {
                 instance.get("id")
                 for instance in report.get("instances") or []
                 if instance.get("module") in browser_modules
-                and instance.get("caller") in browser_callers
+                and instance.get("caller") in owned
             }
             self.assertGreater(
                 len(browser_instances), 0,
@@ -1347,8 +1352,8 @@ class BrowserCells(unittest.TestCase):
                 for category in ("sign", "verify")]
         report.write_text(json.dumps({
             "modules": [{"id": "m0", "paths": ["/fake/libsoftokn3.so"]}],
-            "callers": [{"id": "c0", "pid": 110,
-                         "image": {"exe": {"path": "/fake/firefox"}}}],
+            "callers": [{"id": "c0", "pid": 110, "start_time": 1000,
+                         "image": {"exe": {"path": "/prefix-A/firefox"}}}],
             "instances": [{"id": "i0", "module": "m0", "caller": "c0"}],
             "object_observations": {"status": "populated",
                                     "key_operations": rows},
@@ -1359,7 +1364,8 @@ class BrowserCells(unittest.TestCase):
                        encoding="utf-8")
         fake = cells.CellResult(
             "FF-ATTACH-AFTER", report,
-            flow={"observer_exit": 0, "settle_waits": 1},
+            flow={"observer_exit": 0, "settle_waits": 1,
+                  "browser_pid": 110, "browser_start_time": 1000},
             observer_logs=(err, cell / "observer.out"))
         server = SimpleNamespace(url="https://127.0.0.1:1/", requests_served=1,
                                  handshakes_ok=1, client_certs_presented=1)
@@ -1396,31 +1402,44 @@ class BrowserCells(unittest.TestCase):
         self.assertEqual((kept[0] / "observer.err").read_bytes(),
                          err.read_bytes())
 
-    def _attach_after_rows_rig(self, rows, warm_served=1, *, peer_module=None,
-                               browser_exe="/fake/firefox", dangle_instance=False):
-        """Run the real FF-ATTACH-AFTER body over synthetic browser rows.
+    def _attach_after_report(self, rows, *, peer_module=None,
+                               helper=False, gappy_peer=False,
+                               dangle_instance=False):
+        """Synthetic FF-ATTACH-AFTER inventory report over ``rows``.
 
-        The three servers open in the cell's order: warm, plain, cc.
-        With ``peer_module``, an unrelated caller joins on that module
-        (the same Softoken ``m0`` or another module ``m1``).
-        ``browser_exe`` renames the browser caller's exe;
-        ``dangle_instance`` leaves the browser instance's caller
-        unresolving.
+        Both primaries share the firefox basename at different paths,
+        so only the declared pid selects: c0 is pid 110 (start 1000),
+        the peer c1 is pid 220 (start 2000). With ``peer_module`` the
+        peer joins on that module (the same Softoken ``m0`` or another
+        module ``m1``); ``helper`` adds a browser child c2 (pid 111)
+        through an ancestor link; ``gappy_peer`` truncates the peer's
+        chain; ``dangle_instance`` leaves the browser instance's
+        caller unresolving.
         """
         cell = self.work / "rows-cell"
-        cell.mkdir()
+        cell.mkdir(exist_ok=True)
         report = cell / "inventory.json"
-        callers = [{"id": "c0", "pid": 110,
-                    "image": {"exe": {"path": browser_exe}}}]
+        callers = [{"id": "c0", "pid": 110, "start_time": 1000,
+                    "image": {"exe": {"path": "/prefix-A/firefox"}}}]
         instances = [{"id": "i0", "module": "m0",
                       "caller": "c9" if dangle_instance else "c0"}]
         modules = [{"id": "m0", "paths": ["/fake/libsoftokn3.so"]}]
         if peer_module:
             if peer_module != "m0":
                 modules.append({"id": peer_module, "paths": ["/fake/other.so"]})
-            callers.append({"id": "c1", "pid": 220,
-                            "image": {"exe": {"path": "/fake/unrelated"}}})
+            peer = {"id": "c1", "pid": 220, "start_time": 2000,
+                    "image": {"exe": {"path": "/prefix-B/firefox"}}}
+            if gappy_peer:
+                peer["launched_by_gap"] = {"reason": "truncated"}
+            callers.append(peer)
             instances.append({"id": "i1", "module": peer_module, "caller": "c1"})
+        if helper:
+            callers.append(
+                {"id": "c2", "pid": 111, "start_time": 1100,
+                 "image": {"exe": {"path": "/prefix-A/firefox"}},
+                 "launched_by": [{"pid": 110, "start_time": 1000,
+                                  "exe": "firefox"}]})
+            instances.append({"id": "i2", "module": "m0", "caller": "c2"})
         report.write_text(json.dumps({
             "modules": modules,
             "callers": callers,
@@ -1429,9 +1448,22 @@ class BrowserCells(unittest.TestCase):
                                     "key_operations": rows},
             "observation": {"semantic_capture": {"events_lost": 0}},
         }), encoding="utf-8")
-        fake = cells.CellResult(
-            "FF-ATTACH-AFTER", report,
-            flow={"observer_exit": 0, "settle_waits": 1})
+        return report
+
+    def _run_attach_after_body(self, report, warm_served=1, *,
+                               browser_pid=110, browser_start=1000,
+                               declare_pid=True):
+        """Run the real FF-ATTACH-AFTER body over ``report``.
+
+        The three servers open in the cell's order: warm, plain, cc.
+        The flow declares the controlled browser pid (and start
+        tick) unless ``declare_pid`` is false.
+        """
+        flow = {"observer_exit": 0, "settle_waits": 1}
+        if declare_pid:
+            flow["browser_pid"] = browser_pid
+            flow["browser_start_time"] = browser_start
+        fake = cells.CellResult("FF-ATTACH-AFTER", report, flow=flow)
         servers = []
         for port, served in ((1, warm_served), (2, 1), (3, 1)):
             server = SimpleNamespace(
@@ -1459,6 +1491,18 @@ class BrowserCells(unittest.TestCase):
                 redirect_stderr(io.StringIO()):
             case.test_ff_running_browser_system_key_operations_populate()
         return drive
+
+    def _attach_after_rows_rig(self, rows, warm_served=1, *, peer_module=None,
+                               browser_pid=110, browser_start=1000,
+                               declare_pid=True, helper=False,
+                               gappy_peer=False, dangle_instance=False):
+        """Build the report and run the real FF-ATTACH-AFTER body."""
+        report = self._attach_after_report(
+            rows, peer_module=peer_module, helper=helper,
+            gappy_peer=gappy_peer, dangle_instance=dangle_instance)
+        return self._run_attach_after_body(
+            report, warm_served, browser_pid=browser_pid,
+            browser_start=browser_start, declare_pid=declare_pid)
 
     @staticmethod
     def _attach_after_row(category, family, size_class=None):
@@ -1518,8 +1562,9 @@ class BrowserCells(unittest.TestCase):
             other], peer_module="m0")
 
     def test_ff_attach_after_unrelated_sign_cannot_cover_browser(self):
-        """Only the unrelated application signed with RSA: the sign leg
-        must fail, since no completed RSA sign sits on the browser."""
+        """Only the unrelated pid signed with RSA (same firefox
+        basename, same module): the sign leg must fail, since no
+        completed RSA sign sits on the controlled browser."""
         other = self._attach_after_row("sign", "rsa")
         other["instance"] = "i1"
         with self.assertRaisesRegex(
@@ -1541,7 +1586,7 @@ class BrowserCells(unittest.TestCase):
                 other], peer_module="m1")
 
     def test_ff_attach_after_unrelated_verify_cannot_cover_browser(self):
-        """Converse: only the unrelated application verified with RSA."""
+        """Converse: only the unrelated pid verified with RSA."""
         other = self._attach_after_row("verify", "rsa", 2048)
         other["instance"] = "i1"
         with self.assertRaisesRegex(
@@ -1550,15 +1595,78 @@ class BrowserCells(unittest.TestCase):
                 self._attach_after_row("sign", "rsa"),
                 other], peer_module="m0")
 
-    def test_ff_attach_after_missing_browser_caller_fails(self):
-        """No firefox caller at all fails closed, never counts softokn
-        rows as browser rows."""
+    def test_ff_attach_after_browser_pid_change_flips_verdict(self):
+        """The same report, only the declared browser pid differs:
+        pid 110 (both RSA rows) passes, pid 220 (a generic row on the
+        same module) fails the sign leg. Names never decide: both
+        primaries share the firefox basename."""
+        other = self._attach_after_row("sign", "generic_secret")
+        other["instance"] = "i1"
+        report = self._attach_after_report([
+            self._attach_after_row("sign", "rsa"),
+            self._attach_after_row("verify", "rsa", 2048),
+            other], peer_module="m0")
+        self._run_attach_after_body(report, browser_pid=110,
+                                    browser_start=1000)
         with self.assertRaisesRegex(
-                AssertionError, "browser caller missing"):
+                AssertionError,
+                "no completed RSA client-cert sign on the browser"):
+            self._run_attach_after_body(report, browser_pid=220,
+                                        browser_start=2000)
+
+    def test_ff_attach_after_browser_pid_without_rows_fails(self):
+        """Declaring the peer pid with no peer rows fails the rows
+        leg, never counts the browser's rows."""
+        report = self._attach_after_report([
+            self._attach_after_row("sign", "rsa"),
+            self._attach_after_row("verify", "rsa", 2048)],
+            peer_module="m0")
+        with self.assertRaisesRegex(
+                AssertionError,
+                "no key-operation rows on the running browser instance"):
+            self._run_attach_after_body(report, browser_pid=220,
+                                        browser_start=2000)
+
+    def test_ff_attach_after_undeclared_browser_pid_fails(self):
+        """A flow that never declares the controlled browser pid fails
+        closed, never counts softokn rows as browser rows."""
+        with self.assertRaisesRegex(
+                AssertionError, "controlled browser PID undeclared"):
             self._attach_after_rows_rig([
                 self._attach_after_row("sign", "rsa"),
                 self._attach_after_row("verify", "rsa", 2048)],
-                browser_exe="/fake/unrelated")
+                declare_pid=False)
+
+    def test_ff_attach_after_start_time_mismatch_fails(self):
+        """A declared pid whose start tick matches no caller row (a
+        reused pid) owns nothing."""
+        with self.assertRaisesRegex(
+                AssertionError, "controlled browser caller missing"):
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "rsa"),
+                self._attach_after_row("verify", "rsa", 2048)],
+                browser_start=9999)
+
+    def test_ff_attach_after_browser_helper_rows_count(self):
+        """Control: rows on a browser child (ancestor link to the
+        declared pid) prove browser coverage."""
+        helper_sign = self._attach_after_row("sign", "rsa")
+        helper_sign["instance"] = "i2"
+        helper_verify = self._attach_after_row("verify", "rsa", 2048)
+        helper_verify["instance"] = "i2"
+        self._attach_after_rows_rig([helper_sign, helper_verify],
+                                    helper=True)
+
+    def test_ff_attach_after_gappy_unlinked_peer_excluded(self):
+        """A same-named peer with a truncated chain and no proven link
+        owns nothing, even with rows on the browser module."""
+        other = self._attach_after_row("sign", "rsa")
+        other["instance"] = "i1"
+        with self.assertRaisesRegex(
+                AssertionError,
+                "no key-operation rows on the running browser instance"):
+            self._attach_after_rows_rig(
+                [other], peer_module="m0", gappy_peer=True)
 
     def test_ff_attach_after_dangling_instance_caller_fails(self):
         """A softokn instance whose caller resolves to nothing is not
@@ -4192,16 +4300,6 @@ def _folded_exe_names_firefox(exe_path):
     return exe_path.rsplit("/", 1)[-1].startswith("firefox")
 
 
-def _live_exe_names_firefox(exe_path):
-    """True when a live caller exe path names the browser.
-
-    ``exe_path`` is the already-lowered ``image.exe.path`` string.
-    The match anchors to the binary basename, like the folded twin:
-    a firefox directory component alone must not count.
-    """
-    return exe_path.rsplit("/", 1)[-1].startswith("firefox")
-
-
 def _folded_sign_instance_counts(instance, bg_instances):
     """True when a sign row's instance counts as folded browser evidence.
 
@@ -4209,6 +4307,148 @@ def _folded_sign_instance_counts(instance, bg_instances):
     instances: an unattributed row carries no browser proof.
     """
     return instance is not None and instance not in bg_instances
+
+
+def _owned_browser_callers(report, browser_pid, browser_start=None):
+    """Caller ids in the cell's controlled browser process tree.
+
+    The root is the caller row matching the harness-declared pid
+    (and start_time when both sides carry it); descendants join
+    through launched_by ancestor links to a fixpoint. A caller row
+    without a proven link is not owned. No executable-name policy
+    enters the verdict: names never prove process identity.
+    """
+    callers = {}
+    for caller in report.get("callers") or []:
+        if isinstance(caller, dict) and caller.get("id") is not None:
+            callers[caller.get("id")] = caller
+
+    def anchored(pid, start, root_pid, root_start):
+        if pid != root_pid:
+            return False
+        if start is not None and root_start is not None:
+            return start == root_start
+        return True
+
+    owned = set()
+    owned_gens = set()
+    for cid, caller in callers.items():
+        if caller.get("pid") != browser_pid:
+            continue
+        row_start = caller.get("start_time")
+        if (browser_start is not None and row_start is not None
+                and row_start != browser_start):
+            continue
+        owned.add(cid)
+        owned_gens.add((browser_pid, row_start))
+    changed = True
+    while changed:
+        changed = False
+        for cid, caller in callers.items():
+            if cid in owned:
+                continue
+            for link in caller.get("launched_by") or []:
+                if not isinstance(link, dict):
+                    continue
+                for gen_pid, gen_start in owned_gens:
+                    if anchored(link.get("pid"), link.get("start_time"),
+                                gen_pid, gen_start):
+                        owned.add(cid)
+                        owned_gens.add((caller.get("pid"),
+                                        caller.get("start_time")))
+                        changed = True
+                        break
+                if cid in owned:
+                    break
+    return owned
+
+
+class OwnedBrowserCallersTests(unittest.TestCase):
+    """The owned-caller join: pid plus tree, never names."""
+
+    @staticmethod
+    def report(*callers):
+        return {"callers": list(callers)}
+
+    def test_root_matches_declared_pid(self):
+        report = self.report(
+            {"id": "c0", "pid": 110, "start_time": 1000,
+             "image": {"exe": {"path": "/prefix-A/firefox"}}},
+            {"id": "c1", "pid": 220, "start_time": 2000,
+             "image": {"exe": {"path": "/prefix-B/firefox"}}})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000), {"c0"})
+        self.assertEqual(_owned_browser_callers(report, 220, 2000), {"c1"})
+
+    def test_names_never_decide(self):
+        # Both primaries share the firefox basename; only the
+        # declared pid selects.
+        report = self.report(
+            {"id": "c0", "pid": 110,
+             "image": {"exe": {"path": "/prefix-A/firefox"}}},
+            {"id": "c1", "pid": 220,
+             "image": {"exe": {"path": "/prefix-B/firefox"}}})
+        self.assertEqual(_owned_browser_callers(report, 220), {"c1"})
+
+    def test_start_time_mismatch_excludes(self):
+        report = self.report(
+            {"id": "c0", "pid": 110, "start_time": 1000})
+        self.assertEqual(_owned_browser_callers(report, 110, 9999), set())
+
+    def test_missing_start_time_falls_back_to_pid(self):
+        report = self.report({"id": "c0", "pid": 110})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000), {"c0"})
+        self.assertEqual(_owned_browser_callers(report, 110), {"c0"})
+
+    def test_descendant_joins_through_ancestor_link(self):
+        report = self.report(
+            {"id": "c0", "pid": 110, "start_time": 1000},
+            {"id": "c2", "pid": 111, "start_time": 1100,
+             "launched_by": [{"pid": 110, "start_time": 1000,
+                              "exe": "firefox"}]})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000),
+                         {"c0", "c2"})
+
+    def test_grandchild_joins_to_a_fixpoint(self):
+        report = self.report(
+            {"id": "c0", "pid": 110, "start_time": 1000},
+            {"id": "c2", "pid": 111, "start_time": 1100,
+             "launched_by": [{"pid": 110, "start_time": 1000}]},
+            {"id": "c3", "pid": 112, "start_time": 1200,
+             "launched_by": [{"pid": 111, "start_time": 1100}]})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000),
+                         {"c0", "c2", "c3"})
+
+    def test_unlinked_caller_stays_outside(self):
+        report = self.report(
+            {"id": "c0", "pid": 110, "start_time": 1000},
+            {"id": "c1", "pid": 220, "start_time": 2000,
+             "launched_by_gap": {"reason": "truncated"}})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000), {"c0"})
+
+    def test_stale_link_start_time_stays_outside(self):
+        # The link names the browser pid but a foreign incarnation.
+        report = self.report(
+            {"id": "c0", "pid": 110, "start_time": 1000},
+            {"id": "c2", "pid": 111, "start_time": 1100,
+             "launched_by": [{"pid": 110, "start_time": 555}]})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000), {"c0"})
+
+    def test_missing_root_is_empty(self):
+        report = self.report({"id": "c1", "pid": 220, "start_time": 2000})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000), set())
+        self.assertEqual(_owned_browser_callers({}, 110, 1000), set())
+
+
+class BrowserProcessStartTimeTests(unittest.TestCase):
+    """The harness start-time reader: unprivileged."""
+
+    def test_own_pid_reads_a_positive_tick(self):
+        tick = cells.process_start_time(os.getpid())
+        self.assertIsInstance(tick, int)
+        self.assertGreater(tick, 0)
+
+    def test_missing_pid_reads_none(self):
+        self.assertIsNone(cells.process_start_time(1 << 30))
 
 
 class BrowserVerifySizeLeg(unittest.TestCase):
@@ -4261,12 +4501,16 @@ class BrowserFoldedLeg(unittest.TestCase):
         return [{"category": "sign", "instance": instance, "completed": 1}
                 for instance in instances]
 
-    def _ff_first_bg_report(self, status, reason, rows, live_browser):
+    def _ff_first_bg_report(self, status, reason, rows, live_browser, *,
+                              softokn_peer=False):
         """Synthetic FF-FIRST-BG inventory report over ``rows``.
 
         ``live_browser`` selects the live leg (a live browser instance
         owns the rows) or the folded leg (a background instance only;
         the browser survives solely as folded departed-use identities).
+        The browser caller is pid 110, the background slot-lister pid
+        220; ``softokn_peer`` adds a live background-owned instance on
+        the browser module.
         """
         browser_module = {
             "id": "m0",
@@ -4281,7 +4525,12 @@ class BrowserFoldedLeg(unittest.TestCase):
             "modules": [browser_module,
                         {"id": "m-bg",
                          "paths": ["/usr/lib64/pkcs11/libsofthsm2.so"]}],
-            "instances": [{"id": "bg0", "module": "m-bg"}],
+            "callers": [
+                {"id": "c0", "pid": 110, "start_time": 1000,
+                 "image": {"exe": {"path": "/usr/lib64/firefox/firefox"}}},
+                {"id": "c-bg", "pid": 220, "start_time": 2000,
+                 "image": {"exe": {"path": "/usr/bin/soft-call"}}}],
+            "instances": [{"id": "bg0", "module": "m-bg", "caller": "c-bg"}],
             "object_observations": {
                 "status": status, "reason": reason,
                 "key_operations": rows, "gaps": [],
@@ -4290,17 +4539,34 @@ class BrowserFoldedLeg(unittest.TestCase):
             "gaps": [],
         }
         if live_browser:
-            doc["instances"].append({"id": "b0", "module": "m0"})
+            doc["instances"].append({"id": "b0", "module": "m0",
+                                      "caller": "c0"})
+        if softokn_peer:
+            doc["instances"].append({"id": "p0", "module": "m0",
+                                      "caller": "c-bg"})
         path = self.work / "ff-first-bg-report.json"
         path.write_text(json.dumps(doc))
         return path
 
-    def _ff_first_bg_rig(self, status, reason, rows, live_browser):
+    def _ff_first_bg_rig(self, status, reason, rows, live_browser, *,
+                         softokn_peer=False, browser_pid=110,
+                         browser_start=1000, declare_pid=True):
         """Run the real FF-FIRST-BG cell against a synthetic report."""
         report_path = self._ff_first_bg_report(status, reason, rows,
-                                               live_browser)
+                                               live_browser,
+                                               softokn_peer=softokn_peer)
+        self._run_ff_first_bg_body(report_path, browser_pid=browser_pid,
+                                   browser_start=browser_start,
+                                   declare_pid=declare_pid)
+
+    def _run_ff_first_bg_body(self, report_path, *, browser_pid=110,
+                              browser_start=1000, declare_pid=True):
+        """Run the real FF-FIRST-BG body over ``report_path``."""
         result = cells.CellResult("FF-FIRST-BG", report_path)
         result.flow["observer_exit"] = 0
+        if declare_pid:
+            result.flow["browser_pid"] = browser_pid
+            result.flow["browser_start_time"] = browser_start
         store = SimpleNamespace(lib=Path("/not-opened/libsofthsm2.so"),
                                 env={})
         bg_log = self.work / "bg.log"
@@ -4362,6 +4628,47 @@ class BrowserFoldedLeg(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "never covered"):
             self._ff_first_bg_rig("partial", "live_joint_feed_absent",
                                   rows, True)
+
+    def test_live_leg_background_owned_softokn_rows_excluded(self):
+        # Sibling killer: the live leg binds rows to the controlled
+        # browser tree, not the browser module. Rows sit only on a
+        # background-owned softokn instance, so the live leg finds no
+        # browser rows even though a live browser instance exists.
+        rows = self._folded_sign_rows(["p0"])
+        with self.assertRaisesRegex(
+                AssertionError,
+                "no key-operation rows on the browser instance"):
+            self._ff_first_bg_rig("populated", None, rows, True,
+                                  softokn_peer=True)
+
+    def test_live_leg_browser_owned_rows_count(self):
+        # Control: rows on the controlled browser instance pass the
+        # live leg.
+        rows = self._folded_sign_rows(["b0"])
+        self._ff_first_bg_rig("populated", None, rows, True)
+
+    def test_live_leg_browser_pid_change_flips_verdict(self):
+        # The same report, only the declared browser pid differs:
+        # pid 110 owns the rows, pid 220 owns only the empty peer
+        # instance, so the live leg fails.
+        rows = self._folded_sign_rows(["b0"])
+        report = self._ff_first_bg_report("populated", None, rows, True,
+                                          softokn_peer=True)
+        self._run_ff_first_bg_body(report, browser_pid=110)
+        with self.assertRaisesRegex(
+                AssertionError,
+                "no key-operation rows on the browser instance"):
+            self._run_ff_first_bg_body(report, browser_pid=220,
+                                       browser_start=2000)
+
+    def test_ff_first_bg_undeclared_browser_pid_fails(self):
+        # A flow that never declares the controlled browser pid fails
+        # closed before either leg.
+        rows = self._folded_sign_rows(["b0"])
+        with self.assertRaisesRegex(
+                AssertionError, "controlled browser PID undeclared"):
+            self._ff_first_bg_rig("populated", None, rows, True,
+                                  declare_pid=False)
 
     def test_folded_branch_folded_reason_without_rows_refused(self):
         # The folded reason with zero rows still means never covered.

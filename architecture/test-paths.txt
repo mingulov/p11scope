@@ -33,10 +33,27 @@ src/attach/native_retirement_fixture.rs
 src/attach/policy_output.rs
 src/attach/post_setup_shed_tests.rs
 src/caller_metadata/runtime/job_test_support.rs
+# Test-only caller-registry input reference (#[cfg(test)] child of
+# instance_input, matching no pattern above).
+src/discovery/caller_registry/instance_input/reference.rs
 src/discovery/test_subject.rs
+# Test-only view-id allocator side (#[cfg(test)] discovery::view_ids)
+# and its live differential parity child (#[cfg(test)] #[path] child
+# of discovery::engine), matching no pattern above.
+src/discovery/view_ids.rs
+src/discovery/view_ids/differential.rs
 src/first_use_probe.rs
 src/first_use_probe/native.rs
 src/fixture_guard.rs
+# Test-only caller-inventory records (#[cfg(test)] crate::records),
+# matching no pattern above.
+src/records/catalogue.rs
+src/records/coverage.rs
+src/records/deferral.rs
+src/records/gap.rs
+src/records/mod.rs
+src/records/refusal.rs
+src/records/skip.rs
 src/run/root_fence_runtime.rs
 src/test_alloc.rs
 src/test_support/fn_prefix.rs

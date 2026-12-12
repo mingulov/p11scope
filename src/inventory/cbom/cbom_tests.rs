@@ -832,10 +832,45 @@ const PROFILE071_PLAIN: &[u8] =
     include_bytes!("../../../tests/fixtures/upgrade/v071-observed-profile.json");
 const PROFILE072: &[u8] =
     include_bytes!("../../../tests/fixtures/upgrade/v072-observed-profile.json");
+const PROFILE_V3_SCHEMA: &str =
+    include_str!("../../../docs/schema/observed-profile-v3.schema.json");
 
-/// Minimal v3 profile with one module and a capture window; the
-/// scope key is present only when `scope` is `Some`.
-fn profile_bytes_with_scope(scope: Option<&str>) -> Vec<u8> {
+/// The shipped v3 schema builds and the document validates against
+/// it: positive fixtures prove they are schema-valid v3, so schema
+/// drift stays visible instead of silently reducing them to
+/// compatibility inputs.
+fn assert_valid_v3(document: &Value, name: &str) {
+    let schema: Value = serde_json::from_str(PROFILE_V3_SCHEMA).expect("v3 schema parses");
+    let validator = jsonschema::options()
+        .build(&schema)
+        .expect("v3 schema builds");
+    let errors: Vec<String> = validator
+        .iter_errors(document)
+        .map(|error| format!("{error} @ {}", error.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{name} is schema-valid v3: {errors:?}");
+}
+
+/// Clone the saved v072 profile, drop the pid caller for aggregate
+/// scopes, and change only the scope; the result validates as v3.
+fn fixture_profile_with_scope(scope: &str) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(PROFILE072).unwrap();
+    if scope != "pid" {
+        document["capture"]
+            .as_object_mut()
+            .expect("capture object")
+            .remove("caller");
+    }
+    document["capture"]["scope"] = Value::String(scope.to_string());
+    assert_valid_v3(&document, scope);
+    serde_json::to_vec(&document).unwrap()
+}
+
+/// Degenerate/compatibility constructor: a minimal v3-shaped
+/// document that is deliberately NOT schema-valid (required keys
+/// are missing), used only for unknown-scope cells. Schema-valid
+/// positives come from `fixture_profile_with_scope`.
+fn synthetic_v3_with_scope(scope: Option<Value>) -> Vec<u8> {
     let mut capture = json!({
         "mode": "profile",
         "start": "2026-11-07T00:00:00Z",
@@ -846,7 +881,7 @@ fn profile_bytes_with_scope(scope: Option<&str>) -> Vec<u8> {
         ]
     });
     if let Some(scope) = scope {
-        capture["scope"] = json!(scope);
+        capture["scope"] = scope;
     }
     serde_json::to_vec(&json!({
         "schema": "p11scope/observed-profile/v3",
@@ -855,6 +890,38 @@ fn profile_bytes_with_scope(scope: Option<&str>) -> Vec<u8> {
         "functions": [],
         "mechanisms": [],
         "sessions": {}, "logins": {}, "templates": {"operations": []}, "cgroups": []
+    }))
+    .unwrap()
+}
+
+/// Historical v2 shape with an optional foreign scope key; v2 never
+/// declares a scope, so any value here is ignored.
+fn synthetic_v2_with_scope(scope: Option<Value>) -> Vec<u8> {
+    let mut capture = json!({
+        "mode": "profile",
+        "modules": [],
+        "start": "2026-01-02T03:04:05.001Z",
+        "end": "2026-01-02T03:04:06.010Z"
+    });
+    if let Some(scope) = scope {
+        capture["scope"] = scope;
+    }
+    serde_json::to_vec(&json!({
+        "schema": "p11scope/observed-profile/v2",
+        "capture": capture,
+        "mechanisms": [],
+        "evidence": {"completeness": "PARTIAL"}
+    }))
+    .unwrap()
+}
+
+/// A v3 document whose capture section is missing entirely.
+fn synthetic_v3_without_capture() -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "schema": "p11scope/observed-profile/v3",
+        "evidence": {"completeness": "PARTIAL"},
+        "functions": [],
+        "mechanisms": []
     }))
     .unwrap()
 }
@@ -890,11 +957,11 @@ fn verbose_head(projection: &super::input::Projection) -> String {
         .to_string()
 }
 
-/// A v3 `system` profile carries the enum into the same JSON
-/// property inventory uses.
+/// A schema-valid v3 `system` profile carries the enum into the
+/// same JSON property inventory uses.
 #[test]
 fn profile_system_scope_reaches_json_properties() {
-    let projection = parse_input(&profile_bytes_with_scope(Some("system"))).unwrap();
+    let projection = parse_input(&fixture_profile_with_scope("system")).unwrap();
     assert_eq!(projection.scope_note.as_deref(), Some("system"));
     let document = super::render::render_json(&projection);
     assert_eq!(
@@ -903,11 +970,11 @@ fn profile_system_scope_reaches_json_properties() {
     );
 }
 
-/// A v3 `cgroup` profile names its scope in the normal, verbose
-/// and quiet text heads.
+/// A schema-valid v3 `cgroup` profile names its scope in the
+/// normal, verbose and quiet text heads.
 #[test]
 fn profile_cgroup_scope_reaches_every_text_head() {
-    let projection = parse_input(&profile_bytes_with_scope(Some("cgroup"))).unwrap();
+    let projection = parse_input(&fixture_profile_with_scope("cgroup")).unwrap();
     assert_eq!(projection.scope_note.as_deref(), Some("cgroup"));
     assert!(
         concise_head(&projection).contains("(scope cgroup)"),
@@ -944,6 +1011,7 @@ fn saved_pid_profiles_keep_the_enum_without_a_target() {
         ("profile072", PROFILE072),
     ] {
         let source: Value = serde_json::from_slice(bytes).unwrap();
+        assert_valid_v3(&source, name);
         assert_eq!(source["capture"]["scope"], "pid", "{name} declares pid");
         let caller_exe = source["capture"]["caller"]["exe"]
             .as_str()
@@ -978,12 +1046,12 @@ fn saved_pid_profiles_keep_the_enum_without_a_target() {
     }
 }
 
-/// Scope alone never changes the component graph: the cgroup and
-/// system twins differ only in the scope property.
+/// Scope alone never changes the component graph: schema-valid
+/// cgroup and system twins differ only in the scope property.
 #[test]
 fn profile_scope_twins_differ_only_in_scope() {
-    let left = parse_input(&profile_bytes_with_scope(Some("cgroup"))).unwrap();
-    let right = parse_input(&profile_bytes_with_scope(Some("system"))).unwrap();
+    let left = parse_input(&fixture_profile_with_scope("cgroup")).unwrap();
+    let right = parse_input(&fixture_profile_with_scope("system")).unwrap();
     let mut left_json = super::render::render_json(&left);
     let mut right_json = super::render::render_json(&right);
     for document in [&mut left_json, &mut right_json] {
@@ -1003,43 +1071,75 @@ fn profile_scope_twins_differ_only_in_scope() {
     );
 }
 
-/// Historical v2 and reduced v3 inputs without a scope stay
+/// Only the v3 declared enum becomes exported scope provenance:
+/// every other cell (absent, empty, forged, wrong case, non-string,
+/// control characters, missing capture, v2 foreign keys) stays
 /// unknown in JSON and every text head; nothing is guessed.
 #[test]
-fn profile_without_scope_stays_unknown_in_every_sink() {
-    let historical = serde_json::to_vec(&json!({
-        "schema": "p11scope/observed-profile/v2",
-        "capture": {
-            "mode": "profile",
-            "modules": [],
-            "start": "2026-01-02T03:04:05.001Z",
-            "end": "2026-01-02T03:04:06.010Z"
-        },
-        "mechanisms": [],
-        "evidence": {"completeness": "PARTIAL"}
-    }))
-    .unwrap();
-    let reduced = profile_bytes_with_scope(None);
-    for (name, bytes) in [
-        ("historical-v2", historical.as_slice()),
-        ("reduced-v3", reduced.as_slice()),
-    ] {
+fn profile_undeclared_scope_stays_unknown_in_every_sink() {
+    let cells: Vec<(&str, Vec<u8>)> = vec![
+        ("v3-absent", synthetic_v3_with_scope(None)),
+        ("v3-empty", synthetic_v3_with_scope(Some(json!("")))),
+        ("v3-forged", synthetic_v3_with_scope(Some(json!("forged")))),
+        (
+            "v3-wrong-case-pid",
+            synthetic_v3_with_scope(Some(json!("PID"))),
+        ),
+        (
+            "v3-wrong-case-system",
+            synthetic_v3_with_scope(Some(json!("System"))),
+        ),
+        ("v3-number", synthetic_v3_with_scope(Some(json!(123)))),
+        ("v3-null", synthetic_v3_with_scope(Some(Value::Null))),
+        (
+            "v3-controls",
+            synthetic_v3_with_scope(Some(json!("pid\x1b[31m"))),
+        ),
+        ("v3-no-capture", synthetic_v3_without_capture()),
+        ("v2-absent", synthetic_v2_with_scope(None)),
+        (
+            "v2-foreign-system",
+            synthetic_v2_with_scope(Some(json!("system"))),
+        ),
+        (
+            "v2-foreign-forged",
+            synthetic_v2_with_scope(Some(json!("forged"))),
+        ),
+    ];
+    // Every cell runs even when an earlier one leaks, so one run
+    // names each undeclared shape the boundary mishandles.
+    let mut failures = Vec::new();
+    for (name, bytes) in &cells {
         let projection = parse_input(bytes).unwrap();
-        assert!(projection.scope_note.is_none(), "{name} carries no scope");
+        if projection.scope_note.is_some() {
+            failures.push(format!("{name} carries a scope"));
+        }
         let document = super::render::render_json(&projection);
-        assert!(
-            json_property(&document, "p11scope:scope").is_none(),
-            "{name} json has no scope property"
-        );
-        assert!(
-            concise_head(&projection).contains("(scope unknown)"),
-            "{name} concise stays unknown"
-        );
-        assert!(
-            verbose_head(&projection).contains("(scope unknown)"),
-            "{name} verbose stays unknown"
-        );
+        if json_property(&document, "p11scope:scope").is_some() {
+            failures.push(format!("{name} json has a scope property"));
+        }
+        let concise = concise_head(&projection);
+        if !concise.contains("(scope unknown)") {
+            failures.push(format!("{name} concise leaks scope: {concise}"));
+        }
+        let verbose = verbose_head(&projection);
+        if !verbose.contains("(scope unknown)") {
+            failures.push(format!("{name} verbose leaks scope: {verbose}"));
+        }
+        if *name == "v3-controls" {
+            let mut output = Vec::new();
+            super::render::render_concise(&projection, &mut output).unwrap();
+            let text = String::from_utf8(output).unwrap();
+            if text.contains('\x1b') {
+                failures.push(format!("{name} leaks a raw escape: {text:?}"));
+            }
+        }
     }
+    assert!(
+        failures.is_empty(),
+        "undeclared scope leaked:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// A real v0.7.1 metrics file is refused with the exact remedy.

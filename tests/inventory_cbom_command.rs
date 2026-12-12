@@ -496,31 +496,64 @@ fn profile_input_projects_mechanisms_without_names() {
     );
 }
 
+const PROFILE072_FIXTURE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v072-observed-profile.json"
+));
+const PROFILE_V3_SCHEMA: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/docs/schema/observed-profile-v3.schema.json"
+));
+
+/// Positive inputs prove they are schema-valid v3 before reaching
+/// the binary, so schema drift stays visible.
+fn assert_valid_v3(document: &Value, name: &str) {
+    let schema: Value = serde_json::from_str(PROFILE_V3_SCHEMA).unwrap();
+    let validator = jsonschema::options().build(&schema).unwrap();
+    let errors: Vec<String> = validator
+        .iter_errors(document)
+        .map(|error| format!("{error} @ {}", error.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{name} is schema-valid v3: {errors:?}");
+}
+
+/// Clone the saved v072 profile, drop the pid caller for aggregate
+/// scopes, and change only the scope; the result validates as v3.
 fn profile_with_scope(scope: &str) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(PROFILE072_FIXTURE).unwrap();
+    if scope != "pid" {
+        document["capture"]
+            .as_object_mut()
+            .expect("capture object")
+            .remove("caller");
+    }
+    document["capture"]["scope"] = json!(scope);
+    assert_valid_v3(&document, scope);
+    serde_json::to_vec(&document).unwrap()
+}
+
+/// Clone the saved v072 profile and set an undeclared scope value;
+/// invalid by design, so never schema-validated.
+fn profile_with_undeclared_scope(scope: &Value) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(PROFILE072_FIXTURE).unwrap();
+    document["capture"]["scope"] = scope.clone();
+    serde_json::to_vec(&document).unwrap()
+}
+
+/// A v2 profile carrying a foreign scope key; v2 never declares a
+/// scope, so any value here is ignored.
+fn v2_profile_with_scope(scope: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
-        "schema": "p11scope/observed-profile/v3",
+        "schema": "p11scope/observed-profile/v2",
         "capture": {
             "mode": "profile",
             "scope": scope,
-            "start": "2026-11-07T00:00:00Z",
-            "end": "2026-11-07T00:01:00Z",
-            "modules": [
-                {
-                    "path": "/usr/lib/softhsm/libsofthsm2.so",
-                    "dev": [8, 1],
-                    "ino": 500,
-                    "sha256": "bbbb".repeat(16),
-                    "build_id": null
-                }
-            ]
+            "modules": [],
+            "start": "2026-01-02T03:04:05.001Z",
+            "end": "2026-01-02T03:04:06.010Z"
         },
-        "evidence": {"completeness": "PARTIAL"},
-        "functions": [],
         "mechanisms": [],
-        "sessions": {},
-        "logins": {},
-        "templates": {"operations": []},
-        "cgroups": []
+        "evidence": {"completeness": "PARTIAL"}
     }))
     .unwrap()
 }
@@ -583,6 +616,56 @@ fn profile_scope_reaches_every_text_mode() {
             );
         }
     }
+}
+
+#[test]
+fn profile_undeclared_scope_stays_unknown() {
+    let cells: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", profile_with_undeclared_scope(&json!(""))),
+        ("forged", profile_with_undeclared_scope(&json!("forged"))),
+        ("wrong-case", profile_with_undeclared_scope(&json!("PID"))),
+        ("number", profile_with_undeclared_scope(&json!(123))),
+        ("null", profile_with_undeclared_scope(&Value::Null)),
+        ("v2-foreign", v2_profile_with_scope("system")),
+    ];
+    // Every cell runs even when an earlier one leaks, so one run
+    // names each undeclared shape the binary mishandles.
+    let mut failures = Vec::new();
+    for (cell, bytes) in &cells {
+        let dir = tempfile::tempdir().unwrap();
+        let input = write_input(dir.path(), "profile.json", bytes);
+        let output = command(&input).arg("--json").output().unwrap();
+        if output.status.code() != Some(0) {
+            failures.push(format!("{cell}: json refused: {output:?}"));
+            continue;
+        }
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_valid(&document);
+        if scope_of(&metadata_properties(&document)).is_some() {
+            failures.push(format!("{cell}: json has a scope property"));
+        }
+        for (mode, args) in [
+            ("normal", vec![]),
+            ("verbose", vec!["-v"]),
+            ("quiet", vec!["--quiet"]),
+        ] {
+            let output = command(&input).args(&args).output().unwrap();
+            if output.status.code() != Some(0) {
+                failures.push(format!("{cell}/{mode} refused: {output:?}"));
+                continue;
+            }
+            let text = String::from_utf8(output.stdout).unwrap();
+            let head = text.lines().next().expect("head line");
+            if !head.contains("(scope unknown)") {
+                failures.push(format!("{cell}/{mode} leaks scope: {head}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "undeclared scope leaked:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]

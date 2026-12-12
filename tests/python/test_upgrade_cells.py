@@ -5910,11 +5910,11 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             ["refused: cbom specVersion '1.5' is not '1.6'"],
         )
 
-    def profile_scope_case(self):
+    def profile_scope_case(self, scope="pid", *, declared=True):
         profile = {
             "schema": "p11scope/observed-profile/v3",
             "capture": {
-                "scope": "pid",
+                "scope": scope,
                 "start": "2026-11-25T11:14:57Z",
                 "end": "2026-11-25T11:15:00Z",
                 "modules": [{"path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so"}],
@@ -5924,7 +5924,6 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         }
         properties = {
             "p11scope:source_schema": "p11scope/observed-profile/v3",
-            "p11scope:scope": "pid",
             "p11scope:window": "2026-11-25T11:14:57Z..2026-11-25T11:15:00Z (capture wall clock)",
             "p11scope:profile_note": (
                 "profile input: mechanisms are capture-global, without caller, "
@@ -5945,12 +5944,17 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             "p11scope:keys_unknown_size": "0",
             "p11scope:keys_unknown_type": "0",
         }
+        if declared:
+            properties["p11scope:scope"] = scope
         return profile, UpgradeGate6Harness.cbom(properties)
 
     def test_profile_cbom_scope_matches_the_declared_enum(self):
         validation = self.gate6.artifact_validation
-        profile, document = self.profile_scope_case()
-        self.assertEqual(validation.cbom_profile_errors(document, profile), [])
+        for scope in ("pid", "cgroup", "system"):
+            with self.subTest(scope=scope):
+                profile, document = self.profile_scope_case(scope)
+                self.assertEqual(validation.cbom_profile_errors(document, profile), [])
+        profile, document = self.profile_scope_case("pid")
         for case in ("absent", "wrong"):
             changed = copy.deepcopy(document)
             props = changed["metadata"]["properties"]
@@ -5976,6 +5980,149 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         errors = validation.cbom_profile_errors(document, profile)
         self.assertEqual(len(errors), 1)
         self.assertIn("cbom property 'p11scope:scope'", errors[0])
+
+    def test_declared_profile_scope_truth_table(self):
+        parse = self.gate6.artifact_validation.declared_profile_scope
+        base = {
+            "schema": "p11scope/observed-profile/v3",
+            "capture": {"scope": "pid"},
+        }
+        cases = [
+            ("pid", "pid"), ("cgroup", "cgroup"), ("system", "system"),
+            ("forged", None), ("", None), ("PID", None), ("System", None),
+            ("pid ", None), (123, None), (None, None), (["pid"], None),
+        ]
+        for value, wanted in cases:
+            with self.subTest(value=value):
+                profile = copy.deepcopy(base)
+                profile["capture"]["scope"] = value
+                self.assertIs(parse(profile), wanted)
+        absents = [
+            ("scope-absent", {"schema": "p11scope/observed-profile/v3",
+                              "capture": {}}),
+            ("capture-absent", {"schema": "p11scope/observed-profile/v3"}),
+            ("capture-null", {"schema": "p11scope/observed-profile/v3",
+                              "capture": None}),
+            ("v2-enum", {"schema": "p11scope/observed-profile/v2",
+                         "capture": {"scope": "system"}}),
+            ("v2-forged", {"schema": "p11scope/observed-profile/v2",
+                           "capture": {"scope": "forged"}}),
+            ("metrics", {"schema": "p11scope/observed-profile/v3-metrics",
+                         "capture": {"scope": "system"}}),
+            ("schema-absent", {"capture": {"scope": "pid"}}),
+            ("non-dict", ["p11scope/observed-profile/v3"]),
+        ]
+        for name, profile in absents:
+            with self.subTest(name=name):
+                self.assertIs(parse(profile), None)
+
+    def test_profile_cbom_v2_scope_stays_undeclared(self):
+        validation = self.gate6.artifact_validation
+        for scope in ("system", "forged"):
+            with self.subTest(scope=scope):
+                profile = {
+                    "schema": "p11scope/observed-profile/v2",
+                    "capture": {
+                        "scope": scope,
+                        "start": "2026-01-02T03:04:05.001Z",
+                        "end": "2026-01-02T03:04:06.010Z",
+                        "modules": [{"path": "/lib/p.so"}],
+                    },
+                    "evidence": {"completeness": "PARTIAL"},
+                    "mechanisms": [{"mechanism": 592, "name": "CKM_SHA256"}],
+                }
+                properties = {
+                    "p11scope:source_schema": "p11scope/observed-profile/v2",
+                    "p11scope:window": (
+                        "2026-01-02T03:04:05.001Z..2026-01-02T03:04:06.010Z"
+                        " (capture wall clock)"
+                    ),
+                    "p11scope:profile_note": (
+                        "profile input: mechanisms are capture-global, without caller, "
+                        "usage-edge or key linkage"
+                    ),
+                    "p11scope:completeness": "PARTIAL",
+                    "p11scope:providers": "1",
+                    "p11scope:algorithms": "1",
+                    "p11scope:applications": "0",
+                    "p11scope:keys": "0",
+                    "p11scope:object_observations": "absent",
+                    "p11scope:established_source_query": "0",
+                    "p11scope:established_source_creation_success": "0",
+                    "p11scope:established_source_unrecorded": "0",
+                    "p11scope:callers_unknown_exe": "0",
+                    "p11scope:mechanisms_unnamed": "1",
+                    "p11scope:mechanisms_unknown_primitive": "1",
+                    "p11scope:keys_unknown_size": "0",
+                    "p11scope:keys_unknown_type": "0",
+                }
+                document = UpgradeGate6Harness.cbom(properties)
+                self.assertEqual(validation.cbom_profile_errors(document, profile), [])
+                smuggled = copy.deepcopy(document)
+                smuggled["metadata"]["properties"].append(
+                    {"name": "p11scope:scope", "value": scope}
+                )
+                errors = validation.cbom_profile_errors(smuggled, profile)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("cbom property 'p11scope:scope'", errors[0])
+                self.assertNotIn(scope, errors[0])
+
+    def test_profile_cbom_non_enum_scope_stays_undeclared(self):
+        validation = self.gate6.artifact_validation
+        cells = ["forged", "", "PID", "System", 123, None, "pid\x1b[31m"]
+        for scope in cells:
+            with self.subTest(scope=scope):
+                profile, document = self.profile_scope_case(scope, declared=False)
+                self.assertEqual(validation.cbom_profile_errors(document, profile), [])
+        for scope in ("forged", "PID"):
+            with self.subTest(smuggled=scope):
+                profile, document = self.profile_scope_case(scope, declared=False)
+                document["metadata"]["properties"].append(
+                    {"name": "p11scope:scope", "value": scope}
+                )
+                errors = validation.cbom_profile_errors(document, profile)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("cbom property 'p11scope:scope'", errors[0])
+                self.assertNotIn(scope, errors[0])
+
+    def test_profile_cbom_missing_capture_demands_no_scope(self):
+        validation = self.gate6.artifact_validation
+        profile = {
+            "schema": "p11scope/observed-profile/v3",
+            "evidence": {"completeness": "COMPLETE"},
+            "mechanisms": [{"mechanism": 592, "name": "CKM_SHA256"}],
+        }
+        properties = {
+            "p11scope:source_schema": "p11scope/observed-profile/v3",
+            "p11scope:window": "",
+            "p11scope:profile_note": (
+                "profile input: mechanisms are capture-global, without caller, "
+                "usage-edge or key linkage"
+            ),
+            "p11scope:completeness": "COMPLETE",
+            "p11scope:providers": "0",
+            "p11scope:algorithms": "1",
+            "p11scope:applications": "0",
+            "p11scope:keys": "0",
+            "p11scope:object_observations": "absent",
+            "p11scope:established_source_query": "0",
+            "p11scope:established_source_creation_success": "0",
+            "p11scope:established_source_unrecorded": "0",
+            "p11scope:callers_unknown_exe": "0",
+            "p11scope:mechanisms_unnamed": "1",
+            "p11scope:mechanisms_unknown_primitive": "1",
+            "p11scope:keys_unknown_size": "0",
+            "p11scope:keys_unknown_type": "0",
+        }
+        document = UpgradeGate6Harness.cbom(properties)
+        errors = validation.cbom_profile_errors(document, profile)
+        self.assertTrue(
+            all("p11scope:scope" not in error for error in errors),
+            f"no scope demand without capture: {errors}",
+        )
+        self.assertIn(
+            "cbom positive payload: fewer than one typed providers component", errors
+        )
 
 
 class UpgradeTestPackageTests(unittest.TestCase):

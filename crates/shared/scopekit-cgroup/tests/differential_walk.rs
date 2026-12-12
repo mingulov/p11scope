@@ -319,16 +319,19 @@ fn make_control(spec: &[(String, String)]) -> CollectionControl {
             // live clock, then it flips past the deadline. Both sides
             // build the same deterministic clock from the spec, so the
             // flip lands after each side's own Nth check.
-            let n: usize = other["expire-after:".len()..].parse().expect("expire-after count");
+            let n: usize = other["expire-after:".len()..]
+                .parse()
+                .expect("expire-after count");
             let start = Instant::now();
             let seen = Arc::new(AtomicUsize::new(0));
-            CollectionControl::with_clock(
-                Some(start + Duration::from_secs(60)),
-                move || {
-                    let prior = seen.fetch_add(1, Ordering::Relaxed);
-                    if prior < n { start } else { start + Duration::from_secs(120) }
-                },
-            )
+            CollectionControl::with_clock(Some(start + Duration::from_secs(60)), move || {
+                let prior = seen.fetch_add(1, Ordering::Relaxed);
+                if prior < n {
+                    start
+                } else {
+                    start + Duration::from_secs(120)
+                }
+            })
         }
         other => panic!("bad ctl {other:?}"),
     }

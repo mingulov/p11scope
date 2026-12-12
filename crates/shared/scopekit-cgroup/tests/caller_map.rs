@@ -20,9 +20,9 @@
 mod resolve;
 
 use resolve::{
-    ResolvedFile, ResolvedItem, base_file_text, base_path_exists, base_rs_files,
-    extract_base_tree, is_strict_ancestor, resolve_file, resolve_file_fast, resolve_path,
-    top_level_public, workspace_root,
+    ResolvedFile, ResolvedItem, base_file_text, base_path_exists, base_rs_files, extract_base_tree,
+    is_strict_ancestor, resolve_file, resolve_file_fast, resolve_path, top_level_public,
+    workspace_root,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -33,13 +33,17 @@ fn crate_docs(crate_dir: &Path) -> Vec<(String, String)> {
     let mut docs = Vec::new();
     let mut names: Vec<String> = std::fs::read_dir(crate_dir)
         .expect("read crate dir")
-        .map(|e| e.expect("dir entry").file_name().to_string_lossy().into_owned())
+        .map(|e| {
+            e.expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
         .filter(|n| n.ends_with(".md"))
         .collect();
     names.sort();
     for name in names {
-        let text =
-            std::fs::read_to_string(crate_dir.join(&name)).expect("read crate doc");
+        let text = std::fs::read_to_string(crate_dir.join(&name)).expect("read crate doc");
         docs.push((name, text));
     }
     docs
@@ -91,8 +95,7 @@ fn parse_fences(docs: &[(String, String)]) -> Result<Vec<Row>, Vec<String>> {
                 ));
                 continue;
             }
-            let (file, path, sha, claims, role) =
-                (cols[0], cols[1], cols[2], cols[3], cols[4]);
+            let (file, path, sha, claims, role) = (cols[0], cols[1], cols[2], cols[3], cols[4]);
             if file.is_empty() || file.chars().any(char::is_whitespace) {
                 errors.push(format!("{doc}:{line_no}: bad file cell {file:?}"));
             }
@@ -100,7 +103,9 @@ fn parse_fences(docs: &[(String, String)]) -> Result<Vec<Row>, Vec<String>> {
                 errors.push(format!("{doc}:{line_no}: bad item cell {path:?}"));
             }
             if sha.len() != 64
-                || !sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || !sha
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             {
                 errors.push(format!("{doc}:{line_no}: bad sha cell {sha:?}"));
             }
@@ -111,9 +116,7 @@ fn parse_fences(docs: &[(String, String)]) -> Result<Vec<Row>, Vec<String>> {
             if claims != "-" {
                 for claim in claims.split(',') {
                     if !is_name(claim) {
-                        errors.push(format!(
-                            "{doc}:{line_no}: bad claim cell {claims:?}"
-                        ));
+                        errors.push(format!("{doc}:{line_no}: bad claim cell {claims:?}"));
                     } else {
                         parsed.push(claim.to_owned());
                     }
@@ -134,14 +137,16 @@ fn parse_fences(docs: &[(String, String)]) -> Result<Vec<Row>, Vec<String>> {
             errors.push(format!("{doc}: unterminated ```items fence"));
         }
     }
-    if errors.is_empty() { Ok(rows) } else { Err(errors) }
+    if errors.is_empty() {
+        Ok(rows)
+    } else {
+        Err(errors)
+    }
 }
 
 fn is_name(word: &str) -> bool {
     !word.is_empty()
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && !word.bytes().next().is_some_and(|b| b.is_ascii_digit())
 }
 
@@ -321,10 +326,7 @@ struct Hit {
 /// Collect hits for `names` over file texts. Pure over text input
 /// (the real test feeds the base tree; negatives feed snippets). A
 /// file that fails to parse REDs loudly — never skipped silently.
-fn collect_hits(
-    files: &[(String, String)],
-    names: &BTreeSet<String>,
-) -> (Vec<Hit>, Vec<String>) {
+fn collect_hits(files: &[(String, String)], names: &BTreeSet<String>) -> (Vec<Hit>, Vec<String>) {
     let mut hits = Vec::new();
     let mut failures = Vec::new();
     for (file, text) in files {
@@ -433,10 +435,7 @@ fn cover_failures(
     failures
 }
 
-fn is_test_module_row(
-    resolved: &BTreeMap<(String, String), ResolvedItem>,
-    row: &Row,
-) -> bool {
+fn is_test_module_row(resolved: &BTreeMap<(String, String), ResolvedItem>, row: &Row) -> bool {
     resolved
         .get(&(row.file.clone(), row.path.clone()))
         .is_some_and(|item| item.kind == "mod" && item.test_context)
@@ -593,7 +592,9 @@ fn path_failures(root: &Path, crate_dir: &Path, docs: &[(String, String)]) -> Ve
                 || crate_dir.join(&span).exists()
                 || root.join(&span).exists();
             if !exists {
-                failures.push(format!("{doc}: `{span}` names nothing (base, root or crate)"));
+                failures.push(format!(
+                    "{doc}: `{span}` names nothing (base, root or crate)"
+                ));
             }
         }
     }
@@ -637,8 +638,7 @@ const WHOLE_FILES: &[&str] = &[
 /// Anything else is fail-closed.
 fn enumerate_mirror_items(text: &str) -> Result<Vec<(String, String)>, String> {
     let parsed = resolve_file(text)?;
-    let file: syn::File =
-        syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
+    let file: syn::File = syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
     // Impl blocks name `Type::impl` when unique, `Type::impl[i]` in file
     // order when several share a type.
     let mut impl_seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -684,8 +684,7 @@ fn enumerate_mirror_items(text: &str) -> Result<Vec<(String, String)>, String> {
             }
             _ => raw,
         };
-        let found =
-            resolve_path(&parsed, &name).map_err(|e| format!("{name}: {e}"))?;
+        let found = resolve_path(&parsed, &name).map_err(|e| format!("{name}: {e}"))?;
         if found.test_context {
             continue;
         }
@@ -694,8 +693,7 @@ fn enumerate_mirror_items(text: &str) -> Result<Vec<(String, String)>, String> {
         if let syn::Item::Enum(en) = item {
             for variant in &en.variants {
                 let vpath = format!("{name}::{}", variant.ident);
-                let found = resolve_path(&parsed, &vpath)
-                    .map_err(|e| format!("{vpath}: {e}"))?;
+                let found = resolve_path(&parsed, &vpath).map_err(|e| format!("{vpath}: {e}"))?;
                 out.push((vpath, found.sha256.clone()));
             }
         }
@@ -731,11 +729,7 @@ fn check_mirror_file(failures: &mut Vec<String>, rows: &[Row], file: &str, text:
 /// proved to cover exactly whole items (a cut through an item breaks
 /// parsing or the comparison). Lines stay the mechanical extraction;
 /// items are the verified contract.
-fn mirrors_complete_failures(
-    root: &Path,
-    rows: &[Row],
-    spans: &[(usize, usize)],
-) -> Vec<String> {
+fn mirrors_complete_failures(root: &Path, rows: &[Row], spans: &[(usize, usize)]) -> Vec<String> {
     let mut failures = Vec::new();
     for file in WHOLE_FILES {
         match base_file_text(root, file) {
@@ -795,7 +789,11 @@ fn rows_resolve_and_match() {
     let (_docs, rows) = load_rows();
     let root = workspace_root();
     let (_resolved, failures) = verify_forward(&root, &rows);
-    assert!(failures.is_empty(), "forward failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "forward failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -803,7 +801,11 @@ fn reverse_coverage_closed() {
     let (_docs, rows) = load_rows();
     let root = workspace_root();
     let (resolved, forward) = verify_forward(&root, &rows);
-    assert!(forward.is_empty(), "forward failures:\n{}", forward.join("\n"));
+    assert!(
+        forward.is_empty(),
+        "forward failures:\n{}",
+        forward.join("\n")
+    );
     let mut names = mirrors_top_names(&rows);
     assert!(!names.is_empty(), "MIRRORS fence holds no names");
     // Private helpers cannot be named cross-file: intersect with the
@@ -827,7 +829,11 @@ fn reverse_coverage_closed() {
     assert!(!files.is_empty(), "base tree walk found no files");
     let (hits, mut failures) = collect_hits(&files, &names);
     failures.extend(cover_failures(&rows, &resolved, &hits));
-    assert!(failures.is_empty(), "reverse failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "reverse failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -835,7 +841,11 @@ fn prose_mentions_covered() {
     let (docs, rows) = load_rows();
     let names = mirrors_all_names(&rows);
     let failures = mention_failures(&docs, &rows, &names);
-    assert!(failures.is_empty(), "mention failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "mention failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -843,7 +853,11 @@ fn doc_paths_exist() {
     let (docs, _rows) = load_rows();
     let root = workspace_root();
     let failures = path_failures(&root, &crate_dir(), &docs);
-    assert!(failures.is_empty(), "path failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "path failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// Oracle cut drift check, pure over the build text so the sweep
@@ -872,14 +886,22 @@ fn mirrors_complete() {
     let (_docs, rows) = load_rows();
     let root = workspace_root();
     let failures = mirrors_complete_failures(&root, &rows, ORACLE_SPANS);
-    assert!(failures.is_empty(), "completeness failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "completeness failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
 fn row_counts_pinned() {
     let (_docs, rows) = load_rows();
     let failures = count_failures(&rows, EXPECTED_COUNTS);
-    assert!(failures.is_empty(), "count failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "count failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -911,10 +933,20 @@ const ZERO_SHA: &str = "00000000000000000000000000000000000000000000000000000000
 #[test]
 fn negative_phantom_file() {
     let root = workspace_root();
-    let rows = vec![planted_row("CALLERS.md", "src/nope.rs", "foo", ZERO_SHA, &["Bar"])];
+    let rows = vec![planted_row(
+        "CALLERS.md",
+        "src/nope.rs",
+        "foo",
+        ZERO_SHA,
+        &["Bar"],
+    )];
     let (_resolved, failures) = verify_forward(&root, &rows);
     assert_eq!(failures.len(), 1, "want exactly the phantom: {failures:?}");
-    assert!(failures[0].contains("phantom file"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("phantom file"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -929,21 +961,26 @@ fn negative_phantom_item() {
     )];
     let (_resolved, failures) = verify_forward(&root, &rows);
     assert_eq!(failures.len(), 1, "want exactly the phantom: {failures:?}");
-    assert!(failures[0].contains("zero matches"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("zero matches"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
 fn negative_ambiguous_item() {
-    let parsed = resolve_file("#[cfg(a)] fn twin() {}\n#[cfg(b)] fn twin() {}\n")
-        .expect("snippet parses");
+    let parsed =
+        resolve_file("#[cfg(a)] fn twin() {}\n#[cfg(b)] fn twin() {}\n").expect("snippet parses");
     let error = resolve_path(&parsed, "twin").expect_err("twins must be ambiguous");
     assert!(error.contains("2 matches"), "wrong error: {error}");
 }
 
 #[test]
 fn negative_impl_ordinal() {
-    let parsed = resolve_file("struct T;\nimpl T {\n fn a(&self) {}\n}\nimpl T {\n fn b(&self) {}\n}\n")
-        .expect("snippet parses");
+    let parsed =
+        resolve_file("struct T;\nimpl T {\n fn a(&self) {}\n}\nimpl T {\n fn b(&self) {}\n}\n")
+            .expect("snippet parses");
     let err = resolve_path(&parsed, "T::impl").expect_err("two impls are ambiguous");
     assert!(err.contains("2 matches"), "wrong error: {err}");
     let first = resolve_path(&parsed, "T::impl[0]").expect("ordinal 0");
@@ -974,7 +1011,13 @@ fn negative_twin_method_ordinal() {
         path: "T::from".to_owned(),
         name: "A".to_owned(),
     };
-    let row = planted_row("CALLERS.md", "src/snippet.rs", "T::from[0]", ZERO_SHA, &["A"]);
+    let row = planted_row(
+        "CALLERS.md",
+        "src/snippet.rs",
+        "T::from[0]",
+        ZERO_SHA,
+        &["A"],
+    );
     let mut resolved = BTreeMap::new();
     resolved.insert(
         ("src/snippet.rs".to_owned(), "T::from[0]".to_owned()),
@@ -991,10 +1034,20 @@ fn negative_wrong_sha() {
     let item = resolve_path(&parsed, "parse_cgroup_membership").expect("real item");
     let mut bad = item.sha256.clone();
     bad.replace_range(0..1, if bad.starts_with('0') { "1" } else { "0" });
-    let row = planted_row("MIRRORS.md", "src/caller_metadata.rs", "parse_cgroup_membership", &bad, &[]);
+    let row = planted_row(
+        "MIRRORS.md",
+        "src/caller_metadata.rs",
+        "parse_cgroup_membership",
+        &bad,
+        &[],
+    );
     let failures = check_row_rules(&row, item);
     assert_eq!(failures.len(), 1, "want exactly the drift: {failures:?}");
-    assert!(failures[0].contains("sha drift"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("sha drift"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1002,8 +1055,16 @@ fn negative_callers_requires_claim() {
     let row = planted_row("CALLERS.md", "src/x.rs", "user", ZERO_SHA, &[]);
     let item = planted_item(ZERO_SHA, "fn", false, &["Ported"]);
     let failures = check_row_rules(&row, &item);
-    assert_eq!(failures.len(), 1, "want exactly the claim rule: {failures:?}");
-    assert!(failures[0].contains("must claim"), "wrong error: {}", failures[0]);
+    assert_eq!(
+        failures.len(),
+        1,
+        "want exactly the claim rule: {failures:?}"
+    );
+    assert!(
+        failures[0].contains("must claim"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1011,8 +1072,16 @@ fn negative_bad_claim() {
     let row = planted_row("MIRRORS.md", "src/x.rs", "user", ZERO_SHA, &["NopeMissing"]);
     let item = planted_item(ZERO_SHA, "fn", false, &["Ported"]);
     let failures = check_row_rules(&row, &item);
-    assert_eq!(failures.len(), 1, "want exactly the claim rule: {failures:?}");
-    assert!(failures[0].contains("names no ident"), "wrong error: {}", failures[0]);
+    assert_eq!(
+        failures.len(),
+        1,
+        "want exactly the claim rule: {failures:?}"
+    );
+    assert!(
+        failures[0].contains("names no ident"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1030,7 +1099,7 @@ fn negative_nontest_mod_row_covers_exact_only() {
         path: "helpers".to_owned(),
         name: "Ported".to_owned(),
     };
-    assert!(cover_failures(&[row.clone()], &resolved, &[own]).is_empty());
+    assert!(cover_failures(std::slice::from_ref(&row), &resolved, &[own]).is_empty());
     let inner = Hit {
         file: "src/x.rs".to_owned(),
         path: "helpers::user".to_owned(),
@@ -1038,7 +1107,11 @@ fn negative_nontest_mod_row_covers_exact_only() {
     };
     let cover = cover_failures(&[row], &resolved, &[inner]);
     assert_eq!(cover.len(), 1, "descendant must stay uncovered: {cover:?}");
-    assert!(cover[0].contains("uncovered use"), "wrong error: {}", cover[0]);
+    assert!(
+        cover[0].contains("uncovered use"),
+        "wrong error: {}",
+        cover[0]
+    );
 }
 
 #[test]
@@ -1064,7 +1137,11 @@ fn negative_uncovered_hit() {
     let resolved = BTreeMap::new();
     let cover = cover_failures(&[], &resolved, &hits);
     assert_eq!(cover.len(), 1, "want exactly uncovered: {cover:?}");
-    assert!(cover[0].contains("uncovered use"), "wrong error: {}", cover[0]);
+    assert!(
+        cover[0].contains("uncovered use"),
+        "wrong error: {}",
+        cover[0]
+    );
 }
 
 #[test]
@@ -1130,19 +1207,35 @@ fn negative_tripwire_fires_on_gap() {
 
 #[test]
 fn negative_mention_without_row() {
-    let docs = vec![("X.md".to_owned(), "uses `CollectionControl` today\n".to_owned())];
+    let docs = vec![(
+        "X.md".to_owned(),
+        "uses `CollectionControl` today\n".to_owned(),
+    )];
     let names: BTreeSet<String> = ["CollectionControl".to_owned()].into_iter().collect();
     let failures = mention_failures(&docs, &[], &names);
     assert_eq!(failures.len(), 1, "want exactly the mention: {failures:?}");
-    assert!(failures[0].contains("no fence row"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("no fence row"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
 fn negative_mention_covered_by_claim() {
     // Positive control: the name in claims covers the mention.
-    let docs = vec![("X.md".to_owned(), "uses `CollectionControl` today\n".to_owned())];
+    let docs = vec![(
+        "X.md".to_owned(),
+        "uses `CollectionControl` today\n".to_owned(),
+    )];
     let names: BTreeSet<String> = ["CollectionControl".to_owned()].into_iter().collect();
-    let rows = vec![planted_row("X.md", "src/y.rs", "user", ZERO_SHA, &["CollectionControl"])];
+    let rows = vec![planted_row(
+        "X.md",
+        "src/y.rs",
+        "user",
+        ZERO_SHA,
+        &["CollectionControl"],
+    )];
     assert!(mention_failures(&docs, &rows, &names).is_empty());
 }
 
@@ -1152,7 +1245,11 @@ fn negative_missing_path() {
     let docs = vec![("X.md".to_owned(), "see `src/nope.rs` here\n".to_owned())];
     let failures = path_failures(&root, &crate_dir(), &docs);
     assert_eq!(failures.len(), 1, "want exactly the path: {failures:?}");
-    assert!(failures[0].contains("names nothing"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("names nothing"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1161,7 +1258,11 @@ fn negative_line_pin() {
     let docs = vec![("X.md".to_owned(), "see `src/x.rs:12` here\n".to_owned())];
     let failures = path_failures(&root, &crate_dir(), &docs);
     assert_eq!(failures.len(), 1, "want exactly the pin: {failures:?}");
-    assert!(failures[0].contains("line pin"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("line pin"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1170,7 +1271,11 @@ fn negative_ellipsis_path() {
     let docs = vec![("X.md".to_owned(), "see `a/.../b.rs` here\n".to_owned())];
     let failures = path_failures(&root, &crate_dir(), &docs);
     assert_eq!(failures.len(), 1, "want exactly the ellipsis: {failures:?}");
-    assert!(failures[0].contains("unresolvable"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("unresolvable"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1193,7 +1298,11 @@ fn negative_span_dropped() {
     let (_docs, rows) = load_rows();
     let root = workspace_root();
     let failures = mirrors_complete_failures(&root, &rows, &[(13, 259)]);
-    assert_eq!(failures.len(), 1, "want exactly the comparison: {failures:?}");
+    assert_eq!(
+        failures.len(),
+        1,
+        "want exactly the comparison: {failures:?}"
+    );
     assert!(
         failures[0].contains("span enumeration differs"),
         "wrong error: {}",
@@ -1222,10 +1331,17 @@ fn negative_count_mismatch() {
 
 #[test]
 fn negative_malformed_fence_row() {
-    let docs = vec![("X.md".to_owned(), "```items\nonly-two\tcols\n```\n".to_owned())];
+    let docs = vec![(
+        "X.md".to_owned(),
+        "```items\nonly-two\tcols\n```\n".to_owned(),
+    )];
     let errors = parse_fences(&docs).expect_err("malformed row must RED");
     assert_eq!(errors.len(), 1, "want exactly the format: {errors:?}");
-    assert!(errors[0].contains("5 tab columns"), "wrong error: {}", errors[0]);
+    assert!(
+        errors[0].contains("5 tab columns"),
+        "wrong error: {}",
+        errors[0]
+    );
 }
 
 #[test]
@@ -1257,7 +1373,11 @@ fn negative_bad_claim_cell() {
         format!("```items\nsrc/x.rs\tuser\t{ZERO_SHA}\t9bad\trole\n```\n"),
     )];
     let errors = parse_fences(&docs).expect_err("bad claim must RED");
-    assert_eq!(errors.len(), 2, "want the cell and empty-list errors: {errors:?}");
+    assert_eq!(
+        errors.len(),
+        2,
+        "want the cell and empty-list errors: {errors:?}"
+    );
     assert!(errors.iter().all(|e| e.contains("bad claim")));
 }
 
@@ -1310,17 +1430,25 @@ fn negative_defining_file_skipped() {
 
 #[test]
 fn negative_nested_fence() {
-    let docs =
-        vec![("X.md".to_owned(), "```items\n```items\n```\n".to_owned())];
+    let docs = vec![("X.md".to_owned(), "```items\n```items\n```\n".to_owned())];
     let errors = parse_fences(&docs).expect_err("nested fence must RED");
-    assert!(errors.iter().any(|e| e.contains("nested")), "want nested: {errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("nested")),
+        "want nested: {errors:?}"
+    );
 }
 
 #[test]
 fn negative_unterminated_fence() {
-    let docs = vec![("X.md".to_owned(), "```items\nsrc/x.rs\ta\tb\tc\td\n".to_owned())];
+    let docs = vec![(
+        "X.md".to_owned(),
+        "```items\nsrc/x.rs\ta\tb\tc\td\n".to_owned(),
+    )];
     let errors = parse_fences(&docs).expect_err("unterminated fence must RED");
-    assert!(errors.iter().any(|e| e.contains("unterminated")), "want open: {errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("unterminated")),
+        "want open: {errors:?}"
+    );
 }
 
 #[test]
@@ -1328,27 +1456,53 @@ fn negative_tripwire_wiring_reports_gap() {
     // A planted attribution gap (real tokens, empty attribution) must
     // fire through the wiring, not just the pure predicate.
     let text = "fn user() {\n let control = CollectionControl::new();\n}\n";
-    let resolved = ResolvedFile { items: BTreeMap::new(), use_idents: BTreeSet::new() };
+    let resolved = ResolvedFile {
+        items: BTreeMap::new(),
+        use_idents: BTreeSet::new(),
+    };
     let failures = tripwire_failures("src/snippet.rs", text, &resolved);
     assert_eq!(failures.len(), 1, "want exactly the tripwire: {failures:?}");
-    assert!(failures[0].contains("tripwire fired"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("tripwire fired"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
 fn negative_oracle_cut_drifted() {
     let build = "const SPANS: &[(usize, usize)] = &[(13, 259)];\n";
     let missing = oracle_cuts_present(build, ORACLE_SPANS);
-    assert_eq!(missing.len(), 1, "want exactly the drifted span: {missing:?}");
-    assert!(missing[0].contains("424-671"), "wrong error: {}", missing[0]);
+    assert_eq!(
+        missing.len(),
+        1,
+        "want exactly the drifted span: {missing:?}"
+    );
+    assert!(
+        missing[0].contains("424-671"),
+        "wrong error: {}",
+        missing[0]
+    );
 }
 
 #[test]
 fn negative_unclosed_backtick() {
-    let docs = vec![("X.md".to_owned(), "uses `CollectionControl today\n".to_owned())];
+    let docs = vec![(
+        "X.md".to_owned(),
+        "uses `CollectionControl today\n".to_owned(),
+    )];
     let names: BTreeSet<String> = ["CollectionControl".to_owned()].into_iter().collect();
     let failures = mention_failures(&docs, &[], &names);
-    assert_eq!(failures.len(), 1, "want exactly the unclosed run: {failures:?}");
-    assert!(failures[0].contains("unclosed"), "wrong error: {}", failures[0]);
+    assert_eq!(
+        failures.len(),
+        1,
+        "want exactly the unclosed run: {failures:?}"
+    );
+    assert!(
+        failures[0].contains("unclosed"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1357,7 +1511,11 @@ fn negative_unterminated_code_fence() {
     let root = workspace_root();
     let failures = path_failures(&root, &crate_dir(), &docs);
     assert_eq!(failures.len(), 1, "want exactly the fence: {failures:?}");
-    assert!(failures[0].contains("unterminated"), "wrong error: {}", failures[0]);
+    assert!(
+        failures[0].contains("unterminated"),
+        "wrong error: {}",
+        failures[0]
+    );
 }
 
 #[test]
@@ -1374,8 +1532,7 @@ fn unit_top_level_public_forms() {
         "pub struct A;\npub(crate) struct B;\npub(super) struct C;\nstruct D;\n",
     )
     .expect("snippet parses");
-    let names: BTreeSet<String> =
-        ["A", "B", "C"].into_iter().map(str::to_owned).collect();
+    let names: BTreeSet<String> = ["A", "B", "C"].into_iter().map(str::to_owned).collect();
     assert_eq!(found, names);
 }
 
@@ -1391,8 +1548,14 @@ fn unit_strict_ancestor() {
 
 #[test]
 fn unit_span_names() {
-    assert_eq!(span_names("CollectionControl"), vec!["CollectionControl".to_owned()]);
-    assert_eq!(span_names("Type::method"), vec!["Type".to_owned(), "method".to_owned()]);
+    assert_eq!(
+        span_names("CollectionControl"),
+        vec!["CollectionControl".to_owned()]
+    );
+    assert_eq!(
+        span_names("Type::method"),
+        vec!["Type".to_owned(), "method".to_owned()]
+    );
     assert_eq!(span_names("answer()"), vec!["answer".to_owned()]);
     assert!(span_names("16 KiB").is_empty());
     assert!(span_names("a/b").is_empty());

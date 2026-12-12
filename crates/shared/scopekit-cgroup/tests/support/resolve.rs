@@ -203,12 +203,12 @@ struct Collector {
 /// as AST ident nodes, so both sides of the attribution tripwire must
 /// agree to ignore them. No ported item is named like one.
 const RUST_KEYWORDS: &[&str] = &[
-    "_", "as", "async", "auto", "await", "become", "box", "break", "catch", "const",
-    "continue", "crate", "default", "do", "dyn", "else", "enum", "extern", "false",
-    "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match",
-    "mod", "move", "mut", "override", "priv", "pub", "raw", "ref", "return", "safe",
-    "self", "Self", "static", "struct", "super", "trait", "true", "try", "type",
-    "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+    "_", "as", "async", "auto", "await", "become", "box", "break", "catch", "const", "continue",
+    "crate", "default", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for",
+    "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override",
+    "priv", "pub", "raw", "ref", "return", "safe", "self", "Self", "static", "struct", "super",
+    "trait", "true", "try", "type", "typeof", "union", "unsafe", "unsized", "use", "virtual",
+    "where", "while", "yield",
 ];
 
 fn is_significant(name: &str) -> bool {
@@ -616,8 +616,7 @@ pub fn resolve_file_fast(text: &str) -> Result<ResolvedFile, String> {
 }
 
 fn resolve_file_inner(text: &str, hash: bool) -> Result<ResolvedFile, String> {
-    let file: syn::File =
-        syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
+    let file: syn::File = syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
     let mut collector = Collector {
         stack: Vec::new(),
         test_stack: Vec::new(),
@@ -637,8 +636,7 @@ fn resolve_file_inner(text: &str, hash: bool) -> Result<ResolvedFile, String> {
 /// side: file-level inner attributes excluded — they can only name
 /// lints, never ported items).
 pub fn item_token_idents(text: &str) -> Result<BTreeSet<String>, String> {
-    let file: syn::File =
-        syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
+    let file: syn::File = syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
     let mut out = BTreeSet::new();
     for item in &file.items {
         out.extend(stream_idents(&item.to_token_stream()));
@@ -665,10 +663,7 @@ fn split_ordinal(path: &str) -> Option<(&str, usize)> {
 /// (multi-impl types, twin methods, twin cfgs), trailing `()`
 /// restricts to fns/methods) against one parsed file. Exactly one
 /// match or an explicit RED.
-pub fn resolve_path<'f>(
-    file: &'f ResolvedFile,
-    path: &str,
-) -> Result<&'f ResolvedItem, String> {
+pub fn resolve_path<'f>(file: &'f ResolvedFile, path: &str) -> Result<&'f ResolvedItem, String> {
     fn is_fn(kind: &str) -> bool {
         kind == "fn" || kind == "method" || kind == "trait-fn"
     }
@@ -712,8 +707,7 @@ pub fn resolve_path<'f>(
 /// another file, so any cross-file hit on a private name is a
 /// coincidental same-named item by construction.
 pub fn top_level_public(text: &str) -> Result<BTreeSet<String>, String> {
-    let file: syn::File =
-        syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
+    let file: syn::File = syn::parse_file(text).map_err(|e| format!("syn parse failed: {e}"))?;
     let mut out = BTreeSet::new();
     for item in &file.items {
         let (vis, name) = match item {

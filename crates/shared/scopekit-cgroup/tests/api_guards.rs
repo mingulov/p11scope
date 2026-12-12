@@ -90,7 +90,7 @@ fn corpora_are_well_formed_unique_and_counted() {
 
     let walk = corpus_cases(include_str!("corpus/walk_trees.txt"), 't');
     assert_unique(&walk, 't');
-    assert_eq!(walk.len(), 50, "walk vector count");
+    assert_eq!(walk.len(), 52, "walk vector count");
     for (case, _, recorded) in &walk {
         for token in ["p=", "u=", "un=", "treesh=", "files="] {
             assert!(recorded.contains(token), "walk [{case}]: missing {token}");
@@ -233,6 +233,19 @@ fn control_operator_source_latches_and_fork_drops_only_the_deadline() {
     assert_eq!(worker.check(), Ok(()), "run latch does not reach the fork");
     source.store(1, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(worker.check(), Err(CollectionStop::OperatorStop));
+}
+
+#[test]
+fn control_deadline_fires_at_exact_equality() {
+    // The gate is `now >= deadline`: a clock reading exactly the deadline
+    // refuses. Pinned with an injected clock (wall time cannot hit this).
+    let tick = Instant::now();
+    let control = CollectionControl::with_clock(Some(tick), move || tick);
+    assert_eq!(control.check(), Err(CollectionStop::Deadline));
+    let before = CollectionControl::with_clock(Some(tick), move || {
+        tick - Duration::from_nanos(1)
+    });
+    assert_eq!(before.check(), Ok(()));
 }
 
 #[test]

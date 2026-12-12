@@ -354,7 +354,7 @@ fn walk_corpus_replays_oracle_outcomes() {
         replayed += 1;
     }
     let _ = std::fs::remove_dir_all(&sandbox);
-    assert_eq!(replayed, 50, "every corpus vector must replay");
+    assert_eq!(replayed, 52, "every corpus vector must replay");
 }
 
 fn run_case(case: &str, spec: &[(String, String)], sandbox: &Path, tag: &str) -> String {
@@ -468,6 +468,9 @@ fn run_case(case: &str, spec: &[(String, String)], sandbox: &Path, tag: &str) ->
             }
         }
         apply_mutation(&built.root, mutation);
+        if let Some(second) = spec.iter().find(|(k, _)| k == "smut2").map(|(_, v)| v.as_str()) {
+            apply_mutation(&built.root, second);
+        }
         if sample_budget == "fresh" {
             let sample_limits = spec
                 .iter()

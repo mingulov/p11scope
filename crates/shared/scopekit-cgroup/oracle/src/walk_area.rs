@@ -487,6 +487,11 @@ pub fn run_walk(spec: &[(String, String)], sandbox: &Path, tag: &str) -> String 
             }
         }
         apply_mutation(&built.root, mutation);
+        // A second pre-sample mutation slot (`smut2=`): one mutation cannot
+        // both break a leaf and reshape another for exhaustion.
+        if let Some(second) = spec.iter().find(|(k, _)| k == "smut2").map(|(_, v)| v.as_str()) {
+            apply_mutation(&built.root, second);
+        }
         if sample_budget == "fresh" {
             // `slim=` overrides the sample-phase limits (default: the walk's).
             let sample_limits = spec

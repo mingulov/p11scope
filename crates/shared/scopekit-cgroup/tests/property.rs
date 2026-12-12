@@ -247,6 +247,78 @@ fn sliced_walks_converge_to_the_unbounded_union_and_model() {
 }
 
 #[test]
+fn work_slice_fires_and_resume_converges_on_a_fixed_tree() {
+    // The corpus pins candidate slices exactly but work slices only
+    // behaviorally (per-pass counts are getdents-batch dependent). This test
+    // pins the work-slice MECHANISM on a fixed tree with a wide margin: the
+    // tree costs ~45 units, the quota is 30, and batching varies by single
+    // units — so the first pass must slice, and the resume must converge.
+    let sandbox = tempfile::tempdir().expect("sandbox").keep();
+    let root = sandbox.join("slice");
+    std::fs::create_dir_all(&root).expect("root");
+    for (dir, pid) in [("", 11), ("a", 12), ("b", 13), ("c", 14)] {
+        let dir = root.join(dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("cgroup.procs"), format!("{pid}\n")).expect("members");
+    }
+    let model: BTreeMap<u32, String> =
+        [(11, "."), (12, "a"), (13, "b"), (14, "c")]
+            .into_iter()
+            .map(|(pid, rel)| (pid, rel.to_owned()))
+            .collect();
+    let handle = Arc::new(File::open(&root).expect("open root"));
+    let mut state = CgroupWalkState::default();
+    let mut budget = CgroupWalkBudget::new(CgroupWalkLimits::default());
+    let first = next_candidates(
+        &handle,
+        &mut state,
+        &mut budget,
+        &CollectionControl::new(None),
+        CandidateQuota {
+            candidates: usize::MAX,
+            work_units: 30,
+        },
+    );
+    assert_eq!(
+        first.outcome,
+        CollectionOutcome::Incomplete(
+            scopekit_cgroup::walk::CgroupIncomplete::DiscoverySlice
+        ),
+        "the first pass must hit the work slice, not complete"
+    );
+    let mut union: BTreeMap<u32, String> = BTreeMap::new();
+    for (pid, locator) in &first.candidates {
+        union.insert(*pid, locator_rel(locator));
+    }
+    for _ in 0..50 {
+        let mut budget = CgroupWalkBudget::new(CgroupWalkLimits::default());
+        let batch = next_candidates(
+            &handle,
+            &mut state,
+            &mut budget,
+            &CollectionControl::new(None),
+            CandidateQuota {
+                candidates: usize::MAX,
+                work_units: 30,
+            },
+        );
+        for (pid, locator) in &batch.candidates {
+            union.entry(*pid).or_insert_with(|| locator_rel(locator));
+        }
+        if !matches!(
+            batch.outcome,
+            CollectionOutcome::Incomplete(
+                scopekit_cgroup::walk::CgroupIncomplete::DiscoverySlice
+            )
+        ) {
+            break;
+        }
+    }
+    assert_eq!(union, model, "work-sliced resume must converge");
+    let _ = std::fs::remove_dir_all(&sandbox);
+}
+
+#[test]
 fn tight_random_limits_keep_every_budget_invariant() {
     let sandbox = tempfile::tempdir().expect("sandbox").keep();
     for seed in [3u64, 11, 777] {

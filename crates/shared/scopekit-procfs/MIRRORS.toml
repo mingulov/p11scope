@@ -3,19 +3,22 @@
 #
 # Mirror contract for `scopekit-procfs`: one row per old item the crate
 # replaces that has a frozen copy. Checked by
-# `scripts/dev/mirror-check.py` (schema 1): the old item and the copy
-# must be token-identical (comments and whitespace removed, visibility
-# ignored), and the rows must equal the CALLERS.md ported-item list
-# both ways. Ported items without rows (no frozen copy yet) fail as
-# missing-row until the lane freezes a verbatim oracle and adds the
-# row; see the mirror-check lane report for that list.
+# `scripts/check-callers.py` §3f (schema 2): a row is anchored only
+# when the named file holds THE item — the old item resolves exactly
+# once in `old_file`, its keyword line equals `old_line`, its kind
+# matches the copy's, and its token stream (comments stripped,
+# visibility dropped, trailing commas normalized) equals the copy's.
+# `old_file` must be product code (no lane, test, or devtools paths).
+# Ported items without rows (no frozen copy yet) fail as missing-row
+# until the lane freezes a verbatim oracle and adds the row; see the
+# mirror-check lane report for that list.
 # (fix5: the 7 RESPELL rows from the mirror lane's patch are resolved:
 # 6 respelled verbatim, 1 (`parse_probed_maps_line`) blocked — the
 # cfg-gated old item cannot be frozen verbatim in this featureless
 # test crate without breaking the build; needs a mirror-lane
 # contract decision. See the row comment.)
 
-schema = 1
+schema = 2
 crate = "scopekit-procfs"
 
 [[mirrors]]
@@ -25,6 +28,7 @@ crate = "scopekit-procfs"
 # (recorded-row conversion or cfg normalization exemption).
 old_file = "crates/manifest/src/identity.rs"
 item = "parse_probed_maps_line"
+old_line = 803
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::parse_probed_maps_line"
 state = "blocked"
@@ -32,6 +36,7 @@ state = "blocked"
 [[mirrors]]
 old_file = "crates/manifest/src/maps.rs"
 item = "mapped_path"
+old_line = 293
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::mapped_path"
 state = "mirrored"
@@ -39,6 +44,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "crates/manifest/src/maps.rs"
 item = "parse_maps"
+old_line = 82
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::parse_maps"
 state = "mirrored"
@@ -46,6 +52,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "mount_super_options"
+old_line = 57
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::mount_super_options"
 deltas = ["F1"]
@@ -54,6 +61,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "mount_super_options_for_tmpfs_device"
+old_line = 21
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::mount_super_options_for_tmpfs_device"
 state = "mirrored"
@@ -61,6 +69,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/identity/file_proofs_mounts.rs"
 item = "tmpfs_row_super_options_for_device"
+old_line = 35
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::tmpfs_row_super_options_for_device"
 state = "mirrored"
@@ -68,6 +77,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/pause.rs"
 item = "parse_task_start"
+old_line = 3522
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_task_start"
 state = "mirrored"
@@ -75,6 +85,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/pause.rs"
 item = "parse_task_state"
+old_line = 3400
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_task_state"
 state = "mirrored"
@@ -82,6 +93,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_CEILING_REASON"
+old_line = 30
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MAPS_CEILING_REASON"
 state = "mirrored"
@@ -89,6 +101,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_ENTRY_CEILING_REASON"
+old_line = 33
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MAPS_ENTRY_CEILING_REASON"
 state = "mirrored"
@@ -96,6 +109,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAX_MOUNTINFO_BYTES"
+old_line = 13
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MAX_MOUNTINFO_BYTES"
 state = "mirrored"
@@ -103,6 +117,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MAX_MOUNTINFO_ENTRIES"
+old_line = 15
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIES"
 state = "mirrored"
@@ -110,6 +125,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_BYTE_STRIDE"
+old_line = 28
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_BYTE_STRIDE"
 state = "mirrored"
@@ -117,6 +133,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_CEILING_REASON"
+old_line = 36
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_CEILING_REASON"
 state = "mirrored"
@@ -124,6 +141,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_ENTRY_CEILING_REASON"
+old_line = 39
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_ENTRY_CEILING_REASON"
 state = "mirrored"
@@ -131,6 +149,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_STRIDE"
+old_line = 21
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MOUNTINFO_STRIDE"
 state = "mirrored"
@@ -138,6 +157,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MapsReadBudget"
+old_line = 968
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::MapsReadBudget"
 state = "mirrored"
@@ -145,6 +165,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoBound"
+old_line = 244
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoBound"
 state = "mirrored"
@@ -152,6 +173,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoProgress"
+old_line = 184
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoProgress"
 state = "mirrored"
@@ -159,6 +181,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoStep"
+old_line = 227
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoStep"
 deltas = ["D4"]
@@ -167,6 +190,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "MountinfoUtf8"
+old_line = 68
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::MountinfoUtf8"
 state = "mirrored"
@@ -174,6 +198,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "lower_candidates_from_mountinfo"
+old_line = 1075
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::lower_candidates_from_mountinfo"
 state = "mirrored"
@@ -181,6 +206,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "lower_rooted_candidates_from_mountinfo"
+old_line = 1090
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::lower_rooted_candidates_from_mountinfo"
 state = "mirrored"
@@ -188,6 +214,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/acquire.rs"
 item = "mountinfo_stop_parks"
+old_line = 260
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_read::mountinfo_stop_parks"
 state = "mirrored"
@@ -195,6 +222,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "overlay_lowerdirs"
+old_line = 1131
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_lowerdirs"
 state = "mirrored"
@@ -202,6 +230,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "overlay_row_for"
+old_line = 1002
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_row_for"
 state = "mirrored"
@@ -209,6 +238,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "overlay_upperdir"
+old_line = 1119
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::overlay_upperdir"
 state = "mirrored"
@@ -216,6 +246,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "unescape_mountinfo_field"
+old_line = 986
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::unescape_mountinfo_field"
 state = "mirrored"
@@ -223,6 +254,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/discovery/scan/witness.rs"
 item = "upper_rooted_candidate_from_mountinfo"
+old_line = 1175
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::upper_rooted_candidate_from_mountinfo"
 state = "mirrored"
@@ -230,6 +262,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/fanotify.rs"
 item = "unescape_mountinfo"
+old_line = 690
 copy_file = "tests/differential_mountinfo.rs"
 copy_item = "oracle_pure::unescape_mountinfo"
 deltas = ["F2"]
@@ -238,6 +271,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "nspid_field"
+old_line = 178
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::nspid_field"
 state = "mirrored"
@@ -245,6 +279,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "nspid_is_container_init"
+old_line = 197
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::nspid_is_container_init"
 state = "mirrored"
@@ -252,6 +287,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "parse_nspid"
+old_line = 185
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::parse_nspid"
 state = "mirrored"
@@ -259,6 +295,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/pidns.rs"
 item = "parse_pid_ns_link"
+old_line = 83
 copy_file = "tests/differential_misc.rs"
 copy_item = "oracle::parse_pid_ns_link"
 state = "mirrored"
@@ -266,6 +303,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process.rs"
 item = "read_stat_bytes"
+old_line = 2560
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::read_stat_bytes"
 deltas = ["D1"]
@@ -274,6 +312,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process.rs"
 item = "start_time_from_stat"
+old_line = 2762
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::start_time_from_stat"
 state = "mirrored"
@@ -281,6 +320,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_flags_from_stat_text"
+old_line = 2787
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_flags_from_stat_text"
 state = "mirrored"
@@ -288,6 +328,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_pair_from_stat"
+old_line = 2745
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_pair_from_stat"
 state = "mirrored"
@@ -295,6 +336,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_state_is_dead"
+old_line = 2621
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_state_is_dead"
 state = "mirrored"
@@ -302,6 +344,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process.rs"
 item = "stat_state_live_word"
+old_line = 2645
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::stat_state_live_word"
 state = "mirrored"
@@ -309,6 +352,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "MAX_ROW_BYTES"
+old_line = 264
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::MAX_ROW_BYTES"
 state = "mirrored"
@@ -316,6 +360,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "dirent_names"
+old_line = 587
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::dirent_names"
 state = "mirrored"
@@ -323,6 +368,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "find_line"
+old_line = 274
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::find_line"
 state = "mirrored"
@@ -330,6 +376,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/process/metered_io.rs"
 item = "read_record"
+old_line = 336
 copy_file = "tests/differential_metered.rs"
 copy_item = "oracle::read_record"
 state = "mirrored"
@@ -337,6 +384,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_io_bytes"
+old_line = 508
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::parse_io_bytes"
 state = "mirrored"
@@ -344,6 +392,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_stat_cpu_ms"
+old_line = 481
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_stat_cpu_ms"
 state = "mirrored"
@@ -351,6 +400,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_statm_rss_kb"
+old_line = 473
 copy_file = "tests/differential_stat.rs"
 copy_item = "oracle::parse_statm_rss_kb"
 state = "mirrored"
@@ -358,6 +408,7 @@ state = "mirrored"
 [[mirrors]]
 old_file = "src/timing.rs"
 item = "parse_status_hwm_kb"
+old_line = 499
 copy_file = "tests/differential_status.rs"
 copy_item = "oracle::parse_status_hwm_kb"
 state = "mirrored"

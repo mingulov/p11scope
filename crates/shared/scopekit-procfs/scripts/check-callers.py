@@ -87,6 +87,7 @@ in). Both extractor subprocesses are bounded
 output (stable sorts).
 """
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -2293,6 +2294,162 @@ def is_test_file(path):
     return TEST_PATH.search(path) is not None
 
 
+_CHAR_RE = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F]{1,6}\}|x[0-9a-fA-F]{2}|.)|[^'\\])'")
+
+
+def _is_char_start(text, i):
+    r"""True when `text[i]` opens a char literal rather than a lifetime.
+
+    `'x'`, `'\n'`, `'\x7f'`, `'\u{...}'` are chars; `'a`, `'static`
+    are lifetimes (no closing quote after a 1-char or escape body).
+    """
+    return _CHAR_RE.match(text, i) is not None
+
+
+def _lex_raw_string(text, i):
+    """Consume `r"..."`, `r#"..."#`, `br"..."` at `text[i]`; return end."""
+    j = i + (1 if text[i] == "b" else 0)
+    assert text[j] == "r"
+    j += 1
+    hashes = 0
+    while j < len(text) and text[j] == "#":
+        hashes += 1
+        j += 1
+    assert j < len(text) and text[j] == '"'
+    close = '"' + "#" * hashes
+    end = text.find(close, j + 1)
+    return len(text) if end < 0 else end + len(close)
+
+
+def _lex_quoted(text, i, quote='"'):
+    """Consume a `"..."`, `b"..."`, `'...'` or `b'...'` literal; return end."""
+    j = i + (1 if text[i] == "b" else 0)
+    assert text[j] == quote
+    j += 1
+    while j < len(text):
+        if text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == quote:
+            return j + 1
+        j += 1
+    return j
+
+
+def rust_item_tokens(text):
+    """Lex `text` into normalized tokens for item-identity comparison.
+
+    Line and (nested) block comments are removed; string, char, byte,
+    and raw-string literals survive as single opaque tokens so comment
+    markers inside them cannot desynchronize the stream. Visibility
+    (`pub` plus an optional `(...)` scope) is dropped and trailing
+    commas (`,` before `)`, `]`, `}`) are normalized away, so rustfmt
+    rewraps compare equal. Both mirror sides pass through this one
+    function, so every normalization applies symmetrically.
+    """
+    toks = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            i += 1
+            continue
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl + 1
+            continue
+        if c == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth:
+                if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            continue
+        if c == '"' or (c == "b" and nxt == '"'):
+            j = _lex_quoted(text, i)
+            toks.append(text[i:j])
+            i = j
+            continue
+        if (c == "r" and re.match(r"r#*\"", text[i:])) or \
+                (c == "b" and re.match(r"br#*\"", text[i:])):
+            j = _lex_raw_string(text, i)
+            toks.append(text[i:j])
+            i = j
+            continue
+        if c == "'" and _is_char_start(text, i):
+            j = _lex_quoted(text, i, quote="'")
+            toks.append(text[i:j])
+            i = j
+            continue
+        if c == "b" and nxt == "'" and _is_char_start(text, i + 1):
+            j = _lex_quoted(text, i, quote="'")
+            toks.append(text[i:j])
+            i = j
+            continue
+        if c == "r" and nxt == "#" and i + 2 < n and \
+                (text[i + 2] == "_" or text[i + 2].isalpha()):
+            m = re.match(r"r#[A-Za-z_][A-Za-z0-9_]*", text[i:])
+            toks.append(m.group(0))
+            i += len(m.group(0))
+            continue
+        if c == "_" or c.isalpha():
+            m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[i:])
+            toks.append(m.group(0))
+            i += len(m.group(0))
+            continue
+        if c.isdigit():
+            m = re.match(r"[0-9][0-9a-zA-Z_]*"
+                         r"(?:\.[0-9][0-9a-zA-Z_]*)?"
+                         r"(?:[eE][+-]?[0-9][0-9a-zA-Z_]*)?", text[i:])
+            toks.append(m.group(0))
+            i += len(m.group(0))
+            continue
+        toks.append(c)
+        i += 1
+    # Drop visibility (`pub`, `pub(crate)`, `pub(in path)`, ...).
+    novis = []
+    k = 0
+    while k < len(toks):
+        if toks[k] == "pub":
+            k += 1
+            if k < len(toks) and toks[k] == "(":
+                depth = 1
+                k += 1
+                while k < len(toks) and depth:
+                    if toks[k] == "(":
+                        depth += 1
+                    elif toks[k] == ")":
+                        depth -= 1
+                    k += 1
+            continue
+        novis.append(toks[k])
+        k += 1
+    # Drop trailing commas (`,` immediately before a closer).
+    out = []
+    for k, tok in enumerate(novis):
+        if tok == "," and k + 1 < len(novis) and \
+                novis[k + 1] in (")", "]", "}"):
+            continue
+        out.append(tok)
+    return out
+
+
+def token_hash(tokens):
+    """Stable sha256 over a normalized token stream (identity key)."""
+    h = hashlib.sha256()
+    for tok in tokens:
+        h.update(tok.encode("utf-8"))
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
 def in_test_span(spans_by_file, path, lno):
     """Exact-layer test lookup from the extractor's `test_spans`.
     Files without facts fail closed to product (loud via rows)."""
@@ -3888,16 +4045,18 @@ def main():
                      f"at {p}:{lno} (sym `{sym}`)")
 
     # --- 3f. MIRRORS.toml resolution ----------------------------------------
-    # Every row's old item and copy item must resolve to exactly one
-    # extractor def (scope-qualified paths match trailing segments);
-    # old items must be prod code, copies must live in the lane's
-    # tests. Content identity is the mirror lane's check
-    # (mirror-check.py over token hashes); this pins presence against
-    # renames, enforces the strict row schema, and checks delta ids
-    # against CALLERS.md.
+    # A row is anchored only when the named file holds THE item, not a
+    # same-named item: the old item resolves exactly once in `old_file`,
+    # its keyword line equals `old_line`, its kind matches the copy's,
+    # and both spans lex to the same normalized token stream
+    # (`rust_item_tokens`: comments stripped, visibility dropped,
+    # trailing commas normalized). `old_file` must be product code:
+    # lane, test, and devtools paths are refused outright, so a row
+    # relocated into the beside port can never resolve green. Copies
+    # must live in the lane's tests. Delta ids check against CALLERS.md.
     MIRROR_KEYS = frozenset({
-        "old_file", "item", "copy_file", "copy_item", "live", "recorded",
-        "pinned", "deltas", "state",
+        "old_file", "item", "old_line", "copy_file", "copy_item", "live",
+        "recorded", "pinned", "deltas", "state",
     })
     mirrors_path = os.path.join(root, LANE_DIR, "MIRRORS.toml")
     try:
@@ -3907,8 +4066,8 @@ def main():
         fail(f"cannot read {LANE_DIR}/MIRRORS.toml: {_e}")
         mdoc = None
     if mdoc is not None:
-        if mdoc.get("schema") != 1:
-            fail("MIRRORS.toml: schema != 1")
+        if mdoc.get("schema") != 2:
+            fail("MIRRORS.toml: schema != 2")
         if mdoc.get("crate") != "scopekit-procfs":
             fail("MIRRORS.toml: crate != scopekit-procfs")
         mrows = mdoc.get("mirrors", [])
@@ -3927,6 +4086,67 @@ def main():
                 if dp[-len(segs):] == segs:
                     hits.append(_d)
             return hits
+
+        def _old_path_refusal(path):
+            # Old items are product code: the beside port, test files,
+            # and devtools can never hold one. Shared with §3g pins.
+            if not isinstance(path, str) or not path:
+                return "is not a repo-relative path"
+            if os.path.isabs(path) or ".." in path.split("/"):
+                return "escapes the repo"
+            if path.startswith(LANE_DIR + "/"):
+                return ("is inside the beside crate "
+                        "(old items are product code)")
+            if path.startswith(DEVTOOLS_DIRNAME + "/"):
+                return "is inside devtools (old items are product code)"
+            if is_test_file(path):
+                return "is a test file (old items are product code)"
+            return None
+
+        _file_lines_cache: dict[str, list] = {}
+
+        def _span_text(path, span, where):
+            # Item-anchored read: the extractor span (not a positional
+            # cut) on the file that holds the item today. The spans
+            # come from the same syn authority as every other check,
+            # so no cargo round-trip is needed inside the checker.
+            lines = _file_lines_cache.get(path)
+            if lines is None:
+                try:
+                    with open(os.path.join(root, path)) as _f:
+                        lines = _f.read().split("\n")
+                except OSError:
+                    fail(f"{where}: cannot read {path}")
+                    return None
+                _file_lines_cache[path] = lines
+            if not isinstance(span, dict):
+                fail(f"{where}: malformed span")
+                return None
+            start, end = span.get("start_line"), span.get("end_line")
+            if type(start) is not int or type(end) is not int or \
+                    start < 1 or end > len(lines) or start > end:
+                fail(f"{where}: span [{start}, {end}] out of range")
+                return None
+            return "\n".join(lines[start - 1:end])
+
+        def _check_mirror_content(where, old_path, old_def, copy_path,
+                                  copy_def):
+            otext = _span_text(old_path, old_def.get("span"), where)
+            ctext = _span_text(copy_path, copy_def.get("span"), where)
+            if otext is None or ctext is None:
+                return
+            otoks = rust_item_tokens(otext)
+            ctoks = rust_item_tokens(ctext)
+            if otoks == ctoks:
+                return
+            oh = token_hash(otoks)[:16]
+            ch = token_hash(ctoks)[:16]
+            k = next((j for j, pair in enumerate(zip(otoks, ctoks))
+                      if pair[0] != pair[1]),
+                     min(len(otoks), len(ctoks)))
+            fail(f"{where}: content drift (old {oh} vs copy {ch}; "
+                 f"first divergence at token {k}: "
+                 f"{otoks[k:k + 4]!r} vs {ctoks[k:k + 4]!r})")
 
         for _i, _row in enumerate(mrows):
             if not isinstance(_row, dict):
@@ -3950,13 +4170,29 @@ def main():
             if not _old or not _item:
                 fail(f"MIRRORS.toml row {_i}: missing old_file/item")
                 continue
+            _line = _row.get("old_line")
+            if type(_line) is not int or _line <= 0:
+                fail(f"MIRRORS.toml row {_i}: bad old_line {_line!r}")
+                continue
+            _refusal = _old_path_refusal(_old)
+            if _refusal is not None:
+                fail(f"MIRRORS.toml row {_i}: old_file {_old} {_refusal}")
+            if facts is None:
+                continue
             _hits = resolve_defs(prod_facts, _old, _item)
+            _old_def = _hits[0] if len(_hits) == 1 else None
             if len(_hits) != 1:
                 fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
                      f"resolves {len(_hits)}x (want exactly once)")
-            elif is_test_file(_old) or _hits[0].get("test_context") is True:
-                fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
-                     f"is test code")
+            else:
+                if _hits[0].get("keyword_line") != _line:
+                    fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
+                         f"pinned at line {_line} but defines at "
+                         f"{_hits[0].get('keyword_line')} (relocated?)")
+                if is_test_file(_old) or \
+                        _hits[0].get("test_context") is True:
+                    fail(f"MIRRORS.toml row {_i}: old item {_old}:{_item} "
+                         f"is test code")
             if _state == "blocked":
                 # Blocked: the old presence above is pinned, but no
                 # verbatim-copy claim is made (the row comment records
@@ -3994,6 +4230,106 @@ def main():
             if len(_chits) != 1:
                 fail(f"MIRRORS.toml row {_i}: copy item {_cpath}:{_ci} "
                      f"resolves {len(_chits)}x (want exactly once)")
+                continue
+            if _old_def is not None and \
+                    _chits[0].get("kind") != _old_def.get("kind"):
+                fail(f"MIRRORS.toml row {_i}: kind drift (old "
+                     f"{_old_def.get('kind')} vs copy "
+                     f"{_chits[0].get('kind')})")
+            if _old_def is not None:
+                _check_mirror_content(f"MIRRORS.toml row {_i}", _old,
+                                      _old_def, _cpath, _chits[0])
+
+        # --- 3g. oracle-pin verification ----------------------------------
+        # Every `// oracle-pin:` header in the differential tests and the
+        # maps probe oracle is checker input: comma-separated
+        # `path:line:item:def|shape` tuples resolved through the same
+        # extractor authority as §3f. `def` pins must sit on the item's
+        # keyword line; `shape` pins must sit inside the item's span;
+        # def pins that name a MIRRORS old item must agree with the
+        # row's old side. Any other `file.rs:line` provenance comment
+        # is a non-canonical pin and fails.
+        _pin_files = sorted(
+            f"{LANE_DIR}/tests/{fn}"
+            for fn in os.listdir(os.path.join(root, LANE_DIR, "tests"))
+            if fnmatch.fnmatch(fn, "differential_*.rs"))
+        _pin_files.append(f"{LANE_DIR}/src/maps_read.rs")
+        _pin_count = 0
+        for _pf in _pin_files:
+            try:
+                with open(os.path.join(root, _pf)) as _f:
+                    _plines = _f.read().split("\n")
+            except OSError:
+                fail(f"oracle pins: cannot read {_pf}")
+                continue
+            for _plno, _pline in enumerate(_plines, start=1):
+                _stripped = _pline.strip()
+                if not (_stripped.startswith("//") and
+                        "oracle-pin:" in _stripped):
+                    if re.search(r"\.rs:\d+", _pline):
+                        fail(f"{_pf}:{_plno}: non-canonical file:line pin "
+                             f"(use oracle-pin:)")
+                    continue
+                _body = _stripped.split("oracle-pin:", 1)[1].strip()
+                if not _body:
+                    fail(f"{_pf}:{_plno}: empty oracle-pin")
+                    continue
+                for _tup in _body.split(","):
+                    _pin_count += 1
+                    _parts = _tup.strip().split(":")
+                    if len(_parts) != 4 or not all(_parts):
+                        fail(f"{_pf}:{_plno}: malformed oracle-pin tuple "
+                             f"{_tup.strip()!r}")
+                        continue
+                    _ppath, _pspec, _pitem, _pmark = _parts
+                    try:
+                        _pno = int(_pspec)
+                    except ValueError:
+                        _pno = -1
+                    if _pno <= 0:
+                        fail(f"{_pf}:{_plno}: bad pin line {_pspec!r}")
+                        continue
+                    if _pmark not in ("def", "shape"):
+                        fail(f"{_pf}:{_plno}: bad pin marker {_pmark!r}")
+                        continue
+                    _pref = _old_path_refusal(_ppath)
+                    if _pref is not None:
+                        fail(f"{_pf}:{_plno}: pin target {_ppath} {_pref}")
+                        continue
+                    if facts is None:
+                        continue
+                    _pfe = prod_facts.get(_ppath)
+                    if _pfe is None:
+                        fail(f"{_pf}:{_plno}: pin target {_ppath} not in "
+                             f"extractor facts")
+                        continue
+                    _pdefs = [d for d in _pfe.get("defs", [])
+                              if d.get("name") == _pitem]
+                    if _pmark == "def":
+                        _pok = any(d.get("keyword_line") == _pno
+                                   for d in _pdefs)
+                    else:
+                        _pok = any(
+                            isinstance(d.get("span"), dict) and
+                            d["span"].get("start_line", 1) <= _pno <=
+                            d["span"].get("end_line", -1)
+                            for d in _pdefs)
+                    if not _pok:
+                        fail(f"{_pf}:{_plno}: pin {_ppath}:{_pno} "
+                             f"{_pitem} ({_pmark}) unresolved")
+                        continue
+                    if _pmark == "def":
+                        for _mr in mrows:
+                            if not isinstance(_mr, dict):
+                                continue
+                            _mi = _mr.get("item", "").split("::")[-1]
+                            if _mr.get("old_file") == _ppath and _mi == _pitem:
+                                if _mr.get("old_line") != _pno:
+                                    fail(f"{_pf}:{_plno}: pin "
+                                         f"{_ppath}:{_pno} disagrees with "
+                                         f"MIRRORS old_line "
+                                         f"{_mr.get('old_line')}")
+        print(f"oracle-pins: {_pin_count} tuples in {len(_pin_files)} files")
 
     # --- 4. set equality on full tuples --------------------------------------
     cited = {}

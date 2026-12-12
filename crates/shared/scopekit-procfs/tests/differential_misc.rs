@@ -10,7 +10,8 @@ mod oracle {
     use std::io::Read;
     use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
-    // crates/manifest/src/identity.rs:163 shape (strict prefix, text out).
+    // oracle-pin: crates/manifest/src/identity.rs:163:fd_mount_id:def
+    // shape (strict prefix, text out).
     pub fn fd_mount_id_text(fdinfo: &str) -> Result<String, String> {
         fdinfo
             .lines()
@@ -19,7 +20,8 @@ mod oracle {
             .ok_or_else(|| "fd mount identity is missing".to_string())
     }
 
-    // src/fanotify.rs:1636 shape (lenient prefix + trim + parse).
+    // oracle-pin: src/fanotify.rs:1636:mount_identity_of_fd:shape
+    // shape (lenient prefix + trim + parse).
     pub fn fanotify_mnt_id(text: &str) -> Option<u64> {
         text.lines().find_map(|line| {
             line.strip_prefix("mnt_id:")
@@ -27,7 +29,7 @@ mod oracle {
         })
     }
 
-    // src/pidns.rs:83
+    // oracle-pin: src/pidns.rs:83:parse_pid_ns_link:def
     pub fn parse_pid_ns_link(link: &str) -> Option<u64> {
         let digits = link.strip_prefix("pid:[")?.strip_suffix(']')?;
         if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -36,7 +38,8 @@ mod oracle {
         digits.parse().ok()
     }
 
-    // src/userns.rs:107 (frozen; the port generalizes over kinds).
+    // oracle-pin: src/userns.rs:107:parse_user_ns_link:def
+    // (frozen; the port generalizes over kinds).
     pub fn parse_user_ns_link(link: &str) -> Option<u64> {
         let digits = link.strip_prefix("user:[")?.strip_suffix(']')?;
         if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -45,26 +48,30 @@ mod oracle {
         digits.parse().ok()
     }
 
-    // src/app_hint.rs:762 shape (bounded take + read_to_string).
+    // oracle-pin: src/app_hint.rs:762:read_cgroup_text:def
+    // shape (bounded take + read_to_string).
     pub fn read_cgroup_text_bounded<R: Read>(reader: R) -> Option<String> {
         let mut text = String::new();
         reader.take(65536).read_to_string(&mut text).ok()?;
         Some(text)
     }
 
-    // src/discovery/caller_registry/process_identity.rs:267 shape (unbounded).
+    // oracle-pin: src/discovery/caller_registry/process_identity.rs:267:read_cgroup_text:def
+    // shape (unbounded).
     pub fn read_cgroup_text_unbounded<R: Read>(mut reader: R) -> Option<String> {
         let mut text = String::new();
         reader.read_to_string(&mut text).ok()?;
         Some(text)
     }
 
-    // src/app_hint.rs:574 extraction.
+    // oracle-pin: src/app_hint.rs:574:cgroup_hint:shape
+    // extraction.
     pub fn cgroup_v2_line(cgroup: &str) -> Option<&str> {
         cgroup.lines().find_map(|line| line.strip_prefix("0::"))
     }
 
-    // src/scope.rs:238 relative shape.
+    // oracle-pin: src/scope.rs:238:parse_cgroup_v2_relative:def
+    // relative shape.
     pub fn cgroup_v2_relative(text: &str) -> Option<&str> {
         text.lines()
             .find_map(|line| line.strip_prefix("0::"))
@@ -80,7 +87,8 @@ mod oracle {
             .and_then(|value| value.trim().parse::<u32>().ok())
     }
 
-    // inventory_workload.rs:472 split shape (first token, not trim).
+    // oracle-pin: src/discovery/inventory_workload.rs:472:count_owned_pidfds:shape
+    // split shape (first token, not trim).
     pub fn fdinfo_pid_split(fdinfo: &str) -> Option<u32> {
         fdinfo.lines().find_map(|line| {
             line.strip_prefix("Pid:")
@@ -89,7 +97,8 @@ mod oracle {
         })
     }
 
-    // src/process.rs:1588 shape (openat nofollow; errno out).
+    // oracle-pin: src/process.rs:1588:relative_proc_open:def
+    // shape (openat nofollow; errno out).
     pub fn relative_proc_open(
         directory: BorrowedFd<'_>,
         path: &CStr,
@@ -107,7 +116,7 @@ mod oracle {
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
-    // src/discovery/retained_member.rs:504 shape.
+    // oracle-pin: src/discovery/retained_member.rs:504:open_proc_dir:def
     pub fn open_proc_dir(path: &std::path::Path) -> Result<OwnedFd, std::io::Error> {
         let path = CString::new(path.as_os_str().as_encoded_bytes())
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))?;
@@ -123,7 +132,8 @@ mod oracle {
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
-    // src/process/leader_exit.rs:177 shape (take + bound + UTF-8, () error).
+    // oracle-pin: src/process/leader_exit.rs:177:read_relative:def
+    // shape (take + bound + UTF-8, () error).
     pub fn read_relative_text<R: Read>(reader: R, limit: u64) -> Result<String, ()> {
         let mut bytes = Vec::new();
         reader
@@ -136,8 +146,9 @@ mod oracle {
         String::from_utf8(bytes).map_err(|_| ())
     }
 
-    // src/process.rs:1689 (deadline/liveness/open elided: the byte
-    // bound rules only, including the upfront invalid-bound refusal).
+    // oracle-pin: src/process.rs:1689:read_retained:def
+    // (deadline/liveness/open elided: the byte bound rules only,
+    // including the upfront invalid-bound refusal).
     pub fn read_retained_loop<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, ()> {
         if max_bytes == 0 || max_bytes > 8 * 1024 * 1024 {
             return Err(());

@@ -20,7 +20,7 @@ use std::io;
 mod oracle {
     use std::io;
 
-    // src/process.rs:2560
+    // oracle-pin: src/process.rs:2560:read_stat_bytes:def
     pub fn read_stat_bytes<R: io::Read>(mut file: R) -> io::Result<String> {
         const STAT_BUF_BYTES: usize = 4096;
         let mut buf = [0u8; STAT_BUF_BYTES];
@@ -46,12 +46,12 @@ mod oracle {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"))
     }
 
-    // src/process.rs:2621
+    // oracle-pin: src/process.rs:2621:stat_state_is_dead:def
     pub fn stat_state_is_dead(state: &str) -> bool {
         state == "Z" || state == "X" || state == "x"
     }
 
-    // src/process.rs:2645
+    // oracle-pin: src/process.rs:2645:stat_state_live_word:def
     pub fn stat_state_live_word(stat: &str) -> bool {
         let Some(end) = stat.rfind(')') else {
             return false;
@@ -64,7 +64,7 @@ mod oracle {
             && !stat_state_is_dead(state)
     }
 
-    // src/process.rs:2745
+    // oracle-pin: src/process.rs:2745:stat_pair_from_stat:def
     pub fn stat_pair_from_stat(stat: &str) -> (Option<u64>, Option<u32>) {
         let Some(end) = stat.rfind(')') else {
             return (None, None);
@@ -82,14 +82,14 @@ mod oracle {
         (start_time, ppid)
     }
 
-    // src/process.rs:2762
+    // oracle-pin: src/process.rs:2762:start_time_from_stat:def
     pub fn start_time_from_stat(stat: &str) -> io::Result<u64> {
         stat_pair_from_stat(stat)
             .0
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "stat starttime"))
     }
 
-    // src/process.rs:2787
+    // oracle-pin: src/process.rs:2787:stat_flags_from_stat_text:def
     pub fn stat_flags_from_stat_text(stat: &str) -> Option<u32> {
         let end = stat.rfind(')')?;
         stat[end + 1..]
@@ -99,7 +99,7 @@ mod oracle {
             .ok()
     }
 
-    // src/discovery/pause.rs:3400
+    // oracle-pin: src/discovery/pause.rs:3400:parse_task_state:def
     pub fn parse_task_state(stat: &[u8]) -> Option<u8> {
         let close = stat.iter().rposition(|byte| *byte == b')')?;
         (stat.get(close + 1) == Some(&b' '))
@@ -107,7 +107,7 @@ mod oracle {
             .flatten()
     }
 
-    // src/discovery/pause.rs:3522
+    // oracle-pin: src/discovery/pause.rs:3522:parse_task_start:def
     pub fn parse_task_start(stat: &[u8]) -> Option<u64> {
         let close = stat.iter().rposition(|byte| *byte == b')')?;
         let tail = stat.get(close + 1..)?;
@@ -118,7 +118,7 @@ mod oracle {
         std::str::from_utf8(field).ok()?.parse().ok()
     }
 
-    // src/timing.rs:481
+    // oracle-pin: src/timing.rs:481:parse_stat_cpu_ms:def
     pub fn parse_stat_cpu_ms(stat: &str, ticks_per_sec: u64) -> Option<(u64, u64)> {
         if ticks_per_sec == 0 {
             return None;
@@ -131,13 +131,14 @@ mod oracle {
         Some((to_ms(utime)?, to_ms(stime)?))
     }
 
-    // src/timing.rs:473
+    // oracle-pin: src/timing.rs:473:parse_statm_rss_kb:def
     pub fn parse_statm_rss_kb(statm: &str, page_kb: u64) -> Option<u64> {
         let resident_pages: u64 = statm.split_ascii_whitespace().nth(1)?.parse().ok()?;
         resident_pages.checked_mul(page_kb)
     }
 
-    // src/discovery/engine.rs:4283 shape (dead word + field-20 threads).
+    // oracle-pin: src/discovery/engine.rs:4283:newcomer_arrival_possible:shape
+    // shape (dead word + field-20 threads).
     pub fn engine_dead_and_threads(stat: &str) -> (bool, Option<u64>) {
         let Some(end) = stat.rfind(')') else {
             return (false, None);
@@ -148,7 +149,8 @@ mod oracle {
         (dead, threads)
     }
 
-    // src/discovery/retained_member.rs:591 shape (birth + state char).
+    // oracle-pin: src/discovery/retained_member.rs:591:parse_stat:shape
+    // shape (birth + state char).
     pub fn retained_pair(stat: &str) -> Option<(u64, char)> {
         let end = stat.rfind(')')?;
         let mut fields = stat[end + 1..].split_whitespace();
@@ -157,7 +159,8 @@ mod oracle {
         Some((birth, state))
     }
 
-    // src/attach/inventory/capture.rs:1938 field logic (error shape kept).
+    // oracle-pin: src/attach/inventory/capture.rs:1938:read_leader_stat:def
+    // field logic (error shape kept).
     pub fn leader_fields(stat: &str) -> io::Result<(char, u64, u64)> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "stat fields");
         let end = stat.rfind(')').ok_or_else(invalid)?;
@@ -177,7 +180,7 @@ mod oracle {
         Ok((state, flags, start_time))
     }
 
-    // src/process/leader_exit.rs:194 + src/process/view_filesystem.rs:211 shape.
+    // oracle-pin: src/process/leader_exit.rs:194:stat_at:def, src/process/view_filesystem.rs:211:task_from_stat:def
     pub fn task_triple(stat: &str) -> Option<(u64, u8, u32)> {
         let end = stat.rfind(')')?;
         Some((

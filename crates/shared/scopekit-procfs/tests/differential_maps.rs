@@ -18,7 +18,7 @@ mod oracle {
     use std::io::Read;
     use std::path::PathBuf;
 
-    // crates/manifest/src/maps.rs:82
+    // oracle-pin: crates/manifest/src/maps.rs:82:parse_maps:def
     pub fn parse_maps(bytes: &[u8]) -> Result<Vec<MapEntry>, String> {
         bytes
             .split(|byte| *byte == b'\n')
@@ -31,7 +31,8 @@ mod oracle {
             .collect()
     }
 
-    // crates/manifest/src/maps.rs:95 (key shape only: mount_id is always 0).
+    // oracle-pin: crates/manifest/src/maps.rs:95:executable_file_keys:def
+    // (key shape only: mount_id is always 0).
     pub fn executable_file_keys(entries: &[MapEntry]) -> BTreeSet<(u64, u64, u64)> {
         entries
             .iter()
@@ -118,7 +119,7 @@ mod oracle {
         value.parse().map_err(|_| format!("invalid {name}"))
     }
 
-    // crates/manifest/src/maps.rs:293
+    // oracle-pin: crates/manifest/src/maps.rs:293:mapped_path:def
     pub fn mapped_path(raw: &[u8]) -> MappedPath {
         let unusable = if raw.windows(4).any(|window| window == b"\\012") {
             Some("ambiguous \\012 pathname")
@@ -140,8 +141,9 @@ mod oracle {
         }
     }
 
-    // scan/acquire.rs:968 + :788 + :767 + :934, with CaptureWorkBudget replaced
-    // by the same trait the port uses (names and signatures verbatim).
+    // oracle-pin: src/discovery/scan/acquire.rs:968:MapsReadBudget:def, src/discovery/scan/acquire.rs:788:read_maps_bytes_with_buffers:def, src/discovery/scan/acquire.rs:767:read_maps_with_limits:def, src/discovery/scan/acquire.rs:934:read_maps_checked:def
+    // with CaptureWorkBudget replaced by the same trait the port uses
+    // (names and signatures verbatim).
     pub trait MapsReadBudget {
         fn has_deadline(&self) -> bool;
         fn check_deadline(&mut self, now: Option<u64>) -> Option<&'static str>;
@@ -286,7 +288,8 @@ mod oracle {
         Ok(reasons)
     }
 
-    // crates/manifest/src/identity.rs:803 (+771/777/787 helpers).
+    // oracle-pin: crates/manifest/src/identity.rs:803:parse_probed_maps_line:def, crates/manifest/src/identity.rs:771:split_field:def, crates/manifest/src/identity.rs:777:parse_hex_field:def, crates/manifest/src/identity.rs:787:parse_decimal_field:def
+    // (with the 771/777/787 helpers).
     pub fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<ObjectKey>, ()> {
         let mut fields = line
             .split(u8::is_ascii_whitespace)

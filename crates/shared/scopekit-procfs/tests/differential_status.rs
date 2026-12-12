@@ -6,8 +6,9 @@
 use scopekit_procfs::status as procfs;
 
 mod oracle {
-    // The shared Tgid acceptance of view_filesystem.rs:671,
-    // retained_member.rs:618 and leader_exit.rs:254+609.
+    // The shared Tgid acceptance (shape pins).
+    // oracle-pin: src/process/view_filesystem.rs:671:validate_with:shape, src/discovery/retained_member.rs:618:read_relative_tgid:shape
+    // oracle-pin: src/process/leader_exit.rs:254:member_tgid:shape, src/process/leader_exit.rs:609:task_tgid:shape
     pub fn status_tgid(status: &str) -> Option<u32> {
         status
             .lines()
@@ -15,12 +16,12 @@ mod oracle {
             .and_then(|value| value.trim().parse::<u32>().ok())
     }
 
-    // src/pidns.rs:178
+    // oracle-pin: src/pidns.rs:178:nspid_field:def
     fn nspid_field(status: &str) -> Option<&str> {
         status.lines().find_map(|line| line.strip_prefix("NSpid:"))
     }
 
-    // src/pidns.rs:185
+    // oracle-pin: src/pidns.rs:185:parse_nspid:def
     pub fn parse_nspid(status: &str) -> Option<Vec<u32>> {
         let values: Vec<u32> = nspid_field(status)?
             .split_whitespace()
@@ -30,12 +31,12 @@ mod oracle {
         (!values.is_empty()).then_some(values)
     }
 
-    // src/pidns.rs:197
+    // oracle-pin: src/pidns.rs:197:nspid_is_container_init:def
     pub fn nspid_is_container_init(nspid: &[u32]) -> bool {
         nspid.len() > 1 && nspid.last() == Some(&1) && nspid.first() != Some(&1)
     }
 
-    // src/timing.rs:499
+    // oracle-pin: src/timing.rs:499:parse_status_hwm_kb:def
     pub fn parse_status_hwm_kb(status: &str) -> Option<u64> {
         status
             .lines()
@@ -44,7 +45,7 @@ mod oracle {
             .and_then(|value| value.parse().ok())
     }
 
-    // src/timing.rs:508
+    // oracle-pin: src/timing.rs:508:parse_io_bytes:def
     pub fn parse_io_bytes(io: &str) -> Option<(u64, u64)> {
         let mut read_bytes = None;
         let mut write_bytes = None;
@@ -84,7 +85,7 @@ mod oracle {
             .ok()
     }
 
-    // isolation.rs:876 shape.
+    // oracle-pin: crates/discover/src/isolation.rs:876:read_fence_context:shape
     pub fn status_threads(status: &str) -> Option<u32> {
         status
             .lines()

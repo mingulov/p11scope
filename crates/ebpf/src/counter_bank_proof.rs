@@ -21,6 +21,23 @@ unsafe extern "C" {
     let slot = slot_of(&ctx);
     if slot < 8192 && scope_flags().is_some() {
         if probe_layout(&ctx).is_some() {
+            // v081 nesting suppression: a nested same-object entry is
+            // internal to the outer call (no bank enter). The gate
+            // leaves on the early return, like the shared foot.
+            let object = slot_object(slot);
+            if object != SLOT_OBJECT_UNKNOWN {
+                match nest_entry(helpers::bpf_get_current_pid_tgid(), slot, object) {
+                    NestEntryAction::Count => {}
+                    NestEntryAction::Suppress => {
+                        bump_evidence(EVIDENCE_NEST_SUPPRESSED);
+                        stop_gate_leave();
+                        return 0;
+                    }
+                    NestEntryAction::Untracked => {
+                        bump_evidence(EVIDENCE_NEST_UNTRACKED);
+                    }
+                }
+            }
             // All publication checks precede native START/STATS mutation.
             unsafe { p11_bank_enter(slot, helpers::bpf_get_current_pid_tgid()) };
         } else {
@@ -39,6 +56,13 @@ unsafe extern "C" {
     }
     let slot = slot_of(&ctx);
     if slot < 8192 {
+        // v081 nesting suppression: a suppressed inner's return pops
+        // its frame and leaves silently (its entry already counted
+        // the suppression). The gate leaves on the early return too.
+        if nest_return_suppressed(helpers::bpf_get_current_pid_tgid(), slot) {
+            stop_gate_leave();
+            return 0;
+        }
         let scoped = scope_flags().is_some();
         let layout = ret_probe_layout(&ctx);
         if layout.is_none() {
@@ -86,6 +110,24 @@ pub fn p11_counter_bank_entry(ctx: ProbeContext) -> u32 {
     let slot = slot_of(&ctx);
     if slot < 8192 && scope_flags().is_some() {
         if probe_layout(&ctx).is_some() {
+            // v081 nesting suppression: a nested same-object entry is
+            // internal to the outer call (no bank enter). Decided
+            // before the clock read, so a suppressed entry reads no
+            // clock. The gate leaves on the early return.
+            let object = slot_object(slot);
+            if object != SLOT_OBJECT_UNKNOWN {
+                match nest_entry(helpers::bpf_get_current_pid_tgid(), slot, object) {
+                    NestEntryAction::Count => {}
+                    NestEntryAction::Suppress => {
+                        bump_evidence(EVIDENCE_NEST_SUPPRESSED);
+                        stop_gate_leave();
+                        return 0;
+                    }
+                    NestEntryAction::Untracked => {
+                        bump_evidence(EVIDENCE_NEST_UNTRACKED);
+                    }
+                }
+            }
             // All publication checks precede native START/STATS mutation.
             // The clock is read last so it reaches the bridge unspilled.
             let pid_tgid = helpers::bpf_get_current_pid_tgid();
@@ -108,6 +150,13 @@ pub fn p11_counter_bank_return(ctx: RetProbeContext) -> u32 {
     }
     let slot = slot_of(&ctx);
     if slot < 8192 {
+        // v081 nesting suppression: a suppressed inner's return pops
+        // its frame and leaves silently, before the clock read. The
+        // gate leaves on the early return too.
+        if nest_return_suppressed(helpers::bpf_get_current_pid_tgid(), slot) {
+            stop_gate_leave();
+            return 0;
+        }
         let scoped = scope_flags().is_some();
         let layout = ret_probe_layout(&ctx);
         if layout.is_none() {

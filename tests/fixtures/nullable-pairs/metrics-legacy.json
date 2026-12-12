@@ -149,7 +149,9 @@
         "abi_refusals",
         "owner",
         "cookie",
-        "root"
+        "root",
+        "nest_suppressed",
+        "nest_untracked"
       ],
       "unread_stats": 0
     },

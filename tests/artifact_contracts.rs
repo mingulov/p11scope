@@ -7572,17 +7572,19 @@ fn frozen_policy_inventory_matches_embedded_object() {
     // comment always said default plus five, the tuple said 48). The
     // in-place downgrade adds the SLOT_COUNT_ONLY switch map to every
     // Detailed/journal object, so every count below is one above its
-    // pre-switch value.
+    // pre-switch value. v081 nesting suppression adds SLOT_OBJECT and
+    // NEST to every Detailed/journal object, so every count below is
+    // two above its pre-nesting value.
     let (maps, programs) = if gate {
-        (51, 22)
+        (53, 22)
     } else if unsafe_build {
-        (46, 27)
+        (48, 27)
     } else if wide {
-        if marker { (46, 22) } else { (44, 22) }
+        if marker { (48, 22) } else { (46, 22) }
     } else if marker {
-        (46, 22)
+        (48, 22)
     } else {
-        (44, 22)
+        (46, 22)
     };
     let report = run_ok(
         "python3",
@@ -37513,8 +37515,8 @@ fn keymeta_task2_length_capture_off_mode_identity_and_routing() {
     );
     // The shared evidence vocabulary pins the grown cell count.
     assert!(
-        read("crates/ebpf-common/src/lib.rs").contains("pub const EVIDENCE_CELLS: u32 = 11;"),
-        "EVIDENCE_CELLS pins the two length cells"
+        read("crates/ebpf-common/src/lib.rs").contains("pub const EVIDENCE_CELLS: u32 = 13;"),
+        "EVIDENCE_CELLS pins the two length cells plus the two v081 nesting cells"
     );
 }
 

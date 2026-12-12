@@ -204,6 +204,11 @@ def bank_maps(graph, *, growth=False, mode="counts"):
         "COUNTER_BANK_COMMIT": (1, 8, 16, 8192 if growth else 2, 128),
         "COUNTER_BANK_FAULT": (6, 4, 8, 1, 0),
         "SLOT_FILE": (2, 4, 4, 8192 if growth else 512, 128),
+        # v081 nesting suppression: the dense object id covers the
+        # whole bank slot universe at compile time (counter sessions
+        # never resize); the nesting state is fixed.
+        "SLOT_OBJECT": (2, 4, 4, 8192, 0),
+        "NEST": (1, 8, 104, 4096, 0),
     }
     for name, fields in expected.items():
         if name not in maps or tuple(maps[name][field] for field in

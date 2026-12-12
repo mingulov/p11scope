@@ -161,6 +161,15 @@ use p11scope_ebpf_common::{
     EVIDENCE_TEMPLATE_TAIL_FAILURES, FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA, MAX_ATTRS,
     PAIR_CALLS_ENTRIES, PAIR_CALLS_SECOND_SLOT,
 };
+// Same-object nesting suppression (v081): the shared per-thread
+// decision plus its evidence cells. Available everywhere
+// return-paired entries count (Detailed, counter); Inventory
+// usage probes are entry-only and carry no maps.
+#[cfg(not(feature = "inventory-only"))]
+use p11scope_ebpf_common::{
+    nest::{NestEntryVerdict, NestState, NEST_ENTRIES, SLOT_OBJECT_UNKNOWN},
+    EVIDENCE_NEST_SUPPRESSED, EVIDENCE_NEST_UNTRACKED,
+};
 // Staged token hit path (activation builds only): the pending status and
 // the token shape rule. Undeclared until the build wires the gate.
 #[allow(unexpected_cfgs)]
@@ -286,6 +295,43 @@ static DESCRIPTORS: Array<SlotSemantics> =
 #[cfg(all(not(feature = "inventory-only"), not(feature = "counter-broad")))]
 #[map]
 static SLOT_COUNT_ONLY: Array<u32> = Array::with_max_entries(MAX_SLOTS, 0);
+
+/// Dense provider-object id per slot (v081 nesting suppression):
+/// userspace records `PinnedObjectId + 1` here at attach, so 0 stays
+/// [`SLOT_OBJECT_UNKNOWN`] (zero-init included). Plain `Array<u32>`,
+/// flags 0, never frozen: slot replacement rewrites the cell.
+/// Present everywhere return-paired entries count (Detailed,
+/// counter); Inventory usage probes are entry-only, so call extents
+/// never pair there and it carries no map. Detailed objects compile
+/// the slot universe; bank objects compile the whole 8192 bank
+/// universe (counter sessions never resize).
+#[cfg(all(
+    not(feature = "inventory-only"),
+    not(any(
+        feature = "counts-bank-proof",
+        feature = "timestamps-bank-proof",
+        feature = "latency-bank-proof"
+    ))
+))]
+#[map]
+static SLOT_OBJECT: Array<u32> = Array::with_max_entries(MAX_SLOTS, 0);
+#[cfg(all(
+    not(feature = "inventory-only"),
+    any(
+        feature = "counts-bank-proof",
+        feature = "timestamps-bank-proof",
+        feature = "latency-bank-proof"
+    )
+))]
+#[map]
+static SLOT_OBJECT: Array<u32> = Array::with_max_entries(8192, 0);
+
+/// Same-thread nesting state (v081): one row per thread with
+/// tracked in-flight calls, deleted when the thread drains and
+/// unconditionally at thread exit. Same flavor set as `SLOT_OBJECT`.
+#[cfg(not(feature = "inventory-only"))]
+#[map]
+static NEST: HashMap<u64, NestState> = HashMap::with_max_entries(NEST_ENTRIES, 0);
 
 /// Mechanism id -> parameter shape code, published by userspace from
 /// pkcs11-types' registry. An unknown mechanism id looks up empty and is
@@ -2310,6 +2356,12 @@ fn pid_scope_tgid(scope: &ScopeAuth) -> u32 {
 
 #[inline(always)]
 fn sched_process_exec_impl(_ctx: RawTracePointContext) -> u32 {
+    // v081 nesting suppression: an exec with in-flight tracked calls
+    // strands their frames (the calls never return and the TID stays),
+    // so the row goes here, unconditionally like the exit hook. The
+    // new image starts outermost.
+    #[cfg(not(feature = "inventory-only"))]
+    let _ = NEST.remove(&helpers::bpf_get_current_pid_tgid());
     // Mandatory current-physical-task cleanup precedes all capture filters.
     // A failed custody settlement is capture loss: invalidate the audit
     // before lifecycle bookkeeping, then continue mandatorily. Only 1 is
@@ -2372,6 +2424,14 @@ const OWNER_CLEANUP_ABANDONED_START: u32 = 2;
 
 #[inline(always)]
 fn sched_process_exit_impl(_ctx: RawTracePointContext) -> u32 {
+    // v081 nesting suppression: the exiting thread's NEST row goes
+    // unconditionally, before any leader/scope check. The kernel runs
+    // this hook before the TID is reusable and no probe of the
+    // exiting thread can fire after it, so a recycled TID always
+    // starts outermost. Every thread, leader or not: rows are keyed
+    // by pid_tgid.
+    #[cfg(not(feature = "inventory-only"))]
+    let _ = NEST.remove(&helpers::bpf_get_current_pid_tgid());
     // Retained original keys also cover fatal nonleader post-de_thread exit.
     // A failed custody settlement is capture loss: invalidate the audit
     // before lifecycle bookkeeping, then continue mandatorily. Only 1 is
@@ -2469,6 +2529,86 @@ fn slot_count_only(slot: u32) -> bool {
 #[inline(always)]
 fn slot_count_only(_slot: u32) -> bool {
     false
+}
+
+/// The dense provider-object id userspace recorded for this
+/// slot/endpoint, or [`SLOT_OBJECT_UNKNOWN`] when unrecorded or
+/// unreadable (fail open: an unknown object skips nesting checks
+/// and the entry counts exactly as before suppression existed).
+#[cfg(not(feature = "inventory-only"))]
+#[inline(always)]
+fn slot_object(slot: u32) -> u32 {
+    SLOT_OBJECT
+        .get(slot)
+        .copied()
+        .unwrap_or(SLOT_OBJECT_UNKNOWN)
+}
+
+/// What a nesting-checked entry does. `Count` and `Untracked` both
+/// run the legacy path; only `Suppress` returns early.
+#[cfg(not(feature = "inventory-only"))]
+#[derive(PartialEq, Eq)]
+enum NestEntryAction {
+    Count,
+    Suppress,
+    Untracked,
+}
+
+/// Decide one entry at `slot` in `object` for this thread: count it,
+/// suppress it as same-object internal, or count it untracked when
+/// the tracker is full (map or stack). Outlined: the fresh row stays
+/// out of the entry root frame. No identity is read: the exit hook
+/// deletes the row before the TID is reusable, so no stale row can
+/// meet a recycled thread.
+#[cfg(not(feature = "inventory-only"))]
+#[inline(never)]
+fn nest_entry(pid_tgid: u64, slot: u32, object: u32) -> NestEntryAction {
+    match NEST.get_ptr_mut(&pid_tgid) {
+        Some(row) => {
+            // SAFETY: the live map row for this thread; mutated in
+            // place, never copied to the stack.
+            let state = unsafe { &mut *row };
+            match state.on_entry(slot, object) {
+                NestEntryVerdict::Count => NestEntryAction::Count,
+                NestEntryVerdict::Suppress => NestEntryAction::Suppress,
+                NestEntryVerdict::Untracked => NestEntryAction::Untracked,
+            }
+        }
+        None => {
+            let mut fresh = NestState::default();
+            let verdict = fresh.on_entry(slot, object);
+            if NEST.insert(&pid_tgid, &fresh, 0).is_err() {
+                return NestEntryAction::Untracked;
+            }
+            match verdict {
+                NestEntryVerdict::Count => NestEntryAction::Count,
+                NestEntryVerdict::Suppress => NestEntryAction::Suppress,
+                NestEntryVerdict::Untracked => NestEntryAction::Untracked,
+            }
+        }
+    }
+}
+
+/// Pop one return at `slot` for this thread. True only when the
+/// popped frame was suppressed (the return leaves silently);
+/// anything unmatched runs the legacy path untouched.
+#[cfg(not(feature = "inventory-only"))]
+#[inline(always)]
+fn nest_return_suppressed(pid_tgid: u64, slot: u32) -> bool {
+    let Some(row) = NEST.get_ptr_mut(&pid_tgid) else {
+        return false;
+    };
+    // SAFETY: the live map row for this thread; mutated in place.
+    let state = unsafe { &mut *row };
+    match state.on_return(slot) {
+        Some(suppressed) => {
+            if state.is_empty() {
+                let _ = NEST.remove(&pid_tgid);
+            }
+            suppressed
+        }
+        None => false,
+    }
 }
 
 /// Decode allowlisted `CK_MECHANISM` parameters for `shape` at `pmech`,
@@ -4077,6 +4217,24 @@ fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: b
     } else {
         actual_layout
     };
+    // Same-object nesting suppression (v081): a nested entry into
+    // the same provider object is internal to the outer application
+    // call, so it leaves before STATS/START/ring. Suppressed and
+    // untracked outcomes count their own evidence cells, never
+    // silently; unknown objects skip the check (exactly legacy).
+    let object = slot_object(slot);
+    if object != SLOT_OBJECT_UNKNOWN {
+        match nest_entry(key.pid_tgid, slot, object) {
+            NestEntryAction::Count => {}
+            NestEntryAction::Suppress => {
+                bump_evidence(EVIDENCE_NEST_SUPPRESSED);
+                return 0;
+            }
+            NestEntryAction::Untracked => {
+                bump_evidence(EVIDENCE_NEST_UNTRACKED);
+            }
+        }
+    }
     if let Some(stats) = STATS.get_ptr_mut(slot) {
         // SAFETY: a live per-CPU cell; only the field address is taken. The
         // add is atomic because a preempting program can share this CPU.
@@ -4516,6 +4674,13 @@ fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext
     if slot >= MAX_SLOTS {
         // No stash can exist: the entry validates the slot first, so an
         // invalid slot never retained.
+        return 0;
+    }
+    // Same-object nesting suppression (v081): a suppressed inner's
+    // return pops its frame and leaves silently (its entry already
+    // counted the suppression); anything unmatched runs the legacy
+    // path below exactly as before.
+    if nest_return_suppressed(helpers::bpf_get_current_pid_tgid(), slot) {
         return 0;
     }
     let Some(flags) = scope_flags() else {

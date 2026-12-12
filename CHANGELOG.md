@@ -6,6 +6,39 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
+## [0.8.0] - UNRELEASED
+
+### Changed
+
+- The sources were split into smaller files (the first move-only
+  split), with no behaviour change: every command, option, report
+  and schema reads exactly as in v0.7.3. Nothing to relearn, nothing
+  to migrate.
+- The release also carries updated test tooling (guard-sweep
+  coverage of the release checks), CI and test fixes, and a JSON
+  library update for the latest security advisories. None of these
+  changes what users see.
+
+### Known limitations
+
+- A provider first loaded after per-key tracking starts still gets
+  no per-key rows in that run. See
+  [KI-48](docs/known-limitations.md#ki-48). Still applies in 0.8.0.
+- Every Chromium signing capture still reports the gap cause
+  `discovery_truncated` and reads PARTIAL, idle or loaded; about 1
+  run in 8 of loaded Firefox runs does too. The gap is named and
+  counts stay exact. See
+  [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.8.x.
+- The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
+  not fixed above still apply.
+
+### Qualification of this release
+
+The tag identity, hosted CI runs on the tagged commit, toolchain
+versions, artifact hashes and the container digest are recorded here
+after the tag is published; the release notes carry the draft
+[verification record](docs/releases/v0.8.0.md#verification-record).
+
 ## [0.7.3] - 2026-12-06
 
 ### Fixed

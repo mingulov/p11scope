@@ -1049,6 +1049,22 @@ O = [
      "oracle-pin: src/process.rs:2645:stat_state_live_word:def",
      "old-pin: src/process.rs:2645:stat_state_live_word:def",
      ["non-canonical"]),
+    # Round 2: pins must anchor to THE item (file + full path + hash).
+    # O04: wrong file holding a same-named item (free fn vs method).
+    ("O04", f"{LANE}/tests/differential_misc.rs",
+     "// oracle-pin: src/discovery/retained_member.rs:504:open_proc_dir:def",
+     "// oracle-pin: src/process.rs:1608:open_proc_dir:def",
+     ["unresolved", "open_proc_dir"]),
+    # O05a/b: shape line slid into another same-named span (a test
+    # double): 254 -> 697 (ScriptedIo), 609 -> 902 (ScriptedFinalExit).
+    ("O05a", f"{LANE}/tests/differential_status.rs",
+     "leader_exit.rs:254:member_tgid:shape",
+     "leader_exit.rs:697:member_tgid:shape",
+     ["shape", "member_tgid"]),
+    ("O05b", f"{LANE}/tests/differential_status.rs",
+     "leader_exit.rs:609:task_tgid:shape",
+     "leader_exit.rs:902:task_tgid:shape",
+     ["shape", "task_tgid"]),
 ]
 
 M24_DUP_LINE = "| `crates/manifest/src/maps.rs:82` | `parse_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \\| maps::parse_maps |\n"
@@ -1465,6 +1481,26 @@ def batch_src2(root):
         os.makedirs(os.path.dirname(sib), exist_ok=True)
         with open(sib, "w", encoding="utf-8") as fh:
             fh.write(S2_SIBLING)
+        # Round-2 L3 probes: test-header linkage must be parser-backed,
+        # not regex + substring. P-L3o: the oracle call becomes a
+        # comment (the `oracle::X` substring survives in the body).
+        fp = os.path.join(work, f"{LANE}/tests/differential_stat.rs")
+        text = open(fp, encoding="utf-8").read()
+        old = "            oracle::stat_state_is_dead(word)\n"
+        assert text.count(old) == 1, "S2 L3o anchor moved"
+        text = text.replace(
+            old, "            // oracle::stat_state_is_dead(word)\n")
+        # P-L3n: the new-side call becomes a string literal.
+        old = "        match procfs::parse_stat(bytes) {\n"
+        assert text.count(old) == 1, "S2 L3n anchor moved"
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, '        match "procfs::parse_stat" {\n'))
+        # P-L3t: a duplicate test fn in another differential file.
+        fp = os.path.join(work, f"{LANE}/tests/differential_misc.rs")
+        with open(fp, encoding="utf-8") as fh:
+            assert fh.read().endswith("}\n"), "S2 L3t anchor moved"
+        with open(fp, "a", encoding="utf-8") as fh:
+            fh.write("\n#[test]\nfn status_fields_match_the_oracle() {}\n")
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"
@@ -1530,10 +1566,17 @@ def batch_src2(root):
                 f"batch S2: sibling invisible for {kind}"
         assert "metered_task" in out and "has no read call" in out, \
             "batch S2: no §6a staleness red"
-        print("batch S2: 45 red + 6 absence (6 old + 19 top-level "
+        assert "has no `oracle::stat_state_is_dead` call" in out, \
+            "batch S2: no L3o comment-fake red"
+        assert "has no `procfs::parse_stat` call" in out, \
+            "batch S2: no L3n string-fake red"
+        assert "status_fields_match_the_oracle" in out \
+            and "resolves 2x" in out, \
+            "batch S2: no L3t duplicate-test red"
+        print("batch S2: 48 red + 6 absence (6 old + 19 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
               "§6a stale + 2 cfg-product + 3 attr-product + "
-              "1 unlisted-nix + 1 fail-only + "
+              "1 unlisted-nix + 3 L3-header + 1 fail-only + "
               "4 cfg-absence + 1 attr-absence)", flush=True)
     finally:
         cleanup()

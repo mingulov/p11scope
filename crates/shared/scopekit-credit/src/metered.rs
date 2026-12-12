@@ -51,6 +51,17 @@
 
 mod inner;
 
+// Privacy probes, one cfg per probe (`tests/privacy_wall.rs`
+// compiles the crate with each cfg and asserts the exact expected
+// compile error). Declared to `unexpected_cfgs` in `build.rs`.
+#[cfg(any(
+    scopekit_probe_field,
+    scopekit_probe_visits,
+    scopekit_probe_drive,
+    scopekit_probe_table
+))]
+mod probe;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
@@ -180,12 +191,13 @@ mod sealed {
 /// returning [`Walk`], never iterators. An external crate trying to
 /// iterate raw fails to compile:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0599
 /// use scopekit_credit::Table;
 ///
-/// let values = vec![1u32, 2u32, 3u32];
-/// // ERROR: no function or associated item named `scan_iter` in `Table`.
-/// let _ = Table::scan_iter(&values);
+/// fn evil<C: Table>(table: &C) {
+///     // ERROR: no method named `scan_iter` found for reference `&C`.
+///     let _ = table.scan_iter();
+/// }
 /// ```
 pub trait Table: sealed::Sealed {
     /// One shared visit.
@@ -229,7 +241,7 @@ pub trait Table: sealed::Sealed {
 /// The wrapper field is private and the raw-iteration submodule is
 /// unreachable, so an external crate cannot iterate unmetered:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0616
 /// use scopekit_credit::Metered;
 ///
 /// let table = Metered::new(vec![1u32]);
@@ -237,7 +249,7 @@ pub trait Table: sealed::Sealed {
 /// let _ = table.inner;
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0603
 /// // ERROR: `metered` (and its `inner` submodule) is private to the crate.
 /// use scopekit_credit::metered::inner;
 /// ```

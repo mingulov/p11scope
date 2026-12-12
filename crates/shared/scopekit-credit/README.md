@@ -13,7 +13,9 @@ Layout: `src/credit.rs` (`Credit`, `IoPermit`, `Exhausted`),
 `Walk`, `Cursor`, `IndexCursor`, `MemoryOnly`) with its private
 `src/metered/inner.rs` trusted core (the raw containers, the `Visits`
 driver, and the paid loops; visible to the rest of the crate only
-through the paid entry points), `src/probe.rs`
+through the paid entry points) and `src/metered/probe.rs` (the
+compile-fail privacy probes, enabled only by `tests/privacy_wall.rs`;
+their cfgs are declared in `build.rs`), `src/probe.rs`
 (`ProbeBudget`, `UnboundedProbeBudget`, the reconcile seed),
 `src/test_hook.rs`
 (the `test-hook` feature's visit hook, fired per unit by

@@ -200,9 +200,13 @@ mutants + 3 plants, all red, 0 survivors. The R1 spelling denylists
 (`RAW_ITERS`, R1/R3/R4-outer) are gone: the compiler now refuses the
 bypass, and the guard keeps only the choke (exact-once fire in
 `Visits::one`) plus the inward function-set pin. The standing
-compile-fail proofs are doc-tests on `Table` (E0277: no raw iteration
-through the bound) and on `Metered` (E0599: no `scan_iter`; E0603:
-the `inner` module is private to downstream crates).
+compile-fail proofs are doc-tests on `Table` (E0599: no raw iteration
+through the bound) and on `Metered` (E0616: the wrapper field is
+private; E0603: the `inner` module is private to downstream crates),
+all machine-checked via `compile_fail,EXXXX` annotations (round 3
+corrected the R2 labels, which wrongly said E0277/E0599: the R2
+`Table::scan_iter` form actually failed with E0782, and the field
+proof fails with E0616).
 
 | Mutant | Site | Killing test(s) | Result |
 |---|---|---|---|
@@ -241,7 +245,9 @@ Planted red demonstrations (the bypass fails to compile):
 | `retain` ×4: per-pass bound, exact-once, order, completion | twins + edge tests (7) |
 | index-compaction move charging (visits + swaps) | long-tail + vec twins (exact debit totals), deque completion (exact total) |
 | move payments debit without firing | `hook_counts_vec_visits_not_moves`, `hook_counts_deque_visits_not_moves` (fires `[1, 2, 3]`, spent 7) |
-| unmetered iteration unwritable | doc `compile_fail` on `Table`/`Metered` (E0277/E0599/E0603) + `api_guards::paid_visits_are_choked_in_the_trusted_core` (choke + fn-set pin) |
+| unmetered iteration unwritable, external view | doc `compile_fail,EXXXX` on `Table` (E0599)/`Metered` (E0616, E0603) |
+| unmetered iteration unwritable, in-crate view | `privacy_wall::*` (probe cfgs: field E0616, driver type/fn E0603, bound E0599) — widening any probed visibility compiles the probe and goes red |
+| visit choke + core fn-set pin | `api_guards::paid_visits_are_choked_in_the_trusted_core` |
 | `retain` ×4 `MemoryOnly` bounds | `api_guards::retains_require_memory_only_values` |
 | no `retain` on unordered tables | `api_guards::hash_tables_have_no_retain` |
 | `clear_memory_only` drops plain tables | `clear_memory_only_drops_plain_memory_tables` |

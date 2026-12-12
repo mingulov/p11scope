@@ -976,4 +976,18 @@ fn movecheck_refusals_epoch_detects_pin_and_subset_drift() {
         vec!["immutable epoch holds 3 rows (want 2)".to_string()],
         "an epoch row-count change must fail"
     );
+
+    let comment_only = format!("# changed comment\n{row1}\n{row2}\n{row3}\n");
+    let comment_only_violations = epoch_violations(
+        &comment_only,
+        &epoch,
+        &sha256_hex(&comment_only),
+        &epoch_pin,
+        3,
+    );
+    assert_eq!(
+        comment_only_violations,
+        vec!["working allowlist is not byte-identical to the epoch and is not a strict subset (3 rows, epoch 3)".to_string()],
+        "a same-row-count byte change must fail even when every row is in the epoch"
+    );
 }

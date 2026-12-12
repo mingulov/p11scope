@@ -68,6 +68,15 @@ pub struct ObjectIdentity {
     pub note: Option<String>,
 }
 
+/// Bound on an accepted GNU build ID: 64 bytes (128 hex chars). Real
+/// linkers emit at most 32 bytes (20 measured max over 6,356 system
+/// ELFs), so longer or empty IDs are not GNU build-ID identities:
+/// the inspection falls back to SHA-256 with a note instead of
+/// retaining an unbounded producer-chosen string or emitting an
+/// identity the manifest round-trip refuses.
+#[cfg(feature = "identify")]
+pub const MAX_BUILD_ID_BYTES: usize = 64;
+
 #[cfg(feature = "identify")]
 pub fn identify(path: &Path) -> ObjectIdentity {
     match open_object(path).and_then(|file| inspect_file(&file)) {
@@ -303,6 +312,16 @@ pub fn inspect_file_with_reader_exporting(
     // object reads the build-id from PT_NOTE program headers too, so a
     // stripped section table does not lose it (review finding, 2026-08-11).
     let identity = match object.build_id() {
+        Ok(Some(id)) if id.is_empty() || id.len() > MAX_BUILD_ID_BYTES => ObjectIdentity {
+            kind: IdentityKind::Sha256,
+            value: Some(sha256.clone()),
+            sha256: Some(sha256.clone()),
+            reusable: true,
+            note: Some(format!(
+                "GNU build-id is {} bytes (expected 1..={MAX_BUILD_ID_BYTES}); using SHA-256",
+                id.len()
+            )),
+        },
         Ok(Some(id)) => ObjectIdentity {
             kind: IdentityKind::GnuBuildId,
             value: Some(hex(id)),
@@ -724,13 +743,28 @@ pub enum SelfMappedFallback {
     /// to disclose.
     Agrees,
     /// The fd may split but the probe could not decide (budget spent, mmap
-    /// or maps read failed): no retry, and the pin discloses it.
+    /// or maps read failed, or a stat call failed): no retry, and the pin
+    /// discloses it.
     Inconclusive,
+}
+
+/// Whether `fstatfs` fails on `file`: the filesystem-membership
+/// answers are untrustworthy then (a failing call reports every file
+/// as off-overlay and off-btrfs). Only the status is read.
+#[cfg(feature = "identify")]
+fn fstatfs_failed(file: &std::fs::File) -> bool {
+    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `fstatfs` fills `buf` for a valid fd; only the status is read.
+    unsafe { libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) != 0 }
 }
 
 /// [`self_mapped_fallback_key`] with the full probe answer, so the caller
 /// can tell an agreeing rendering from an inconclusive probe. Same
 /// consultation order and budget charges as the key-only form.
+/// Stat failures fail closed: the filesystem answers below collapse
+/// errors to `false`, so a failed metadata or `fstatfs` is
+/// [`SelfMappedFallback::Inconclusive`] (disclosed), never
+/// [`SelfMappedFallback::Agrees`].
 #[cfg(feature = "identify")]
 pub fn self_mapped_fallback_detailed(
     file: &std::fs::File,
@@ -738,6 +772,9 @@ pub fn self_mapped_fallback_detailed(
     budget: &mut dyn ProbeBudget,
     probe: &impl SelfMappingProbe,
 ) -> SelfMappedFallback {
+    if file.metadata().is_err() || fstatfs_failed(file) {
+        return SelfMappedFallback::Inconclusive;
+    }
     if !probe.fd_is_on_overlayfs(file) && !probe.fd_is_on_btrfs(file) {
         return SelfMappedFallback::Agrees;
     }

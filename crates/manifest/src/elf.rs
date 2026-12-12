@@ -33,6 +33,44 @@ pub const MAX_PROGRAM_TABLE_BYTES: u64 = 64 * 1024;
 /// files — never a size gate on the file itself.
 pub const MAX_SECTION_TABLE_BYTES: u64 = 1024 * 1024;
 
+/// Bound on `.eh_frame_hdr` FDE entries any unwind walk parses:
+/// 2^20 entries (8 MiB of starts). Real tables are thousands
+/// (1.5 MiB max over 6,356 system ELFs, in libwebkit), so the cap
+/// truncates only crafted floods, fail-closed: fewer starts prove
+/// fewer entries, never a wrong one.
+pub const MAX_EH_FRAME_HDR_FDE_ENTRIES: usize = 1_048_576;
+
+/// Bound on proven function starts any object retains: 2^22 entries
+/// (32 MiB). Real objects are thousands (140,043 symtab entries max
+/// over 6,356 system ELFs, in dockerd), so the cap truncates only
+/// crafted floods, fail-closed like the FDE cap.
+pub const MAX_FUNCTION_STARTS: usize = 4_194_304;
+
+/// Bound on `.dynsym` definitions the exports walk retains: 4096
+/// matches. Real matches are dozens, so the cap only stops crafted
+/// duplicate floods — and it reports through the walk's own witness
+/// fault bit, so a capped walk never reads as a complete witness.
+pub const MAX_EXPORT_MATCHES: usize = 4096;
+
+/// Bound on dynamic-table entries the DT_NEEDED walk scans: 65536
+/// (1 MiB of table). Real tables are dozens of entries (94 max over
+/// 6,356 system ELFs, in libwebkit), so the cap refuses only crafted
+/// tables before the walk spends unbounded time in them.
+pub const MAX_DYNAMIC_ENTRIES_SCANNED: usize = 65_536;
+
+/// Bound on DT_NEEDED entries any object reports: 4096 names. Real
+/// objects need dozens (64 max over 6,356 system ELFs, in
+/// libwebkit), so the cap refuses only crafted floods.
+pub const MAX_DT_NEEDED_ENTRIES: usize = 4096;
+
+/// Bound on one DT_NEEDED name: 4096 bytes (PATH_MAX). Real names
+/// are short, so the cap refuses only crafted strings.
+pub const MAX_DT_NEEDED_NAME_BYTES: usize = 4096;
+
+/// Bound on all DT_NEEDED names of one object together: 1 MiB.
+/// Backstops thousands of at-cap names; real totals are kilobytes.
+pub const MAX_DT_NEEDED_TOTAL_BYTES: usize = 1024 * 1024;
+
 // Dynamic spans carry no fixed cap here: they are only sized, and the
 // scan refuses them against the whole window it charges them to (see
 // `ElfTableBounds::span_refusal`), cached per object on the demand-paged
@@ -577,11 +615,13 @@ fn section_table_range(header: &[u8], bounds: &ElfTableBounds) -> Option<(u64, u
 /// header tables refuse with their named gap reasons, and non-ELF,
 /// unknown-class, and big-endian files refuse with the legacy texts
 /// before any parse. Spans are only sized here; the scan refuses them
-/// against the whole window. A header read failure refuses as a read
-/// error; a
-/// short section table admits and the parser fails fast. Returns the
-/// outcome plus the probe bytes read, so refusals charge exactly what
-/// moved.
+/// against the whole window. Every read loops over short reads and
+/// retries interrupts; a header, section-0, or section-table read
+/// failure refuses as a read error (a catchable per-object skip, never
+/// a silent admit that would walk into mapping unreadable pages),
+/// while a clean EOF short read still admits and the parser fails
+/// fast. Returns the outcome plus the probe bytes read, so refusals
+/// charge exactly what moved.
 pub fn read_table_bounds(file: &std::fs::File) -> (Result<ElfTableBounds, String>, u64) {
     use std::os::unix::fs::FileExt as _;
     let file_len = file.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
@@ -596,10 +636,35 @@ pub fn read_table_bounds_with(
     mut reader: impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
     file_len: u64,
 ) -> (Result<ElfTableBounds, String>, u64) {
+    // One positioned read looped to full, EOF, or a fatal error:
+    // budgeted readers return short, and custom readers may surface
+    // EINTR (`File::read_at` already retries it internally, but this
+    // probe takes any reader). Returns the bytes read.
+    fn loop_read(
+        reader: &mut impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
+        mut buf: &mut [u8],
+        mut offset: u64,
+    ) -> Result<usize, String> {
+        let mut done = 0usize;
+        while !buf.is_empty() {
+            match reader(buf, offset) {
+                Ok(0) => break,
+                Ok(read) => {
+                    done += read;
+                    let (_, rest) = buf.split_at_mut(read);
+                    buf = rest;
+                    offset = offset.saturating_add(read as u64);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(format!("read failed: {error}")),
+            }
+        }
+        Ok(done)
+    }
     let mut header = [0u8; 64];
-    let len = match reader(&mut header, 0) {
+    let len = match loop_read(&mut reader, &mut header, 0) {
         Ok(len) => len,
-        Err(error) => return (Err(format!("read failed: {error}")), 0),
+        Err(reason) => return (Err(reason), 0),
     };
     // Own the header bytes: the section-table read below needs them
     // while the reader borrows mutably.
@@ -607,12 +672,19 @@ pub fn read_table_bounds_with(
     let header: &[u8] = &header_owned;
     let mut moved = len as u64;
     let mut section0 = [0u8; 64];
-    let section0 = section0_location(header).and_then(|(offset, size)| {
-        let buf = &mut section0[..size];
-        let read = reader(buf, offset).ok()?;
-        moved += read as u64;
-        (read == size).then_some(buf as &[u8])
-    });
+    let section0 = match section0_location(header) {
+        None => None,
+        Some((offset, size)) => {
+            let buf = &mut section0[..size];
+            match loop_read(&mut reader, buf, offset) {
+                Ok(read) => {
+                    moved += read as u64;
+                    (read == size).then_some(buf as &[u8])
+                }
+                Err(reason) => return (Err(reason), moved),
+            }
+        }
+    };
     let mut bounds = match table_bounds_from_header(header, section0) {
         Ok(bounds) => bounds,
         Err(reason) => return (Err(reason), moved),
@@ -627,12 +699,17 @@ pub fn read_table_bounds_with(
     let mut table = vec![0u8; bytes];
     let mut at = 0usize;
     while at < bytes {
-        match reader(&mut table[at..], offset + at as u64) {
-            Ok(0) | Err(_) => return (Ok(bounds), moved),
+        let Some(at_offset) = offset.checked_add(at as u64) else {
+            return (Err("section-table offset overflows u64".to_string()), moved);
+        };
+        match reader(&mut table[at..], at_offset) {
+            Ok(0) => return (Ok(bounds), moved),
             Ok(read) => {
                 moved += read as u64;
                 at += read;
             }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return (Err(format!("read failed: {error}")), moved),
         }
     }
     if at != bytes {
@@ -1302,7 +1379,10 @@ pub fn read_raw_scan_facts_bounded(
 /// `.dynsym`, in dynsym order with their file offsets, plus the two
 /// witness-completeness bits the legacy-prefix proof relies on (see
 /// [`RawScanElfFacts`]). Per-symbol faults skip the symbol; the walk
-/// itself cannot fail.
+/// itself cannot fail. At most [`MAX_EXPORT_MATCHES`] matches are
+/// retained; further matches set the witness fault (the witness may
+/// be incomplete) while the walk continues for getter presence, so a
+/// capped walk never reads as a complete witness.
 #[derive(Debug, Default)]
 pub(crate) struct ExportWalk {
     pub(crate) exports: Vec<(String, u64)>,
@@ -1333,7 +1413,13 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
             continue;
         }
         if let Some(offset) = file_offset(object, symbol.address()) {
-            found.push((name.to_string(), offset));
+            if found.len() >= MAX_EXPORT_MATCHES {
+                // A duplicate flood: the witness is incomplete, but
+                // the walk continues so getter presence stays exact.
+                witness_fault = true;
+            } else {
+                found.push((name.to_string(), offset));
+            }
         } else {
             // A wanted definition outside every segment: dropped from
             // the witness, so the witness may be incomplete.
@@ -1354,10 +1440,16 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
 /// offset. Sorted, deduplicated. Best-effort over already-parsed
 /// bytes: a corrupt unwind table contributes nothing (its symbols still
 /// count), and an absent `.eh_frame_hdr` is simply no FDE proof — the
-/// caller fails closed when the set is empty. No I/O.
+/// caller fails closed when the set is empty. The set is capped at
+/// [`MAX_FUNCTION_STARTS`] (symbols first, unwind fills the rest):
+/// real objects are thousands, so the cap truncates only crafted
+/// floods, fail-closed. No I/O.
 pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Vec<u64> {
     let mut starts = Vec::new();
     for symbol in object.dynamic_symbols().chain(object.symbols()) {
+        if starts.len() >= MAX_FUNCTION_STARTS {
+            break;
+        }
         if !symbol.is_definition() || symbol.kind() != SymbolKind::Text {
             continue;
         }
@@ -1368,7 +1460,12 @@ pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Vec<u64> {
     if let Some(section) = object.section_by_name(".eh_frame_hdr")
         && let Ok(data) = section.data()
     {
-        starts.extend(eh_frame_hdr_starts(object, section.address(), data));
+        let room = MAX_FUNCTION_STARTS.saturating_sub(starts.len());
+        starts.extend(
+            eh_frame_hdr_starts(object, section.address(), data)
+                .into_iter()
+                .take(room),
+        );
     }
     starts.sort_unstable();
     starts.dedup();
@@ -1381,7 +1478,9 @@ pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Vec<u64> {
 /// that many `(initial_location, fde_address)` pairs. Every read is
 /// bounds-checked; any corrupt/truncated/unsupported encoding yields the
 /// locations parsed so far (possibly none) instead of an error, so callers
-/// treat a missing proof as unproven rather than a parse failure.
+/// treat a missing proof as unproven rather than a parse failure. At most
+/// [`MAX_EH_FRAME_HDR_FDE_ENTRIES`] pairs are parsed: the count bounds
+/// both time and memory before any allocation.
 fn eh_frame_hdr_starts(object: &object::File<'_>, section_address: u64, data: &[u8]) -> Vec<u64> {
     let mut starts = Vec::new();
     if data.len() < 4 || data[0] != 1 {
@@ -1418,7 +1517,7 @@ fn eh_frame_hdr_starts(object: &object::File<'_>, section_address: u64, data: &[
     let Ok(fde_count) = usize::try_from(fde_count) else {
         return starts;
     };
-    for _ in 0..fde_count {
+    for _ in 0..fde_count.min(MAX_EH_FRAME_HDR_FDE_ENTRIES) {
         let Some((location, next)) =
             eh_pe_read(data, pos, section_address, table_enc, address_size)
         else {
@@ -1712,14 +1811,40 @@ pub(crate) fn needed_libraries_in_object(object: &object::File<'_>) -> Result<Ve
             let table = $elf
                 .elf_dynamic_table()
                 .map_err(|_| "invalid ELF dynamic table".to_string())?;
+            // Every allocation here is capped before it grows: the
+            // scanned entries (time), the kept names (count), each
+            // name (length), and their total. Real tables are dozens
+            // of short names; only crafted floods refuse.
             let mut needed = Vec::new();
+            let mut scanned = 0usize;
+            let mut total_name_bytes = 0usize;
             for entry in table.iter() {
+                scanned += 1;
+                if scanned > MAX_DYNAMIC_ENTRIES_SCANNED {
+                    return Err(format!(
+                        "ELF dynamic table exceeds {MAX_DYNAMIC_ENTRIES_SCANNED} entries"
+                    ));
+                }
                 if entry.tag != elf::DT_NEEDED {
                     continue;
+                }
+                if needed.len() >= MAX_DT_NEEDED_ENTRIES {
+                    return Err(format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"));
                 }
                 let bytes = table
                     .string(entry)
                     .map_err(|_| "invalid DT_NEEDED string".to_string())?;
+                if bytes.len() > MAX_DT_NEEDED_NAME_BYTES {
+                    return Err(format!(
+                        "DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes"
+                    ));
+                }
+                total_name_bytes = total_name_bytes.saturating_add(bytes.len());
+                if total_name_bytes > MAX_DT_NEEDED_TOTAL_BYTES {
+                    return Err(format!(
+                        "DT_NEEDED names exceed {MAX_DT_NEEDED_TOTAL_BYTES} bytes total"
+                    ));
+                }
                 let name = std::str::from_utf8(bytes)
                     .map_err(|_| "DT_NEEDED name is not valid UTF-8".to_string())?;
                 needed.push(name.to_string());

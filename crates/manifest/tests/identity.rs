@@ -3,11 +3,13 @@
 use object::elf;
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
 use p11scope_manifest::identity::{
-    IdentityKind, MappingFileKey, identify, inspect_file, inspect_file_with_reader_exporting,
-    open_object,
+    IdentityKind, KernelSelfMappingProbe, MappingFileKey, SelfMappedFallback, UnboundedProbeBudget,
+    identify, inspect_file, inspect_file_with_reader_exporting, open_object,
+    self_mapped_fallback_detailed,
 };
-use p11scope_manifest::maps::{executable_file_keys, parse_maps};
+use p11scope_manifest::maps::{Device, ObjectKey, executable_file_keys, parse_maps};
 use std::os::unix::fs::FileExt as _;
+use std::os::unix::io::FromRawFd as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -470,5 +472,124 @@ fn inspect_empty_file_reports_not_parseable() {
     assert!(
         error.contains("not parseable"),
         "empty file must refuse as non-ELF, got {error:?}"
+    );
+}
+
+/// File offset of the NT_GNU_BUILD_ID note descriptor in an ELF64
+/// image, plus the descriptor-size field offset: the first PT_NOTE
+/// holding a `GNU`/type-3 note.
+fn gnu_build_id_note(bytes: &[u8]) -> (usize, usize) {
+    assert_eq!(&bytes[..4], b"\x7fELF");
+    assert_eq!(bytes[4], 2);
+    let phoff = u64::from_le_bytes(bytes[0x20..0x28].try_into().unwrap()) as usize;
+    let phentsize = u16::from_le_bytes(bytes[0x36..0x38].try_into().unwrap()) as usize;
+    let phnum = u16::from_le_bytes(bytes[0x38..0x3a].try_into().unwrap()) as usize;
+    for index in 0..phnum {
+        let at = phoff + index * phentsize;
+        let kind = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        if kind != 4 {
+            continue;
+        }
+        let off = u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap()) as usize;
+        let size = u64::from_le_bytes(bytes[at + 32..at + 40].try_into().unwrap()) as usize;
+        let mut note = off;
+        while note + 12 <= off + size {
+            let namesz = u32::from_le_bytes(bytes[note..note + 4].try_into().unwrap()) as usize;
+            let ntype = u32::from_le_bytes(bytes[note + 8..note + 12].try_into().unwrap());
+            let name_at = note + 12;
+            let desc_at = name_at + namesz.div_ceil(4) * 4;
+            if &bytes[name_at..name_at + namesz.min(4)] == b"GNU\0" && ntype == 3 && namesz == 4 {
+                return (desc_at, note + 4);
+            }
+            let descsz = u32::from_le_bytes(bytes[note + 4..note + 8].try_into().unwrap()) as usize;
+            note = desc_at + descsz.div_ceil(4) * 4;
+        }
+    }
+    panic!("no NT_GNU_BUILD_ID note found");
+}
+
+#[test]
+fn oversized_and_empty_build_ids_fall_back_to_sha256() {
+    let d = tmpdir("identity-build-id-cap");
+    let so = cc_shared(&d, "with_id.so", &["-Wl,--build-id=sha1"]);
+
+    // Control: a real 20-byte build-id stays a reusable GNU build-id,
+    // and its hex fits the manifest round-trip (1..=128 hex chars).
+    let control = identify(&so);
+    assert_eq!(control.kind, IdentityKind::GnuBuildId);
+    assert!(control.reusable);
+    let hex = control.value.as_deref().unwrap();
+    assert_eq!(hex.len(), 40);
+    assert!(hex.chars().all(|c| c.is_ascii_hexdigit()));
+
+    for (case, descsz) in [("empty", 0u32), ("overlong", 65u32), ("huge", 1 << 20)] {
+        let original = std::fs::read(&so).unwrap();
+        let (desc_at, descsz_at) = gnu_build_id_note(&original);
+        let mut patched = original.clone();
+        patched[descsz_at..descsz_at + 4].copy_from_slice(&descsz.to_le_bytes());
+        let path = d.join(format!("build-id-{case}.so"));
+        std::fs::write(&path, &patched).unwrap();
+        // The descriptor must really be present: an out-of-range
+        // descriptor errors in the note parser instead of exercising
+        // the length cap. Extend only, never truncate (a zero
+        // descriptor must not cut the tables behind it).
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let want = (desc_at as u64 + descsz as u64).max(original.len() as u64);
+        file.set_len(want).unwrap();
+        drop(file);
+
+        let id = identify(&path);
+        assert_eq!(
+            id.kind,
+            IdentityKind::Sha256,
+            "{case}: a {descsz}-byte build-id is not a GNU build-id identity"
+        );
+        assert!(id.reusable, "{case}: the SHA-256 fallback stays reusable");
+        assert_eq!(id.value, id.sha256, "{case}: the value is the digest");
+        assert_eq!(id.value.as_deref().unwrap().len(), 64);
+        let note = id.note.as_deref().unwrap_or("");
+        assert!(
+            note.contains("build-id"),
+            "{case}: the fallback names the rejected build-id: {note:?}"
+        );
+    }
+}
+
+#[test]
+fn self_mapped_fallback_reports_inconclusive_on_stat_errors() {
+    // A fd whose metadata cannot be read (EBADF here): the probe's
+    // `false` answers are untrustworthy, so the fallback is
+    // inconclusive (disclosed) rather than agreeing. A high fd
+    // number is deterministically closed (`-1` trips the
+    // `OwnedFd` constructor assert); the file is forgotten, never
+    // closed, and only stat-like calls touch it.
+    let bad = unsafe { std::fs::File::from_raw_fd(987_654) };
+    assert!(bad.metadata().is_err(), "the bad fd must fail metadata");
+    let key = ObjectKey {
+        device: Device { major: 0, minor: 0 },
+        inode: 0,
+    };
+    let mut budget = UnboundedProbeBudget;
+    assert_eq!(
+        self_mapped_fallback_detailed(&bad, key, &mut budget, &KernelSelfMappingProbe),
+        SelfMappedFallback::Inconclusive,
+        "a stat failure leaves the maps rendering unproven"
+    );
+    std::mem::forget(bad);
+
+    // Control: a real file on a working filesystem never reports
+    // inconclusive from the live probe.
+    let d = tmpdir("identity-fallback-control");
+    let path = d.join("plain.so");
+    std::fs::write(&path, "p11scope-fallback-control").unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    assert_ne!(
+        self_mapped_fallback_detailed(&file, key, &mut budget, &KernelSelfMappingProbe),
+        SelfMappedFallback::Inconclusive,
+        "a statable file decides (agree or split), never inconclusive"
     );
 }

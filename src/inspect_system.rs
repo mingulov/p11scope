@@ -7667,6 +7667,103 @@ mod maps_skip_tests {
         );
     }
 
+    /// Row "production identity-system boundaries": the live `--system`
+    /// pipeline (`collect_system_with_identity`) crosses three phase
+    /// boundaries (after bind, after session takeout, after confirm).
+    /// With reads refused, progress is members + shard completions + 3;
+    /// removing any of the three bumps drops the count, so this kills
+    /// each of them. The member probe pins the non-boundary share with
+    /// the same identity scans and anchor custody the pipeline uses.
+    #[test]
+    fn identity_system_collection_without_reads_publishes_boundaries() {
+        use super::{
+            CaptureWorkBudget, HookRegistry, IdentityRunShared, IdentityShared,
+            IdentityUnavailable, ScriptedIdentityChecks, StageTimings, collect_members_identity,
+            collect_system_with_identity,
+        };
+        use crate::cli::IdentityBackendSelection;
+        use crate::discovery::sweep_shards;
+        let selection = IdentityBackendSelection::Auto;
+        // Probe: the member-collection share of this pid set, with the
+        // same cap, refused reads, identity scans and anchor custody as
+        // the pipeline run below.
+        let probe_progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut probe_budget = CaptureWorkBudget::default();
+        probe_budget.set_progress(probe_progress.clone());
+        probe_budget.set_deadline(Some(1));
+        let tiers = crate::discovery::scan_pass::MemberTiers::default();
+        let mut probe_timings = StageTimings::new();
+        let mut probe_table = crate::discovery::handle_table::HandleTable::new(1000);
+        let probe = collect_members_identity(
+            &[],
+            &HookRegistry::builtin(),
+            Some(1),
+            &mut probe_timings,
+            true,
+            probe_budget,
+            !matches!(selection, IdentityBackendSelection::Userspace),
+            &tiers,
+            &ScanPriors::empty(),
+            &mut probe_table,
+            false,
+        )
+        .0;
+        assert!(
+            !probe.members.is_empty(),
+            "the probe must scan a member even with reads refused"
+        );
+        assert_eq!(
+            probe.sweep_unavailable.len(),
+            probe.enumerated.len(),
+            "the expired deadline must refuse every probe sweep read"
+        );
+        let swept = probe.enumerated.len();
+        let shards = sweep_shards::shard_count(swept, sweep_shards::shard_threads());
+        let ranges = sweep_shards::shard_ranges(swept, shards);
+        let completions = if ranges.len() <= 1 { 0 } else { ranges.len() };
+        assert_eq!(
+            probe_progress.get(),
+            (probe.members.len() + completions) as u64,
+            "the probe pins the non-boundary share: members plus shard completions"
+        );
+        // Pipeline: the same refused reads through bind, session takeout
+        // and confirm, with scripted-refuse identity state (no BPF load).
+        let checks = ScriptedIdentityChecks::refuse(IdentityUnavailable::NumberingMismatch);
+        let shared: IdentityShared = std::sync::Arc::new(std::sync::Mutex::new(
+            IdentityRunShared::new(selection, Box::new(checks)),
+        ));
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut budget = CaptureWorkBudget::default();
+        budget.set_progress(progress.clone());
+        budget.set_deadline(Some(1));
+        let policy = super::AdmissionPolicy::Inventory(
+            crate::capacity::inventory_endpoint_budget(None).unwrap(),
+        );
+        let catalog = collect_system_with_identity(
+            &[],
+            &HookRegistry::builtin(),
+            Some(1),
+            policy,
+            shared,
+            budget,
+            &tiers,
+            &[],
+            0,
+            0,
+            &ScanPriors::empty(),
+        )
+        .unwrap();
+        assert!(
+            !catalog.processes.is_empty(),
+            "the run must inventory a member even with reads refused"
+        );
+        assert_eq!(
+            progress.get(),
+            (probe.members.len() + completions + 3) as u64,
+            "members plus shard completions plus the bind, takeout and confirm boundary heartbeats"
+        );
+    }
+
     /// Wiring at the real seam: two consecutive member collections over
     /// live `/proc`; the second reuses the first pass's digests as priors.
     /// Every recomputed-unchanged pid must leave the deep-scan selection

@@ -7,6 +7,7 @@
 # row is stale/over-cap and fails.
 schema = "p11scope-size-exception/2"
 path = "crates/shared/scopekit-procfs/tests/differential_mountinfo.rs"
-max_lines = 1327
+# 1327 -> 1338: +11 oracle-pin lines (mirror row-set completion).
+max_lines = 1338
 reason = "Stage-A differential suite with frozen oracles for the mount-table port; splitting it before the B-stage swap would churn the parity surface."
 planned_fix = "Split at the crate's B-stage swap if it stays over 1,000 lines."

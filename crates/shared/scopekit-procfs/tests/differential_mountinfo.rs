@@ -255,13 +255,19 @@ mod oracle_pure {
 mod oracle_read {
     use std::io::Read;
 
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MAX_MOUNTINFO_BYTES hash=70f9ff880b86455d9fc0eb2444f78edb7c3eee62b70537e34c24decdfab398d4
     pub const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MAX_MOUNTINFO_ENTRIES hash=a4fea00ce52a79739c67aab732534822916920f61c780f1165a2421ca79cb30e
     pub const MAX_MOUNTINFO_ENTRIES: usize = 1_048_576;
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MOUNTINFO_STRIDE hash=36efe6bd3d091d63ffecbbd7347580d78b03ee83176a8e2af337116c7b6a322a
     pub const MOUNTINFO_STRIDE: usize = 64;
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MOUNTINFO_BYTE_STRIDE hash=87ce4d7531e57c203bcb0a3e008b5510df940822c4b278cf397ff474131f489e
     pub const MOUNTINFO_BYTE_STRIDE: usize = 8 * 1024;
     pub const READ_CHUNK: usize = 1024 * 1024;
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MOUNTINFO_CEILING_REASON hash=5637360e31e33189c259abbcb870e960ce635900fa1c34c71364588db28f3525
     pub const MOUNTINFO_CEILING_REASON: &str =
         "capture mountinfo byte ceiling reached; the incomplete mount table was refused";
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MOUNTINFO_ENTRY_CEILING_REASON hash=ae6014c565319ce583857e5b536686aef77afb21637682b2be60860f9abbce19
     pub const MOUNTINFO_ENTRY_CEILING_REASON: &str =
         "capture mountinfo entry ceiling reached; the incomplete mount table was refused";
     pub const SCAN_DEADLINE_REASON: &str =
@@ -352,6 +358,7 @@ mod oracle_read {
         }
     }
 
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MountinfoUtf8 hash=bb0de4b71bf945f80a116f31ca0193ecb7bab92a401cf51c6783f4b9cf35a928
     #[derive(Debug, Default, Clone, Copy)]
     pub struct MountinfoUtf8 {
         remaining: u8,
@@ -394,6 +401,7 @@ mod oracle_read {
         }
     }
 
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MountinfoProgress hash=a272b51b43ccb25853b4cafb7121ec938a9fc3520dd593d5d36858251e3bf0e5
     #[derive(Debug, Default)]
     pub struct MountinfoProgress {
         pub table: Vec<u8>,
@@ -417,6 +425,7 @@ mod oracle_read {
         }
     }
 
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MountinfoStep hash=f162e8e1349487f96ca4ef515edddb7376ba0f4721907cab27a302d1d0bd678d
     #[derive(Debug, PartialEq, Eq)]
     pub enum MountinfoStep {
         Complete(String),
@@ -424,12 +433,14 @@ mod oracle_read {
         Stopped(String),
     }
 
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MountinfoBound hash=78e73a92c4758f4dc277f35c7b9d4c532f875bb603b058cd0255dec062d361dd
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum MountinfoBound {
         OneShot,
         Resumable,
     }
 
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=mountinfo_stop_parks hash=8de0343486f840245b5c3e3e0d04510ab89146b9a89dd1c4e28914a5558e38ce
     fn mountinfo_stop_parks(reason: &str) -> bool {
         matches!(
             reason,

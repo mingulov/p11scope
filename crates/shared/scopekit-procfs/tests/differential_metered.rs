@@ -130,9 +130,11 @@ mod oracle {
         }
     }
 
+    // oracle-pin: file=src/process/metered_io.rs item=MAX_ROW_BYTES hash=b4ee45ab2c5e1de0ad8d4b11e0b4f26097380bfeabd65764a12e413466227a06
     pub const MAX_ROW_BYTES: usize = 64 * 1024;
     const CHUNK_BYTES: usize = 4096;
 
+    // oracle-pin: file=src/process/metered_io.rs item=find_line hash=dc5ea2f2ddd1d5ba17fcdf110302fe97b6a2541fb7a236f2e08fb768383301e8
     pub fn find_line<T>(
         path: &str,
         admit: &mut dyn FnMut() -> bool,
@@ -189,6 +191,7 @@ mod oracle {
         }
     }
 
+    // oracle-pin: file=src/process/metered_io.rs item=read_record hash=a18325d7201a2e4212328981f18fe661410c1a4c578ddc55de1f799d47d4b489
     pub fn read_record(
         path: &str,
         max: usize,
@@ -307,6 +310,7 @@ mod oracle {
         })
     }
 
+    // oracle-pin: file=src/process/metered_io.rs item=dirent_names hash=daf054a823b216367adcdbdb3874e5289acc0cb10a8b5c55989381fe284b8408
     pub fn dirent_names(buf: &[u8]) -> Vec<Vec<u8>> {
         let mut names = Vec::new();
         let mut at = 0usize;

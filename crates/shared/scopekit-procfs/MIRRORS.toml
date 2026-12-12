@@ -463,3 +463,12 @@ copy_file = "tests/differential_status.rs"
 copy_item = "oracle::parse_status_hwm_kb"
 copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"
 state = "mirrored"
+
+[[mirrors]]
+old_file = "src/userns.rs"
+item = "parse_user_ns_link"
+old_hash = "4e54f4db698529c03a940c6dbeba2094a0f468e47cef8dc79cb9d703524fdc61"
+copy_file = "tests/differential_misc.rs"
+copy_item = "oracle::parse_user_ns_link"
+copy_hash = "dd0b5cfd0e291eb5f985fe96044de3d0a7799fa062e7a35b57e7d9dd3ed5e8d3"
+state = "mirrored"

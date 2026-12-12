@@ -152,8 +152,10 @@ mod oracle {
         fn take_scan_stop_reason(&mut self) -> Option<&'static str>;
     }
 
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MAPS_CEILING_REASON hash=6c7f6fc527bd62808eea173423b9fa4ae3e6f4472fd9f48a6b32901799c5a485
     pub const MAPS_CEILING_REASON: &str =
         "capture /proc maps byte ceiling reached; remaining mappings were not read";
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MAPS_ENTRY_CEILING_REASON hash=52b706b8261c2852bb3358cdbabcbb00bbc9e5b9a776b84888590a2461caa711
     pub const MAPS_ENTRY_CEILING_REASON: &str =
         "capture /proc maps entry ceiling reached; remaining mappings were not read";
     pub const IO_CEILING_REASON: &str =

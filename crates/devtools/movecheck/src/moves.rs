@@ -2833,6 +2833,39 @@ mod tests {
         .unwrap()
     }
 
+    /// A module graph over real fixture sources with symlinked
+    /// paths, so parent proofs run against loader records with
+    /// unmappable targets.
+    fn proof_tree_symlinked(
+        roots: &[&str],
+        files: &[(&str, &str)],
+        links: &[&str],
+    ) -> ModuleGraph {
+        use crate::resolve::{GraphInput, build_graph};
+        let mut sources: Vec<(String, String)> = files
+            .iter()
+            .map(|(rel, text)| ((*rel).to_owned(), (*text).to_owned()))
+            .collect();
+        for root in roots {
+            if !sources.iter().any(|(rel, _)| rel == root) {
+                sources.push(((*root).to_owned(), String::new()));
+            }
+        }
+        let explicit: HashSet<String> = roots.iter().map(|root| (*root).to_owned()).collect();
+        let symlinks: HashSet<String> = links.iter().map(|link| (*link).to_owned()).collect();
+        let none = HashSet::new();
+        let extra: Vec<String> = Vec::new();
+        build_graph(&GraphInput {
+            sources: &sources,
+            extra_paths: &extra,
+            symlinks: &symlinks,
+            explicit_roots: &explicit,
+            explicit_test_roots: &none,
+            rev: "test",
+        })
+        .unwrap()
+    }
+
     /// A module graph over real fixture sources, so parent proofs run
     /// against loader records: explicit roots plus `(rel, text)` files
     /// (roots without a listed file get empty ones).
@@ -3151,6 +3184,25 @@ mod tests {
                 "row {index}: {root}"
             );
         }
+    }
+
+    #[test]
+    fn parent_module_symlink_target_refuses() {
+        // A reached file with no loader record (here: a symlink
+        // target rustc could open but this model cannot map) has no
+        // proven path: refusal, never a guess.
+        let empty: HashSet<String> = HashSet::new();
+        let graph = proof_tree_symlinked(
+            &["src/lib.rs"],
+            &[("src/lib.rs", "mod x;\n"), ("src/x.rs", "")],
+            &["src/x.rs"],
+        );
+        assert_eq!(
+            expected_parent_module("src/x.rs", &graph, &empty),
+            ParentProof::Unknown(
+                "src/x.rs is reached but no loader record explains it".to_owned()
+            )
+        );
     }
 
     #[test]

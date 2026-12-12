@@ -1007,28 +1007,28 @@ M = [
      "",
      ["without copy"]),
     ("M06", MIRRORS,
-     'copy_item = "oracle::mapped_path"\ncopy_hash = "098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078"\nstate = "mirrored"',
-     'copy_item = "oracle::mapped_path"\ncopy_hash = "098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078"\nstate = "switched"',
+     'copy_item = "oracle::mapped_path"\ncopy_hash = "bb3a4ea4e7cc3c6f47c039bd00df729d3cbf967bf4a82060f997ab7247d40b78"\nstate = "mirrored"',
+     'copy_item = "oracle::mapped_path"\ncopy_hash = "bb3a4ea4e7cc3c6f47c039bd00df729d3cbf967bf4a82060f997ab7247d40b78"\nstate = "switched"',
      ["still present", "mapped_path"]),
     ("M07", MIRRORS,
-     'copy_item = "oracle::parse_task_start"\ncopy_hash = "71798e2e232d9669a8656cb39e2b925ef1456379502a6f60e9a4177968eddeea"\nstate = "mirrored"',
-     'copy_item = "oracle::parse_task_start"\ncopy_hash = "71798e2e232d9669a8656cb39e2b925ef1456379502a6f60e9a4177968eddeea"\nstate = "blocke"',
+     'copy_item = "oracle::parse_task_start"\ncopy_hash = "1e059e46c31ce2bf2aa9613b78e4f33dea1e72c83b37c2716b95f16d78837d27"\nstate = "mirrored"',
+     'copy_item = "oracle::parse_task_start"\ncopy_hash = "1e059e46c31ce2bf2aa9613b78e4f33dea1e72c83b37c2716b95f16d78837d27"\nstate = "blocke"',
      ["bad state", "blocke"]),
     ("M08", MIRRORS,
-     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MountinfoBound"\nold_hash = "31c4078ba5ee01ff0be61c4778fe8ece57715af599117b10b6a3bdec9c264eda"\n',
-     'old_file = "crates/shared/scopekit-procfs/src/mountinfo.rs"\nitem = "MountinfoBound"\nold_hash = "31c4078ba5ee01ff0be61c4778fe8ece57715af599117b10b6a3bdec9c264eda"\n',
+     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MountinfoBound"\nold_hash = "78e73a92c4758f4dc277f35c7b9d4c532f875bb603b058cd0255dec062d361dd"\n',
+     'old_file = "crates/shared/scopekit-procfs/src/mountinfo.rs"\nitem = "MountinfoBound"\nold_hash = "78e73a92c4758f4dc277f35c7b9d4c532f875bb603b058cd0255dec062d361dd"\n',
      ["inside the beside crate", "row 17"]),
     # M09: the row's file moves to product code without the item
     # (the skip.rs twin is token-identical, so it cannot stand in:
     # relocation between verbatim twins is accepted by design — the
     # frozen copy matches both — and documented in the report).
     ("M09", MIRRORS,
-     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MAPS_CEILING_REASON"\nold_hash = "73a048a2a05b6d23f569132364bab180240570891b6c7a23b16142eb459f9f87"\n',
-     'old_file = "src/timing.rs"\nitem = "MAPS_CEILING_REASON"\nold_hash = "73a048a2a05b6d23f569132364bab180240570891b6c7a23b16142eb459f9f87"\n',
+     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MAPS_CEILING_REASON"\nold_hash = "6c7f6fc527bd62808eea173423b9fa4ae3e6f4472fd9f48a6b32901799c5a485"\n',
+     'old_file = "src/timing.rs"\nitem = "MAPS_CEILING_REASON"\nold_hash = "6c7f6fc527bd62808eea173423b9fa4ae3e6f4472fd9f48a6b32901799c5a485"\n',
      ["resolves 0x", "row 8"]),
     ("M10", MIRRORS,
-     'item = "overlay_row_for"\nold_hash = "616c68f11e3b7733e41a0a6273b784f46fd73ce9f51305eea2eb63bc4de17529"\n',
-     'item = "overlay_row_for"\nold_hash = "716c68f11e3b7733e41a0a6273b784f46fd73ce9f51305eea2eb63bc4de17529"\n',
+     'item = "overlay_row_for"\nold_hash = "aeccbdf71652b92df32c8344f14523b643745783fe439d35056cdc3312447694"\n',
+     'item = "overlay_row_for"\nold_hash = "7eccbdf71652b92df32c8344f14523b643745783fe439d35056cdc3312447694"\n',
      # §3f compares the recorded old hash against the recomputed
      # span hash; one flipped nibble drifts (the copy side, whose
      # own recorded hash still matches, reports no drift).
@@ -1050,56 +1050,61 @@ M = [
      ["resolves 0x", "devicZ"]),
     ("M24", MIRRORS,
      '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
-     'old_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
      'copy_file = "tests/differential_status.rs"\n'
      'copy_item = "oracle::parse_status_hwm_kb"\n'
-     'copy_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
      'state = "mirrored"\n',
      '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
-     'old_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
      'copy_file = "tests/differential_status.rs"\n'
      'copy_item = "oracle::parse_status_hwm_kb"\n'
-     'copy_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
      'state = "mirrored"\n'
      '\n[[mirrors]]\n'
      'old_file = "src/discovery/identity/file_proofs_mounts.rs"\n'
      'item = "tmpfs_row_super_options_for_device"\n'
-     'old_hash = "d842369a9e1a27db4ecbc1caa497abc1806cc0b709267be2d603280152ba2ea6"\n'
+     'old_hash = "1646e1c7335b000cb83340c776622c19408136001a00dd6683e16bc9c2813131"\n'
      'copy_file = "tests/differential_mountinfo.rs"\n'
      'copy_item = "oracle_pure::tmpfs_row_super_options_for_device"\n'
-     'copy_hash = "d842369a9e1a27db4ecbc1caa497abc1806cc0b709267be2d603280152ba2ea6"\n'
+     'copy_hash = "27a308c00aa0aefa052de67a6db278ed2e7114292c3b1d48df623d5617f93f28"\n'
      'state = "mirrored"\n',
      ["duplicate old pair", "tmpfs_row_super_options_for_device"]),
     ("M25", MIRRORS,
      '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
-     'old_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'old_hash = "b8c68037eda49e3a5271f870ae6bbab61fab24c4ae67b053d5dfc02cf7862cc1"\n'
      'copy_file = "tests/differential_status.rs"\n'
      'copy_item = "oracle::parse_status_hwm_kb"\n'
-     'copy_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'copy_hash = "81aaa1e87795029a373c747f9afdde39191ec95d738667101484d35de39ff9f5"\n'
      'state = "mirrored"\n',
      "",
      ["has no mirrored row", "parse_status_hwm_kb"]),
     ("M27", MIRRORS,
      'copy_file = "tests/differential_stat.rs"\ncopy_item = "oracle::parse_task_state"\n'
-     'copy_hash = "f04dff967a149a234006cf4433825edcf0efa9298cbb0992c70832f5a5b6c531"\n'
+     'copy_hash = "25e95f6e60875cd46f1b766fd7ae9468a27d307d0a62f5d8df3f80f7ae43ccf9"\n'
      'state = "mirrored"',
      'copy_file = "tests/does_not_exist_zz.rs"\ncopy_item = "oracle::parse_task_state"\n'
      'state = "switched"',
      ["not in extractor facts", "row 7"]),
     ("M28", MIRRORS,
      'copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIES"\n'
-     'copy_hash = "01dd35396d364faab74a3115331698df0f88262daf1a580d46cb5382a68d5952"\n'
+     'copy_hash = "6b45a6c3da4d4cf84b2db8aec47837f93b06b69df0899f5a0792d6eac6e2ae9c"\n'
      'state = "mirrored"',
      'copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIEZ"\n'
-     'copy_hash = "01dd35396d364faab74a3115331698df0f88262daf1a580d46cb5382a68d5952"\n'
+     'copy_hash = "6b45a6c3da4d4cf84b2db8aec47837f93b06b69df0899f5a0792d6eac6e2ae9c"\n'
      'state = "switched"',
      ["switched row carries copy_hash", "row 11"]),
     ("M29", MIRRORS,
      'old_file = "src/discovery/scan/acquire.rs"\nitem = "MAPS_ENTRY_CEILING_REASON"\n'
-     'old_hash = "a698d554745e5c9c3f70b339a0a1e42bd2f5da280e1e1b36d3aab63537783ab8"\n',
+     'old_hash = "52b706b8261c2852bb3358cdbabcbb00bbc9e5b9a776b84888590a2461caa711"\n',
      'old_file = "src/records/skip.rs"\nitem = "MAPS_ENTRY_CEILING_REASON"\n'
-     'old_hash = "a698d554745e5c9c3f70b339a0a1e42bd2f5da280e1e1b36d3aab63537783ab8"\n',
+     'old_hash = "52b706b8261c2852bb3358cdbabcbb00bbc9e5b9a776b84888590a2461caa711"\n',
      ["content drift", "MAPS_ENTRY_CEILING_REASON"]),
+    # M30: schema downgrade (schema 4 asserts file-bound hashes).
+    ("M30", MIRRORS,
+     "schema = 4\n",
+     "schema = 3\n",
+     ["schema != 4"]),
 ]
 
 O = [
@@ -1109,12 +1114,12 @@ O = [
      ["unresolved", "engine.rs"]),
     ("O02", f"{LANE}/tests/differential_maps.rs",
      "item=parse_maps "
-     "hash=5bdff9694e5823ca2b9c4847f36cded58cdad54103e5f4637f3b95911f86adce",
+     "hash=5ef8dfee9fdb63d6851afe85e37b6f2d945c990953b50397afcf74a77de24a03",
      "item=parse_maps",
      ["malformed"]),
     ("O03", f"{LANE}/tests/differential_stat.rs",
      "// oracle-pin: file=src/process.rs item=stat_state_live_word "
-     "hash=1fa574afb8e56c4a3f67e63843d7e7bf1678ebaba0944f4aa52e210f201f2dd1",
+     "hash=e5108ee4d977026f211e308205cccf575b3c43e3cfcc524e2b5a73ba0f4d3d5f",
      "// old-pin: src/process.rs:2645:stat_state_live_word:def",
      ["non-canonical"]),
     # Round 2: pins anchor to THE item (file + full path + hash).
@@ -1127,36 +1132,36 @@ O = [
     # 1 -> 444 (line 697), task 1 -> 294 (line 902).
     ("O05a", f"{LANE}/tests/differential_status.rs",
      "item=OsExitIo::member_tgid "
-     "hash=873219cb468958572ec307a515fd9c0f8c27bf74f6d0e22c6a01724d94c4a367 "
+     "hash=8dfc5067ea5d7a04b4b2311ec9a963fee1546d6390a82c1b0ee22c3f1e7a769b "
      "shape=1:4c4b9cd806db8daf4cc0372b71814b61ea8f4be2e9315fec2ec1405145bd6b33",
      "item=OsExitIo::member_tgid "
-     "hash=873219cb468958572ec307a515fd9c0f8c27bf74f6d0e22c6a01724d94c4a367 "
+     "hash=8dfc5067ea5d7a04b4b2311ec9a963fee1546d6390a82c1b0ee22c3f1e7a769b "
      "shape=444:4c4b9cd806db8daf4cc0372b71814b61ea8f4be2e9315fec2ec1405145bd6b33",
      ["shape", "member_tgid"]),
     ("O05b", f"{LANE}/tests/differential_status.rs",
      "item=OsExitIo::task_tgid "
-     "hash=82ca18100442fd99adcaa5a93bd2ca9b3da76a0e3bc57e9470dd35c330c8fddc "
+     "hash=e4211a916387069616ee22f402f335a3a60c246679a81d92c72751aae68a1336 "
      "shape=1:85f2f58cba62f5d5bd1265e6e5b399a2d70725a82f7e38d9e4ad9053a60d5d9e",
      "item=OsExitIo::task_tgid "
-     "hash=82ca18100442fd99adcaa5a93bd2ca9b3da76a0e3bc57e9470dd35c330c8fddc "
+     "hash=e4211a916387069616ee22f402f335a3a60c246679a81d92c72751aae68a1336 "
      "shape=294:85f2f58cba62f5d5bd1265e6e5b399a2d70725a82f7e38d9e4ad9053a60d5d9e",
      ["shape", "task_tgid"]),
     # O05c: shape offset inside the span but on the wrong line.
     ("O05c", f"{LANE}/tests/differential_status.rs",
      "item=read_relative_tgid "
-     "hash=d47d92883653f44cef30e4b246adbdd6703f66a5fc2e50e17939db9698deb52f "
+     "hash=23e5162d04a59a8e508005ffeec41c4a8184c3b2186bd9a85ff9f57166bde211 "
      "shape=5:68795d02fa72b4edf96e12e72103737d5150aff29de51d45821480444e5225f1",
      "item=read_relative_tgid "
-     "hash=d47d92883653f44cef30e4b246adbdd6703f66a5fc2e50e17939db9698deb52f "
+     "hash=23e5162d04a59a8e508005ffeec41c4a8184c3b2186bd9a85ff9f57166bde211 "
      "shape=6:68795d02fa72b4edf96e12e72103737d5150aff29de51d45821480444e5225f1",
      ["shape token mismatch", "read_relative_tgid"]),
     # O06a: recorded hash flipped on a MIRRORS-rowed item (the pin
     # fires while §3f stays green: source == copy still holds).
     ("O06a", f"{LANE}/tests/differential_stat.rs",
      "item=read_stat_bytes "
-     "hash=367fe96d451a51661688e80b651995b5c4952996f9a0a341a8f490778ede2ab9",
+     "hash=1933f72158e6c6c0d095a66b6d7751037755673c872dcd49aaa649ba8c8d3115",
      "item=read_stat_bytes "
-     "hash=367fe96d451a51661688e80b651995b5c4952996f9a0a341a8f490778ede2ab8",
+     "hash=1933f72158e6c6c0d095a66b6d7751037755673c872dcd49aaa649ba8c8d3118",
      ["content drift", "read_stat_bytes"]),
     # O07-O09: pin field validators.
     ("O07", f"{LANE}/tests/differential_maps.rs",
@@ -1165,7 +1170,7 @@ O = [
      ["bad pin item"]),
     ("O08", f"{LANE}/tests/differential_maps.rs",
      "item=mapped_path "
-     "hash=098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078",
+     "hash=9f99c949abbf83af4851b9b9268d30bb01d36651e9f44515ed5963c7f129d62b",
      "item=mapped_path hash=ZZZ",
      ["bad pin hash"]),
     ("O09", f"{LANE}/tests/differential_status.rs",

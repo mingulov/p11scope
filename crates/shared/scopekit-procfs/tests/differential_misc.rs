@@ -10,7 +10,7 @@ mod oracle {
     use std::io::Read;
     use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
-    // oracle-pin: file=crates/manifest/src/identity.rs item=fd_mount_id hash=a9b1351384e4456ee01f23c522f18dc8e421a38a3fe9e61d322fbc81177bbb19
+    // oracle-pin: file=crates/manifest/src/identity.rs item=fd_mount_id hash=6ccd527b9fd4a1fa0ba44f9c8e7109c22f03c0dd58bacf6dd8e0961fe301c7c2
     // shape (strict prefix, text out).
     pub fn fd_mount_id_text(fdinfo: &str) -> Result<String, String> {
         fdinfo
@@ -20,7 +20,7 @@ mod oracle {
             .ok_or_else(|| "fd mount identity is missing".to_string())
     }
 
-    // oracle-pin: file=src/fanotify.rs item=mount_identity_of_fd hash=e1178b630ea71419f4bb30da760ad831470fe8fa38c96d11d44448806447e11a shape=2:a6c0bd120bb45727d2851e7f9a4420cfaa27b6a0d6372316f0f89d0aa5a4064b
+    // oracle-pin: file=src/fanotify.rs item=mount_identity_of_fd hash=a60ddee4e4cbc4df2f297b052d0d64d882b32cdecac5e3e7b17456ec778b45f1 shape=2:a6c0bd120bb45727d2851e7f9a4420cfaa27b6a0d6372316f0f89d0aa5a4064b
     // shape (lenient prefix + trim + parse).
     pub fn fanotify_mnt_id(text: &str) -> Option<u64> {
         text.lines().find_map(|line| {
@@ -29,7 +29,7 @@ mod oracle {
         })
     }
 
-    // oracle-pin: file=src/pidns.rs item=parse_pid_ns_link hash=af535a4124518e92f3d8e6e9734da1f8627969fbae39dd63ec57c3d43cb8e76d
+    // oracle-pin: file=src/pidns.rs item=parse_pid_ns_link hash=108424dde992522a15319ed957e10821c7d5da84708e9c7b82c21bb2c543e3ad
     pub fn parse_pid_ns_link(link: &str) -> Option<u64> {
         let digits = link.strip_prefix("pid:[")?.strip_suffix(']')?;
         if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -38,7 +38,7 @@ mod oracle {
         digits.parse().ok()
     }
 
-    // oracle-pin: file=src/userns.rs item=parse_user_ns_link hash=c5c9690ce024ec0ab11052db0516ec17a581fbdd5cc4ad5c1a9cb83756f0a154
+    // oracle-pin: file=src/userns.rs item=parse_user_ns_link hash=4e54f4db698529c03a940c6dbeba2094a0f468e47cef8dc79cb9d703524fdc61
     // (frozen; the port generalizes over kinds).
     pub fn parse_user_ns_link(link: &str) -> Option<u64> {
         let digits = link.strip_prefix("user:[")?.strip_suffix(']')?;
@@ -48,7 +48,7 @@ mod oracle {
         digits.parse().ok()
     }
 
-    // oracle-pin: file=src/app_hint.rs item=read_cgroup_text hash=19f5e61fcf27f9c558f0b754300eeb94818306333f1a57bdd02c055c1e216aa8
+    // oracle-pin: file=src/app_hint.rs item=read_cgroup_text hash=d1d54111c74ebee93003cb68f4c88592a15001d21437d7ae95c9f75c10bc009b
     // shape (bounded take + read_to_string).
     pub fn read_cgroup_text_bounded<R: Read>(reader: R) -> Option<String> {
         let mut text = String::new();
@@ -56,7 +56,7 @@ mod oracle {
         Some(text)
     }
 
-    // oracle-pin: file=src/discovery/caller_registry/process_identity.rs item=read_cgroup_text hash=84c5475994bc0c378a13f624640297115bfea994bfb6cbbc1ec86c9f66dfa539
+    // oracle-pin: file=src/discovery/caller_registry/process_identity.rs item=read_cgroup_text hash=e53f5533445a93e32b0b295b480850d41fdaa7b58bb20ae7bd3471f553cf8643
     // shape (unbounded).
     pub fn read_cgroup_text_unbounded<R: Read>(mut reader: R) -> Option<String> {
         let mut text = String::new();
@@ -64,13 +64,13 @@ mod oracle {
         Some(text)
     }
 
-    // oracle-pin: file=src/app_hint.rs item=cgroup_hint hash=609c029f09a3024380d7b51e69cdd1779113a10cd991d055861a693746855b4e shape=1:351f231a05fe9d58120e2ee9ac62870f40422027610134a79adbe9a13af986c7
+    // oracle-pin: file=src/app_hint.rs item=cgroup_hint hash=232d29179df0db65c2d21202e46998bbbb107ea419fdec2f9800508d77f19e29 shape=1:351f231a05fe9d58120e2ee9ac62870f40422027610134a79adbe9a13af986c7
     // extraction.
     pub fn cgroup_v2_line(cgroup: &str) -> Option<&str> {
         cgroup.lines().find_map(|line| line.strip_prefix("0::"))
     }
 
-    // oracle-pin: file=src/scope.rs item=parse_cgroup_v2_relative hash=e7a85c611eee533c3ea75008a5463c7eae53c09f258ea847d52d378a562a92d4
+    // oracle-pin: file=src/scope.rs item=parse_cgroup_v2_relative hash=cccc2e1e76dd81051f8acca034c80923cd9e33406c2477b423d528352a25f593
     // relative shape.
     pub fn cgroup_v2_relative(text: &str) -> Option<&str> {
         text.lines()
@@ -87,7 +87,7 @@ mod oracle {
             .and_then(|value| value.trim().parse::<u32>().ok())
     }
 
-    // oracle-pin: file=src/discovery/inventory_workload.rs item=count_owned_pidfds hash=739005d68ad937342829d7b12e042414934a4f57b95bb2cf372858211c7bef82 shape=19:24bf6ba17996c978dc7fee1fc6b712c451dd3ecaec39d4ea1af6cbd98ca25901
+    // oracle-pin: file=src/discovery/inventory_workload.rs item=count_owned_pidfds hash=8a481d832e513d44652c89b525a79d635fe38ce0de07664c63b0267cee9dd58f shape=19:24bf6ba17996c978dc7fee1fc6b712c451dd3ecaec39d4ea1af6cbd98ca25901
     // split shape (first token, not trim).
     pub fn fdinfo_pid_split(fdinfo: &str) -> Option<u32> {
         fdinfo.lines().find_map(|line| {
@@ -97,7 +97,7 @@ mod oracle {
         })
     }
 
-    // oracle-pin: file=src/process.rs item=relative_proc_open hash=d4fd22e01803d8fa9d3623e6a157ca865a8b62ba10935d51104fe6d1cae955eb
+    // oracle-pin: file=src/process.rs item=relative_proc_open hash=737520360081fc86110743b84ae8b27b0b018a33acb170a1ba10f28de409e0ad
     // shape (openat nofollow; errno out).
     pub fn relative_proc_open(
         directory: BorrowedFd<'_>,
@@ -116,7 +116,7 @@ mod oracle {
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
-    // oracle-pin: file=src/discovery/retained_member.rs item=open_proc_dir hash=2b2154f66aeaf9c32a3e62018f8addf5edad4492fbdde3d63d70e0d763e13977
+    // oracle-pin: file=src/discovery/retained_member.rs item=open_proc_dir hash=6860e0e54fa44856d9d6da17f0fc09403a16464b8560514d7f10743783df2c7f
     pub fn open_proc_dir(path: &std::path::Path) -> Result<OwnedFd, std::io::Error> {
         let path = CString::new(path.as_os_str().as_encoded_bytes())
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))?;
@@ -132,7 +132,7 @@ mod oracle {
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
-    // oracle-pin: file=src/process/leader_exit.rs item=read_relative hash=c36ec32c81bf0bb4607e9d69babbda2f199fc9b9693687be578a0cab785a6862
+    // oracle-pin: file=src/process/leader_exit.rs item=read_relative hash=504f3732b89c7ebeb790519d5fef9dce4bedb22854ebbf67f0b4463b1791c343
     // shape (take + bound + UTF-8, () error).
     pub fn read_relative_text<R: Read>(reader: R, limit: u64) -> Result<String, ()> {
         let mut bytes = Vec::new();
@@ -146,7 +146,7 @@ mod oracle {
         String::from_utf8(bytes).map_err(|_| ())
     }
 
-    // oracle-pin: file=src/process.rs item=ProcPin::read_retained hash=ef13470a964551235318cdf86af6490c712df4dc63380c0ff5585722a0c173cf
+    // oracle-pin: file=src/process.rs item=ProcPin::read_retained hash=06e6575af0fb0693c1b76beb9f27bcd77b1fd9c5ec0aea30af6daae5fac17260
     // (deadline/liveness/open elided: the byte bound rules only,
     // including the upfront invalid-bound refusal).
     pub fn read_retained_loop<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, ()> {

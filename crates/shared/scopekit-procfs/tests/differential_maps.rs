@@ -18,7 +18,7 @@ mod oracle {
     use std::io::Read;
     use std::path::PathBuf;
 
-    // oracle-pin: file=crates/manifest/src/maps.rs item=parse_maps hash=5bdff9694e5823ca2b9c4847f36cded58cdad54103e5f4637f3b95911f86adce
+    // oracle-pin: file=crates/manifest/src/maps.rs item=parse_maps hash=5ef8dfee9fdb63d6851afe85e37b6f2d945c990953b50397afcf74a77de24a03
     pub fn parse_maps(bytes: &[u8]) -> Result<Vec<MapEntry>, String> {
         bytes
             .split(|byte| *byte == b'\n')
@@ -31,7 +31,7 @@ mod oracle {
             .collect()
     }
 
-    // oracle-pin: file=crates/manifest/src/maps.rs item=executable_file_keys hash=cee62c294dda816e7d6a6c560a7c85c5d7c8b2cbff9b91d1bb4d6ebc47773c6c
+    // oracle-pin: file=crates/manifest/src/maps.rs item=executable_file_keys hash=d0eba627feb7c0c2e144d3461444fa3f3166a0bb4fa7669cda9a67e731f29737
     // (key shape only: mount_id is always 0).
     pub fn executable_file_keys(entries: &[MapEntry]) -> BTreeSet<(u64, u64, u64)> {
         entries
@@ -119,7 +119,7 @@ mod oracle {
         value.parse().map_err(|_| format!("invalid {name}"))
     }
 
-    // oracle-pin: file=crates/manifest/src/maps.rs item=mapped_path hash=098cb68f00996586ecc2e86882b4192bf07d7591f7809b6f3b2dda7994d26078
+    // oracle-pin: file=crates/manifest/src/maps.rs item=mapped_path hash=9f99c949abbf83af4851b9b9268d30bb01d36651e9f44515ed5963c7f129d62b
     pub fn mapped_path(raw: &[u8]) -> MappedPath {
         let unusable = if raw.windows(4).any(|window| window == b"\\012") {
             Some("ambiguous \\012 pathname")
@@ -141,7 +141,7 @@ mod oracle {
         }
     }
 
-    // oracle-pin: file=src/discovery/scan/acquire.rs item=MapsReadBudget hash=6a0ce0ab8d7fddd397c39f52bce67c10ee6e9b65fa08c89d90ef4d30ce08303b, file=src/discovery/scan/acquire.rs item=read_maps_bytes_with_buffers hash=71fece111def19ad6bee3a6c6f09bb5cf36e67486eb46c21fbf0a5c161e822e1, file=src/discovery/scan/acquire.rs item=read_maps_with_limits hash=4e0075e3b4b6d4f7ad252555c88d735ec0c2f9a8e7ba874204afa3d3e7317ace, file=src/discovery/scan/acquire.rs item=read_maps_checked hash=798e19a62499382ba5aa2588eb68ba30a30383038da19813d8c9b8e72a8e4cb7
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MapsReadBudget hash=c434fa0cb973f0d052a21463ef83d957e6928dd798c1e6a502081f5d613fb48d, file=src/discovery/scan/acquire.rs item=read_maps_bytes_with_buffers hash=f4f1830d7924584bf765bb2c4d4664e285b37c0fb5f757dba0516ba2613d670e, file=src/discovery/scan/acquire.rs item=read_maps_with_limits hash=3228db623364ebc250ba0f76bbf38e515ea90e985bccd38f38619fa90ac1b80c, file=src/discovery/scan/acquire.rs item=read_maps_checked hash=c27fd6b96ddaf073015520af253270391e8a16d5885e070779aad84097902e5d
     // with CaptureWorkBudget replaced by the same trait the port uses
     // (names and signatures verbatim).
     pub trait MapsReadBudget {
@@ -288,7 +288,7 @@ mod oracle {
         Ok(reasons)
     }
 
-    // oracle-pin: file=crates/manifest/src/identity.rs item=parse_probed_maps_line hash=2818a51d201d1873bcbe8292e81efe803b169f0d1def7b297622d1f6348cb605, file=crates/manifest/src/identity.rs item=split_field hash=a08a7e818b37c02ba000a9a38139e5cbded930d955ecf613416dafe7a2785dd4, file=crates/manifest/src/identity.rs item=parse_hex_field hash=50ec1907583dd4eb453a2032b9f6db0dfbbd96a2589df91034919911c795db53, file=crates/manifest/src/identity.rs item=parse_decimal_field hash=1ed419cbe2203d996f8ccb5227ac6fbcbb6d71d468d6a929490789db77ec73ed
+    // oracle-pin: file=crates/manifest/src/identity.rs item=parse_probed_maps_line hash=abf89be48b2d30336cba27bcc88c2fc2a93eeb95341202caf959a976770ca9b3, file=crates/manifest/src/identity.rs item=split_field hash=cc4655eec28d9196c8a514ad3e1d033ef2c3297cb876f6e7edd27f55cc9fbb9c, file=crates/manifest/src/identity.rs item=parse_hex_field hash=991494ba30a0093bd9912524b55621e2184db4ee8f573a27fd615cba3f1998e0, file=crates/manifest/src/identity.rs item=parse_decimal_field hash=49107da6aee0a61c57c04bb60d960379646f0ff7f065f93d8083954f7ef84dc3
     // (with the 771/777/787 helpers).
     pub fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<ObjectKey>, ()> {
         let mut fields = line

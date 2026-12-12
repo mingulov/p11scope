@@ -2462,6 +2462,17 @@ def token_hash(tokens):
     return h.hexdigest()
 
 
+def bound_item_hash(path, tokens):
+    """File-bound identity hash: the holding file plus the tokens.
+
+    A token-identical twin in another file (verbatim relocation)
+    hashes differently, so a row or pin pointing at the twin
+    drifts. The old-vs-copy verbatim comparison stays file-free:
+    a faithful copy in another file MUST match.
+    """
+    return token_hash([path, *tokens])
+
+
 # ONE exact resolver for every layer: a (file, full-path) pair names
 # THE item only when the parser reports exactly one def with that
 # path in that file. Bare names, suffixes, regexes and substrings
@@ -4247,8 +4258,8 @@ def main():
         fail(f"cannot read {LANE_DIR}/MIRRORS.toml: {_e}")
         mdoc = None
     if mdoc is not None:
-        if mdoc.get("schema") != 3:
-            fail("MIRRORS.toml: schema != 3")
+        if mdoc.get("schema") != 4:
+            fail("MIRRORS.toml: schema != 4")
         if mdoc.get("crate") != "scopekit-procfs":
             fail("MIRRORS.toml: crate != scopekit-procfs")
         mrows = mdoc.get("mirrors", [])
@@ -4373,7 +4384,8 @@ def main():
                 _otext = _span_text(_old, _hits[0].get("span"),
                                     f"MIRRORS.toml row {_i}")
                 if _otext is not None:
-                    _ocur = token_hash(rust_item_tokens(_otext))
+                    _ocur = bound_item_hash(
+                        _old, rust_item_tokens(_otext))
                     if _ocur != _ohash:
                         fail(f"MIRRORS.toml row {_i}: old item "
                              f"{_old}:{_item} content drift (recorded "
@@ -4441,7 +4453,8 @@ def main():
                 _ctext = _span_text(_cpath, _chits[0].get("span"),
                                     f"MIRRORS.toml row {_i}")
                 if _ctext is not None:
-                    _ccur = token_hash(rust_item_tokens(_ctext))
+                    _ccur = bound_item_hash(
+                        _cpath, rust_item_tokens(_ctext))
                     if _ccur != _chash:
                         fail(f"MIRRORS.toml row {_i}: copy item "
                              f"{_cpath}:{_ci} content drift (recorded "
@@ -4454,10 +4467,11 @@ def main():
         # maps probe oracle is checker input: comma-separated groups of
         # `file=<path> item=<full::path> hash=<sha256>
         # [shape=<offset>:<sha256>]`. The item resolves through the ONE
-        # exact function (zero or several matches fail); its current
-        # token stream must hash to the recorded freeze hash
-        # (`rust_item_tokens`, the §3f normalization: comments,
-        # whitespace, visibility and trailing commas are not identity).
+        # exact function (zero or several matches fail); the holding
+        # file plus its current token stream must hash to the
+        # recorded freeze hash (`bound_item_hash` over
+        # `rust_item_tokens`: comments, whitespace, visibility and
+        # trailing commas are not identity; the file is).
         # A shape group additionally freezes one line: the offset below
         # the keyword line whose line tokens must hash equal (shape pins
         # are line-positional by design: reflow above the shape line
@@ -4556,7 +4570,8 @@ def main():
                         f"{_pf}:{_plno}: pin {_ppath} {_pitem}")
                     if _ptext is None:
                         continue
-                    _cur = token_hash(rust_item_tokens(_ptext))
+                    _cur = bound_item_hash(
+                        _ppath, rust_item_tokens(_ptext))
                     if _cur != _phash:
                         fail(f"{_pf}:{_plno}: pin {_ppath} {_pitem} "
                              f"content drift (recorded {_phash[:16]} vs "

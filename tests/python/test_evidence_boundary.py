@@ -1022,9 +1022,9 @@ class FormTests(unittest.TestCase):
     def test_counter_mode_drives_row_latency_shape(self):
         # Product-schema conditional (document allOf): a timestamps
         # counter collection requires every function row to carry
-        # the timestamps latency shape. The pre-fix5 boundary had
-        # no such rule (its schema does not know latency_ns at
-        # all); the boundary enforces the product conditional.
+        # the timestamps latency shape. The pre-fix5 boundary knew
+        # latency_ns (optional on function_row) but had no such
+        # conditional; the boundary enforces the product one.
         fresh_counter = {
             "discontinuity": False, "failure": None, "generation": 1,
             "health": {"contended": False, "saturated": False},
@@ -1042,6 +1042,58 @@ class FormTests(unittest.TestCase):
             "p99": None, "total": 10, "max": 10,
         }
         CHECKER.require_typed_entry(document)
+
+    def test_malformed_latency_shapes_refuse_in_both_modes(self):
+        # latency_ns keeps its exact shape whenever present: with
+        # no counter collection (latency optional) and under
+        # timestamps (latency required), malformed shapes refuse
+        # and the valid shape accepts.
+        valid = {"approximate": False, "p50": None, "p95": None,
+                 "p99": None, "total": 10, "max": 10}
+
+        def mutated(case):
+            shape = dict(valid)
+            if case == "extra-key":
+                shape["zz_extra_probe"] = 1
+            elif case == "missing-p50":
+                del shape["p50"]
+            elif case == "approximate-int":
+                shape["approximate"] = 1
+            elif case == "p50-bool":
+                shape["p50"] = True
+            elif case == "p50-negative":
+                shape["p50"] = -1
+            elif case == "total-str":
+                shape["total"] = "10"
+            return shape
+
+        stamps = {
+            "discontinuity": False, "failure": None, "generation": 1,
+            "health": {"contended": False, "saturated": False},
+            "mode": "timestamps",
+            "read_window": {"finished_ns": 20, "started_ns": 10},
+            "status": "fresh",
+        }
+        cases = ("extra-key", "missing-p50", "approximate-int",
+                 "p50-bool", "p50-negative", "total-str")
+        for mode in ("absent", "timestamps"):
+            with self.subTest(mode=mode):
+                document = profile_with_row()
+                if mode == "timestamps":
+                    document["evidence"]["counter_collection"] = dict(
+                        stamps)
+                document["functions"][0]["latency_ns"] = dict(valid)
+                CHECKER.require_typed_entry(document)
+                for case in cases:
+                    with self.subTest(case=case):
+                        bad = profile_with_row()
+                        if mode == "timestamps":
+                            bad["evidence"]["counter_collection"] = dict(
+                                stamps)
+                        bad["functions"][0]["latency_ns"] = mutated(case)
+                        with self.assertRaisesRegex(
+                                AssertionError, "evidence-boundary: "):
+                            CHECKER.require_typed_entry(bad)
 
     def test_producer_nullable_rescan_calls_accepted(self):
         # The producer emits calls: Option<u64> (render.rs:

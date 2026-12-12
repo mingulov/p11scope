@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: `scopekit_procfs::status` against frozen copies
-//! of the in-tree logic at base `85a4fb307`.
+//! of the in-tree logic at base `656260c35`.
 
 use scopekit_procfs::status as procfs;
 

@@ -1,15 +1,15 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: `scopekit_procfs::{maps, maps_read}` against
-//! frozen copies of the in-tree logic at base `85a4fb307`
-//! (`crates/manifest/src/maps.rs`, the `scan.rs` maps readers, and the
+//! frozen copies of the in-tree logic at base `656260c35`
+//! (`crates/manifest/src/maps.rs`, the `scan/acquire.rs` maps readers, and the
 //! manifest self-maps probe reader).
 
 use scopekit_procfs::maps as procfs;
 use scopekit_procfs::maps_read as reads;
 
 // ---------------------------------------------------------------------------
-// Frozen oracles (verbatim in-tree logic at 85a4fb307).
+// Frozen oracles (verbatim in-tree logic at 656260c35).
 // ---------------------------------------------------------------------------
 
 mod oracle {
@@ -140,7 +140,7 @@ mod oracle {
         }
     }
 
-    // scan.rs:8683 + :8507 + :8486 + :8649, with CaptureWorkBudget replaced
+    // scan/acquire.rs:968 + :788 + :767 + :934, with CaptureWorkBudget replaced
     // by the same trait the port uses (names and signatures verbatim).
     pub trait MapsReadBudget {
         fn has_deadline(&self) -> bool;

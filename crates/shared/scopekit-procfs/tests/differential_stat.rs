@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: `scopekit_procfs::stat` against frozen copies of
-//! the in-tree logic at base `85a4fb307`.
+//! the in-tree logic at base `656260c35`.
 //!
 //! Each `oracle::` function is a verbatim copy of the in-tree source
 //! (only the path is noted); the tests run the oracle and the crate on
@@ -14,13 +14,13 @@ use scopekit_procfs::stat as procfs;
 use std::io;
 
 // ---------------------------------------------------------------------------
-// Frozen oracles (verbatim in-tree logic at 85a4fb307).
+// Frozen oracles (verbatim in-tree logic at 656260c35).
 // ---------------------------------------------------------------------------
 
 mod oracle {
     use std::io;
 
-    // src/process.rs:2508
+    // src/process.rs:2560
     pub fn read_stat_bytes<R: io::Read>(mut file: R) -> io::Result<String> {
         const STAT_BUF_BYTES: usize = 4096;
         let mut buf = [0u8; STAT_BUF_BYTES];
@@ -46,12 +46,12 @@ mod oracle {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"))
     }
 
-    // src/process.rs:2569
+    // src/process.rs:2621
     pub fn stat_state_is_dead(state: &str) -> bool {
         state == "Z" || state == "X" || state == "x"
     }
 
-    // src/process.rs:2593
+    // src/process.rs:2645
     pub fn stat_state_live_word(stat: &str) -> bool {
         let Some(end) = stat.rfind(')') else {
             return false;
@@ -64,7 +64,7 @@ mod oracle {
             && !stat_state_is_dead(state)
     }
 
-    // src/process.rs:2650
+    // src/process.rs:2745
     pub fn stat_pair_from_stat(stat: &str) -> (Option<u64>, Option<u32>) {
         let Some(end) = stat.rfind(')') else {
             return (None, None);
@@ -82,14 +82,14 @@ mod oracle {
         (start_time, ppid)
     }
 
-    // src/process.rs:2667
+    // src/process.rs:2762
     pub fn start_time_from_stat(stat: &str) -> io::Result<u64> {
         stat_pair_from_stat(stat)
             .0
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "stat starttime"))
     }
 
-    // src/process.rs:2692
+    // src/process.rs:2787
     pub fn stat_flags_from_stat_text(stat: &str) -> Option<u32> {
         let end = stat.rfind(')')?;
         stat[end + 1..]
@@ -137,7 +137,7 @@ mod oracle {
         resident_pages.checked_mul(page_kb)
     }
 
-    // src/discovery/engine.rs:10075 shape (dead word + field-20 threads).
+    // src/discovery/engine.rs:4283 shape (dead word + field-20 threads).
     pub fn engine_dead_and_threads(stat: &str) -> (bool, Option<u64>) {
         let Some(end) = stat.rfind(')') else {
             return (false, None);

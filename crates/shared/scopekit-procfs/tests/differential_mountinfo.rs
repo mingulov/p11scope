@@ -1,19 +1,21 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: `scopekit_procfs::mountinfo` against frozen
-//! copies of the in-tree logic at base `85a4fb307` (`scan.rs` table
-//! readers, overlay resolution, the `identity.rs` super-option
+//! copies of the in-tree logic at base `656260c35` (`scan/acquire.rs`
+//! and `scan/witness.rs` table readers, overlay resolution, the
+//! `identity/file_proofs_mounts.rs` super-option
 //! lookups, and the `fanotify.rs` mount-identity pair).
 
 use scopekit_procfs::mountinfo as procfs;
 use std::io::Read;
 
 // ---------------------------------------------------------------------------
-// Frozen oracles: pure functions (verbatim at 85a4fb307).
+// Frozen oracles: pure functions (verbatim at 656260c35,
+// except two M1 rewrap commas and four pre-existing derive gaps).
 // ---------------------------------------------------------------------------
 
 mod oracle_pure {
-    // scan.rs:7191
+    // scan/witness.rs:986
     pub fn unescape_mountinfo_field(field: &str) -> String {
         field
             .replace("\\040", " ")
@@ -48,7 +50,7 @@ mod oracle_pure {
         std::path::PathBuf::from(std::ffi::OsString::from_vec(out))
     }
 
-    // identity.rs:1301
+    // identity/file_proofs_mounts.rs:57
     pub fn mount_super_options(mountinfo: &str, mnt_id: u64) -> Option<&str> {
         let want = mnt_id.to_string();
         mountinfo.lines().find_map(|line| {
@@ -62,7 +64,7 @@ mod oracle_pure {
         })
     }
 
-    // identity.rs:1282
+    // identity/file_proofs_mounts.rs:35
     fn tmpfs_row_super_options_for_device(row: &str, major: u64, minor: u64) -> Option<&str> {
         let fields: Vec<&str> = row.split_ascii_whitespace().collect();
         let (row_major, row_minor) = fields.get(2)?.split_once(':')?;
@@ -79,7 +81,7 @@ mod oracle_pure {
         Some(after[2])
     }
 
-    // identity.rs:1270
+    // identity/file_proofs_mounts.rs:21
     pub fn mount_super_options_for_tmpfs_device(
         mountinfo: &str,
         major: u64,
@@ -100,7 +102,7 @@ mod oracle_pure {
         ))
     }
 
-    // scan.rs:7207
+    // scan/witness.rs:1002
     pub fn overlay_row_for(mountinfo: &str, merged: &std::path::Path) -> Option<(String, String)> {
         let merged_str = merged.to_string_lossy();
         let mut best: Option<(usize, String, String)> = None;
@@ -149,7 +151,7 @@ mod oracle_pure {
         best.map(|(_, opts, rel)| (opts, rel))
     }
 
-    // scan.rs:7321
+    // scan/witness.rs:1119
     pub fn overlay_upperdir(super_opts: &str) -> Option<String> {
         super_opts
             .split(',')
@@ -158,7 +160,7 @@ mod oracle_pure {
             .map(unescape_mountinfo_field)
     }
 
-    // scan.rs:7333
+    // scan/witness.rs:1131
     pub fn overlay_lowerdirs(super_opts: &str) -> Option<Vec<String>> {
         let mut lowers = Vec::new();
         for opt in super_opts.split(',') {
@@ -192,7 +194,7 @@ mod oracle_pure {
         Some(lowers)
     }
 
-    // scan.rs:7292
+    // scan/witness.rs:1090
     pub fn lower_rooted_candidates_from_mountinfo(
         mountinfo: &str,
         merged: &std::path::Path,
@@ -220,7 +222,7 @@ mod oracle_pure {
         out
     }
 
-    // scan.rs:7277
+    // scan/witness.rs:1075
     pub fn lower_candidates_from_mountinfo(
         mountinfo: &str,
         merged: &std::path::Path,
@@ -231,7 +233,7 @@ mod oracle_pure {
             .collect()
     }
 
-    // scan.rs:7395
+    // scan/witness.rs:1175
     pub fn upper_rooted_candidate_from_mountinfo(
         mountinfo: &str,
         merged: &std::path::Path,
@@ -245,7 +247,7 @@ mod oracle_pure {
 }
 
 // ---------------------------------------------------------------------------
-// Frozen oracle: the resumable pass loop (scan.rs:899 + :689 + :792,
+// Frozen oracle: the resumable pass loop (scan/acquire.rs:486 + :276 + :379,
 // logic verbatim; CaptureWorkBudget replaced by a scripted fake with
 // the same method names).
 // ---------------------------------------------------------------------------

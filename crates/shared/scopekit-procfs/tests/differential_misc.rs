@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: `fdinfo`, `cgroup`, `ns` and `proc_dir` against
-//! frozen copies of the in-tree logic at base `85a4fb307`.
+//! frozen copies of the in-tree logic at base `656260c35`.
 
 use scopekit_procfs::{cgroup as cgroupfs, fdinfo as fdinfofs, ns as nsfs, proc_dir as procdir};
 
@@ -52,7 +52,7 @@ mod oracle {
         Some(text)
     }
 
-    // src/discovery/caller_registry.rs:501 shape (unbounded).
+    // src/discovery/caller_registry/process_identity.rs:267 shape (unbounded).
     pub fn read_cgroup_text_unbounded<R: Read>(mut reader: R) -> Option<String> {
         let mut text = String::new();
         reader.read_to_string(&mut text).ok()?;
@@ -89,7 +89,7 @@ mod oracle {
         })
     }
 
-    // src/process.rs:1536 shape (openat nofollow; errno out).
+    // src/process.rs:1588 shape (openat nofollow; errno out).
     pub fn relative_proc_open(
         directory: BorrowedFd<'_>,
         path: &CStr,
@@ -136,7 +136,7 @@ mod oracle {
         String::from_utf8(bytes).map_err(|_| ())
     }
 
-    // src/process.rs:1637 (deadline/liveness/open elided: the byte
+    // src/process.rs:1689 (deadline/liveness/open elided: the byte
     // bound rules only, including the upfront invalid-bound refusal).
     pub fn read_retained_loop<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, ()> {
         if max_bytes == 0 || max_bytes > 8 * 1024 * 1024 {

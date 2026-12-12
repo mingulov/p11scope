@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: `scopekit_procfs::metered` against frozen copies
-//! of the in-tree logic at base `85a4fb307` (`src/process/metered_io.rs`).
+//! of the in-tree logic at base `656260c35` (`src/process/metered_io.rs`).
 //!
 //! The oracle issues the same real syscalls as the port; both sides run
 //! on the same live inputs under identical admit scripts, and outcomes

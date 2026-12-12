@@ -155,17 +155,17 @@ F1 = [
      "`src/discovery/retained_member.rs:590` | `parse_stat` | `exact:parse_stat` | product flip | - | OUT |",
      ["retained_member.rs:590", "cannot be OUT"]),
     ("M04", CALLERS,
-     "`src/discovery/caller_registry.rs:764` | `status_nspid` | `exact:parse_nspid` | `status::parse_nspid` | `status_fields_match_the_oracle:oracle::parse_nspid:procfs::parse_nspid` | IN |",
-     "`src/discovery/caller_registry.rs:764` | `status_nspid` | `exact:parse_nspid` | `status::parse_nspid` | - | IN |",
-     ["caller_registry.rs:764", "needs"]),
+     "`src/discovery/caller_registry/process_identity.rs:530` | `status_nspid` | `exact:parse_nspid` | `status::parse_nspid` | `status_fields_match_the_oracle:oracle::parse_nspid:procfs::parse_nspid` | IN |",
+     "`src/discovery/caller_registry/process_identity.rs:530` | `status_nspid` | `exact:parse_nspid` | `status::parse_nspid` | - | IN |",
+     ["process_identity.rs:530", "needs"]),
     ("M05", CALLERS,
      "`src/pidns.rs:185` | `parse_nspid` | `exact:parse_nspid` | `status::parse_nspid` | `status_fields_match_the_oracle:oracle::parse_nspid:procfs::parse_nspid` | IN |",
      "`src/pidns.rs:185` | `parse_nspid` | `exact:parse_nspid` | `status::parse_nspid` | `nonexistent_test_xyz:oracle::parse_nspid:procfs::parse_nspid` | IN |",
      ["pidns.rs:185", "not allowed"]),
     ("M06", CALLERS,
-     "`src/process.rs:2248` | `tgid_of` | `exact:Tgid-strip` | `status::status_tgid` | `status_fields_match_the_oracle:oracle::status_tgid:procfs::status_tgid` | IN |",
-     "`src/process.rs:2248` | `tgid_of` | `exact:Tgid-strip` | `status::status_tgid` | `io_bytes_match_the_oracle_including_the_colon_rule:oracle::parse_io_bytes:procfs::parse_io_bytes` | IN |",
-     ["process.rs:2248", "not allowed"]),
+     "`src/process.rs:2300` | `tgid_of` | `exact:Tgid-strip` | `status::status_tgid` | `status_fields_match_the_oracle:oracle::status_tgid:procfs::status_tgid` | IN |",
+     "`src/process.rs:2300` | `tgid_of` | `exact:Tgid-strip` | `status::status_tgid` | `io_bytes_match_the_oracle_including_the_colon_rule:oracle::parse_io_bytes:procfs::parse_io_bytes` | IN |",
+     ["process.rs:2300", "not allowed"]),
     ("M07", CALLERS,
      "`src/timing.rs:473` | `parse_statm_rss_kb` | `exact:parse_statm_rss_kb` | `stat::parse_statm_rss_kb` | `statm_matches_the_oracle:oracle::parse_statm_rss_kb:procfs::parse_statm_rss_kb` | IN |",
      "`src/timing.rs:473` | `parse_statm_rss_kb` | `exact:parse_statm_rss_kb` | `stat::parse_statm_rss_kb` | `statm_matches_the_oracle:oracle::parse_statm_rss_kb:procfs::parse_statm_rss_k` | IN |",
@@ -182,17 +182,17 @@ F1 = [
 
 R3 = [
     ("M08", CALLERS,
-     "`src/discovery/identity.rs:1378` | `filesystem_without_unique_inodes_metered` | `exact:metered-fstat` | `metered::fstat`",
-     "`src/discovery/identity.rs:1378` | `filesystem_without_unique_inodes_metered` | `exact:metered-fstat` | `metered::fstatfs`",
-     ["identity.rs:1378", "R3"]),
+     "`src/discovery/identity/file_proofs_identity.rs:159` | `filesystem_without_unique_inodes_metered` | `exact:metered-fstat` | `metered::fstat`",
+     "`src/discovery/identity/file_proofs_identity.rs:159` | `filesystem_without_unique_inodes_metered` | `exact:metered-fstat` | `metered::fstatfs`",
+     ["file_proofs_identity.rs:159", "R3"]),
     ("M09", CALLERS,
      "`src/process/metered_io.rs:529` | `<top>` | `exact:Statx-def` | `metered::Statx`",
      "`src/process/metered_io.rs:529` | `<top>` | `exact:Statx-def` | `metered::MAX_ROW_BYTES`",
      ["metered_io.rs:529", "R3"]),
     ("M10", CALLERS,
-     "`src/discovery/engine.rs:10075` | `newcomer_arrival_possible` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN |",
-     "`src/discovery/engine.rs:10075` | `newcomer_arrival_possible` | `exact:stat-frame` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN |",
-     ["engine.rs:10075", "not allowed"]),
+     "`src/discovery/engine.rs:4283` | `newcomer_arrival_possible` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN |",
+     "`src/discovery/engine.rs:4283` | `newcomer_arrival_possible` | `exact:stat-frame` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN |",
+     ["engine.rs:4283", "not allowed"]),
     ("M11", CALLERS,
      "`src/discovery/retained_member.rs:533` | `open_relative` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry`",
      "`src/discovery/retained_member.rs:533` | `open_relative` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry_follow`",
@@ -202,9 +202,9 @@ R3 = [
      "`src/discovery/retained_member.rs:401` | `open_map_files_dir_with_opener` | `exact:open_relative-retained` | `proc_dir::ProcDir::open_entry`",
      ["retained_member.rs:401", "R3"]),
     ("M13", CALLERS,
-     "`src/discovery/scan.rs:548` | `read_mountinfo_with` | `exact:MountinfoBound-variant` | `mountinfo::read_mountinfo_with`",
-     "`src/discovery/scan.rs:548` | `read_mountinfo_with` | `exact:MountinfoBound-variant` | `mountinfo::read_mountinfo_resumable_with`",
-     ["scan.rs:548", "R3"]),
+     "`src/discovery/scan/acquire.rs:135` | `read_mountinfo_with` | `exact:MountinfoBound-variant` | `mountinfo::read_mountinfo_with`",
+     "`src/discovery/scan/acquire.rs:135` | `read_mountinfo_with` | `exact:MountinfoBound-variant` | `mountinfo::read_mountinfo_resumable_with`",
+     ["acquire.rs:135", "R3"]),
     ("M14", CALLERS,
      "`src/process/leader_exit.rs:525` | `read_relative_io` | `call:libc-openat:unknown` | `proc_dir::read_limited_text`",
      "`src/process/leader_exit.rs:525` | `read_relative_io` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open`",
@@ -279,7 +279,7 @@ T = [
     ("T09", CHECKER,
      '    ("MountinfoBound-variant", "OneShot", "^read_mountinfo_with$", {"mountinfo::read_mountinfo_with"}),\n    ("MountinfoBound-variant", "OneShot", "^read_mountinfo_pass$", {"mountinfo::read_mountinfo_resumable_with"}),',
      '    ("MountinfoBound-variant", "OneShot", None, {"mountinfo::read_mountinfo_with"}),',
-     ["scan.rs:917", "R3"]),
+     ["acquire.rs:504", "R3"]),
     ("T10", CHECKER,
      '''    "stat-frame": (
         ("rposition", "^parse_task_state$", "byte_framers_match_the_oracle_including_non_utf8", "oracle::parse_task_state"),
@@ -327,7 +327,7 @@ T12 = [
                     break
 """,
      "",
-     ["leader_exit.rs:525", "retained_member.rs:533", "process.rs:1539"]),
+     ["leader_exit.rs:525", "retained_member.rs:533", "process.rs:1591"]),
 ]
 
 # D1 drops universe entries (disjoint row sets); D2 changes logic.
@@ -698,7 +698,7 @@ AT = [
      '                        continue\n'
      '                    fail(f"unlisted libc call {dotted} at "',
      ["unlisted libc call libc.mprotect at crates/discover/src/discover.rs:2549",
-      "unlisted libc call libc.unshare at src/attach/identity_iter.rs:8810"]),
+      "unlisted libc call libc.unshare at src/attach/identity_iter/tests.rs:5775"]),
 ]
 
 D2 = [
@@ -753,7 +753,7 @@ D2F = [
     ("D53", CHECKER,
      '    "libc.syscall.SYS_getdents64": frozenset(),\n',
      '    "libc.syscall.SYS_getdents64": frozenset({1}),\n',
-     ["unpinned reader", "run.rs::close_enumerated_range"]),
+     ["unpinned reader", "launch_env.rs::close_enumerated_range"]),
     ("D54", CHECKER,
      '    "libc.syscall.SYS_renameat2": frozenset({2, 4}),\n',
      "",
@@ -789,15 +789,15 @@ D2F = [
     ("D73", CHECKER,
      '    "libc.fcntl": frozenset(),\n',
      '    "libc.fcntl": frozenset({0}),\n',
-     ["unpinned reader", "counter_banks.rs::counter_object_preflight"]),
+     ["unpinned reader", "refusal.rs::counter_object_preflight"]),
     ("D74", CHECKER,
      '    "libc.write": frozenset(),\n',
      '    "libc.write": frozenset({0}),\n',
-     ["unpinned reader", "run.rs::child_exec_failure_errno"]),
+     ["unpinned reader", "child.rs::child_exec_failure_errno"]),
     ("D75", CHECKER,
      '    "libc.getpwnam_r": frozenset(),\n',
      '    "libc.getpwnam_r": frozenset({0}),\n',
-     ["unpinned reader", "run.rs::production_passwd_by_name"]),
+     ["unpinned reader", "launch_env.rs::production_passwd_by_name"]),
     ("D76", CHECKER,
      '    "libc.getpwuid_r": frozenset(),\n',
      '    "libc.getpwuid_r": frozenset({0}),\n',
@@ -805,7 +805,7 @@ D2F = [
     ("D77", CHECKER,
      '    "libc.getgrouplist": frozenset(),\n',
      '    "libc.getgrouplist": frozenset({0}),\n',
-     ["unpinned reader", "run.rs::production_group_lookup"]),
+     ["unpinned reader", "launch_env.rs::production_group_lookup"]),
     ("D78", CHECKER,
      '    "libc.syscall.SYS_bpf": frozenset(),\n',
      '    "libc.syscall.SYS_bpf": frozenset({1}),\n',
@@ -837,7 +837,7 @@ D2F = [
     ("D101", CHECKER,
      '    "libc.syscall.SYS_close_range": frozenset(),\n',
      '    "libc.syscall.SYS_close_range": frozenset({1}),\n',
-     ["unpinned reader", "run.rs::close"]),
+     ["unpinned reader", "launch_env.rs::close"]),
     ("D102", CHECKER,
      '    "libc.syscall.SYS_pidfd_send_signal": frozenset(),\n',
      '    "libc.syscall.SYS_pidfd_send_signal": frozenset({1}),\n',
@@ -863,7 +863,7 @@ D2G = [
     ("D60", CHECKER,
      '    "libc.lseek": frozenset(),\n',
      '    "libc.lseek": frozenset({0}),\n',
-     ["unpinned reader", "run.rs::close_enumerated_range"]),
+     ["unpinned reader", "launch_env.rs::close_enumerated_range"]),
     ("D62", CHECKER,
      '    "libc.syscall.SYS_openat2", "libc.syscall.SYS_statx",\n',
      '    "libc.syscall.SYS_openat2",\n',
@@ -1013,7 +1013,7 @@ def batch_src(root):
                    timeout=300)
     try:
         probes = [
-            ("src/discovery/engine.rs", "maps_is_empty",
+            ("src/discovery/engine/loader_arm.rs", "maps_is_empty",
              '    let _sweep = std::fs::read_to_string(proc_root.join("sweep_probe"));'),
             ("src/discovery/engine.rs", "scope_pids",
              '    let _sweep = std::fs::File::open(proc_root.join("sweep_probe_maps"));'),
@@ -1038,7 +1038,7 @@ def batch_src(root):
         assert code != 0, "batch S: checker stayed green!"
         # Line numbers shift under insertion; match (file, sym, kind).
         want = [
-            ("src/discovery/engine.rs", "maps_is_empty",
+            ("src/discovery/engine/loader_arm.rs", "maps_is_empty",
              "call:read_to_string:proc_root"),
             ("src/discovery/engine.rs", "scope_pids",
              "call:File-open:proc_root"),
@@ -1306,9 +1306,9 @@ def batch_src2(root):
                    timeout=300)
     try:
         probes = [
-            ("src/discovery/engine.rs", "maps_is_empty",
+            ("src/discovery/engine/loader_arm.rs", "maps_is_empty",
              '    let _sweep = std::fs::OpenOptions::open(&std::fs::OpenOptions::new(), proc_root.join("sweep_ufcs"));',
-             ("src/discovery/engine.rs", "maps_is_empty", "call:open:proc_root")),
+             ("src/discovery/engine/loader_arm.rs", "maps_is_empty", "call:open:proc_root")),
             ("src/discovery/engine.rs", "scope_pids",
              '    use std::fs::read as sweep_read_alias;\n'
              '    let _sweep = sweep_read_alias("/proc/sweep_alias");',
@@ -1322,11 +1322,11 @@ def batch_src2(root):
             ("src/scope.rs", "place",
              '    let _sweep = no_such_mod_zz::read("/proc/sweep_unres");',
              ("src/scope.rs", "place", "call:unresolved:literal")),
-            ("src/run.rs", "resolve_program",
+            ("src/run/launch_exec.rs", "resolve_program",
              '    use std::fs::read;\n'
              '    let read = |x: &str| x.len();\n'
              '    let _sweep = read("/proc/sweep_ambig");',
-             ("src/run.rs", "resolve_program", "call:unresolved:literal")),
+             ("src/run/launch_exec.rs", "resolve_program", "call:unresolved:literal")),
         ]
         for rel, fn, probe, _want in probes:
             fp = os.path.join(work, rel)

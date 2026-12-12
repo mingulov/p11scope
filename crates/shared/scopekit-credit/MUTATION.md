@@ -203,10 +203,11 @@ bypass, and the guard keeps only the choke (exact-once fire in
 compile-fail proofs are doc-tests on `Table` (E0599: no raw iteration
 through the bound) and on `Metered` (E0616: the wrapper field is
 private; E0603: the `inner` module is private to downstream crates),
-all machine-checked via `compile_fail,EXXXX` annotations (round 3
-corrected the R2 labels, which wrongly said E0277/E0599: the R2
-`Table::scan_iter` form actually failed with E0782, and the field
-proof fails with E0616).
+then believed machine-checked via `compile_fail,EXXXX` annotations.
+(Round 3 corrected the R2 labels, which wrongly said E0277/E0599;
+round 4 showed rustdoc ignores the suffixes on stable, so the doc
+proofs were true but unchecked, and enforcement moved to the JSON
+harness with the doc-tests as illustrations only.)
 
 | Mutant | Site | Killing test(s) | Result |
 |---|---|---|---|
@@ -229,8 +230,10 @@ Planted red demonstrations (the bypass fails to compile):
 Base `c5e947ef1`. Four standing in-crate probes (`src/metered/probe.rs`,
 one cfg each) with the `tests/privacy_wall.rs` harness compiling the
 crate per cfg and asserting the exact error code; each probe emits
-exactly one error, no cascades. Three external doc proofs carry
-machine-checked `compile_fail,EXXXX` labels. The break was
+exactly one error, no cascades. Three external doc proofs carried
+`compile_fail,EXXXX` labels, believed machine-checked at the time
+(round 4 showed they are ignored on stable; the codes were true but
+unchecked). The break was
 demonstrated in scratch commit `62e533bd1` (field → `pub(crate)`,
 `Visits`/`drive` → `pub(crate)`, provided `Table::scan_iter`
 regrown), then reverted; the log is `r3-scratch-privacy-wall.log`.
@@ -268,6 +271,77 @@ an E0599 failure stays green, `r4-f1-wrong-label-stays-green.log`).
 | D-R4-3: second `.0` touch in the probe | cascaded error | `expected exactly one error, found 2` (both spans listed) | RED (exit 101) |
 
 Post-demo rerun green (12 passed). 0 survivors.
+
+### Batch R5 — exact spans, proof-oracle site table, full sweep (fix round)
+
+Base `b8fb1cdf2`. Each of the 7 wall cases now asserts 14 fields:
+failure status, exactly-one spanned error, codeless trailers, abort
+count, code, primary-span existence, file suffix, 6 coordinates
+(byte/line/column starts and ends), covered text. Sweep method: the
+test binary was built with direct `rustc` (host cargo queues were
+saturated) after proving equivalence — 15/15 green via both `cargo
+test` and the direct binary; every mutant below was applied, run,
+observed red, and reverted with a clean tree check.
+
+| Mutant | Target | Red signal | Result |
+|---|---|---|---|
+| B1: EXPECT_FIELD code → E0001 | code clause | `code is Some("E0616"), want E0001` | KILLED |
+| B2: EXPECT_FIELD file → nope.rs | file clause | `span file is ..., want suffix nope.rs` | KILLED |
+| B3–B8: each EXPECT_FIELD coordinate +1 | the 6 coordinate clauses | `byte_start is 741, want 742` (etc., one per field) | KILLED ×6 |
+| B9: EXPECT_FIELD text → "1" | text clause | `span covers "0", want "1"` | KILLED |
+| B10: abort want ["1"] → ["2"] | abort clause (the R4 survivor) | all 7 red: `abort trailer must count exactly one error: ["1"]` | KILLED |
+| B11: count want 1 → 2 | count clause | all 7 red: `expected exactly one error, found 1` | KILLED |
+| B12: status check inverted | status clause | all 7 red: `COMPILED` | KILLED |
+| B13: trailer `is_none` → `is_some` | trailer clause | all 7 red: `spanless error carries a code` | KILLED |
+| B14: primary search negated | primary clause | 7 wall + 3 controls red (`no primary span`, or secondary selected) | KILLED |
+| A1/A2/A3: widen field / `Visits` / `drive` | in-crate cases | `COMPILED`, exactly that case | KILLED ×3 |
+| A4: provided `scan_iter` regrown | both table cases | both `COMPILED` | KILLED (2 cases) |
+| A5: `pub mod metered` | ext-module case | `byte_start is 30, want 21` (span moves to `inner`) | KILLED |
+| A6: `pub` on `Metered::inner` | ext-field case | `code is None, want E0616` (codeless type-privacy error) | KILLED |
+| A7: duplicate `.0` touch | count, end to end | `expected exactly one error, found 2` (both spans listed) | KILLED |
+| A8: one space before `.0` | byte coords, end to end | `byte_start is 742, want 741` | KILLED |
+| A9: blank line above the probe | position, end to end | `byte_start is 742, want 741` (bytes shift too; lines isolated by the standing control) | KILLED |
+
+Logs `r5-b1.log` … `r5-b14.log`, `r5-a1.log` … `r5-a9.log`.
+Standing (committed, every CI run): the byte-shift and line-shift
+`should_panic` controls plus their calibration test. End-to-end line
+isolation is impossible — moving lines always shifts bytes too — so
+the line control shifts lines alone on a canned diagnostic.
+
+Proof-oracle site table: 7 cases × 14 fields = 98 cells. K = executed
+kill on this cell (killer in brackets); Q = equivalent (same assert
+code as the row's executed kill — only expected constants differ —
+and the column has its own executed real break, listed below).
+
+Cases: PF probe-field, PV probe-visits, PD probe-drive, PT
+probe-table, ET ext-table, EF ext-field, EM ext-module.
+
+| Field | PF | PV | PD | PT | ET | EF | EM |
+|---|---|---|---|---|---|---|---|
+| status | K(B12) | K(B12) | K(B12) | K(B12) | K(B12) | K(B12) | K(B12) |
+| count | K(B11) | K(B11) | K(B11) | K(B11) | K(B11) | K(B11) | K(B11) |
+| trailers | K(B13) | K(B13) | K(B13) | K(B13) | K(B13) | K(B13) | K(B13) |
+| abort | K(B10) | K(B10) | K(B10) | K(B10) | K(B10) | K(B10) | K(B10) |
+| code | K(B1) | Q | Q | Q | Q | K(A6) | Q |
+| primary | K(B14) | K(B14) | K(B14) | K(B14) | K(B14) | K(B14) | K(B14) |
+| file | K(B2) | Q | Q | Q | Q | Q | Q |
+| byte_start | K(B3) | Q | Q | Q | Q | Q | K(A5) |
+| byte_end | K(B4) | Q | Q | Q | Q | Q | Q |
+| line_start | K(B5) | Q | Q | Q | Q | Q | Q |
+| column_start | K(B6) | Q | Q | Q | Q | Q | Q |
+| line_end | K(B7) | Q | Q | Q | Q | Q | Q |
+| column_end | K(B8) | Q | Q | Q | Q | Q | Q |
+| text | K(B9) | Q | Q | Q | Q | Q | Q |
+
+Column real breaks (each case trips end to end): PF A1/A7/A8/A9, PV
+A2, PD A3, PT A4, ET A4, EF A6, EM A5.
+
+Accounting: 98 cells = 46 K + 52 Q, 0 survivors. Every Q shares its
+row's assert function with an executed kill (the same comparison
+code runs for all 7 cases; only the `Expected` constants differ),
+and every Q column has an executed end-to-end break above. The R4
+abort-trailer survivor is killed (B10); its role stays as
+fail-closed shape-drift protection, with liveness now proven.
 
 ## Mapped (not executed): every remaining guard has its test
 

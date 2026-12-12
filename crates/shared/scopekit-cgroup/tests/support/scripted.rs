@@ -5,6 +5,9 @@
 //! scripted source (see `oracle/src/mem_area.rs`). The `opens`/`reads`/`peak`
 //! pins inside every corpus vector prove both sides drove the same script.
 
+// Each including binary uses a different subset of these helpers.
+#![allow(dead_code)]
+
 use scopekit_cgroup::acquire::{MembershipSource, SampleRefusal};
 use std::cell::Cell;
 use std::collections::VecDeque;

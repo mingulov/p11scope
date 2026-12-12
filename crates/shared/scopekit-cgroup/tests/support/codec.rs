@@ -13,6 +13,9 @@
 //! its strict inverse. `expand` additionally resolves `{{R:seg:count}}`
 //! repeat blocks (no nesting; the segment must not contain `}`).
 
+// Each including binary uses a different subset of these helpers.
+#![allow(dead_code)]
+
 pub fn esc(bytes: &[u8]) -> String {
     let mut out = String::new();
     for byte in bytes {

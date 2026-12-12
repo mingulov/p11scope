@@ -215,3 +215,24 @@ fn charge(
     *used += amount;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remaining_work_mirrors_charges_and_slice() {
+        let control = CollectionControl::new(None);
+        let mut budget = CgroupWalkBudget::new(CgroupWalkLimits {
+            work_units: 10,
+            ..CgroupWalkLimits::default()
+        });
+        assert_eq!(budget.remaining_work_for_test(), 10);
+        budget.charge_work(&control, 3).expect("charge fits");
+        assert_eq!(budget.remaining_work_for_test(), 7);
+        budget.set_slice_end(Some(5));
+        assert_eq!(budget.remaining_work_for_test(), 2);
+        budget.set_slice_end(None);
+        assert_eq!(budget.remaining_work_for_test(), 7);
+    }
+}

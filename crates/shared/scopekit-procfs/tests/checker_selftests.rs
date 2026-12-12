@@ -143,6 +143,80 @@ fn dead_call_padding_goes_red() {
     );
 }
 
+const INLINE_SNEAKY: &str = r#"
+    _sneaky = [d for d in prod_facts.get("x.rs", {}).get("defs", [])
+               if (d.get("path") or [""]) == ["y"]]
+"#;
+
+const MODULE_SNEAKY: &str = r#"
+_inline_probe = [d for _f in {} for d in _f.get("defs", [])
+                 if d.get("path") == ["x"]]
+"#;
+
+#[test]
+fn inline_matcher_in_main_goes_red() {
+    let anchor = "    _mirror_gaps = []\n";
+    let checker = lane_scripts().join("check-callers.py");
+    let text = std::fs::read_to_string(&checker).expect("read checker");
+    assert_eq!(text.matches(anchor).count(), 1, "inline anchor moved");
+    let dir = std::env::temp_dir().join(format!("p11-totality-{}-inline", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("check-callers.py");
+    std::fs::write(
+        &path,
+        text.replacen(anchor, &format!("{anchor}{INLINE_SNEAKY}"), 1),
+    )
+    .expect("write scratch checker");
+    let (ok, combined) = run_totality_on(&path);
+    assert!(!ok, "inline matcher stayed green:\n{combined}");
+    assert!(
+        combined.contains("main@"),
+        "inline matcher unattributed:\n{combined}"
+    );
+}
+
+#[test]
+fn module_level_matcher_goes_red() {
+    let checker = lane_scripts().join("check-callers.py");
+    let text = std::fs::read_to_string(&checker).expect("read checker");
+    let dir = std::env::temp_dir().join(format!("p11-totality-{}-module", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("check-callers.py");
+    std::fs::write(&path, format!("{text}{MODULE_SNEAKY}")).expect("write scratch checker");
+    let (ok, combined) = run_totality_on(&path);
+    assert!(!ok, "module-level matcher stayed green:\n{combined}");
+    assert!(
+        combined.contains("module level"),
+        "module-level unattributed:\n{combined}"
+    );
+}
+
+#[test]
+fn nested_singleton_goes_red() {
+    let checker = lane_scripts().join("check-callers.py");
+    let text = std::fs::read_to_string(&checker).expect("read checker");
+    let mut nested = String::from("if True:\n");
+    for line in text.split('\n') {
+        if line.trim().is_empty() {
+            nested.push('\n');
+        } else {
+            nested.push_str("    ");
+            nested.push_str(line);
+            nested.push('\n');
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("p11-totality-{}-nested", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("check-callers.py");
+    std::fs::write(&path, nested).expect("write scratch checker");
+    let (ok, combined) = run_totality_on(&path);
+    assert!(!ok, "nested singleton stayed green:\n{combined}");
+    assert!(
+        combined.contains("module level"),
+        "nesting unattributed:\n{combined}"
+    );
+}
+
 #[test]
 fn renamed_singleton_stays_green() {
     let checker = lane_scripts().join("check-callers.py");

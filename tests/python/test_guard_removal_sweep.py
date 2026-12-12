@@ -1218,6 +1218,69 @@ def _helper_guards(source):
                   key=lambda guard: guard[1])
 
 
+_NESTED_SOURCE = '''\
+def matrix_fixture_probe(document):
+    return document
+
+
+def exact_matrix_observation(document):
+    assert document["ok"] is True
+
+
+def helper(document):
+    assert check(document,
+                 "outer")
+
+    def live_nested(document):
+        assert check(document,
+                     "nested")
+
+    def dead_nested(document):
+        return None
+
+
+def validate_canary(document):
+    helper(document)
+
+
+def validate_induced(lane, document):
+    if lane == "G4":
+        exact_matrix_observation(document)
+        helper(document)
+'''
+
+_NESTED_SPAN = ('        assert check(document,\n'
+                '                     "nested")\n')
+
+
+def _nested_source_moved():
+    # The live_nested assert moved byte-identically into the
+    # never-called dead_nested sibling.
+    lines = _NESTED_SOURCE.splitlines(keepends=True)
+    moved = lines[13:15]
+    assert "".join(moved) == _NESTED_SPAN
+    assert lines[17] == "        return None\n"
+    lines[13:15] = ["        pass\n"]
+    lines[17:18] = moved
+    return "".join(lines)
+
+
+def _nested_source_twinned():
+    # Both nested siblings hold the byte-identical assert.
+    lines = _NESTED_SOURCE.splitlines(keepends=True)
+    assert "".join(lines[13:15]) == _NESTED_SPAN
+    assert lines[17] == "        return None\n"
+    lines[17:18] = lines[13:15]
+    return "".join(lines)
+
+
+def _guards_with_span(source, text):
+    guards, _ = enumerate_guards(source, source_name="<synthetic>")
+    lines = source.splitlines(keepends=True)
+    return [guard for guard in guards
+            if "".join(lines[guard[1] - 1: guard[2]]) == text]
+
+
 def _span_texts(source):
     guards, _ = enumerate_guards(source, source_name="<synthetic>")
     lines = source.splitlines(keepends=True)
@@ -1333,6 +1396,104 @@ class GuardIdentityTests(unittest.TestCase):
             "    return document\n", "    return (document)\n")
         self.assertEqual(set(_span_texts(reworded)),
                          set(_span_texts(_IDENTITY_SOURCE)))
+
+    def test_relocation_into_dead_nested_helper_loses_verdict(self):
+        # A guard moved byte-identically from a live nested helper
+        # into a never-called sibling helper is a NEW guard: the
+        # old baseline record does not transfer.
+        before = _guards_with_span(_NESTED_SOURCE, _NESTED_SPAN)
+        after = _guards_with_span(_nested_source_moved(), _NESTED_SPAN)
+        self.assertEqual(len(before), 1)
+        self.assertEqual(len(after), 1)
+        self.assertNotEqual(before[0][5], after[0][5])
+        baseline = {before[0][5]: {"status": "SURVIVOR"}}
+        verdict = evaluate_results([(after[0], "SURVIVED", "d")],
+                                   baseline)
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("NEW-SURVIVOR", verdict["failures"][0])
+        self.assertIn(f"gone-guard {before[0][5]}", verdict["notes"])
+
+    def test_same_bytes_in_two_items_have_two_identities(self):
+        found = _guards_with_span(_nested_source_twinned(),
+                                  _NESTED_SPAN)
+        self.assertEqual(len(found), 2)
+        first = found[0][5].split(":")[-2]
+        second = found[1][5].split(":")[-2]
+        self.assertNotEqual(first, second)
+
+    def test_relocated_real_survivor_loses_its_verdict(self):
+        # Real-tree exhibit: uint(value, U32_MAX, label) in
+        # module_ref of exact_profile_v3_selection (a baseline
+        # SURVIVOR) moved byte-identically into a never-called
+        # nested helper of the same outer function.
+        source = CHECKER.read_bytes().decode("utf-8")
+        lines = source.splitlines(keepends=True)
+        span = "        uint(value, U32_MAX, label)\n"
+        at = [index for index, line in enumerate(lines)
+              if line == span]
+        self.assertEqual(len(at), 1)
+        old_line = at[0]
+        guards, _ = enumerate_guards(source)
+        original = [guard for guard in guards
+                    if guard[1] == old_line + 1]
+        self.assertEqual(len(original), 1)
+        original = original[0]
+        mutated = lines[:old_line] + lines[old_line + 1:]
+        self.assertIn("require(value < len(modules)",
+                      mutated[old_line])
+        helper = ["\n", "    def dead_nested_helper():\n", span]
+        mutated = (mutated[: old_line + 1] + helper
+                   + mutated[old_line + 1:])
+        ast.parse("".join(mutated))
+        moved, _ = enumerate_guards("".join(mutated))
+        old_ids = {guard[5] for guard in guards}
+        moved_ids = {guard[5] for guard in moved}
+        self.assertNotIn(original[5], moved_ids)
+        new = [guard for guard in moved
+               if guard[5] not in old_ids]
+        self.assertEqual(len(new), 1)
+        verdict = evaluate_results(
+            [(new[0], "SURVIVED",
+              "selftest=0,canary64=0,canary32=0")],
+            {original[5]: {"status": "SURVIVOR"}})
+        self.assertEqual(len(verdict["failures"]), 1)
+        self.assertIn("NEW-SURVIVOR", verdict["failures"][0])
+        self.assertIn(f"gone-guard {original[5]}", verdict["notes"])
+
+    def test_read_source_text_preserves_crlf(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "crlf.py"
+        path.write_bytes(b"x = 1\r\ny = 2\r\n")
+        self.assertEqual(read_source_text(path),
+                         "x = 1\r\ny = 2\r\n")
+
+    def test_main_reads_checker_through_byte_faithful_read(self):
+        calls = []
+        real = globals()["read_source_text"]
+
+        def spy(path):
+            calls.append(path)
+            return real(path)
+
+        globals()["read_source_text"] = spy
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["--list"]), 0)
+        finally:
+            globals()["read_source_text"] = real
+        self.assertEqual(calls, [CHECKER])
+
+    def test_crlf_span_bytes_change_identity(self):
+        lf_guards, _ = enumerate_guards(
+            _IDENTITY_SOURCE, source_name="<synthetic>")
+        crlf_guards, _ = enumerate_guards(
+            _IDENTITY_SOURCE.replace("\n", "\r\n"),
+            source_name="<synthetic>")
+        self.assertEqual(len(lf_guards), len(crlf_guards))
+        self.assertNotEqual({guard[5] for guard in lf_guards},
+                            {guard[5] for guard in crlf_guards})
 
     def test_identical_twins_disambiguated(self):
         twins = _identity_source_with(

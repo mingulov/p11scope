@@ -910,17 +910,13 @@ fn movecheck_refusals_epoch_detects_pin_and_subset_drift() {
     let replaced = format!("# epoch\n{row1}\n{foreign_row}\n{row3}\n");
     let replaced_violations =
         epoch_violations(&replaced, &epoch, &sha256_hex(&replaced), &epoch_pin, 3);
-    assert!(
-        replaced_violations
-            .iter()
-            .any(|line| line.contains("not a strict subset")),
-        "a same-count replacement must fail even when pins are updated: {replaced_violations:?}"
-    );
-    assert!(
-        replaced_violations
-            .iter()
-            .any(|line| line.contains("outside the immutable epoch")),
-        "a replacement row must be named as foreign: {replaced_violations:?}"
+    assert_eq!(
+        replaced_violations,
+        vec![
+            "working allowlist is not byte-identical to the epoch and is not a strict subset (3 rows, epoch 3)".to_string(),
+            "line 3: row is outside the immutable epoch or out of order".to_string(),
+        ],
+        "a same-count replacement must fail even when pins are updated"
     );
 
     let smaller_replacement = format!("# epoch\n{foreign_row}\n{row3}\n");
@@ -931,11 +927,10 @@ fn movecheck_refusals_epoch_detects_pin_and_subset_drift() {
         &epoch_pin,
         3,
     );
-    assert!(
-        smaller_violations
-            .iter()
-            .any(|line| line.contains("outside the immutable epoch")),
-        "a foreign row must fail even when the count shrinks: {smaller_violations:?}"
+    assert_eq!(
+        smaller_violations,
+        vec!["line 2: row is outside the immutable epoch or out of order".to_string()],
+        "a foreign row must fail even when the count shrinks"
     );
 
     let reordered_subset = format!("# epoch\n{row2}\n{row1}\n");
@@ -946,26 +941,39 @@ fn movecheck_refusals_epoch_detects_pin_and_subset_drift() {
         &epoch_pin,
         3,
     );
-    assert!(
-        reordered_violations
-            .iter()
-            .any(|line| line.contains("out of order")),
-        "row order must stay anchored to the epoch: {reordered_violations:?}"
+    assert_eq!(
+        reordered_violations,
+        vec!["line 3: row is outside the immutable epoch or out of order".to_string()],
+        "row order must stay anchored to the epoch"
     );
 
     let wrong_pin_violations = epoch_violations(&exact, &epoch, &"0".repeat(64), &epoch_pin, 3);
-    assert!(
-        wrong_pin_violations
-            .iter()
-            .any(|line| line.contains("working allowlist differs from its pin")),
-        "a wrong working-copy pin must fail: {wrong_pin_violations:?}"
+    assert_eq!(
+        wrong_pin_violations,
+        vec![format!(
+            "working allowlist differs from its pin (want {}, got {})",
+            "0".repeat(64),
+            sha256_hex(&exact)
+        )],
+        "a wrong working-copy pin must fail"
     );
     let wrong_epoch_violations =
         epoch_violations(&exact, &epoch, &sha256_hex(&exact), &"0".repeat(64), 3);
-    assert!(
-        wrong_epoch_violations
-            .iter()
-            .any(|line| line.contains("immutable epoch differs from its pin")),
-        "a wrong epoch pin must fail: {wrong_epoch_violations:?}"
+    assert_eq!(
+        wrong_epoch_violations,
+        vec![format!(
+            "immutable epoch differs from its pin (want {}, got {})",
+            "0".repeat(64),
+            sha256_hex(&epoch)
+        )],
+        "a wrong epoch pin must fail"
+    );
+
+    let wrong_count_violations =
+        epoch_violations(&exact, &epoch, &sha256_hex(&exact), &epoch_pin, 2);
+    assert_eq!(
+        wrong_count_violations,
+        vec!["immutable epoch holds 3 rows (want 2)".to_string()],
+        "an epoch row-count change must fail"
     );
 }

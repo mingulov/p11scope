@@ -1025,7 +1025,9 @@ M = [
     ("M10", MIRRORS,
      'item = "overlay_row_for"\nold_line = 1002\n',
      'item = "overlay_row_for"\nold_line = 1003\n',
-     ["defines at 1002", "disagrees with MIRRORS old_line"]),
+     # §3f localizes the stale row line; the line-free pin for the
+     # same item stays green (no agreement to disagree with).
+     ["defines at 1002", "row 25"]),
     ("M11", MIRRORS,
      'copy_item = "oracle_read::MountinfoStep"\n',
      'copy_item = "oracle_read::mountinfo_stop_parks"\n',

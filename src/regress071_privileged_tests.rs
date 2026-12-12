@@ -3164,19 +3164,23 @@ fn shortlived_stream_finish_fails_without_writing_when_unset() {
 }
 
 /// This file's own source, for the cell-activation pin (see the
-/// `host_btf` self-pin idiom).
-const R071C_CELL_FILE: &str = include_str!("regress071_privileged_tests.rs");
+/// `host_btf` self-pin idiom), read through the split-source helper
+/// so the pin follows file moves.
+fn r071c_cell_file() -> String {
+    crate::test_support::split_sources::read("src/regress071_privileged_tests.rs")
+}
 
 /// The `cell_c_inner` body, between its signature and the next
 /// banner comment.
-fn cell_c_inner_body() -> &'static str {
-    R071C_CELL_FILE
+fn cell_c_inner_body() -> String {
+    r071c_cell_file()
         .split_once("\nfn cell_c_inner(workload: &R071Workload, observer: &Path) -> Result<()> {")
         .expect("cell_c_inner exists")
         .1
         .split_once("\n// ---")
         .expect("cell_c_inner ends before the next banner")
         .0
+        .to_string()
 }
 
 /// The activation contract on the extracted cell body: exactly one
@@ -3210,7 +3214,7 @@ fn check_cell_c_activation(body: &str) -> Result<(), String> {
 
 #[test]
 fn shortlived_stream_cell_activation_is_pinned() {
-    check_cell_c_activation(cell_c_inner_body()).expect("cell activation pinned");
+    check_cell_c_activation(&cell_c_inner_body()).expect("cell activation pinned");
     // Non-vacuity probes: bypass, removal, transposition and literal
     // edits of the extracted body are all rejected.
     let body = cell_c_inner_body();
@@ -3242,10 +3246,11 @@ fn shortlived_stream_cell_activation_is_pinned() {
 
 #[test]
 fn shortlived_stream_witness_subject_matches_producer() {
-    const PRODUCER: &str = include_str!("discovery/caller_registry/unbound_images.rs");
+    let producer =
+        crate::test_support::split_sources::read("src/discovery/caller_registry/unbound_images.rs");
     let pinned = format!("UNBOUND_USE_SUBJECT: &str = \"{R071C_UNBOUND_WITNESS_SUBJECT}\"");
     assert!(
-        PRODUCER.contains(pinned.as_str()),
+        producer.contains(pinned.as_str()),
         "producer witness subject drifted"
     );
 }

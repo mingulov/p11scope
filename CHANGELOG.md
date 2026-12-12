@@ -10,14 +10,33 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
-- The sources were split into smaller files (the first move-only
-  split), with no behaviour change: every command, option, report
-  and schema reads exactly as in v0.7.3. Nothing to relearn, nothing
-  to migrate.
-- The release also carries updated test tooling (guard-sweep
-  coverage of the release checks), CI and test fixes, and a JSON
-  library update for the latest security advisories. None of these
-  changes what users see.
+- Wrap, unwrap and derive key-operation tallies name the operation
+  key the family types: `probably DES3: 23` now reads `probably
+  with DES3 wrapping key: 23` on wrap (`unwrapping key` on unwrap,
+  `base key` on derive), so the family no longer reads as the
+  wrapped key. Text reports only; JSON keeps `failed`.
+- Trace lines print mechanism names from the shared registry for
+  every registered id instead of bare hex (unknown ids stay hex),
+  matching what profile text already showed.
+- The code is reorganised into crates (the first move-only split);
+  the behaviour of the split itself is unchanged. Test tooling
+  (guard-sweep coverage of the release checks) and CI/test fixes
+  ride along invisibly.
+- Dependency updates for security advisories: serde_json 1.0.151
+  to 1.0.157, rustix 1.1.4 to 1.1.6, pin-project-lite 0.2.17 to
+  0.2.19. No behaviour change from these.
+
+### Fixed
+
+- Refresh retries and eviction follow the owning process generation
+  across PID reuse, instead of chasing dead work or misattributing
+  it: retried scans no longer file loss for processes that exited.
+- A deferred provider attach that loses its process generation is
+  re-armed and rescanned on the next pass instead of dropped.
+- Pause/resume keeps exit-order bookkeeping across terminal-batch
+  restore, so interim refusals judge against the exits in hand.
+- Kernels without time namespaces compare clocks instead of reading
+  unknown: absent time-namespace files mean one shared clock origin.
 
 ### Known limitations
 
@@ -25,9 +44,10 @@ versioned separately and are opaque, exact dispatch keys.
   no per-key rows in that run. See
   [KI-48](docs/known-limitations.md#ki-48). Still applies in 0.8.0.
 - Every Chromium signing capture still reports the gap cause
-  `discovery_truncated` and reads PARTIAL, idle or loaded; about 1
-  run in 8 of loaded Firefox runs does too. The gap is named and
-  counts stay exact. See
+  `discovery_truncated` and reads PARTIAL, idle or loaded (10/10
+  idle; 10/10 and 5/5 loaded); Firefox runs without `--module`
+  report it in about 1 run in 8 under heavy CPU load, never idle.
+  The gap is named and counts stay exact. See
   [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.8.x.
 - The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
   not fixed above still apply.

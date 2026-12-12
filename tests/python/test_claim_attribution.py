@@ -521,11 +521,16 @@ class ClaimAttributionV073(unittest.TestCase):
             "notes:upgrade:0", "notes:upgrade:1", "notes:upgrade:2", "notes:upgrade:3"])
         head, sep, rest = changelog.partition("## [0.7.2]")
         self.assertEqual(sep, "## [0.7.2]")
+        # Probes edit the 0.7.3 section itself: a newer section
+        # above it carries the same headings.
+        pre73, sep73, sect73 = head.partition("## [0.7.3]")
+        self.assertEqual(sep73, "## [0.7.3]")
+        no_bullets73 = pre73 + sep73 + re.sub(
+            r"(?ms)^### Fixed\n.*?(?=^### )", "", sect73)
         broken = [
             ("no-0.7.3-section", (head.replace("## [0.7.3]", "## [9.9.9]").replace(
                 "## [Unreleased]", "## [9.9.9]") + sep + rest, None, kilimits)),
-            ("no-bullets", (re.sub(r"(?ms)^### Fixed\n.*?(?=^### )", "", head) + sep + rest,
-                            None, kilimits)),
+            ("no-bullets", (no_bullets73 + sep + rest, None, kilimits)),
             ("no-next-ki-section", (changelog, None, kilimits.replace(
                 "## Known limitations in 0.7.3", "## Elsewhere").replace(
                 "## Known limitations in the next release (unreleased)", "## Elsewhere"))),
@@ -540,10 +545,6 @@ class ClaimAttributionV073(unittest.TestCase):
                 _, errs = checker["extract_units_v073_from_texts"](*texts)
                 self.assertNotEqual(errs, [], msg=name)
         with self.subTest("inserted-bullet"):
-            # Probes edit the 0.7.3 section itself: a newer section
-            # above it carries the same headings.
-            pre73, sep73, sect73 = head.partition("## [0.7.3]")
-            self.assertEqual(sep73, "## [0.7.3]")
             probe = pre73 + sep73 + sect73.replace(
                 "### Known limitations",
                 "- Synthetic probe bullet.\n\n### Known limitations", 1)

@@ -3,7 +3,7 @@
   {
    "id": "CL73-F-seal",
    "unit": "CHANGELOG:Fixed:0",
-   "site": "CHANGELOG.md:46",
+   "site": "CHANGELOG.md:66",
    "claim": "per-provider seal starts key tracking on a busy machine over the stayed providers",
    "commits": [
     {
@@ -47,7 +47,7 @@
   {
    "id": "CL73-F-container",
    "unit": "CHANGELOG:Fixed:1",
-   "site": "CHANGELOG.md:62",
+   "site": "CHANGELOG.md:82",
    "claim": "container reads the host kernel config through /proc/1/root",
    "commits": [
     {
@@ -70,7 +70,7 @@
   {
    "id": "CL73-F-refusal",
    "unit": "CHANGELOG:Fixed:2",
-   "site": "CHANGELOG.md:66",
+   "site": "CHANGELOG.md:86",
    "claim": "a refused start names its exact site and prints each distinct refusal once",
    "commits": [
     {
@@ -124,7 +124,7 @@
   {
    "id": "CL73-F-exitrescan",
    "unit": "CHANGELOG:Fixed:3",
-   "site": "CHANGELOG.md:74",
+   "site": "CHANGELOG.md:94",
    "claim": "a browser helper that exits during a memory re-scan no longer partials the capture; named gap row with per-exit evidence",
    "commits": [
     {

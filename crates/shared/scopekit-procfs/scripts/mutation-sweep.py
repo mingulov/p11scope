@@ -1042,10 +1042,64 @@ M = [
      "pub const MAX_MOUNTINFO_BYTES: u64 = 63 * 1024 * 1024;",
      ["content drift", "row 10"]),
     # M24+ are row-set mutants (M13-M23 are F1-batch labels).
+    # M24 appends before M25 deletes (cumulative-application order:
+    # M25's anchor is the last block, which M24 extends).
     ("M26", MIRRORS,
      'copy_item = "oracle_pure::mount_super_options_for_tmpfs_device"\n',
      'copy_item = "oracle_pure::mount_super_options_for_tmpfs_devicZ"\n',
      ["resolves 0x", "devicZ"]),
+    ("M24", MIRRORS,
+     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
+     'old_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'copy_file = "tests/differential_status.rs"\n'
+     'copy_item = "oracle::parse_status_hwm_kb"\n'
+     'copy_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'state = "mirrored"\n',
+     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
+     'old_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'copy_file = "tests/differential_status.rs"\n'
+     'copy_item = "oracle::parse_status_hwm_kb"\n'
+     'copy_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'state = "mirrored"\n'
+     '\n[[mirrors]]\n'
+     'old_file = "src/discovery/identity/file_proofs_mounts.rs"\n'
+     'item = "tmpfs_row_super_options_for_device"\n'
+     'old_hash = "d842369a9e1a27db4ecbc1caa497abc1806cc0b709267be2d603280152ba2ea6"\n'
+     'copy_file = "tests/differential_mountinfo.rs"\n'
+     'copy_item = "oracle_pure::tmpfs_row_super_options_for_device"\n'
+     'copy_hash = "d842369a9e1a27db4ecbc1caa497abc1806cc0b709267be2d603280152ba2ea6"\n'
+     'state = "mirrored"\n',
+     ["duplicate old pair", "tmpfs_row_super_options_for_device"]),
+    ("M25", MIRRORS,
+     '[[mirrors]]\nold_file = "src/timing.rs"\nitem = "parse_status_hwm_kb"\n'
+     'old_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'copy_file = "tests/differential_status.rs"\n'
+     'copy_item = "oracle::parse_status_hwm_kb"\n'
+     'copy_hash = "1dae3d6721e20548597c44700c75760fa588e5d4036b1690b3cda7d5e307c45a"\n'
+     'state = "mirrored"\n',
+     "",
+     ["has no mirrored row", "parse_status_hwm_kb"]),
+    ("M27", MIRRORS,
+     'copy_file = "tests/differential_stat.rs"\ncopy_item = "oracle::parse_task_state"\n'
+     'copy_hash = "f04dff967a149a234006cf4433825edcf0efa9298cbb0992c70832f5a5b6c531"\n'
+     'state = "mirrored"',
+     'copy_file = "tests/does_not_exist_zz.rs"\ncopy_item = "oracle::parse_task_state"\n'
+     'state = "switched"',
+     ["not in extractor facts", "row 7"]),
+    ("M28", MIRRORS,
+     'copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIES"\n'
+     'copy_hash = "01dd35396d364faab74a3115331698df0f88262daf1a580d46cb5382a68d5952"\n'
+     'state = "mirrored"',
+     'copy_item = "oracle_read::MAX_MOUNTINFO_ENTRIEZ"\n'
+     'copy_hash = "01dd35396d364faab74a3115331698df0f88262daf1a580d46cb5382a68d5952"\n'
+     'state = "switched"',
+     ["switched row carries copy_hash", "row 11"]),
+    ("M29", MIRRORS,
+     'old_file = "src/discovery/scan/acquire.rs"\nitem = "MAPS_ENTRY_CEILING_REASON"\n'
+     'old_hash = "a698d554745e5c9c3f70b339a0a1e42bd2f5da280e1e1b36d3aab63537783ab8"\n',
+     'old_file = "src/records/skip.rs"\nitem = "MAPS_ENTRY_CEILING_REASON"\n'
+     'old_hash = "a698d554745e5c9c3f70b339a0a1e42bd2f5da280e1e1b36d3aab63537783ab8"\n',
+     ["content drift", "MAPS_ENTRY_CEILING_REASON"]),
 ]
 
 O = [
@@ -1649,6 +1703,33 @@ def batch_src2(root):
                      "        SweepDupZz,\n"
                      "    }\n"
                      "}\n")
+        # P-mirror-norow: a verbatim copy of a pinned app item
+        # (parse_stat) with no MIRRORS row. The copy text is read
+        # from the app file at plant time so it stays verbatim.
+        fp = os.path.join(work, "src/discovery/retained_member.rs")
+        text = open(fp, encoding="utf-8").read()
+        anchor = "fn parse_stat("
+        assert text.count(anchor) == 1, "S2 mirror-norow anchor moved"
+        start = text.index(anchor)
+        depth = 0
+        end = None
+        for i, ch in enumerate(text[start:]):
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = start + i + 1
+                    break
+        assert end is not None, "S2 mirror-norow span broken"
+        body = text[start:end]
+        assert "rfind" in body and "split_whitespace" in body, \
+            "S2 mirror-norow body moved"
+        fp = os.path.join(work, f"{LANE}/tests/differential_stat.rs")
+        with open(fp, "a", encoding="utf-8") as fh:
+            indented = "\n".join("    " + ln if ln.strip() else ln
+                                 for ln in ("pub " + body).split("\n"))
+            fh.write("\nmod oracle {\n" + indented + "\n}\n")
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"
@@ -1735,6 +1816,10 @@ def batch_src2(root):
                    and "MountinfoStep" in ln
                    for ln in out.splitlines()), \
             "batch S2: no mirror-copydup red"
+        assert any("has no mirrored row" in ln and "parse_stat" in ln
+                   and "oracle::parse_stat" in ln
+                   for ln in out.splitlines()), \
+            "batch S2: no mirror-norow red"
         print("batch S2: 52 red + 6 absence (6 old + 19 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
               "§6a stale + 2 cfg-product + 3 attr-product + "

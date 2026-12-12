@@ -55,3 +55,111 @@ fn row_enclosing_probe_passes() {
         "probe marker missing:\n{combined}"
     );
 }
+
+const LOOKUP_DEFS: &str = r#"
+
+def lookup_defs(facts_map, path, item):
+    segs = item.split("::")
+    hits = []
+    f = facts_map.get(path)
+    if f is None:
+        return hits
+    for _d in f.get("defs", []):
+        dp = _d.get("path", [_d.get("name", "")])
+        if dp[-len(segs):] == segs:
+            hits.append(_d)
+    return hits
+"#;
+
+fn scratch_checker(test: &str, edits: &[(&str, &str)]) -> PathBuf {
+    let checker = lane_scripts().join("check-callers.py");
+    let mut text = std::fs::read_to_string(&checker).expect("read checker");
+    for (old, new) in edits {
+        assert_eq!(
+            text.matches(old).count(),
+            1,
+            "anchor not unique in {test}: {old:?}"
+        );
+        text = text.replacen(old, new, 1);
+    }
+    let dir = std::env::temp_dir().join(format!("p11-totality-{}-{test}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("check-callers.py");
+    std::fs::write(&path, text).expect("write scratch checker");
+    path
+}
+
+fn run_totality_on(path: &PathBuf) -> (bool, String) {
+    run_selftest(
+        "check-resolver-totality.py",
+        &[path.to_str().expect("utf-8 scratch path")],
+    )
+}
+
+#[test]
+fn renamed_matcher_goes_red() {
+    let anchor = "    return [d for d in fe.get(\"defs\", [])\n            \
+         if (d.get(\"path\") or [d.get(\"name\", \"\")]) == segs]\n";
+    let with_lookup = format!("{anchor}{LOOKUP_DEFS}");
+    let path = scratch_checker(
+        "rename",
+        &[
+            (anchor, with_lookup.as_str()),
+            (
+                "            _hits = resolve_item_identity(\
+                 prod_facts, _old, _segs)",
+                "            _hits = lookup_defs(prod_facts, _old, _item)",
+            ),
+        ],
+    );
+    let (ok, combined) = run_totality_on(&path);
+    assert!(!ok, "renamed matcher stayed green:\n{combined}");
+    assert!(
+        combined.contains("lookup_defs"),
+        "renamed matcher unnamed:\n{combined}"
+    );
+}
+
+#[test]
+fn dead_call_padding_goes_red() {
+    let checker = lane_scripts().join("check-callers.py");
+    let text = std::fs::read_to_string(&checker).expect("read checker");
+    let dir = std::env::temp_dir().join(format!("p11-totality-{}-padding", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("check-callers.py");
+    std::fs::write(
+        &path,
+        format!(
+            "{text}\nif False:\n    resolve_item_identity({{}}, \
+             \"zz.rs\", [\"q\"])\n"
+        ),
+    )
+    .expect("write scratch checker");
+    let (ok, combined) = run_totality_on(&path);
+    assert!(!ok, "dead-call padding stayed green:\n{combined}");
+    assert!(
+        combined.contains("want exactly 6"),
+        "padding count unpinned:\n{combined}"
+    );
+}
+
+#[test]
+fn renamed_singleton_stays_green() {
+    let checker = lane_scripts().join("check-callers.py");
+    let text = std::fs::read_to_string(&checker).expect("read checker");
+    assert!(
+        text.contains("resolve_item_identity"),
+        "resolver name moved?"
+    );
+    let dir = std::env::temp_dir().join(format!("p11-totality-{}-singleton", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("check-callers.py");
+    std::fs::write(&path, text.replace("resolve_item_identity", "lookup_item"))
+        .expect("write scratch checker");
+    let (ok, combined) = run_totality_on(&path);
+    assert!(ok, "renamed singleton went red:\n{combined}");
+    assert!(
+        combined.contains("TOTALITY-OK"),
+        "totality marker missing:\n{combined}"
+    );
+}

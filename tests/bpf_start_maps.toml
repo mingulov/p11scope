@@ -130,7 +130,7 @@ name = "INFO_START"
 lang = "rust"
 key = "StartKey"
 disposition = "scrubbed"
-note = "info-call stash (FULL inventory only): exit/exec roots scrub every admitted endpoint"
+note = "info-call stash (inventory flavors without the P0 attribute stub): exit/exec roots of both the global and callers objects scrub every admitted endpoint"
 
 [[map.link]]
 kind = "delete"

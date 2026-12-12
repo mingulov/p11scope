@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Approved movecheck refusal epoch: one row per already-merged split commit.
+#
+# Columns (TAB-separated, no header row): full commit SHA, the exact
+# refusal kind movecheck prints (`unsupported construct <kind> at ...`),
+# and the lane's fallback proof (workspace report path + line). Blank
+# lines and `#` comments are skipped. The gate (scripts/ci/split-proof.sh
+# movecheck) fails on: any violation; a refusal on a commit with no row;
+# a refusal whose kind differs from its row; a row whose commit is outside
+# the checked range (stale); a row whose commit now verifies clean
+# (obsolete: remove the row).
+#
+# This text is held in two byte-identical copies at the epoch:
+# architecture/movecheck-refusals-epoch.tsv, which is immutable, and
+# architecture/movecheck-refusals.tsv, the working allowlist. The working
+# allowlist may later remove rows only as a strict subset of these exact
+# rows in their original order. New splits must verify MOVE-ONLY; no new
+# rows are approved. Lane 81-T1 (movecheck follows #[path], branch
+# task/v081-t1-movecheck-path) removes the 14 `#[path]` rows below once
+# the tool models #[path] loaders; the obsolete-row check enforces it.
+# m1-12: present, render, inspect_system
+3a10883e88f52d78eb1d1ee50bbcf1d5a08e47fe	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-12.md:93
+79869322384a2804fad651190e07648965fbaa47	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-12.md:98
+527600cac5ac69635faeb48b7122ff6e00805d31	use super::*; in a split root (facade provenance unprovable)	tmp/muse-jobs/v080-m1-12.md:116
+# m1-7: plan tests-out, plan cut
+c13fcf88281de6ff1ffc88d2e33fe6a8278c3eca	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-7.md:47
+181dcc3aac4a4683a7cdfeb7557e6780c22c44b2	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-7.md:47
+# m1-9: scan tests-out (C1), scan cut (C2)
+816524549bba9661e44af480459899875c9f20ba	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-9.md:73
+d2dbe7cf5605d2aec92d3e9393ee98eac54c7ef2	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-9.md:76
+# m1-8: identity cut (K1), conservative_copy extraction (F2-A) and cut (F2-B), scanned_rebind cut (F2-C)
+a3861ecfdf282713cc6d9e07b5f6dc5e636f5cee	inline module inner attributes	tmp/muse-jobs/v080-m1-8.md:270
+7d30eeebf5077c55ccc0d092a2cb5806b7d64717	inline module inner attributes	tmp/muse-jobs/v080-m1-8.md:272
+2262b419edd4e62c463134e8619118e9e25904dd	use super::*; in a split root (facade provenance unprovable)	tmp/muse-jobs/v080-m1-8.md:275
+a74d6fe3c8b1f648a4b2cbb45f919a308dbd801a	use super::*; in a split root (facade provenance unprovable)	tmp/muse-jobs/v080-m1-8.md:275
+# m1-3: inventory_coordinator cut
+73401758bc52aae736c78b6daafe4afd6f0e473d	inline module inner attributes	tmp/muse-jobs/v080-m1-3.md:117
+# m1-5: attach tests-out, attach cut (lane proof in its final; the
+# integrator replays the cut recipe 8/8 identical at v080-m1-integ.md:82)
+4d5059f5b21fb05da6a9d44823c4ff8028677dff	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/spark-v080-m1-5-cont.final.txt:8
+6048280c8ccd246ae3a404d1cb521caa5525e5b8	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/spark-v080-m1-5-cont.final.txt:8
+# m1-11: inventory tests-out, journal tests-out, inventory cut, journal cut
+cac175392be9ef55d167abf7945793ea55b542cf	inline module inner attributes	tmp/muse-jobs/v080-m1-11.md:84
+a0ae48bd6d05fe774e313f2a7f023b833186668c	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-11.md:84
+6138fd1145fa2b1b2386bd9b293c15f8b300aa31	inline module inner attributes	tmp/muse-jobs/v080-m1-11.md:84
+7dd87638006dd62466f9aa2a498adc45feee20d9	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-11.md:84
+# m1-6: run tests-out (C1), run cut (C2)
+9b47a79244869c8da1d143543c73fb22bcb81cc2	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-6.md:130
+ea8096c9b5a22bc013987c5b84edc1f364cd8369	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-6.md:130
+# m1-2: engine cut (wave 1), engine children re-split (fix round)
+e1e6c4942e3a0907141dfa9c0c8735d7ddd20e3a	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-2.md:56
+475352124ddbe6567e31cc73f5955e0ff7aadca0	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-2.md:330

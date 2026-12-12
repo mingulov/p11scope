@@ -1,23 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Commits movecheck refuses, one row per already-merged split commit.
+# Approved movecheck refusal epoch: one row per already-merged split commit.
 #
 # Columns (TAB-separated, no header row): full commit SHA, the exact
 # refusal kind movecheck prints (`unsupported construct <kind> at ...`),
 # and the lane's fallback proof (workspace report path + line). Blank
 # lines and `#` comments are skipped. The gate (scripts/ci/split-proof.sh
-# movecheck) fails RED on: any violation; a refusal on a commit with no
-# row; a refusal whose kind differs from its row; a row whose commit is
-# outside the checked range (stale); a row whose commit now verifies
-# clean (obsolete: remove the row).
+# movecheck) fails on: any violation; a refusal on a commit with no row;
+# a refusal whose kind differs from its row; a row whose commit is outside
+# the checked range (stale); a row whose commit now verifies clean
+# (obsolete: remove the row).
 #
-# Rows only shrink: new splits must verify MOVE-ONLY (no new rows).
-# Lane 81-T1 (movecheck follows #[path], branch
+# This text is held in two byte-identical copies at the epoch:
+# architecture/movecheck-refusals-epoch.tsv, which is immutable, and
+# architecture/movecheck-refusals.tsv, the working allowlist. The working
+# allowlist may later remove rows only as a strict subset of these exact
+# rows in their original order. New splits must verify MOVE-ONLY; no new
+# rows are approved. Lane 81-T1 (movecheck follows #[path], branch
 # task/v081-t1-movecheck-path) removes the 14 `#[path]` rows below once
 # the tool models #[path] loaders; the obsolete-row check enforces it.
-# Epoch: the 22 rows below are the approved set as of the merged split.
-# The gate step and the guard test pin this file's bytes; removals update
-# both pins in the same commit.
 # m1-12: present, render, inspect_system
 3a10883e88f52d78eb1d1ee50bbcf1d5a08e47fe	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-12.md:93
 79869322384a2804fad651190e07648965fbaa47	`#[path]` attribute in a compared file (loader unmodeled)	tmp/muse-jobs/v080-m1-12.md:98

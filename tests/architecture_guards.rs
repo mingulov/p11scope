@@ -908,7 +908,8 @@ fn movecheck_refusals_epoch_detects_pin_and_subset_drift() {
     );
 
     let replaced = format!("# epoch\n{row1}\n{foreign_row}\n{row3}\n");
-    let replaced_violations = epoch_violations(&replaced, &epoch, &sha256_hex(&replaced), &epoch_pin, 3);
+    let replaced_violations =
+        epoch_violations(&replaced, &epoch, &sha256_hex(&replaced), &epoch_pin, 3);
     assert!(
         replaced_violations
             .iter()
@@ -959,7 +960,8 @@ fn movecheck_refusals_epoch_detects_pin_and_subset_drift() {
             .any(|line| line.contains("working allowlist differs from its pin")),
         "a wrong working-copy pin must fail: {wrong_pin_violations:?}"
     );
-    let wrong_epoch_violations = epoch_violations(&exact, &epoch, &sha256_hex(&exact), &"0".repeat(64), 3);
+    let wrong_epoch_violations =
+        epoch_violations(&exact, &epoch, &sha256_hex(&exact), &"0".repeat(64), 3);
     assert!(
         wrong_epoch_violations
             .iter()

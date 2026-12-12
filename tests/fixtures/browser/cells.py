@@ -429,7 +429,7 @@ def process_start_time(pid: int) -> int | None:
 
     The tick (field 22 of /proc/<pid>/stat) disambiguates incarnations
     sharing a pid; the judges match it alongside the harness-declared
-    browser pid whenever both sides carry it.
+    browser pid, and refuse the proof when either side lacks it.
     """
     try:
         text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
@@ -445,6 +445,63 @@ def process_start_time(pid: int) -> int | None:
         return int(fields[19])
     except ValueError:
         return None
+
+
+def _stat_ppid(pid: int) -> int | None:
+    """The parent pid of a live process; None when unreadable."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except (FileNotFoundError, PermissionError, ValueError):
+        return None
+    rest = text.rsplit(")", 1)
+    if len(rest) != 2:
+        return None
+    fields = rest[1].split()
+    if len(fields) < 2:
+        return None
+    try:
+        return int(fields[1])
+    except ValueError:
+        return None
+
+
+def _descends_from(pid: int, ancestor: int) -> bool:
+    """True when pid's ppid chain reaches ancestor (itself excluded)."""
+    seen = {pid}
+    current = _stat_ppid(pid)
+    while current is not None and current not in seen:
+        if current == ancestor:
+            return True
+        if current <= 0:
+            return False
+        seen.add(current)
+        current = _stat_ppid(current)
+    return False
+
+
+def browser_cohort(root: int) -> list[list[int]]:
+    """Sorted [pid, start_time] pairs of root's live strict descendants.
+
+    The cell snapshots this at browser launch and after the last
+    visit; the union is the controlled child cohort the folded leg
+    binds against (launcher chains do not survive the fold).
+    Unreadable entries are skipped, never fail the cell.
+    """
+    try:
+        pids = [int(name) for name in os.listdir("/proc")
+                if name.isdigit()]
+    except OSError:
+        return []
+    out = []
+    for pid in pids:
+        if pid == root:
+            continue
+        start = process_start_time(pid)
+        if start is None:
+            continue
+        if _descends_from(pid, root):
+            out.append([pid, start])
+    return sorted(out)
 
 
 def wait_for_mapping(pid: int, needles: tuple[str, ...], timeout_seconds: float = 20.0) -> bool:
@@ -639,6 +696,13 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
                 start_time = process_start_time(pid)
                 if start_time is not None:
                     facts["browser_start_time"] = start_time
+                # Controlled child cohort, unioned again after the
+                # last visit: helpers spawn on demand, and launcher
+                # chains do not survive the fold, so the folded leg
+                # binds recorded children by (pid, start_time).
+                cohort = {tuple(pair) for pair in browser_cohort(pid)}
+                facts["browser_cohort"] = sorted(
+                    [list(pair) for pair in cohort])
                 if browser_first:
                     if not wait_for_mapping(pid, ("libsoftokn3",)):
                         raise CellError(
@@ -665,6 +729,15 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
                     facts["cc"] = make_client_cert_visit(cc_url)(page, context)
                 except Exception as exc:  # noqa: BLE001 - flow failure is cell evidence
                     facts["cc"] = {"flow_error": f"{type(exc).__name__}: {exc}".split("\n")[0]}
+                # Second cohort snapshot: helpers spawn on demand, so
+                # union the post-visit descendants with the launch set.
+                cohort = {
+                    tuple(pair) for pair in facts.get("browser_cohort", [])}
+                cohort |= {
+                    tuple(pair)
+                    for pair in browser_cohort(facts["browser_pid"])}
+                facts["browser_cohort"] = sorted(
+                    [list(pair) for pair in cohort])
                 if browser_first:
                     finish_observer()
             finally:

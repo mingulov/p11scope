@@ -1044,13 +1044,16 @@ class BrowserCells(unittest.TestCase):
         # duration), so its callers fold; live instances hold only the
         # background softhsm caller. Live browser instances (retained,
         # bound to the controlled browser tree, never the module alone)
-        # or folded firefox identities (exited) prove observation; both
+        # or folded browser identities (exited, bound to the declared
+        # root or a harness-snapshotted cohort child by pid AND
+        # start_time, never an exe name) prove observation; both
         # missing means an empty capture.
         browser_pid = result.flow.get("browser_pid")
         self.assertIsNotNone(
             browser_pid, "controlled browser PID undeclared")
         owned = _owned_browser_callers(
-            report, browser_pid, result.flow.get("browser_start_time"))
+            report, browser_pid, result.flow.get("browser_start_time"),
+            cohort=result.flow.get("browser_cohort") or [])
         browser_instances = {
             instance.get("id")
             for instance in report.get("instances") or []
@@ -1061,12 +1064,17 @@ class BrowserCells(unittest.TestCase):
             module.get("id"): module for module in report.get("modules") or []
         }
         folded_browser_idents = []
+        folded_caller_of = {}
         for mid in browser_modules:
-            departed = (modules_by_id.get(mid) or {}).get("departed_use") or {}
+            departed = ((modules_by_id.get(mid) or {}).get("departed_use")
+                        or {})
             for ident in departed.get("identities") or []:
-                exe = ((ident.get("exe") or {}).get("path") or "").lower()
-                if _folded_exe_names_firefox(exe):
+                if (isinstance(ident, dict)
+                        and ident.get("caller") in owned):
                     folded_browser_idents.append(ident)
+            for entry in departed.get("folded_instances") or []:
+                if isinstance(entry, dict) and entry.get("id") is not None:
+                    folded_caller_of[entry.get("id")] = entry.get("caller")
         if not browser_instances:
             self.assertGreater(
                 len(folded_browser_idents), 0,
@@ -1126,9 +1134,12 @@ class BrowserCells(unittest.TestCase):
         self.assertGreaterEqual(
             completed_signs, 1, "no completed client-cert signs observed")
         # Live leg: rows join to live browser instances (proven above).
-        # Folded leg: rows reference folded instance IDs; the background
-        # slot-lister never signs, so signs outside background instances
-        # prove browser coverage with a folded browser (proven above).
+        # Folded leg: rows reference folded instance IDs, joined to
+        # their caller through departed-use folded_instances; only
+        # signs whose caller the owned predicate proves (a folded
+        # browser identity, proven above) count. The background
+        # slot-lister never signs. A row the report cannot join to
+        # the controlled tree proves nothing (KI-27).
         browser_rows = [row for row in rows
                         if row.get("instance") in browser_instances]
         if browser_instances:
@@ -1152,11 +1163,11 @@ class BrowserCells(unittest.TestCase):
                 "background caller must not sign; signs prove browser")
             folded_signs = [row for row in rows
                             if row.get("category") == "sign"
-                            and _folded_sign_instance_counts(row.get("instance"),
-                                                             bg_instances)]
+                            and folded_caller_of.get(row.get("instance"))
+                            in owned]
             self.assertGreater(
                 len(folded_signs), 0,
-                "no sign rows outside background instances")
+                "no sign rows joined to the controlled browser")
         capture = (report.get("observation") or {}).get("semantic_capture") or {}
         self.assertEqual(capture.get("events_lost"), 0, "semantic events lost")
         # The settle gap is diagnostic, not a failure leg: seating over an
@@ -1238,7 +1249,8 @@ class BrowserCells(unittest.TestCase):
             self.assertIsNotNone(
                 browser_pid, "controlled browser PID undeclared")
             owned = _owned_browser_callers(
-                report, browser_pid, result.flow.get("browser_start_time"))
+                report, browser_pid, result.flow.get("browser_start_time"),
+                cohort=result.flow.get("browser_cohort") or [])
             self.assertGreater(
                 len(owned), 0, "controlled browser caller missing")
             browser_instances = {
@@ -1646,6 +1658,17 @@ class BrowserCells(unittest.TestCase):
                 self._attach_after_row("sign", "rsa"),
                 self._attach_after_row("verify", "rsa", 2048)],
                 browser_start=9999)
+
+    def test_ff_attach_after_missing_start_time_refuses(self):
+        """A declared pid with no start tick on the flow side proves
+        no incarnation: the judge refuses, never falls back to
+        pid-only."""
+        with self.assertRaisesRegex(
+                AssertionError, "controlled browser caller missing"):
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "rsa"),
+                self._attach_after_row("verify", "rsa", 2048)],
+                browser_start=None)
 
     def test_ff_attach_after_browser_helper_rows_count(self):
         """Control: rows on a browser child (ancestor link to the
@@ -4290,33 +4313,41 @@ def _bootstrap_cover_missing(rows, browser_instances):
     return not rows or bool(browser_instances)
 
 
-def _folded_exe_names_firefox(exe_path):
-    """True when a departed-use exe path names a folded browser caller.
+def _id_pair(pid, start):
+    """The (pid, start_time) pair, or None when either is unusable.
 
-    ``exe_path`` is the already-lowered ``exe.path`` string. The
-    match anchors to the binary basename: a firefox directory
-    component alone must not count as a folded browser caller.
+    Both halves must be present integers: a missing start tick
+    proves no incarnation, and a malformed pair proves nothing
+    but never breaks the join beside it.
     """
-    return exe_path.rsplit("/", 1)[-1].startswith("firefox")
+    if pid is None or start is None:
+        return None
+    if isinstance(pid, bool) or isinstance(start, bool):
+        return None
+    try:
+        return (int(pid), int(start))
+    except (TypeError, ValueError):
+        return None
 
 
-def _folded_sign_instance_counts(instance, bg_instances):
-    """True when a sign row's instance counts as folded browser evidence.
-
-    The instance must be attributed and outside the background
-    instances: an unattributed row carries no browser proof.
-    """
-    return instance is not None and instance not in bg_instances
-
-
-def _owned_browser_callers(report, browser_pid, browser_start=None):
+def _owned_browser_callers(report, browser_pid, browser_start=None,
+                           cohort=()):
     """Caller ids in the cell's controlled browser process tree.
 
     The root is the caller row matching the harness-declared pid
-    (and start_time when both sides carry it); descendants join
-    through launched_by ancestor links to a fixpoint. A caller row
-    without a proven link is not owned. No executable-name policy
-    enters the verdict: names never prove process identity.
+    AND start tick — both required, both equal; a missing tick on
+    either side refuses, never falls back to pid-only.
+    Descendants join through launched_by ancestor links to a
+    fixpoint, each link matched strictly on (pid, start_time)
+    against an owned generation. Folded callers (exited before
+    the report, gone from the live caller set) rejoin through
+    the report's departed-use identities: an identity whose
+    (pid, start_time) equals the declared root or a
+    harness-snapshotted cohort child, both ticks present and
+    equal, contributes its caller id. A caller row or identity
+    without a proven link is not owned. No executable-name
+    policy enters the verdict: names never prove process
+    identity.
     """
     callers = {}
     for caller in report.get("callers") or []:
@@ -4326,21 +4357,21 @@ def _owned_browser_callers(report, browser_pid, browser_start=None):
     def anchored(pid, start, root_pid, root_start):
         if pid != root_pid:
             return False
-        if start is not None and root_start is not None:
-            return start == root_start
-        return True
+        if start is None or root_start is None:
+            return False
+        return start == root_start
 
     owned = set()
     owned_gens = set()
-    for cid, caller in callers.items():
-        if caller.get("pid") != browser_pid:
-            continue
-        row_start = caller.get("start_time")
-        if (browser_start is not None and row_start is not None
-                and row_start != browser_start):
-            continue
-        owned.add(cid)
-        owned_gens.add((browser_pid, row_start))
+    if browser_pid is not None and browser_start is not None:
+        for cid, caller in callers.items():
+            if caller.get("pid") != browser_pid:
+                continue
+            row_start = caller.get("start_time")
+            if row_start is None or row_start != browser_start:
+                continue
+            owned.add(cid)
+            owned_gens.add((browser_pid, row_start))
     changed = True
     while changed:
         changed = False
@@ -4360,6 +4391,31 @@ def _owned_browser_callers(report, browser_pid, browser_start=None):
                         break
                 if cid in owned:
                     break
+    roots = set()
+    root_pair = _id_pair(browser_pid, browser_start)
+    if root_pair is not None:
+        roots.add(root_pair)
+    for pair in cohort or []:
+        if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+            continue
+        folded_pair = _id_pair(pair[0], pair[1])
+        if folded_pair is not None:
+            roots.add(folded_pair)
+    for module in report.get("modules") or []:
+        if not isinstance(module, dict):
+            continue
+        departed = module.get("departed_use") or {}
+        if not isinstance(departed, dict):
+            continue
+        for ident in departed.get("identities") or []:
+            if not isinstance(ident, dict):
+                continue
+            caller_id = ident.get("caller")
+            if caller_id is None:
+                continue
+            pair = _id_pair(ident.get("pid"), ident.get("start_time"))
+            if pair is not None and pair in roots:
+                owned.add(caller_id)
     return owned
 
 
@@ -4381,23 +4437,85 @@ class OwnedBrowserCallersTests(unittest.TestCase):
 
     def test_names_never_decide(self):
         # Both primaries share the firefox basename; only the
-        # declared pid selects.
+        # declared (pid, start) selects.
         report = self.report(
-            {"id": "c0", "pid": 110,
+            {"id": "c0", "pid": 110, "start_time": 1000,
              "image": {"exe": {"path": "/prefix-A/firefox"}}},
-            {"id": "c1", "pid": 220,
+            {"id": "c1", "pid": 220, "start_time": 2000,
              "image": {"exe": {"path": "/prefix-B/firefox"}}})
-        self.assertEqual(_owned_browser_callers(report, 220), {"c1"})
+        self.assertEqual(_owned_browser_callers(report, 220, 2000), {"c1"})
 
     def test_start_time_mismatch_excludes(self):
         report = self.report(
             {"id": "c0", "pid": 110, "start_time": 1000})
         self.assertEqual(_owned_browser_callers(report, 110, 9999), set())
 
-    def test_missing_start_time_falls_back_to_pid(self):
+    def test_missing_start_time_refuses(self):
+        # A caller row without a start tick, or a flow without a
+        # declared tick, proves no incarnation: strict pid AND
+        # start, never pid-only.
         report = self.report({"id": "c0", "pid": 110})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000), set())
+        report = self.report({"id": "c0", "pid": 110, "start_time": 1000})
+        self.assertEqual(_owned_browser_callers(report, 110), set())
+        self.assertEqual(_owned_browser_callers(report, 110, None), set())
+
+    def test_startless_link_stays_outside(self):
+        # A launched_by link without a start tick proves no
+        # incarnation, even naming the browser pid.
+        report = self.report(
+            {"id": "c0", "pid": 110, "start_time": 1000},
+            {"id": "c2", "pid": 111, "start_time": 1100,
+             "launched_by": [{"pid": 110}]})
         self.assertEqual(_owned_browser_callers(report, 110, 1000), {"c0"})
-        self.assertEqual(_owned_browser_callers(report, 110), {"c0"})
+
+    @staticmethod
+    def folded_report(*identities):
+        return {"callers": [],
+                "modules": [{"id": "m0", "departed_use": {
+                    "identities": list(identities)}}]}
+
+    def test_folded_root_identity_rejoins(self):
+        # The browser root itself folded (its live row gone): the
+        # departed-use identity with the declared (pid, start)
+        # rejoins its caller id.
+        report = self.folded_report(
+            {"caller": "cf", "pid": 110, "start_time": 1000})
+        self.assertEqual(
+            _owned_browser_callers(report, 110, 1000), {"cf"})
+
+    def test_folded_cohort_child_identity_rejoins(self):
+        # A folded helper child rejoins through the
+        # harness-snapshotted cohort pair, never its exe name.
+        report = self.folded_report(
+            {"caller": "cf2", "pid": 111, "start_time": 1100,
+             "exe": {"path": "/usr/lib64/firefox/plugin-container"}})
+        self.assertEqual(
+            _owned_browser_callers(report, 110, 1000,
+                                   cohort=[[111, 1100]]), {"cf2"})
+
+    def test_folded_foreign_identity_stays_outside(self):
+        # Guard: a folded foreign incarnation (a reused pid) and
+        # a startless identity never rejoin, with or without a
+        # cohort recording the true incarnation.
+        report = self.folded_report(
+            {"caller": "cf", "pid": 110, "start_time": 555},
+            {"caller": "cs", "pid": 110, "start_time": None})
+        self.assertEqual(_owned_browser_callers(report, 110, 1000), set())
+        self.assertEqual(
+            _owned_browser_callers(report, 110, 1000,
+                                   cohort=[[110, 1000]]), set())
+
+    def test_folded_malformed_cohort_entries_ignored(self):
+        # Guard: malformed cohort pairs prove nothing but never
+        # break the join for the well-formed pair beside them.
+        report = self.folded_report(
+            {"caller": "cf2", "pid": 111, "start_time": 1100})
+        self.assertEqual(
+            _owned_browser_callers(
+                report, 110, 1000,
+                cohort=[[111], [111, None], ["x", 1100],
+                        [111, 1100]]), {"cf2"})
 
     def test_descendant_joins_through_ancestor_link(self):
         report = self.report(
@@ -4438,6 +4556,79 @@ class OwnedBrowserCallersTests(unittest.TestCase):
         self.assertEqual(_owned_browser_callers(report, 110, 1000), set())
         self.assertEqual(_owned_browser_callers({}, 110, 1000), set())
 
+    def test_missing_browser_pid_is_empty(self):
+        # Guard: an undeclared browser pid owns nothing, not even a
+        # pid-less caller row carrying a start tick.
+        report = self.report({"id": "c0", "start_time": 1000},
+                             {"id": "c1", "pid": 110,
+                              "start_time": 1000})
+        self.assertEqual(_owned_browser_callers(report, None, 1000), set())
+
+
+class BrowserProofJudgeSelfCheck(unittest.TestCase):
+    """Every browser-proof judge binds through the owned predicate.
+
+    The system-scope browser cells share captures with unrelated
+    callers, so each proof leg must resolve caller identity through
+    _owned_browser_callers — pid AND start_time, never an exe name.
+    This test parses the judge bodies and fails if a leg stops
+    calling it, drops the folded join, or revives a name policy.
+    """
+
+    JUDGES = (
+        "test_ff_first_with_background_provider_covers_browser",
+        "test_ff_running_browser_system_key_operations_populate",
+    )
+
+    def test_proof_judges_call_the_owned_predicate(self):
+        import ast as _ast
+        tree = _ast.parse(Path(__file__).read_text())
+        bodies = {}
+        for node in _ast.walk(tree):
+            if (isinstance(node, _ast.ClassDef)
+                    and node.name == "BrowserCells"):
+                for item in node.body:
+                    if (isinstance(item, _ast.FunctionDef)
+                            and item.name in self.JUDGES):
+                        bodies[item.name] = item
+        self.assertEqual(sorted(bodies), sorted(self.JUDGES))
+        for name, body in bodies.items():
+            calls = [
+                n for n in _ast.walk(body)
+                if isinstance(n, _ast.Call)
+                and isinstance(n.func, _ast.Name)
+                and n.func.id == "_owned_browser_callers"]
+            self.assertGreaterEqual(
+                len(calls), 1, f"{name}: no owned-predicate call")
+        folded_body = bodies[
+            "test_ff_first_with_background_provider_covers_browser"]
+        reads = [
+            n for n in _ast.walk(folded_body)
+            if isinstance(n, _ast.Constant)
+            and n.value == "folded_instances"]
+        self.assertGreaterEqual(
+            len(reads), 1,
+            "the folded leg no longer joins through folded_instances")
+        cohorted = [
+            n for n in _ast.walk(folded_body)
+            if isinstance(n, _ast.Call)
+            and isinstance(n.func, _ast.Name)
+            and n.func.id == "_owned_browser_callers"
+            and any(kw.arg == "cohort" for kw in n.keywords)]
+        self.assertGreaterEqual(
+            len(cohorted), 1,
+            "the folded leg no longer passes its cohort")
+        banned = {"_folded_exe_names_firefox",
+                  "_folded_sign_instance_counts",
+                  "_live_exe_names_firefox"}
+        revived = {
+            n.id for n in _ast.walk(tree)
+            if isinstance(n, _ast.Name) and n.id in banned}
+        revived |= {
+            n.attr for n in _ast.walk(tree)
+            if isinstance(n, _ast.Attribute) and n.attr in banned}
+        self.assertEqual(revived, set())
+
 
 class BrowserProcessStartTimeTests(unittest.TestCase):
     """The harness start-time reader: unprivileged."""
@@ -4449,6 +4640,23 @@ class BrowserProcessStartTimeTests(unittest.TestCase):
 
     def test_missing_pid_reads_none(self):
         self.assertIsNone(cells.process_start_time(1 << 30))
+
+
+class BrowserCohortTests(unittest.TestCase):
+    """The harness cohort snapshot: live strict descendants."""
+
+    def test_live_child_joins_with_its_start_tick(self):
+        proc = subprocess.Popen(["/bin/sleep", "30"])
+        try:
+            cohort = cells.browser_cohort(os.getpid())
+            tick = cells.process_start_time(proc.pid)
+        finally:
+            proc.terminate()
+            proc.wait()
+        self.assertIn([proc.pid, tick], cohort)
+
+    def test_unrelated_pid_has_no_cohort(self):
+        self.assertEqual(cells.browser_cohort(1 << 30), [])
 
 
 class BrowserVerifySizeLeg(unittest.TestCase):
@@ -4502,34 +4710,53 @@ class BrowserFoldedLeg(unittest.TestCase):
                 for instance in instances]
 
     def _ff_first_bg_report(self, status, reason, rows, live_browser, *,
-                              softokn_peer=False):
+                              softokn_peer=False, fold_identity=None,
+                              fold_instances=None):
         """Synthetic FF-FIRST-BG inventory report over ``rows``.
 
         ``live_browser`` selects the live leg (a live browser instance
         owns the rows) or the folded leg (a background instance only;
-        the browser survives solely as folded departed-use identities).
-        The browser caller is pid 110, the background slot-lister pid
-        220; ``softokn_peer`` adds a live background-owned instance on
-        the browser module.
+        the browser survives solely as a folded departed-use
+        identity: pid 110, start 1000, caller ``cf`` — the live
+        caller row folds away with it, as the product fold drops
+        folded callers from the caller set). Every row instance
+        joins to ``cf`` through departed-use ``folded_instances``
+        unless ``fold_instances`` overrides the join map (an entry
+        per row instance, ``None`` caller for a joinless row); a
+        ``fold_identity`` mapping overrides identity fields.
+        The background slot-lister is pid 220; ``softokn_peer``
+        adds a live background-owned instance on the browser module.
         """
         browser_module = {
             "id": "m0",
             "paths": ["/usr/lib64/firefox/libsoftokn3.so"],
         }
-        if not live_browser:
+        callers = [
+            {"id": "c-bg", "pid": 220, "start_time": 2000,
+             "image": {"exe": {"path": "/usr/bin/soft-call"}}}]
+        if live_browser:
+            callers.insert(
+                0, {"id": "c0", "pid": 110, "start_time": 1000,
+                    "image": {"exe": {
+                        "path": "/usr/lib64/firefox/firefox"}}})
+        else:
+            identity = {"caller": "cf", "pid": 110, "start_time": 1000,
+                        "incarnation": 1,
+                        "exe": {"path": "/usr/lib64/firefox/firefox"}}
+            if fold_identity is not None:
+                identity.update(fold_identity)
+            if fold_instances is None:
+                fold_instances = [{"id": row.get("instance"), "caller": "cf"}
+                                  for row in rows]
             browser_module["departed_use"] = {
-                "identities": [
-                    {"exe": {"path": "/usr/lib64/firefox/firefox"}}],
+                "identities": [identity],
+                "folded_instances": fold_instances,
             }
         doc = {
             "modules": [browser_module,
                         {"id": "m-bg",
                          "paths": ["/usr/lib64/pkcs11/libsofthsm2.so"]}],
-            "callers": [
-                {"id": "c0", "pid": 110, "start_time": 1000,
-                 "image": {"exe": {"path": "/usr/lib64/firefox/firefox"}}},
-                {"id": "c-bg", "pid": 220, "start_time": 2000,
-                 "image": {"exe": {"path": "/usr/bin/soft-call"}}}],
+            "callers": callers,
             "instances": [{"id": "bg0", "module": "m-bg", "caller": "c-bg"}],
             "object_observations": {
                 "status": status, "reason": reason,
@@ -4550,23 +4777,33 @@ class BrowserFoldedLeg(unittest.TestCase):
 
     def _ff_first_bg_rig(self, status, reason, rows, live_browser, *,
                          softokn_peer=False, browser_pid=110,
-                         browser_start=1000, declare_pid=True):
+                         browser_start=1000, declare_pid=True,
+                         fold_identity=None, fold_instances=None,
+                         cohort=None):
         """Run the real FF-FIRST-BG cell against a synthetic report."""
-        report_path = self._ff_first_bg_report(status, reason, rows,
-                                               live_browser,
-                                               softokn_peer=softokn_peer)
+        report_path = self._ff_first_bg_report(
+            status, reason, rows, live_browser,
+            softokn_peer=softokn_peer, fold_identity=fold_identity,
+            fold_instances=fold_instances)
         self._run_ff_first_bg_body(report_path, browser_pid=browser_pid,
                                    browser_start=browser_start,
-                                   declare_pid=declare_pid)
+                                   declare_pid=declare_pid, cohort=cohort)
 
     def _run_ff_first_bg_body(self, report_path, *, browser_pid=110,
-                              browser_start=1000, declare_pid=True):
-        """Run the real FF-FIRST-BG body over ``report_path``."""
+                              browser_start=1000, declare_pid=True,
+                              cohort=None):
+        """Run the real FF-FIRST-BG body over ``report_path``.
+
+        ``cohort`` declares the harness-snapshotted controlled
+        descendant pairs, as ``browser_cohort`` carries them.
+        """
         result = cells.CellResult("FF-FIRST-BG", report_path)
         result.flow["observer_exit"] = 0
         if declare_pid:
             result.flow["browser_pid"] = browser_pid
             result.flow["browser_start_time"] = browser_start
+        if cohort is not None:
+            result.flow["browser_cohort"] = cohort
         store = SimpleNamespace(lib=Path("/not-opened/libsofthsm2.so"),
                                 env={})
         bg_log = self.work / "bg.log"
@@ -4660,6 +4897,72 @@ class BrowserFoldedLeg(unittest.TestCase):
                 "no key-operation rows on the browser instance"):
             self._run_ff_first_bg_body(report, browser_pid=220,
                                        browser_start=2000)
+
+    def test_folded_leg_browser_pid_change_flips_verdict(self):
+        # The same folded report, only the declared browser pid
+        # differs: pid 110 owns the folded identity and its joined
+        # rows, pid 220 owns only the background caller, so the
+        # folded leg fails closed.
+        rows = self._folded_sign_rows(["i-folded-1", "i-folded-2"])
+        report = self._ff_first_bg_report("partial",
+                                          "live_joint_feed_absent",
+                                          rows, False)
+        self._run_ff_first_bg_body(report, browser_pid=110)
+        with self.assertRaisesRegex(
+                AssertionError, "neither live nor folded"):
+            self._run_ff_first_bg_body(report, browser_pid=220,
+                                       browser_start=2000)
+
+    def test_folded_leg_joinless_rows_prove_nothing(self):
+        # Rows whose instances the report never joins to a caller
+        # prove nothing: past the folded_instances bound (KI-27)
+        # the join is unknown, never browser proof.
+        rows = self._folded_sign_rows(["i-dropped-1", "i-dropped-2"])
+        with self.assertRaisesRegex(
+                AssertionError,
+                "no sign rows joined to the controlled browser"):
+            self._ff_first_bg_rig("partial", "live_joint_feed_absent",
+                                  rows, False, fold_instances=[])
+
+    def test_folded_leg_foreign_folded_identity_proves_nothing(self):
+        # The folded identity names a foreign incarnation (pid 110
+        # reused, start 555) under the firefox basename: names
+        # never decide, so the leg fails closed.
+        rows = self._folded_sign_rows(["i-folded-1"])
+        with self.assertRaisesRegex(
+                AssertionError, "neither live nor folded"):
+            self._ff_first_bg_rig("partial", "live_joint_feed_absent",
+                                  rows, False,
+                                  fold_identity={"start_time": 555})
+
+    def test_folded_leg_cohort_child_proves_browser(self):
+        # A folded helper child (pid 111, a non-firefox helper
+        # basename) proves the browser through the harness
+        # cohort, never through its exe name.
+        rows = self._folded_sign_rows(["i-folded-1"])
+        self._ff_first_bg_rig(
+            "partial", "live_joint_feed_absent", rows, False,
+            fold_identity={
+                "caller": "cf2", "pid": 111, "start_time": 1100,
+                "exe": {"path":
+                        "/usr/lib64/firefox/plugin-container"}},
+            fold_instances=[{"id": "i-folded-1", "caller": "cf2"}],
+            cohort=[[111, 1100]])
+
+    def test_folded_leg_cohort_child_without_cohort_fails(self):
+        # Control: the same helper identity with no recorded
+        # cohort is unproven and fails closed.
+        rows = self._folded_sign_rows(["i-folded-1"])
+        with self.assertRaisesRegex(
+                AssertionError, "neither live nor folded"):
+            self._ff_first_bg_rig(
+                "partial", "live_joint_feed_absent", rows, False,
+                fold_identity={
+                    "caller": "cf2", "pid": 111, "start_time": 1100,
+                    "exe": {"path":
+                            "/usr/lib64/firefox/plugin-container"}},
+                fold_instances=[{"id": "i-folded-1",
+                                  "caller": "cf2"}])
 
     def test_ff_first_bg_undeclared_browser_pid_fails(self):
         # A flow that never declares the controlled browser pid fails
@@ -4827,33 +5130,6 @@ class BrowserFoldedLeg(unittest.TestCase):
         # without live browser instances.
         self.assertTrue(_bootstrap_cover_missing([], set()))
         self.assertTrue(_bootstrap_cover_missing([], {"i0"}))
-
-    def test_folded_exe_matches_basename_only(self):
-        # A firefox directory component must not count: only the
-        # binary basename names a folded browser caller.
-        self.assertFalse(_folded_exe_names_firefox(
-            "/tmp/firefox-profile-helper/python"))
-
-    def test_folded_exe_matches_firefox_binary(self):
-        # Saved RED shapes keep passing: basename firefox under a
-        # firefox-* directory, plus the firefox-bin variant; an empty
-        # path never matches.
-        self.assertTrue(_folded_exe_names_firefox(
-            "/home/u/.cache/mozilla/firefox-abc123/firefox"))
-        self.assertTrue(_folded_exe_names_firefox("firefox-bin"))
-        self.assertFalse(_folded_exe_names_firefox(""))
-
-    def test_folded_sign_requires_attributed_instance(self):
-        # An unattributed sign row (missing instance) must not count
-        # as folded browser evidence; the live leg's instance join
-        # would fail it.
-        self.assertFalse(_folded_sign_instance_counts(None, {"i1"}))
-
-    def test_folded_sign_counts_non_background_instance(self):
-        # Attributed signs outside background instances prove the
-        # folded browser; background signs never do.
-        self.assertTrue(_folded_sign_instance_counts("i0", {"i1"}))
-        self.assertFalse(_folded_sign_instance_counts("i1", {"i1"}))
 
 
 class BrowserS1Oracle(unittest.TestCase):

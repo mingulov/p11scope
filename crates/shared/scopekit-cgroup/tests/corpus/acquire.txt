@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: acquire — scripted source scenarios => endpoint sample outcome (oracle-backed).
+# d1/d2=<escaped(+repeats)> r1/r2=<steps: D<n>|D*|E|X|C|K|P> live=<alive|exited|unknown>
+# cancel=<never|before> open1/open2=<ok|fail> dl=<far|past>
+# => ok <membership> opens=<n> reads=<n> peak=<n> | err=<Refusal> opens=<n> reads=<n> peak=<n>
+a healthy-docker d1=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => ok st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Docker pod=- opens=2 reads=4 peak=1
+a healthy-k8s d1=0::/kubepods/burstable/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/kubepods/burstable/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => ok st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab opens=2 reads=4 peak=1
+a healthy-unrecognized d1=0::/user.slice/x.scope\n d2=0::/user.slice/x.scope\n => ok st=Unrecognized rs=Unrecognized ct=- pod=- opens=2 reads=4 peak=1
+a one-byte-chunks d1=0::/\n d2=0::/\n r1=D1,D1,D1,D1,D1,E => ok st=Unrecognized rs=Unrecognized ct=- pod=- opens=2 reads=8 peak=1
+a exact-16k d1=0::/{{R:a:16380}} d2=0::/{{R:a:16380}} => ok st=Refused rs=ComponentTooLong ct=- pod=- opens=2 reads=4 peak=1
+a oversized d1=0::/{{R:a:16381}} d2=0::/{{R:a:16381}} => err=MembershipOversized opens=1 reads=1 peak=1
+a oversized-2chunk d1=0::/{{R:a:16381}} d2=0::/a\n r1=D16384,D1,E => err=MembershipOversized opens=1 reads=2 peak=1
+a oversized-second d1=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/{{R:a:16381}} => err=MembershipOversized opens=2 reads=3 peak=1
+a changed-bytes d1=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee\n => err=ChangedDuringSample opens=2 reads=4 peak=1
+a changed-length d1=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nx => err=ChangedDuringSample opens=2 reads=4 peak=1
+a open1-fail d1=0::/\n d2=0::/\n open1=fail => err=MembershipOpenFailed opens=1 reads=0 peak=0
+a open2-fail d1=0::/\n d2=0::/\n open2=fail => err=MembershipOpenFailed opens=2 reads=2 peak=1
+a read-err1 d1=0::/\n d2=0::/\n r1=X => err=MembershipReadFailed opens=1 reads=1 peak=1
+a read-err2 d1=0::/\n d2=0::/\n r2=D*,X => err=MembershipReadFailed opens=2 reads=4 peak=1
+a read-err-after-data d1=0::/\n d2=0::/\n r1=D2,X => err=MembershipReadFailed opens=1 reads=2 peak=1
+a cancel-before d1=0::/\n d2=0::/\n cancel=before => err=Cancelled opens=0 reads=0 peak=0
+a deadline-past d1=0::/\n d2=0::/\n dl=past => err=DeadlineExceeded opens=0 reads=0 peak=0
+a exited d1=0::/\n d2=0::/\n live=exited => err=OriginalExited opens=0 reads=0 peak=0
+a unknown d1=0::/\n d2=0::/\n live=unknown => err=OriginalUnknown opens=0 reads=0 peak=0
+a cancel-beats-all d1=0::/\n d2=0::/\n cancel=before dl=past live=exited => err=Cancelled opens=0 reads=0 peak=0
+a deadline-beats-exit d1=0::/\n d2=0::/\n dl=past live=exited => err=DeadlineExceeded opens=0 reads=0 peak=0
+a cancel-during1 d1=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/\n r1=D1,C,D*,E => err=Cancelled opens=1 reads=2 peak=1
+a cancel-during2 d1=0::/\n d2=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n r2=D1,C,D*,E => err=Cancelled opens=2 reads=4 peak=1
+a kill-during1 d1=0::/\n d2=0::/\n r1=D1,K,D*,E => err=OriginalExited opens=1 reads=2 peak=1
+a poison-during2 d1=0::/\n d2=0::/\n r2=D1,P,D*,E => err=OriginalUnknown opens=2 reads=4 peak=1
+a zero-length d1= d2= r1=E r2=E => ok st=Refused rs=Malformed ct=- pod=- opens=2 reads=2 peak=1
+a empty-vs-nonempty d1= d2=0::/\n r1=E => err=ChangedDuringSample opens=2 reads=3 peak=1
+a eof-ignores-content d1=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/user.slice/x.scope\n r1=E r2=E => ok st=Refused rs=Malformed ct=- pod=- opens=2 reads=2 peak=1

@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: walk — synthetic cgroup trees => walk + leaf-sample outcomes (oracle-backed).
+# shape=<flat:n|chain:n|custom> dirs=<rels> files=<default;overrides> links=<rel:OUTDIR|rel:OUTFILE>
+# modes=<rel:oct> lim=<k:v,...> quota=<c,w|inf> passes=<n> budget=<fresh|carry> ctl=<fresh|cancelled|expired|stop1|fork>
+# between=<mutation> sample=<which:budget:mutation> slim=<k:v,...> needs=<nonroot> locset=<pid:rel,rel>
+# slim= overrides the sample-phase fresh-budget limits (default: the walk's lim=).
+# files default `*:<esc>` (every dir) or `none`; overrides `rel=<esc>` (`-` absent, `DIR` a directory);
+# root is `.`. Mutations: rewrite:<rel>:<esc> replace:<rel> remove:<rel> chmod:<rel>:<oct> rootreplace.
+# => p=<o:n|...> u=<pid@rel,...> un=<n> dirs=<n> members=<n> path=<n> membytes=<n> peak=<n>
+#    treesh=<h8> files=<n> [sans=<pid:ans,...> sout=<o>]
+# o = ok | I:<CgroupIncomplete> | C:<CollectionStop>; ans = P | A | U:<reason> | C:<stop>.
+# Per-pass (outcome,count) plus the converged union are traversal-order stable; work units are
+# getdents-batch dependent and pinned only as units <= limit (see ORACLE.md).
+t empty-root shape=flat:0 files=*: => p=ok:0 u= un=0 dirs=1 members=0 path=0 membytes=0 peak=4 treesh=42ba8f68 files=1
+t root-only-pids shape=flat:0 files=*:11\n12\n => p=ok:2 u=11@.,12@. un=2 dirs=1 members=2 path=0 membytes=6 peak=4 treesh=e53cc971 files=1
+t flat-basic shape=flat:3 files=none;.=10\n;d0=11\n;d1=12\n;d2=13\n => p=ok:4 u=10@.,11@d0,12@d1,13@d2 un=4 dirs=4 members=4 path=12 membytes=12 peak=5 treesh=17c5ad26 files=4
+t root-beats-child shape=flat:2 files=none;.=11\n;d0=11\n;d1=12\n => p=ok:2 u=11@.,12@d1 un=2 dirs=3 members=2 path=6 membytes=9 peak=5 treesh=b89418d6 files=3
+t dedup-siblings shape=flat:2 files=none;.=10\n;d0=11\n;d1=11\n locset=11:d0,d1 => p=ok:2 u=10@.,11@{d0,d1} un=2 dirs=3 members=2 path=6 membytes=9 peak=5 treesh=2970fe24 files=3
+t malformed-battery shape=flat:0 files=*:23\n0\n-1\nx\n4294967296\n23\n24 => p=I:MalformedMembership:2 u=23@.,24@. un=2 dirs=1 members=2 path=0 membytes=26 peak=4 treesh=6be01f5e files=1
+t zero-only shape=flat:0 files=*:0\n => p=I:MalformedMembership:0 u= un=0 dirs=1 members=0 path=0 membytes=2 peak=4 treesh=2a39b8fc files=1
+t nonnumeric-only shape=flat:0 files=*:x\n => p=I:MalformedMembership:0 u= un=0 dirs=1 members=0 path=0 membytes=2 peak=4 treesh=b29ccc2d files=1
+t missing-root-procs shape=flat:0 files=none => p=I:UnreadableMembership:0 u= un=0 dirs=1 members=0 path=0 membytes=0 peak=3 treesh=c060540f files=0
+t procs-is-dir shape=flat:0 files=none;.=DIR => p=I:UnsupportedMembership:0 u= un=0 dirs=1 members=0 path=0 membytes=0 peak=3 treesh=1c49852c files=0
+t missing-child-procs shape=flat:1 files=none;.=10\n => p=I:UnreadableMembership:1 u=10@. un=1 dirs=2 members=1 path=2 membytes=3 peak=4 treesh=6dda4601 files=1
+t escape-dir shape=flat:0 files=*:10\n links=escape:OUTDIR => p=I:UnreadableDirectory:1 u=10@. un=1 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=0b09100d files=1
+t escape-file shape=flat:1 files=*:10\n links=d0:OUTFILE => p=I:UnreadableMembership:1 u=10@. un=1 dirs=2 members=1 path=2 membytes=3 peak=4 treesh=4c7a1bbe files=1
+t deep-union shape=chain:5 files=none;.=10\n;d=11\n;d/d=12\n;d/d/d=13\n;d/d/d/d=14\n;d/d/d/d/d=15\n => p=ok:6 u=10@.,11@d,12@d/d,13@d/d/d,14@d/d/d/d,15@d/d/d/d/d un=6 dirs=6 members=6 path=50 membytes=18 peak=9 treesh=b3fbf898 files=6
+t deep-limit shape=chain:70 files=*:13\n;.=10\n;d=11\n;d/d=12\n lim=depth:64 => p=I:DepthLimit:4 u=10@.,11@d,12@d/d,13@d/d/d un=4 dirs=65 members=4 path=4105 membytes=195 peak=68 treesh=e55e359f files=71
+t chain64-exact shape=chain:64 files=*:11\n => p=ok:1 u=11@. un=1 dirs=65 members=1 path=4096 membytes=195 peak=68 treesh=90dadc30 files=65
+t dirs-exact shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n lim=dirs:3 => p=ok:3 u=10@.,11@d0,12@d1 un=3 dirs=3 members=3 path=8 membytes=9 peak=5 treesh=07e80e37 files=3
+t dirs-refuse shape=flat:2 files=none;.=10\n;d0=11\n;d1=11\n lim=dirs:2 passes=2 => p=I:DirectoryLimit:2|I:Continuation:1 u=10@.,11@d0 un=2 dirs=1 members=1 path=4 membytes=3 peak=5 treesh=2970fe24 files=3
+t members-exact shape=flat:0 files=*:11\n12\n13\n lim=mem:3 => p=ok:3 u=11@.,12@.,13@. un=3 dirs=1 members=3 path=0 membytes=9 peak=4 treesh=ded514af files=1
+t members-resume shape=flat:0 files=*:11\n12\n13\n lim=mem:2 passes=2 => p=I:MemberLimit:2|I:Continuation:1 u=11@.,12@.,13@. un=3 dirs=1 members=1 path=0 membytes=0 peak=4 treesh=ded514af files=1
+t file-refuse shape=flat:0 files=*:11\n lim=file:3 => p=I:FileBytesLimit:1 u=11@. un=1 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=ad16bcea files=1
+t file-exact shape=flat:0 files=*:11\n lim=file:4 => p=ok:1 u=11@. un=1 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=ad16bcea files=1
+t total-carry-refuse shape=flat:0 files=*:11\n14\n lim=total:9 sample=11,14:carry:rewrite:.:11\n => p=ok:2 u=11@.,14@. un=2 dirs=1 members=2 path=0 membytes=6 peak=4 treesh=88229a29 files=1 sans=11:P,14:U:TotalBytesLimit sout=I:TotalBytesLimit
+t total-carry-exact shape=flat:0 files=*:11\n14\n lim=total:10 sample=11,14:carry:rewrite:.:11\n => p=ok:2 u=11@.,14@. un=2 dirs=1 members=2 path=0 membytes=6 peak=4 treesh=88229a29 files=1 sans=11:P,14:A sout=ok
+t path-refuse shape=custom dirs=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa files=none;.=10\n;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=11\n lim=path:200 => p=I:PathBytesLimit:1 u=10@. un=1 dirs=2 members=1 path=200 membytes=6 peak=5 treesh=7b25d149 files=2
+t path-exact shape=custom dirs=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa files=none;.=10\n;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=11\n lim=path:400 => p=ok:2 u=10@.,11@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa un=2 dirs=2 members=2 path=400 membytes=6 peak=5 treesh=7b25d149 files=2
+t quota-cands shape=flat:10 files=none;.=9\n;d0=10\n;d1=11\n;d2=12\n;d3=13\n;d4=14\n;d5=15\n;d6=16\n;d7=17\n;d8=18\n;d9=19\n quota=3,inf passes=4 => p=I:DiscoverySlice:3|I:DiscoverySlice:3|I:DiscoverySlice:3|I:Continuation:2 u=9@.,10@d0,11@d1,12@d2,13@d3,14@d4,15@d5,16@d6,17@d7,18@d8,19@d9 un=11 dirs=3 members=2 path=10 membytes=6 peak=5 treesh=340462bd files=11
+t between-remove shape=chain:3 files=none;.=10\n;d=11\n;d/d=12\n;d/d/d=13\n quota=2,inf passes=2 between=remove:d => p=I:DiscoverySlice:2|I:ReplacedDirectory:0 u=10@.,11@d un=2 dirs=1 members=0 path=1 membytes=0 peak=5 treesh=d61c4e3f files=4
+t between-replace shape=chain:2 files=none;.=10\n;d=11\n;d/d=12\n quota=2,inf passes=2 between=replace:d => p=I:DiscoverySlice:2|I:ReplacedDirectory:0 u=10@.,11@d un=2 dirs=1 members=0 path=1 membytes=0 peak=5 treesh=5b719e8c files=3
+t between-rootreplace shape=flat:1 files=none;.=10\n;d0=11\n passes=2 between=rootreplace => p=ok:2|I:ReplacedDirectory:1 u=10@.,11@d0,99@. un=3 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=434a5049 files=2
+t between-replace-rediscover shape=chain:2 files=none;.=10\n;d=11\n;d/d=12\n quota=2,inf passes=3 between=replace:d => p=I:DiscoverySlice:2|I:ReplacedDirectory:0|I:DiscoverySlice:2 u=10@.,11@d,99@d un=3 dirs=2 members=2 path=2 membytes=6 peak=5 treesh=5b719e8c files=3
+t fds-exact shape=chain:64 files=*:11\n lim=fds:68 => p=ok:1 u=11@. un=1 dirs=65 members=1 path=4096 membytes=195 peak=68 treesh=90dadc30 files=65
+t fds-refuse shape=chain:64 files=*:11\n lim=fds:67 => p=I:FdLimit:1 u=11@. un=1 dirs=64 members=1 path=3969 membytes=192 peak=67 treesh=90dadc30 files=65
+t ctl-cancelled shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n ctl=cancelled => p=C:OperatorStop:0 u= un=0 dirs=0 members=0 path=0 membytes=0 peak=0 treesh=07e80e37 files=3
+t ctl-expired shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n ctl=expired => p=C:Deadline:0 u= un=0 dirs=0 members=0 path=0 membytes=0 peak=0 treesh=07e80e37 files=3
+t ctl-stop1 shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n ctl=stop1 => p=C:OperatorStop:0 u= un=0 dirs=0 members=0 path=0 membytes=0 peak=0 treesh=07e80e37 files=3
+t ctl-fork shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n ctl=fork => p=ok:3 u=10@.,11@d0,12@d1 un=3 dirs=3 members=3 path=8 membytes=9 peak=5 treesh=07e80e37 files=3
+t sample-present shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n sample=auto:fresh:- => p=ok:3 u=10@.,11@d0,12@d1 un=3 dirs=3 members=3 path=8 membytes=9 peak=5 treesh=07e80e37 files=3 sans=10:P,11:P,12:P sout=ok
+t sample-migrated shape=flat:1 files=none;.=10\n;d0=11\n sample=11:fresh:rewrite:d0:12\n => p=ok:2 u=10@.,11@d0 un=2 dirs=2 members=2 path=4 membytes=6 peak=5 treesh=434a5049 files=2 sans=11:A sout=ok
+t sample-replaced shape=flat:1 files=none;.=10\n;d0=11\n sample=11:fresh:replace:d0 => p=ok:2 u=10@.,11@d0 un=2 dirs=2 members=2 path=4 membytes=6 peak=5 treesh=434a5049 files=2 sans=11:U:ReplacedDirectory sout=I:ReplacedDirectory
+t sample-removed shape=flat:1 files=none;.=10\n;d0=11\n sample=11:fresh:remove:d0 => p=ok:2 u=10@.,11@d0 un=2 dirs=2 members=2 path=4 membytes=6 peak=5 treesh=434a5049 files=2 sans=11:U:ReplacedDirectory sout=I:ReplacedDirectory
+t sample-exhaustion-preserves shape=flat:0 files=*:11\n12\n13\n14\n sample=11,14:fresh:- slim=total:6 => p=ok:4 u=11@.,12@.,13@.,14@. un=4 dirs=1 members=4 path=0 membytes=12 peak=4 treesh=d9a783ed files=1 sans=11:P,14:U:TotalBytesLimit sout=I:TotalBytesLimit
+t sample-absent-tight shape=flat:0 files=*:1\n2\n3\n4\n5\n6\n7\n8\n sample=auto:fresh:rewrite:.: slim=work:40 => p=ok:8 u=1@.,2@.,3@.,4@.,5@.,6@.,7@.,8@. un=8 dirs=1 members=8 path=0 membytes=16 peak=4 treesh=111f915b files=1 sans=1:A,2:A,3:A,4:A,5:A,6:A,7:U:WorkLimit,8:U:WorkLimit sout=I:WorkLimit
+t sample-absent-exact shape=flat:0 files=*:1\n2\n3\n4\n5\n6\n7\n8\n sample=auto:fresh:rewrite:.: slim=work:42 => p=ok:8 u=1@.,2@.,3@.,4@.,5@.,6@.,7@.,8@. un=8 dirs=1 members=8 path=0 membytes=16 peak=4 treesh=111f915b files=1 sans=1:A,2:A,3:A,4:A,5:A,6:A,7:A,8:A sout=ok
+t sample-cancelled shape=flat:1 files=none;.=10\n;d0=11\n ctl=cancelled sample=11:fresh:- => p=C:OperatorStop:0 u= un=0 dirs=0 members=0 path=0 membytes=0 peak=0 treesh=434a5049 files=2 sans=11:C:OperatorStop sout=C:OperatorStop
+t sample-deep shape=chain:5 files=none;.=10\n;d=11\n;d/d=12\n;d/d/d=13\n;d/d/d/d=14\n;d/d/d/d/d=15\n sample=auto:fresh:- => p=ok:6 u=10@.,11@d,12@d/d,13@d/d/d,14@d/d/d/d,15@d/d/d/d/d un=6 dirs=6 members=6 path=50 membytes=18 peak=9 treesh=b3fbf898 files=6 sans=10:P,11:P,12:P,13:P,14:P,15:P sout=ok
+t many-leaves shape=flat:500 files=*:11\n => p=ok:1 u=11@. un=1 dirs=501 members=1 path=1890 membytes=1503 peak=5 treesh=906653ab files=501
+t nested-branching shape=custom dirs=a,a/b,a/c,b files=none;.=10\n;a=11\n;a/b=12\n;a/c=13\n;b=14\n => p=ok:5 u=10@.,11@a,12@a/b,13@a/c,14@b un=5 dirs=5 members=5 path=16 membytes=15 peak=6 treesh=d5c1f971 files=5
+t dir-unreadable shape=custom dirs=a files=none;.=10\n;a=11\n modes=a:000 needs=nonroot => p=I:UnreadableDirectory:1 u=10@. un=1 dirs=2 members=1 path=1 membytes=3 peak=4 treesh=c84bc512 files=2
+t procs-unreadable shape=custom dirs=a files=none;.=10\n;a=11\n modes=a/cgroup.procs:000 needs=nonroot => p=I:UnreadableMembership:1 u=10@. un=1 dirs=2 members=1 path=1 membytes=3 peak=4 treesh=4a712f48 files=2

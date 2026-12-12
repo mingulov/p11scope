@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: membership — /proc/<pid>/cgroup bytes => parse outcome (oracle-backed).
+# in=<escaped(+{{R:seg:count}} repeats)> => st=<status> rs=<reason|-> ct=<id:runtime|-> pod=<uid|->
+# ilen=<expanded bytes> isha=<fnv1a/32 of the expanded bytes: both sides expand
+# the same input before parsing, so the parse outcomes are comparable>.
+m docker-fs in=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Docker pod=- ilen=76 isha=f71d0611
+m docker-systemd in=0::/system.slice/docker-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.scope\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Docker pod=- ilen=95 isha=bd8949cb
+m containerd in=0::/system.slice/cri-containerd-fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210.scope\n => st=Recognized rs=- ct=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210:Containerd pod=- ilen=103 isha=73538499
+m crio in=0::/system.slice/crio-fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210.scope\n => st=Recognized rs=- ct=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210:CriO pod=- ilen=93 isha=70cc0676
+m k8s-fs-plain in=0::/kubepods/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab ilen=118 isha=4b70c68e
+m k8s-fs-burstable in=0::/kubepods/burstable/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab ilen=128 isha=7eb87f93
+m k8s-fs-besteffort in=0::/kubepods/besteffort/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab ilen=129 isha=295a6de5
+m k8s-systemd in=0::/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod12345678_1234_abcd_9876_1234567890ab.slice/crio-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.scope\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:CriO pod=12345678-1234-abcd-9876-1234567890ab ilen=185 isha=c4fd5328
+m k8s-systemd-noqos in=0::/kubepods.slice/kubepods-pod12345678_1234_abcd_9876_1234567890ab.slice/docker-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.scope\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Docker pod=12345678-1234-abcd-9876-1234567890ab ilen=152 isha=c1781215
+m kubelet-stem in=0::/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/kubelet-kubepods-burstable-pod12345678_1234_abcd_9876_1234567890ab.slice/cri-containerd-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.scope\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Containerd pod=12345678-1234-abcd-9876-1234567890ab ilen=233 isha=01f2c947
+m kind-nested in=0::/docker/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/kubepods/burstable/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab ilen=200 isha=e88890cd
+m unrecognized in=0::/user.slice/user-1000.slice/session-3.scope\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=47 isha=fbd49ff4
+m root in=0::/\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=5 isha=0ea89b7e
+m v1-only in=2:cpu:/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Refused rs=HierarchyUnsupported ct=- pod=- ilen=79 isha=6767de7b
+m v1-multi in=2:cpu:/a\n3:memory:/b\n => st=Refused rs=HierarchyUnsupported ct=- pod=- ilen=21 isha=b912c65c
+m hybrid in=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n2:cpu:/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Refused rs=HierarchyUnsupported ct=- pod=- ilen=155 isha=6c00d07f
+m zero-with-controllers in=0:cpu:/x\n => st=Refused rs=HierarchyUnsupported ct=- pod=- ilen=9 isha=946c08da
+m dup-zero in=0::/a\n0::/b\n => st=Refused rs=MembershipAmbiguous ct=- pod=- ilen=12 isha=2181a9a6
+m empty in= => st=Refused rs=Malformed ct=- pod=- ilen=0 isha=84222325
+m nul in=0::/a\x00\n => st=Refused rs=Malformed ct=- pod=- ilen=7 isha=bcb52319
+m control in=0::/a\x01\n => st=Refused rs=Malformed ct=- pod=- ilen=7 isha=bcb25454
+m cr in=0::/a\x0db\n => st=Refused rs=Malformed ct=- pod=- ilen=8 isha=de2a7c66
+m tab in=0::/a\x09b\n => st=Refused rs=Malformed ct=- pod=- ilen=8 isha=c919086a
+m del in=0::/a\x7f\n => st=Refused rs=Malformed ct=- pod=- ilen=7 isha=bc44a30a
+m trailing-blank in=0::/a\n\n => st=Refused rs=Malformed ct=- pod=- ilen=7 isha=bcc66f43
+m middle-blank in=0::/a\n\n0::/b\n => st=Refused rs=Malformed ct=- pod=- ilen=13 isha=99416c4e
+m bad-hierarchy-alpha in=x::/a\n => st=Refused rs=Malformed ct=- pod=- ilen=6 isha=e96eec43
+m bad-hierarchy-leading-zero in=00::/a\n => st=Refused rs=Malformed ct=- pod=- ilen=7 isha=1e3718ed
+m bad-hierarchy-huge in=99999999999999999999::/a\n => st=Refused rs=Malformed ct=- pod=- ilen=25 isha=a5532469
+m extra-field in=0::/a:b\n => st=Refused rs=Malformed ct=- pod=- ilen=8 isha=12b0d273
+m empty-hierarchy in=::/a\n => st=Refused rs=Malformed ct=- pod=- ilen=5 isha=83510d95
+m no-slash-path in=0::a\n => st=Refused rs=Malformed ct=- pod=- ilen=5 isha=0f89b000
+m empty-path in=0::\n => st=Refused rs=Malformed ct=- pod=- ilen=4 isha=ba974a5f
+m bad-controller-empty in=2:,cpu:/a\n => st=Refused rs=Malformed ct=- pod=- ilen=10 isha=6db5fd2b
+m bad-controller-char in=2:cp!u:/a\n => st=Refused rs=Malformed ct=- pod=- ilen=10 isha=0701a14c
+m dotdot in=0::/a/../b\n => st=Refused rs=Malformed ct=- pod=- ilen=11 isha=4ca9e2e5
+m dot in=0::/a/./b\n => st=Refused rs=Malformed ct=- pod=- ilen=10 isha=4e74732b
+m empty-component in=0::/a//b\n => st=Refused rs=Malformed ct=- pod=- ilen=9 isha=8da7a349
+m byte-limit in=0::/{{R:a:16381}} => st=Refused rs=ByteLimit ct=- pod=- ilen=16385 isha=1d2badff
+m byte-exact in=0::/{{R:a:16380}} => st=Refused rs=ComponentTooLong ct=- pod=- ilen=16384 isha=f44c04e4
+m rows-33 in={{R:2:cpu:/x\n:33}} => st=Refused rs=RowLimit ct=- pod=- ilen=297 isha=bf2c6204
+m rows-32 in={{R:2:cpu:/x\n:32}} => st=Refused rs=HierarchyUnsupported ct=- pod=- ilen=288 isha=c28e8845
+m comps-65 in=0::{{R:/a:65}}\n => st=Refused rs=ComponentLimit ct=- pod=- ilen=134 isha=32d6bc3b
+m comps-64 in=0::{{R:/a:64}}\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=132 isha=b509525f
+m comp-256 in=0::/{{R:b:256}}\n => st=Refused rs=ComponentTooLong ct=- pod=- ilen=261 isha=58d4757e
+m comp-255 in=0::/{{R:b:255}}\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=260 isha=5f8b7a38
+m escape-ok in=0::/a\\x2fb\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=11 isha=ffa572fb
+m escape-bad-hex in=0::/a\\x2g\n => st=Refused rs=MalformedEscape ct=- pod=- ilen=10 isha=3299bd2e
+m escape-trailing in=0::/a\\\n => st=Refused rs=MalformedEscape ct=- pod=- ilen=7 isha=bbf0cc35
+m upper-id in=0::/docker/0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Docker pod=- ilen=76 isha=53f94511
+m upper-uid in=0::/kubepods/pod12345678-1234-ABCD-9876-1234567890AB/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab ilen=118 isha=73aae48e
+m short-id in=0::/docker/abc123\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=18 isha=4f5ffa31
+m long-id in=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=77 isha=e60646eb
+m nonhex-id in=0::/docker/g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => st=Unrecognized rs=Unrecognized ct=- pod=- ilen=76 isha=86d77094
+m ambiguous-pods in=0::/kubepods/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/kubepods/podaaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\n => st=Refused rs=AmbiguousPattern ct=- pod=- ilen=232 isha=44719485
+m container-after-pod in=0::/kubepods/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/docker/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\n => st=Refused rs=AmbiguousPattern ct=- pod=- ilen=190 isha=22478fac
+m two-pods-same-uid in=0::/kubepods/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/kubepods/pod12345678-1234-abcd-9876-1234567890ab/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\n => st=Recognized rs=- ct=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210:Unknown pod=12345678-1234-abcd-9876-1234567890ab ilen=232 isha=9df42977
+m no-trailing-newline in=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Docker pod=- ilen=75 isha=12cfcf21
+m docker-outer-k8s-inner in=0::/docker/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/kubepods/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef => st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab ilen=189 isha=5474494e

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: retained — verbatim backend wiring over stub pins => sample outcome (oracle-backed).
+# mode=path pin=<alive|exited|unknown> file=<present:<esc>|missing|dir|noperm> cancel=<never|before> dl=<far|past>
+# mode=script pin=.. d1/d2=<esc> open1/open2=<ok|fail> cancel=.. dl=..
+# needs=nonroot lines exercise EACCES and run in a nobody subprocess when root.
+r healthy-path mode=path file=present:0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => ok st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Docker pod=- opens=2
+r healthy-k8s-path mode=path file=present:0::/kubepods/burstable/pod12345678-1234-abcd-9876-1234567890ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n => ok st=Recognized rs=- ct=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:Unknown pod=12345678-1234-abcd-9876-1234567890ab opens=2
+r unrecognized-path mode=path file=present:0::/user.slice/x.scope\n => ok st=Unrecognized rs=Unrecognized ct=- pod=- opens=2
+r v1-path mode=path file=present:2:cpu:/x\n => ok st=Refused rs=HierarchyUnsupported ct=- pod=- opens=2
+r missing mode=path file=missing => err=MembershipOpenFailed opens=1
+r is-dir mode=path file=dir => err=MembershipReadFailed opens=1
+r noperm mode=path file=noperm needs=nonroot => err=MembershipOpenFailed opens=1
+r exited mode=path pin=exited file=present:0::/\n => err=OriginalExited opens=0
+r unknown-pin mode=path pin=unknown file=present:0::/\n => err=OriginalUnknown opens=0
+r cancelled mode=path cancel=before file=present:0::/\n => err=Cancelled opens=0
+r expired mode=path dl=past file=present:0::/\n => err=DeadlineExceeded opens=0
+r changed-script mode=script d1=0::/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n d2=0::/docker/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\n => err=ChangedDuringSample opens=2
+r open2-fail-script mode=script d1=0::/\n d2=0::/\n open2=fail => err=MembershipOpenFailed opens=2
+r oversized-script mode=script d1=0::/{{R:a:16381}} d2=0::/{{R:a:16381}} => err=MembershipOversized opens=1

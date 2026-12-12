@@ -1495,12 +1495,22 @@ def batch_src2(root):
         assert text.count(old) == 1, "S2 L3n anchor moved"
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, '        match "procfs::parse_stat" {\n'))
-        # P-L3t: a duplicate test fn in another differential file.
+        # P-L3t: a duplicate test fn (full body copy, so the old
+        # first-match-wins lookup stays green) in another file.
+        src = os.path.join(
+            work, f"{LANE}/tests/differential_status.rs")
+        fm = cc.FileModel(work, f"{LANE}/tests/differential_status.rs")
+        _n, s, e = next(x for x in fm.fn_spans
+                        if x[0] == "status_fields_match_the_oracle")
+        lines = open(src, encoding="utf-8").read().split("\n")
+        assert lines[s - 2].strip() == "#[test]", "S2 L3t attr moved"
+        dup = "\n".join(lines[s - 2:e])
+        assert dup.count("fn status_fields_match_the_oracle") == 1
         fp = os.path.join(work, f"{LANE}/tests/differential_misc.rs")
         with open(fp, encoding="utf-8") as fh:
             assert fh.read().endswith("}\n"), "S2 L3t anchor moved"
         with open(fp, "a", encoding="utf-8") as fh:
-            fh.write("\n#[test]\nfn status_fields_match_the_oracle() {}\n")
+            fh.write("\n" + dup + "\n")
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"

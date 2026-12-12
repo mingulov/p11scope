@@ -3,6 +3,7 @@
  "surface": [
   "CHANGELOG.md",
   "README.md",
+  "crates/devtools/call-extract/README.md",
   "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/base/third-party/README.md",
   "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/head/third-party/README.md",
   "deploy/Dockerfile.holder",

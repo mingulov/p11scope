@@ -619,6 +619,17 @@ impl CallerUseCursor {
         self.refresh_sweeps_completed
     }
 
+    /// The retirement boundary for the witness sweep: abandon the
+    /// in-progress sweep's traversal (key position and gap flag) so the
+    /// terminal witness is a generation begun after stop. The seen set
+    /// and count baselines survive: rows keep their last read, and the
+    /// next sweep re-visits every row, enrolling any first use it missed
+    /// behind the pre-stop cursor.
+    pub(super) fn restart_witness_traversal(&mut self) {
+        self.after = None;
+        self.sweep_gaps = false;
+    }
+
     /// The retirement boundary for the count refresh: abandon the
     /// in-progress sweep's traversal (batch token, per-key key, and gap
     /// flag) so the terminal refresh is a generation begun after stop.
@@ -628,6 +639,15 @@ impl CallerUseCursor {
         self.refresh_batch = None;
         self.refresh_after = None;
         self.refresh_sweep_gaps = false;
+    }
+
+    /// The retirement boundary for both traversals: the terminal pass
+    /// re-visits every row from the map's beginning for first sight and
+    /// for count refresh alike, never the tail of a pre-stop sweep with
+    /// a stale prefix.
+    pub(super) fn restart_terminal_traversals(&mut self) {
+        self.restart_witness_traversal();
+        self.restart_refresh_traversal();
     }
 
     /// Visits at most `max_rows` keys (two syscalls each) before

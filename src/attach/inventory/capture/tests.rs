@@ -3341,10 +3341,71 @@ fn terminal_refresh_restarts_the_traversal_after_stop() {
     );
 }
 
-// Diagnostic for KI-21, not a claim about a privileged capture. Simulate
-// the pre-stop allowance ending after cookie 2. Cookie 1 first appears
-// behind that cursor before retirement; cookie 3 is the known tail.
-fn ki21_late_prefix(batch_supported: bool, late: u64) {
+#[test]
+fn terminal_refresh_restarts_the_per_key_traversal_after_stop() {
+    // The per-key twin of the batch restart above: the same prefix
+    // re-read against kept baselines through the key cursor.
+    let mut rows = FakeRows {
+        batch_supported: false,
+        ..Default::default()
+    };
+    rows.insert(key(1, 0), Some(value(40, 0)));
+    rows.insert(key(2, 0), Some(value(40, 0)));
+    rows.insert(
+        key(3, 0),
+        Some(CallerObjectUse {
+            entry_count: 3,
+            ..value(40, 0)
+        }),
+    );
+    let mut cursor = witnessed(&mut rows, 64);
+    let window = Instant::now() + Duration::from_secs(5);
+    let prefix = cursor.refresh_with(&mut rows, 1, window);
+    assert!(!prefix.sweep_completed);
+    assert!(prefix.updates.is_empty());
+    set_count(&mut rows, 1, 9);
+    set_count(&mut rows, 3, 2);
+    cursor.restart_refresh_traversal();
+    let mut updates = Vec::new();
+    let mut gaps = Vec::new();
+    loop {
+        let read = cursor.refresh_with(&mut rows, 100, window);
+        updates.extend(updates_of(&read));
+        gaps.extend(
+            read.gaps
+                .iter()
+                .map(|(key, _, fault)| (key.image.task_cookie, fault.clone())),
+        );
+        if read.sweep_completed {
+            break;
+        }
+    }
+    assert!(
+        updates.contains(&(1, 9)),
+        "the terminal sweep re-reads the stopped prefix: {updates:?}"
+    );
+    assert!(
+        !updates.iter().any(|(cookie, _)| *cookie == 2),
+        "the unchanged row stays silent: {updates:?}"
+    );
+    assert_eq!(
+        gaps,
+        [(
+            3,
+            CallerRowFault::CountDecrease {
+                before: 3,
+                after: 2
+            }
+        )],
+        "the lowered row is integrity against its kept baseline: {gaps:?}"
+    );
+}
+
+// The terminal witness restarts its traversal at stop: a key inserted
+// behind the pre-stop cursor is enrolled by the post-stop generation.
+// Simulates the pre-stop allowance ending after cookie 2, with `late`
+// first appearing before retirement and cookie 3 as the known tail.
+fn terminal_late_prefix(batch_supported: bool, late: u64) {
     use crate::inventory_capture::{TerminalRefreshStep, terminal_refresh_step};
     let mut rows = FakeRows {
         batch_supported,
@@ -3362,37 +3423,79 @@ fn ki21_late_prefix(batch_supported: bool, late: u64) {
     let _ = cursor.refresh_with(&mut rows, 1, deadline);
     rows.insert(key(late, 0), Some(value(42, 0)));
     // The cursor operation at begin_stop(), then the read/refresh pair.
-    cursor.restart_refresh_traversal();
+    cursor.restart_terminal_traversals();
     let tail = cursor.read_with(&mut rows, 8, deadline, 8, |_| Some(0), |_, _| None);
     let refreshed = cursor.refresh_with(&mut rows, 8, deadline);
     assert!(tail.sweep_completed && tail.read_failures.is_empty() && tail.faults.is_empty());
     assert!(refreshed.read_failures.is_empty() && refreshed.gaps.is_empty());
     assert_eq!(refreshed.visited, 3);
-    let exact = refreshed.sweep_completed && !refreshed.sweep_gaps;
-    let step = terminal_refresh_step(exact, false, false);
+    let tail_cookies: Vec<u64> = tail
+        .rows
+        .iter()
+        .map(|(key, _)| key.image.task_cookie)
+        .collect();
     assert!(
-        cursor.occupancy() == 3 || step != TerminalRefreshStep::FinishExact,
-        "KI-21: terminal refresh visited all 3, but first-sight rows = {} and step = {step:?}",
-        cursor.occupancy()
+        tail_cookies.contains(&late),
+        "the restarted witness enrolls the late key {late}: {tail_cookies:?}"
+    );
+    assert_eq!(
+        cursor.occupancy(),
+        3,
+        "the terminal pass enrolls all three rows"
+    );
+    let witness_exact = tail.sweep_completed && !tail.sweep_gaps;
+    let refresh_exact = refreshed.sweep_completed && !refreshed.sweep_gaps;
+    assert!(witness_exact && refresh_exact);
+    let step = terminal_refresh_step(witness_exact && refresh_exact, false, false);
+    assert_eq!(
+        step,
+        TerminalRefreshStep::FinishExact,
+        "both exact sweeps finish exact"
     );
 }
 
 #[test]
-fn ki21_late_suffix_is_a_control() {
-    ki21_late_prefix(false, 4);
-    ki21_late_prefix(true, 4);
+fn terminal_witness_enrolls_a_late_suffix_in_both_refresh_modes() {
+    terminal_late_prefix(false, 4);
+    terminal_late_prefix(true, 4);
 }
 
 #[test]
-#[ignore = "KI-21: prospective terminal-discovery contract, per-key refresh"]
-fn ki21_terminal_prefix_per_key() {
-    ki21_late_prefix(false, 1);
+fn terminal_witness_restarts_the_traversal_after_stop_per_key() {
+    terminal_late_prefix(false, 1);
 }
 
 #[test]
-#[ignore = "KI-21: prospective terminal-discovery contract, batch refresh"]
-fn ki21_terminal_prefix_batch() {
-    ki21_late_prefix(true, 1);
+fn terminal_witness_restarts_the_traversal_after_stop_batch() {
+    terminal_late_prefix(true, 1);
+}
+
+#[test]
+fn terminal_witness_restart_clears_prior_gaps() {
+    // A pre-stop sweep that hit a lookup failure latches gaps; the
+    // restart clears them, so the post-stop generation reports only
+    // its own gaps, never the abandoned sweep's.
+    let mut rows = FakeRows::default();
+    rows.insert(key(1, 0), Some(value(40, 0)));
+    rows.insert(key(2, 0), Some(value(40, 0)));
+    rows.unreadable.insert(1);
+    let mut cursor = CallerUseCursor::new(8);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let prefix = cursor.read_with(&mut rows, 1, deadline, 8, |_| Some(0), |_, _| None);
+    assert!(prefix.row_bound_reached && !prefix.sweep_completed);
+    assert!(
+        !prefix.read_failures.is_empty(),
+        "the prefix hits the unreadable row"
+    );
+    cursor.restart_witness_traversal();
+    rows.unreadable.clear();
+    let tail = cursor.read_with(&mut rows, 100, deadline, 8, |_| Some(0), |_, _| None);
+    assert!(tail.sweep_completed);
+    assert!(
+        !tail.sweep_gaps,
+        "the restarted sweep reports only its own gaps"
+    );
+    assert!(tail.read_failures.is_empty());
 }
 
 #[test]

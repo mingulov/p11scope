@@ -1917,21 +1917,24 @@ impl<L> NativeLane<L> {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        // The terminal count refresh: after stop began, keep reading
-        // (bounded) until a refresh sweep completes without gaps, so every
-        // witnessed row's count gets its last word. Still unsettled per
-        // D3: the reads happen after stop began, and retirement may not
-        // have closed every link. The last read is the health horizon for
-        // rows the terminal read reported. The traversal restarted at
-        // `begin_stop`, so a completed sweep is a generation begun after
-        // the retirement boundary; when the budget expires first, the
-        // incomplete refresh demotes the retained counts to lower bounds
-        // (lossy, never a fresh terminal word) and is reported.
+        // The terminal sweep: after stop began, keep reading (bounded)
+        // until both traversals complete without gaps, so every row is
+        // enrolled and every witnessed row's count gets its last word.
+        // Still unsettled per D3: the reads happen after stop began, and
+        // retirement may not have closed every link. The last read is the
+        // health horizon for rows the terminal read reported. Both
+        // traversals restarted at `begin_stop`, so a completed sweep is a
+        // generation begun after the retirement boundary; when the budget
+        // expires first, the incomplete sweep demotes the retained counts
+        // to lower bounds (lossy, never a fresh terminal word) and is
+        // reported, never silently exact.
         let refresh_budget = self.windows.terminal_sweep_budget;
         let refresh_deadline = Instant::now() + refresh_budget;
-        let exact = loop {
+        let (witness_exact, refresh_exact) = loop {
             let terminal = self.read();
-            let exact = terminal.refresh_sweep_completed && !terminal.refresh_sweep_gaps;
+            let exact = terminal_batch_exact(&terminal);
+            let witness_exact = terminal.sweep_completed && !terminal.sweep_gaps;
+            let refresh_exact = terminal.refresh_sweep_completed && !terminal.refresh_sweep_gaps;
             let receipt = host.stage_native(
                 NativeBatch::Witness(Box::new(terminal)),
                 &mut self.capture,
@@ -1939,7 +1942,7 @@ impl<L> NativeLane<L> {
             );
             events.extend(receipt.events);
             // Owed continuation (re-sight attempts or held exit
-            // decisions) keeps the terminal refresh reading within its
+            // decisions) keeps the terminal sweep reading within its
             // deadline even once a sweep lands exact: the finish files
             // only work the continuations actually attempted. Past the
             // deadline an exact sweep still finishes (never a
@@ -1949,20 +1952,19 @@ impl<L> NativeLane<L> {
             match terminal_refresh_step(exact, owed, Instant::now() >= refresh_deadline) {
                 TerminalRefreshStep::ReadOn => {}
                 TerminalRefreshStep::FinishExact | TerminalRefreshStep::RefreshLoss => {
-                    break exact;
+                    break (witness_exact, refresh_exact);
                 }
             }
         };
-        if !exact {
-            // P1-5 terminal-first: the incomplete refresh is a loss
+        if !(witness_exact && refresh_exact) {
+            // P1-5 terminal-first: the incomplete sweep is a loss
             // boundary, not a scope gap alone — the retained counts
             // demote to lower bounds (lossy), so the terminal
             // observation withholds quiet over them.
-            host.note_refresh_loss(format!(
-                "terminal count refresh incomplete: no gap-free count-refresh sweep completed \
-                 within {} ms after stop began; witnessed counts keep their last read as a \
-                 lower bound",
-                refresh_budget.as_millis()
+            host.note_refresh_loss(terminal_loss_message(
+                witness_exact,
+                refresh_exact,
+                refresh_budget,
             ));
         }
         // Keymeta Task 7 (spec §17.4): the terminal INFO cut, before
@@ -2083,11 +2085,24 @@ enum NativeStopPhase {
 #[derive(Clone, Copy)]
 enum NativeAfterStage {
     Held,
-    PreDrain { done: bool, head_pending: bool },
-    PreWitness { complete: bool },
-    RetirementDrain { drained: bool },
-    PostWitness { exact: bool },
-    InfoDrain { done: bool, idle: bool },
+    PreDrain {
+        done: bool,
+        head_pending: bool,
+    },
+    PreWitness {
+        complete: bool,
+    },
+    RetirementDrain {
+        drained: bool,
+    },
+    PostWitness {
+        witness_exact: bool,
+        refresh_exact: bool,
+    },
+    InfoDrain {
+        done: bool,
+        idle: bool,
+    },
     Finish,
 }
 
@@ -2121,11 +2136,12 @@ pub(crate) struct NativeStop<L> {
     /// front row waits for its budgeted retry. The terminal refresh
     /// reads on for it like `staged_resight_owed`.
     staged_decision_owed: bool,
-    /// Whether the last staged terminal-refresh sweep completed
-    /// gap-free: the deadline re-entry decides through the shared
-    /// step on it, like the blocking driver. `None` before the first
-    /// terminal-refresh staging.
-    staged_post_witness_exact: Option<bool>,
+    /// Whether the last staged terminal sweep completed gap-free,
+    /// witness and refresh separately: the deadline re-entry decides
+    /// through the shared step on their conjunction, like the blocking
+    /// driver, and the loss phase names which sweep stayed inexact.
+    /// `None` before the first terminal staging.
+    staged_post_witness: Option<(bool, bool)>,
 }
 
 /// What one terminal-refresh read decided: read on within the
@@ -2137,6 +2153,50 @@ pub(crate) enum TerminalRefreshStep {
     ReadOn,
     FinishExact,
     RefreshLoss,
+}
+
+/// The terminal sweep is exact only when both traversals completed
+/// gap-free in the same read: a full first-sight sweep enrolled every
+/// row, and a full count-refresh sweep re-read every witnessed row.
+/// Either sweep incomplete or gapped means the terminal pass missed
+/// work and must read on (bounded) or report its loss, never finish
+/// exact with a stale cursor.
+pub(crate) fn terminal_batch_exact(batch: &WitnessBatch) -> bool {
+    batch.sweep_completed
+        && !batch.sweep_gaps
+        && batch.refresh_sweep_completed
+        && !batch.refresh_sweep_gaps
+}
+
+/// The terminal loss message: names the refresh sweep when it stayed
+/// inexact (with a witness clause when both did), else names the
+/// witness sweep. Both stop drivers report through this one function,
+/// so the witness and refresh wordings stay consistent.
+pub(crate) fn terminal_loss_message(
+    witness_exact: bool,
+    refresh_exact: bool,
+    budget: Duration,
+) -> String {
+    if !refresh_exact {
+        let witness_clause = if witness_exact {
+            String::new()
+        } else {
+            "; the first-sight sweep was also incomplete".to_string()
+        };
+        format!(
+            "terminal count refresh incomplete: no gap-free count-refresh sweep completed \
+             within {} ms after stop began; witnessed counts keep their last read as a \
+             lower bound{witness_clause}",
+            budget.as_millis()
+        )
+    } else {
+        format!(
+            "terminal witness sweep incomplete: no gap-free first-sight sweep completed \
+             within {} ms after stop began; callers first used just before stop may be \
+             missing",
+            budget.as_millis()
+        )
+    }
 }
 
 /// The shared terminal-refresh decision: an exact sweep with no
@@ -2197,7 +2257,7 @@ impl<L> NativeStop<L> {
             retirement: None,
             staged_resight_owed: false,
             staged_decision_owed: false,
-            staged_post_witness_exact: None,
+            staged_post_witness: None,
         }
     }
 
@@ -2323,19 +2383,23 @@ impl<L> NativeStop<L> {
                             }
                         }
                     }
-                    NativeAfterStage::PostWitness { exact } => {
+                    NativeAfterStage::PostWitness {
+                        witness_exact,
+                        refresh_exact,
+                    } => {
                         // Owed continuation (re-sight attempts or held
-                        // exit decisions) keeps the terminal refresh
+                        // exit decisions) keeps the terminal sweep
                         // reading within its deadline even once a sweep
                         // lands exact: the finish files only work the
                         // continuations actually attempted. Past the
-                        // deadline an exact sweep still finishes (its
-                        // refresh was exact — never a refresh-loss
+                        // deadline an exact sweep still finishes (both
+                        // traversals were exact — never a refresh-loss
                         // misreport); the remaining rows file
                         // incomplete, as accounted.
-                        self.staged_post_witness_exact = Some(exact);
+                        self.staged_post_witness = Some((witness_exact, refresh_exact));
                         let owed = self.staged_resight_owed || self.staged_decision_owed;
                         let expired = now >= self.refresh_deadline.unwrap();
+                        let exact = witness_exact && refresh_exact;
                         match terminal_refresh_step(exact, owed, expired) {
                             TerminalRefreshStep::ReadOn => {
                                 self.phase = NativeStopPhase::PostWitness;
@@ -2450,12 +2514,14 @@ impl<L> NativeStop<L> {
                     // Past the deadline the last staged sweep decides
                     // through the shared step, exactly like the
                     // blocking driver: an exact sweep still finishes,
-                    // and only an inexact one reports the refresh
-                    // loss. ReadOn is unreachable past the deadline
+                    // and only an inexact one reports the loss.
+                    // ReadOn is unreachable past the deadline
                     // (the truth-table test pins it); it maps like the
                     // staging arm so the two sites share one shape.
                     let owed = self.staged_resight_owed || self.staged_decision_owed;
-                    let exact = self.staged_post_witness_exact.unwrap_or(false);
+                    let (witness_exact, refresh_exact) =
+                        self.staged_post_witness.unwrap_or((false, false));
+                    let exact = witness_exact && refresh_exact;
                     self.phase = match terminal_refresh_step(exact, owed, true) {
                         TerminalRefreshStep::ReadOn => NativeStopPhase::PostWitness,
                         TerminalRefreshStep::FinishExact => NativeStopPhase::Finish,
@@ -2469,7 +2535,8 @@ impl<L> NativeStop<L> {
                     self.lane.loss_seen |= self.lane.tally.note_health(&batch);
                     self.refresh_attempted = true;
                     self.after_stage = NativeAfterStage::PostWitness {
-                        exact: batch.refresh_sweep_completed && !batch.refresh_sweep_gaps,
+                        witness_exact: batch.sweep_completed && !batch.sweep_gaps,
+                        refresh_exact: batch.refresh_sweep_completed && !batch.refresh_sweep_gaps,
                     };
                     self.pending = Some(NativeBatch::Witness(Box::new(batch)));
                     self.phase = NativeStopPhase::Stage;
@@ -2477,11 +2544,12 @@ impl<L> NativeStop<L> {
             }
             NativeStopPhase::RefreshLoss => {
                 self.enter(NativeStopPhase::InfoDrain, now);
-                host.note_refresh_loss(format!(
-                    "terminal count refresh incomplete: no gap-free count-refresh sweep completed \
-                     within {} ms after stop began; witnessed counts keep their last read as a \
-                     lower bound",
-                    self.lane.windows.terminal_sweep_budget.as_millis()
+                let (witness_exact, refresh_exact) =
+                    self.staged_post_witness.unwrap_or((false, false));
+                host.note_refresh_loss(terminal_loss_message(
+                    witness_exact,
+                    refresh_exact,
+                    self.lane.windows.terminal_sweep_budget,
                 ));
             }
             NativeStopPhase::InfoDrain => {

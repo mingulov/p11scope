@@ -6,7 +6,7 @@
 //! no extraction). Both run committed Python scripts and assert
 //! their OK markers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn lane_scripts() -> PathBuf {
@@ -89,7 +89,7 @@ fn scratch_checker(test: &str, edits: &[(&str, &str)]) -> PathBuf {
     path
 }
 
-fn run_totality_on(path: &PathBuf) -> (bool, String) {
+fn run_totality_on(path: &Path) -> (bool, String) {
     run_selftest(
         "check-resolver-totality.py",
         &[path.to_str().expect("utf-8 scratch path")],

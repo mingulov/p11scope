@@ -881,6 +881,61 @@ fn ki46_exact_shape_reports_the_committed_signature() {
     );
 }
 
+/// The real serializer's prearm-only record reaches the committed
+/// signature: `None` windows serialize as an omitted key, never an
+/// explicit JSON null, and the matcher must read the omission as
+/// the withheld proof. No BPF, provider or workload runs here.
+#[test]
+fn ki46_native_wire_shape_reaches_the_committed_signature() {
+    use p11scope::plan::ModuleId;
+    use p11scope::render::{DiscoveredModule, PrearmWatch, PrearmWatchEnd, PrearmWatchState};
+
+    let module = DiscoveredModule {
+        id: ModuleId(0),
+        admission_class: None,
+        dev: (8, 1),
+        ino: 11,
+        sha256: Some("11".repeat(32)),
+        path: "/opt/p11.so".into(),
+        build_id: None,
+        layer: None,
+        objects: vec![],
+        sources: vec!["prearm"],
+        corroborated: false,
+        corroboration: vec!["single_source"],
+        tables: vec![],
+        interfaces: 0,
+        skipped: vec![],
+        watch: Some(PrearmWatch {
+            since_ns: Some(1000),
+            state: PrearmWatchState::Ended,
+            until_ns: Some(1000),
+            ended_by: Some(PrearmWatchEnd::HealthLoss),
+            changed: None,
+        }),
+        attached_at_ns: Some(Some(1000)),
+        unobserved_windows: None,
+        coverage_retired_folded: None,
+        first_attached_at_ns: Some(1000),
+        first_attach_points: None,
+        first_loaded_by: None,
+    };
+    let wire = serde_json::to_value(module).expect("module serialization");
+    assert!(wire.get("unobserved_windows").is_none());
+    let control = ki46_exact_record();
+    for field in ["watch", "sources"] {
+        assert_eq!(wire.get(field), control.get(field), "field {field}");
+    }
+    let (observed, ledger) = ki46_exact_counts();
+    let expected = Some(committed_ki46_signature());
+    assert_eq!(ki46_keep_signature(&control, &observed, &ledger), expected);
+    assert_eq!(
+        ki46_keep_signature(&wire, &observed, &ledger),
+        expected,
+        "an omitted window is not the ledger's explicit JSON null"
+    );
+}
+
 #[test]
 fn ki46_non_keep_shapes_stay_unmatched() {
     let (observed, ledger) = ki46_exact_counts();
@@ -889,11 +944,6 @@ fn ki46_non_keep_shapes_stay_unmatched() {
         serde_json::json!([{"start_ns": 1, "end_ns": 2, "reason": "health_loss"}]);
     let mut windows_empty = ki46_exact_record();
     windows_empty["unobserved_windows"] = serde_json::json!([]);
-    let mut windows_missing = ki46_exact_record();
-    windows_missing
-        .as_object_mut()
-        .expect("record object")
-        .remove("unobserved_windows");
     let mut scope_end = ki46_exact_record();
     scope_end["watch"]["ended_by"] = serde_json::json!("scope_end");
     let mut end_missing = ki46_exact_record();
@@ -923,7 +973,6 @@ fn ki46_non_keep_shapes_stay_unmatched() {
     for (label, record) in [
         ("populated windows", windows_list),
         ("empty windows", windows_empty),
-        ("missing windows", windows_missing),
         ("scope_end", scope_end),
         ("missing ended_by", end_missing),
         ("armed state", armed),
@@ -941,6 +990,24 @@ fn ki46_non_keep_shapes_stay_unmatched() {
             "{label} must stay unmatched"
         );
     }
+}
+
+/// An omitted `unobserved_windows` key matches like an explicit null:
+/// the serializer drops the unset field, so absence is the withheld
+/// proof on the wire. Only absent or null match; populated and empty
+/// lists stay unmatched above.
+#[test]
+fn ki46_omitted_windows_match_the_committed_signature() {
+    let mut record = ki46_exact_record();
+    record
+        .as_object_mut()
+        .expect("record object")
+        .remove("unobserved_windows");
+    let (observed, ledger) = ki46_exact_counts();
+    assert_eq!(
+        ki46_keep_signature(&record, &observed, &ledger),
+        Some(committed_ki46_signature())
+    );
 }
 
 #[test]
@@ -1122,9 +1189,11 @@ const KI46_CELL: &str = "privileged_profile_pid_prearm_clean_exact_counts";
 /// Every condition below must hold; any other shape returns None so the
 /// caller keeps its strict assertions. Conditions: the record's pre-arm
 /// watch ended by `health_loss` after a zero-length armed interval
-/// (`until_ns == since_ns`, both present); `unobserved_windows` is null
-/// (the proof is withheld, not an empty or populated list); `sources` is
-/// exactly `["prearm"]`; and the observed per-function counts equal the
+/// (`until_ns == since_ns`, both present); `unobserved_windows` is
+/// absent or null (the proof is withheld, not an empty or populated
+/// list: the serializer omits the unset field, so absence is the
+/// wire shape and null is the ledger spelling); `sources` is exactly
+/// `["prearm"]`; and the observed per-function counts equal the
 /// ledger exactly in both directions (every ledger function exact, no
 /// calls outside the ledger). Fields outside the pinned signature are
 /// not gated, like the KI-47 oracle arms.
@@ -1145,7 +1214,10 @@ fn ki46_keep_signature(
     if until != since {
         return None;
     }
-    if record.get("unobserved_windows") != Some(&serde_json::Value::Null) {
+    if !matches!(
+        record.get("unobserved_windows"),
+        None | Some(serde_json::Value::Null)
+    ) {
         return None;
     }
     if record.get("sources") != Some(&serde_json::json!(["prearm"])) {

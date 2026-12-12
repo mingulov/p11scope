@@ -14,10 +14,11 @@ available function-table or export evidence, including stripped providers
 when their tables can be acquired; probes attach by file offset. Saved inventory
 snapshots support offline comparison; detailed profiles support investigation.
 
-> **Status: v0.8.0**, an internal release over v0.7.3: the sources were
-> split into smaller files with no behaviour change, with updated test
-> tooling and a JSON library update alongside. Commands, reports and
-> limits are unchanged from v0.7.3.
+> **Status: v0.8.0**, over v0.7.3: the code is reorganised into
+> crates (the split itself changes no behaviour), with clearer
+> wrap-tally and trace-mechanism wording, rare-path discovery and
+> attach fixes, and dependency updates for advisories. Commands,
+> options, JSON, schemas, exit codes and reasons are unchanged.
 > v0.7.3 starts per-key tracking on `--system` without `--module`,
 > inside the documented Docker command. Read the
 > [known limitations](../CHANGELOG.md#known-limitations) and

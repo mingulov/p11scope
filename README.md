@@ -10,10 +10,11 @@ provider or changing each application's configuration**.
 mechanisms, how fast, what errors": eBPF uprobes observe the providers already
 mapped by running processes, so there is no shim to install and no restart.
 
-> **Status: v0.8.0**, an internal release over v0.7.3: the sources were
-> split into smaller files with no behaviour change, with updated test
-> tooling and a JSON library update alongside. Commands, reports and
-> limits are unchanged from v0.7.3.
+> **Status: v0.8.0**, over v0.7.3: the code is reorganised into
+> crates (the split itself changes no behaviour), with clearer
+> wrap-tally and trace-mechanism wording, rare-path discovery and
+> attach fixes, and dependency updates for advisories. Commands,
+> options, JSON, schemas, exit codes and reasons are unchanged.
 > v0.7.3 answers "which application used which key, and how": per-key
 > tracking starts on `--system` without `--module`, inside the
 > documented Docker command.
@@ -98,7 +99,7 @@ first-run coverage matters.
 
 ```
 Doctor: requested-lane checks passed.
-Binary: /var/tmp/p11scope-073 (p11scope 0.8.0).
+Binary: /var/tmp/p11scope-080 (p11scope 0.8.0).
 verdict: capture available
 Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details

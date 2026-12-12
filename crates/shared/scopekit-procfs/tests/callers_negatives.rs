@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Refusal paths of `scripts/check-callers.py`: broken facts, an
 //! unusable `P11_CALL_EXTRACT`, and the extractor-run timeout must
 //! fail loudly (nonzero + refusal lines), never silently or with a

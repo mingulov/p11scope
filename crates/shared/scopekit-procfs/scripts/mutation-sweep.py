@@ -1041,6 +1041,11 @@ M = [
      "pub const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;",
      "pub const MAX_MOUNTINFO_BYTES: u64 = 63 * 1024 * 1024;",
      ["content drift", "row 10"]),
+    # M24+ are row-set mutants (M13-M23 are F1-batch labels).
+    ("M26", MIRRORS,
+     'copy_item = "oracle_pure::mount_super_options_for_tmpfs_device"\n',
+     'copy_item = "oracle_pure::mount_super_options_for_tmpfs_devicZ"\n',
+     ["resolves 0x", "devicZ"]),
 ]
 
 O = [
@@ -1634,6 +1639,16 @@ def batch_src2(root):
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(text.replace(
                 old, '"capture /proc maps byte ceiling reacheD;'))
+        # P-mirror-copydup: a second same-path copy item in the copy
+        # file (module reopened at EOF). The dummy body never
+        # reads: several-matches fires first on the copy side.
+        fp = os.path.join(work, f"{LANE}/tests/differential_mountinfo.rs")
+        with open(fp, "a", encoding="utf-8") as fh:
+            fh.write("\nmod oracle_read {\n"
+                     "    enum MountinfoStep {\n"
+                     "        SweepDupZz,\n"
+                     "    }\n"
+                     "}\n")
         commit_scratch(work, "sweep2: unrowed syn reads + stale wrapper")
         code, out = run_checker(work)
         assert code != 0, "batch S2: checker stayed green!"
@@ -1716,10 +1731,14 @@ def batch_src2(root):
         assert any("content drift" in ln and "MIRRORS.toml row 8:" in ln
                    for ln in out.splitlines()), \
             "batch S2: no mirror-oldlit red"
-        print("batch S2: 51 red + 6 absence (6 old + 19 top-level "
+        assert any("resolves 2x" in ln and "copy item " in ln
+                   and "MountinfoStep" in ln
+                   for ln in out.splitlines()), \
+            "batch S2: no mirror-copydup red"
+        print("batch S2: 52 red + 6 absence (6 old + 19 top-level "
               "MISSING + 9 unpinned + 2 unlisted-libc + 2 sibling + "
               "§6a stale + 2 cfg-product + 3 attr-product + "
-              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 2 mirror + "
+              "1 unlisted-nix + 3 L3-header + 1 amb-pin + 3 mirror + "
               "1 fail-only + 4 cfg-absence + 1 attr-absence)", flush=True)
     finally:
         cleanup()

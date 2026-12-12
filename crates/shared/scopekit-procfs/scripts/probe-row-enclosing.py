@@ -16,37 +16,37 @@ import os
 import sys
 
 CASES = [
-    # (name, defs, line, sym, want_fails, marker)
+    # (name, defs, line, sym, want_fails, marker, path)
     ("match-fn green",
      [{"name": "foo", "kind": "fn", "path": ["foo"],
        "span": {"start_line": 10, "end_line": 20},
        "keyword_line": 10}],
-     15, "foo", 0, ""),
+     15, "foo", 0, "", "f.rs"),
     ("divergent tail RED",
      [{"name": "foo", "kind": "fn", "path": ["foo"],
        "span": {"start_line": 10, "end_line": 20},
        "keyword_line": 10}],
-     15, "bar", 1, "disagrees"),
+     15, "bar", 1, "disagrees", "f.rs"),
     ("unenclosed non-top RED",
      [{"name": "foo", "kind": "fn", "path": ["foo"],
        "span": {"start_line": 10, "end_line": 20},
        "keyword_line": 10}],
-     30, "foo", 1, "no enclosing item"),
+     30, "foo", 1, "no enclosing item", "f.rs"),
     ("unenclosed top green",
      [{"name": "foo", "kind": "fn", "path": ["foo"],
        "span": {"start_line": 10, "end_line": 20},
        "keyword_line": 10}],
-     30, "<top>", 0, ""),
+     30, "<top>", 0, "", "f.rs"),
     ("non-fn top green",
      [{"name": "MAX", "kind": "const", "path": ["MAX"],
        "span": {"start_line": 5, "end_line": 5},
        "keyword_line": 5}],
-     5, "<top>", 0, ""),
+     5, "<top>", 0, "", "f.rs"),
     ("non-fn tail RED",
      [{"name": "MAX", "kind": "const", "path": ["MAX"],
        "span": {"start_line": 5, "end_line": 5},
        "keyword_line": 5}],
-     5, "MAX", 1, "not a fn"),
+     5, "MAX", 1, "not a fn", "f.rs"),
     ("twin same-span RED",
      [{"name": "m", "kind": "fn", "path": ["T", "m"],
        "span": {"start_line": 10, "end_line": 20},
@@ -54,7 +54,7 @@ CASES = [
       {"name": "m", "kind": "fn", "path": ["T", "m"],
        "span": {"start_line": 10, "end_line": 20},
        "keyword_line": 10}],
-     15, "m", 1, "ambiguous"),
+     15, "m", 1, "ambiguous", "f.rs"),
     ("twin disjoint-span green",
      [{"name": "m", "kind": "fn", "path": ["T", "m"],
        "span": {"start_line": 10, "end_line": 20},
@@ -62,12 +62,28 @@ CASES = [
       {"name": "m", "kind": "fn", "path": ["T", "m"],
        "span": {"start_line": 30, "end_line": 40},
        "keyword_line": 30}],
-     15, "m", 0, ""),
+     15, "m", 0, "", "f.rs"),
+    ("nested inner-tail green",
+     [{"name": "outer", "kind": "fn", "path": ["outer"],
+       "span": {"start_line": 10, "end_line": 30},
+       "keyword_line": 10},
+      {"name": "inner", "kind": "fn", "path": ["outer", "inner"],
+       "span": {"start_line": 15, "end_line": 20},
+       "keyword_line": 15}],
+     17, "inner", 0, "", "f.rs"),
+    ("nested outer-tail RED",
+     [{"name": "outer", "kind": "fn", "path": ["outer"],
+       "span": {"start_line": 10, "end_line": 30},
+       "keyword_line": 10},
+      {"name": "inner", "kind": "fn", "path": ["outer", "inner"],
+       "span": {"start_line": 15, "end_line": 20},
+       "keyword_line": 15}],
+     17, "outer", 1, "disagrees", "f.rs"),
     ("unknown file green",
      [{"name": "foo", "kind": "fn", "path": ["foo"],
        "span": {"start_line": 10, "end_line": 20},
        "keyword_line": 10}],
-     15, "foo", 0, ""),
+     15, "foo", 0, "", "zz.rs"),
 ]
 
 
@@ -91,8 +107,7 @@ def main():
               "(nested inside main?)")
         return 1
     fails = 0
-    for idx, (name, defs, lno, sym, want, marker) in enumerate(CASES):
-        path = "zz.rs" if idx == len(CASES) - 1 else "f.rs"
+    for name, defs, lno, sym, want, marker, path in CASES:
         facts = {"f.rs": {"path": "f.rs", "defs": defs}}
         seen = []
         try:

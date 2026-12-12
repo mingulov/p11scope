@@ -111,13 +111,83 @@ struct SampleScratch {
     second: Box<[u8; MEMBERSHIP_PROBE_BYTES]>,
 }
 
+impl SampleScratch {
+    fn new() -> Self {
+        Self {
+            first: Box::new([0u8; MEMBERSHIP_PROBE_BYTES]),
+            second: Box::new([0u8; MEMBERSHIP_PROBE_BYTES]),
+        }
+    }
+}
+
+impl Drop for SampleScratch {
+    fn drop(&mut self) {
+        self.first.fill(0);
+        self.second.fill(0);
+    }
+}
+
+/// Cancellation, then deadline, then original liveness. Order is load-bearing:
+/// a cancelled job reports cancellation even past its deadline.
+fn gate<S: MembershipSource>(source: &mut S) -> Result<(), SampleRefusal> {
+    if source.is_cancelled() {
+        return Err(SampleRefusal::Cancelled);
+    }
+    if Instant::now() >= source.deadline() {
+        return Err(SampleRefusal::DeadlineExceeded);
+    }
+    source.check_original()
+}
+
+/// Read one complete membership into `buf`. Only an EOF-terminated read at or
+/// below [`MEMBERSHIP_MAX_BYTES`] is accepted; oversize, errors and partial
+/// reads are refused without accepting a prefix.
+fn read_complete_membership<S: MembershipSource>(
+    source: &mut S,
+    buf: &mut [u8; MEMBERSHIP_PROBE_BYTES],
+) -> Result<usize, SampleRefusal> {
+    gate(source)?;
+    let mut handle = source.open_membership()?;
+    gate(source)?;
+    let mut len = 0usize;
+    loop {
+        gate(source)?;
+        let count = handle
+            .read(&mut buf[len..])
+            .map_err(|_| SampleRefusal::MembershipReadFailed)?;
+        gate(source)?;
+        if count == 0 {
+            return Ok(len);
+        }
+        len += count;
+        if len >= MEMBERSHIP_PROBE_BYTES {
+            return Err(SampleRefusal::MembershipOversized);
+        }
+    }
+}
+
 /// Acquire one uncommitted endpoint sample: gate, read twice, require
 /// identical endpoints, parse with the actual membership parser.
 ///
 /// There is no retry loop: any refusal or endpoint disagreement withholds the
 /// sample and returns. Raw bytes never escape in the result or the refusal.
 pub fn acquire_endpoint_sample<S: MembershipSource>(
-    _source: &mut S,
+    source: &mut S,
 ) -> Result<UncommittedSample, SampleRefusal> {
-    todo!("acquire port lands with the implementation commit")
+    let started = Instant::now();
+    let mut scratch = SampleScratch::new();
+    let first_len = read_complete_membership(source, &mut scratch.first)?;
+    let second_len = read_complete_membership(source, &mut scratch.second)?;
+    let ended = Instant::now();
+    if scratch.first[..first_len] != scratch.second[..second_len] {
+        return Err(SampleRefusal::ChangedDuringSample);
+    }
+    let membership = crate::membership::parse_cgroup_membership(&scratch.first[..first_len]);
+    Ok(UncommittedSample {
+        membership,
+        validity: SampleValidity::EndpointSampleOnly,
+        numeric: NumericAbsence::NamespaceUnresolved,
+        started,
+        ended,
+    })
 }

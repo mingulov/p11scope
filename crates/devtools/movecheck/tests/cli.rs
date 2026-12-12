@@ -241,6 +241,33 @@ fn cli_kind_detects_path_loaded_roots() {
 }
 
 #[test]
+fn cli_kind_marks_loader_through_inline_path() {
+    let repo = Scratch::new("kind-inline-path");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"t\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        &format!(
+            "{SPDX}#[path = \"custom\"]\npub mod outer {{\n    #[path = \"engine/parent.rs\"]\n    pub mod parent;\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/custom/engine/parent.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/custom/engine/parent.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+}
+
+#[test]
 fn cli_kind_prints_test_root_row() {
     let repo = Scratch::new("kind-tests");
     repo.write(

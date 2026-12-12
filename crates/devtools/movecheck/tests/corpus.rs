@@ -268,6 +268,10 @@ edit_kinds! {
     PathNestedPub,
     PathNestedTestsOutShape,
     PathNestedConfusable,
+    PathLoadedNestedDecoy,
+    NestedWorkspaceTestRoot,
+    InlinePathLoadsChild,
+    NestedUnoccupiedDir,
     PathNaturalNested,
     PathPlantedChange,
     PathNestedChildUse,
@@ -295,6 +299,9 @@ edit_kinds! {
     RefusalPathOnInline,
     RefusalPathOnItem,
     RefusalPathInMacro,
+    RefusalPlainAmbiguous,
+    RefusalPlainInBlock,
+    RefusalCyclicModules,
 }
 
 /// Display name per kind. Deliberately exhaustive with no wildcard: adding
@@ -534,6 +541,10 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::PathNestedPub => "PathNestedPub",
         EditKind::PathNestedTestsOutShape => "PathNestedTestsOutShape",
         EditKind::PathNestedConfusable => "PathNestedConfusable",
+        EditKind::PathLoadedNestedDecoy => "PathLoadedNestedDecoy",
+        EditKind::NestedWorkspaceTestRoot => "NestedWorkspaceTestRoot",
+        EditKind::InlinePathLoadsChild => "InlinePathLoadsChild",
+        EditKind::NestedUnoccupiedDir => "NestedUnoccupiedDir",
         EditKind::PathNaturalNested => "PathNaturalNested",
         EditKind::PathPlantedChange => "PathPlantedChange",
         EditKind::PathNestedChildUse => "PathNestedChildUse",
@@ -560,6 +571,9 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RefusalPathOnInline => "RefusalPathOnInline",
         EditKind::RefusalPathOnItem => "RefusalPathOnItem",
         EditKind::RefusalPathInMacro => "RefusalPathInMacro",
+        EditKind::RefusalPlainAmbiguous => "RefusalPlainAmbiguous",
+        EditKind::RefusalPlainInBlock => "RefusalPlainInBlock",
+        EditKind::RefusalCyclicModules => "RefusalCyclicModules",
     }
 }
 
@@ -8506,6 +8520,342 @@ mod shallow {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: None,
     },
+    // A file loaded through `#[path]` is mod-rs-like for child
+    // ownership: it owns no stem directory. The nested declaration
+    // below loads the live `engine/child.rs`, so the moved body in
+    // the stem-rule decoy `engine/parent/child.rs` proves nothing:
+    // the declaration resolves to the live file (which is not the
+    // tied child), the decoy is unnamed, and the helper moved
+    // nowhere rustc loads.
+    Case {
+        kind: EditKind::PathLoadedNestedDecoy, name: "pathloaded-nested-decoy",
+        base: &[
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/engine/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn unrelated_staying() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+        ],
+        head: &[
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/engine/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn unrelated_staying() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+            ("src/engine/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/engine/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &["src/engine/parent.rs"],
+        expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::ModChanged, ViolationKind::EnvelopeChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("not the child src/engine/parent/child.rs"),
+    },
+    // Crate roots come from package targets, not filename or depth
+    // heuristics: a nested workspace integration test is a root and
+    // owns no stem directory. The nested declaration loads the live
+    // `tests/child.rs`, so the stem-rule decoy proves nothing.
+    Case {
+        kind: EditKind::NestedWorkspaceTestRoot, name: "nested-workspace-test-root-decoy",
+        base: &[
+            ("crates/devtools/movecheck/tests/cli.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("crates/devtools/movecheck/tests/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn unrelated_staying() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+        ],
+        head: &[
+            ("crates/devtools/movecheck/tests/cli.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("crates/devtools/movecheck/tests/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn unrelated_staying() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+            ("crates/devtools/movecheck/tests/cli/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: crates/devtools/movecheck/tests/cli.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::ModChanged, ViolationKind::EnvelopeChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("not the child crates/devtools/movecheck/tests/cli/child.rs"),
+    },
+    // `#[path]` on an inline module replaces that module's directory
+    // segment: nested declarations join under the value, not the
+    // identifier. The declaration below genuinely loads the new
+    // child, but outside the recipe's flat directory, so the split
+    // reports the wrong form (not a loader refusal).
+    Case {
+        kind: EditKind::InlinePathLoadsChild, name: "inline-path-loads-child",
+        base: &[("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "custom"]
+mod outer {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "custom"]
+mod outer {
+    #[path = "engine/parent.rs"]
+    mod parent;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/custom/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/lib.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged, ViolationKind::HeaderInvalid]),
+        allowed: &[],
+        must_mention: Some("custom/engine/parent.rs"),
+    },
+    // rustc opens the joined module path as written: every
+    // intermediate directory must contain a file in the tree, or the
+    // load fails even when the lexical target exists. The nested
+    // declaration below names an existing tied child through a
+    // directory with no occupant, so the child is not loadable.
+    Case {
+        kind: EditKind::NestedUnoccupiedDir, name: "nested-unoccupied-module-dir",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Violations(&[ViolationKind::WrongDeclForm, ViolationKind::EnvelopeChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("has no file in the tree"),
+    },
+    // A plain declaration with both candidate files present never
+    // loads (rustc E0761): the loader is ambiguous, so the whole
+    // module graph refuses instead of guessing a target.
+    Case {
+        kind: EditKind::RefusalPlainAmbiguous, name: "plain-ambiguous-candidates-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    mod x;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        path_loaded: &[],
+        expect: Expect::Refusal("found at both"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // A file-backed module declared directly in a block is rejected
+    // by rustc unless it carries `#[path]`: the declaration can
+    // never load, so the module graph refuses it.
+    Case {
+        kind: EditKind::RefusalPlainInBlock, name: "plain-mod-in-block-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn f() {
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn f() {
+    mod m;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        path_loaded: &[],
+        expect: Expect::Refusal("inside a block"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Module loads form a DAG in rustc: a declaration closing a load
+    // cycle can never resolve, so the module graph refuses it.
+    Case {
+        kind: EditKind::RefusalCyclicModules, name: "cyclic-modules-refused",
+        base: &[
+            ("src/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/b.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod n {
+    #[path = "../../a.rs"]
+    mod a;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        head: &[
+            ("src/a.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../../b.rs"]
+    mod b;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/b.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod n {
+    #[path = "../../a.rs"]
+    mod a;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("cyclic"),
+        allowed: &[],
+        must_mention: None,
+    },
     // Children stay flat under the root's stem directory even for
     // nested declarations: the natural nested target is misplaced.
     Case {
@@ -9111,7 +9461,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 259, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 266, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

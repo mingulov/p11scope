@@ -654,13 +654,14 @@ fn privileged_inventory_caller_preparation_faults_release_exact_resources() -> R
             |state, step| {
                 ids.observe(state.ebpf()?)?;
                 if step == failed {
-                    // Keymeta Task 7: FULL objects carry the four INFO
-                    // maps beside the base census; programs still load
-                    // after this phase.
+                    // Keymeta Task 7: FULL objects carry the five INFO
+                    // maps (INFO_LIVE beside the stash, ring, kind and
+                    // evidence) beside the base census; programs still
+                    // load after this phase.
                     let expected_maps = if cfg!(feature = "stub-object-attributes") {
                         22
                     } else {
-                        26
+                        27
                     };
                     anyhow::ensure!(ids.maps.len() == expected_maps && ids.programs.is_empty());
                     ids.assert_no_links()?;

@@ -88,7 +88,10 @@ pub(super) fn validate_caller_maps(
         .map(String::as_str)
         .eq(expected.keys().copied())
     {
-        bail!("caller Inventory map names differ from exact 23-map manifest");
+        bail!(
+            "caller Inventory map names differ from exact {}-map manifest",
+            expected.len()
+        );
     }
     for (name, (kind, metadata)) in expected {
         let (actual_kind, actual_metadata) = actual[name];

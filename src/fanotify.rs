@@ -429,6 +429,7 @@ fn elf_may_export_entry_points_with(
     {
         return Ok(true);
     }
+    let mut saw_null = false;
     for index in 0..MAX_DYNAMIC {
         let Some(entry) = dynamics.get(index * DYNAMIC_ENTRY..(index + 1) * DYNAMIC_ENTRY) else {
             break;
@@ -436,6 +437,7 @@ fn elf_may_export_entry_points_with(
         let tag = i64::from_le_bytes(entry[0..8].try_into().unwrap_or([0; 8]));
         let value = u64::from_le_bytes(entry[8..16].try_into().unwrap_or([0; 8]));
         if tag == 0 {
+            saw_null = true;
             break;
         }
         if tag == DT_STRTAB {
@@ -445,7 +447,12 @@ fn elf_may_export_entry_points_with(
         }
     }
     let (Some(strtab), Some(strsz)) = (strtab, strsz) else {
-        return Ok(false);
+        // A certain negative needs a real DT_NULL inside the bytes
+        // read: the runtime loader does not require the nonzero
+        // p_filesz prefix to include the entries it uses, so a scan
+        // that ended because p_filesz or the entry cap ended first
+        // doubts instead of clearing a loadable provider.
+        return Ok(!saw_null);
     };
     if strsz == 0 || strsz as usize > MAX_STRTAB {
         return Ok(true);
@@ -3843,6 +3850,87 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A truncated `PT_DYNAMIC` doubts instead of clearing: the
+    /// runtime loader uses entries past a short `p_filesz`, so a scan
+    /// that never saw `DT_NULL` is unproven, never "not a provider".
+    /// Only a real `DT_NULL` with no string table is a certain
+    /// negative — and the loader agrees in both directions.
+    #[test]
+    fn learn_prefilter_doubts_a_truncated_dynamic_table() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("truncdyn.c");
+        let so = dir.path().join("libtruncdyn.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&so).unwrap();
+        let phoff = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+        let phentsize = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as usize;
+        let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+        let dynamic = (0..phnum)
+            .map(|index| phoff + index * phentsize)
+            .find(|at| {
+                u32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap()) == 2
+            })
+            .expect("the provider links a dynamic segment");
+        let dyn_off = u64::from_le_bytes(bytes[dynamic + 8..dynamic + 16].try_into().unwrap());
+        let resolve = |path: &std::path::Path| {
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let name = std::ffi::CString::new("C_GetFunctionList").unwrap();
+            // SAFETY: a private fixture path, `RTLD_NOW` resolution,
+            // closed before return; only the symbol's presence is read.
+            unsafe {
+                let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+                assert!(!handle.is_null(), "the fixture loads");
+                let symbol = libc::dlsym(handle, name.as_ptr());
+                let found = !symbol.is_null();
+                libc::dlclose(handle);
+                found
+            }
+        };
+        // Truncate the segment's file size to one entry: the loader
+        // still resolves the export past it, so the pre-filter must
+        // doubt, never clear.
+        let mut truncated = bytes.clone();
+        truncated[dynamic + 32..dynamic + 40].copy_from_slice(&16u64.to_le_bytes());
+        let path = dir.path().join("libtruncated.so");
+        std::fs::write(&path, &truncated).unwrap();
+        assert!(resolve(&path), "the truncated file still exports");
+        let file = std::fs::File::open(&path).unwrap();
+        assert!(
+            super::elf_may_export_entry_points(&file).unwrap(),
+            "a scan that never saw DT_NULL doubts"
+        );
+        // Control: a genuinely empty dynamic table (DT_NULL first)
+        // is a certain negative — no string table means no dynamic
+        // name can resolve. (Not dlopened: the loader itself faults
+        // on an empty table instead of reporting no symbols; the
+        // pre-filter's contract is over the bytes it read, which do
+        // show the whole table.)
+        let mut emptied = bytes.clone();
+        let at = dyn_off as usize;
+        emptied[at..at + 8].copy_from_slice(&0i64.to_le_bytes());
+        let path = dir.path().join("libemptied.so");
+        std::fs::write(&path, &emptied).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        assert!(
+            !super::elf_may_export_entry_points(&file).unwrap(),
+            "DT_NULL with no string table is a certain negative"
+        );
     }
 
     /// A loader that already exited resolves to the one finite reason,

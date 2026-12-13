@@ -8,7 +8,9 @@
 use std::ops::Range;
 use std::os::unix::fs::FileExt as _;
 
-use crate::identity::{read_object_bytes, read_object_bytes_with};
+use crate::identity::{
+    MAX_CONSECUTIVE_INTERRUPTED_READS, read_object_bytes, read_object_bytes_with,
+};
 use crate::ranged::{
     fetch_ranged_elf_with_agreement, ranged_export_walk, ranged_exports_authoritative,
 };
@@ -689,16 +691,23 @@ pub fn read_table_bounds_with(
         mut offset: u64,
     ) -> Result<usize, String> {
         let mut done = 0usize;
+        let mut interrupted = 0u32;
         while !buf.is_empty() {
             match reader(buf, offset) {
                 Ok(0) => break,
                 Ok(read) => {
+                    interrupted = 0;
                     done += read;
                     let (_, rest) = buf.split_at_mut(read);
                     buf = rest;
                     offset = offset.saturating_add(read as u64);
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    interrupted += 1;
+                    if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                        return Err(format!("read failed: {error}"));
+                    }
+                }
                 Err(error) => return Err(format!("read failed: {error}")),
             }
         }
@@ -741,6 +750,7 @@ pub fn read_table_bounds_with(
     };
     let mut table = vec![0u8; bytes];
     let mut at = 0usize;
+    let mut interrupted = 0u32;
     while at < bytes {
         let Some(at_offset) = offset.checked_add(at as u64) else {
             return (Err("section-table offset overflows u64".to_string()), moved);
@@ -748,10 +758,16 @@ pub fn read_table_bounds_with(
         match reader(&mut table[at..], at_offset) {
             Ok(0) => return (Ok(bounds), moved),
             Ok(read) => {
+                interrupted = 0;
                 moved += read as u64;
                 at += read;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                interrupted += 1;
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return (Err(format!("read failed: {error}")), moved);
+                }
+            }
             Err(error) => return (Err(format!("read failed: {error}")), moved),
         }
     }
@@ -1525,16 +1541,24 @@ fn raw_scan_spans_within_prefix(prefix: &[u8]) -> bool {
 fn raw_scan_tables_past_retention(file: &std::fs::File, retention: u64) -> bool {
     fn loop_read(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> Option<usize> {
         let mut done = 0usize;
+        let mut interrupted = 0u32;
         while !buf.is_empty() {
             match file.read_at(buf, offset) {
                 Ok(0) => break,
                 Ok(read) => {
+                    interrupted = 0;
                     done += read.min(buf.len());
                     let (_, rest) = buf.split_at_mut(read.min(buf.len()));
                     buf = rest;
                     offset = offset.saturating_add(read as u64);
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    interrupted += 1;
+                    if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                        let _ = error;
+                        return None;
+                    }
+                }
                 Err(_) => return None,
             }
         }
@@ -2087,11 +2111,21 @@ pub fn read_raw_scan_facts_bounded_with_reader(
             let mut names_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
                 let mut bytes = vec![0u8; len];
                 let mut done = 0usize;
+                let mut interrupted = 0u32;
                 while done < len {
                     match file.read_at(&mut bytes[done..], offset.saturating_add(done as u64)) {
                         Ok(0) => break,
-                        Ok(read) => done = done.saturating_add(read.min(len - done)),
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Ok(read) => {
+                            interrupted = 0;
+                            done = done.saturating_add(read.min(len - done));
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                            interrupted += 1;
+                            if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                                let _ = error;
+                                return None;
+                            }
+                        }
                         Err(_) => return None,
                     }
                 }

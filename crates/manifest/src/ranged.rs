@@ -23,6 +23,7 @@ use crate::elf::{
     MAX_INTERPRETER_BYTES, SymbolFact, SymbolViewSpans, dynamic_symbol_views_agree,
     elf_header_layout, section_table_range, section0_location, table_bounds_from_header,
 };
+use crate::identity::MAX_CONSECUTIVE_INTERRUPTED_READS;
 use object::elf;
 use std::os::unix::fs::MetadataExt as _;
 
@@ -147,16 +148,23 @@ fn loop_pread(
     mut offset: u64,
 ) -> Result<usize, String> {
     let mut done = 0usize;
+    let mut interrupted = 0u32;
     while !buf.is_empty() {
         match reader(buf, offset) {
             Ok(0) => break,
             Ok(read) => {
+                interrupted = 0;
                 done += read;
                 let (_, rest) = buf.split_at_mut(read.min(buf.len()));
                 buf = rest;
                 offset = offset.saturating_add(read as u64);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                interrupted += 1;
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return Err(format!("read failed: {error}"));
+                }
+            }
             Err(error) => return Err(format!("read failed: {error}")),
         }
     }
@@ -1147,12 +1155,22 @@ pub(crate) fn fetch_ranged_elf_with_agreement(
         let len = len.min(64);
         let mut bytes = vec![0u8; len];
         let mut done = 0usize;
+        let mut interrupted = 0u32;
         while done < len {
             match reader.borrow_mut()(file, &mut bytes[done..], offset.saturating_add(done as u64))
             {
                 Ok(0) => break,
-                Ok(read) => done = done.saturating_add(read.min(len - done)),
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Ok(read) => {
+                    interrupted = 0;
+                    done = done.saturating_add(read.min(len - done));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    interrupted += 1;
+                    if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                        let _ = error;
+                        return None;
+                    }
+                }
                 Err(_) => return None,
             }
         }
@@ -1484,6 +1502,22 @@ mod tests {
             needed_libraries_in_ranged(&ranged(vec![0u8; 7], b"\0libdep.so\0".to_vec()), true)
                 .unwrap_err(),
             "invalid ELF dynamic table"
+        );
+    }
+
+    #[test]
+    fn ranged_fetch_fails_a_permanently_interrupted_reader() {
+        let file = std::fs::File::open("/bin/true").unwrap();
+        let error = fetch_ranged_elf(&file, |_, _, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "hostile",
+            ))
+        })
+        .unwrap_err();
+        assert!(
+            error.contains("read failed"),
+            "a hundred consecutive interrupts fail the fetch: {error}"
         );
     }
 

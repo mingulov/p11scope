@@ -706,6 +706,27 @@ pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String>
     read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))
 }
 
+/// Bound on consecutive interrupted reads without progress: 100.
+/// Transient signals interrupt a handful of calls; a reader that
+/// reports `Interrupted` a hundred times running — a hostile reader
+/// or a signal storm — fails the read instead of spinning forever.
+/// Every positional read loop in the crate honors it.
+#[cfg(feature = "identify")]
+pub(crate) const MAX_CONSECUTIVE_INTERRUPTED_READS: u32 = 100;
+
+/// Backstop on the whole-object retention below: 1 GiB. The
+/// retention loop itself refuses past `cap + 1`, so a reader that
+/// never reports end-of-file — or a file growing mid-read — fails
+/// the read instead of growing a `Vec` without bound. The backstop
+/// sits above the pinned whole-retention success (a 513 MiB sparse
+/// provider inspects whole); caller readers still enforce their
+/// tighter spans first with their own messages: the reader is
+/// consulted before any byte is retained, so its refusal always
+/// wins at or under this bound. Files past the backstop are served
+/// by the bounded and ranged proofs, never by whole retention.
+#[cfg(feature = "identify")]
+pub(crate) const MAX_RETAINED_OBJECT_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Outcome of a length-capped object read: either the complete
 /// bytes (EOF at or under the cap, with a pre/post pin agreeing the
 /// file did not change under the read) or the retained capped prefix
@@ -738,8 +759,10 @@ pub(crate) enum CappedRead {
 /// identifying the file, and hashing everything they touch costs a
 /// full extra pass (an 11 MiB library hashes for 280 ms in a debug
 /// build). Callers that identify the bytes use
-/// [`read_object_bytes_capped_with_digest`]. Interrupted reads retry;
-/// short nonzero reads continue at the new offset; a reader reporting
+/// [`read_object_bytes_capped_with_digest`]. Interrupted reads retry
+/// up to [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive
+/// interrupts; past that the read fails instead of spinning.
+/// Short nonzero reads continue at the new offset; a reader reporting
 /// more than it was offered is clamped to what it was offered.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_capped(
@@ -788,6 +811,7 @@ fn read_object_bytes_capped_inner(
         before.ctime(),
         before.ctime_nsec(),
     );
+    let mut interrupted = 0u32;
     let cap_len = usize::try_from(cap).unwrap_or(usize::MAX);
     let mut digest = want_digest.then(Sha256::new);
     let mut data = Vec::new();
@@ -800,9 +824,16 @@ fn read_object_bytes_capped_inner(
         let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
         data.resize(done + want, 0);
         let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => read.min(want),
+            Ok(read) => {
+                interrupted = 0;
+                read.min(want)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
                 data.truncate(done);
+                interrupted += 1;
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return Err(format!("read failed: {error}"));
+                }
                 continue;
             }
             Err(error) => {
@@ -917,20 +948,24 @@ pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
 /// the bytes drop the digest.
 ///
 /// No length comes from stat: the loop ends at end-of-file (a zero
-/// read) or at a reader stop, so a file that moves under the read
-/// cannot size the retention — growth past a budget surfaces as the
-/// reader's own refusal. Untrusted callers must pass a bounding
-/// reader (every production caller does: pin, scan and discover
-/// allowances refuse past their span at the read call); a plain
-/// reader reads to end-of-file. A bounding reader that refuses an
-/// empty allowance must still let the terminating zero-read through:
-/// probe [`eof_at`] before spending allowance and return `Ok(0)` at
-/// end-of-file, so an exactly-spent allowance ends the read instead
-/// of refusing it as a shortfall (and, on budgets that latch stops,
-/// instead of latching a stop for a completed read). Interrupted
-/// reads retry; short nonzero reads continue at the new offset; a
-/// reader reporting more than it was offered is clamped to what it
-/// was offered.
+/// read), at a reader stop, or past [`MAX_RETAINED_OBJECT_BYTES`]
+/// retained — the byte bound is enforced at the read call itself,
+/// so a reader that never reports end-of-file, or a file growing
+/// mid-read, fails the read instead of growing the retention. Caller
+/// readers still enforce their tighter spans first with their own
+/// messages (pin, scan and discover allowances refuse past their
+/// span at the read call; the reader is consulted before any byte
+/// is retained, so its refusal wins ties). A bounding reader that
+/// refuses an empty allowance must still let the terminating
+/// zero-read through: probe [`eof_at`] before spending allowance
+/// and return `Ok(0)` at end-of-file, so an exactly-spent allowance
+/// ends the read instead of refusing it as a shortfall (and, on
+/// budgets that latch stops, instead of latching a stop for a
+/// completed read). Interrupted reads retry up to
+/// [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive interrupts;
+/// short nonzero reads continue at the new offset; a reader
+/// reporting more than it was offered is clamped to what it was
+/// offered.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_with(
     file: &std::fs::File,
@@ -940,8 +975,8 @@ pub(crate) fn read_object_bytes_with(
     Ok(data)
 }
 
-/// The digesting unbounded read: same reader contract as
-/// [`read_object_bytes_with`], plus a SHA-256 over the accumulated
+/// The digesting whole-object read: same bound and reader contract
+/// as [`read_object_bytes_with`], plus a SHA-256 over the retained
 /// bytes for the caller's file identity.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_with_digest(
@@ -969,13 +1004,29 @@ fn read_object_bytes_with_inner(
     }
     let mut digest = want_digest.then(Sha256::new);
     let mut data = Vec::new();
+    let mut interrupted = 0u32;
+    let cap_len = usize::try_from(MAX_RETAINED_OBJECT_BYTES).unwrap_or(usize::MAX);
     loop {
         let done = data.len();
-        data.resize(done + 1024 * 1024, 0);
+        if done > cap_len {
+            return Err(format!(
+                "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
+                 the reader never reported end-of-file or the file grew mid-read"
+            ));
+        }
+        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
+        data.resize(done + want, 0);
         let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => read.min(1024 * 1024),
+            Ok(read) => {
+                interrupted = 0;
+                read.min(want)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
                 data.truncate(done);
+                interrupted += 1;
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return Err(format!("read failed: {error}"));
+                }
                 continue;
             }
             Err(error) => {

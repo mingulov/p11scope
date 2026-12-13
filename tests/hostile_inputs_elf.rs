@@ -597,6 +597,22 @@ fn hostile_readers_yield_errors_not_panics() {
     }) {
         assert_facts_in_range(&snapshot, &vec![0u8; seed.len()], "zero reader");
     }
+    // The capped path fails a permanently-interrupted reader too:
+    // a hundred consecutive interrupts without progress is a hostile
+    // reader, not a signal storm — never a spin.
+    let file = open_of(&dir, &seed);
+    let error = ElfSnapshot::read_capped_with_reader(
+        &file,
+        |_, _, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "hostile",
+            ))
+        },
+        u64::MAX - 1,
+    )
+    .unwrap_err();
+    assert!(error.contains("read failed"), "unexpected error: {error}");
 }
 
 #[test]

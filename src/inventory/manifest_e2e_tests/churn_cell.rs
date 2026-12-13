@@ -554,13 +554,17 @@ pub(super) const CHURN_OBSERVED_MODULES: usize = 3;
 /// points and admission is the norm, not a lucky straddle. The spawn
 /// cadence slows to match (one death every 4s), so the concurrency
 /// stays at the proven two or three alive; deletions still race the
-/// settle, the seat and the attach on every run.
+/// settle, the seat and the attach on every run. Relaxed from 3 s:
+/// the short loaders raced the snapshot+reconcile while the product
+/// named every miss as a typed gap (CHURN VERDICT = HARNESS,
+/// tmp/controller/v080-tasks.md:4477; lane ACCEPTED at 34c8adc0a).
 const CHURN_LOADER_LIFETIME: Duration = Duration::from_secs(10);
 
 /// A fresh churn loader every 4s (two or three alive at a time with
 /// a ten-second lifetime: the proven pre-fix concurrency, so the
 /// extra identical providers never crowd the stable provider out of
 /// the scan subset's rivalry budget and the seat still comes).
+/// Slowed from 1.2 s to match the ten-second lifetime (same verdict).
 const CHURN_SPAWN_INTERVAL: Duration = Duration::from_millis(4000);
 
 /// Wait until the observer's event stream shows `want` distinct churn

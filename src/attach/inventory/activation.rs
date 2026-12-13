@@ -31,7 +31,9 @@ use retirement::{
     RetirementWork, abandon_and_reclaim_with,
 };
 
+#[cfg(not(feature = "stub-object-attributes"))]
 pub(super) mod info_scrub_step;
+#[cfg(not(feature = "stub-object-attributes"))]
 use info_scrub_step::scrub_info_map_step_on;
 
 pub(super) struct InventoryTargets {

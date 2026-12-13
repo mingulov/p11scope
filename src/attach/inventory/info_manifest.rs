@@ -5,11 +5,15 @@
 //! `INFO` ring, the `INFO_KIND` publication and the `INFO_EVIDENCE`
 //! cells. The P0 manifest keeps the pre-info set.
 
+#[cfg(not(feature = "stub-object-attributes"))]
 use std::num::NonZeroU32;
 
+#[cfg(not(feature = "stub-object-attributes"))]
 use aya::maps::MapType;
 
+#[cfg(not(feature = "stub-object-attributes"))]
 use super::super::{BPF_F_RDONLY_PROG, ExactMapMetadata, map_metadata};
+#[cfg(not(feature = "stub-object-attributes"))]
 use super::{EXPECTED_INVENTORY_INFO_BYTES, InventoryMapKind};
 
 /// The five INFO rows for a FULL manifest at `capacity`.

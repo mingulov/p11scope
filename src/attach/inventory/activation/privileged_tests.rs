@@ -20,10 +20,13 @@ use crate::plan::AdmissionScope;
 use crate::plan::Slot;
 use crate::process::{PidPin, ProcessView, ProcessViewId};
 use aya::maps::{Array, HashMap, Map, MapData, PerCpuArray, PerCpuHashMap};
+#[cfg(not(feature = "stub-object-attributes"))]
 use aya::programs::RawTracePoint;
 use aya_obj::generated::{bpf_cmd, bpf_link_info, bpf_link_type, bpf_perf_event_type};
 use p11scope_ebpf_common::inventory_callers::{CallerObjectKey, CallerObjectUse, EndpointObject};
-use p11scope_ebpf_common::object_flow::{INFO_LIVE_DEPTH, InfoLiveSet};
+#[cfg(not(feature = "stub-object-attributes"))]
+use p11scope_ebpf_common::object_flow::INFO_LIVE_DEPTH;
+use p11scope_ebpf_common::object_flow::InfoLiveSet;
 use p11scope_ebpf_common::{
     CallStart, DISCOVERY_KIND_EXEC, DISCOVERY_KIND_LEADER_EXIT, EVIDENCE_CELLS, Event,
     ImageIdentity, RvKey, SlotSemantics, SlotStats, StartKey, THREAD_OWNER_LIMIT,

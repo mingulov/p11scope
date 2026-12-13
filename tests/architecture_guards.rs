@@ -1314,7 +1314,8 @@ fn range_ledger_violations(text: &str) -> Vec<String> {
     let mut violations = Vec::new();
     let data = refusals_data_rows(text);
     let mut rows: Vec<(usize, &str)> = Vec::new();
-    let (mut base, mut end): (Option<(usize, &str)>, Option<(usize, &str)>) = (None, None);
+    let mut base: Option<(usize, &str)> = None;
+    let mut end: Option<(usize, &str)> = None;
     for (number, line) in data {
         if base.is_none() {
             match line.strip_prefix("base\t") {
@@ -1365,16 +1366,18 @@ fn range_ledger_violations(text: &str) -> Vec<String> {
             violations.push(format!("line {number}: duplicate commit {line}"));
         }
     }
-    if let (Some((_, base)), Some((_, end))) = (base, end) {
-        if is_sha(base) && is_sha(end) && !rows.is_empty() {
-            let row_shas: std::collections::BTreeSet<&str> =
-                rows.iter().map(|(_, line)| *line).collect();
-            if !row_shas.contains(end) {
-                violations.push("range end is not in the recorded rows".to_string());
-            }
-            if row_shas.contains(base) {
-                violations.push("range base is in the recorded rows".to_string());
-            }
+    if let (Some((_, base)), Some((_, end))) = (base, end)
+        && is_sha(base)
+        && is_sha(end)
+        && !rows.is_empty()
+    {
+        let row_shas: std::collections::BTreeSet<&str> =
+            rows.iter().map(|(_, line)| *line).collect();
+        if !row_shas.contains(end) {
+            violations.push("range end is not in the recorded rows".to_string());
+        }
+        if row_shas.contains(base) {
+            violations.push("range base is in the recorded rows".to_string());
         }
     }
     violations

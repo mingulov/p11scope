@@ -32,6 +32,8 @@ use crate::elf::{
 };
 #[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
+#[cfg(feature = "identify")]
+use crate::ranged::{RangedTable, fetch_ranged_elf, ranged_dynamic_agreement, ranged_export_walk};
 
 #[cfg(feature = "identify")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -389,6 +391,17 @@ pub struct BoundedInspection {
     /// length was within it: the file grew during the read, so the
     /// retained prefix is a partial proof of a moving file.
     pub grew: bool,
+    /// The exports answer came from scattered ranged reads past the
+    /// retention instead of the leading prefix (see
+    /// [`inspect_scattered_with_reader`]): identity and function
+    /// starts stay unproven on that path, by name.
+    pub scattered: bool,
+    /// Why the scattered fallback stayed unproven, on a prefix
+    /// result whose own proof is partial: the prefix gap plus this
+    /// name the whole outcome. `None` on scattered results (their
+    /// gap is the whole reason) and when the fallback ran clean or
+    /// never ran.
+    pub scattered_attempt: Option<String>,
 }
 
 #[cfg(feature = "identify")]
@@ -399,29 +412,50 @@ impl BoundedInspection {
         if self.exports_authoritative {
             return None;
         }
+        if self.scattered {
+            return Some(self.scattered_gap());
+        }
         let retained = self.file_len.min(MAX_BOUNDED_PROOF_BYTES);
-        if self.inspected.witness_fault {
-            return Some(format!(
+        let base = if self.inspected.witness_fault {
+            format!(
                 "exports witness is incomplete for {file_len} bytes (fault past {retained} retained)",
                 file_len = self.file_len,
-            ));
-        }
-        if self.grew {
-            return Some(format!(
+            )
+        } else if self.grew {
+            format!(
                 "prefix proof only: file grew past the {MAX_BOUNDED_PROOF_BYTES}-byte retention during the read; exports past it are unproven",
-            ));
-        }
-        if retained < self.file_len {
-            return Some(format!(
+            )
+        } else if retained < self.file_len {
+            format!(
                 "prefix proof only: {retained} of {file_len} bytes retained; exports past the retention are unproven",
                 file_len = self.file_len,
-            ));
-        }
-        Some(
+            )
+        } else {
             "whole bytes retained but no dynamic symbol table found in them; \
              segment-side exports are unproven"
-                .to_string(),
-        )
+                .to_string()
+        };
+        match &self.scattered_attempt {
+            Some(attempt) => Some(format!("{base}; scattered proof unproven: {attempt}")),
+            None => Some(base),
+        }
+    }
+
+    /// The gap of an unproven scattered result: a faulted witness
+    /// (a span truncated at its cap, or an unreadable name), else
+    /// the section and dynamic-segment views disagreeing, so the
+    /// section-driven miss cannot clear as a negative.
+    fn scattered_gap(&self) -> String {
+        let file_len = self.file_len;
+        if self.inspected.witness_fault {
+            format!(
+                "scattered proof only: the exports witness is incomplete for {file_len} bytes; exports past the fetched ranges are unproven"
+            )
+        } else {
+            format!(
+                "scattered proof only: the section and dynamic-segment views disagree for {file_len} bytes; exports are unproven"
+            )
+        }
     }
 }
 
@@ -439,6 +473,11 @@ impl BoundedInspection {
 /// their named reasons before any large retention. Read errors keep
 /// their precedence over parse errors, exactly as on the whole-file
 /// path. Never a mapping, for the same reason as the whole-file path.
+/// An unproven over-cap prefix — tables past the retention, like a
+/// section table at end-of-file — falls back to
+/// [`inspect_scattered_with_reader`], which proves from ranged reads
+/// instead of refusing; a complete read never dispatches (every byte
+/// is already held, so a second pass could only repeat the verdict).
 #[cfg(feature = "identify")]
 pub fn inspect_file_with_reader_bounded(
     file: &std::fs::File,
@@ -463,7 +502,7 @@ pub fn inspect_file_with_reader_bounded(
     let (bounds, _) = read_table_bounds_with(|bytes, offset| reader(file, bytes, offset), file_len);
     bounds?;
     let (data, digest, grew) =
-        match read_object_bytes_capped(file, reader, MAX_BOUNDED_PROOF_BYTES)? {
+        match read_object_bytes_capped(file, &mut reader, MAX_BOUNDED_PROOF_BYTES)? {
             CappedRead::Complete { data, digest } => (data, Some(digest), false),
             CappedRead::OverCap { prefix } => (prefix, None, file_len <= MAX_BOUNDED_PROOF_BYTES),
         };
@@ -478,48 +517,208 @@ pub fn inspect_file_with_reader_bounded(
     } else {
         file_len
     };
-    let (object, abi) = classified_object(&data)?;
-    let executable_ranges = validated_segment_ranges(&object, validation_len)?;
+    let prefix = classified_object(&data).and_then(|(object, abi)| {
+        let executable_ranges = validated_segment_ranges(&object, validation_len)?;
+        Ok((object, abi, executable_ranges))
+    });
+    match prefix {
+        Ok((object, abi, executable_ranges)) => {
+            let walk = if wanted.is_empty() {
+                ExportWalk::default()
+            } else {
+                exports_matching_in_object(&object, wanted)
+            };
+            let exports_authoritative = exports_proof_within_prefix(&data) && !walk.witness_fault;
+            let retained = data.len() as u64;
+            let identity = if complete {
+                let sha256 = hex(&digest.expect("a complete read streams its digest"));
+                identify_parsed_object(&object, &sha256)
+            } else {
+                let note = if grew {
+                    format!(
+                        "prefix proof only: file grew past the {MAX_BOUNDED_PROOF_BYTES}-byte retention during the read; identity unproven"
+                    )
+                } else {
+                    format!(
+                        "prefix proof only: {retained} of {file_len} bytes retained; identity unproven"
+                    )
+                };
+                ObjectIdentity {
+                    kind: IdentityKind::Unavailable,
+                    value: None,
+                    sha256: None,
+                    reusable: false,
+                    note: Some(note),
+                }
+            };
+            let prefix = BoundedInspection {
+                inspected: InspectedObject {
+                    identity,
+                    executable_ranges,
+                    abi,
+                    exports: walk.exports,
+                    getter_present: walk.getter_present,
+                    witness_fault: walk.witness_fault,
+                    function_starts: function_starts_in_object(&object),
+                },
+                exports_authoritative,
+                file_len,
+                grew,
+                scattered: false,
+                scattered_attempt: None,
+            };
+            // A complete read holds every byte, so a second pass over
+            // the same bytes could only repeat the verdict (the ranged
+            // walks mirror the contiguous ones); an authoritative
+            // prefix already proves. Only an unproven over-cap prefix
+            // — tables past the retention — earns the scattered pass.
+            if complete || prefix.exports_authoritative {
+                return Ok(prefix);
+            }
+            Ok(finish_with_scattered(
+                file, reader, wanted, file_len, prefix,
+            ))
+        }
+        Err(prefix_reason) => {
+            // A complete read that will not parse is corrupt, not
+            // scattered: every byte is held and the parser refused
+            // them. Past the retention the parser may simply be
+            // missing tables, so the scattered pass gets its chance:
+            // when it examines the file its verdict and gap replace
+            // the prefix refusal (found exports are sound positives
+            // that a refusal must not drop); only when both refuse
+            // do both reasons join the refusal.
+            if complete {
+                return Err(prefix_reason);
+            }
+            match inspect_scattered_with_reader(file, reader, wanted, file_len) {
+                Ok(scattered) => Ok(scattered),
+                Err(reason) => Err(format!(
+                    "{prefix_reason}; scattered proof unproven: {reason}"
+                )),
+            }
+        }
+    }
+}
+
+/// The scattered counterpart of [`inspect_file_with_reader_bounded`]:
+/// the same exports verdicts from positioned reads at the tables'
+/// offsets instead of a leading prefix. Proves past any file offset:
+/// every fetched range is length-capped (program table 64 KiB,
+/// section table 1 MiB, dynamic segment 1 MiB, each symbol/string
+/// span 64 MiB), so an offset never sizes retention, and a
+/// size/timestamp pin brackets the fetch — a file that moves under
+/// it refuses as torn by name instead of mixing generations. The
+/// exports-authority rule mirrors the prefix proof exactly (agreement
+/// with `PT_DYNAMIC` when one is present, else the certain negative);
+/// found exports stay sound positives from real bytes either way.
+/// Identity stays unavailable — ranges prove exports, not the
+/// file's bytes — and function starts report empty (unproven past
+/// the retention, named in the identity note). `file_len` is the
+/// dispatching message length. Read errors refuse; hash-agreement
+/// reads doubt on any failure.
+#[cfg(feature = "identify")]
+pub fn inspect_scattered_with_reader(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    wanted: &[&str],
+    file_len: u64,
+) -> Result<BoundedInspection, String> {
+    use std::cell::RefCell;
+    let reader = RefCell::new(reader);
+    let ranged = fetch_ranged_elf(file, |file, bytes, offset| {
+        reader.borrow_mut()(file, bytes, offset)
+    })?;
     let walk = if wanted.is_empty() {
         ExportWalk::default()
     } else {
-        exports_matching_in_object(&object, wanted)
+        ranged_export_walk(&ranged, wanted)
     };
-    let exports_authoritative = exports_proof_within_prefix(&data) && !walk.witness_fault;
-    let retained = data.len() as u64;
-    let identity = if complete {
-        let sha256 = hex(&digest.expect("a complete read streams its digest"));
-        identify_parsed_object(&object, &sha256)
-    } else {
-        let note = if grew {
-            format!(
-                "prefix proof only: file grew past the {MAX_BOUNDED_PROOF_BYTES}-byte retention during the read; identity unproven"
-            )
-        } else {
-            format!("prefix proof only: {retained} of {file_len} bytes retained; identity unproven")
-        };
-        ObjectIdentity {
-            kind: IdentityKind::Unavailable,
-            value: None,
-            sha256: None,
-            reusable: false,
-            note: Some(note),
+    // Hash-agreement reads: the agreement logic asks for tiny fixed
+    // sizes (4 to 16 bytes); clamp defensively so a length still
+    // cannot size a buffer, loop over short reads, retry interrupts,
+    // and doubt on any failure.
+    let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
+        let len = len.min(64);
+        let mut bytes = vec![0u8; len];
+        let mut done = 0usize;
+        while done < len {
+            match reader.borrow_mut()(file, &mut bytes[done..], offset.saturating_add(done as u64))
+            {
+                Ok(0) => break,
+                Ok(read) => done = done.saturating_add(read.min(len - done)),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
         }
+        bytes.truncate(done);
+        Some(bytes)
     };
+    let agree = ranged_dynamic_agreement(&ranged, &read_at);
+    // The authority mirror of the prefix proof: truncated spans and
+    // faulted walks doubt; without a symbol table, or with one but
+    // no dynamic segment, the loader resolves nothing further, so a
+    // clean miss is a certain negative; otherwise the section view
+    // must agree with the dynamic-segment view.
+    let whole = !matches!(ranged.dynsym_table, RangedTable::Truncated)
+        && !matches!(ranged.dynstr_table, RangedTable::Truncated);
+    let dynsym_present = !matches!(ranged.dynsym_table, RangedTable::Absent);
+    let exports_authoritative = if !whole || walk.witness_fault {
+        false
+    } else if !dynsym_present || !ranged.has_dynamic_segment {
+        true
+    } else {
+        agree
+    };
+    let note = format!(
+        "scattered proof: exports proven from ranged reads past the {MAX_BOUNDED_PROOF_BYTES}-byte retention; identity and function starts unproven"
+    );
     Ok(BoundedInspection {
         inspected: InspectedObject {
-            identity,
-            executable_ranges,
-            abi,
+            identity: ObjectIdentity {
+                kind: IdentityKind::Unavailable,
+                value: None,
+                sha256: None,
+                reusable: false,
+                note: Some(note),
+            },
+            executable_ranges: ranged.executable_ranges,
+            abi: ranged.abi,
             exports: walk.exports,
             getter_present: walk.getter_present,
             witness_fault: walk.witness_fault,
-            function_starts: function_starts_in_object(&object),
+            function_starts: Vec::new(),
         },
         exports_authoritative,
         file_len,
-        grew,
+        grew: false,
+        scattered: true,
+        scattered_attempt: None,
     })
+}
+
+/// Runs the scattered fallback for an unproven over-cap prefix: an
+/// authoritative scattered proof replaces the prefix, otherwise the
+/// prefix stands with the attempt named.
+#[cfg(feature = "identify")]
+fn finish_with_scattered(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    wanted: &[&str],
+    file_len: u64,
+    prefix: BoundedInspection,
+) -> BoundedInspection {
+    match inspect_scattered_with_reader(file, reader, wanted, file_len) {
+        Ok(scattered) if scattered.exports_authoritative => scattered,
+        Ok(scattered) => BoundedInspection {
+            scattered_attempt: scattered.partial_reason(),
+            ..prefix
+        },
+        Err(reason) => BoundedInspection {
+            scattered_attempt: Some(reason),
+            ..prefix
+        },
+    }
 }
 
 #[cfg(feature = "identify")]

@@ -35,3 +35,7 @@ required-features = ["identify"]
 [[test]]
 name = "elf"
 required-features = ["identify"]
+
+[[test]]
+name = "scattered"
+required-features = ["identify"]

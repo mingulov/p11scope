@@ -12,8 +12,9 @@
 //! UTF-8 names, first containing segment in program order); the
 //! agreement tests prove the mirror against the contiguous path.
 
-// The scattered dispatch wires this module up; until then the core
-// is exercised by its unit tests only.
+// The scattered exports dispatch wires the fetch, the export walk
+// and the agreement up; the defined-side walkers and the snapshot
+// fields stay unit-tested until the defined-side dispatch lands.
 #![allow(dead_code)]
 
 use crate::elf::{
@@ -78,6 +79,10 @@ pub(crate) struct RangedElf {
     pub loads: Vec<RangedLoad>,
     pub sections: Vec<RangedSection>,
     pub dynamic_bytes: Vec<u8>,
+    /// A `PT_DYNAMIC` segment is present (even an empty one): the
+    /// exports-authority mirror keys on presence, exactly like the
+    /// contiguous proof, not on fetched bytes.
+    pub has_dynamic_segment: bool,
     pub dynsym: Vec<u8>,
     pub dynsym_span: (u64, u64),
     pub dynsym_table: RangedTable,
@@ -461,6 +466,7 @@ pub(crate) fn fetch_ranged_elf(
         loads,
         sections,
         dynamic_bytes,
+        has_dynamic_segment: dynamic_range.is_some(),
         dynsym,
         dynsym_span,
         dynsym_table,

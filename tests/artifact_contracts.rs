@@ -16335,7 +16335,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused",
+            "### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused (fixed in 0.8.0)",
         ],
         evidence: "KI-41 time-namespace refusals",
     },
@@ -16350,7 +16350,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "On kernels built without time namespaces (`CONFIG_TIME_NS` off), freed loader-arm slots are not reused, so v0.7.1's limit of 256 arms per capture still applies there. Every first live per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound those callers.",
+            "On kernels built without time namespaces (`CONFIG_TIME_NS` off), freed loader-arm slots were not reused, so v0.7.1's limit of 256 arms per capture still applied there. Every first live per-caller binding was refused as `clocks_incomparable`; v0.7.1 bound those callers. Fixed in 0.8.0: absent time-namespace files compare as one shared clock origin, so freed slots are reused and native per-caller binding succeeds.",
         ],
         evidence: "KI-41 time-namespace refusals",
     },
@@ -16364,7 +16364,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-42\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: the binding refusal is new in v0.7.2. Planned fix: 0.9.0."],
+        parts: &["Since: the binding refusal is new in v0.7.2. Fixed in 0.8.0."],
         evidence: "KI-41 time-namespace refusals",
     },
     // docs/known-limitations.md:481-481 [anchor]
@@ -16391,7 +16391,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row",
+            "### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row (fixed in 0.8.0)",
         ],
         evidence: "KI-42 deferred re-arm PARTIAL",
     },
@@ -16406,7 +16406,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "When a deferred loader re-arm loses its process generation before the retry lands, the observer files the permanent `no unique attached loader context` PARTIAL row instead of retrying. The row is named; the run stays PARTIAL with exact counts for what was observed.",
+            "When a deferred loader re-arm lost its process generation before the retry landed, the observer filed the permanent `no unique attached loader context` PARTIAL row instead of retrying. Fixed in 0.8.0: the re-arm is re-stamped and retried on the next pass; the permanent row is filed only when the exit already accounts for the loss, in which case no retry could attach. The row stays named; counts stay exact for what was observed.",
         ],
         evidence: "KI-42 deferred re-arm PARTIAL",
     },
@@ -16420,7 +16420,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-43\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new in v0.7.2. Planned fix: 0.9.0."],
+        parts: &["Since: new in v0.7.2. Fixed in 0.8.0."],
         evidence: "KI-42 deferred re-arm PARTIAL",
     },
     // docs/known-limitations.md:488-488 [anchor]
@@ -17072,7 +17072,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 0,
         parts: &[
-            "`trace` rose to about 1.13 GB once more at the end, while it wrote its output. Twenty-minute captures on a 3-vCPU VM reached 650 to 720 MB. Whether and how fast it grew depended on the host and on the callers' binaries: on the same 5-vCPU VM, callers built as non-PIE executables kept the observer at 110 to 330 MB. v0.6.0 behaves the pre-fix way. Plan for about 400 MB of observer memory for a quarter-hour system-wide capture on a busy host; `--pid`, cgroup and `run` captures of a quiet scope stay far below that. Since 0.7.2 the inventory observer bounds the caller rows it retains on long captures: exited callers fold into per-module `departed_use` aggregates instead of holding their rows open. This stops caller churn itself from filling the caller budget, but it does not make observer memory constant. Memory still grows slowly on long, busy system-wide captures; the rate depends on the host and workload, and shows in the observer's peak memory. A tighter bound is planned for 0.8.0.",
+            "`trace` rose to about 1.13 GB once more at the end, while it wrote its output. Twenty-minute captures on a 3-vCPU VM reached 650 to 720 MB. Whether and how fast it grew depended on the host and on the callers' binaries: on the same 5-vCPU VM, callers built as non-PIE executables kept the observer at 110 to 330 MB. v0.6.0 behaves the pre-fix way. Plan for about 400 MB of observer memory for a quarter-hour system-wide capture on a busy host; `--pid`, cgroup and `run` captures of a quiet scope stay far below that. Since 0.7.2 the inventory observer bounds the caller rows it retains on long captures: exited callers fold into per-module `departed_use` aggregates instead of holding their rows open. This stops caller churn itself from filling the caller budget, but it does not make observer memory constant. Memory still grows slowly on long, busy system-wide captures; the rate depends on the host and workload, and shows in the observer's peak memory. A tighter bound is planned for a later release.",
         ],
         evidence: "0.7.0 memory paragraph",
     },
@@ -28152,12 +28152,17 @@ fn owner_ledger_flags_planted_bypass_samples() {
 /// KI-41: the claim registry must carry the corrected split (v0.7.1 never
 /// recycled loader slots on kernels without time namespaces; it did bind
 /// native per-caller shapes), matching the known-limitations prose.
+/// KI-41 is fixed in 0.8.0, so the prose states the past-tense split plus
+/// the fix sentence.
 #[test]
 fn ki41_registry_matches_corrected_split() {
     let kl = read("docs/known-limitations.md");
     assert!(
-        kl.contains("freed loader-arm slots are not reused"),
-        "KI-41 docs must state freed slots are not reused"
+        kl.contains("freed loader-arm slots were not reused")
+            && kl.contains(
+                "Fixed in 0.8.0: absent time-namespace files compare as one shared clock origin"
+            ),
+        "KI-41 docs must state the fixed split (slots were not reused; absent files compare)"
     );
     let reg = read("scripts/claim-attribution.json");
     assert!(

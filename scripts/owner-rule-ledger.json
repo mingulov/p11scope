@@ -135,21 +135,21 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 51,
+   "line": 55,
    "triggers": [
     "run",
     "idle",
     "--module"
    ],
-   "sentence": "- Every Chromium signing capture still reports the gap cause `discovery_truncated` and reads PARTIAL, idle or loaded (10/10 idle; 10/10 and 5/5 loaded); Firefox runs without `--module` report it in about 1 run in 8 under heavy CPU load, not seen idle.",
-   "sha256": "358152b86b522d2a9b148f4d4c4614454ae583f36264f5282d595b09551e18c0",
+   "sentence": "- Every Chromium client-certificate signing capture still reports the gap cause `discovery_truncated` and reads PARTIAL, idle or loaded (10/10 idle; 10/10 and 5/5 loaded); Firefox runs without `--module` report it in about 1 run in 8 under heavy CPU load, not seen idle.",
+   "sha256": "ca95e44c3cdfdf4f399e83da4298c47174d05db9682ff05cc53d3dd99a9adfe6",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1
   },
   {
    "file": "CHANGELOG.md",
-   "line": 74,
+   "line": 79,
    "triggers": [
     "run"
    ],
@@ -161,7 +161,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 74,
+   "line": 79,
    "triggers": [
     "run"
    ],
@@ -173,7 +173,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 74,
+   "line": 79,
    "triggers": [
     "--module"
    ],
@@ -185,7 +185,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 74,
+   "line": 79,
    "triggers": [
     "run"
    ],
@@ -197,7 +197,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 74,
+   "line": 79,
    "triggers": [
     "--pid",
     "run"
@@ -210,7 +210,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 112,
+   "line": 117,
    "triggers": [
     "run",
     "idle",
@@ -224,7 +224,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 162,
+   "line": 167,
    "triggers": [
     "run"
    ],
@@ -236,7 +236,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 228,
+   "line": 233,
    "triggers": [
     "run",
     "narrow"
@@ -249,7 +249,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 228,
+   "line": 233,
    "triggers": [
     "fewer"
    ],
@@ -261,7 +261,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 228,
+   "line": 233,
    "triggers": [
     "--pid"
    ],
@@ -273,7 +273,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 228,
+   "line": 233,
    "triggers": [
     "run"
    ],
@@ -285,7 +285,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 228,
+   "line": 233,
    "triggers": [
     "fewer"
    ],
@@ -297,7 +297,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 356,
+   "line": 361,
    "triggers": [
     "--cgroup"
    ],
@@ -309,7 +309,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 356,
+   "line": 361,
    "triggers": [
     "run"
    ],
@@ -321,7 +321,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "run"
    ],
@@ -333,7 +333,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "overlap"
    ],
@@ -345,7 +345,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "run"
    ],
@@ -357,7 +357,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "run"
    ],
@@ -369,7 +369,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "run"
    ],
@@ -381,7 +381,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "run"
    ],
@@ -393,7 +393,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "quiet"
    ],
@@ -405,7 +405,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 411,
+   "line": 416,
    "triggers": [
     "run"
    ],
@@ -417,7 +417,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "run"
    ],
@@ -429,7 +429,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "run"
    ],
@@ -441,7 +441,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "run"
    ],
@@ -453,7 +453,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "run"
    ],
@@ -465,7 +465,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "run"
    ],
@@ -477,7 +477,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "run"
    ],
@@ -489,7 +489,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "--cgroup"
    ],
@@ -501,7 +501,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "overlap"
    ],
@@ -513,7 +513,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 666,
+   "line": 671,
    "triggers": [
     "--cgroup"
    ],
@@ -525,7 +525,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 714,
+   "line": 719,
    "triggers": [
     "run"
    ],
@@ -537,7 +537,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 737,
+   "line": 742,
    "triggers": [
     "narrow",
     "--module"
@@ -550,7 +550,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 737,
+   "line": 742,
    "triggers": [
     "run"
    ],
@@ -562,7 +562,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 737,
+   "line": 742,
    "triggers": [
     "run"
    ],
@@ -574,7 +574,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 737,
+   "line": 742,
    "triggers": [
     "run"
    ],
@@ -586,7 +586,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 737,
+   "line": 742,
    "triggers": [
     "run"
    ],
@@ -598,7 +598,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "--pid",
     "run"
@@ -611,7 +611,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "--pid"
    ],
@@ -623,7 +623,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "--module"
    ],
@@ -635,7 +635,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "quiet"
    ],
@@ -647,7 +647,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "run"
    ],
@@ -659,7 +659,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "quiet"
    ],
@@ -671,7 +671,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "concurrency"
    ],
@@ -683,7 +683,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "--pid"
    ],
@@ -695,7 +695,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 803,
+   "line": 808,
    "triggers": [
     "run"
    ],
@@ -707,7 +707,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1000,
+   "line": 1005,
    "triggers": [
     "--pid",
     "run"
@@ -720,7 +720,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1000,
+   "line": 1005,
    "triggers": [
     "--cgroup"
    ],
@@ -732,7 +732,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1000,
+   "line": 1005,
    "triggers": [
     "run"
    ],
@@ -744,7 +744,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1052,
+   "line": 1057,
    "triggers": [
     "run"
    ],
@@ -756,7 +756,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1052,
+   "line": 1057,
    "triggers": [
     "run"
    ],
@@ -768,7 +768,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1052,
+   "line": 1057,
    "triggers": [
     "run"
    ],
@@ -780,7 +780,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1052,
+   "line": 1057,
    "triggers": [
     "run"
    ],
@@ -792,7 +792,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1052,
+   "line": 1057,
    "triggers": [
     "run"
    ],
@@ -804,7 +804,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1052,
+   "line": 1057,
    "triggers": [
     "--cgroup",
     "run"
@@ -817,7 +817,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1052,
+   "line": 1057,
    "triggers": [
     "quiet"
    ],
@@ -829,7 +829,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1124,
+   "line": 1129,
    "triggers": [
     "--pid",
     "run"
@@ -842,7 +842,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1124,
+   "line": 1129,
    "triggers": [
     "--pid"
    ],
@@ -854,7 +854,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1124,
+   "line": 1129,
    "triggers": [
     "run"
    ],
@@ -866,7 +866,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1124,
+   "line": 1129,
    "triggers": [
     "--cgroup"
    ],
@@ -878,7 +878,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1124,
+   "line": 1129,
    "triggers": [
     "run"
    ],
@@ -890,7 +890,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1124,
+   "line": 1129,
    "triggers": [
     "--cgroup",
     "quiet"
@@ -903,7 +903,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1124,
+   "line": 1129,
    "triggers": [
     "narrow"
    ],
@@ -915,7 +915,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -928,7 +928,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -940,7 +940,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -952,7 +952,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -964,7 +964,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "--cgroup"
    ],
@@ -976,7 +976,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -988,7 +988,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -1000,7 +1000,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -1012,7 +1012,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "concurrency"
    ],
@@ -1024,7 +1024,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -1036,7 +1036,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -1048,7 +1048,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1245,
+   "line": 1250,
    "triggers": [
     "run"
    ],
@@ -1060,7 +1060,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1351,
+   "line": 1356,
    "triggers": [
     "--cgroup"
    ],
@@ -1072,7 +1072,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1351,
+   "line": 1356,
    "triggers": [
     "run",
     "idle"
@@ -1085,7 +1085,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1351,
+   "line": 1356,
    "triggers": [
     "--pid",
     "run"
@@ -1098,7 +1098,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1427,
+   "line": 1432,
    "triggers": [
     "run"
    ],
@@ -1110,7 +1110,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1427,
+   "line": 1432,
    "triggers": [
     "run"
    ],
@@ -1122,7 +1122,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1468,
+   "line": 1473,
    "triggers": [
     "run"
    ],
@@ -1134,7 +1134,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1485,
+   "line": 1490,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -1148,7 +1148,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1485,
+   "line": 1490,
    "triggers": [
     "run"
    ],
@@ -1160,7 +1160,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1485,
+   "line": 1490,
    "triggers": [
     "run",
     "quiet"
@@ -1173,7 +1173,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1485,
+   "line": 1490,
    "triggers": [
     "run",
     "--module"
@@ -1186,7 +1186,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1485,
+   "line": 1490,
    "triggers": [
     "run"
    ],
@@ -1198,7 +1198,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1579,
+   "line": 1584,
    "triggers": [
     "run"
    ],
@@ -1210,7 +1210,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1589,
+   "line": 1594,
    "triggers": [
     "--pid"
    ],
@@ -1222,7 +1222,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1589,
+   "line": 1594,
    "triggers": [
     "run"
    ],
@@ -1234,7 +1234,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1589,
+   "line": 1594,
    "triggers": [
     "quiet"
    ],
@@ -1246,7 +1246,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "run"
    ],
@@ -1258,7 +1258,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "run",
     "quiet"
@@ -1271,7 +1271,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "run"
    ],
@@ -1283,7 +1283,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "--module"
    ],
@@ -1295,7 +1295,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "run"
    ],
@@ -1307,7 +1307,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "quiet"
    ],
@@ -1319,7 +1319,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "run"
    ],
@@ -1331,7 +1331,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1640,
+   "line": 1645,
    "triggers": [
     "--pid",
     "--module"
@@ -1344,7 +1344,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1716,
+   "line": 1721,
    "triggers": [
     "--pid"
    ],
@@ -1356,7 +1356,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1716,
+   "line": 1721,
    "triggers": [
     "--pid"
    ],
@@ -1368,7 +1368,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1716,
+   "line": 1721,
    "triggers": [
     "run"
    ],
@@ -1380,7 +1380,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1716,
+   "line": 1721,
    "triggers": [
     "--cgroup"
    ],
@@ -1392,7 +1392,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1716,
+   "line": 1721,
    "triggers": [
     "--pid",
     "run"
@@ -1405,7 +1405,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1768,
+   "line": 1773,
    "triggers": [
     "--pid",
     "quiet"
@@ -1418,7 +1418,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1768,
+   "line": 1773,
    "triggers": [
     "--pid",
     "run"
@@ -1431,7 +1431,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1845,
+   "line": 1850,
    "triggers": [
     "run"
    ],
@@ -1443,7 +1443,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1895,
+   "line": 1900,
    "triggers": [
     "run"
    ],
@@ -1455,7 +1455,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1895,
+   "line": 1900,
    "triggers": [
     "run"
    ],
@@ -1467,7 +1467,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1977,
+   "line": 1982,
    "triggers": [
     "--cgroup"
    ],
@@ -1479,7 +1479,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1994,
+   "line": 1999,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -1492,7 +1492,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1994,
+   "line": 1999,
    "triggers": [
     "--cgroup"
    ],
@@ -1504,7 +1504,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1994,
+   "line": 1999,
    "triggers": [
     "--pid"
    ],
@@ -1516,7 +1516,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1994,
+   "line": 1999,
    "triggers": [
     "quiet"
    ],
@@ -1528,7 +1528,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2069,
+   "line": 2074,
    "triggers": [
     "run"
    ],
@@ -1540,7 +1540,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2093,
+   "line": 2098,
    "triggers": [
     "run"
    ],
@@ -1552,7 +1552,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2104,
+   "line": 2109,
    "triggers": [
     "--cgroup"
    ],
@@ -1564,7 +1564,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2111,
+   "line": 2116,
    "triggers": [
     "quiet"
    ],
@@ -1576,7 +1576,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2119,
+   "line": 2124,
    "triggers": [
     "--module"
    ],
@@ -1588,7 +1588,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2166,
+   "line": 2171,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -1601,7 +1601,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2206,
+   "line": 2211,
    "triggers": [
     "quiet"
    ],
@@ -1613,7 +1613,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2206,
+   "line": 2211,
    "triggers": [
     "run"
    ],
@@ -1625,7 +1625,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2227,
+   "line": 2232,
    "triggers": [
     "--pid"
    ],
@@ -1637,7 +1637,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2227,
+   "line": 2232,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -1649,7 +1649,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2227,
+   "line": 2232,
    "triggers": [
     "concurrency"
    ],
@@ -1661,7 +1661,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2227,
+   "line": 2232,
    "triggers": [
     "--pid"
    ],
@@ -1673,7 +1673,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2310,
+   "line": 2315,
    "triggers": [
     "quiet"
    ],
@@ -1685,7 +1685,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2310,
+   "line": 2315,
    "triggers": [
     "--pid"
    ],
@@ -1697,7 +1697,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2310,
+   "line": 2315,
    "triggers": [
     "run"
    ],
@@ -1709,7 +1709,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2310,
+   "line": 2315,
    "triggers": [
     "--pid"
    ],
@@ -1721,7 +1721,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2356,
+   "line": 2361,
    "triggers": [
     "overlap"
    ],
@@ -1733,7 +1733,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2356,
+   "line": 2361,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -1747,7 +1747,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2398,
+   "line": 2403,
    "triggers": [
     "--pid"
    ],
@@ -1759,7 +1759,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2445,
+   "line": 2450,
    "triggers": [
     "--pid"
    ],
@@ -1771,7 +1771,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2445,
+   "line": 2450,
    "triggers": [
     "--pid"
    ],
@@ -1783,7 +1783,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2496,
+   "line": 2501,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -1796,7 +1796,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2496,
+   "line": 2501,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -1809,7 +1809,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2496,
+   "line": 2501,
    "triggers": [
     "--pid"
    ],
@@ -1821,7 +1821,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2496,
+   "line": 2501,
    "triggers": [
     "run"
    ],
@@ -1833,7 +1833,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2496,
+   "line": 2501,
    "triggers": [
     "--module"
    ],
@@ -1845,7 +1845,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2600,
+   "line": 2605,
    "triggers": [
     "run"
    ],
@@ -1857,7 +1857,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2611,
+   "line": 2616,
    "triggers": [
     "--cgroup"
    ],
@@ -1869,7 +1869,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2611,
+   "line": 2616,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -1882,7 +1882,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2611,
+   "line": 2616,
    "triggers": [
     "--cgroup"
    ],
@@ -1894,7 +1894,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2677,
+   "line": 2682,
    "triggers": [
     "--pid",
     "run"
@@ -1907,7 +1907,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2677,
+   "line": 2682,
    "triggers": [
     "--cgroup"
    ],
@@ -1919,7 +1919,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2677,
+   "line": 2682,
    "triggers": [
     "--cgroup",
     "--module"
@@ -1932,7 +1932,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2677,
+   "line": 2682,
    "triggers": [
     "--pid"
    ],
@@ -1944,7 +1944,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2677,
+   "line": 2682,
    "triggers": [
     "--pid",
     "run",
@@ -1958,7 +1958,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2677,
+   "line": 2682,
    "triggers": [
     "run"
    ],
@@ -1970,7 +1970,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "run"
    ],
@@ -1982,7 +1982,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "run"
    ],
@@ -1994,7 +1994,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "--pid"
    ],
@@ -2006,7 +2006,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "--cgroup"
    ],
@@ -2018,7 +2018,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "--cgroup",
     "--module"
@@ -2031,7 +2031,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "--pid",
     "run"
@@ -2044,7 +2044,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "run"
    ],
@@ -2056,7 +2056,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "idle"
    ],
@@ -2068,7 +2068,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "run"
    ],
@@ -2080,7 +2080,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2736,
+   "line": 2741,
    "triggers": [
     "--cgroup"
    ],
@@ -2092,7 +2092,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2879,
+   "line": 2884,
    "triggers": [
     "--pid",
     "run"
@@ -2105,7 +2105,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2879,
+   "line": 2884,
    "triggers": [
     "run"
    ],
@@ -3528,8 +3528,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "Separately, when a gone member's pid is reused, a queue-full consumed refresh can be filed as unfinished instead of the dropped-work row; the run still reads PARTIAL with a named row.",
-   "sha256": "748b89eaa5002c8e3abe25a906126b4b0839113e93e1a8d0f1a85a2c3354325f",
+   "sentence": "The run still reads PARTIAL with a named row.",
+   "sha256": "2b038ec1c3120b34659c96c5f078b4a8bee81752a3c440f2ac47470d65bb7bea",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1
@@ -3674,18 +3674,6 @@
    ],
    "sentence": "<a id=\"ki-39\"></a> ### KI-39: An `inventory --system` run can end PARTIAL when processes exit before discovery finishes",
    "sha256": "5e2d83dc1a4792b35c11d60349327776f384ef99c3d49f02c874b6abeb177bf1",
-   "category": "known-issue-fact",
-   "reason": "states or evidences a known limitation",
-   "count": 1
-  },
-  {
-   "file": "docs/known-limitations.md",
-   "line": 513,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The row is named; the run stays PARTIAL with exact counts for what was observed.",
-   "sha256": "03127a4973d02aba6528c1b7ef6a1a5dd11046b93e5c6b5dec18eb2f7ce6ec21",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1
@@ -7839,21 +7827,21 @@
    "triggers": [
     "run"
    ],
-   "sentence": "- Discovery and attach fixes in rare paths: refresh retries and eviction follow the owning process generation across PID reuse (retried scans defer while the generation is reachable and file loss once it is proved ended; past the exit-order bound the run reads PARTIAL instead of guessing), deferred provider attaches re-arm after losing their generation unless the exit already accounts for it, pause/resume keeps exit-order bookkeeping, and kernels without time namespaces compare clocks instead of reading unknown.",
-   "sha256": "15203973545dc4314edc42ab089ddea96817e898dcdb6f6da67fae4dd9fdadb0",
+   "sentence": "- Discovery and attach fixes in rare paths: refresh retries and eviction follow the owning process generation across PID reuse (retried scans defer while the generation is reachable and file loss once it is proved ended, fixing the refresh-loss half of [KI-20](../known-limitations.md#ki-20); past the exit-order bound the run reads PARTIAL instead of guessing), deferred provider attaches re-arm after losing their generation unless the exit already accounts for it (retiring [KI-42](../known-limitations.md#ki-42)), pause/resume keeps exit-order bookkeeping, and kernels without time namespaces compare clocks instead of reading unknown (retiring [KI-41](../known-limitations.md#ki-41)).",
+   "sha256": "216302a487b7ffb81efb5140e19bcbeb25545c8485a6b3445871b56d4c4b4ca0",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
   },
   {
    "file": "docs/releases/v0.8.0.md",
-   "line": 47,
+   "line": 51,
    "triggers": [
     "idle",
     "--module"
    ],
-   "sentence": "- [KI-49](../known-limitations.md#ki-49): every Chromium signing capture reports `discovery_truncated` (10/10 idle; 10/10 and 5/5 loaded); about 1 in 8 Firefox runs without `--module` does too, under heavy CPU load, not seen idle.",
-   "sha256": "36f4a67b2b160c4a7ccfaa88232420f3e55bb9835741654dfc5dfdabd5096f33",
+   "sentence": "- [KI-49](../known-limitations.md#ki-49): every Chromium client-certificate signing capture reports `discovery_truncated` (10/10 idle; 10/10 and 5/5 loaded); about 1 in 8 Firefox runs without `--module` does too, under heavy CPU load, not seen idle.",
+   "sha256": "4e4a4b13e74a92c5877fc535da0fa2ad3f5f05a3c9a4fd51fc190496314c058a",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1

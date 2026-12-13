@@ -1230,6 +1230,10 @@ impl ElfSnapshot {
     }
 
     pub fn exports_matching(&self, wanted: &[&str]) -> Result<Vec<(String, u64)>, String> {
+        Ok(self.exports_matching_walked(wanted)?.exports)
+    }
+
+    fn exports_matching_walked(&self, wanted: &[&str]) -> Result<ExportWalk, String> {
         // The bytes were validated at construction, so the shared validation
         // always passes here; the walk still goes through the one entry.
         // Ranges re-validate against the construction length (the whole
@@ -1238,7 +1242,7 @@ impl ElfSnapshot {
         // refusing ranges the constructor admitted.
         let (object, _) = classified_object(&self.data)?;
         let _ = validated_segment_ranges(&object, self.validated_len)?;
-        Ok(exports_matching_in_object(&object, wanted).exports)
+        Ok(exports_matching_in_object(&object, wanted))
     }
 
     pub fn raw_scan_facts(&self, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
@@ -2107,13 +2111,17 @@ pub fn exports_matching(
 /// [`exports_matching`] that retains at most [`MAX_BOUNDED_PROOF_BYTES`].
 /// Returns the matches plus whether the answer is authoritative: under
 /// `false` a miss is unproven, never a negative, while found matches
-/// stay sound positives from real bytes. Never a mapping.
+/// stay sound positives from real bytes. A witness fault in the walk
+/// (duplicate flood past the match cap, unreadable names, dropped
+/// definitions) clears the bit exactly as the inspection API does.
+/// Never a mapping.
 pub fn exports_matching_bounded(
     file: &std::fs::File,
     wanted: &[&str],
 ) -> Result<(Vec<(String, u64)>, bool), String> {
     let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
-    Ok((snapshot.exports_matching(wanted)?, authoritative))
+    let walk = snapshot.exports_matching_walked(wanted)?;
+    Ok((walk.exports, authoritative && !walk.witness_fault))
 }
 
 /// DT_NEEDED library names of an ELF object, in dynamic-section order.

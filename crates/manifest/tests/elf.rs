@@ -2977,6 +2977,16 @@ fn export_match_flood_stops_capped_with_witness_fault() {
         inspected.witness_fault,
         "the capped walk reports its witness incomplete through the fault bit"
     );
+    // The bounded query API folds the same fault into its authority
+    // bit: 4096 matches out of 5000 is an incomplete witness, never
+    // a complete answer.
+    let file = std::fs::File::open(&path).unwrap();
+    let (exports, authoritative) = exports_matching_bounded(&file, &["C_Sign"]).unwrap();
+    assert_eq!(exports.len(), 4096);
+    assert!(
+        !authoritative,
+        "a faulted walk is unproven through the bounded API too"
+    );
 }
 
 /// Entries of the first SHT_DYNAMIC before its terminating null, plus

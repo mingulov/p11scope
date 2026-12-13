@@ -44,6 +44,8 @@ impl RetiringInventory {
             control_error: None,
             #[cfg(not(feature = "stub-object-attributes"))]
             scrub: InfoScrubPhase::default(),
+            #[cfg(not(feature = "stub-object-attributes"))]
+            scrub_live: InfoScrubPhase::default(),
         };
         let counts = match mode {
             "pending" => {

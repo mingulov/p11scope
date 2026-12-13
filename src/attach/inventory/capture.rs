@@ -1341,9 +1341,9 @@ pub(crate) struct CleanupSummary {
     pub failures: Vec<String>,
     /// Links that stay owned (quarantined or failed to close).
     pub retained_links: usize,
-    /// Keymeta Task 7 (spec §17.4): the INFO_START scrub did not
-    /// prove an empty stash (retained links refused it). Explicitly
-    /// unproven, never silently dirty.
+    /// Keymeta Task 7 (spec §17.4): the INFO scrub did not prove
+    /// an empty stash and live sets (retained links refused it).
+    /// Explicitly unproven, never silently dirty.
     pub info_teardown_unproven: bool,
     /// Keymeta Task 7 (spec §17.4): the scrub phase's last concrete
     /// failure, if it transferred unproven.

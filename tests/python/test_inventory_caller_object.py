@@ -38,9 +38,10 @@ MAPS = {name: checker.map_def(*shape) for name, shape in {
     "TASK_COOKIE": (29, 4, 8, 0, 1), "COOKIE_CTL": (2, 4, 40, 1),
     "INV_BASELINE_RQ": (1, 4, 16, 1024, 129),
     "INV_BASELINE_CT": (2, 4, 56, 1),
-    # Keymeta Task 7 (spec 17.4): the info stash, ring, kind
-    # publication and evidence cells.
+    # Keymeta Task 7 (spec 17.4): the info stash, live sets, ring,
+    # kind publication and evidence cells.
     "INFO_START": (1, 16, 32, 1024),
+    "INFO_LIVE": (1, 16, 32, 1024),
     "INFO": (27, 0, 0, 64 * 1024),
     "INFO_KIND": (2, 4, 8, 1, 128),
     "INFO_EVIDENCE": (6, 4, 8, 5),

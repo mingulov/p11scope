@@ -11361,6 +11361,8 @@ fn privileged_inventory_retirement_controlled_churn() -> Result<()> {
             control_error: None,
             #[cfg(not(feature = "stub-object-attributes"))]
             scrub: InfoScrubPhase::default(),
+            #[cfg(not(feature = "stub-object-attributes"))]
+            scrub_live: InfoScrubPhase::default(),
         }
     };
     finish_owned_retirement_inner(&mut retiring, true, Duration::from_secs(100))?;
@@ -12250,8 +12252,14 @@ fn info_stop_scrubs_real_info_start_and_leaves_the_map_empty() -> Result<()> {
     let mut budget =
         super::ScrubBudget::per_poll(Instant::now() + Duration::from_secs(60), Instant::now);
     let directive = phase.poll(false, |cleared, pending| {
-        super::scrub_info_start_step_on(&mut prepared.ebpf, cleared, pending, &mut budget)
-            .map_err(|error| format!("{error:#}"))
+        super::scrub_info_map_step_on(
+            &mut prepared.ebpf,
+            "INFO_START",
+            cleared,
+            pending,
+            &mut budget,
+        )
+        .map_err(|error| format!("{error:#}"))
     });
     assert_eq!(
         directive,
@@ -12261,5 +12269,45 @@ fn info_stop_scrubs_real_info_start_and_leaves_the_map_empty() -> Result<()> {
     let table: HashMap<_, [u8; 16], [u8; 32]> =
         HashMap::try_from(prepared.ebpf.map_mut("INFO_START").context("INFO_START")?)?;
     assert_eq!(table.keys().count(), 0, "the stash scrubs empty");
+    Ok(())
+}
+
+/// The `INFO_LIVE` live sets retire beside the stash rows: the same
+/// scrub phase zero-verify-removes every live-set row on the real
+/// loaded Inventory object and leaves the map empty. FULL flavors
+/// only.
+#[test]
+#[cfg(not(feature = "stub-object-attributes"))]
+#[ignore = "root-owned BPF lane; real INFO_LIVE rows scrubbed on the loaded Inventory object"]
+fn info_stop_scrubs_real_info_live_and_leaves_the_map_empty() -> Result<()> {
+    let mut prepared =
+        PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
+    {
+        let mut table: HashMap<_, [u8; 16], [u8; 32]> =
+            HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
+        table.insert([0x33; 16], [0xc7; 32], 0)?;
+        table.insert([0x44; 16], [0xe8; 32], 0)?;
+    }
+    let mut phase = super::InfoScrubPhase::default();
+    let mut budget =
+        super::ScrubBudget::per_poll(Instant::now() + Duration::from_secs(60), Instant::now);
+    let directive = phase.poll(false, |cleared, pending| {
+        super::scrub_info_map_step_on(
+            &mut prepared.ebpf,
+            "INFO_LIVE",
+            cleared,
+            pending,
+            &mut budget,
+        )
+        .map_err(|error| format!("{error:#}"))
+    });
+    assert_eq!(
+        directive,
+        super::InfoScrubDirective::Transfer { unproven: false }
+    );
+    assert_eq!(phase.cleared, 2);
+    let table: HashMap<_, [u8; 16], [u8; 32]> =
+        HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
+    assert_eq!(table.keys().count(), 0, "the live sets scrub empty");
     Ok(())
 }

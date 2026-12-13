@@ -193,7 +193,10 @@ impl Allowlist {
     }
 
     pub fn roles(&self) -> BTreeSet<String> {
-        self.entries.iter().map(|entry| entry.role.clone()).collect()
+        self.entries
+            .iter()
+            .map(|entry| entry.role.clone())
+            .collect()
     }
 
     /// Empty records for RED controls: no allow entries, so every
@@ -212,5 +215,8 @@ fn allow_roles_cover_taxonomy() {
     let mut roles = Allowlist::load_lang("rust").roles();
     roles.extend(Allowlist::load_lang("c").roles());
     let expected: BTreeSet<String> = ALLOW_ROLES.iter().map(|role| role.to_string()).collect();
-    assert_eq!(roles, expected, "taxonomy drift: every role needs a witness");
+    assert_eq!(
+        roles, expected,
+        "taxonomy drift: every role needs a witness"
+    );
 }

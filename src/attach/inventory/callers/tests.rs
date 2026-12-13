@@ -170,6 +170,7 @@ fn map_fixture() -> BTreeMap<String, (InventoryMapKind, ExactMapMetadata)> {
     #[cfg(not(feature = "stub-object-attributes"))]
     rows.extend([
         ("INFO_START", K::Hash, MapType::Hash, 16, 32, 1024, 0),
+        ("INFO_LIVE", K::Hash, MapType::Hash, 16, 32, 1024, 0),
         (
             "INFO",
             K::RingBuf,

@@ -28,9 +28,10 @@ MAPS = {name: checker.map_def(*shape) for name, shape in {
     "THREAD_OWNER": (29, 4, 544, 0, 1), "OWNER_CTL": (2, 4, 56, 1),
     "USAGE": (2, 4, 8, 1), "USAGE_CONFIG": (2, 4, 8, 1, 128),
     "USAGE_EVIDENCE": (6, 4, 8, 3),
-    # Keymeta Task 7 (spec 17.4): the info stash, ring, kind
-    # publication and evidence cells.
+    # Keymeta Task 7 (spec 17.4): the info stash, live sets, ring,
+    # kind publication and evidence cells.
     "INFO_START": (1, 16, 32, 1024),
+    "INFO_LIVE": (1, 16, 32, 1024),
     "INFO": (27, 0, 0, 64 * 1024),
     "INFO_KIND": (2, 4, 8, 1, 128),
     "INFO_EVIDENCE": (6, 4, 8, 5),

@@ -14,7 +14,7 @@ use p11scope_ebpf_common::inventory_info::{
 };
 use p11scope_ebpf_common::object_capture::validate_target_span;
 use p11scope_ebpf_common::object_flow::{
-    InfoReturnVerdict, InfoStart, adapter_info_entry, adapter_info_return,
+    InfoLiveSet, InfoReturnVerdict, InfoStart, adapter_info_entry, adapter_info_return,
 };
 use p11scope_ebpf_common::{
     INFO_EVIDENCE_CELLS, INFO_EVIDENCE_INSERT_FAILURES, INFO_EVIDENCE_NESTED_OVERWRITES,
@@ -30,6 +30,18 @@ use p11scope_ebpf_common::{
 /// Cold in-flight calls only: 1024 rows.
 #[map]
 static INFO_START: HashMap<StartKey, InfoStart> = HashMap::with_max_entries(1024, 0);
+
+/// Per-thread live info slots (spec §17.4): the endpoints this
+/// thread has stashed, keyed by `pid_tgid` with the `slot` leg
+/// zero (the thread's set row, not a call row). The exit/exec
+/// drain replays exactly these slots: a runtime-bound sweep over
+/// the endpoint capacity costs the verifier ~400k states, while
+/// this const-depth replay costs a few hundred. Push mirrors the
+/// stash insert (undone when the insert fails); pop mirrors the
+/// return's row deletion; the drain and the stopped scrub retire
+/// the row. Cold in-flight threads only: 1024 rows.
+#[map]
+static INFO_LIVE: HashMap<StartKey, InfoLiveSet> = HashMap::with_max_entries(1024, 0);
 
 /// The dedicated INFO ring (spec §17.4): 64 KiB of cold traffic,
 /// drained in the inventory session alongside DISCOVERY.
@@ -56,29 +68,81 @@ fn bump_info_evidence(index: u32) {
     }
 }
 
-/// Exit/exec scrub: delete this thread's in-flight info rows at every
-/// admitted endpoint. The p11-kit proxy nests info calls on the same
-/// thread across endpoints, so one endpoint is not enough; the loop
-/// bound comes from the validated usage config (no config means the
-/// entry never stashed, so there is nothing to scrub). Exit-only cost,
-/// next to the mandatory owner cleanup in both roots.
-pub(super) fn scrub_info_exit(pid_tgid: u64) {
-    let capacity = super::inventory::USAGE_CONFIG
-        .get(0)
-        .copied()
-        .filter(|config| config.is_valid())
-        .map(|config| config.endpoint_capacity)
-        .unwrap_or(0);
-    let mut endpoint = 0;
-    while endpoint < capacity {
-        let key = StartKey {
-            pid_tgid,
-            slot: endpoint,
-            _pad: 0,
-        };
-        let _ = INFO_START.remove(&key);
-        endpoint += 1;
+/// The live-set row key for a thread: its `pid_tgid` with the
+/// `slot` leg zero.
+#[inline(always)]
+fn live_key(pid_tgid: u64) -> StartKey {
+    StartKey {
+        pid_tgid,
+        slot: 0,
+        _pad: 0,
     }
+}
+
+/// Record a stashed endpoint in the thread's live set. False when
+/// the set is full or the row insert fails: the caller must skip
+/// the stash and count the refusal (usage-only, never a silent
+/// leak).
+#[inline(always)]
+fn live_push(pid_tgid: u64, endpoint: u32) -> bool {
+    let key = live_key(pid_tgid);
+    // Copy-mutate-insert, never an in-place write: the row is
+    // keyed by pid_tgid and touched only in its owner thread's
+    // entry/return/exit context, so no second writer exists.
+    let mut set = INFO_LIVE
+        .get_ptr(&key)
+        .map(|row| unsafe { *row })
+        .unwrap_or_default();
+    if !set.push_slot(endpoint) {
+        return false;
+    }
+    INFO_LIVE.insert(&key, &set, 0).is_ok()
+}
+
+/// Release the thread's innermost tracked endpoint when it is the
+/// return's slot; retires the row when the set empties. Returns
+/// without touching a live ancestor when the return's entry never
+/// pushed.
+#[inline(always)]
+fn live_pop(pid_tgid: u64, endpoint: u32) {
+    let key = live_key(pid_tgid);
+    let Some(mut set) = INFO_LIVE.get_ptr(&key).map(|row| unsafe { *row }) else {
+        return;
+    };
+    set.pop_top_if(endpoint);
+    if set.is_empty() {
+        let _ = INFO_LIVE.remove(&key);
+    } else {
+        let _ = INFO_LIVE.insert(&key, &set, 0);
+    }
+}
+
+/// Exit/exec scrub: delete this thread's in-flight info rows by
+/// replaying its tracked live set, then retire the set row. The
+/// p11-kit proxy nests info calls on the same thread across
+/// endpoints, so the drain replays every pushed slot; the loop is
+/// const-bounded (a runtime-bound sweep over the endpoint capacity
+/// costs the verifier ~400k states). Exit-only cost, next to the
+/// mandatory owner cleanup in both roots.
+pub(super) fn scrub_info_exit(pid_tgid: u64) {
+    let key = live_key(pid_tgid);
+    let Some(set) = INFO_LIVE.get_ptr(&key).map(|row| unsafe { *row }) else {
+        return;
+    };
+    // Iterator replay, never indexing: a loop-carried index keeps
+    // its bounds check (and a panic path the object checker
+    // rejects).
+    for (index, slot) in set.slots.iter().enumerate() {
+        if (index as u32) < set.len {
+            let slot_key = StartKey {
+                pid_tgid,
+                slot: *slot,
+                _pad: 0,
+            };
+            let _ = INFO_START.remove(&slot_key);
+        }
+    }
+    let _ = INFO_LIVE.remove(&key);
 }
 
 struct BpfInfoReader;
@@ -187,10 +251,18 @@ fn stash_info_entry(ctx: &ProbeContext, endpoint: u32, kind: u8, layout: LinuxLa
         let _ = INFO_START.remove(&key);
         return;
     }
+    if !live_push(key.pid_tgid, endpoint) {
+        // The live set is full or its row insert failed: stay
+        // usage-only (the kind-0 precedent) rather than stashing a
+        // row the exit drain could not find.
+        bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);
+        return;
+    }
     if INFO_START.get_ptr(&key).is_some() {
         bump_info_evidence(INFO_EVIDENCE_NESTED_OVERWRITES);
     }
     if INFO_START.insert(&key, &row, 0).is_err() {
+        live_pop(key.pid_tgid, endpoint);
         bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);
     }
 }
@@ -250,7 +322,9 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
         // Out-of-scope returns never stashed (the entry refuses
         // them): delete any row silently and count nothing, so the
         // unmatched diagnostic counts only eligible calls.
-        let _ = INFO_START.remove(&key);
+        if INFO_START.remove(&key).is_ok() {
+            live_pop(pid_tgid, endpoint);
+        }
         return 0;
     }
     // Revocation authority (spec §17.4): the zero-write read-back is
@@ -260,11 +334,15 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
     // nothing — no saved-pointer read, no unmatched count.
     let live_kind = INFO_KIND.get(endpoint).copied().unwrap_or(0) as u8;
     if !info_kind_valid(live_kind) {
-        let _ = INFO_START.remove(&key);
+        if INFO_START.remove(&key).is_ok() {
+            live_pop(pid_tgid, endpoint);
+        }
         return 0;
     }
     let stash = INFO_START.get_ptr(&key).map(|row| unsafe { *row });
-    let _ = INFO_START.remove(&key);
+    if INFO_START.remove(&key).is_ok() {
+        live_pop(pid_tgid, endpoint);
+    }
     let Some(stash) = stash else {
         bump_info_evidence(INFO_EVIDENCE_UNMATCHED_RETURNS);
         return 0;

@@ -2477,10 +2477,11 @@ INVENTORY_MAPS = {name: SAFE_MAPS[name] for name in (
     "USAGE": map_def(2, 4, 8, 1),
     "USAGE_CONFIG": map_def(2, 4, 8, 1, 128),
     "USAGE_EVIDENCE": map_def(6, 4, 8, 3),
-    # Keymeta Task 7 (spec 17.4): the info stash, ring, kind
-    # publication and evidence cells. INFO_KIND rides the loader's
-    # capacity patch beside USAGE (placeholder 1 here).
+    # Keymeta Task 7 (spec 17.4): the info stash, live sets, ring,
+    # kind publication and evidence cells. INFO_KIND rides the
+    # loader's capacity patch beside USAGE (placeholder 1 here).
     "INFO_START": map_def(1, 16, 32, 1024),
+    "INFO_LIVE": map_def(1, 16, 32, 1024),
     "INFO": map_def(27, 0, 0, 64 * 1024),
     "INFO_KIND": map_def(2, 4, 8, 1, 128),
     "INFO_EVIDENCE": map_def(6, 4, 8, 5),
@@ -2669,6 +2670,7 @@ def self_test():
     assert SAFE_MAPS["PRODUCED"] == map_def(6, 4, 8, 3)
     assert INVENTORY_MAPS["PRODUCED"] == SAFE_MAPS["PRODUCED"]
     assert INVENTORY_MAPS["INFO_START"] == map_def(1, 16, 32, 1024)
+    assert INVENTORY_MAPS["INFO_LIVE"] == map_def(1, 16, 32, 1024)
     assert INVENTORY_MAPS["INFO"] == map_def(27, 0, 0, 64 * 1024)
     assert INVENTORY_MAPS["INFO_KIND"] == map_def(2, 4, 8, 1, 128)
     assert INVENTORY_MAPS["INFO_EVIDENCE"] == map_def(6, 4, 8, 5)

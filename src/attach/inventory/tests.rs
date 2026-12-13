@@ -145,6 +145,7 @@ fn map_fixture(n: u32) -> BTreeMap<String, (InventoryMapKind, ExactMapMetadata)>
     #[cfg(not(feature = "stub-object-attributes"))]
     rows.extend([
         ("INFO_START", K::Hash, MapType::Hash, 16, 32, 1024, 0),
+        ("INFO_LIVE", K::Hash, MapType::Hash, 16, 32, 1024, 0),
         (
             "INFO",
             K::RingBuf,
@@ -887,7 +888,13 @@ fn inventory_full_map_manifest_carries_the_info_ring_and_stash() {
     use InventoryMapKind as K;
     let manifest = inventory_maps(capacity(576));
     if cfg!(feature = "stub-object-attributes") {
-        for absent in ["INFO_START", "INFO", "INFO_KIND", "INFO_EVIDENCE"] {
+        for absent in [
+            "INFO_START",
+            "INFO_LIVE",
+            "INFO",
+            "INFO_KIND",
+            "INFO_EVIDENCE",
+        ] {
             assert!(
                 !manifest.contains_key(absent),
                 "the P0 flavor omits {absent}"
@@ -899,6 +906,7 @@ fn inventory_full_map_manifest_carries_the_info_ring_and_stash() {
     assert_eq!(produced.1.max_entries, 3, "PRODUCED counts the INFO ring");
     for (name, kind, map_type, key_size, value_size, max_entries, flags) in [
         ("INFO_START", K::Hash, MapType::Hash, 16, 32, 1024, 0),
+        ("INFO_LIVE", K::Hash, MapType::Hash, 16, 32, 1024, 0),
         ("INFO", K::RingBuf, MapType::RingBuf, 0, 0, 64 * 1024, 0),
         (
             "INFO_KIND",

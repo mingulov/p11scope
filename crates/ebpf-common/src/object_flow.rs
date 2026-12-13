@@ -1043,6 +1043,82 @@ const _: () = assert!(core::mem::offset_of!(InfoStart, kind) == 24);
 const _: () = assert!(core::mem::offset_of!(InfoStart, layout) == 25);
 const _: () = assert!(core::mem::offset_of!(InfoStart, reserved) == 26);
 
+/// Maximum tracked in-flight info calls per thread (spec §17.4).
+/// The p11-kit proxy nests info calls two deep (proxy into
+/// provider); seven is 3.5x headroom over the observed shape, and
+/// the 32-byte row keeps the stopped scrub's key/value shape. A
+/// deeper nest degrades that call to usage-only with
+/// `INFO_EVIDENCE_INSERT_FAILURES` (the kind-0 precedent: loud,
+/// never a silent leak).
+pub const INFO_LIVE_DEPTH: usize = 7;
+
+/// The `INFO_LIVE` live-set row: the endpoint slots this thread
+/// currently has stashed in `INFO_START`, in push order. Exactly
+/// 32 bytes; the exit/exec drain replays these slots instead of
+/// sweeping the whole endpoint capacity (a runtime-bound sweep
+/// costs the verifier ~400k states; this const-bound replay costs
+/// a few hundred). Push/pop mirror the stash row lifecycle: push
+/// before insert (undone when the insert fails), pop exactly when
+/// the return deletes a row. Holds endpoint ids only, never target
+/// words, so `Debug` is safe here (unlike the stash rows).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InfoLiveSet {
+    /// Live slots in `slots[..len]`; always `<= INFO_LIVE_DEPTH`.
+    pub len: u32,
+    /// Pushed endpoints in call order; only `..len` is live.
+    pub slots: [u32; INFO_LIVE_DEPTH],
+}
+
+const _: () = assert!(core::mem::size_of::<InfoLiveSet>() == 32);
+const _: () = assert!(core::mem::align_of::<InfoLiveSet>() == 4);
+const _: () = assert!(core::mem::offset_of!(InfoLiveSet, len) == 0);
+const _: () = assert!(core::mem::offset_of!(InfoLiveSet, slots) == 4);
+
+impl InfoLiveSet {
+    /// Record a stashed endpoint; false when the set is full (the
+    /// caller must skip the stash and count the refusal).
+    /// `get_mut`, never indexing: a bounds check would keep its
+    /// panic path in the BPF object, which the object checker
+    /// rejects.
+    #[inline(always)]
+    pub fn push_slot(&mut self, endpoint: u32) -> bool {
+        let len = self.len as usize;
+        if len >= INFO_LIVE_DEPTH {
+            return false;
+        }
+        let Some(slot) = self.slots.get_mut(len) else {
+            return false;
+        };
+        *slot = endpoint;
+        self.len = len as u32 + 1;
+        true
+    }
+
+    /// Release the innermost stashed endpoint (calls return in
+    /// LIFO order, so the return's slot is always the top when its
+    /// entry pushed). False — leaving the set untouched — when
+    /// empty or when the top is another call's slot (an unpushed
+    /// return never disturbs a live ancestor).
+    #[inline(always)]
+    pub fn pop_top_if(&mut self, endpoint: u32) -> bool {
+        let len = self.len as usize;
+        if len == 0 || len > INFO_LIVE_DEPTH {
+            return false;
+        }
+        if self.slots.get(len - 1) != Some(&endpoint) {
+            return false;
+        }
+        self.len = len as u32 - 1;
+        true
+    }
+
+    /// True when no call is tracked (the row may be retired).
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
 /// Info-evidence return verdicts: packed payload ranges with the
 /// exact length, an unreadable struct (status-1 record, joins to
 /// nothing), a silent non-OK return (no record), or a stash mismatch
@@ -5760,5 +5836,61 @@ mod tests {
             InfoReturnVerdict::StashMismatch
         );
         assert!(spy.reads.is_empty(), "mismatches read nothing");
+    }
+
+    #[test]
+    fn live_set_tracks_nested_calls_lifo() {
+        let mut set = InfoLiveSet::default();
+        assert!(set.is_empty());
+        assert!(set.push_slot(5));
+        assert!(set.push_slot(9));
+        assert!(!set.is_empty());
+        assert!(!set.pop_top_if(5), "the top is 9, not 5");
+        assert_eq!(set.len, 2);
+        assert!(set.pop_top_if(9));
+        assert!(set.pop_top_if(5));
+        assert!(set.is_empty());
+        assert!(!set.pop_top_if(5), "empty pops change nothing");
+    }
+
+    #[test]
+    fn live_set_refuses_past_depth_and_keeps_seven() {
+        let mut set = InfoLiveSet::default();
+        for endpoint in 0..INFO_LIVE_DEPTH as u32 {
+            assert!(set.push_slot(endpoint));
+        }
+        assert!(!set.push_slot(99), "the eighth nest is refused");
+        assert_eq!(set.len, INFO_LIVE_DEPTH as u32);
+        assert_eq!(set.slots, [0, 1, 2, 3, 4, 5, 6]);
+        for endpoint in (0..INFO_LIVE_DEPTH as u32).rev() {
+            assert!(set.pop_top_if(endpoint));
+        }
+        assert!(set.is_empty());
+    }
+
+    #[test]
+    fn live_set_nested_same_slot_needs_two_pops() {
+        // Same-slot overwrite: one stash row, two tracked pushes;
+        // the inner return releases one, the outer releases the
+        // other (rowless, drained as a no-op at exit).
+        let mut set = InfoLiveSet::default();
+        assert!(set.push_slot(5));
+        assert!(set.push_slot(5));
+        assert!(set.pop_top_if(5));
+        assert!(!set.is_empty());
+        assert!(set.pop_top_if(5));
+        assert!(set.is_empty());
+    }
+
+    #[test]
+    fn live_set_unpushed_return_leaves_ancestors_alone() {
+        // An entry that never pushed (out-of-scope, revoked kind,
+        // refused insert) has a return for a slot that is either
+        // absent or an ancestor's: the pop must not disturb it.
+        let mut set = InfoLiveSet::default();
+        assert!(set.push_slot(5));
+        assert!(!set.pop_top_if(7), "foreign slot pops change nothing");
+        assert_eq!(set.len, 1);
+        assert_eq!(set.slots[0], 5);
     }
 }

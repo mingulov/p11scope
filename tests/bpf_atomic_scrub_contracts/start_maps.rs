@@ -635,7 +635,13 @@ fn start_keyed_maps_are_exactly_the_pinned_set() {
     rust.sort();
     assert_eq!(
         rust,
-        vec!["EVIDENCE_START", "INFO_START", "OBJECT_START", "START"],
+        vec![
+            "EVIDENCE_START",
+            "INFO_LIVE",
+            "INFO_START",
+            "OBJECT_START",
+            "START"
+        ],
         "Rust StartKey-keyed maps changed; pin the new disposition below"
     );
     let (native_files, _) = load_native_files();
@@ -1565,7 +1571,9 @@ fn exit_and_exec_roots_both_run_owner_cleanup() {
 #[test]
 fn info_start_scrubbed_at_exit_and_exec() {
     // INFO_START was the one thread-keyed per-call map with no exit/exec
-    // scrub; it now scrubs in both roots, next to owner cleanup.
+    // scrub; it now scrubs in both roots, next to owner cleanup, by
+    // replaying the thread's tracked live set (a runtime-bound sweep
+    // over the endpoint capacity costs the verifier ~400k states).
     let root = repo_root();
     let main = read_source(&root, "crates/ebpf/src/main.rs");
     for name in ["sched_process_exit_impl", "sched_process_exec_impl"] {
@@ -1578,12 +1586,30 @@ fn info_start_scrubbed_at_exit_and_exec() {
     let info = read_source(&root, "crates/ebpf/src/inventory_info.rs");
     let scrub = rust_function_body(&info, "scrub_info_exit");
     assert!(
-        scrub.contains("INFO_START.remove(&key)"),
-        "scrub_info_exit must delete INFO_START rows"
+        scrub.contains("INFO_LIVE.get_ptr(&key)"),
+        "scrub_info_exit must read the thread's live set"
     );
     assert!(
-        scrub.contains("endpoint_capacity"),
-        "scrub_info_exit must cover every admitted endpoint"
+        scrub.contains("INFO_START.remove(&slot_key)"),
+        "scrub_info_exit must replay the live slots"
+    );
+    assert!(
+        scrub.contains("INFO_LIVE.remove(&key)"),
+        "scrub_info_exit must retire the live set row"
+    );
+    assert!(
+        !scrub.contains("endpoint_capacity"),
+        "scrub_info_exit must stay const-bounded, not sweep the runtime capacity"
+    );
+    let entry = rust_function_body(&info, "stash_info_entry");
+    assert!(
+        entry.contains("live_push("),
+        "stash_info_entry must track the stashed slot"
+    );
+    let ret = rust_function_body(&info, "p11_info_return");
+    assert!(
+        ret.contains("live_pop("),
+        "p11_info_return must release the deleted row's slot"
     );
 }
 

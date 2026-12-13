@@ -909,16 +909,19 @@ impl InfoScrubTable for KernelScrubTable<'_> {
     }
 }
 
-/// Fetch and validate the INFO_START shape once per scrub poll
-/// (spec §17.4, INV-2): the map's own capacity plus the exact
-/// type/key/value/flags contract. The fetch is injectable so the
-/// allowance twin drives production validation without a kernel
-/// map. The single metadata read charges one operation to the same
-/// poll allowance as the table calls, with the deadline checked at
-/// that call. `None`: no allowance was left or the budget expired
-/// before the fetch, so the poll runs zero native calls.
+/// Fetch and validate one INFO scrub-table shape once per scrub
+/// poll (spec §17.4, INV-2): the map's own capacity plus the exact
+/// type/key/value/flags contract (`INFO_START` and `INFO_LIVE`
+/// share the 16-byte key / 32-byte value Hash shape). The fetch is
+/// injectable so the allowance twin drives production validation
+/// without a kernel map. The single metadata read charges one
+/// operation to the same poll allowance as the table calls, with
+/// the deadline checked at that call. `None`: no allowance was
+/// left or the budget expired before the fetch, so the poll runs
+/// zero native calls.
 #[cfg(not(feature = "stub-object-attributes"))]
 fn scrub_table_capacity_with<F: FnMut() -> Instant>(
+    map: &str,
     fetch: &mut dyn FnMut() -> Result<crate::attach::ExactMapMetadata>,
     budget: &mut ScrubBudget<F>,
 ) -> Result<Option<u32>> {
@@ -931,19 +934,20 @@ fn scrub_table_capacity_with<F: FnMut() -> Instant>(
     let meta = fetch()?;
     budget.ops_remaining -= 1;
     compare_map_metadata(
-        "INFO_START",
+        map,
         meta,
         map_metadata(MapType::Hash, 16, 32, meta.max_entries, 0),
     )?;
     Ok(Some(meta.max_entries))
 }
 
-/// Validate the kernel INFO_START map and run one bounded scrub
-/// step against it. An expired budget yields before the map
-/// validation, so an expired poll runs zero native calls.
+/// Validate one kernel INFO scrub table by name and run one
+/// bounded scrub step against it. An expired budget yields before
+/// the map validation, so an expired poll runs zero native calls.
 #[cfg(not(feature = "stub-object-attributes"))]
-fn scrub_info_start_step_on<F: FnMut() -> Instant>(
+fn scrub_info_map_step_on<F: FnMut() -> Instant>(
     ebpf: &mut Ebpf,
+    map: &str,
     progress: &mut u64,
     pending: &mut Option<PendingScrubRow>,
     budget: &mut ScrubBudget<F>,
@@ -951,13 +955,14 @@ fn scrub_info_start_step_on<F: FnMut() -> Instant>(
     use super::read_map_metadata;
     use aya::maps::{HashMap, Map};
     let Some(max_entries) = scrub_table_capacity_with(
+        map,
         &mut || {
-            let map = ebpf
-                .map_mut("INFO_START")
-                .context("INFO_START map for info scrub")?;
-            match &*map {
-                Map::HashMap(data) => read_map_metadata("INFO_START", data),
-                _ => anyhow::bail!("unexpected INFO_START map variant for info scrub"),
+            let table = ebpf
+                .map_mut(map)
+                .with_context(|| format!("{map} map for info scrub"))?;
+            match &*table {
+                Map::HashMap(data) => read_map_metadata(map, data),
+                _ => anyhow::bail!("unexpected {map} map variant for info scrub"),
             }
         },
         budget,
@@ -965,11 +970,11 @@ fn scrub_info_start_step_on<F: FnMut() -> Instant>(
     else {
         return Ok(InfoScrubOutcome::Pending);
     };
-    let map = ebpf
-        .map_mut("INFO_START")
-        .context("INFO_START map for info scrub")?;
+    let table = ebpf
+        .map_mut(map)
+        .with_context(|| format!("{map} map for info scrub"))?;
     let mut table = KernelScrubTable {
-        table: HashMap::try_from(map)?,
+        table: HashMap::try_from(table)?,
         capacity: max_entries,
     };
     scrub_info_start_step(&mut table, progress, pending, budget)
@@ -1915,6 +1920,11 @@ pub(super) struct RetiringInventory {
     /// phase, carrying progress and concrete failures across polls.
     #[cfg(not(feature = "stub-object-attributes"))]
     scrub: InfoScrubPhase,
+    /// The bounded INFO_LIVE live-set scrub phase: retired beside
+    /// the stash rows so no per-thread set survives into the
+    /// transferred state.
+    #[cfg(not(feature = "stub-object-attributes"))]
+    scrub_live: InfoScrubPhase,
 }
 
 impl RetiringInventory {
@@ -1936,6 +1946,8 @@ impl RetiringInventory {
             control_error: None,
             #[cfg(not(feature = "stub-object-attributes"))]
             scrub: InfoScrubPhase::default(),
+            #[cfg(not(feature = "stub-object-attributes"))]
+            scrub_live: InfoScrubPhase::default(),
         };
         if work.links.is_empty() {
             retiring.cleanup = Some(InventoryCleanupReceipt::default());
@@ -2071,7 +2083,9 @@ impl RetiringInventory {
     }
 
     /// The INFO stash teardown outcome for the operator (spec §17.4):
-    /// the scrub phase's live status on FULL, proven on P0 (no map).
+    /// the scrub phases' live status on FULL, proven on P0 (no map).
+    /// A carried failure from either table fails (stash first);
+    /// otherwise the cleared rows of both tables add up.
     pub(super) fn info_teardown(&self) -> InfoTeardown {
         #[cfg(feature = "stub-object-attributes")]
         {
@@ -2079,7 +2093,19 @@ impl RetiringInventory {
         }
         #[cfg(not(feature = "stub-object-attributes"))]
         {
-            self.scrub.status()
+            // Same shape as InfoScrubPhase::status over both tables.
+            if let Some(error) = self
+                .scrub
+                .error
+                .clone()
+                .or_else(|| self.scrub_live.error.clone())
+            {
+                InfoTeardown::Failed { error }
+            } else {
+                InfoTeardown::Pending {
+                    cleared: self.scrub.cleared.saturating_add(self.scrub_live.cleared),
+                }
+            }
         }
     }
 
@@ -2094,27 +2120,51 @@ impl RetiringInventory {
             return Err(Box::new(self));
         };
         // Keymeta Task 7 (spec §17.4): the links are detached; scrub
-        // the info stash in bounded steps before transferring the
-        // state, refusing while links are retained (probes still
-        // mutating) with teardown explicitly unproven. Each poll
-        // spends at most one native-operation allowance and starts
-        // nothing at or past the stop deadline. Fresh maps per
-        // preparation mean no row survives the session either way. P0
-        // objects carry no INFO_START map.
+        // the info stash and its live sets in bounded steps before
+        // transferring the state, refusing while links are retained
+        // (probes still mutating) with teardown explicitly unproven.
+        // Each poll spends at most one native-operation allowance
+        // across both tables and starts nothing at or past the stop
+        // deadline. Fresh maps per preparation mean no row survives
+        // the session either way. P0 objects carry no INFO maps.
         #[cfg(not(feature = "stub-object-attributes"))]
         let cleanup = if let Some(state) = self.state.as_mut() {
             let retained = !cleanup.failures.is_empty();
             let mut budget = ScrubBudget::per_poll(deadline, Instant::now);
-            match self.scrub.poll(retained, |cleared, pending| {
-                scrub_info_start_step_on(&mut state.prepared.ebpf, cleared, pending, &mut budget)
-                    .map_err(|error| format!("{error:#}"))
-            }) {
-                InfoScrubDirective::Transfer { unproven } => InventoryCleanupReceipt {
-                    info_teardown_unproven: unproven,
-                    info_scrub_error: self.scrub.error.clone(),
+            let stash = self.scrub.poll(retained, |cleared, pending| {
+                scrub_info_map_step_on(
+                    &mut state.prepared.ebpf,
+                    "INFO_START",
+                    cleared,
+                    pending,
+                    &mut budget,
+                )
+                .map_err(|error| format!("{error:#}"))
+            });
+            let live = self.scrub_live.poll(retained, |cleared, pending| {
+                scrub_info_map_step_on(
+                    &mut state.prepared.ebpf,
+                    "INFO_LIVE",
+                    cleared,
+                    pending,
+                    &mut budget,
+                )
+                .map_err(|error| format!("{error:#}"))
+            });
+            match (stash, live) {
+                (
+                    InfoScrubDirective::Transfer { unproven: stash },
+                    InfoScrubDirective::Transfer { unproven: live },
+                ) => InventoryCleanupReceipt {
+                    info_teardown_unproven: stash || live,
+                    info_scrub_error: self
+                        .scrub
+                        .error
+                        .clone()
+                        .or_else(|| self.scrub_live.error.clone()),
                     ..cleanup
                 },
-                InfoScrubDirective::Retry => {
+                _ => {
                     self.cleanup = Some(cleanup);
                     return Err(Box::new(self));
                 }

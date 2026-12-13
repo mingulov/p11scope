@@ -1766,7 +1766,7 @@ fn scrub_poll_validates_the_map_once_against_the_allowance() {
         ))
     };
     let mut budget = generous_budget();
-    let capacity = scrub_table_capacity_with(&mut fetch, &mut budget)
+    let capacity = scrub_table_capacity_with("INFO_START", &mut fetch, &mut budget)
         .expect("a healthy shape validates")
         .expect("a generous budget fetches");
     assert_eq!(capacity, 1024, "the map's own capacity carries");
@@ -1784,7 +1784,7 @@ fn scrub_poll_validates_the_map_once_against_the_allowance() {
     };
     let before = fetches.get();
     assert_eq!(
-        scrub_table_capacity_with(&mut fetch, &mut expired).unwrap(),
+        scrub_table_capacity_with("INFO_START", &mut fetch, &mut expired).unwrap(),
         None,
         "an expired poll skips validation"
     );
@@ -1804,7 +1804,7 @@ fn scrub_poll_validates_the_map_once_against_the_allowance() {
         ))
     };
     assert!(
-        scrub_table_capacity_with(&mut wrong, &mut generous_budget()).is_err(),
+        scrub_table_capacity_with("INFO_START", &mut wrong, &mut generous_budget()).is_err(),
         "a mistyped map refuses"
     );
 }
@@ -1990,7 +1990,7 @@ fn scrub_poll_spends_at_most_257_native_operations_all_in() {
     let mut progress = 0u64;
     let mut pending = None;
     let mut budget = generous_budget();
-    let capacity = scrub_table_capacity_with(&mut fetch, &mut budget)
+    let capacity = scrub_table_capacity_with("INFO_START", &mut fetch, &mut budget)
         .expect("a healthy shape validates")
         .expect("a generous budget fetches");
     assert_eq!(capacity, 1024);
@@ -2010,7 +2010,7 @@ fn scrub_poll_spends_at_most_257_native_operations_all_in() {
     // The next poll validates again and observes the empty table.
     let ops_before = table.ops;
     let mut budget = generous_budget();
-    let capacity = scrub_table_capacity_with(&mut fetch, &mut budget)
+    let capacity = scrub_table_capacity_with("INFO_START", &mut fetch, &mut budget)
         .expect("a healthy shape validates")
         .expect("a generous budget fetches");
     assert_eq!(capacity, 1024);

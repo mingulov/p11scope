@@ -597,13 +597,18 @@ fn inventory_maps(
         ),
     ];
     // Keymeta Task 7 (spec §17.4): the FULL manifest gains the
-    // `INFO_START` stash, the `INFO` ring, the `INFO_KIND`
-    // publication and the `INFO_EVIDENCE` cells. The P0 manifest
-    // keeps the pre-info set.
+    // `INFO_START` stash, the `INFO_LIVE` live-slot sets, the
+    // `INFO` ring, the `INFO_KIND` publication and the
+    // `INFO_EVIDENCE` cells. The P0 manifest keeps the pre-info set.
     #[cfg(not(feature = "stub-object-attributes"))]
     rows.extend([
         (
             "INFO_START",
+            K::Hash,
+            map_metadata(MapType::Hash, 16, 32, 1024, 0),
+        ),
+        (
+            "INFO_LIVE",
             K::Hash,
             map_metadata(MapType::Hash, 16, 32, 1024, 0),
         ),

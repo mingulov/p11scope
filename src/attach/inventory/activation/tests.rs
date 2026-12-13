@@ -3,9 +3,9 @@
 //! Behavioral contracts for the production Inventory activation helpers.
 //! Only kernel link/map operations are replaced; target pinning uses real files.
 
-use super::*;
 #[cfg(not(feature = "stub-object-attributes"))]
 use super::info_scrub_step::scrub_table_capacity_with;
+use super::*;
 
 #[path = "exit_retention_tests.rs"]
 mod exit_retention;

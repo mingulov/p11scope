@@ -229,14 +229,14 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:325` `src/caps.rs:328` `parse_cap_eff` | private parse helper of `read_effective` | OUT (procfs owns the grammar; the helper deletes when the caller re-points at wave 3 step 0) |
 | `src/attach/session.rs:872` post-setup shed read | `read_sets_via_capget()?` | SERVED (path swap) |
 | `src/attach/session.rs:878` post-setup shed drop | `drop_to_keep(keep)?` | SERVED (path swap) |
-| `src/inventory/setup.rs:1876` `src/inventory/setup.rs:1881` native-lane shed | capget read + conditional drop | SERVED (path swap) |
+| `src/inventory/setup.rs:1877` `src/inventory/setup.rs:1882` native-lane shed | capget read + conditional drop | SERVED (path swap) |
 | `src/attach/member_stop/watchdog.rs:373` | `drop_to_keep(watchdog_keep_set(hides))` | SERVED (path swap; keep set stays) |
 | `src/attach/cleanup_worker.rs:733` | `Arc::new(drop_to_keep)` shed hook | SERVED (path swap) |
 | `src/attach/multi_host.rs:215` | `read_effective().unwrap_or(0)` for the denied line | SERVED (path swap) |
 | `src/process_access.rs:83` `src/process_access.rs:84` `src/process_access.rs:85` `ptrace_held` | `CAP_SYS_PTRACE` in the live set | STAYS (3-line glue; re-points to the crate read at switch-over) |
 | `src/main.rs:128` invoking snapshot | `read_effective()` before the startup drop | SERVED (path swap) |
 | `src/doctor.rs:3046` `src/doctor.rs:3047` `src/doctor.rs:3048` denied-line expected detail | `read_effective`, binary, userns reads in the test mirror | TEST (expected-detail helper in doctor tests) |
-| `src/inventory/setup.rs:1832` live-set check | `missing_for_live(read_effective()…)` | SERVED for the read (profile stays) |
+| `src/inventory/setup.rs:1833` live-set check | `missing_for_live(read_effective()…)` | SERVED for the read (profile stays) |
 | `src/doctor.rs:769` `src/doctor.rs:770` `src/doctor.rs:777` `read_cap_eff` | invoking snapshot, else `/proc` with `String` errors | STAYS (snapshot + `String` shell stay; parse core OUT→procfs) |
 | `src/doctor.rs:153` `src/doctor.rs:154` `src/doctor.rs:157` `src/doctor.rs:159` `src/doctor.rs:160` local `CAP_SYS_*_BIT` + `CAP_BITS` table | duplicate bit numbers for `decode_caps` | SHAPE (numbers re-point to the crate consts; the diagnosis table stays) |
 | `src/attach/member_stop/watchdog.rs:45` `src/attach/member_stop/watchdog.rs:48` `src/attach/member_stop/watchdog.rs:313` `src/attach/member_stop/watchdog.rs:315` `src/attach/member_stop/watchdog.rs:319` local `CAP_KILL`, `CAP_SYS_PTRACE` + keep set | duplicate bit numbers for the keep set | SHAPE (numbers re-point to the crate consts; the keep set stays) |
@@ -284,7 +284,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:1005` `src/doctor.rs:1007` `src/doctor.rs:1020` `src/doctor.rs:1021` `src/doctor.rs:1025` `src/doctor.rs:1083` `src/doctor.rs:1156` `src/doctor.rs:1174` `src/doctor.rs:1293` `src/doctor.rs:2045` | missing/setcap/recipe/needs consumers | STAYS (doctor rows) |
 | `src/attach/multi_host.rs:173` `src/attach/multi_host.rs:181` `src/attach/multi_host.rs:191` `src/attach/multi_host.rs:197` `src/attach/multi_host.rs:215` `src/attach/multi_host.rs:223` | missing/needs/recipe/binary consumers + denied mask | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
 | `src/uretprobe_hazard.rs:374` `src/uretprobe_hazard.rs:718` `src/uretprobe_hazard.rs:723` | load-refusal blame + recipe | STAYS (refusal text) |
-| `src/inventory/setup.rs:1832` `src/inventory/setup.rs:1837` `src/inventory/setup.rs:1879` `src/inventory/setup.rs:1880` | live-set check + shed keep/needed | STAYS (profile; the reads/drop are SERVED per §5) |
+| `src/inventory/setup.rs:1833` `src/inventory/setup.rs:1838` `src/inventory/setup.rs:1880` `src/inventory/setup.rs:1881` | live-set check + shed keep/needed | STAYS (profile; the reads/drop are SERVED per §5) |
 | `src/main.rs:137` startup drop | `drop_unneeded_for_command(command)` | STAYS (app startup wiring) |
 | `src/main.rs:130` invoking snapshot store | `set_invoking_effective(effective)` | STAYS (app startup wiring) |
 
@@ -304,7 +304,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:142` `src/uretprobe_hazard.rs:144` | `parse_user_ns_link` on the thread-self link | OUT (procfs serves the parse at switch-over) |
 | `src/uretprobe_hazard.rs:635` | `classify(user_ns).as_bool()` in `PrivilegeFacts` | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
 | `src/doctor.rs:206` `src/doctor.rs:529` `src/doctor.rs:532` `src/doctor.rs:535` `src/doctor.rs:536` `user_namespace_check` | row over `&ObserverUserNs` | SERVED (type re-point; cause text stays) |
-| `src/doctor.rs:941` `src/doctor.rs:1021` `src/doctor.rs:1114` `src/caps.rs:225` `src/attach/multi_host.rs:224` `src/inventory/setup.rs:1837` | `in_init_user_ns()` consumers | SERVED (through the singleton; singleton moves at wave 3) |
+| `src/doctor.rs:941` `src/doctor.rs:1021` `src/doctor.rs:1114` `src/caps.rs:225` `src/attach/multi_host.rs:224` `src/inventory/setup.rs:1838` | `in_init_user_ns()` consumers | SERVED (through the singleton; singleton moves at wave 3) |
 | `src/doctor.rs:1079` `src/doctor.rs:2153` `src/doctor.rs:2341` `src/attach/multi_host.rs:170` | `CAUSE_*` consumers | STAYS (message text) |
 | `src/doctor.rs:6148` `src/doctor.rs:6201` `src/attach/multi_host.rs:612` `src/attach/multi_host.rs:614` `src/attach/multi_host.rs:638` `src/inventory/tests.rs:1347` | cause-code assertions in tests | TEST (stays) |
 

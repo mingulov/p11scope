@@ -10,9 +10,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
-- Wrap, unwrap and derive key-operation tallies name the operation
-  key the family types: `probably DES3: 23` now reads `probably
-  with DES3 wrapping key: 23` on wrap (`unwrapping key` on unwrap,
+- Wrap, unwrap and derive key-operation tallies name the operation key
+  the family types: `probably DES3: 23` now reads
+  `probably with DES3 wrapping key: 23` on wrap (`unwrapping key` on unwrap,
   `base key` on derive), so the family no longer reads as the
   wrapped key. Text reports only; JSON keeps `failed`.
 - Trace lines print mechanism names from the shared registry for
@@ -55,12 +55,12 @@ versioned separately and are opaque, exact dispatch keys.
 - A provider first loaded after per-key tracking starts still gets
   no per-key rows in that run. See
   [KI-48](docs/known-limitations.md#ki-48). Still applies in 0.8.0.
-- Every Chromium client-certificate signing capture still reports
-  the gap cause `discovery_truncated` and reads PARTIAL, idle or
-  loaded (10/10
-  idle; 10/10 and 5/5 loaded); Firefox runs without `--module`
-  report it in about 1 run in 8 under heavy CPU load, not seen idle.
-  The gap is named and counts stay exact. See
+- Every Chromium client-certificate signing capture still
+  reports the gap cause `discovery_truncated` and reads
+  PARTIAL, idle or loaded (10/10 idle; 10/10 and 5/5 loaded);
+  Firefox runs without `--module` report it in about 1 run
+  in 8 under heavy CPU load, not seen idle. The gap is named
+  and counts stay exact. See
   [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.9.0.
 - The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
   not fixed above still apply.

@@ -14,7 +14,7 @@ versioned separately and are opaque, exact dispatch keys.
   the family types: `probably DES3: 23` now reads
   `probably with DES3 wrapping key: 23` on wrap (`unwrapping key` on unwrap,
   `base key` on derive), so the family no longer reads as the
-  wrapped key. Text reports only; JSON keeps `failed`.
+  wrapped key. Text reports only.
 - Trace lines print mechanism names from the shared registry for
   every other registered id instead of bare hex (two ids already
   had names; unknown ids stay hex), matching what profile text

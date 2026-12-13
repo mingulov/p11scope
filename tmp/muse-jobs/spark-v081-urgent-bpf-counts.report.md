@@ -895,3 +895,24 @@ CURATED 54af33018
   via `scripts/run-privileged-lib-tests.sh <bindir>/p11scope-lib
   <outdir> <selector>` under `lane-run.sh shared bpf` with
   `P11SCOPE_E2E_OBSERVER` / `P11SCOPE_DISCOVER_BIN` set.
+- Step 3 (controller 16:55 note, BLOCKING): the sm1 campaign
+  failed the activation cells on the census `(20, 15)` vs
+  `(19, 15)` — INFO_LIVE is the 20th map and no pin moved.
+  Fixed in `5498bd10d`. Site table: the three numeric pins
+  (`inventory/privileged_tests.rs` Global 19→20 and Callers
+  26→27, `activation/privileged_tests.rs` both arms) moved
+  with their comments (four→five INFO maps); already current
+  from fix1 — the `inventory_maps` manifest row (+callers
+  validation inherits it), `check-bpf-map-defs.py`
+  INVENTORY_MAPS, `inventory_bpf_contracts.rs`; programs
+  unchanged (15 FULL / 12 P0, no new roots); P0 counts
+  unchanged (stub omits info); no doc map listings exist.
+  Memory cost of INFO_LIVE: preallocated BPF hash, 16 B key
+  + 32 B value x 1024 + buckets ≈ 100 KiB kernel memory per
+  loaded FULL Inventory session (computed from the pinned
+  geometry), P0 carries none. Verified locally with a
+  rebuilt head binary: Global
+  `..._stop_with_owned_calls_in_progress` PASS (35.75 s)
+  and Callers
+  `..._caller_preparation_freezes_native_maps_and_publishes_binding`
+  PASS (1.29 s). Controller: please rerun the campaign.

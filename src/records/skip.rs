@@ -329,6 +329,14 @@ pub(crate) const LEARNED_NOTE_AMBIGUOUS_REASON: &str =
 /// Port of `render::LEARNED_NOTE_UNPINNED_REASON`.
 pub(crate) const LEARNED_NOTE_UNPINNED_REASON: &str =
     "no live pin remains for a learned note key; the note is listed without file details";
+/// Port of `render::LEARNED_PROOF_PAST_RETENTION_REASON`.
+pub(crate) const LEARNED_PROOF_PAST_RETENTION_REASON: &str = "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned";
+/// Port of `render::LEARNED_PROOF_SCATTERED_REASON`.
+pub(crate) const LEARNED_PROOF_SCATTERED_REASON: &str = "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned";
+/// Port of `render::LEARNED_PROOF_WITNESS_REASON`.
+pub(crate) const LEARNED_PROOF_WITNESS_REASON: &str = "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned";
+/// Port of `render::LEARNED_PROOF_REFUSED_REASON`.
+pub(crate) const LEARNED_PROOF_REFUSED_REASON: &str = "a provider file refused examination, so its exports could not be established; it was not learned";
 /// Port of `render::METRICS_SHORT_LIVED_SUBJECT`.
 pub(crate) const METRICS_SHORT_LIVED_SUBJECT: &str = "metrics short-lived scope";
 /// Port of `render::METRICS_SHORT_LIVED_REASON`.
@@ -640,7 +648,7 @@ impl PauseReason {
     }
 }
 
-/// Which of the thirteen finite learned-file reasons a learned gap
+/// Which of the seventeen finite learned-file reasons a learned gap
 /// carries. Same order as the old projection arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LearnedReason {
@@ -657,6 +665,10 @@ pub(crate) enum LearnedReason {
     Unjoined,
     NoteAmbiguous,
     NoteUnpinned,
+    ProofPastRetention,
+    ProofScattered,
+    ProofWitness,
+    ProofRefused,
 }
 
 impl LearnedReason {
@@ -676,6 +688,10 @@ impl LearnedReason {
             R::Unjoined,
             R::NoteAmbiguous,
             R::NoteUnpinned,
+            R::ProofPastRetention,
+            R::ProofScattered,
+            R::ProofWitness,
+            R::ProofRefused,
         ]
     }
 
@@ -694,6 +710,10 @@ impl LearnedReason {
             Self::Unjoined => LEARNED_UNJOINED_REASON,
             Self::NoteAmbiguous => LEARNED_NOTE_AMBIGUOUS_REASON,
             Self::NoteUnpinned => LEARNED_NOTE_UNPINNED_REASON,
+            Self::ProofPastRetention => LEARNED_PROOF_PAST_RETENTION_REASON,
+            Self::ProofScattered => LEARNED_PROOF_SCATTERED_REASON,
+            Self::ProofWitness => LEARNED_PROOF_WITNESS_REASON,
+            Self::ProofRefused => LEARNED_PROOF_REFUSED_REASON,
         }
     }
 
@@ -712,6 +732,10 @@ impl LearnedReason {
             _ if reason == LEARNED_UNJOINED_REASON => Some(Self::Unjoined),
             _ if reason == LEARNED_NOTE_AMBIGUOUS_REASON => Some(Self::NoteAmbiguous),
             _ if reason == LEARNED_NOTE_UNPINNED_REASON => Some(Self::NoteUnpinned),
+            _ if reason == LEARNED_PROOF_PAST_RETENTION_REASON => Some(Self::ProofPastRetention),
+            _ if reason == LEARNED_PROOF_SCATTERED_REASON => Some(Self::ProofScattered),
+            _ if reason == LEARNED_PROOF_WITNESS_REASON => Some(Self::ProofWitness),
+            _ if reason == LEARNED_PROOF_REFUSED_REASON => Some(Self::ProofRefused),
             _ => None,
         }
     }
@@ -1607,6 +1631,22 @@ mod tests {
         assert_eq!(
             LEARNED_NOTE_UNPINNED_REASON,
             old::LEARNED_NOTE_UNPINNED_REASON
+        );
+        assert_eq!(
+            LEARNED_PROOF_PAST_RETENTION_REASON,
+            old::LEARNED_PROOF_PAST_RETENTION_REASON
+        );
+        assert_eq!(
+            LEARNED_PROOF_SCATTERED_REASON,
+            old::LEARNED_PROOF_SCATTERED_REASON
+        );
+        assert_eq!(
+            LEARNED_PROOF_WITNESS_REASON,
+            old::LEARNED_PROOF_WITNESS_REASON
+        );
+        assert_eq!(
+            LEARNED_PROOF_REFUSED_REASON,
+            old::LEARNED_PROOF_REFUSED_REASON
         );
         assert_eq!(
             METRICS_SHORT_LIVED_SUBJECT,

@@ -263,6 +263,30 @@ pub(crate) fn catalogue() -> Vec<CatalogueRow> {
             s::LEARNED_NOTE_UNPINNED_REASON,
         ),
         row(
+            "skip.learned.proof_past_retention",
+            K::Skip,
+            C::LearnedFile,
+            s::LEARNED_PROOF_PAST_RETENTION_REASON,
+        ),
+        row(
+            "skip.learned.proof_scattered",
+            K::Skip,
+            C::LearnedFile,
+            s::LEARNED_PROOF_SCATTERED_REASON,
+        ),
+        row(
+            "skip.learned.proof_witness",
+            K::Skip,
+            C::LearnedFile,
+            s::LEARNED_PROOF_WITNESS_REASON,
+        ),
+        row(
+            "skip.learned.proof_refused",
+            K::Skip,
+            C::LearnedFile,
+            s::LEARNED_PROOF_REFUSED_REASON,
+        ),
+        row(
             "skip.metrics_short_lived",
             K::Skip,
             C::MetricsScope,
@@ -759,7 +783,7 @@ mod tests {
     #[test]
     fn catalogue_id_set_is_exact() {
         let rows = catalogue();
-        assert_eq!(rows.len(), 112);
+        assert_eq!(rows.len(), 116);
         let ids: Vec<&str> = rows.iter().map(|row| row.id).collect();
         let unique: BTreeSet<&str> = ids.iter().copied().collect();
         assert_eq!(unique.len(), ids.len(), "duplicate ids");
@@ -772,7 +796,7 @@ mod tests {
             ids.iter().filter(|id| id.starts_with("refusal.")).count(),
             10
         );
-        assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 47);
+        assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 51);
         assert_eq!(ids.iter().filter(|id| id.starts_with("scan.")).count(), 22);
         assert_eq!(
             ids.iter().filter(|id| id.starts_with("deferral.")).count(),
@@ -888,6 +912,10 @@ mod tests {
                     "skip.learned.unjoined",
                     "skip.learned.note_ambiguous",
                     "skip.learned.note_unpinned",
+                    "skip.learned.proof_past_retention",
+                    "skip.learned.proof_scattered",
+                    "skip.learned.proof_witness",
+                    "skip.learned.proof_refused",
                 ],
             ),
             (S::MetricsShortLived, &["skip.metrics_short_lived"]),

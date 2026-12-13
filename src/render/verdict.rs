@@ -249,7 +249,7 @@ pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a fail
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
 pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
     "the run first-map stop was unavailable; descendants ran without first-map protection";
-/// Learned-file gaps file under this subject with thirteen finite reasons
+/// Learned-file gaps file under this subject with seventeen finite reasons
 /// (schema v3): the staged-file count rides in
 /// `evidence.learned_staged_files`, the loss in
 /// `evidence.learned_event_loss`, the cap excess in
@@ -279,6 +279,10 @@ pub(crate) const LEARNED_NOTE_AMBIGUOUS_REASON: &str =
     "a learned note key names more than one live file; the note is listed without file details";
 pub(crate) const LEARNED_NOTE_UNPINNED_REASON: &str =
     "no live pin remains for a learned note key; the note is listed without file details";
+pub(crate) const LEARNED_PROOF_PAST_RETENTION_REASON: &str = "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned";
+pub(crate) const LEARNED_PROOF_SCATTERED_REASON: &str = "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned";
+pub(crate) const LEARNED_PROOF_WITNESS_REASON: &str = "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned";
+pub(crate) const LEARNED_PROOF_REFUSED_REASON: &str = "a provider file refused examination, so its exports could not be established; it was not learned";
 /// Metrics-lane short-lived scope gaps file under this subject with
 /// one finite reason (schema v3): metrics captures never arm file
 /// learning, so providers mapped only by short-lived processes that
@@ -602,7 +606,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             reason: s.reason.clone(),
         };
     }
-    // Learned-file gaps keep their subject and their thirteen finite
+    // Learned-file gaps keep their subject and their seventeen finite
     // reasons; the counts ride in the `evidence.learned_*` keys.
     // Anything else under the subject falls through to the fail-closed
     // generic below instead of breaking the closed vocabulary.
@@ -622,6 +626,10 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
                 | LEARNED_UNJOINED_REASON
                 | LEARNED_NOTE_AMBIGUOUS_REASON
                 | LEARNED_NOTE_UNPINNED_REASON
+                | LEARNED_PROOF_PAST_RETENTION_REASON
+                | LEARNED_PROOF_SCATTERED_REASON
+                | LEARNED_PROOF_WITNESS_REASON
+                | LEARNED_PROOF_REFUSED_REASON
         )
     {
         return SkippedOut {

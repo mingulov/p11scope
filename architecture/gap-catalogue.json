@@ -225,6 +225,30 @@
       "template": "no live pin remains for a learned note key; the note is listed without file details"
     },
     {
+      "id": "skip.learned.proof_past_retention",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned"
+    },
+    {
+      "id": "skip.learned.proof_scattered",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned"
+    },
+    {
+      "id": "skip.learned.proof_witness",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned"
+    },
+    {
+      "id": "skip.learned.proof_refused",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a provider file refused examination, so its exports could not be established; it was not learned"
+    },
+    {
       "id": "skip.metrics_short_lived",
       "kind": "skip",
       "subject_class": "metrics_scope",

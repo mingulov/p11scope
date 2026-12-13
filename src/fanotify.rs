@@ -148,6 +148,13 @@ pub(crate) enum LearnMsg {
         ino: u64,
         pid: u32,
     },
+    /// A proof stayed unproven on a file that sat still under it:
+    /// the engine files one gap row per fixed name plus the
+    /// aggregate count. Sent once per generation (with the doubt
+    /// park); carries the fixed name only, never a path or bytes.
+    ProofGap {
+        reason: p11scope_manifest::identity::ProofGapReason,
+    },
     QueueOverflow,
     /// A mark pass left a visible filesystem uncovered (for example a
     /// newly mounted filesystem after the post-setup capability shed
@@ -2789,8 +2796,14 @@ impl DrainCtx<'_> {
                     .map(|fresh| generation_unchanged(generation, fresh))
                     .unwrap_or(false);
                 if settled {
+                    // The park files the capture-visible gap, once
+                    // per generation; the send is best-effort (a
+                    // disconnected engine is ending the capture
+                    // anyway, and telemetry keeps the count).
+                    let gap = p11scope_manifest::identity::proof_gap_reason(&reason);
                     self.cache.note_doubted(generation, &reason);
                     self.stats.doubted = self.stats.doubted.saturating_add(1);
+                    self.send(LearnMsg::ProofGap { reason: gap }, window);
                 } else {
                     self.stats.unreadable = self.stats.unreadable.saturating_add(1);
                 }
@@ -4182,6 +4195,96 @@ mod tests {
             ),
             _ => panic!("expected the candidate second"),
         }
+    }
+
+    /// A settled proof that stays unproven files its named gap: the
+    /// drain sends exactly one `ProofGap` carrying the classifier's
+    /// verdict for the real error — faithful transport, no silent park.
+    #[test]
+    fn learn_settled_doubt_files_its_named_gap() {
+        use std::os::unix::io::IntoRawFd as _;
+        // A section-less dynamic file: the walk cannot see it, so the
+        // proof doubts on bytes that sit still.
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("vendor.c");
+        let so = dir.path().join("libvendor.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success(),
+            "the fixture provider must compile"
+        );
+        let mut bytes = std::fs::read(&so).unwrap();
+        bytes[40..48].copy_from_slice(&0u64.to_le_bytes());
+        bytes[60..62].copy_from_slice(&0u16.to_le_bytes());
+        bytes[62..64].copy_from_slice(&0u16.to_le_bytes());
+        let stripped = dir.path().join("libstripped.so");
+        std::fs::write(&stripped, &bytes).unwrap();
+        // The classifier's verdict for the real error, computed on a
+        // separately opened handle: the send must carry exactly this.
+        let probe = std::fs::File::open(&stripped).unwrap();
+        let error = super::prove_with_loader(&probe, || (None, None))
+            .expect_err("the section-less file proves no negative");
+        let expected = p11scope_manifest::identity::proof_gap_reason(&error);
+        let mut live = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let metadata_pid = live.id();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<super::LearnMsg>(16);
+        let state = std::sync::Arc::new(super::LearnShutdownState::default());
+        let null = std::fs::File::open("/dev/null").unwrap();
+        let mut ctx = super::DrainCtx {
+            group: std::os::unix::io::AsRawFd::as_raw_fd(&null),
+            tx: &tx,
+            state: &state,
+            self_pid: std::process::id(),
+            fionread_unit: super::FANOTIFY_META_LEN,
+            fionread_exact: true,
+            cache: super::LearnCache::new(),
+            stats: super::DrainStats::default(),
+            ignore_marks: 0,
+            marked_this_period: std::collections::HashSet::new(),
+        };
+        // The drain takes ownership of the kernel-handed fd.
+        let file = std::fs::File::open(&stripped).unwrap();
+        let event = super::ParsedFanotifyEvent {
+            fd: file.into_raw_fd(),
+            pid: metadata_pid as i32,
+            pidfd: None,
+            overflow: false,
+            total_len: 32,
+        };
+        assert!(
+            ctx.process_event(event, super::SendWindow::Live),
+            "the doubted file sends its gap"
+        );
+        live.kill().unwrap();
+        live.wait().unwrap();
+        match rx.try_recv().expect("the gap arrives") {
+            super::LearnMsg::ProofGap { reason } => assert_eq!(
+                reason, expected,
+                "the drain carries the classifier's verdict"
+            ),
+            _ => panic!("expected the ProofGap message"),
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "one settled doubt files exactly one gap"
+        );
+        assert_eq!(ctx.stats.doubted, 1);
     }
 
     /// Kernel-handed fds get CLOEXEC explicitly, not by propagation.
@@ -9429,17 +9532,37 @@ mod tests {
         let generation = super::file_generation(&std::fs::File::open(&path).unwrap()).unwrap();
         let reason = ctx.cache.doubted_reason(generation).expect("parked");
         assert!(reason.contains("identify failed"), "gap named: {reason}");
-        assert!(rx.try_recv().is_err(), "no candidate and no load");
+        // The park files its capture-visible gap: a magic-only
+        // refusal is a settled refusal, not a candidate or a load.
+        match rx.try_recv().expect("the park files its gap") {
+            super::LearnMsg::ProofGap { reason } => assert_eq!(
+                reason,
+                p11scope_manifest::identity::ProofGapReason::Refused,
+                "a magic-only refusal files the refused gap"
+            ),
+            _ => panic!("expected the ProofGap message"),
+        }
+        assert!(rx.try_recv().is_err(), "one park files exactly one gap");
         assert!(ctx.process_event(event_for(), super::SendWindow::Live));
         assert_eq!(ctx.stats.checked, 1, "the park skips the re-proof");
         assert_eq!(ctx.stats.doubted_hits, 1);
         assert_eq!(ctx.stats.doubted, 1);
+        assert!(rx.try_recv().is_err(), "a doubted hit files no second gap");
         // New bytes are a new generation: re-prove, re-park.
         bytes.extend_from_slice(&[1u8; 64]);
         std::fs::write(&path, &bytes).unwrap();
         assert!(ctx.process_event(event_for(), super::SendWindow::Live));
         assert_eq!(ctx.stats.checked, 2);
         assert_eq!(ctx.stats.doubted, 2);
+        match rx.try_recv().expect("the re-park files its gap") {
+            super::LearnMsg::ProofGap { reason } => assert_eq!(
+                reason,
+                p11scope_manifest::identity::ProofGapReason::Refused,
+                "the new generation files its own refused gap"
+            ),
+            _ => panic!("expected the ProofGap message"),
+        }
+        assert!(rx.try_recv().is_err(), "one re-park files exactly one gap");
     }
     /// Suffix-shared dynamic string tables: `PrefixC_GetFunctionList`
     /// stores the entry name mid-token. The pre-filter must let it

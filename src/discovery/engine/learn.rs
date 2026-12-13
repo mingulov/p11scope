@@ -24,6 +24,12 @@ impl Engine {
         self.learned_cap_skipped
     }
 
+    /// Settled proofs that stayed unproven (informational: the
+    /// fixed-name gap row carries the verdict, never this count).
+    pub(crate) fn learned_proof_gaps(&self) -> u64 {
+        self.learned_proof_gaps
+    }
+
     /// Reserved-owner aliases refused past the 32-entry alias budget.
     /// Test-only: the harvest path names refusals on the diagnostics
     /// channel in product.
@@ -1432,6 +1438,27 @@ impl Engine {
                         crate::render::LEARNED_OVERFLOW_REASON,
                     );
                 }
+                crate::fanotify::LearnMsg::ProofGap { reason } => {
+                    // One fixed-name gap row per cause, plus the
+                    // aggregate count: a settled proof that stayed
+                    // unproven names what it could not establish.
+                    self.learned_proof_gaps = self.learned_proof_gaps.saturating_add(1);
+                    let cause = match reason {
+                        p11scope_manifest::identity::ProofGapReason::PastRetention => {
+                            crate::render::LEARNED_PROOF_PAST_RETENTION_REASON
+                        }
+                        p11scope_manifest::identity::ProofGapReason::ScatteredDoubt => {
+                            crate::render::LEARNED_PROOF_SCATTERED_REASON
+                        }
+                        p11scope_manifest::identity::ProofGapReason::WitnessFault => {
+                            crate::render::LEARNED_PROOF_WITNESS_REASON
+                        }
+                        p11scope_manifest::identity::ProofGapReason::Refused => {
+                            crate::render::LEARNED_PROOF_REFUSED_REASON
+                        }
+                    };
+                    self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, cause);
+                }
                 crate::fanotify::LearnMsg::Candidate(candidate) => {
                     if self
                         .learned_settled
@@ -2084,6 +2111,10 @@ impl Engine {
 
     pub(crate) fn learned_cap_skipped_for_test(&self) -> u64 {
         self.learned_cap_skipped
+    }
+
+    pub(crate) fn learned_proof_gaps_for_test(&self) -> u64 {
+        self.learned_proof_gaps
     }
 
     pub(crate) fn learned_frame_owed_for_test(&self) -> bool {

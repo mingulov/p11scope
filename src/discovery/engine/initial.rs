@@ -103,6 +103,7 @@ impl Engine {
             learned_staged_files: 0,
             learned_event_loss: 0,
             learned_cap_skipped: 0,
+            learned_proof_gaps: 0,
             owned_learned_staged: BTreeSet::new(),
             #[cfg(test)]
             owned_learn_file_probes_for_test: 0,

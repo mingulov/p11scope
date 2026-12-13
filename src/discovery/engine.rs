@@ -560,6 +560,10 @@ pub struct Engine {
     learned_event_loss: u64,
     /// Learned candidates refused by the per-capture file cap.
     learned_cap_skipped: u64,
+    /// Settled proofs that stayed unproven: one per parked doubt
+    /// (informational: the fixed-name gap row carries the verdict,
+    /// never this count).
+    learned_proof_gaps: u64,
     /// Owned-run proofs whose files already staged, settled, or refused:
     /// exact (proving-file digest, scan identity) keys. Later proofs
     /// for the same file skip the held-file duplicate/stat before

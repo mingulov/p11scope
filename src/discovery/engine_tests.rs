@@ -98327,6 +98327,68 @@ fn learned_overflow_files_an_aggregate_gap() {
     );
 }
 
+/// A settled proof that stayed unproven files one fixed-name gap row
+/// per cause plus the aggregate count: every `ProofGap` reason maps to
+/// its row, and each row classifies back to its typed cause.
+#[test]
+fn learned_proof_gap_files_one_row_per_cause() {
+    use p11scope_manifest::identity::ProofGapReason as G;
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    for reason in [
+        G::PastRetention,
+        G::ScatteredDoubt,
+        G::WitnessFault,
+        G::Refused,
+    ] {
+        tx.send(crate::fanotify::LearnMsg::ProofGap { reason })
+            .unwrap();
+    }
+    // The drain stays alive for the whole service: dropping `tx` here
+    // would model unexpected drain death (tested separately above).
+    let _drain_alive = &tx;
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.set_learned_rx_for_test(rx);
+    engine.service_learned_files();
+    assert_eq!(engine.learned_proof_gaps_for_test(), 4);
+    let public: Vec<_> = engine
+        .counters
+        .object_skips
+        .iter()
+        .map(render::capture_skipped_out)
+        .collect();
+    for (want_reason, want_cause) in [
+        (
+            "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned",
+            crate::records::skip::LearnedReason::ProofPastRetention,
+        ),
+        (
+            "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned",
+            crate::records::skip::LearnedReason::ProofScattered,
+        ),
+        (
+            "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned",
+            crate::records::skip::LearnedReason::ProofWitness,
+        ),
+        (
+            "a provider file refused examination, so its exports could not be established; it was not learned",
+            crate::records::skip::LearnedReason::ProofRefused,
+        ),
+    ] {
+        assert!(
+            public
+                .iter()
+                .any(|skip| { skip.name == "learned provider file" && skip.reason == want_reason }),
+            "the {want_cause:?} gap row is filed: {public:?}"
+        );
+        assert_eq!(
+            crate::records::skip::SkipKind::classify("learned provider file", want_reason, false),
+            crate::records::skip::SkipKind::Learned(want_cause),
+            "the row classifies back to its typed cause"
+        );
+    }
+}
+
 /// An unexpectedly dead drain funnels into the same loss aggregate:
 /// a dropped sender (the drain thread owns it alone) counts once and
 /// files the aggregate gap, then the channel is dropped so it fires once.

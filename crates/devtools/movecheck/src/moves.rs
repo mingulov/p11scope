@@ -4074,6 +4074,33 @@ mod tests {
     }
 
     #[test]
+    fn parent_module_scope_table() {
+        let graph = proof_tree(
+            &["src/lib.rs"],
+            &[("src/lib.rs", "mod parent;\n"), ("src/parent.rs", "")],
+        );
+        let mut upstream = vis_item("src/lib.rs", VisDetail::Pub, Vec::new());
+        upstream.name = "upstream".to_owned();
+        let items = [upstream];
+        let extra: [NormItem; 0] = [];
+        // A collected holder proves its items.
+        let collected: HashSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let scope = parent_module_scope_known("src/parent.rs", &items, &extra, &collected, &graph)
+            .expect("collected holder proves");
+        assert!(scope.contains("upstream"));
+        assert!(!scope.contains("ghost"));
+        // An uncollected holder voids the proof instead of guessing.
+        let none: HashSet<String> = HashSet::new();
+        assert!(
+            parent_module_scope_known("src/parent.rs", &items, &extra, &none, &graph).is_none()
+        );
+        // A crate root has no parent to import from (empty, complete).
+        let root = parent_module_scope_known("src/lib.rs", &items, &extra, &none, &graph)
+            .expect("crate root proves empty");
+        assert!(!root.contains("upstream"));
+    }
+
+    #[test]
     fn coverable_item_table() {
         use Container::*;
         let rows: &[(ItemKind, Vec<Container>, bool)] = &[

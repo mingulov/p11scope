@@ -6197,6 +6197,134 @@ fn t() {
         must_mention: Some("unused by moved bodies"),
     },
     Case {
+        kind: EditKind::HelperTestsOutOnly, name: "testsout-super-group-crate-root-refused",
+        base: &[("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests {
+    #[test]
+    fn t() {
+        super::top();
+    }
+}
+"#)],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[path = "lib/tests.rs"]
+mod tests;
+
+use super::{ghost};
+"#),
+            ("src/lib/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/lib.rs
+#[test]
+fn t() {
+    super::top();
+}
+"#),
+        ],
+        // A crate root has no parent module, so the scope is empty
+        // and complete: the unresolvable import refuses (a `super`
+        // import at the root is one rustc rejects too).
+        path_loaded: &[], expect: Expect::Refusal("no such item in the parent module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::HelperTestsOutOnly, name: "testsout-super-group-generated-scope-unused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests {
+    #[test]
+    fn t() {
+        super::upstream();
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests;
+
+use super::{parent};
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[test]
+fn t() {
+    super::upstream();
+}
+"#),
+        ],
+        // The import resolves only through the generated stem
+        // parent's scope (`mod parent;`), so the root keeps its
+        // moved-bodies violation instead of refusing.
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("unused by moved bodies"),
+    },
+    Case {
+        kind: EditKind::GenericsKept, name: "where-bound-only-fires",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub trait LocalBound {}
+
+impl External where External: LocalBound {
+    pub fn f(&self) -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub trait LocalBound {}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl External where External: LocalBound {
+    pub fn f(&self) -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        // The self type is external to the fragment (silent on both
+        // sides); only the where-clause bound obliges an import.
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
         kind: EditKind::SuperGroupNewInChild, name: "super-group-new-in-child",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
@@ -10812,6 +10940,14 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
     },
     ModuleContext {
         name: "testsout-super-group-resolvable-unused",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
+    ModuleContext {
+        name: "testsout-super-group-crate-root-refused",
         roots: &["src/lib.rs"],
         test_roots: &[],
         force_stems: &[],

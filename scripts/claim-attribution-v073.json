@@ -147,7 +147,7 @@
   {
    "id": "KI-48",
    "unit": "KI-48",
-   "site": "docs/known-limitations.md:39",
+   "site": "docs/known-limitations.md:41",
    "claim": "a provider loaded after key tracking starts is not key-tracked; the report names it",
    "commits": [
     {
@@ -183,7 +183,7 @@
   {
    "id": "KI-49",
    "unit": "KI-49",
-   "site": "docs/known-limitations.md:71",
+   "site": "docs/known-limitations.md:73",
    "claim": "Chromium signing captures report discovery_truncated and read PARTIAL idle or loaded; gap named, counts exact, loader-slot overflow cause",
    "commits": [],
    "limits": [

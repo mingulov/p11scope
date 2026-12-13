@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
-# Known limitations (v0.7.3)
+# Known limitations
 
 v0.7.3, a fix release over v0.7.2, starts per-key tracking on
 `--system` without `--module`. The list below is current for this
 release; v0.7.2 added inferred families, creation-template metadata
 and the `departed_use` fold. Prior entries retain their context.
+
+The newest section below is the current release.
 
 New to p11scope? Start here:
 

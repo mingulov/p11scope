@@ -25,7 +25,7 @@ versioned separately and are opaque, exact dispatch keys.
   checks) and CI/test fixes ride along invisibly.
 - Dependency updates for security advisories: serde_json 1.0.151
   to 1.0.157, rustix 1.1.4 to 1.1.6, pin-project-lite 0.2.17 to
-  0.2.19. No behaviour change from these.
+  0.2.19.
 
 ### Fixed
 
@@ -33,15 +33,19 @@ versioned separately and are opaque, exact dispatch keys.
   across PID reuse: retried scans defer while their owning generation
   can still be reached, and file loss once the owning generation is
   proved to have ended; a reused PID no longer rescues the dead
-  generation's work. Past the exit-order bound the run reads PARTIAL
+  generation's work. This fixes the refresh-loss half of
+  [KI-20](docs/known-limitations.md#ki-20); the attribution half
+  stays open. Past the exit-order bound the run reads PARTIAL
   with a generic discovery skip instead of guessing.
 - A deferred provider attach that loses its process generation is
   re-armed and rescanned on the next pass instead of dropped, unless
-  the exit already accounts for it.
+  the exit already accounts for it (retires
+  [KI-42](docs/known-limitations.md#ki-42)).
 - Pause/resume keeps exit-order bookkeeping across terminal-batch
   restore, so interim refusals judge against the exits in hand.
 - Kernels without time namespaces compare clocks instead of reading
-  unknown: absent time-namespace files mean one shared clock origin.
+  unknown: absent time-namespace files mean one shared clock origin
+  (retires [KI-41](docs/known-limitations.md#ki-41)).
   Unreadable time-namespace files now name the unreadable cause on
   the owned-detail-refusal diagnostic instead of the generic kernel
   message.
@@ -51,8 +55,9 @@ versioned separately and are opaque, exact dispatch keys.
 - A provider first loaded after per-key tracking starts still gets
   no per-key rows in that run. See
   [KI-48](docs/known-limitations.md#ki-48). Still applies in 0.8.0.
-- Every Chromium signing capture still reports the gap cause
-  `discovery_truncated` and reads PARTIAL, idle or loaded (10/10
+- Every Chromium client-certificate signing capture still reports
+  the gap cause `discovery_truncated` and reads PARTIAL, idle or
+  loaded (10/10
   idle; 10/10 and 5/5 loaded); Firefox runs without `--module`
   report it in about 1 run in 8 under heavy CPU load, not seen idle.
   The gap is named and counts stay exact. See

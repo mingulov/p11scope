@@ -302,7 +302,7 @@ to the wrong generation. Refusal marks no longer carry over: since
 cannot contradict its successor's filings. Also since 0.7.2, gap
 counting (a newcomer's gap closes at its exit, prune or finish sweep)
 never reuses an id whose generation still has a committed carried
-row. Separately, when a gone member's pid is reused, a queue-full consumed refresh can be filed as unfinished instead of the dropped-work row; the run still reads PARTIAL with a named row.
+row. Separately, when a gone member's pid is reused, a queue-full consumed refresh used to be filed as unfinished instead of the dropped-work row; fixed in 0.8.0, it now files the dropped-work row. The run still reads PARTIAL with a named row.
 
 Since: the pid-only match behaves the same in v0.7.1; refusal-mark
 pruning and carried-row id holding are new in 0.7.2. Planned fix: 0.9.0
@@ -501,18 +501,18 @@ After a pin-omission gap, the check that re-proves healed windows walks every op
 Since: new in v0.7.2. Planned fix: 0.9.0.
 
 <a id="ki-41"></a>
-### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused
+### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused (fixed in 0.8.0)
 
-On kernels built without time namespaces (`CONFIG_TIME_NS` off), freed loader-arm slots are not reused, so v0.7.1's limit of 256 arms per capture still applies there. Every first live per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound those callers.
+On kernels built without time namespaces (`CONFIG_TIME_NS` off), freed loader-arm slots were not reused, so v0.7.1's limit of 256 arms per capture still applied there. Every first live per-caller binding was refused as `clocks_incomparable`; v0.7.1 bound those callers. Fixed in 0.8.0: absent time-namespace files compare as one shared clock origin, so freed slots are reused and native per-caller binding succeeds.
 
-Since: the binding refusal is new in v0.7.2. Planned fix: 0.9.0.
+Since: the binding refusal is new in v0.7.2. Fixed in 0.8.0.
 
 <a id="ki-42"></a>
-### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row
+### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row (fixed in 0.8.0)
 
-When a deferred loader re-arm loses its process generation before the retry lands, the observer files the permanent `no unique attached loader context` PARTIAL row instead of retrying. The row is named; the run stays PARTIAL with exact counts for what was observed.
+When a deferred loader re-arm lost its process generation before the retry landed, the observer filed the permanent `no unique attached loader context` PARTIAL row instead of retrying. Fixed in 0.8.0: the re-arm is re-stamped and retried on the next pass; the permanent row is filed only when the exit already accounts for the loss, in which case no retry could attach. The row stays named; counts stay exact for what was observed.
 
-Since: new in v0.7.2. Planned fix: 0.9.0.
+Since: new in v0.7.2. Fixed in 0.8.0.
 
 <a id="ki-43"></a>
 ### KI-43: A process whose first scan is refused for changed mappings is never rescanned
@@ -839,7 +839,7 @@ holding their rows open. This stops caller churn itself from filling the
 caller budget, but it does not make observer memory constant. Memory still grows
 slowly on long, busy system-wide captures; the rate depends on the host
 and workload, and shows in the observer's peak memory.
-A tighter bound is planned for 0.8.0.
+A tighter bound is planned for a later release.
 
 ### Short-lived processes never scanned
 
@@ -2426,7 +2426,7 @@ and HKDF and Edwards/Montgomery keys label without a query).
 - An independent event reader for sustained 10,000 key
   operations per second with exact per-call rows (0.9).
 - Broader creation-template curves and parameter sets beyond the finite
-  cases shipped in 0.7.2 (planned for 0.8.0).
+  cases shipped in 0.7.2 (planned for a later release).
 - Narrower count-only windows at high key-operation rates (a later release).
 - A kernel-side witness for library loads after the main thread
   exits (a later release).

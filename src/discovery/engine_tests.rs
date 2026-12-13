@@ -21559,6 +21559,7 @@ fn evidence_verdict(
         learned_staged_files: 0,
         learned_event_loss: 0,
         learned_cap_skipped: 0,
+        learned_proof_gaps: 0,
         gap_exe_hints: None,
         target_exec_hints: None,
         instance_reload_not_excluded: None,
@@ -51542,6 +51543,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         learned_staged_files: 0,
         learned_event_loss: 0,
         learned_cap_skipped: 0,
+        learned_proof_gaps: 0,
         gap_exe_hints: None,
         target_exec_hints: None,
         instance_reload_not_excluded: None,
@@ -98385,6 +98387,86 @@ fn learned_proof_gap_files_one_row_per_cause() {
             crate::records::skip::SkipKind::classify("learned provider file", want_reason, false),
             crate::records::skip::SkipKind::Learned(want_cause),
             "the row classifies back to its typed cause"
+        );
+    }
+}
+
+/// Capture level: settled proof doubts seal into the terminal
+/// evidence — the count rides `evidence.learned_proof_gaps` and each
+/// fixed-name row rides `evidence.skipped`.
+#[test]
+fn learned_proof_gaps_seal_into_terminal_evidence() {
+    use p11scope_manifest::identity::ProofGapReason as G;
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    for reason in [
+        G::PastRetention,
+        G::ScatteredDoubt,
+        G::WitnessFault,
+        G::Refused,
+    ] {
+        tx.send(crate::fanotify::LearnMsg::ProofGap { reason })
+            .unwrap();
+    }
+    // The drain stays alive for the whole service: dropping `tx` here
+    // would model unexpected drain death (tested separately above).
+    let _drain_alive = &tx;
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.set_learned_rx_for_test(rx);
+    engine.service_learned_files();
+    // The batch-tail merge folds the filed rows into the published
+    // plan, exactly as a capture's tail does before sealing.
+    record_object_skips(
+        &mut engine.plan,
+        &engine.counters.object_skips,
+        &mut engine
+            .capture_facts
+            .visible_history_mut()
+            .scan_gap_tombstones,
+    );
+    let state = semantics::State::new(engine.plan());
+    let ev = crate::run::evidence_for(
+        &engine,
+        engine.capture_facts(),
+        0,
+        false,
+        false,
+        Default::default(),
+        render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
+        &[],
+        &[],
+        crate::metrics::KernelEvidence::default(),
+        crate::process::TrackingEvidence::default(),
+        0,
+        &state,
+        false,
+        true,
+        Default::default(),
+        0,
+        None,
+        None,
+        false,
+        render::SchedulingEvidence::default(),
+        None,
+        None,
+        None,
+        0,
+    );
+    assert_eq!(ev.learned_proof_gaps, 4);
+    let rows: Vec<(&str, &str)> = ev
+        .skipped
+        .iter()
+        .map(|skip| (skip.name.as_str(), skip.reason.as_str()))
+        .collect();
+    for want in [
+        crate::render::LEARNED_PROOF_PAST_RETENTION_REASON,
+        crate::render::LEARNED_PROOF_SCATTERED_REASON,
+        crate::render::LEARNED_PROOF_WITNESS_REASON,
+        crate::render::LEARNED_PROOF_REFUSED_REASON,
+    ] {
+        assert!(
+            rows.contains(&("learned provider file", want)),
+            "the sealed evidence carries the {want:?} row: {rows:?}"
         );
     }
 }

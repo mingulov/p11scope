@@ -913,6 +913,7 @@
         "learned_staged_files": {"type": "integer", "minimum": 0},
         "learned_event_loss": {"type": "integer", "minimum": 0},
         "learned_cap_skipped": {"type": "integer", "minimum": 0},
+        "learned_proof_gaps": {"type": "integer", "minimum": 0},
         "selected_detail": {
           "description": "Optional additive 6.15 endpoint-selection envelope (--select-endpoint beside counter captures). Closed nested shape; the release oracle is the enforcement behind this file. Never carries process identity.",
           "type": "object",

@@ -172,6 +172,7 @@
     },
     "learned_cap_skipped": 0,
     "learned_event_loss": 0,
+    "learned_proof_gaps": 0,
     "learned_staged_files": 0,
     "loader_discovery": {
       "benign_hits": 0,

@@ -319,8 +319,8 @@ capture, and a consumer must dispatch on the top-level `lane` field
   `attach_mechanisms` and the shared gap counts `pid_descendant_gaps`,
   `multi_rebuild_gaps`, `pid_descendant_gaps_admitted`,
   `member_stop_attached`, `member_stop_unattached`, and the learned-file
-  counts `learned_staged_files`, `learned_event_loss`, and
-  `learned_cap_skipped`. Its
+  counts `learned_staged_files`, `learned_event_loss`,
+  `learned_cap_skipped`, and `learned_proof_gaps`. Its
   verdict is selection-aware: a descendant gap, a rebuild gap, or any
   selection loss forces `PARTIAL`.
 - The **metrics** lane (`render::json`, verdict
@@ -478,13 +478,14 @@ facts are complete; this disclaims attribute coverage instead of claiming it:
   v0.4.0 reason is `not_enabled`: the stub feature compiled attribute
   capture out.
 
-`learned_staged_files`, `learned_event_loss`, and `learned_cap_skipped`
+`learned_staged_files`, `learned_event_loss`, `learned_cap_skipped`,
+and `learned_proof_gaps`
 are saturating u64 counts from kernel file-open learning (the fanotify
 drain, system scope, profile/trace lanes), always present on both the
 profile and metrics lanes and zero when nothing was learned. On
-non-owned metrics all three read zero (no owned proofs and no
-fanotify drain exist there); owned-run metrics may stage, lose and
-cap through run-tree learning, which is policy-independent.
+non-owned metrics all four read zero (no owned proofs and no
+fanotify drain exist there); owned-run metrics may stage, lose, cap,
+and file proof gaps through run-tree learning, which is policy-independent.
 `learned_staged_files` counts
 provider files the drain proved on held bytes and staged for later runs;
 it is informational and never a verdict input. `learned_event_loss`
@@ -492,7 +493,10 @@ counts queue overflows, lost drain tails, and unexpected drain deaths
 (each +1; any means some provider files may not have been learned).
 `learned_cap_skipped` counts candidates refused by the 32-file
 per-capture cap plus provider tables refused by the 32-module
-learned-table cap (a second budget beside the file store). Each loss
+learned-table cap (a second budget beside the file store).
+`learned_proof_gaps` counts settled proofs that stayed unproven, one
+per parked doubt (each +1; the fixed-name gap row carries the verdict,
+never the count). Each loss
 files its own aggregate gap row in
 `evidence.skipped` per capture (repeat filings dedupe to the same row;
 vocabulary below), and every learned row forces `PARTIAL` through the
@@ -1353,7 +1357,7 @@ Run-tree scope gaps file under their own subject. Each record is
 
 Learned-file gaps file under their own subject. Each record is
 `{name: "learned provider file", reason}` with `reason` exactly one of
-the thirteen reasons below:
+the seventeen reasons below:
 
 - `a provider file was learned after its first use; its earlier calls
   were not observed`: the fanotify drain staged a provider file after
@@ -1420,6 +1424,23 @@ the thirteen reasons below:
 - `no live pin remains for a learned note key; the note is listed without
   file details`: the key's pins retired or were refused before
   publication, so the record names only the key and the note.
+- `a provider file's tables extended past the proof's byte retention, so
+  its exports could not be established; it was not learned`: the drain
+  kept only the proof's byte retention and the scattered fallback could
+  not establish the tables either. The unproven count rides in
+  `evidence.learned_proof_gaps`.
+- `a provider file's section and dynamic-segment views disagreed, so its
+  exports could not be established; it was not learned`: the fetched
+  tables' views disagreed, so the miss could not clear as a negative.
+  The unproven count rides in `evidence.learned_proof_gaps`.
+- `a provider file's exports witness faulted mid-walk, so its exports
+  could not be established; it was not learned`: the witness faulted (a
+  span truncated at its cap, or an unreadable name). The unproven count
+  rides in `evidence.learned_proof_gaps`.
+- `a provider file refused examination, so its exports could not be
+  established; it was not learned`: gate refusals, parse failures, I/O
+  errors, or torn reads. The unproven count rides in
+  `evidence.learned_proof_gaps`.
 
 No path, pid, or executable ever appears in these rows: anything else
 filed under the subject redacts to the generic `discovery subject` /

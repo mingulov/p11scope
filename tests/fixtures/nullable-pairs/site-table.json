@@ -5871,6 +5871,20 @@
       "schema": "observed-profile-v3.schema.json"
     },
     {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:learned_proof_gaps",
+      "killers": [
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:learned_proof_gaps",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:selected_detail",
       "killers": [
         "metrics-legacy.json",

@@ -308,6 +308,10 @@ pub struct Evidence {
     /// Learned candidates refused by the per-capture file cap.
     #[serde(skip)]
     pub learned_cap_skipped: u64,
+    /// Settled proofs that stayed unproven, one per parked doubt.
+    /// Informational: the fixed-name gap row carries the verdict.
+    #[serde(skip)]
+    pub learned_proof_gaps: u64,
     /// 6.14 Option B extensive-mode split of the novel unmatched-exit
     /// subpopulation, `None` unless armed. Manually serialized beside
     /// the gap counts; never part of shares or verdicts.
@@ -1570,6 +1574,7 @@ pub(crate) mod tests {
             learned_staged_files: 0,
             learned_event_loss: 0,
             learned_cap_skipped: 0,
+            learned_proof_gaps: 0,
             gap_exe_hints: None,
             target_exec_hints: None,
             instance_reload_not_excluded: None,
@@ -1873,6 +1878,7 @@ pub(crate) mod tests {
             "learned_staged_files",
             "learned_event_loss",
             "learned_cap_skipped",
+            "learned_proof_gaps",
         ] {
             assert_eq!(metrics["evidence"][field], 0, "{field}");
         }
@@ -3237,6 +3243,7 @@ pub(crate) mod tests {
         ev.learned_staged_files = 11;
         ev.learned_event_loss = 13;
         ev.learned_cap_skipped = 17;
+        ev.learned_proof_gaps = 19;
         let base = metrics_evidence_base_value(&ev);
         for (key, want) in [
             ("pid_descendant_gaps", 7),
@@ -3247,6 +3254,7 @@ pub(crate) mod tests {
             ("learned_staged_files", 11),
             ("learned_event_loss", 13),
             ("learned_cap_skipped", 17),
+            ("learned_proof_gaps", 19),
         ] {
             assert_eq!(base[key], want, "{key}");
         }

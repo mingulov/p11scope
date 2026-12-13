@@ -591,6 +591,7 @@ fn profile_loss_inventory(doc: &serde_json::Value) -> String {
         "event_loss",
         "learned_event_loss",
         "learned_cap_skipped",
+        "learned_proof_gaps",
         "in_flight_at_end",
         "pending_at_end",
         "unmatched_returns",

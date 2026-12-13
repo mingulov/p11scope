@@ -33303,6 +33303,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         learned_staged_files: 0,
         learned_event_loss: 0,
         learned_cap_skipped: 0,
+        learned_proof_gaps: 0,
         gap_exe_hints: None,
         target_exec_hints: None,
         instance_reload_not_excluded: None,

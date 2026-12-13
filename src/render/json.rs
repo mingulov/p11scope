@@ -453,6 +453,7 @@ pub(crate) fn versioned_evidence(ev: &Evidence) -> serde_json::Value {
     );
     object.insert("learned_event_loss".into(), ev.learned_event_loss.into());
     object.insert("learned_cap_skipped".into(), ev.learned_cap_skipped.into());
+    object.insert("learned_proof_gaps".into(), ev.learned_proof_gaps.into());
     // 6.14 Option B: present if and only if extensive mode armed. The
     // label and scope ride every publication (Row C); the counts never
     // feed shares, verdicts, or completeness.
@@ -1099,6 +1100,7 @@ pub(crate) fn metrics_evidence_base_value(ev: &Evidence) -> serde_json::Value {
     );
     object.insert("learned_event_loss".into(), ev.learned_event_loss.into());
     object.insert("learned_cap_skipped".into(), ev.learned_cap_skipped.into());
+    object.insert("learned_proof_gaps".into(), ev.learned_proof_gaps.into());
     if let Some(hints) = ev.gap_exe_hints {
         object.insert("gap_exe_hints".into(), static_hint_split_json(&hints));
     }

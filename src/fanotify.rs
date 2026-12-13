@@ -344,9 +344,7 @@ pub(crate) fn exports_entry_point(exports: &[(String, u64)]) -> bool {
 /// through to the full authoritative parse, never a false negative.
 fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
     use std::os::unix::fs::FileExt as _;
-    elf_may_export_entry_points_with(file, &mut |file, bytes, offset| {
-        file.read_at(bytes, offset)
-    })
+    elf_may_export_entry_points_with(file, &mut |file, bytes, offset| file.read_at(bytes, offset))
 }
 
 fn elf_may_export_entry_points_with(
@@ -372,10 +370,7 @@ fn elf_may_export_entry_points_with(
     const MAX_DYNAMIC: usize = 64;
     const MAX_STRTAB: usize = 1024 * 1024;
     let mut ehdr = [0u8; EHDR_64];
-    if reader(file, &mut ehdr, 0)
-        .map_err(|error| format!("ehdr: {error}"))?
-        < EHDR_64
-    {
+    if reader(file, &mut ehdr, 0).map_err(|error| format!("ehdr: {error}"))? < EHDR_64 {
         return Ok(true);
     }
     if ehdr[0..4] != [0x7f, b'E', b'L', b'F'] || ehdr[4] != 2 || ehdr[5] != 1 {
@@ -402,10 +397,7 @@ fn elf_may_export_entry_points_with(
     // every distinct ELF a busy system opens; per-header reads cost
     // more than the parse).
     let mut phdrs = vec![0u8; phnum * phentsize];
-    if reader(file, &mut phdrs, phoff)
-        .map_err(|error| format!("phdr: {error}"))?
-        < phdrs.len()
-    {
+    if reader(file, &mut phdrs, phoff).map_err(|error| format!("phdr: {error}"))? < phdrs.len() {
         return Ok(true);
     }
     let mut segments = Vec::new();
@@ -432,8 +424,7 @@ fn elf_may_export_entry_points_with(
     let mut strsz = None;
     // One bounded read for the whole dynamic array, like the phdrs.
     let mut dynamics = vec![0u8; dyn_size as usize];
-    if reader(file, &mut dynamics, dyn_offset)
-        .map_err(|error| format!("dynamic: {error}"))?
+    if reader(file, &mut dynamics, dyn_offset).map_err(|error| format!("dynamic: {error}"))?
         < dynamics.len()
     {
         return Ok(true);
@@ -470,8 +461,7 @@ fn elf_may_export_entry_points_with(
         return Ok(true);
     };
     let mut names = vec![0u8; strsz as usize];
-    if reader(file, &mut names, strtab_offset)
-        .map_err(|error| format!("strtab: {error}"))?
+    if reader(file, &mut names, strtab_offset).map_err(|error| format!("strtab: {error}"))?
         != strsz as usize
     {
         return Ok(true);
@@ -3836,8 +3826,7 @@ mod tests {
                 max_end.set(max_end.get().max(offset + bytes.len() as u64));
                 file.read_at(bytes, offset)
             };
-            let outcome =
-                super::elf_may_export_entry_points_with(&file, &mut reader).unwrap();
+            let outcome = super::elf_may_export_entry_points_with(&file, &mut reader).unwrap();
             assert!(outcome, "doubt falls through to the full parse");
             if reads_phdrs {
                 assert!(

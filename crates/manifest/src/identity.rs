@@ -627,6 +627,16 @@ pub(crate) fn read_object_bytes_capped(
 /// Reads the whole object through `reader`, returning the bytes with
 /// the SHA-256 the same chunks streamed into. Callers that only need
 /// the bytes drop the digest.
+///
+/// No length comes from stat: the loop ends at end-of-file (a zero
+/// read) or at a reader stop, so a file that moves under the read
+/// cannot size the retention — growth past a budget surfaces as the
+/// reader's own refusal. Untrusted callers must pass a bounding
+/// reader (every production caller does: pin, scan and discover
+/// allowances refuse past their span at the read call); a plain
+/// reader reads to end-of-file. Interrupted reads retry; short
+/// nonzero reads continue at the new offset; a reader reporting more
+/// than it was offered is clamped to what it was offered.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_with(
     file: &std::fs::File,
@@ -638,18 +648,17 @@ pub(crate) fn read_object_bytes_with(
     if !metadata.file_type().is_file() {
         return Err("not a regular file".into());
     }
-    let len = metadata.len();
-    let len: usize = len
-        .try_into()
-        .map_err(|_| "object length does not fit usize")?;
     let mut digest = Sha256::new();
-    let mut data = Vec::with_capacity(len.min(1024 * 1024));
-    while data.len() < len {
+    let mut data = Vec::new();
+    loop {
         let done = data.len();
-        let want = (len - done).min(1024 * 1024);
-        data.resize(done + want, 0);
+        data.resize(done + 1024 * 1024, 0);
         let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => read,
+            Ok(read) => read.min(1024 * 1024),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                data.truncate(done);
+                continue;
+            }
             Err(error) => {
                 data.truncate(done);
                 return Err(format!("read failed: {error}"));
@@ -657,7 +666,7 @@ pub(crate) fn read_object_bytes_with(
         };
         if read == 0 {
             data.truncate(done);
-            return Err(format!("short read: {done} of {len} bytes"));
+            break;
         }
         data.truncate(done + read);
         digest.update(&data[done..done + read]);
@@ -1215,9 +1224,11 @@ mod tests {
     }
 
     #[test]
-    fn an_early_zero_read_is_rejected_as_a_short_read() {
+    fn an_early_zero_read_ends_the_read_as_an_empty_file() {
+        // No length comes from stat: a zero read is end-of-file by
+        // contract, so the read ends there (one call, no retry) with
+        // the empty bytes the reader reported.
         let file = open_object(Path::new("/bin/sh")).unwrap();
-        let len = file.metadata().unwrap().len();
         let calls = Cell::new(0);
         let result = read_object_bytes_with(&file, |_, bytes, _| {
             let call = calls.get();
@@ -1225,16 +1236,15 @@ mod tests {
             if call == 0 { Ok(0) } else { Ok(bytes.len()) }
         });
 
-        assert_eq!(calls.get(), 1, "the short-read guard stops before a retry");
-        let expected = format!("short read: 0 of {len} bytes");
-        assert!(
-            matches!(&result, Err(error) if error == &expected),
-            "expected {expected:?}, got {}",
-            match &result {
-                Ok(bytes) => format!("Ok({} bytes)", bytes.0.len()),
-                Err(error) => format!("Err({error})"),
-            }
-        );
+        assert_eq!(calls.get(), 1, "end-of-file stops before a retry");
+        match result {
+            Ok((bytes, _)) => assert!(
+                bytes.is_empty(),
+                "a first zero read reports an empty file, got {} bytes",
+                bytes.len()
+            ),
+            Err(error) => panic!("a first zero read ends the read: {error}"),
+        }
     }
 
     /// A scripted self-mapping probe: `overlay`/`btrfs` answer the

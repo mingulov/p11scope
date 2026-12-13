@@ -7336,6 +7336,84 @@ fn oversized_launch_file_classifies_from_bounded_sniffs() {
     assert!(classify_launch_file(&file).is_err());
 }
 
+/// Growth between the launch gate and the read still declines: the
+/// capped read enforces the cap at the read call, so a file the gate
+/// saw small but the read finds huge falls back to ordinary
+/// discovery instead of sizing a whole read from stat. Phased so the
+/// small/huge outcomes are deterministic: main flips the phase and
+/// waits for the size to land before resolving; the racing phase then
+/// toggles under live resolves for liveness only.
+#[test]
+fn launch_resolve_survives_mid_read_growth() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    const HUGE: u64 = 300 * 1024 * 1024;
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    std::fs::copy("/bin/true", &target).unwrap();
+    let pristine = std::fs::metadata(&target).unwrap().len();
+    // The writer never truncates below the pristine size, so the
+    // bytes stay a valid ELF in every phase; only the length moves.
+    let phase = Arc::new(AtomicU64::new(0));
+    let done = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let phase = Arc::clone(&phase);
+        let done = Arc::clone(&done);
+        let handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .unwrap();
+        std::thread::spawn(move || {
+            let mut toggle = false;
+            while !done.load(Ordering::Relaxed) {
+                let len = match phase.load(Ordering::Relaxed) {
+                    0 => pristine,
+                    1 => HUGE,
+                    _ => {
+                        toggle = !toggle;
+                        if toggle { HUGE } else { pristine }
+                    }
+                };
+                let _ = handle.set_len(len);
+            }
+        })
+    };
+    let await_size = |want: u64| {
+        for _ in 0..10_000_000 {
+            if std::fs::metadata(&target).unwrap().len() == want {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("the writer never served {want}");
+    };
+    // Small: resolves complete (whatever they decide for /bin/true).
+    phase.store(0, Ordering::Relaxed);
+    await_size(pristine);
+    for _ in 0..3 {
+        let _ = PreparedExecutable::resolve(target.as_os_str()).unwrap();
+    }
+    // Huge: every resolve declines to ordinary discovery.
+    phase.store(1, Ordering::Relaxed);
+    await_size(HUGE);
+    for _ in 0..3 {
+        assert!(
+            PreparedExecutable::resolve(target.as_os_str())
+                .unwrap()
+                .is_none(),
+            "a 300 MiB launch file declines preparation"
+        );
+    }
+    // Racing: toggling under live resolves never hangs or errors;
+    // each resolve either prepares or declines.
+    phase.store(2, Ordering::Relaxed);
+    for _ in 0..8 {
+        let _ = PreparedExecutable::resolve(target.as_os_str()).unwrap();
+    }
+    done.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+}
+
 /// fix3: a pandoc-shaped ELF (11.5 MB `.dynsym` / 43.7 MB `.dynstr`,
 /// 55 MB sparse) classifies as ELF for launch: span size never
 /// refuses an owned command.

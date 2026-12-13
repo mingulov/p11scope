@@ -3381,3 +3381,103 @@ fn bounded_exports_writer_thread_racing_read_stays_bounded() {
         ),
     }
 }
+
+#[test]
+fn snapshot_read_capped_declines_past_the_cap_with_an_exact_envelope() {
+    // Launch's whole-read shape: under the cap the snapshot parses
+    // whole; past it — statically huge or grown — the read declines
+    // after exactly cap + 1 bytes, never sizing from stat.
+    const CAP: u64 = 256 * 1024 * 1024;
+    let d = tmp("elf-read-capped");
+    let provider = cc_so(&d, "provider", provider_source());
+    let small_len = std::fs::metadata(&provider).unwrap().len();
+    assert!(small_len < CAP);
+    let file = std::fs::File::open(&provider).unwrap();
+    assert!(
+        ElfSnapshot::read_capped(&file, CAP).unwrap().is_some(),
+        "under-cap files snapshot whole"
+    );
+    drop(file);
+    // The cap edge admits exactly: a file of exactly `cap` bytes
+    // reads whole, one byte past declines.
+    let file = std::fs::File::open(&provider).unwrap();
+    assert!(
+        ElfSnapshot::read_capped(&file, small_len)
+            .unwrap()
+            .is_some(),
+        "a file of exactly the cap reads whole"
+    );
+    assert!(
+        ElfSnapshot::read_capped(&file, small_len - 1)
+            .unwrap()
+            .is_none(),
+        "one byte past the cap declines"
+    );
+    drop(file);
+    for grown in [300 * 1024 * 1024u64, 50 * 1024 * 1024 * 1024u64] {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&provider)
+            .unwrap()
+            .set_len(grown)
+            .unwrap();
+        let file = std::fs::File::open(&provider).unwrap();
+        assert!(
+            ElfSnapshot::read_capped(&file, CAP).unwrap().is_none(),
+            "a {grown}-byte file declines"
+        );
+        let max_end = std::cell::Cell::new(0u64);
+        let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+            max_end.set(max_end.get().max(offset + bytes.len() as u64));
+            file.read_at(bytes, offset)
+        };
+        assert!(
+            ElfSnapshot::read_capped_with_reader(&file, &mut reader, CAP)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            max_end.get(),
+            CAP + 1,
+            "the decline moves exactly cap + 1 bytes for a {grown}-byte file"
+        );
+    }
+}
+
+#[test]
+fn snapshot_read_capped_growth_during_read_declines() {
+    // The launch TOCTOU shape, deterministic: the file is small at
+    // open and 50 GiB inside the first read call. No stat length
+    // sizes anything, so the read declines after cap + 1.
+    const CAP: u64 = 256 * 1024 * 1024;
+    let d = tmp("elf-read-capped-growth");
+    let provider = cc_so(&d, "provider", provider_source());
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&provider)
+        .unwrap();
+    let grown = std::cell::Cell::new(false);
+    let max_end = std::cell::Cell::new(0u64);
+    let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+        if !grown.get() {
+            grown.set(true);
+            file.set_len(50 * 1024 * 1024 * 1024).unwrap();
+        }
+        max_end.set(max_end.get().max(offset + bytes.len() as u64));
+        file.read_at(bytes, offset)
+    };
+    assert!(
+        ElfSnapshot::read_capped_with_reader(&file, &mut reader, CAP)
+            .unwrap()
+            .is_none(),
+        "mid-read growth past the cap declines"
+    );
+    assert!(grown.get(), "the growth landed inside the read");
+    assert_eq!(
+        max_end.get(),
+        CAP + 1,
+        "growth never sizes the read: {}",
+        max_end.get()
+    );
+}

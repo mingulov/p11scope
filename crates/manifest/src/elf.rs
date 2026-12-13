@@ -1028,6 +1028,33 @@ impl ElfSnapshot {
         Self::from_data(data)
     }
 
+    /// [`read`](Self::read) that retains at most `cap` bytes: one
+    /// capped read takes `cap + 1`, so a file past the cap —
+    /// statically huge or grown mid-read — declines with `Ok(None)`
+    /// instead of sizing any retention from stat. No length comes
+    /// from stat anywhere on this path. Real failures (non-ELF,
+    /// over-cap tables, torn reads, I/O errors) stay `Err` with
+    /// their named reasons.
+    pub fn read_capped(file: &std::fs::File, cap: u64) -> Result<Option<Self>, String> {
+        use std::os::unix::fs::FileExt as _;
+        Self::read_capped_with_reader(file, |file, bytes, offset| file.read_at(bytes, offset), cap)
+    }
+
+    /// [`read_capped`](Self::read_capped) with an injectable
+    /// positioned reader: tests grow the file and count the moved
+    /// bytes through it; production reads the file.
+    pub fn read_capped_with_reader(
+        file: &std::fs::File,
+        reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+        cap: u64,
+    ) -> Result<Option<Self>, String> {
+        use crate::identity::CappedRead;
+        match crate::identity::read_object_bytes_capped(file, reader, cap)? {
+            CappedRead::Complete { data, .. } => Ok(Some(Self::from_data(data)?)),
+            CappedRead::OverCap { .. } => Ok(None),
+        }
+    }
+
     fn from_data(data: Vec<u8>) -> Result<Self, String> {
         // The bounds are kept for pre-parse charging; `classified_object`
         // below re-runs the same header-only gate before parsing.

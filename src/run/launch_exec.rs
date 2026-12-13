@@ -52,12 +52,15 @@ impl PreparedExecutable {
         let path = resolve_program(program)?;
         let file = File::open(&path)?;
         let metadata = file.metadata()?;
+        // Fast path only: the capped read below enforces the same
+        // cap at the read call, so a file that grows past it after
+        // this stat still declines instead of sizing from stat.
         if metadata.len() > MAX_LAUNCH_SNAPSHOT_BYTES {
             return Ok(None);
         }
-        let snapshot = match ElfSnapshot::read(&file) {
-            Ok(snapshot) => snapshot,
-            Err(_) => return Ok(None),
+        let snapshot = match ElfSnapshot::read_capped(&file, MAX_LAUNCH_SNAPSHOT_BYTES) {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) | Err(_) => return Ok(None),
         };
         let Some(interpreter) = snapshot.interpreter() else {
             return Ok(None);
@@ -68,13 +71,15 @@ impl PreparedExecutable {
         }
         let interpreter_file = File::open(&interpreter)?;
         let interpreter_metadata = interpreter_file.metadata()?;
+        // Fast path only: the capped read enforces the cap itself.
         if interpreter_metadata.len() > MAX_LAUNCH_SNAPSHOT_BYTES {
             return Ok(None);
         }
-        let interpreter_snapshot = match ElfSnapshot::read(&interpreter_file) {
-            Ok(snapshot) => snapshot,
-            Err(_) => return Ok(None),
-        };
+        let interpreter_snapshot =
+            match ElfSnapshot::read_capped(&interpreter_file, MAX_LAUNCH_SNAPSHOT_BYTES) {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) | Err(_) => return Ok(None),
+            };
         if interpreter_snapshot.abi() != snapshot.abi() {
             return Ok(None);
         }
@@ -220,23 +225,32 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
         ));
     }
     let identity = FileIdentity::of(&metadata);
-    if metadata.len() > MAX_LAUNCH_SNAPSHOT_BYTES {
-        // Past the cap no whole read runs: classify from bounded
-        // sniffs (the kernel decides the rest at exec), refusing only
-        // files with neither magic.
+    // Past the cap no whole read runs: classify from bounded sniffs
+    // (the kernel decides the rest at exec), refusing only files
+    // with neither magic.
+    let sniff = |launch_file: &File| -> io::Result<(LaunchKind, FileIdentity)> {
         if is_script_launch(launch_file) {
             return Ok((LaunchKind::Script, identity));
         }
         if is_elf_launch(launch_file) {
             return Ok((LaunchKind::Elf, identity));
         }
-        return Err(io::Error::new(
+        Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "owned command must be an ELF executable or a #! script",
-        ));
+        ))
+    };
+    // Fast path only: the capped read below enforces the same cap
+    // at the read call, so a file that grows past it after this
+    // stat takes the same sniffs instead of sizing from stat.
+    if metadata.len() > MAX_LAUNCH_SNAPSHOT_BYTES {
+        return sniff(launch_file);
     }
-    match ElfSnapshot::read(launch_file) {
-        Ok(_) => Ok((LaunchKind::Elf, identity)),
+    match ElfSnapshot::read_capped(launch_file, MAX_LAUNCH_SNAPSHOT_BYTES) {
+        Ok(Some(_)) => Ok((LaunchKind::Elf, identity)),
+        // Grew past the cap after the gate: the same bounded
+        // sniffs as the statically-huge fast path.
+        Ok(None) => sniff(launch_file),
         Err(_) if is_script_launch(launch_file) => Ok((LaunchKind::Script, identity)),
         Err(error) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,

@@ -31,11 +31,18 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 mod allow;
-mod c_scan;
+mod c_calls;
+mod c_entry;
+mod c_expr;
+mod c_flow;
+mod c_tables;
 mod c_tokens;
 mod red;
-mod rust_scan;
-mod start_maps;
+mod rust_tables;
+mod rust_walk;
+mod start_checks;
+mod start_records;
+mod start_wiring;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

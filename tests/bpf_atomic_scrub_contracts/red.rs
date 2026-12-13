@@ -9,7 +9,7 @@ use super::allow::Allowlist;
 
 fn scan_rust_snippet(text: &str) -> (usize, Vec<String>) {
     let mut allow = Allowlist::empty();
-    let scan = super::rust_scan::scan_rust_source("red.rs", text, &mut allow);
+    let scan = super::rust_walk::scan_rust_source("red.rs", text, &mut allow);
     let rendered = scan
         .violations
         .iter()
@@ -21,7 +21,7 @@ fn scan_rust_snippet(text: &str) -> (usize, Vec<String>) {
 fn scan_c_snippet(text: &str) -> (usize, Vec<String>) {
     let mut allow = Allowlist::empty();
     let files = vec![("red.c".to_string(), text.to_string())];
-    let output = super::c_scan::scan_c_sources(&files, &[], &mut allow);
+    let output = super::c_entry::scan_c_sources(&files, &[], &mut allow);
     let rendered = output
         .scan
         .violations
@@ -428,7 +428,10 @@ fn rust_single_expression_int_cast_is_red() {
         body = rust_lookup(),
     ));
     assert!(
-        count > 0 && rendered.iter().any(|line| line.contains(":f: deref_store:")),
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
         "single-expression laundering went GREEN: {rendered:?}"
     );
 }
@@ -443,7 +446,10 @@ fn rust_two_statement_int_laundering_is_red() {
         body = rust_lookup(),
     ));
     assert!(
-        count > 0 && rendered.iter().any(|line| line.contains(":f: deref_store:")),
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
         "two-statement laundering went GREEN: {rendered:?}"
     );
 }

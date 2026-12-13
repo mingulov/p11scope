@@ -30190,15 +30190,16 @@ fn keyops_corpus_oracle_same_length_runs() {
 /// keyops_lex_lenient_file (the lenient line classifier) plus
 /// delegation from keyops_lenient_process_text, (c) a call
 /// inside keyops_stream_selected_lines (the shared strict loop
-/// keyops_file_stream and keyops_file_stream_status delegate
-/// to), (d) a call inside
+/// every file-stream entry delegates to), (d) a call inside
 /// keyops_corpus_code_spans, (e) no remaining private fence
 /// toggle in any of the three callers, (f) the shared call is
 /// the FIRST fence decision in each caller (no
 /// continue/return between the trim binding and the call, so a
-/// selective pre-call bypass cannot hide), and (g) no direct
+/// selective pre-call bypass cannot hide), (g) no direct
 /// canonical-predicate calls in any caller body (all fence
-/// validation goes through the routine).
+/// validation goes through the routine), and (h) every
+/// strict-family entry delegates to the shared loop with no
+/// private toggles or direct helper calls of its own.
 #[test]
 fn keyops_both_streams_share_fence_routine() {
     let src = read("tests/artifact_contracts.rs");
@@ -30281,6 +30282,35 @@ fn keyops_both_streams_share_fence_routine() {
         scrape("keyops_lenient_process_text").contains("keyops_lex_lenient_file("),
         "the lenient stream entry must delegate to the sharing classifier"
     );
+    for entry in [
+        "keyops_file_stream",
+        "keyops_file_stream_nonstrict",
+        "keyops_file_stream_kl_current",
+    ] {
+        let body = scrape(entry);
+        assert!(
+            body.contains("keyops_stream_selected_lines("),
+            "{entry} must delegate to the shared strict loop"
+        );
+        assert!(
+            !body.contains("fence_open = !"),
+            "{entry} must not keep a private fence toggle"
+        );
+        assert!(
+            !body.contains("in_code = !"),
+            "{entry} must not keep a private code toggle"
+        );
+        for helper in [
+            "keyops_is_canonical_opener(",
+            "keyops_is_canonical_closer(",
+            "keyops_fence_run_len(",
+        ] {
+            assert!(
+                !body.contains(helper),
+                "{entry} must not call {helper} directly (use the shared routine)"
+            );
+        }
+    }
 }
 
 /// Byte-exact never-drop self-check: the lexer's concatenated

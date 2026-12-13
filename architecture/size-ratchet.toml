@@ -486,7 +486,7 @@ max_lines = 6236
 
 [[file]]
 path = "src/inventory/manifest_e2e_tests.rs"
-max_lines = 7182
+max_lines = 7120
 
 [[file]]
 path = "src/inventory/mod.rs"
@@ -838,7 +838,7 @@ max_lines = 1156
 
 [[file]]
 path = "tests/prearm_witness_cli.rs"
-max_lines = 3387
+max_lines = 3459
 
 [[file]]
 path = "tests/receipt_build_subjects.rs"

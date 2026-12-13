@@ -3445,6 +3445,98 @@ fn snapshot_read_capped_declines_past_the_cap_with_an_exact_envelope() {
 }
 
 #[test]
+fn sectionless_static_exports_are_an_authoritative_skip() {
+    // A sectionless file without a dynamic segment has no dynamic
+    // exports by construction: the empty exports walk is a certain
+    // negative, not doubt. The defined-symbol walk still doubts
+    // (its view is purely section-driven), and a sectionless file
+    // WITH a dynamic segment still doubts everywhere (segment-side
+    // exports may hide from the section-driven walk).
+    fn put16(bytes: &mut [u8], at: usize, value: u16) {
+        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    fn put32(bytes: &mut [u8], at: usize, value: u32) {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    fn put64(bytes: &mut [u8], at: usize, value: u64) {
+        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    fn has_dynamic_segment(bytes: &[u8]) -> bool {
+        let phoff = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+        let phentsize = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as usize;
+        let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+        (0..phnum).any(|index| {
+            let at = phoff + index * phentsize;
+            u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) == 2
+        })
+    }
+    let d = tmp("elf-sectionless-authority");
+    // Hand-built static executable: one PT_LOAD, no dynamic
+    // segment, no section table (shoff/shnum zero-filled).
+    let mut bytes = vec![0u8; 0x110];
+    bytes[..8].copy_from_slice(b"\x7fELF\x02\x01\x01\x00");
+    put16(&mut bytes, 16, 2);
+    put16(&mut bytes, 18, 62);
+    put32(&mut bytes, 20, 1);
+    put64(&mut bytes, 32, 64);
+    put16(&mut bytes, 52, 64);
+    put16(&mut bytes, 54, 56);
+    put16(&mut bytes, 56, 1);
+    put32(&mut bytes, 64, 1);
+    put32(&mut bytes, 68, 5);
+    for (at, value) in [
+        (72, 0u64),
+        (80, 0x400_000),
+        (88, 0x400_000),
+        (96, 0x110),
+        (104, 0x110),
+        (112, 0x1000),
+    ] {
+        put64(&mut bytes, at, value);
+    }
+    assert!(!has_dynamic_segment(&bytes), "the fixture is static");
+    let path = d.join("static-sectionless");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let wanted = ["C_GetFunctionList"];
+    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    assert!(exports.is_empty());
+    assert!(
+        authoritative,
+        "a static sectionless file proves its exports negative"
+    );
+    let (missing, authoritative) = symbol_file_offset_bounded(&file, "entry_point").unwrap();
+    assert_eq!(missing, None);
+    assert!(
+        !authoritative,
+        "the defined-symbol walk doubts sectionless files"
+    );
+    // Dynamic twin: the same shape with a dynamic segment doubts
+    // everywhere.
+    let provider = cc_so(&d, "provider", provider_source());
+    let mut bytes = std::fs::read(&provider).unwrap();
+    assert!(has_dynamic_segment(&bytes), "the provider is dynamic");
+    bytes[40..48].copy_from_slice(&0u64.to_le_bytes());
+    bytes[60..62].copy_from_slice(&0u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&0u16.to_le_bytes());
+    let path = d.join("dynamic-sectionless.so");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    assert!(exports.is_empty());
+    assert!(
+        !authoritative,
+        "a dynamic sectionless file proves no exports negative"
+    );
+    let (missing, authoritative) = symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap();
+    assert_eq!(missing, None);
+    assert!(
+        !authoritative,
+        "the defined-symbol walk doubts sectionless files"
+    );
+}
+
+#[test]
 fn snapshot_read_capped_growth_during_read_declines() {
     // The launch TOCTOU shape, deterministic: the file is small at
     // open and 50 GiB inside the first read call. No stat length

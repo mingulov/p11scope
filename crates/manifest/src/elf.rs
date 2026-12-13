@@ -1569,12 +1569,14 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
 /// prefix fail the parse instead). What the parse cannot prove is
 /// the second half: `object` finds symbols through section headers
 /// only, so a file without `SHT_DYNSYM` that still carries a
-/// `PT_DYNAMIC` segment may export names the walk never sees, and a
-/// file without any section table hides its static symbols from the
-/// defined-symbol walk too. Those shapes — plus corrupt headers —
-/// report false: found exports stay sound positives (real bytes
-/// never fabricate a name), but a miss is unproven, never a
-/// negative. No I/O.
+/// `PT_DYNAMIC` segment may export names the walk never sees. Those
+/// shapes — plus corrupt headers — report false: found exports stay
+/// sound positives (real bytes never fabricate a name), but a miss
+/// is unproven, never a negative. A sectionless file without a
+/// dynamic segment reports true: no dynamic segment means no dynamic
+/// exports by construction, so the empty walk is a certain negative
+/// (the defined-symbol walk answers separately — see
+/// [`symbol_file_offset_bounded`]). No I/O.
 pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<u64> {
         let slice = bytes.get(at..at + N)?;
@@ -1678,12 +1680,14 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
         let at = phoff as usize + index * phdr;
         data.get(at..at + 4) == Some(elf::PT_DYNAMIC.to_le_bytes().as_slice())
     });
-    // No section table: no symbol table is in view at all, so
-    // neither the exports walk (segment-side dynamic symbols may
-    // hide) nor the defined-symbol walk (static symbols may hide)
-    // proves a negative — even for static files.
+    // No section table: a dynamic segment may carry exports the
+    // section-driven walk never sees, so the miss is unproven. A
+    // file without a dynamic segment has no dynamic exports by
+    // construction, so the empty walk is a certain negative. (The
+    // defined-symbol walk keeps its own doubt — see
+    // `symbol_file_offset_bounded`.)
     if shoff == 0 || shnum == 0 {
-        return false;
+        return !has_dynamic_segment;
     }
     if shentsize != layout.shdr {
         return false;
@@ -2196,15 +2200,51 @@ pub fn symbol_file_offset(file: &std::fs::File, name: &str) -> Result<Option<u64
         .map(|fact| fact.file_offset))
 }
 
+/// Raw section-table presence for the defined-symbol walk: the
+/// walk is purely section-driven, so a file that names no section
+/// table proves no defined-symbol negative — even a static one
+/// whose exports answer is authoritative. Raw header fields only,
+/// no extended-count resolution: extended-count shapes stay doubt
+/// (fail-closed), never a false negative. No I/O.
+fn has_section_headers(data: &[u8]) -> bool {
+    let class = data.get(4).copied().unwrap_or(0);
+    let Some(layout) = elf_header_layout(class) else {
+        return false;
+    };
+    if data.len() < layout.ehdr {
+        return false;
+    }
+    let at = layout.o_shoff;
+    let Some(shoff) = data.get(at..at + layout.w_size).map(|slice| {
+        let mut padded = [0u8; 8];
+        padded[..layout.w_size].copy_from_slice(slice);
+        u64::from_le_bytes(padded)
+    }) else {
+        return false;
+    };
+    let at = layout.o_shnum;
+    let Some(shnum) = data
+        .get(at..at + 2)
+        .map(|slice| u16::from_le_bytes([slice[0], slice[1]]))
+    else {
+        return false;
+    };
+    shoff != 0 && shnum != 0
+}
+
 /// [`symbol_file_offset`] that retains at most [`MAX_BOUNDED_PROOF_BYTES`].
 /// Returns the offset plus whether the answer is authoritative: under
 /// `false` a miss is unproven, never a negative, while a found offset
-/// stays a sound translation from validated headers. Never a mapping.
+/// stays a sound translation from validated headers. The defined walk
+/// additionally doubts sectionless files (its view is purely
+/// section-driven) even when the exports answer is authoritative.
+/// Never a mapping.
 pub fn symbol_file_offset_bounded(
     file: &std::fs::File,
     name: &str,
 ) -> Result<(Option<u64>, bool), String> {
     let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
+    let authoritative = authoritative && has_section_headers(&snapshot.data);
     Ok((
         snapshot.defined_symbol(name)?.map(|fact| fact.file_offset),
         authoritative,

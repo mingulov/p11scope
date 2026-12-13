@@ -343,7 +343,16 @@ pub(crate) fn exports_entry_point(exports: &[(String, u64)]) -> bool {
 /// parse doubt or I/O failure returns `Ok(true)`/`Err` and falls
 /// through to the full authoritative parse, never a false negative.
 fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
-    use std::os::unix::fs::FileExt;
+    use std::os::unix::fs::FileExt as _;
+    elf_may_export_entry_points_with(file, &mut |file, bytes, offset| {
+        file.read_at(bytes, offset)
+    })
+}
+
+fn elf_may_export_entry_points_with(
+    file: &std::fs::File,
+    reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<bool, String> {
     const ENTRY_NAMES: [&[u8]; 3] = [
         b"C_GetFunctionList",
         b"C_GetInterface",
@@ -357,11 +366,13 @@ fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
     const DT_STRTAB: i64 = 5;
     const DT_STRSZ: i64 = 10;
     const MAX_PHNUM: usize = 64;
+    // Real program entries are 56 bytes (64-bit); anything wider
+    // falls through to the full parse instead of sizing one read.
+    const MAX_PHENTSIZE: usize = 256;
     const MAX_DYNAMIC: usize = 64;
     const MAX_STRTAB: usize = 1024 * 1024;
     let mut ehdr = [0u8; EHDR_64];
-    if file
-        .read_at(&mut ehdr, 0)
+    if reader(file, &mut ehdr, 0)
         .map_err(|error| format!("ehdr: {error}"))?
         < EHDR_64
     {
@@ -384,15 +395,14 @@ fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
         return Ok(false);
     }
     let (phoff, phentsize, phnum) = (word(0x20), half(0x36), half(0x38));
-    if phentsize < PHDR_64 || phnum == 0 || phnum > MAX_PHNUM {
+    if phentsize < PHDR_64 || phentsize > MAX_PHENTSIZE || phnum == 0 || phnum > MAX_PHNUM {
         return Ok(true);
     }
     // One bounded read for all program headers (the drain runs this on
     // every distinct ELF a busy system opens; per-header reads cost
     // more than the parse).
     let mut phdrs = vec![0u8; phnum * phentsize];
-    if file
-        .read_at(&mut phdrs, phoff)
+    if reader(file, &mut phdrs, phoff)
         .map_err(|error| format!("phdr: {error}"))?
         < phdrs.len()
     {
@@ -422,8 +432,7 @@ fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
     let mut strsz = None;
     // One bounded read for the whole dynamic array, like the phdrs.
     let mut dynamics = vec![0u8; dyn_size as usize];
-    if file
-        .read_at(&mut dynamics, dyn_offset)
+    if reader(file, &mut dynamics, dyn_offset)
         .map_err(|error| format!("dynamic: {error}"))?
         < dynamics.len()
     {
@@ -461,8 +470,7 @@ fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
         return Ok(true);
     };
     let mut names = vec![0u8; strsz as usize];
-    if file
-        .read_at(&mut names, strtab_offset)
+    if reader(file, &mut names, strtab_offset)
         .map_err(|error| format!("strtab: {error}"))?
         != strsz as usize
     {
@@ -3800,6 +3808,52 @@ mod tests {
         std::fs::write(&truncated, [0x7fu8, b'E', b'L', b'F', 2, 1, 1, 0]).unwrap();
         let file = std::fs::File::open(&truncated).unwrap();
         assert!(super::elf_may_export_entry_points(&file).unwrap());
+    }
+
+    /// Absurd program-entry widths fall through after the header: a
+    /// 4096-byte `e_phentsize` must never size its 256 KiB read on the
+    /// drain thread, while the 256-byte cap edge still reads. Doubt
+    /// either way — the full parse decides.
+    #[test]
+    fn learn_prefilter_falls_through_past_wide_program_entries() {
+        use std::cell::Cell;
+        use std::os::unix::fs::FileExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        for (phentsize, reads_phdrs) in [(4096u16, false), (256u16, true)] {
+            let mut ehdr = [0u8; 64];
+            ehdr[0..4].copy_from_slice(&[0x7f, b'E', b'L', b'F']);
+            ehdr[4] = 2;
+            ehdr[5] = 1;
+            ehdr[0x10..0x12].copy_from_slice(&3u16.to_le_bytes());
+            ehdr[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
+            ehdr[0x36..0x38].copy_from_slice(&phentsize.to_le_bytes());
+            ehdr[0x38..0x3a].copy_from_slice(&64u16.to_le_bytes());
+            let path = dir.path().join(format!("wide-{phentsize}.so"));
+            std::fs::write(&path, ehdr).unwrap();
+            let file = std::fs::File::open(&path).unwrap();
+            let max_end = Cell::new(0u64);
+            let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+                max_end.set(max_end.get().max(offset + bytes.len() as u64));
+                file.read_at(bytes, offset)
+            };
+            let outcome =
+                super::elf_may_export_entry_points_with(&file, &mut reader).unwrap();
+            assert!(outcome, "doubt falls through to the full parse");
+            if reads_phdrs {
+                assert!(
+                    max_end.get() > 64,
+                    "the cap edge still reads: {}",
+                    max_end.get()
+                );
+            } else {
+                assert_eq!(
+                    max_end.get(),
+                    64,
+                    "no read past the header: {}",
+                    max_end.get()
+                );
+            }
+        }
     }
 
     /// A loader that already exited resolves to the one finite reason,

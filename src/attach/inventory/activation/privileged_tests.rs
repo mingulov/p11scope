@@ -1319,15 +1319,16 @@ impl OwnedIds {
             baseline_unloaded == callers,
             "caller baseline iterator presence differs from the flavor"
         );
-        // Keymeta Task 7: FULL objects carry the four INFO maps and
-        // the three info programs beside the base census; P0 keeps
-        // the pre-info shape.
+        // Keymeta Task 7: FULL objects carry the five INFO maps (the
+        // INFO_LIVE live-slot sets beside the stash, ring, kind and
+        // evidence) and the three info programs beside the base
+        // census; P0 keeps the pre-info shape.
         let expected_maps = if cfg!(feature = "stub-object-attributes") {
             if callers { 22 } else { 15 }
         } else if callers {
-            26
+            27
         } else {
-            19
+            20
         };
         let expected_programs = if cfg!(feature = "stub-object-attributes") {
             12

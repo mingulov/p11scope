@@ -167,13 +167,14 @@ fn inspect_prepared(prepared: &PreparedInventory) -> Result<OwnedIds> {
     anyhow::ensure!(super::super::program_array_id("TAIL_CALLS", tails, 1)?.is_none());
     let mut ids = OwnedIds::default();
     ids.observe(&prepared.ebpf)?;
-    // Keymeta Task 7: FULL objects carry the four INFO maps and the
-    // three info programs beside the base census; P0 keeps the
-    // pre-info shape.
+    // Keymeta Task 7: FULL objects carry the five INFO maps (the
+    // INFO_LIVE live-slot sets beside the stash, ring, kind and
+    // evidence) and the three info programs beside the base
+    // census; P0 keeps the pre-info shape.
     let expected_maps = if cfg!(feature = "stub-object-attributes") {
         15
     } else {
-        19
+        20
     };
     let expected_programs = if cfg!(feature = "stub-object-attributes") {
         12
@@ -533,13 +534,14 @@ fn privileged_inventory_caller_preparation_freezes_native_maps_and_publishes_bin
     validate_runtime_inventory_programs(&prepared.ebpf, true)?;
     let mut ids = OwnedIds::default();
     ids.observe(&prepared.ebpf)?;
-    // Keymeta Task 7: FULL objects carry the four INFO maps and the
-    // three info programs beside the base census; P0 keeps the
-    // pre-info shape.
+    // Keymeta Task 7: FULL objects carry the five INFO maps (the
+    // INFO_LIVE live-slot sets beside the stash, ring, kind and
+    // evidence) and the three info programs beside the base
+    // census; P0 keeps the pre-info shape.
     let expected_maps = if cfg!(feature = "stub-object-attributes") {
         22
     } else {
-        26
+        27
     };
     let expected_programs = if cfg!(feature = "stub-object-attributes") {
         12

@@ -98,12 +98,13 @@ pub(crate) fn reset_reader_scan_counters_for_test() {
 }
 
 // v0.8.0: the inventory full-length mapped-byte reservation is retired
-// with the other size gates. Unretained export checks map demand-paged
+// with the other size gates. Unretained export checks read bounded
 // under both policies and charge the structural table bytes after the
-// parse (the Detailed shape below), so a large object is examined for
-// the cost of its tables, not refused for the length of its file. File
-// growth across the parse stays fenced by the caller's pin-before/after
-// bracket; a stop reached during parsing keeps the window/deadline gap.
+// parse (the Detailed shape below); files past the retention prove
+// their exports from ranged reads, and only the raw-scan anchors
+// decline with a named gap. File growth across the parse stays fenced
+// by the caller's pin-before/after bracket; a stop reached during
+// parsing keeps the window/deadline gap.
 
 /// A previously retained file may already be watched by the instance hooks.
 /// Read its exports without mapping it in the observer's shared mm. The
@@ -127,7 +128,7 @@ fn read_retained_export_facts_budgeted(
     facts
 }
 
-/// Demand-paged export facts for unretained files; retained files use bounded
+/// Bounded export facts for unretained files; retained files use bounded
 /// reads to avoid invalidating the very instances the observer is watching.
 /// Both policies share the sparse structural post-read charge.
 #[cfg(test)]

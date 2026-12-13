@@ -2,7 +2,10 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Scattered (ranged) inspections: tables past the prefix retention
 //! prove from positioned reads instead of refusing.
-use p11scope_manifest::elf::MAX_BOUNDED_PROOF_BYTES;
+use p11scope_manifest::elf::{
+    MAX_BOUNDED_PROOF_BYTES, is_gate_refusal_reason, needed_libraries, read_export_facts,
+    read_export_facts_bounded, read_raw_scan_facts_bounded,
+};
 use p11scope_manifest::identity::{
     IdentityKind, inspect_file_with_reader_bounded, inspect_scattered_with_reader, open_object,
 };
@@ -44,8 +47,15 @@ fn put64(bytes: &mut [u8], at: usize, value: u64) {
 /// dynamic segment, section table, symbol/string tables and hash all
 /// past the prefix retention. `dynamic` drops the `PT_DYNAMIC`
 /// segment (and its section) for the static twin; `dynsym_size`
-/// empties the section view for the decoy twin.
-fn write_scattered(dir: &Path, name: &str, dynamic: bool, dynsym_size: u64) -> PathBuf {
+/// empties the section view for the decoy twin; `with_needed` adds a
+/// `DT_NEEDED` entry for `libdep.so`.
+fn write_scattered(
+    dir: &Path,
+    name: &str,
+    dynamic: bool,
+    dynsym_size: u64,
+    with_needed: bool,
+) -> PathBuf {
     let va = |off: u64| VBASE + off;
     let mut head = vec![0u8; 64 + 4 * 56];
     head[..8].copy_from_slice(b"\x7fELF\x02\x01\x01\x00");
@@ -94,8 +104,13 @@ fn write_scattered(dir: &Path, name: &str, dynamic: bool, dynsym_size: u64) -> P
     put32(&mut head, gnu_stack, 0x6474_e551); // PT_GNU_STACK
     put32(&mut head, gnu_stack + 4, 6);
     put64(&mut head, gnu_stack + 48, 0x10);
-    let strtab = b"\0C_GetFunctionList\0printf\0";
+    let mut strtab = b"\0C_GetFunctionList\0printf\0".to_vec();
     assert_eq!(strtab.len(), 26);
+    let needed_at = strtab.len() as u64;
+    if with_needed {
+        assert!(dynamic, "DT_NEEDED needs the dynamic segment");
+        strtab.extend_from_slice(b"libdep.so\0");
+    }
     let mut sections = vec![0u8; 5 * 64];
     let section =
         |sections: &mut [u8], index: usize, stype: u32, off: u64, size: u64, link: u32| {
@@ -127,7 +142,12 @@ fn write_scattered(dir: &Path, name: &str, dynamic: bool, dynsym_size: u64) -> P
         entry(32, 10, strtab.len() as u64); // DT_STRSZ
         entry(48, 4, va(HASH_OFF)); // DT_HASH
         entry(64, 11, 24); // DT_SYMENT
-        entry(80, 0, 0); // DT_NULL
+        let mut null_at = 80;
+        if with_needed {
+            entry(80, 1, needed_at); // DT_NEEDED
+            null_at = 96;
+        }
+        entry(null_at, 0, 0); // DT_NULL
     }
     let mut dynsym = vec![0u8; 72];
     // Null, one defined function, one undefined reference.
@@ -160,7 +180,7 @@ fn write_scattered(dir: &Path, name: &str, dynamic: bool, dynsym_size: u64) -> P
     }
     file.write_at(&sections[..shnum * 64], SH_OFF).unwrap();
     file.write_at(&dynsym, SYM_OFF).unwrap();
-    file.write_at(strtab, STR_OFF).unwrap();
+    file.write_at(&strtab, STR_OFF).unwrap();
     file.write_at(&hash, HASH_OFF).unwrap();
     path
 }
@@ -200,7 +220,7 @@ fn loads(path: &Path) -> bool {
 #[test]
 fn scattered_layout_proves_exports_past_the_retention() {
     let d = tmpdir("scattered-past-retention");
-    let path = write_scattered(&d, "libpast.so", true, 72);
+    let path = write_scattered(&d, "libpast.so", true, 72, false);
     assert!(still_exports(&path), "the loader resolves the export");
     let file = open_object(&path).unwrap();
     let total = Cell::new(0u64);
@@ -250,7 +270,7 @@ fn scattered_layout_proves_exports_past_the_retention() {
 #[test]
 fn scattered_decoy_dynsym_doubts_while_the_loader_exports() {
     let d = tmpdir("scattered-decoy");
-    let path = write_scattered(&d, "libdecoy.so", true, 0);
+    let path = write_scattered(&d, "libdecoy.so", true, 0, false);
     assert!(still_exports(&path), "the loader still resolves");
     let file = open_object(&path).unwrap();
     let bounded = inspect_file_with_reader_bounded(
@@ -275,7 +295,7 @@ fn scattered_decoy_dynsym_doubts_while_the_loader_exports() {
 #[test]
 fn scattered_static_layout_proves_its_negative() {
     let d = tmpdir("scattered-static");
-    let path = write_scattered(&d, "libstatic.so", false, 0);
+    let path = write_scattered(&d, "libstatic.so", false, 0, false);
     assert!(!loads(&path), "the loader cannot use the static twin");
     let file = open_object(&path).unwrap();
     let bounded = inspect_file_with_reader_bounded(
@@ -336,4 +356,147 @@ fn scattered_grown_file_refuses_as_torn() {
         error.contains("file changed during read"),
         "torn reads refuse by name: {error}"
     );
+}
+
+#[test]
+fn export_facts_prove_past_the_retention_without_mapping() {
+    let d = tmpdir("scattered-export-facts");
+    let path = write_scattered(&d, "libpast.so", true, 72, false);
+    let file = open_object(&path).unwrap();
+    // Both the unreserved and the reserved queries prove from the
+    // fetched tables; the charge is moved bytes, not the file.
+    for facts in [
+        read_export_facts(&file, WANTED).unwrap(),
+        read_export_facts_bounded(&file, WANTED, u64::MAX).unwrap(),
+    ] {
+        assert_eq!(
+            facts.1,
+            [("C_GetFunctionList".to_string(), CODE_OFF)],
+            "exports prove past the retention"
+        );
+        assert!(
+            facts.2 < 64 * 1024,
+            "the charge is moved tables, not the file: {}",
+            facts.2
+        );
+    }
+    // The decoy twin refuses instead of clearing as a negative.
+    let path = write_scattered(&d, "libdecoy.so", true, 0, false);
+    let file = open_object(&path).unwrap();
+    let error = read_export_facts(&file, WANTED).unwrap_err();
+    assert!(error.contains("disagree"), "decoys refuse by name: {error}");
+}
+
+#[test]
+fn needed_libraries_prove_past_the_retention() {
+    let d = tmpdir("scattered-needed");
+    // No dlopen control here: the loader would fail the missing
+    // `libdep.so`, which is exactly why the parse must name it.
+    let path = write_scattered(&d, "libneeded.so", true, 72, true);
+    let file = open_object(&path).unwrap();
+    assert_eq!(needed_libraries(&file).unwrap(), ["libdep.so"]);
+    // The decoy twin names nothing without agreement.
+    let path = write_scattered(&d, "libdecoy.so", true, 0, true);
+    let file = open_object(&path).unwrap();
+    let error = needed_libraries(&file).unwrap_err();
+    assert!(
+        error.contains("needed libraries are unproven"),
+        "decoy needs refuse by name: {error}"
+    );
+}
+
+#[test]
+fn raw_scan_facts_decline_past_tables_with_a_cacheable_gap() {
+    let d = tmpdir("scattered-raw-scan-decline");
+    let path = write_scattered(&d, "libpast.so", true, 72, false);
+    let file = open_object(&path).unwrap();
+    // Tables past the retention: the anchors cannot prove, so the
+    // scan declines with a gate-family refusal the scan caches per
+    // file identity — a named gap, never a silent skip or a crash.
+    let error = read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap_err();
+    assert!(
+        error.starts_with("ELF tables are past the "),
+        "the decline names the retention: {error}"
+    );
+    assert!(
+        is_gate_refusal_reason(&error),
+        "the scan caches the decline: {error}"
+    );
+}
+
+#[test]
+fn sparse_two_gig_provider_proves_without_following_stat() {
+    let d = tmpdir("scattered-two-gig");
+    let src = d.join("provider.c");
+    std::fs::write(
+        &src,
+        "#include <string.h>\nunsigned long C_GetFunctionList(void **p){return strlen((const char *)p);}\n",
+    )
+    .unwrap();
+    let so = d.join("provider.so");
+    let ok = Command::new("gcc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "gcc failed");
+    // A small provider in a huge sparse file: every query must prove
+    // from the small tables, never retain by the stat length (a
+    // stat-sized retention dies under the RED's address-space cap).
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&so)
+        .unwrap();
+    file.set_len(2 * 1024 * 1024 * 1024).unwrap();
+    let (abi, exports, charged) = read_export_facts(&file, WANTED).unwrap();
+    assert_eq!(abi, p11scope_manifest::elf::ElfAbi::Lp64);
+    assert!(
+        exports.iter().any(|(name, _)| name == "C_GetFunctionList"),
+        "exports prove: {exports:?}"
+    );
+    assert!(charged < 1024 * 1024, "charge is tables: {charged}");
+    let needed = needed_libraries(&file).unwrap();
+    assert!(needed.iter().any(|name| name == "libc.so.6"), "{needed:?}");
+    // Small tables in a huge file parse complete from the prefix.
+    let facts = read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap();
+    assert!(
+        facts
+            .exports
+            .iter()
+            .any(|(name, _)| name == "C_GetFunctionList"),
+        "prefix-complete facts parse: {:?}",
+        facts.exports
+    );
+}
+
+#[test]
+fn fifo_facts_refuse_without_reading() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let d = tmpdir("scattered-fifo");
+    let path = d.join("stream");
+    let _ = std::fs::remove_file(&path);
+    // SAFETY: mkfifo on a private path; checked before use.
+    assert_eq!(
+        unsafe {
+            libc::mkfifo(
+                std::ffi::CString::new(path.as_os_str().as_bytes())
+                    .unwrap()
+                    .as_ptr(),
+                0o600,
+            )
+        },
+        0
+    );
+    // RDWR opens without a writer present; positioned reads fail.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    read_export_facts(&file, WANTED).unwrap_err();
+    needed_libraries(&file).unwrap_err();
+    read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap_err();
 }

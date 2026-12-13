@@ -33,7 +33,9 @@ use crate::elf::{
 #[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
 #[cfg(feature = "identify")]
-use crate::ranged::{RangedTable, fetch_ranged_elf, ranged_dynamic_agreement, ranged_export_walk};
+use crate::ranged::{
+    fetch_ranged_elf_with_agreement, ranged_export_walk, ranged_exports_authoritative,
+};
 
 #[cfg(feature = "identify")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -624,52 +626,13 @@ pub fn inspect_scattered_with_reader(
     wanted: &[&str],
     file_len: u64,
 ) -> Result<BoundedInspection, String> {
-    use std::cell::RefCell;
-    let reader = RefCell::new(reader);
-    let ranged = fetch_ranged_elf(file, |file, bytes, offset| {
-        reader.borrow_mut()(file, bytes, offset)
-    })?;
+    let (ranged, agree) = fetch_ranged_elf_with_agreement(file, reader)?;
     let walk = if wanted.is_empty() {
         ExportWalk::default()
     } else {
         ranged_export_walk(&ranged, wanted)
     };
-    // Hash-agreement reads: the agreement logic asks for tiny fixed
-    // sizes (4 to 16 bytes); clamp defensively so a length still
-    // cannot size a buffer, loop over short reads, retry interrupts,
-    // and doubt on any failure.
-    let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
-        let len = len.min(64);
-        let mut bytes = vec![0u8; len];
-        let mut done = 0usize;
-        while done < len {
-            match reader.borrow_mut()(file, &mut bytes[done..], offset.saturating_add(done as u64))
-            {
-                Ok(0) => break,
-                Ok(read) => done = done.saturating_add(read.min(len - done)),
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => return None,
-            }
-        }
-        bytes.truncate(done);
-        Some(bytes)
-    };
-    let agree = ranged_dynamic_agreement(&ranged, &read_at);
-    // The authority mirror of the prefix proof: truncated spans and
-    // faulted walks doubt; without a symbol table, or with one but
-    // no dynamic segment, the loader resolves nothing further, so a
-    // clean miss is a certain negative; otherwise the section view
-    // must agree with the dynamic-segment view.
-    let whole = !matches!(ranged.dynsym_table, RangedTable::Truncated)
-        && !matches!(ranged.dynstr_table, RangedTable::Truncated);
-    let dynsym_present = !matches!(ranged.dynsym_table, RangedTable::Absent);
-    let exports_authoritative = if !whole || walk.witness_fault {
-        false
-    } else if !dynsym_present || !ranged.has_dynamic_segment {
-        true
-    } else {
-        agree
-    };
+    let exports_authoritative = ranged_exports_authoritative(&ranged, agree, walk.witness_fault);
     let note = format!(
         "scattered proof: exports proven from ranged reads past the {MAX_BOUNDED_PROOF_BYTES}-byte retention; identity and function starts unproven"
     );

@@ -6,8 +6,12 @@
 //! so a scanned offset and a manifest offset are directly comparable.
 
 use std::ops::Range;
+use std::os::unix::fs::FileExt as _;
 
 use crate::identity::{read_object_bytes, read_object_bytes_with};
+use crate::ranged::{
+    fetch_ranged_elf_with_agreement, ranged_export_walk, ranged_exports_authoritative,
+};
 use object::read::elf::FileHeader as _;
 use object::read::elf::ProgramHeader as _;
 use object::read::elf::SectionHeader as _;
@@ -19,7 +23,7 @@ use object::{
 pub(crate) const MAX_INTERPRETER_BYTES: usize = 4096;
 
 /// Bound on an ELF program-header table any parse may walk: 64 KiB
-/// (1,170 entries at 56 bytes). Tables are demand-paged, but the
+/// (1,170 entries at 56 bytes). Tables are charged sparsely, but the
 /// export parse builds one map entry per load segment and one range
 /// per executable segment, so an unbounded table is unbounded memory
 /// (a 224 MiB / 4M-segment file reached about 1 GiB RSS). Real tables
@@ -89,7 +93,7 @@ pub const MAX_BOUNDED_PROOF_BYTES: u64 = 128 * 1024 * 1024;
 
 // Dynamic spans carry no fixed cap here: they are only sized, and the
 // scan refuses them against the whole window it charges them to (see
-// `ElfTableBounds::span_refusal`), cached per object on the demand-paged
+// `ElfTableBounds::span_refusal`), cached per object on the retained-read
 // path. Paths that already read and charged every byte (snapshots, pins)
 // and run's launch classification never apply span refusals, so real
 // spans (pandoc: 11.5 MB `.dynsym`, 43.7 MB `.dynstr`) parse on every
@@ -145,7 +149,7 @@ impl ElfTableBounds {
     /// so the reason names the oversized span when one exists. Returns
     /// `None` when everything fits: real spans (pandoc's 11.5 MB
     /// `.dynsym` / 43.7 MB `.dynstr`, 55 MB total) fit a 64 MiB window.
-    /// Only the demand-paged scan path applies this; snapshots, pins
+    /// Only the retained-read scan path applies this; snapshots, pins
     /// and run's launch classification admit whatever fits here.
     pub fn span_refusal(&self, window_bytes: u64) -> Option<String> {
         if self.dynsym_bytes > window_bytes {
@@ -205,9 +209,10 @@ fn tables_span_reason(table_bytes: u64, window_bytes: u64) -> String {
 }
 
 /// Whether a refusal reason names an over-cap table: the fixed header
-/// caps plus the whole-window dynamic-span (and walked-total) refusals.
-/// The scan caches exactly these per file identity, so the prefix match
-/// cannot drift from the reasons above.
+/// caps plus the whole-window dynamic-span (and walked-total) refusals,
+/// plus the retention-past refusal (tables past the byte retention the
+/// raw scan retains). The scan caches exactly these per file identity,
+/// so the prefix match cannot drift from the reasons above.
 pub fn is_table_cap_reason(reason: &str) -> bool {
     reason.starts_with("ELF program-header table is ")
         || reason.starts_with("ELF section-header table is ")
@@ -464,7 +469,7 @@ pub fn table_bounds_from_header(
         section_table_bytes,
         // Dynamic spans are sized from the section table by the callers
         // (`read_table_bounds_with`, `gate_table_bounds`); only the
-        // demand-paged scan path refuses them, against the whole window
+        // retained-read scan path refuses them, against the whole window
         // (`span_refusal`), before any walk.
         dynsym_bytes: 0,
         dynstr_bytes: 0,
@@ -628,7 +633,7 @@ pub(crate) fn section_table_range(header: &[u8], bounds: &ElfTableBounds) -> Opt
     Some((offset, bytes))
 }
 
-/// Table bounds for one opened file, read before any mapping: the ELF
+/// Table bounds for one opened file, read before any retention: the ELF
 /// header, plus section 0 for extended counts, plus the already-bounded
 /// section table for the dynamic spans. At most 128 bytes move for the
 /// header probe, plus at most 1 MiB for the section table; over-cap
@@ -638,7 +643,7 @@ pub(crate) fn section_table_range(header: &[u8], bounds: &ElfTableBounds) -> Opt
 /// against the whole window. Every read loops over short reads and
 /// retries interrupts; a header, section-0, or section-table read
 /// failure refuses as a read error (a catchable per-object skip, never
-/// a silent admit that would walk into mapping unreadable pages),
+/// a silent admit that would walk into retaining unreadable pages),
 /// while a clean EOF short read still admits and the parser fails
 /// fast. Returns the outcome plus the probe bytes read, so refusals
 /// charge exactly what moved.
@@ -790,7 +795,7 @@ pub struct ElfSnapshot {
     validated_len: u64,
 }
 
-/// Table bounds for bytes already in memory (mappings, snapshots):
+/// Table bounds for bytes already in memory (retained reads, snapshots):
 /// the ELF header prefix plus section 0 sliced from the same bytes,
 /// plus the already-bounded section table for the dynamic spans.
 /// Refuses over-cap header tables with their named gap reasons and
@@ -867,7 +872,7 @@ fn parse(data: &[u8]) -> Result<object::File<'_>, String> {
     classified_object(data).map(|(object, _)| object)
 }
 
-/// Segment-range validation shared by the snapshot and demand-paged paths:
+/// Segment-range validation shared by the snapshot and retained-read paths:
 /// every segment's virtual range must not overflow `u64`, and every file
 /// range must lie within the `data_len` bytes actually present. Returns the
 /// executable file ranges for the snapshot's attachability index. Both
@@ -1330,6 +1335,270 @@ fn subtract_raw_zero_fill_projections(
 }
 
 fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfFacts, String> {
+    raw_scan_facts_from_bytes_with_names(data, wanted, None)
+}
+
+/// One parsed section header: the fields the raw-scan containment
+/// check reads.
+#[derive(Debug, Clone, Copy)]
+struct RawScanShdr {
+    section_type: u32,
+    offset: u64,
+    size: u64,
+    link: u32,
+}
+
+/// Parse `shnum` headers from `table` (already bounds-checked bytes).
+/// `None` is corrupt-or-short, never partial.
+fn parse_raw_scan_shdrs(
+    table: &[u8],
+    shdr: usize,
+    layout: &ElfHeaderLayout,
+) -> Option<Vec<RawScanShdr>> {
+    let o_off = layout.o_size.saturating_sub(layout.w_size);
+    let o_link = layout.o_info.saturating_sub(4);
+    let field = |entry: &[u8], at: usize| -> Option<u64> {
+        let slice = entry.get(at..at + layout.w_size)?;
+        let mut padded = [0u8; 8];
+        padded[..layout.w_size].copy_from_slice(slice);
+        Some(u64::from_le_bytes(padded))
+    };
+    let shnum = table.len() / shdr;
+    let mut out = Vec::with_capacity(shnum.min(1024));
+    for index in 0..shnum {
+        let entry = table.get(index * shdr..(index + 1) * shdr)?;
+        out.push(RawScanShdr {
+            section_type: u32::from_le_bytes(entry.get(4..8)?.try_into().unwrap()),
+            offset: field(entry, o_off)?,
+            size: field(entry, layout.o_size)?,
+            link: u32::from_le_bytes(entry.get(o_link..o_link + 4)?.try_into().unwrap()),
+        });
+    }
+    Some(out)
+}
+
+/// Whether every table the raw-scan facts read ends within
+/// `prefix_len` file bytes: the first dynamic symbol table and its
+/// linked strings. Headers, program headers and the section table
+/// itself are parse-eager (a prefix that cannot name its tables fails
+/// the parse instead), and GOT name windows read positioned, so only
+/// these two spans need containment. A linked-strings index that
+/// names no section walks nothing on either path, so only a real
+/// link is checked.
+fn raw_scan_spans_within(shdrs: &[RawScanShdr], prefix_len: u64) -> bool {
+    let within = |offset: u64, size: u64| {
+        offset
+            .checked_add(size)
+            .is_some_and(|end| end <= prefix_len)
+    };
+    for shdr in shdrs {
+        if shdr.section_type != elf::SHT_DYNSYM {
+            continue;
+        }
+        // The first table is the walk's.
+        if !within(shdr.offset, shdr.size) {
+            return false;
+        }
+        if let Some(linked) = shdrs.get(shdr.link as usize)
+            && !within(linked.offset, linked.size)
+        {
+            return false;
+        }
+        break;
+    }
+    true
+}
+
+/// Whether the retained `prefix` holds every table the raw-scan
+/// facts read (see [`raw_scan_spans_within`]): inside, the trailing
+/// bytes are provably irrelevant and the prefix parses complete;
+/// past it, the facts decline instead of silently walking a partial
+/// table. Corrupt or short headers fail closed to decline.
+fn raw_scan_spans_within_prefix(prefix: &[u8]) -> bool {
+    fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<u64> {
+        let slice = bytes.get(at..at + N)?;
+        let mut padded = [0u8; 8];
+        padded[..N].copy_from_slice(slice);
+        Some(u64::from_le_bytes(padded))
+    }
+    let class = prefix.get(4).copied().unwrap_or(0);
+    let Some(layout) = elf_header_layout(class) else {
+        return false;
+    };
+    if prefix.len() < layout.ehdr {
+        return false;
+    }
+    let wide = layout.w_size == 8;
+    let Some(shoff) = (if wide {
+        word::<8>(prefix, layout.o_shoff)
+    } else {
+        word::<4>(prefix, layout.o_shoff)
+    }) else {
+        return false;
+    };
+    let (Some(shentsize), Some(e_shnum)) = (
+        word::<2>(prefix, layout.o_shentsize),
+        word::<2>(prefix, layout.o_shnum),
+    ) else {
+        return false;
+    };
+    if shentsize as usize != layout.shdr {
+        return false;
+    }
+    let mut shnum = e_shnum as usize;
+    if shnum == 0 {
+        if shoff == 0 {
+            return true;
+        }
+        // Extended count in section 0's size.
+        let Ok(shoff) = usize::try_from(shoff) else {
+            return false;
+        };
+        let Some(first) = prefix.get(shoff..shoff + layout.shdr) else {
+            return false;
+        };
+        let size = if wide {
+            word::<8>(first, layout.o_size)
+        } else {
+            word::<4>(first, layout.o_size)
+        };
+        let Some(size) = size else {
+            return false;
+        };
+        let Ok(size) = usize::try_from(size) else {
+            return false;
+        };
+        shnum = size;
+    }
+    let table_len = (shnum as u64).saturating_mul(layout.shdr as u64);
+    let Some(sh_end) = shoff.checked_add(table_len) else {
+        return false;
+    };
+    if sh_end > prefix.len() as u64 {
+        return false;
+    }
+    let Ok(shoff) = usize::try_from(shoff) else {
+        return false;
+    };
+    let Ok(table_len) = usize::try_from(table_len) else {
+        return false;
+    };
+    let Some(table) = prefix.get(shoff..shoff + table_len) else {
+        return false;
+    };
+    let Some(shdrs) = parse_raw_scan_shdrs(table, layout.shdr, &layout) else {
+        return false;
+    };
+    raw_scan_spans_within(&shdrs, prefix.len() as u64)
+}
+
+/// Whether the raw-scan tables provably extend past `retention`
+/// bytes, from positioned header reads alone (64 bytes plus the
+/// section table, at most 1 MiB): the zero-read decline gate for
+/// files already past the retention. Lenient by design — any doubt
+/// (short reads, corrupt headers, over-cap tables, I/O errors)
+/// returns false and the retention read decides precisely, so
+/// corrupt files still refuse with their gate reasons, never with
+/// the retention decline.
+fn raw_scan_tables_past_retention(file: &std::fs::File, retention: u64) -> bool {
+    fn loop_read(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> Option<usize> {
+        let mut done = 0usize;
+        while !buf.is_empty() {
+            match file.read_at(buf, offset) {
+                Ok(0) => break,
+                Ok(read) => {
+                    done += read.min(buf.len());
+                    let (_, rest) = buf.split_at_mut(read.min(buf.len()));
+                    buf = rest;
+                    offset = offset.saturating_add(read as u64);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
+        Some(done)
+    }
+    let mut header = [0u8; 64];
+    if loop_read(file, &mut header, 0) != Some(64) {
+        return false;
+    }
+    let class = header[4];
+    let Some(layout) = elf_header_layout(class) else {
+        return false;
+    };
+    let word = |at: usize, n: usize| -> Option<u64> {
+        let slice = header.get(at..at + n)?;
+        let mut padded = [0u8; 8];
+        padded[..n].copy_from_slice(slice);
+        Some(u64::from_le_bytes(padded))
+    };
+    let (Some(shoff), Some(shentsize), Some(e_shnum)) = (
+        word(layout.o_shoff, layout.w_size),
+        word(layout.o_shentsize, 2),
+        word(layout.o_shnum, 2),
+    ) else {
+        return false;
+    };
+    if shentsize as usize != layout.shdr {
+        return false;
+    }
+    let mut shnum = e_shnum as usize;
+    if shnum == 0 {
+        if shoff == 0 {
+            return false;
+        }
+        // Extended count in section 0's size, from the fetched bytes.
+        let mut first = vec![0u8; layout.shdr];
+        if loop_read(file, &mut first, shoff) != Some(layout.shdr) {
+            return false;
+        }
+        let size = first
+            .get(layout.o_size..layout.o_size + layout.w_size)
+            .map(|slice| {
+                let mut padded = [0u8; 8];
+                padded[..layout.w_size].copy_from_slice(slice);
+                u64::from_le_bytes(padded)
+            });
+        let Some(size) = size else {
+            return false;
+        };
+        let Ok(size) = usize::try_from(size) else {
+            return false;
+        };
+        shnum = size;
+    }
+    let table_len = (shnum as u64).saturating_mul(layout.shdr as u64);
+    if table_len > MAX_SECTION_TABLE_BYTES {
+        return false;
+    }
+    let Ok(table_len) = usize::try_from(table_len) else {
+        return false;
+    };
+    // Empty table: sectionless enough — the retention decides.
+    if table_len == 0 {
+        return false;
+    }
+    let mut table = vec![0u8; table_len];
+    if loop_read(file, &mut table, shoff) != Some(table_len) {
+        return false;
+    }
+    let Some(shdrs) = parse_raw_scan_shdrs(&table, layout.shdr, &layout) else {
+        return false;
+    };
+    !raw_scan_spans_within(&shdrs, retention)
+}
+
+/// [`raw_scan_facts_from_bytes`] with the GOT name windows read
+/// through `names_at` (file offset, length) instead of sliced from
+/// `data`: the past-retention path, where the name table may lie
+/// past the retained prefix. Same verdicts: each window is nine
+/// fixed bytes, and a short read matches nothing, exactly like a
+/// short slice.
+fn raw_scan_facts_from_bytes_with_names(
+    data: &[u8],
+    wanted: &[&str],
+    names_at: Option<&mut dyn FnMut(u64, usize) -> Option<Vec<u8>>>,
+) -> Result<RawScanElfFacts, String> {
     let (object, abi, _) = classified_validated_object(data)?;
     let mut ranges = Vec::new();
     let mut work_units = 0u64;
@@ -1379,13 +1648,44 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             // so the charge below counts examined bytes, never the whole
             // name table (a 2 GiB sparse `.shstrtab` costs bytes, and a
             // later real object still scans in the same pass).
-            let names = elf
+            let (shstrtab_off, names) = elf
                 .elf_header()
                 .section_strings_index(endian, elf.data())
                 .ok()
                 .and_then(|index| sections.section(index).ok())
-                .and_then(|section| section.data(endian, elf.data()).ok())
-                .unwrap_or(&[]);
+                .and_then(|section| {
+                    section
+                        .file_range(endian)
+                        .map(|(off, _)| (off, section.data(endian, elf.data()).unwrap_or(&[])))
+                })
+                .unwrap_or((0, &[]));
+            // Past the retention the name table itself may lie past the
+            // retained prefix while every examined window sits at a
+            // known file offset: read those nine bytes positioned
+            // instead of slicing them. Same verdicts either way (a
+            // short read matches nothing, exactly like a short
+            // slice), and the charge counts exactly what moved.
+            let mut names_at = names_at;
+            let mut positioned_moved = 0u64;
+            let mut got_name_at = |sh_name: u32| -> bool {
+                if let Some(read) = names_at.as_mut() {
+                    let off = match shstrtab_off.checked_add(sh_name as u64) {
+                        Some(off) => off,
+                        None => return false,
+                    };
+                    match read(off, 9) {
+                        Some(bytes) => {
+                            positioned_moved = positioned_moved.saturating_add(bytes.len() as u64);
+                            bytes.starts_with(b".got\0") || bytes.starts_with(b".got.plt\0")
+                        }
+                        None => false,
+                    }
+                } else {
+                    names.get(sh_name as usize..).is_some_and(|name| {
+                        name.starts_with(b".got\0") || name.starts_with(b".got.plt\0")
+                    })
+                }
+            };
             let mut got_checks = 0u64;
             for section in sections.iter() {
                 let flags: u64 = section.sh_flags(endian).into();
@@ -1396,12 +1696,7 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                 if kind == elf::SHT_PROGBITS {
                     got_checks = got_checks.saturating_add(1);
                 }
-                let got = kind == elf::SHT_PROGBITS
-                    && names
-                        .get(section.sh_name(endian) as usize..)
-                        .is_some_and(|name| {
-                            name.starts_with(b".got\0") || name.starts_with(b".got.plt\0")
-                        });
+                let got = kind == elf::SHT_PROGBITS && got_name_at(section.sh_name(endian));
                 let metadata = matches!(
                     kind,
                     elf::SHT_SYMTAB
@@ -1463,7 +1758,11 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             merge_raw_metadata_ranges(&mut ranges, &mut work_units);
             merge_raw_metadata_ranges(&mut zero_fill, &mut work_units);
             ranges = subtract_raw_zero_fill_projections(ranges, &zero_fill, &mut work_units);
-            got_checks.saturating_mul(9).min(names.len() as u64)
+            if names_at.is_some() {
+                positioned_moved
+            } else {
+                got_checks.saturating_mul(9).min(names.len() as u64)
+            }
         }};
     }
     let examined_names_bytes = match &object {
@@ -1487,27 +1786,72 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
 }
 
 /// The raw-scan companion to `read_export_facts_bounded`, using the same
-/// object parser and mapping bound. Existing export-only APIs are unchanged.
+/// object parser and reservation bound. Existing export-only APIs are unchanged.
+/// Never a mapping: one capped positional read retains whole files, so a
+/// truncation landing mid-parse surfaces a catchable error, never SIGBUS.
+/// Files whose tables extend past the retention decline with a cacheable
+/// table-cap refusal (their anchors are unproven; the drain still proves
+/// their exports), while a sparse file with small tables parses complete
+/// from its prefix — the trailing bytes are provably irrelevant.
 pub fn read_raw_scan_facts_bounded(
     file: &std::fs::File,
     wanted: &[&str],
-    max_mapped_bytes: u64,
+    max_retained_bytes: u64,
 ) -> Result<RawScanElfFacts, String> {
     let len = file
         .metadata()
         .map_err(|error| format!("metadata failed: {error}"))?
         .len();
-    if len > max_mapped_bytes {
+    if len > max_retained_bytes {
         return Err(format!(
-            "file length {len} exceeds reserved mapped-byte bound {max_mapped_bytes}"
+            "file length {len} exceeds reserved byte bound {max_retained_bytes}"
         ));
     }
-    let len = usize::try_from(len).map_err(|_| "ELF file length does not fit address space")?;
-    // SAFETY: read-only and no longer than the current file/reservation;
-    // the caller retains the existing pin-before/after discipline.
-    let bytes = unsafe { memmap2::MmapOptions::new().len(len).map(file) }
-        .map_err(|error| format!("read failed: {error}"))?;
-    raw_scan_facts_from_bytes(&bytes, wanted)
+    let retention = max_retained_bytes.min(MAX_BOUNDED_PROOF_BYTES);
+    let decline =
+        || format!("ELF tables are past the {retention}-byte retention; raw-scan anchors unproven");
+    // A file already past the retention declines without further
+    // reads when its tables provably extend past it; a sparse file
+    // with small tables falls through to the prefix parse below.
+    // Fail-closed under races — the held prefix re-checks before
+    // parsing, and a shrunk file re-proves under its new pin.
+    if len > retention && raw_scan_tables_past_retention(file, retention) {
+        return Err(decline());
+    }
+    match crate::identity::read_object_bytes_capped(
+        file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        retention,
+    )? {
+        crate::identity::CappedRead::Complete { data, .. } => {
+            raw_scan_facts_from_bytes(&data, wanted)
+        }
+        crate::identity::CappedRead::OverCap { prefix } => {
+            // Tables past the retention decline — unless every table
+            // the facts read already sits inside the retained prefix
+            // (a sparse file with small tables): then the trailing
+            // bytes are provably irrelevant and the prefix parses
+            // complete, with GOT name windows read positioned.
+            if !raw_scan_spans_within_prefix(&prefix) {
+                return Err(decline());
+            }
+            let mut names_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
+                let mut bytes = vec![0u8; len];
+                let mut done = 0usize;
+                while done < len {
+                    match file.read_at(&mut bytes[done..], offset.saturating_add(done as u64)) {
+                        Ok(0) => break,
+                        Ok(read) => done = done.saturating_add(read.min(len - done)),
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => return None,
+                    }
+                }
+                bytes.truncate(done);
+                Some(bytes)
+            };
+            raw_scan_facts_from_bytes_with_names(&prefix, wanted, Some(&mut names_at))
+        }
+    }
 }
 
 /// The shared exports walk: names from `wanted` that the image exports in
@@ -2311,11 +2655,11 @@ fn eh_pe_read(
 /// Structural bytes the export query logically consumed: the ELF header, the
 /// program- and section-header tables, and the dynamic-symbol, dynamic-string
 /// and dynamic tables as present. Computed from the parsed tables — an honest
-/// lower bound any correct implementation must move — clamped to the mapped
+/// lower bound any correct implementation must move — clamped to the retained
 /// length so a corrupt section header claiming a larger-than-file table
-/// cannot inflate the charge beyond the logical mapped range. Lying spans
+/// cannot inflate the charge beyond the logical retained range. Lying spans
 /// (out-of-bounds data) charge nothing: the lazy walk skips them (I-1).
-fn export_table_bytes(object: &object::File<'_>, mmap_len: u64) -> u64 {
+fn export_table_bytes(object: &object::File<'_>, data_len: u64) -> u64 {
     macro_rules! tables {
         ($elf:expr) => {{
             let elf = $elf;
@@ -2352,8 +2696,8 @@ fn export_table_bytes(object: &object::File<'_>, mmap_len: u64) -> u64 {
         }};
     }
     match object {
-        object::File::Elf32(object) => tables!(object).min(mmap_len),
-        object::File::Elf64(object) => tables!(object).min(mmap_len),
+        object::File::Elf32(object) => tables!(object).min(data_len),
+        object::File::Elf64(object) => tables!(object).min(data_len),
         // Only reachable without the `classified_object` gate, which the one
         // caller applies; no ELF tables exist to charge.
         _ => 0,
@@ -2361,73 +2705,119 @@ fn export_table_bytes(object: &object::File<'_>, mmap_len: u64) -> u64 {
 }
 
 #[allow(clippy::type_complexity)]
-fn export_facts_from_mmap(
-    mmap: &memmap2::Mmap,
+fn export_facts_from_bytes(
+    data: &[u8],
     wanted: &[&str],
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
     // The same segment-range validation the snapshot applies: without it,
     // `file_offset` translates through corrupt headers to offsets past EOF.
-    let (object, abi, _) = classified_validated_object(mmap)?;
+    let (object, abi, _) = classified_validated_object(data)?;
     let exports = exports_matching_in_object(&object, wanted).exports;
-    Ok((abi, exports, export_table_bytes(&object, mmap.len() as u64)))
+    Ok((abi, exports, export_table_bytes(&object, data.len() as u64)))
 }
 
-/// `(abi, exports)` for `wanted` without reading the whole file: the image is
-/// demand-paged through a shared mapping and queried with the same
-/// `object`-based core as [`ElfSnapshot`], so facts and segment-range
-/// refusals agree exactly with the snapshot oracle (PT_INTERP validation is
-/// snapshot-side only). Returns the structural table bytes the query
-/// logically consumed, for budget charging. Every mapping failure takes
-/// the read-failure skip shape; parsed bytes are never retained.
+/// `(abi, exports)` for `wanted` from ranged positional reads: whole
+/// files parse from one capped retention with the same `object`-based
+/// core as [`ElfSnapshot`], so facts and segment-range refusals agree
+/// exactly with the snapshot oracle (PT_INTERP validation is
+/// snapshot-side only); files past the retention prove from their
+/// fetched tables instead. Returns the bytes the query logically
+/// consumed, for budget charging. Never a mapping: a truncation
+/// landing mid-parse surfaces a catchable error, never SIGBUS, and a
+/// file that moves under the fetch refuses as torn by name.
 // The tuple return is the frozen A5 API; no alias without a new public type.
 #[allow(clippy::type_complexity)]
 pub fn read_export_facts(
     file: &std::fs::File,
     wanted: &[&str],
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
-    // SAFETY: a read-only shared mapping of the file; the bytes are only read
-    // through the parser's checked accessors, never written or retained.
-    // This relies on memmap2's no-concurrent-modification contract: the file
-    // must not be modified while mapped. A truncation landing mid-parse
-    // raises SIGBUS and aborts the process rather than surfacing a catchable
-    // error. The window is microseconds (parse, walk, and charge touch table
-    // pages only); torn reads are fenced by the pin-before/after discipline
-    // on the scan path (`src/discovery/scan.rs`: pin at 1910-1929, recheck
-    // at 1942, facts cached only when the pins agree), upgrades replace
-    // files by rename rather than in-place truncation, and the residual
-    // exposure is the plan-accepted ld.so-class risk every consumer of a
-    // mapped executable shares.
-    let mmap =
-        unsafe { memmap2::Mmap::map(file) }.map_err(|error| format!("read failed: {error}"))?;
-    export_facts_from_mmap(&mmap, wanted)
+    // A file already past the retention skips straight to the
+    // scattered proof: retention would only discard. Same verdicts
+    // either way (the ranged walks mirror the contiguous ones).
+    let len = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?
+        .len();
+    if len > MAX_BOUNDED_PROOF_BYTES {
+        return export_facts_scattered(file, wanted);
+    }
+    match crate::identity::read_object_bytes_capped(
+        file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        MAX_BOUNDED_PROOF_BYTES,
+    )? {
+        crate::identity::CappedRead::Complete { data, .. } => {
+            export_facts_from_bytes(&data, wanted)
+        }
+        crate::identity::CappedRead::OverCap { .. } => export_facts_scattered(file, wanted),
+    }
 }
 
-/// The export-facts query with an explicit upper bound on the logical byte
-/// range mapped from `file`. This is an admission bound, not a measurement of
-/// disk reads, page faults, allocator use, or resident memory.
+/// `(abi, exports)` for `wanted` from ranged reads past the
+/// retention: the same ranged fetch, walk and agreement the
+/// scattered inspection runs. The charge is the bytes the fetch and
+/// the agreement actually moved. Unproven answers refuse with their
+/// named gap instead of clearing as a negative.
+#[allow(clippy::type_complexity)]
+fn export_facts_scattered(
+    file: &std::fs::File,
+    wanted: &[&str],
+) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
+    use std::cell::Cell;
+    let moved = Cell::new(0u64);
+    let (ranged, agree) = fetch_ranged_elf_with_agreement(file, |file, bytes, offset| {
+        let read = file.read_at(bytes, offset)?;
+        moved.set(moved.get().saturating_add(read as u64));
+        Ok(read)
+    })?;
+    let walk = ranged_export_walk(&ranged, wanted);
+    if !ranged_exports_authoritative(&ranged, agree, walk.witness_fault) {
+        if walk.witness_fault {
+            return Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
+                .to_string());
+        }
+        return Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
+            .to_string());
+    }
+    Ok((ranged.abi, walk.exports, moved.get()))
+}
+
+/// The export-facts query with an explicit admission bound on the
+/// retained bytes: a file longer than `max_retained_bytes` refuses
+/// before any read. This is an admission bound, not a measurement of
+/// disk reads, allocator use, or resident memory.
 #[allow(clippy::type_complexity)]
 pub fn read_export_facts_bounded(
     file: &std::fs::File,
     wanted: &[&str],
-    max_mapped_bytes: u64,
+    max_retained_bytes: u64,
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
     let file_len = file
         .metadata()
         .map_err(|error| format!("metadata failed: {error}"))?
         .len();
-    if file_len > max_mapped_bytes {
+    if file_len > max_retained_bytes {
         return Err(format!(
-            "read failed: file length {file_len} exceeds reserved mapped-byte bound {max_mapped_bytes}"
+            "read failed: file length {file_len} exceeds reserved byte bound {max_retained_bytes}"
         ));
     }
-    let mapped_len = usize::try_from(file_len)
-        .map_err(|_| format!("read failed: file length {file_len} does not fit address space"))?;
-    // SAFETY: the declared mapping is read-only and no longer than both the
-    // current file and the caller's reservation. The same concurrent file
-    // modification limitation documented on `read_export_facts` applies.
-    let mmap = unsafe { memmap2::MmapOptions::new().len(mapped_len).map(file) }
-        .map_err(|error| format!("read failed: {error}"))?;
-    export_facts_from_mmap(&mmap, wanted)
+    let retention = max_retained_bytes.min(MAX_BOUNDED_PROOF_BYTES);
+    // A file already past the retention skips straight to the
+    // scattered proof: retention would only discard. Same verdicts
+    // either way (the ranged walks mirror the contiguous ones).
+    if file_len > retention {
+        return export_facts_scattered(file, wanted);
+    }
+    match crate::identity::read_object_bytes_capped(
+        file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        retention,
+    )? {
+        crate::identity::CappedRead::Complete { data, .. } => {
+            export_facts_from_bytes(&data, wanted)
+        }
+        crate::identity::CappedRead::OverCap { .. } => export_facts_scattered(file, wanted),
+    }
 }
 
 /// Names from `wanted` that the object exports in .dynsym, with their file offsets.
@@ -2457,23 +2847,45 @@ pub fn exports_matching_bounded(
 }
 
 /// DT_NEEDED library names of an ELF object, in dynamic-section order.
-/// Parsed from a read-only mapping with the same classification and
-/// segment-range validation as the export queries, so corrupt headers
-/// refuse before any string is read. An object without a dynamic section
-/// (statically linked) needs nothing and yields an empty list. Names are
-/// returned verbatim; the caller decides which ones to resolve and how.
+/// Whole files parse from one capped retention with the same
+/// classification and segment-range validation as the export queries,
+/// so corrupt headers refuse before any string is read; files past
+/// the retention resolve names from their fetched tables instead. An
+/// object without a dynamic section (statically linked) needs nothing
+/// and yields an empty list. Names are returned verbatim; the caller
+/// decides which ones to resolve and how. Never a mapping.
 pub fn needed_libraries(file: &std::fs::File) -> Result<Vec<String>, String> {
-    // SAFETY: a read-only shared mapping of the file; the bytes are only read
-    // through the parser's checked accessors, never written or retained.
-    // This relies on memmap2's no-concurrent-modification contract, the same
-    // residual exposure documented on `read_export_facts`.
-    let mmap =
-        unsafe { memmap2::Mmap::map(file) }.map_err(|error| format!("read failed: {error}"))?;
-    needed_libraries_from_mmap(&mmap)
+    // A file already past the retention resolves names straight from
+    // its fetched tables: retention would only discard. Same names
+    // either way (the ranged walk mirrors the contiguous one).
+    let len = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?
+        .len();
+    if len > MAX_BOUNDED_PROOF_BYTES {
+        return needed_libraries_scattered(file);
+    }
+    match crate::identity::read_object_bytes_capped(
+        file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        MAX_BOUNDED_PROOF_BYTES,
+    )? {
+        crate::identity::CappedRead::Complete { data, .. } => needed_libraries_from_bytes(&data),
+        crate::identity::CappedRead::OverCap { .. } => needed_libraries_scattered(file),
+    }
 }
 
-fn needed_libraries_from_mmap(mmap: &memmap2::Mmap) -> Result<Vec<String>, String> {
-    let (object, _, _) = classified_validated_object(mmap)?;
+/// [`needed_libraries`] from ranged reads past the retention: the
+/// same ranged fetch and agreement the scattered inspection runs,
+/// with the `DT_NEEDED` walk over the agreed strings.
+fn needed_libraries_scattered(file: &std::fs::File) -> Result<Vec<String>, String> {
+    let (ranged, agree) =
+        fetch_ranged_elf_with_agreement(file, |file, bytes, offset| file.read_at(bytes, offset))?;
+    crate::ranged::needed_libraries_in_ranged(&ranged, agree)
+}
+
+fn needed_libraries_from_bytes(data: &[u8]) -> Result<Vec<String>, String> {
+    let (object, _, _) = classified_validated_object(data)?;
     needed_libraries_in_object(&object)
 }
 
@@ -2625,6 +3037,42 @@ mod tests {
             bytes.extend_from_slice(&(*value as u32).to_le_bytes());
         }
         bytes
+    }
+
+    /// The file-content queries parse from bounded positional reads,
+    /// never a mapping: files the instance hooks already watch must
+    /// never be mapped by the observer, and a truncation landing
+    /// mid-parse must surface a catchable error, never SIGBUS. Pins
+    /// the entry and helper bodies, like the identity pin: the
+    /// overlay self-mapping probe keeps its own one-page mapping,
+    /// and the kernel maps key probe its own divorced page.
+    #[test]
+    fn fact_queries_parse_from_reads_never_a_mapping() {
+        let source = include_str!("elf.rs");
+        for entry in [
+            "fn read_raw_scan_facts_bounded(",
+            "fn read_export_facts(",
+            "fn read_export_facts_bounded(",
+            "fn needed_libraries(",
+            "fn export_facts_scattered(",
+            "fn needed_libraries_scattered(",
+            "fn raw_scan_facts_from_bytes_with_names(",
+            "fn raw_scan_tables_past_retention(",
+        ] {
+            let body = source
+                .split_once(entry)
+                .unwrap_or_else(|| panic!("the entry keeps its name: {entry}"))
+                .1
+                .split_once("\n}\n")
+                .expect("top-level fns close at column 0")
+                .0;
+            for token in ["memmap2", "Mmap", "Mmap::map"] {
+                assert!(
+                    !body.contains(token),
+                    "the {entry} body must not map: found {token:?}"
+                );
+            }
+        }
     }
 
     #[test]

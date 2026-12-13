@@ -18,9 +18,10 @@
 #![allow(dead_code)]
 
 use crate::elf::{
-    ElfAbi, ElfHeaderLayout, MAX_EXPORT_MATCHES, MAX_INTERPRETER_BYTES, SymbolFact,
-    SymbolViewSpans, dynamic_symbol_views_agree, elf_header_layout, section_table_range,
-    section0_location, table_bounds_from_header,
+    ElfAbi, ElfHeaderLayout, MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES,
+    MAX_DT_NEEDED_TOTAL_BYTES, MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_MATCHES,
+    MAX_INTERPRETER_BYTES, SymbolFact, SymbolViewSpans, dynamic_symbol_views_agree,
+    elf_header_layout, section_table_range, section0_location, table_bounds_from_header,
 };
 use object::elf;
 use std::os::unix::fs::MetadataExt as _;
@@ -83,6 +84,11 @@ pub(crate) struct RangedElf {
     /// exports-authority mirror keys on presence, exactly like the
     /// contiguous proof, not on fetched bytes.
     pub has_dynamic_segment: bool,
+    /// Fetch completeness of the dynamic array: absent without the
+    /// segment, truncated past the dynamic cap (doubt), complete
+    /// otherwise. Short of a complete claim with a matching pin is
+    /// corruption, refused at the end of the fetch with the spans.
+    pub dynamic_table: RangedTable,
     pub dynsym: Vec<u8>,
     pub dynsym_span: (u64, u64),
     pub dynsym_table: RangedTable,
@@ -424,10 +430,21 @@ pub(crate) fn fetch_ranged_elf(
             None => return Err("symbol table links no string table".into()),
             Some(span) => fetch_span(&mut read_at, Some(span))?,
         };
-    let (dynamic_bytes, _) = match dynamic_range {
+    let (dynamic_bytes, dynamic_complete) = match dynamic_range {
         None => (Vec::new(), true),
         Some((off, len)) => fetch_range(&mut read_at, off, len, RANGED_DYNAMIC_BYTES)?,
     };
+    let dynamic_len = dynamic_range.map(|(_, len)| len).unwrap_or(0);
+    let dynamic_table = match dynamic_range {
+        None => RangedTable::Absent,
+        Some((_, len)) if len > RANGED_DYNAMIC_BYTES => RangedTable::Truncated,
+        Some(_) if dynamic_complete => RangedTable::Complete,
+        // Short of the claim: torn or corrupt — the pin below
+        // decides, with the symbol spans.
+        Some(_) => RangedTable::Complete,
+    };
+    let dynamic_short =
+        dynamic_range.is_some() && dynamic_len <= RANGED_DYNAMIC_BYTES && !dynamic_complete;
     let interp = match interp_range {
         None => Vec::new(),
         Some((off, len)) => {
@@ -460,6 +477,9 @@ pub(crate) fn fetch_ranged_elf(
             return Err("symbol table extends past end of file".into());
         }
     }
+    if dynamic_short {
+        return Err("dynamic segment extends past end of file".into());
+    }
     Ok(RangedElf {
         class64,
         abi,
@@ -467,6 +487,7 @@ pub(crate) fn fetch_ranged_elf(
         sections,
         dynamic_bytes,
         has_dynamic_segment: dynamic_range.is_some(),
+        dynamic_table,
         dynsym,
         dynsym_span,
         dynsym_table,
@@ -760,6 +781,158 @@ pub(crate) fn ranged_defined_complete(ranged: &RangedElf) -> bool {
     true
 }
 
+/// Whether an exports answer walked from these ranges is
+/// authoritative: the exact mirror of the contiguous prefix rule.
+/// Truncated spans and faulted walks doubt; without a symbol table,
+/// or with one but no dynamic segment, the loader resolves nothing
+/// further, so a clean miss is a certain negative; otherwise the
+/// section view must agree with the dynamic-segment view.
+pub(crate) fn ranged_exports_authoritative(
+    ranged: &RangedElf,
+    agree: bool,
+    witness_fault: bool,
+) -> bool {
+    let whole = !matches!(ranged.dynsym_table, RangedTable::Truncated)
+        && !matches!(ranged.dynstr_table, RangedTable::Truncated);
+    let dynsym_present = !matches!(ranged.dynsym_table, RangedTable::Absent);
+    if !whole || witness_fault {
+        false
+    } else if !dynsym_present || !ranged.has_dynamic_segment {
+        true
+    } else {
+        agree
+    }
+}
+
+/// DT_NEEDED names from fetched ranges: the dynamic array's
+/// `DT_NEEDED` entries resolved against the fetched dynamic
+/// strings. Runs only when the section and dynamic views agree —
+/// the agreement establishes the fetched strings ARE the loader's
+/// `DT_STRTAB` — so a decoy string table refuses instead of naming
+/// decoy libraries. Every allocation mirrors the contiguous caps
+/// with the same messages: scanned entries, kept names, each name's
+/// length, and their total, plus UTF-8. Over-cap tables refuse with
+/// the table-cap family's named reasons; a short dynamic array never
+/// reaches here (the fetch refuses it as corrupt).
+pub(crate) fn needed_libraries_in_ranged(
+    ranged: &RangedElf,
+    agree: bool,
+) -> Result<Vec<String>, String> {
+    if !ranged.has_dynamic_segment {
+        return Ok(Vec::new());
+    }
+    if !agree {
+        return Err(
+            "scattered proof only: the section and dynamic-segment views disagree; needed libraries are unproven"
+                .to_string(),
+        );
+    }
+    if ranged.dynamic_table == RangedTable::Truncated {
+        return Err(format!(
+            "ELF dynamic table is past the {RANGED_DYNAMIC_BYTES}-byte cap; needed libraries are unproven"
+        ));
+    }
+    if ranged.dynstr_table == RangedTable::Truncated {
+        return Err(format!(
+            "ELF dynamic-string table is past the {RANGED_SYMBOL_SPAN_BYTES}-byte span cap; needed libraries are unproven"
+        ));
+    }
+    if ranged.dynstr_table != RangedTable::Complete {
+        return Err("invalid DT_NEEDED string".to_string());
+    }
+    let entry_size = if ranged.class64 { 16usize } else { 8usize };
+    if !ranged.dynamic_bytes.len().is_multiple_of(entry_size) {
+        return Err("invalid ELF dynamic table".to_string());
+    }
+    let mut needed = Vec::new();
+    let mut scanned = 0usize;
+    let mut total_name_bytes = 0usize;
+    for chunk in ranged.dynamic_bytes.chunks_exact(entry_size) {
+        scanned += 1;
+        if scanned > MAX_DYNAMIC_ENTRIES_SCANNED {
+            return Err(format!(
+                "ELF dynamic table exceeds {MAX_DYNAMIC_ENTRIES_SCANNED} entries"
+            ));
+        }
+        let (tag, value) = if ranged.class64 {
+            (
+                i64::from_le_bytes(chunk[0..8].try_into().unwrap()),
+                u64::from_le_bytes(chunk[8..16].try_into().unwrap()),
+            )
+        } else {
+            (
+                i32::from_le_bytes(chunk[0..4].try_into().unwrap()) as i64,
+                u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64,
+            )
+        };
+        if tag != elf::DT_NEEDED {
+            continue;
+        }
+        if needed.len() >= MAX_DT_NEEDED_ENTRIES {
+            return Err(format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"));
+        }
+        let at = usize::try_from(value).map_err(|_| "invalid DT_NEEDED string".to_string())?;
+        let tail = ranged
+            .dynstr
+            .get(at..)
+            .ok_or_else(|| "invalid DT_NEEDED string".to_string())?;
+        let end = tail
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or_else(|| "invalid DT_NEEDED string".to_string())?;
+        let bytes = &tail[..end];
+        if bytes.len() > MAX_DT_NEEDED_NAME_BYTES {
+            return Err(format!(
+                "DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes"
+            ));
+        }
+        total_name_bytes = total_name_bytes.saturating_add(bytes.len());
+        if total_name_bytes > MAX_DT_NEEDED_TOTAL_BYTES {
+            return Err(format!(
+                "DT_NEEDED names exceed {MAX_DT_NEEDED_TOTAL_BYTES} bytes total"
+            ));
+        }
+        let name = std::str::from_utf8(bytes)
+            .map_err(|_| "DT_NEEDED name is not valid UTF-8".to_string())?;
+        needed.push(name.to_string());
+    }
+    Ok(needed)
+}
+
+/// Fetch plus agreement in one call: the ranges, with whether the
+/// section and dynamic-segment views agree. The agreement's hash
+/// reads run through the same `reader`, clamped to tiny fixed sizes
+/// (the agreement logic asks for 4 to 16 bytes), looped over short
+/// reads, interrupts retried, any failure doubting.
+pub(crate) fn fetch_ranged_elf_with_agreement(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<(RangedElf, bool), String> {
+    use std::cell::RefCell;
+    let reader = RefCell::new(reader);
+    let ranged = fetch_ranged_elf(file, |file, bytes, offset| {
+        reader.borrow_mut()(file, bytes, offset)
+    })?;
+    let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
+        let len = len.min(64);
+        let mut bytes = vec![0u8; len];
+        let mut done = 0usize;
+        while done < len {
+            match reader.borrow_mut()(file, &mut bytes[done..], offset.saturating_add(done as u64))
+            {
+                Ok(0) => break,
+                Ok(read) => done = done.saturating_add(read.min(len - done)),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
+        bytes.truncate(done);
+        Some(bytes)
+    };
+    let agree = ranged_dynamic_agreement(&ranged, &read_at);
+    Ok((ranged, agree))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,5 +1142,111 @@ mod tests {
             "a torn fetch names itself: {error}"
         );
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The ranged fetch reads positioned, never a mapping (see the
+    /// entry-body pin in `elf.rs`).
+    #[test]
+    fn ranged_fetch_reads_positioned_never_a_mapping() {
+        let source = include_str!("ranged.rs");
+        for entry in [
+            "fn fetch_ranged_elf(",
+            "fn fetch_ranged_elf_with_agreement(",
+        ] {
+            let body = source
+                .split_once(entry)
+                .unwrap_or_else(|| panic!("the entry keeps its name: {entry}"))
+                .1
+                .split_once("\n}\n")
+                .expect("top-level fns close at column 0")
+                .0;
+            for token in ["memmap2", "Mmap", "Mmap::map"] {
+                assert!(
+                    !body.contains(token),
+                    "the {entry} body must not map: found {token:?}"
+                );
+            }
+        }
+    }
+
+    /// DT_NEEDED names resolve against the agreed strings with the
+    /// contiguous caps and messages; disagreement and over-cap
+    /// tables refuse instead of naming decoy libraries.
+    #[test]
+    fn ranged_needed_libraries_mirror_the_contiguous_caps() {
+        fn ranged(dynamic: Vec<u8>, dynstr: Vec<u8>) -> RangedElf {
+            RangedElf {
+                class64: true,
+                abi: ElfAbi::Lp64,
+                loads: Vec::new(),
+                sections: Vec::new(),
+                dynamic_bytes: dynamic,
+                has_dynamic_segment: true,
+                dynamic_table: RangedTable::Complete,
+                dynsym: Vec::new(),
+                dynsym_span: (0, 0),
+                dynsym_table: RangedTable::Absent,
+                dynstr,
+                dynstr_span: (0, 0),
+                dynstr_table: RangedTable::Complete,
+                symtab: Vec::new(),
+                symtab_table: RangedTable::Absent,
+                symtab_strtab: Vec::new(),
+                symtab_strtab_table: RangedTable::Absent,
+                interp: Vec::new(),
+                executable_ranges: Vec::new(),
+            }
+        }
+        fn entry(tag: i64, value: u64) -> Vec<u8> {
+            let mut bytes = tag.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&value.to_le_bytes());
+            bytes
+        }
+        let dynamic = [
+            entry(1, 1),  // DT_NEEDED -> "libdep.so"
+            entry(1, 11), // DT_NEEDED -> "libother.so"
+            entry(0, 0),
+        ]
+        .concat();
+        let dynstr = b"\0libdep.so\0libother.so\0".to_vec();
+        assert_eq!(
+            needed_libraries_in_ranged(&ranged(dynamic.clone(), dynstr.clone()), true).unwrap(),
+            ["libdep.so", "libother.so"]
+        );
+        // Disagreement names decoy libraries nothing.
+        let error = needed_libraries_in_ranged(&ranged(dynamic.clone(), dynstr.clone()), false)
+            .unwrap_err();
+        assert!(error.contains("disagree"), "decoys refuse: {error}");
+        // A truncated string table refuses with the span-cap family.
+        let mut truncated = ranged(dynamic.clone(), dynstr.clone());
+        truncated.dynstr_table = RangedTable::Truncated;
+        let error = needed_libraries_in_ranged(&truncated, true).unwrap_err();
+        assert!(
+            error.starts_with("ELF dynamic-string table is "),
+            "truncation is a table-cap refusal: {error}"
+        );
+        // The contiguous caps and messages, byte for byte.
+        let flood = (0..MAX_DT_NEEDED_ENTRIES + 1)
+            .flat_map(|_| entry(1, 1))
+            .collect::<Vec<_>>();
+        let error = needed_libraries_in_ranged(&ranged(flood, dynstr.clone()), true).unwrap_err();
+        assert_eq!(
+            error,
+            format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}")
+        );
+        let long = vec![b'x'; MAX_DT_NEEDED_NAME_BYTES + 1];
+        let mut dynstr = b"\0".to_vec();
+        dynstr.extend_from_slice(&long);
+        dynstr.push(0);
+        let error = needed_libraries_in_ranged(&ranged(entry(1, 1), dynstr), true).unwrap_err();
+        assert_eq!(
+            error,
+            format!("DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes")
+        );
+        assert_eq!(
+            needed_libraries_in_ranged(&ranged(vec![0u8; 7], b"\0libdep.so\0".to_vec()), true)
+                .unwrap_err(),
+            "invalid ELF dynamic table"
+        );
     }
 }

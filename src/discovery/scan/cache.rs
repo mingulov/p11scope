@@ -99,7 +99,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
                 return Err("read failed: inventory discovery requires an active scan".into());
             }
             // The header probe refuses over-cap header tables with the named
-            // gap before any mapping, charging only the probe bytes it read.
+            // gap before any retention, charging only the probe bytes it read.
             // Spans are only sized there; they refuse here, against the whole
             // production window the walk would be charged to — never a fixed
             // per-span cap, and never the remaining bytes (a refusal cached
@@ -1683,7 +1683,7 @@ pub(super) fn provider_facts_for(
     budget: &mut CaptureWorkBudget,
 ) -> Result<ElfExportFacts, String> {
     let before = pin_of(file)?;
-    // Neither policy gates this demand-paged export check on whole size;
+    // Neither policy gates this bounded export check on whole size;
     // both charge the header tables before the parse and the remainder
     // after.
     let cache_key = InspectedFileKey::for_open_file(file, key.device, key.inode, before)?;

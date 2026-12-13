@@ -407,9 +407,10 @@ fn scattered_grown_sectionless_file_doubts_without_sections() {
         "the examined-but-unproven prefix stands"
     );
     assert!(!bounded.exports_authoritative);
-    let attempt = bounded.scattered_attempt.as_ref().expect(
-        "the parsed-but-unproven arm names its scattered attempt",
-    );
+    let attempt = bounded
+        .scattered_attempt
+        .as_ref()
+        .expect("the parsed-but-unproven arm names its scattered attempt");
     assert!(
         attempt.starts_with("scattered proof only:"),
         "the attempt carries the scattered verdict: {attempt}"
@@ -683,10 +684,7 @@ fn proof_gap_names_classify_from_real_proof_output() {
         ProofGapReason::ScatteredDoubt,
         "grown in-retention decoys file scattered doubt from the attempt: {reason}"
     );
-    assert_eq!(
-        bounded.gap_reason(),
-        Some(ProofGapReason::ScatteredDoubt)
-    );
+    assert_eq!(bounded.gap_reason(), Some(ProofGapReason::ScatteredDoubt));
     // An unreadable name faults the witness (the export still drops
     // out, so the miss cannot clear).
     let mut bytes = std::fs::read(&so).unwrap();

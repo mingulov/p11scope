@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! RED controls: synthetic snippets, one per known evasion form. Each
 //! test feeds a hostile snippet through the structural scanners and
 //! asserts a violation. If a scanner ever goes blind to a form, its

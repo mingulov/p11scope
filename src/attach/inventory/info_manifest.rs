@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Keymeta Task 7 (spec §17.4) INFO manifest rows: the FULL manifest
 //! gains the `INFO_START` stash, the `INFO_LIVE` live-slot sets, the
 //! `INFO` ring, the `INFO_KIND` publication and the `INFO_EVIDENCE`

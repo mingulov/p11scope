@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Minimal C tokenizer plus top-level function splitting for the native
 //! atomicity scanner. Comments and string contents never become code
 //! tokens; preproc lines are harvested for macro definitions and then

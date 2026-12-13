@@ -9033,28 +9033,23 @@ fn stop_cell_syncs_on_terminal_quantum() {
 /// thread it through the production wrappers; the double
 /// answers without inspecting it. Never ingested or disposed,
 /// so the dropped setup ledger is fine.
-fn collected_quantum_for_test(
-) -> crate::semantics_objects::journal::joint_driver::RawJointQuantum {
+fn collected_quantum_for_test() -> crate::semantics_objects::journal::joint_driver::RawJointQuantum
+{
     use crate::attach::SessionDrainProducers;
     use crate::attach::capture::NativeDomainId;
     use crate::events::{EventDrain, EventsDomain, ScriptedRecords};
     use crate::semantics_edge::resources::SemanticResourcePool;
-    use crate::semantics_objects::journal::joint_driver::{
-        JointCaptureOwner, RawJointQuantum,
-    };
     use crate::semantics_objects::journal::JournalLimits;
+    use crate::semantics_objects::journal::joint_driver::{JointCaptureOwner, RawJointQuantum};
     use p11scope_ebpf_common::object_wire::publish_object_descriptors;
     struct SteadyTestFault;
     impl crate::semantics_objects::journal::FaultEpoch for SteadyTestFault {
-        fn fault_epoch(
-            &self,
-        ) -> Result<u64, crate::semantics_objects::journal::FaultReadError> {
+        fn fault_epoch(&self) -> Result<u64, crate::semantics_objects::journal::FaultReadError> {
             Ok(0)
         }
     }
     let events = EventsDomain::test_standin(0xC011);
-    let producers =
-        SessionDrainProducers::test_pair(NativeDomainId::mint(), events.clone());
+    let producers = SessionDrainProducers::test_pair(NativeDomainId::mint(), events.clone());
     let pool = SemanticResourcePool::default();
     let mut owner = JointCaptureOwner::new(JournalLimits::policy(), pool.reserver());
     let mut drain = EventDrain::over_domain(ScriptedRecords::records([], 4), events);

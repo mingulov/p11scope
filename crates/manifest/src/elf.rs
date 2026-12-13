@@ -254,6 +254,7 @@ pub(crate) struct ElfHeaderLayout {
     pub(crate) o_phnum: usize,
     pub(crate) o_shentsize: usize,
     pub(crate) o_shnum: usize,
+    pub(crate) o_shstrndx: usize,
     pub(crate) phdr: usize,
     pub(crate) shdr: usize,
     pub(crate) o_info: usize,
@@ -269,6 +270,7 @@ const ELF_LAYOUT64: ElfHeaderLayout = ElfHeaderLayout {
     o_phnum: 56,
     o_shentsize: 58,
     o_shnum: 60,
+    o_shstrndx: 62,
     phdr: 56,
     shdr: 64,
     o_info: 44,
@@ -284,6 +286,7 @@ const ELF_LAYOUT32: ElfHeaderLayout = ElfHeaderLayout {
     o_phnum: 44,
     o_shentsize: 46,
     o_shnum: 48,
+    o_shstrndx: 50,
     phdr: 32,
     shdr: 40,
     o_info: 28,
@@ -386,6 +389,7 @@ pub fn table_bounds_from_header(
         o_phnum,
         o_shentsize,
         o_shnum,
+        o_shstrndx: _,
         phdr,
         shdr,
         o_info,
@@ -762,7 +766,7 @@ pub enum ElfAbi {
 
 /// File-derived facts for raw memory scanning. Structural metadata may
 /// contain function addresses, but those words are not ordinal anchors.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct RawScanElfFacts {
     pub abi: ElfAbi,
     pub exports: Vec<(String, u64)>,
@@ -1785,18 +1789,229 @@ fn raw_scan_facts_from_bytes_with_names(
     })
 }
 
+/// Raw-scan facts from fetched ranges: the fast path of
+/// [`read_raw_scan_facts_bounded`]. Mirrors
+/// [`raw_scan_facts_from_bytes`] field for field — same anchor
+/// ranges, exports walk, and charges — over the tables
+/// `fetch_ranged_elf` holds. The caller only invokes it when
+/// [`ranged_complete_for_raw_scan`](crate::ranged::ranged_complete_for_raw_scan)
+/// holds, and any fetch failure declines to the contiguous
+/// fallback, so verdicts agree with the contiguous path by
+/// construction. Never a mapping and never a whole-file retention:
+/// only the parsed tables move.
+fn raw_scan_facts_from_ranged(
+    ranged: &crate::ranged::RangedElf,
+    wanted: &[&str],
+) -> Result<RawScanElfFacts, String> {
+    let mut ranges = Vec::new();
+    let mut work_units = 0u64;
+    work_units =
+        work_units.saturating_add(ranged.sections.len() as u64 + ranged.phnum);
+    let mut by_bias = std::collections::BTreeMap::new();
+    let mut loaded_file = Vec::new();
+    let mut zero_fill = Vec::new();
+    for load in &ranged.loads {
+        // The fetch already checked every LOAD's file/virtual
+        // arithmetic and actual file extent, exactly what the
+        // contiguous walk relies on from `classified_validated_object`.
+        let end = load.offset + load.filesz;
+        if load.offset < end {
+            let bias = i128::from(load.vaddr) - i128::from(load.offset);
+            let (loads, _) = by_bias
+                .entry(bias)
+                .or_insert_with(|| (Vec::new(), Vec::new()));
+            loads.push((load.offset, end));
+            loaded_file.push((load.offset, end));
+        }
+        if load.memsz > load.filesz {
+            zero_fill.push((end, load.offset.saturating_add(load.memsz)));
+        }
+    }
+    let index_work = u64::from((by_bias.len() as u64).max(1).ilog2()) + 1;
+    work_units = work_units
+        .saturating_add((ranged.sections.len() as u64).saturating_mul(index_work))
+        .saturating_add(ranged.phnum.saturating_mul(index_work));
+    // The fetched name table plays the contiguous `shstrtab` slice:
+    // absent names match nothing, exactly like the empty slice, and
+    // each check examines at most nine bytes.
+    let names = ranged.shstrtab.as_slice();
+    let mut got_checks = 0u64;
+    for section in &ranged.sections {
+        if section.flags & u64::from(elf::SHF_ALLOC) == 0 {
+            continue;
+        }
+        let kind = section.section_type;
+        if kind == elf::SHT_PROGBITS {
+            got_checks = got_checks.saturating_add(1);
+        }
+        let got = kind == elf::SHT_PROGBITS
+            && names.get(section.name as usize..).is_some_and(|name| {
+                name.starts_with(b".got\0") || name.starts_with(b".got.plt\0")
+            });
+        let metadata = matches!(
+            kind,
+            elf::SHT_SYMTAB
+                | elf::SHT_STRTAB
+                | elf::SHT_RELA
+                | elf::SHT_HASH
+                | elf::SHT_DYNAMIC
+                | elf::SHT_NOTE
+                | elf::SHT_REL
+                | elf::SHT_DYNSYM
+                | elf::SHT_INIT_ARRAY
+                | elf::SHT_FINI_ARRAY
+                | elf::SHT_PREINIT_ARRAY
+                | elf::SHT_GROUP
+                | elf::SHT_SYMTAB_SHNDX
+                | elf::SHT_RELR
+                | elf::SHT_GNU_HASH
+                | elf::SHT_GNU_VERDEF
+                | elf::SHT_GNU_VERNEED
+                | elf::SHT_GNU_VERSYM
+        );
+        if !metadata && !got {
+            continue;
+        }
+        // A no-data section names no file bytes (the contiguous
+        // `file_range` is `None` there).
+        if kind == elf::SHT_NOBITS {
+            continue;
+        }
+        let (start, len) = (section.offset, section.size);
+        if let Some(end) = start.checked_add(len)
+            && section.addr.checked_add(len).is_some()
+            && start < end
+            && end <= ranged.file_len
+            && let Some((_, metadata)) =
+                by_bias.get_mut(&(i128::from(section.addr) - i128::from(start)))
+        {
+            metadata.push((start, end));
+        }
+    }
+    for (loads, metadata) in by_bias.values_mut() {
+        merge_raw_metadata_ranges(loads, &mut work_units);
+        merge_raw_metadata_ranges(metadata, &mut work_units);
+        intersect_raw_metadata_ranges(metadata, loads, &mut ranges, &mut work_units);
+    }
+    merge_raw_metadata_ranges(&mut loaded_file, &mut work_units);
+    let mut headers = vec![(0, ranged.ehdr_len)];
+    if let Some(end) = ranged.phoff.checked_add(ranged.phdr_bytes)
+        && ranged.phoff < end
+        && end <= ranged.file_len
+    {
+        headers.push((ranged.phoff, end));
+    }
+    merge_raw_metadata_ranges(&mut headers, &mut work_units);
+    intersect_raw_metadata_ranges(&headers, &loaded_file, &mut ranges, &mut work_units);
+    merge_raw_metadata_ranges(&mut ranges, &mut work_units);
+    merge_raw_metadata_ranges(&mut zero_fill, &mut work_units);
+    ranges = subtract_raw_zero_fill_projections(ranges, &zero_fill, &mut work_units);
+    let examined_names_bytes = got_checks.saturating_mul(9).min(names.len() as u64);
+    let walk = crate::ranged::ranged_export_walk(ranged, wanted);
+    Ok(RawScanElfFacts {
+        abi: ranged.abi,
+        exports: walk.exports,
+        getter_present: walk.getter_present,
+        witness_fault: walk.witness_fault,
+        excluded_anchor_ranges: ranges,
+        structural_bytes: ranged_export_table_bytes(ranged)
+            .saturating_add(examined_names_bytes)
+            .min(ranged.file_len),
+        work_units,
+    })
+}
+
+/// The [`export_table_bytes`] charge over fetched ranges: headers,
+/// program and section tables, the dynamic-symbol table and its
+/// linked strings, and the first `SHT_DYNAMIC` section — each only
+/// when it parses exactly as the contiguous charge requires (whole
+/// entries within the file, strings resolvable), else nothing.
+fn ranged_export_table_bytes(ranged: &crate::ranged::RangedElf) -> u64 {
+    let mut bytes = ranged.ehdr_len.saturating_add(ranged.phdr_bytes);
+    if !ranged.sections.is_empty() {
+        let shdr = if ranged.class64 { 64u64 } else { 40u64 };
+        bytes = bytes.saturating_add((ranged.sections.len() as u64).saturating_mul(shdr));
+    }
+    bytes = bytes.saturating_add(ranged.dynsym_span.1);
+    if let Some(dynsym_at) = ranged
+        .sections
+        .iter()
+        .position(|section| section.section_type == elf::SHT_DYNSYM)
+    {
+        let link = ranged.sections[dynsym_at].link as usize;
+        if link != 0
+            && let Some(linked) = ranged.sections.get(link)
+            && linked.section_type != elf::SHT_NOBITS
+            && let Some(end) = linked.offset.checked_add(linked.size)
+            && end <= ranged.file_len
+        {
+            bytes = bytes.saturating_add(linked.size);
+        }
+    }
+    if let Some(dynamic_at) = ranged
+        .sections
+        .iter()
+        .position(|section| section.section_type == elf::SHT_DYNAMIC)
+    {
+        let section = &ranged.sections[dynamic_at];
+        let entry = if ranged.class64 { 16u64 } else { 8u64 };
+        let strings_parse = section.link == 0
+            || ranged
+                .sections
+                .get(section.link as usize)
+                .is_some_and(|linked| {
+                    linked.section_type == elf::SHT_STRTAB
+                        && linked
+                            .offset
+                            .checked_add(linked.size)
+                            .is_some_and(|end| end <= ranged.file_len)
+                });
+        if section.size % entry == 0
+            && section
+                .offset
+                .checked_add(section.size)
+                .is_some_and(|end| end <= ranged.file_len)
+            && strings_parse
+        {
+            bytes = bytes.saturating_add(section.size);
+        }
+    }
+    bytes
+}
+
 /// The raw-scan companion to `read_export_facts_bounded`, using the same
 /// object parser and reservation bound. Existing export-only APIs are unchanged.
-/// Never a mapping: one capped positional read retains whole files, so a
-/// truncation landing mid-parse surfaces a catchable error, never SIGBUS.
-/// Files whose tables extend past the retention decline with a cacheable
-/// table-cap refusal (their anchors are unproven; the drain still proves
-/// their exports), while a sparse file with small tables parses complete
-/// from its prefix — the trailing bytes are provably irrelevant.
+/// Never a mapping: the parsed tables are fetched ranged when they sit
+/// whole in the fetch, else one capped positional read retains the file,
+/// so a truncation landing mid-parse surfaces a catchable error, never
+/// SIGBUS. Files whose tables extend past the retention decline with a
+/// cacheable table-cap refusal (their anchors are unproven; the drain
+/// still proves their exports), while a sparse file with small tables
+/// parses complete from its tables — the trailing bytes are provably
+/// irrelevant.
 pub fn read_raw_scan_facts_bounded(
     file: &std::fs::File,
     wanted: &[&str],
     max_retained_bytes: u64,
+) -> Result<RawScanElfFacts, String> {
+    read_raw_scan_facts_bounded_with_reader(
+        file,
+        wanted,
+        max_retained_bytes,
+        |file, bytes, offset| file.read_at(bytes, offset),
+    )
+}
+
+/// [`read_raw_scan_facts_bounded`] with an injectable positioned
+/// reader: tests count the moved bytes and grow the file through
+/// it; production reads the file. The counter sees the ranged
+/// fetch and the retention read; the past-retention probe and the
+/// positioned name windows read the file directly.
+pub fn read_raw_scan_facts_bounded_with_reader(
+    file: &std::fs::File,
+    wanted: &[&str],
+    max_retained_bytes: u64,
+    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<RawScanElfFacts, String> {
     let len = file
         .metadata()
@@ -1818,9 +2033,20 @@ pub fn read_raw_scan_facts_bounded(
     if len > retention && raw_scan_tables_past_retention(file, retention) {
         return Err(decline());
     }
+    // Fast path: prove from the fetched tables when the fetch holds
+    // them whole. Any fetch failure, truncation, or mirror doubt
+    // declines into the contiguous read below, so verdicts agree
+    // with the whole-file path by construction while only the
+    // parsed tables move.
+    if let Ok(ranged) = crate::ranged::fetch_ranged_elf(file, |file, bytes, offset| {
+        reader(file, bytes, offset)
+    }) && crate::ranged::ranged_complete_for_raw_scan(&ranged)
+    {
+        return raw_scan_facts_from_ranged(&ranged, wanted);
+    }
     match crate::identity::read_object_bytes_capped(
         file,
-        |file, bytes, offset| file.read_at(bytes, offset),
+        |file, bytes, offset| reader(file, bytes, offset),
         retention,
     )? {
         crate::identity::CappedRead::Complete { data, .. } => {
@@ -3051,12 +3277,14 @@ mod tests {
         let source = include_str!("elf.rs");
         for entry in [
             "fn read_raw_scan_facts_bounded(",
+            "fn read_raw_scan_facts_bounded_with_reader(",
             "fn read_export_facts(",
             "fn read_export_facts_bounded(",
             "fn needed_libraries(",
             "fn export_facts_scattered(",
             "fn needed_libraries_scattered(",
             "fn raw_scan_facts_from_bytes_with_names(",
+            "fn raw_scan_facts_from_ranged(",
             "fn raw_scan_tables_past_retention(",
         ] {
             let body = source
@@ -3358,5 +3586,52 @@ mod tests {
             true,
             &read_at,
         ));
+    }
+
+    /// The raw-scan mirror proof: at every truncation point of two
+    /// real binaries, the ranged mirror either equals the contiguous
+    /// facts or declines (fetch failure, truncation, gate doubt —
+    /// production falls back to the contiguous read there). The one
+    /// forbidden outcome is a mirror verdict where the contiguous
+    /// path refuses: that would be a production divergence.
+    #[test]
+    fn raw_scan_mirror_agrees_at_every_truncation_point() {
+        use std::os::unix::fs::FileExt as _;
+        let wanted = ["main", "malloc", "no_such_symbol_xyz_sweep"];
+        let wanted: Vec<&str> = wanted.to_vec();
+        let scratch = std::env::temp_dir().join(format!(
+            "p11scope-raw-scan-sweep-{}",
+            std::process::id()
+        ));
+        for path in ["/bin/true", "/bin/sh"] {
+            let original = std::fs::read(path).unwrap();
+            let mut cut = 0usize;
+            loop {
+                let end = cut.min(original.len());
+                std::fs::write(&scratch, &original[..end]).unwrap();
+                let contiguous = raw_scan_facts_from_bytes(&original[..end], &wanted);
+                let file = std::fs::File::open(&scratch).unwrap();
+                let mirror = crate::ranged::fetch_ranged_elf(&file, |file, bytes, offset| {
+                    file.read_at(bytes, offset)
+                })
+                .ok()
+                .filter(|ranged| crate::ranged::ranged_complete_for_raw_scan(ranged))
+                .map(|ranged| raw_scan_facts_from_ranged(&ranged, &wanted));
+                match (&contiguous, &mirror) {
+                    (Ok(expected), Some(Ok(seen))) => {
+                        assert_eq!(seen, expected, "{path} cut at {end}")
+                    }
+                    (Err(expected), Some(Ok(seen))) => panic!(
+                        "{path} cut at {end}: the mirror decides where contiguous refuses: {seen:?} vs {expected}"
+                    ),
+                    _ => {}
+                }
+                if end == original.len() {
+                    break;
+                }
+                cut += 1024;
+            }
+        }
+        std::fs::remove_file(&scratch).unwrap();
     }
 }

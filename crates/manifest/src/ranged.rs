@@ -39,7 +39,9 @@ pub(crate) const RANGED_SYMBOL_SPAN_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const RANGED_DYNAMIC_BYTES: u64 = 1024 * 1024;
 
 /// One parsed section header: original file offsets, never remapped.
-/// Only the walk fields are kept (type, location, link, stride).
+/// The walk fields (type, location, link, stride) plus the raw-scan
+/// containment fields (name, flags, address), all parsed from the
+/// already-fetched table bytes — no extra I/O.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RangedSection {
     pub section_type: u32,
@@ -47,6 +49,10 @@ pub(crate) struct RangedSection {
     pub size: u64,
     pub link: u32,
     pub entry_size: u64,
+    pub name: u32,
+    pub flags: u64,
+    pub addr: u64,
+    pub info: u32,
 }
 
 /// One parsed program header load: original addresses and file
@@ -101,6 +107,21 @@ pub(crate) struct RangedElf {
     pub symtab_strtab_table: RangedTable,
     pub interp: Vec<u8>,
     pub executable_ranges: Vec<(u64, u64)>,
+    /// The section-name string table for the raw-scan GOT checks:
+    /// absent when no name table is named (the checks match nothing,
+    /// exactly like the contiguous empty slice), truncated past the
+    /// span cap or short of the claim (the raw-scan fast path
+    /// declines to the contiguous fallback either way).
+    pub shstrtab: Vec<u8>,
+    pub shstrtab_table: RangedTable,
+    /// Header carriers for the raw-scan mirror: the ELF/program
+    /// header extents, the program count the work charge counts, and
+    /// the pinned file length the extent checks compare against.
+    pub ehdr_len: u64,
+    pub phoff: u64,
+    pub phdr_bytes: u64,
+    pub phnum: u64,
+    pub file_len: u64,
 }
 
 fn word_at(bytes: &[u8], at: usize, w_size: usize) -> Option<u64> {
@@ -171,6 +192,10 @@ fn parse_section(entry: &[u8], class64: bool) -> Option<RangedSection> {
             size: word(32),
             link: half(40),
             entry_size: word(56),
+            name: half(0),
+            flags: word(8),
+            addr: word(16),
+            info: half(44),
         })
     } else {
         if entry.len() < 40 {
@@ -184,6 +209,10 @@ fn parse_section(entry: &[u8], class64: bool) -> Option<RangedSection> {
             size: word(20),
             link: half(24),
             entry_size: word(36),
+            name: half(0),
+            flags: u64::from(half(8)),
+            addr: word(12),
+            info: half(28),
         })
     }
 }
@@ -313,8 +342,42 @@ pub(crate) fn fetch_ranged_elf(
     let phentsize = half_at(&ehdr, layout.o_phentsize).unwrap_or(0);
     let phnum = bounds.program_entries;
     let phdr_size = if class64 { 56u64 } else { 32u64 };
-    if phentsize != 0 && phentsize != phdr_size {
-        return Err("program entry size mismatch".into());
+    // `object` refuses a nonzero table with a wrong entry size —
+    // including a zero size with extended counts naming entries —
+    // while an empty table accepts any size. Extended counts that
+    // name no section 0 refuse like the contiguous overflow errors.
+    if phoff != 0 {
+        let e_phnum = half_at(&ehdr, layout.o_phnum).unwrap_or(0);
+        let raw_phnum = if e_phnum != 0xffff {
+            e_phnum
+        } else if let Some(zero) = section0.as_deref() {
+            u32::from_le_bytes(
+                zero.get(layout.o_info..layout.o_info + 4)
+                    .and_then(|slice| slice.try_into().ok())
+                    .unwrap_or([0u8; 4]),
+            ) as u64
+        } else {
+            return Err("program entry size mismatch".into());
+        };
+        if raw_phnum != 0 && phentsize != phdr_size {
+            return Err("program entry size mismatch".into());
+        }
+    }
+    let shoff = word_at(&ehdr, layout.o_shoff, w_size).unwrap_or(0);
+    if shoff != 0 {
+        let shentsize = half_at(&ehdr, layout.o_shentsize).unwrap_or(0);
+        let shdr_size = if class64 { 64u64 } else { 40u64 };
+        let e_shnum = half_at(&ehdr, layout.o_shnum).unwrap_or(0);
+        let raw_shnum = if e_shnum != 0 {
+            e_shnum
+        } else if let Some(zero) = section0.as_deref() {
+            word_at(zero, layout.o_size, w_size).unwrap_or(0)
+        } else {
+            return Err("section entry size mismatch".into());
+        };
+        if raw_shnum != 0 && shentsize != shdr_size {
+            return Err("section entry size mismatch".into());
+        }
     }
     let (phdrs, phdrs_complete) = fetch_range(
         &mut read_at,
@@ -405,6 +468,11 @@ pub(crate) fn fetch_ranged_elf(
         }
     };
     let strtab_span_of = |section: &RangedSection| {
+        // A null link names no strings (the contiguous empty
+        // table), even if section 0 itself claims a span.
+        if section.link == 0 {
+            return Some((0, 0));
+        }
         sections
             .get(section.link as usize)
             .map(|linked| (linked.offset, linked.size))
@@ -430,6 +498,37 @@ pub(crate) fn fetch_ranged_elf(
             None => return Err("symbol table links no string table".into()),
             Some(span) => fetch_span(&mut read_at, Some(span))?,
         };
+    // The section-name table for the raw-scan GOT checks, resolved
+    // like `object`'s section-strings index: none named (or none
+    // resolvable) walks empty; an extended index reads section 0's
+    // link. A no-data section walks empty too. Over-cap and short
+    // spans truncate into the contiguous fallback (the contiguous
+    // empty-slice verdict decides there), never into an error here.
+    let shstrndx = half_at(&ehdr, layout.o_shstrndx).unwrap_or(0);
+    let shstrtab_index = if shstrndx == 0 {
+        None
+    } else if shstrndx == 0xffff {
+        sections.first().and_then(|zero| {
+            let link = zero.link;
+            (link != 0 && (link as usize) < sections.len()).then_some(link as usize)
+        })
+    } else {
+        ((shstrndx as usize) < sections.len()).then_some(shstrndx as usize)
+    };
+    let (shstrtab, _shstrtab_span, shstrtab_table) = match shstrtab_index
+        .and_then(|index| sections.get(index))
+        .filter(|section| section.section_type != elf::SHT_NOBITS)
+        .map(|section| (section.offset, section.size))
+    {
+        None => (Vec::new(), (0, 0), RangedTable::Absent),
+        Some(span @ (off, len)) => {
+            if off.checked_add(len).is_none() {
+                (Vec::new(), span, RangedTable::Truncated)
+            } else {
+                fetch_span(&mut read_at, Some(span))?
+            }
+        }
+    };
     let (dynamic_bytes, dynamic_complete) = match dynamic_range {
         None => (Vec::new(), true),
         Some((off, len)) => fetch_range(&mut read_at, off, len, RANGED_DYNAMIC_BYTES)?,
@@ -500,7 +599,110 @@ pub(crate) fn fetch_ranged_elf(
         symtab_strtab_table,
         interp,
         executable_ranges,
+        shstrtab,
+        shstrtab_table,
+        ehdr_len: layout.ehdr as u64,
+        phoff,
+        phdr_bytes: phnum.saturating_mul(phdr_size),
+        phnum,
+        file_len,
     })
+}
+
+/// Whether the raw-scan mirror may decide this fetch: every table
+/// it reads is complete or absent, and every `object`-parse refusal
+/// the fetch does not itself encode already agrees (symbol sizes a
+/// multiple of their stride, string links null-or-`STRTAB`,
+/// extended-index and relocation sections exactly parseable). Any
+/// doubt declines the fast path into the contiguous fallback, so the
+/// mirror only ever decides files whose contiguous verdict it
+/// reproduces exactly.
+pub(crate) fn ranged_complete_for_raw_scan(ranged: &RangedElf) -> bool {
+    if ![
+        ranged.dynsym_table,
+        ranged.dynstr_table,
+        ranged.dynamic_table,
+        ranged.shstrtab_table,
+    ]
+    .iter()
+    .all(|table| matches!(table, RangedTable::Absent | RangedTable::Complete))
+    {
+        return false;
+    }
+    let stride = if ranged.class64 { 24u64 } else { 16u64 };
+    // The contiguous symbol parse refuses a size that is not a whole
+    // number of entries; the fetch walks what's there.
+    if ranged.dynsym_span.1 % stride != 0 {
+        return false;
+    }
+    if ranged.symtab_table == RangedTable::Complete && ranged.symtab.len() as u64 % stride != 0
+    {
+        return false;
+    }
+    let section_index = |wanted: u32| ranged.sections.iter().position(|s| s.section_type == wanted);
+    // The contiguous strings parse refuses a non-string linked
+    // table; the fetch reads any linked span.
+    for wanted in [elf::SHT_DYNSYM, elf::SHT_SYMTAB] {
+        let Some(at) = section_index(wanted) else {
+            continue;
+        };
+        let link = ranged.sections[at].link as usize;
+        if link != 0
+            && ranged
+                .sections
+                .get(link)
+                .is_none_or(|linked| linked.section_type != elf::SHT_STRTAB)
+        {
+            return false;
+        }
+    }
+    let dynsym_idx = section_index(elf::SHT_DYNSYM);
+    let symtab_idx = section_index(elf::SHT_SYMTAB).unwrap_or(0);
+    // Extended-index sections linked to either parsed symbol table
+    // must parse exactly (whole words within the file); anything
+    // else refuses contiguously.
+    for section in &ranged.sections {
+        if section.section_type != elf::SHT_SYMTAB_SHNDX {
+            continue;
+        }
+        let link = section.link as usize;
+        if Some(link) != dynsym_idx && link != symtab_idx {
+            continue;
+        }
+        let parseable = section.section_type != elf::SHT_NOBITS
+            && section.size % 4 == 0
+            && section
+                .offset
+                .checked_add(section.size)
+                .is_some_and(|end| end <= ranged.file_len);
+        if !parseable {
+            return false;
+        }
+    }
+    // Relocation sections against the parsed symbol table refuse on a
+    // bad target exactly like the contiguous relocation mapping.
+    for section in &ranged.sections {
+        let kind = section.section_type;
+        if kind != elf::SHT_REL && kind != elf::SHT_RELA && kind != elf::SHT_CREL {
+            continue;
+        }
+        if section.link as usize != symtab_idx {
+            continue;
+        }
+        let info = section.info as usize;
+        if info == 0 {
+            continue;
+        }
+        let Some(target) = ranged.sections.get(info) else {
+            return false;
+        };
+        let target_kind = target.section_type;
+        if target_kind == elf::SHT_REL || target_kind == elf::SHT_RELA || target_kind == elf::SHT_CREL
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// One parsed symbol: name offset, type/binding, section index and value.
@@ -1201,6 +1403,13 @@ mod tests {
                 symtab_strtab_table: RangedTable::Absent,
                 interp: Vec::new(),
                 executable_ranges: Vec::new(),
+                shstrtab: Vec::new(),
+                shstrtab_table: RangedTable::Absent,
+                ehdr_len: 64,
+                phoff: 64,
+                phdr_bytes: 0,
+                phnum: 0,
+                file_len: 0,
             }
         }
         fn entry(tag: i64, value: u64) -> Vec<u8> {

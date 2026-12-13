@@ -2,8 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use object::elf;
 use p11scope_manifest::elf::{
-    ElfAbi, ElfSnapshot, entry_file_offset, exports_matching, exports_matching_bounded,
-    needed_libraries, read_export_facts, read_export_facts_bounded, read_table_bounds_with,
+    ElfAbi, ElfSnapshot, RawScanElfFacts, entry_file_offset, exports_matching,
+    exports_matching_bounded, needed_libraries, read_export_facts, read_export_facts_bounded,
+    read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_with_reader, read_table_bounds_with,
     symbol_file_offset, symbol_file_offset_bounded, table_bounds_from_header,
 };
 use std::os::unix::fs::FileExt as _;
@@ -3733,4 +3734,185 @@ fn snapshot_read_capped_growth_during_read_declines() {
         "growth never sizes the read: {}",
         max_end.get()
     );
+}
+
+fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
+    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let snapshot = ElfSnapshot::read(&file)?;
+    snapshot.raw_scan_facts(wanted)
+}
+
+/// The raw-scan fast path must equal the whole-file snapshot oracle
+/// exactly — same facts struct (ranges, exports, witnesses, charges)
+/// or byte-identical errors. Any fast-path doubt falls back to the
+/// contiguous read, so a mismatch is a mirror bug, never a verdict.
+fn assert_raw_scan_matches_oracle(path: &Path, wanted: &[&str]) {
+    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let seen = read_raw_scan_facts_bounded(&file, wanted, u64::MAX);
+    match (raw_scan_oracle(path, wanted), seen) {
+        (Ok(expected), Ok(seen)) => {
+            assert_eq!(seen, expected, "facts for {}", path.display())
+        }
+        (Err(expected), Err(seen)) => {
+            assert_eq!(seen, expected, "error for {}", path.display())
+        }
+        (expected, seen) => panic!(
+            "oracle/fast-path disposition differs for {}: {expected:?} vs {seen:?}",
+            path.display()
+        ),
+    }
+}
+
+#[test]
+fn raw_scan_fast_path_matches_snapshot_on_provider_and_system_objects() {
+    let d = tmp("elf-raw-scan-oracle");
+    let provider = cc_so(&d, "provider", provider_source());
+    assert_raw_scan_matches_oracle(&provider, REGISTRY);
+    let exe = cc_exe(&d, "tool", "int main(void){return 0;}\n");
+    assert_raw_scan_matches_oracle(&exe, REGISTRY);
+
+    let ilp32 = d.join("provider32.so");
+    let ok = Command::new("gcc")
+        .args(["-m32", "-shared", "-fPIC", "-o"])
+        .arg(&ilp32)
+        .arg("-x")
+        .arg("c")
+        .arg("-")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write as _;
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(provider_source().as_bytes())?;
+            child.wait()
+        })
+        .map(|status| status.success())
+        .unwrap_or(false);
+    assert!(ok, "the W7 test environment requires gcc -m32");
+    let file = p11scope_manifest::identity::open_object(&ilp32).unwrap();
+    let facts = read_raw_scan_facts_bounded(&file, REGISTRY, u64::MAX).unwrap();
+    assert_eq!(facts.abi, ElfAbi::Ilp32);
+    assert_raw_scan_matches_oracle(&ilp32, REGISTRY);
+
+    assert_raw_scan_matches_oracle(Path::new("/bin/sh"), REGISTRY);
+    assert_raw_scan_matches_oracle(Path::new("/bin/true"), REGISTRY);
+
+    let mut saw_libc = false;
+    for candidate in [
+        "/lib/x86_64-linux-gnu/libc.so.6",
+        "/lib64/libc.so.6",
+        "/usr/lib/libc.so.6",
+    ] {
+        if !Path::new(candidate).exists() {
+            continue;
+        }
+        saw_libc = true;
+        assert_raw_scan_matches_oracle(Path::new(candidate), &["malloc", "printf", "calloc"]);
+    }
+    assert!(saw_libc, "the test environment must provide a libc");
+
+    for optional in [
+        "/usr/lib/softhsm/libsofthsm2.so",
+        "/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so",
+    ] {
+        if !Path::new(optional).exists() {
+            eprintln!("SKIP: {optional} not installed");
+            continue;
+        }
+        assert_raw_scan_matches_oracle(Path::new(optional), REGISTRY);
+    }
+}
+
+#[test]
+fn raw_scan_fast_path_reads_tables_not_files() {
+    // A 20 MiB file with small tables: the fast path moves the
+    // tables (kilobytes), never the file. Fails on the whole-read
+    // path, which retains all 20 MiB.
+    let d = tmp("elf-raw-scan-byte-count");
+    let provider = cc_so(&d, "provider", provider_source());
+    let mut bytes = std::fs::read(&provider).unwrap();
+    bytes.extend_from_slice(&vec![0u8; 20 * 1024 * 1024]);
+    let path = d.join("padded.so");
+    std::fs::write(&path, &bytes).unwrap();
+    let expected = raw_scan_oracle(&provider, REGISTRY).unwrap();
+    assert_eq!(
+        raw_scan_oracle(&path, REGISTRY).unwrap(),
+        expected,
+        "trailing zeros are provably irrelevant"
+    );
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let mut moved = 0u64;
+    let seen = read_raw_scan_facts_bounded_with_reader(
+        &file,
+        REGISTRY,
+        u64::MAX,
+        |file, buf, offset| {
+            let read = file.read_at(buf, offset)?;
+            moved = moved.saturating_add(read as u64);
+            Ok(read)
+        },
+    )
+    .unwrap();
+    assert_eq!(seen, expected);
+    assert!(
+        moved < 1024 * 1024,
+        "moved {moved} of {}: tables, not the file",
+        bytes.len()
+    );
+}
+
+#[test]
+fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
+    // Every mutant the fast path cannot hold whole — corrupt
+    // headers, truncations, sizes no parser accepts, links no
+    // strings parse resolves — falls back to the contiguous read:
+    // same facts or byte-identical errors, never a third verdict.
+    let d = tmp("elf-raw-scan-fallback");
+    let provider = cc_so(&d, "provider", provider_source());
+    let original = std::fs::read(&provider).unwrap();
+    let mut mutants: Vec<(&str, Vec<u8>)> = Vec::new();
+    let mut bad_magic = original.clone();
+    bad_magic[0] = 0;
+    mutants.push(("bad-magic", bad_magic));
+    for cut in [64, 512, 4096, original.len() / 2, original.len() - 100] {
+        mutants.push(("truncated", original[..cut.min(original.len())].to_vec()));
+    }
+    // A dynamic-symbol size that is not a whole number of entries:
+    // the contiguous parse refuses, so the fast path must decline.
+    let mut sized = original.clone();
+    if let Some((entry, _)) = section_offset_mut(&mut sized, elf::SHT_DYNSYM) {
+        let at = entry + 32;
+        let size = u64::from_le_bytes(sized[at..at + 8].try_into().unwrap());
+        sized[at..at + 8].copy_from_slice(&(size + 1).to_le_bytes());
+        mutants.push(("dynsym-size-plus-one", sized));
+    }
+    // A dynamic-symbol table linked to a non-string table: the
+    // contiguous strings parse refuses, so the fast path declines.
+    {
+        let (shoff, entsize, count) = section_table(&original);
+        let mut bytes = original.clone();
+        for index in 0..count {
+            let at = shoff + index * entsize;
+            let kind = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+            if kind == elf::SHT_DYNSYM {
+                bytes[at + 40..at + 44]
+                    .copy_from_slice(&u32::try_from(index).unwrap().to_le_bytes());
+                break;
+            }
+        }
+        mutants.push(("dynsym-link-to-self", bytes));
+    }
+    assert_eq!(
+        mutants.len(),
+        8,
+        "the provider fixture must carry the mutated tables"
+    );
+    for (name, bytes) in &mutants {
+        let path = d.join(format!("mutant-{name}"));
+        std::fs::write(&path, bytes).unwrap();
+        assert_raw_scan_matches_oracle(&path, REGISTRY);
+    }
 }

@@ -20,8 +20,10 @@ use crate::plan::AdmissionScope;
 use crate::plan::Slot;
 use crate::process::{PidPin, ProcessView, ProcessViewId};
 use aya::maps::{Array, HashMap, Map, MapData, PerCpuArray, PerCpuHashMap};
+use aya::programs::RawTracePoint;
 use aya_obj::generated::{bpf_cmd, bpf_link_info, bpf_link_type, bpf_perf_event_type};
 use p11scope_ebpf_common::inventory_callers::{CallerObjectKey, CallerObjectUse, EndpointObject};
+use p11scope_ebpf_common::object_flow::{INFO_LIVE_DEPTH, InfoLiveSet};
 use p11scope_ebpf_common::{
     CallStart, DISCOVERY_KIND_EXEC, DISCOVERY_KIND_LEADER_EXIT, EVIDENCE_CELLS, Event,
     ImageIdentity, RvKey, SlotSemantics, SlotStats, StartKey, THREAD_OWNER_LIMIT,
@@ -11987,5 +11989,127 @@ fn info_stop_scrubs_real_info_live_and_leaves_the_map_empty() -> Result<()> {
     let table: HashMap<_, [u8; 16], [u8; 32]> =
         HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
     assert_eq!(table.keys().count(), 0, "the live sets scrub empty");
+    Ok(())
+}
+
+/// The map image of a `StartKey`: the struct is `#[repr(C)]`
+/// without padding, so the transmute follows its layout instead of
+/// freezing a byte pattern that could drift.
+fn start_key_bytes(pid_tgid: u64, slot: u32) -> [u8; 16] {
+    const _: () = assert!(core::mem::size_of::<StartKey>() == 16);
+    let key = StartKey {
+        pid_tgid,
+        slot,
+        _pad: 0,
+    };
+    // SAFETY: `StartKey` is 16 bytes with no padding and any byte
+    // pattern is a valid key image.
+    unsafe { core::mem::transmute::<StartKey, [u8; 16]>(key) }
+}
+
+/// The map image of an `InfoLiveSet`: same layout-following
+/// transmute as the keys.
+fn live_set_bytes(set: &InfoLiveSet) -> [u8; 32] {
+    const _: () = assert!(core::mem::size_of::<InfoLiveSet>() == 32);
+    // SAFETY: `InfoLiveSet` is 32 bytes with no padding and any byte
+    // pattern is a valid row image.
+    unsafe { core::mem::transmute::<InfoLiveSet, [u8; 32]>(*set) }
+}
+
+/// Rows of `map` owned by one thread: keys whose `pid_tgid` leg
+/// matches, so a keyed drain and a map wipe are distinguishable.
+fn info_thread_rows(ebpf: &mut aya::Ebpf, map: &'static str, thread: u64) -> Result<usize> {
+    let table: HashMap<_, [u8; 16], [u8; 32]> = HashMap::try_from(ebpf.map_mut(map).context(map)?)?;
+    let leg = thread.to_ne_bytes();
+    Ok(table
+        .keys()
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .filter(|key| key[0..8] == leg)
+        .count())
+}
+
+/// The BPF exit root drains a thread's in-flight info rows: with an
+/// `INFO_START` pair and its `INFO_LIVE` set planted for a live
+/// helper thread, the thread's exit runs the real `scrub_info_exit`
+/// replay on the loaded Inventory object and retires every row the
+/// thread owns, while a control thread's rows survive. Kills a dead
+/// drain, a wrong-key replay and a wrong-slot replay: each leaves a
+/// planted row behind. FULL flavors only.
+#[test]
+#[cfg(not(feature = "stub-object-attributes"))]
+#[ignore = "root-owned BPF lane; a helper thread exits with planted INFO rows on the loaded Inventory object"]
+fn info_exit_drains_real_thread_rows_and_leaves_no_thread_state() -> Result<()> {
+    let mut prepared =
+        PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
+    // The exit root alone: preparation loads it, and the link fires
+    // it for every exiting thread until it drops.
+    let exit_link = {
+        let probe: &mut RawTracePoint = prepared
+            .ebpf
+            .program_mut("sched_process_exit")
+            .context("sched_process_exit")?
+            .try_into()?;
+        let id = probe.attach("sched_process_exit")?;
+        probe.take_link(id)?
+    };
+    let pid = std::process::id();
+    let (tid_sender, tid_receiver) = std::sync::mpsc::channel();
+    let (release, hold) = std::sync::mpsc::channel::<()>();
+    let worker = std::thread::spawn(move || {
+        // SAFETY: gettid has no arguments and cannot fail.
+        let _ = tid_sender.send(unsafe { libc::syscall(libc::SYS_gettid) } as u32);
+        let _ = hold.recv();
+    });
+    let tid = tid_receiver.recv()?;
+    let pid_tgid = ((pid as u64) << 32) | u64::from(tid);
+    // A control thread id no task can carry: its rows must survive
+    // the drain, proving the replay deletes by key, not by wipe.
+    let control = 0xc0ff_ee11_c0ff_ee22u64;
+    let mut slots = [0u32; INFO_LIVE_DEPTH];
+    slots[0] = 5;
+    slots[1] = 9;
+    let live = InfoLiveSet { len: 2, slots };
+    for thread in [pid_tgid, control] {
+        let mut table: HashMap<_, [u8; 16], [u8; 32]> =
+            HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
+        table.insert(start_key_bytes(thread, 0), live_set_bytes(&live), 0)?;
+        let mut table: HashMap<_, [u8; 16], [u8; 32]> =
+            HashMap::try_from(prepared.ebpf.map_mut("INFO_START").context("INFO_START")?)?;
+        for endpoint in [5u32, 9u32] {
+            table.insert(start_key_bytes(thread, endpoint), [0u8; 32], 0)?;
+        }
+    }
+    // The plant is real before the exit: without this the post-join
+    // absence below would also pass on rows that never landed.
+    for (map, thread, expect) in [
+        ("INFO_START", pid_tgid, 2usize),
+        ("INFO_LIVE", pid_tgid, 1usize),
+        ("INFO_START", control, 2usize),
+        ("INFO_LIVE", control, 1usize),
+    ] {
+        let found = info_thread_rows(&mut prepared.ebpf, map, thread)?;
+        ensure!(
+            found == expect,
+            "planted {map} keeps {found} rows for thread {thread:#x}, want {expect}"
+        );
+    }
+    release.send(())?;
+    worker.join().expect("drain worker thread");
+    // The exit tracepoint runs inside `do_exit`, so the join already
+    // waited out the drain: no polling, no sleep.
+    for (map, thread, expect) in [
+        ("INFO_START", pid_tgid, 0usize),
+        ("INFO_LIVE", pid_tgid, 0usize),
+        ("INFO_START", control, 2usize),
+        ("INFO_LIVE", control, 1usize),
+    ] {
+        let found = info_thread_rows(&mut prepared.ebpf, map, thread)?;
+        ensure!(
+            found == expect,
+            "{map} keeps {found} rows for thread {thread:#x} after the exit, want {expect}"
+        );
+    }
+    drop(exit_link);
     Ok(())
 }

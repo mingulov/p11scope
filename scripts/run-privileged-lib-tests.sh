@@ -412,6 +412,10 @@ attach::inventory::activation::privileged_tests::info_stop_scrubs_real_info_star
 # INFO live-slot scrub twin: the stop phase zero-verify-removes every
 # INFO_LIVE row on the loaded Inventory object and leaves the map empty.
 attach::inventory::activation::privileged_tests::info_stop_scrubs_real_info_live_and_leaves_the_map_empty
+# INFO exit-drain cell: a helper thread exits with planted INFO_START rows
+# and its INFO_LIVE set, and the real BPF exit root drains every row the
+# thread owns while a control thread's rows survive.
+attach::inventory::activation::privileged_tests::info_exit_drains_real_thread_rows_and_leaves_no_thread_state
 # R1 native-retirement cells over a real Detailed Session with an owned
 # provider child (each well under a minute): Multi close at Q then mint,
 # Singles deferral to the terminal detach, and the partial-group guards.

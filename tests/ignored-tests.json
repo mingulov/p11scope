@@ -387,6 +387,12 @@
     },
     {
       "file": "src/attach/inventory/activation/privileged_tests.rs",
+      "path": "attach::inventory::activation::privileged_tests::info_exit_drains_real_thread_rows_and_leaves_no_thread_state",
+      "reason": "root-owned BPF lane; a helper thread exits with planted INFO rows on the loaded Inventory object",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/inventory/activation/privileged_tests.rs",
       "path": "attach::inventory::activation::privileged_tests::inventory_sweep_test!",
       "reason": "root-owned BPF lane; bounded physical Inventory sweep",
       "cell": "privileged"

@@ -6552,6 +6552,7 @@ LEDGER_READER_FILES = {
                                                        "mirror-runner-switch",
                                                        "mirror-staging",
                                                        "mirror-path-filter"),
+    "tests/python/test_typed_filing_e2e.py": ("typed-filing-results-path",),
 }
 
 #: Row-identity consumer sites: every code point that branches on the
@@ -6825,6 +6826,14 @@ ROW_IDENTITY_SITES = (
      "reason": "reason prose cites the ledger surface path the swap check verified as a benign read; the TSV itself reads nothing",
      "mutants": (), "mirror_mutants": (),
      "tests": ()},
+    {"id": "typed-filing-results-path", "file": "tests/python/test_typed_filing_e2e.py",
+     "symbol": "TypedFilingRunBindingTests.check", "kind": "agnostic",
+     "guard": '"--known-failing-results", str(tmp / "known-failing.json")',
+     "reason": "temp output path for the checker's typed results in a scratch "
+               "dir; never reads the repo ledger or branches on row identity, "
+               "so identity changes cannot alter its verdicts",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("TypedFilingRunBindingTests.test_green_typed_filing_passes_the_checker",)},
 )
 
 #: Mutant-name prefixes in the row-identity class. The reverse check
@@ -6919,6 +6928,8 @@ class RowIdentityConsumerClosureTests(unittest.TestCase):
             encoding="utf-8")
         cell_text = (ROOT / "tests/python/test_cell_results.py").read_text(
             encoding="utf-8")
+        typed_text = (ROOT / "tests/python/test_typed_filing_e2e.py").read_text(
+            encoding="utf-8")
         witness_text = splitsources.read("tests/prearm_witness_cli.rs")
         for site in ROW_IDENTITY_SITES:
             for dotted in site["tests"]:
@@ -6936,6 +6947,9 @@ class RowIdentityConsumerClosureTests(unittest.TestCase):
                                       f"missing killing test {dotted}")
                     elif site["file"] == "tests/python/test_cell_results.py":
                         self.assertIn(f"def {method}(", cell_text,
+                                      f"missing killing test {dotted}")
+                    elif site["file"] == "tests/python/test_typed_filing_e2e.py":
+                        self.assertIn(f"def {method}(", typed_text,
                                       f"missing killing test {dotted}")
                     elif site["file"] == "tests/prearm_witness_cli.rs":
                         self.assertIn(f"fn {method or cls}(", witness_text,

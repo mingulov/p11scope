@@ -169,7 +169,14 @@ pub(super) fn preexec_object_key_with(
     probe: &impl SelfMappingProbe,
 ) -> Result<ObjectKey, String> {
     let fd_key = retained_object_key(view, file, budget)?;
-    if !probe.fd_is_on_overlayfs(file) && !probe.fd_is_on_btrfs(file) {
+    // The plain key is only taken on two proven negatives: a failed
+    // membership check never authorizes it (a file the check could
+    // not place may be the split the probe exists to catch).
+    let plain = matches!(
+        probe.fd_is_on_overlayfs_checked(file),
+        Ok(false)
+    ) && matches!(probe.fd_is_on_btrfs_checked(file), Ok(false));
+    if plain {
         return Ok(fd_key);
     }
     probe

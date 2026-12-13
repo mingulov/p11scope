@@ -1806,6 +1806,7 @@ pub(crate) mod test_fixture {
         pub(crate) overlay: bool,
         pub(crate) btrfs: bool,
         pub(crate) key: Option<ObjectKey>,
+        pub(crate) fail_checks: bool,
         pub(crate) overlay_checks: std::cell::Cell<usize>,
         pub(crate) btrfs_checks: std::cell::Cell<usize>,
         pub(crate) probes: std::cell::Cell<usize>,
@@ -1817,6 +1818,7 @@ pub(crate) mod test_fixture {
                 overlay,
                 btrfs: false,
                 key,
+                fail_checks: false,
                 overlay_checks: std::cell::Cell::new(0),
                 btrfs_checks: std::cell::Cell::new(0),
                 probes: std::cell::Cell::new(0),
@@ -1828,6 +1830,19 @@ pub(crate) mod test_fixture {
                 overlay: false,
                 btrfs: true,
                 key,
+                fail_checks: false,
+                overlay_checks: std::cell::Cell::new(0),
+                btrfs_checks: std::cell::Cell::new(0),
+                probes: std::cell::Cell::new(0),
+            }
+        }
+
+        pub(crate) fn failing_checks(key: Option<ObjectKey>) -> Self {
+            Self {
+                overlay: false,
+                btrfs: false,
+                key,
+                fail_checks: true,
                 overlay_checks: std::cell::Cell::new(0),
                 btrfs_checks: std::cell::Cell::new(0),
                 probes: std::cell::Cell::new(0),
@@ -1844,6 +1859,23 @@ pub(crate) mod test_fixture {
         fn fd_is_on_btrfs(&self, _file: &std::fs::File) -> bool {
             self.btrfs_checks.set(self.btrfs_checks.get() + 1);
             self.btrfs
+        }
+
+        fn fd_is_on_overlayfs_checked(
+            &self,
+            file: &std::fs::File,
+        ) -> Result<bool, String> {
+            if self.fail_checks {
+                return Err("fstatfs failed: injected".into());
+            }
+            Ok(self.fd_is_on_overlayfs(file))
+        }
+
+        fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+            if self.fail_checks {
+                return Err("fstatfs failed: injected".into());
+            }
+            Ok(self.fd_is_on_btrfs(file))
         }
 
         fn kernel_maps_key(
@@ -5009,6 +5041,41 @@ mod tests {
             fd_key
         );
         assert_eq!(probe.probes.get(), 0, "ordinary mounts need no extra probe");
+    }
+
+    #[test]
+    fn preexec_loader_key_asks_the_kernel_when_membership_checks_fail() {
+        // A failed fstatfs never authorizes the plain fd key: the
+        // unplaced file goes to the kernel probe, and an
+        // inconclusive probe refuses instead of proving a future
+        // mapping — while a kernel answer is used when it answers.
+        let (_dir, file) = probe_tempfile();
+        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let probe = FakeSelfMappingProbe::failing_checks(None);
+        assert!(
+            preexec_object_key_with(&view, &file, &mut CaptureWorkBudget::default(), &probe)
+                .is_err(),
+            "an unplaced fd with an inconclusive probe refuses"
+        );
+        assert_eq!(
+            probe.probes.get(),
+            1,
+            "the membership failure consults the kernel probe"
+        );
+        let maps_key = ObjectKey {
+            device: Device {
+                major: 0,
+                minor: 21,
+            },
+            inode: 712_355,
+        };
+        let probe = FakeSelfMappingProbe::failing_checks(Some(maps_key));
+        assert_eq!(
+            preexec_object_key_with(&view, &file, &mut CaptureWorkBudget::default(), &probe)
+                .unwrap(),
+            maps_key,
+            "a kernel answer names the maps identity past the failure"
+        );
     }
 
     #[test]

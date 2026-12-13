@@ -771,6 +771,17 @@ pub trait SelfMappingProbe {
     /// mount-table device can differ from the maps rendering, so the same
     /// proof applies.
     fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool;
+    /// The checked overlay answer: `Err` when the membership could
+    /// not be asked, so callers that must not mistake "could not
+    /// ask" for "not overlay" fail closed. Defaults to the plain
+    /// answer; the kernel probe asks for real.
+    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        Ok(self.fd_is_on_overlayfs(file))
+    }
+    /// The checked btrfs answer, like the overlay one.
+    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        Ok(self.fd_is_on_btrfs(file))
+    }
     /// How the kernel renders `file` in `/proc` maps: one private read-only
     /// page of the fd, then its own maps line. `None` is inconclusive and
     /// always refuses. The read is charged to `budget` and stops at the
@@ -796,6 +807,14 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
         fd_is_on_btrfs(file)
     }
 
+    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        fd_fstatfs_type(file).map(|magic| magic == OVERLAYFS_SUPER_MAGIC)
+    }
+
+    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        fd_fstatfs_type(file).map(|magic| magic & 0xffff_ffff == BTRFS_SUPER_MAGIC)
+    }
+
     fn kernel_maps_key(
         &self,
         file: &std::fs::File,
@@ -805,6 +824,27 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
     }
 }
 
+/// The `fstatfs` filesystem magic for `file`, or the error: the one
+/// checked read behind the overlay/btrfs membership answers. Callers
+/// that must tell "not on this filesystem" from "could not ask" use
+/// this (or the checked probe methods); the plain boolean answers
+/// below collapse errors to `false`.
+#[cfg(feature = "identify")]
+pub fn fd_fstatfs_type(file: &std::fs::File) -> Result<u64, String> {
+    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `fstatfs` fills `buf` for a valid fd and is only read on success.
+    if unsafe { libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) } != 0 {
+        return Err(format!(
+            "fstatfs failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: the successful `fstatfs` above initialized `buf`.
+    // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
+    #[allow(clippy::unnecessary_cast)]
+    Ok(unsafe { buf.assume_init().f_type as u64 })
+}
+
 /// `ovl_statfs` reports the underlying filesystem's numbers but overrides
 /// `f_type` with the overlay's own magic, so this answers "was this file
 /// reached *through* an overlay mount", which is the question, and not "what
@@ -812,17 +852,7 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
 /// overlay.
 #[cfg(feature = "identify")]
 pub fn fd_is_on_overlayfs(file: &std::fs::File) -> bool {
-    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `fstatfs` fills `buf` for a valid fd and is only read on success.
-    if unsafe { libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) } != 0 {
-        return false;
-    }
-    // SAFETY: the successful `fstatfs` above initialized `buf`.
-    // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
-    #[allow(clippy::unnecessary_cast)]
-    unsafe {
-        buf.assume_init().f_type as u64 == OVERLAYFS_SUPER_MAGIC
-    }
+    fd_fstatfs_type(file).is_ok_and(|magic| magic == OVERLAYFS_SUPER_MAGIC)
 }
 
 /// Whether `file` was reached directly on btrfs (`fstatfs` magic). Through
@@ -830,16 +860,7 @@ pub fn fd_is_on_overlayfs(file: &std::fs::File) -> bool {
 /// exclusive in practice. Fail-closed like the overlay check.
 #[cfg(feature = "identify")]
 pub fn fd_is_on_btrfs(file: &std::fs::File) -> bool {
-    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `fstatfs` fills `buf` for a valid fd and is only read on success.
-    if unsafe { libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) } != 0 {
-        return false;
-    }
-    // SAFETY: the successful `fstatfs` above initialized `buf`.
-    #[allow(clippy::unnecessary_cast)]
-    unsafe {
-        buf.assume_init().f_type as u64 & 0xffff_ffff == BTRFS_SUPER_MAGIC
-    }
+    fd_fstatfs_type(file).is_ok_and(|magic| magic & 0xffff_ffff == BTRFS_SUPER_MAGIC)
 }
 
 #[cfg(feature = "identify")]

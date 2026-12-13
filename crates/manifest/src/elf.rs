@@ -1036,7 +1036,7 @@ impl ElfSnapshot {
         file: &std::fs::File,
         reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     ) -> Result<Self, String> {
-        let (data, _) = read_object_bytes_with(file, reader)?;
+        let data = read_object_bytes_with(file, reader)?;
         Self::from_data(data)
     }
 

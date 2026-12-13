@@ -351,7 +351,7 @@ pub fn inspect_file_with_reader_exporting(
     // catchable error, never SIGBUS. Callers keep their pin-before/after
     // discipline around this call. The digest streams over the same
     // chunks the parse accumulates, so no second pass reads the file.
-    let (data, digest) = read_object_bytes_with(file, reader)?;
+    let (data, digest) = read_object_bytes_with_digest(file, reader)?;
     // The shared validated parse: corrupt segment ranges refuse here, before
     // the export walk below; the executable ranges arrive validated with it.
     let (object, abi, executable_ranges) = classified_validated_object(&data)?;
@@ -512,8 +512,8 @@ pub fn inspect_file_with_reader_bounded(
     let (bounds, _) = read_table_bounds_with(|bytes, offset| reader(file, bytes, offset), file_len);
     bounds?;
     let (data, digest, grew) =
-        match read_object_bytes_capped(file, &mut reader, MAX_BOUNDED_PROOF_BYTES)? {
-            CappedRead::Complete { data, digest } => (data, Some(digest), false),
+        match read_object_bytes_capped_with_digest(file, &mut reader, MAX_BOUNDED_PROOF_BYTES)? {
+            CappedRead::Complete { data, digest } => (data, digest, false),
             CappedRead::OverCap { prefix } => (prefix, None, file_len <= MAX_BOUNDED_PROOF_BYTES),
         };
     let complete = digest.is_some();
@@ -694,21 +694,27 @@ fn finish_with_scattered(
 
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String> {
-    let (data, _) =
-        read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))?;
-    Ok(data)
+    read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))
 }
 
 /// Outcome of a length-capped object read: either the complete
 /// bytes (EOF at or under the cap, with a pre/post pin agreeing the
 /// file did not change under the read) or the retained capped prefix
 /// (the read reached past the cap, so the file exceeds it or grew
-/// past it mid-read). The over-cap bytes carry no digest: capped
-/// bytes are not the file's identity.
+/// past it mid-read). The digest is `Some` only when the caller
+/// asked for it ([`read_object_bytes_capped_with_digest`]) and the
+/// bytes are pin-stable; facts queries skip the hash and see `None`.
+/// The over-cap bytes never carry a digest: capped bytes are not
+/// the file's identity.
 #[cfg(feature = "identify")]
 pub(crate) enum CappedRead {
-    Complete { data: Vec<u8>, digest: [u8; 32] },
-    OverCap { prefix: Vec<u8> },
+    Complete {
+        data: Vec<u8>,
+        digest: Option<[u8; 32]>,
+    },
+    OverCap {
+        prefix: Vec<u8>,
+    },
 }
 
 /// Reads the object through `reader` with the byte bound enforced at
@@ -718,15 +724,42 @@ pub(crate) enum CappedRead {
 /// refusal, or past the cap — so a file that grows mid-read cannot
 /// grow the retention: growth surfaces as [`CappedRead::OverCap`],
 /// never as an unbounded `Vec`. A size/mtime/ctime pin taken before
-/// and after the read refuses torn reads by name; only pin-stable
-/// bytes earn a digest. Interrupted reads retry; short nonzero reads
-/// continue at the new offset; a reader reporting more than it was
-/// offered is clamped to what it was offered.
+/// and after the read refuses torn reads by name. No identity digest
+/// is hashed: facts and snapshot queries parse these bytes without
+/// identifying the file, and hashing everything they touch costs a
+/// full extra pass (an 11 MiB library hashes for 280 ms in a debug
+/// build). Callers that identify the bytes use
+/// [`read_object_bytes_capped_with_digest`]. Interrupted reads retry;
+/// short nonzero reads continue at the new offset; a reader reporting
+/// more than it was offered is clamped to what it was offered.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_capped(
     file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    cap: u64,
+) -> Result<CappedRead, String> {
+    read_object_bytes_capped_inner(file, reader, cap, false)
+}
+
+/// The digesting capped read: same bound, pin and torn-read refusal
+/// as [`read_object_bytes_capped`], plus a SHA-256 over the retained
+/// bytes for the caller's file identity. Only pin-stable bytes earn
+/// a digest; over-cap bytes never do.
+#[cfg(feature = "identify")]
+pub(crate) fn read_object_bytes_capped_with_digest(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    cap: u64,
+) -> Result<CappedRead, String> {
+    read_object_bytes_capped_inner(file, reader, cap, true)
+}
+
+#[cfg(feature = "identify")]
+fn read_object_bytes_capped_inner(
+    file: &std::fs::File,
     mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     cap: u64,
+    want_digest: bool,
 ) -> Result<CappedRead, String> {
     use std::os::unix::fs::MetadataExt as _;
     // A capped read needs a real cap: u64::MAX would disable
@@ -747,7 +780,7 @@ pub(crate) fn read_object_bytes_capped(
         before.ctime_nsec(),
     );
     let cap_len = usize::try_from(cap).unwrap_or(usize::MAX);
-    let mut digest = Sha256::new();
+    let mut digest = want_digest.then(Sha256::new);
     let mut data = Vec::new();
     loop {
         let done = data.len();
@@ -773,7 +806,9 @@ pub(crate) fn read_object_bytes_capped(
             break;
         }
         data.truncate(done + read);
-        digest.update(&data[done..done + read]);
+        if let Some(running) = digest.as_mut() {
+            running.update(&data[done..done + read]);
+        }
     }
     let after = file
         .metadata()
@@ -790,7 +825,7 @@ pub(crate) fn read_object_bytes_capped(
     }
     Ok(CappedRead::Complete {
         data,
-        digest: digest.finalize().into(),
+        digest: digest.map(|running| running.finalize().into()),
     })
 }
 
@@ -890,15 +925,40 @@ pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_with(
     file: &std::fs::File,
-    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<Vec<u8>, String> {
+    let (data, _) = read_object_bytes_with_inner(file, reader, false)?;
+    Ok(data)
+}
+
+/// The digesting unbounded read: same reader contract as
+/// [`read_object_bytes_with`], plus a SHA-256 over the accumulated
+/// bytes for the caller's file identity.
+#[cfg(feature = "identify")]
+pub(crate) fn read_object_bytes_with_digest(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<(Vec<u8>, [u8; 32]), String> {
+    let (data, digest) = read_object_bytes_with_inner(file, reader, true)?;
+    Ok((
+        data,
+        digest.expect("the digesting read always fills the digest"),
+    ))
+}
+
+#[cfg(feature = "identify")]
+fn read_object_bytes_with_inner(
+    file: &std::fs::File,
+    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    want_digest: bool,
+) -> Result<(Vec<u8>, Option<[u8; 32]>), String> {
     let metadata = file
         .metadata()
         .map_err(|error| format!("metadata failed: {error}"))?;
     if !metadata.file_type().is_file() {
         return Err("not a regular file".into());
     }
-    let mut digest = Sha256::new();
+    let mut digest = want_digest.then(Sha256::new);
     let mut data = Vec::new();
     loop {
         let done = data.len();
@@ -919,9 +979,11 @@ pub(crate) fn read_object_bytes_with(
             break;
         }
         data.truncate(done + read);
-        digest.update(&data[done..done + read]);
+        if let Some(running) = digest.as_mut() {
+            running.update(&data[done..done + read]);
+        }
     }
-    Ok((data, digest.finalize().into()))
+    Ok((data, digest.map(|running| running.finalize().into())))
 }
 
 #[cfg(feature = "identify")]
@@ -1521,7 +1583,7 @@ mod tests {
 
         assert_eq!(calls.get(), 1, "end-of-file stops before a retry");
         match result {
-            Ok((bytes, _)) => assert!(
+            Ok(bytes) => assert!(
                 bytes.is_empty(),
                 "a first zero read reports an empty file, got {} bytes",
                 bytes.len()
@@ -1653,6 +1715,46 @@ mod tests {
             }
             CappedRead::Complete { .. } => panic!("a 50 GiB growth must not read complete"),
         }
+    }
+
+    #[test]
+    fn facts_reads_skip_the_identity_digest_while_identifying_reads_fill_it() {
+        // Facts and snapshot queries parse the retained bytes without
+        // identifying the file; hashing everything they touch costs a
+        // full extra pass, so the plain capped read carries no digest
+        // and only the digesting read fills one.
+        let dir = std::env::temp_dir().join("p11scope-digest-split-probe");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("probe");
+        std::fs::write(&path, b"p11scope digest split probe").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let mut reader =
+            |file: &std::fs::File, bytes: &mut [u8], offset: u64| file.read_at(bytes, offset);
+        match read_object_bytes_capped(&file, &mut reader, u64::MAX - 1).unwrap() {
+            CappedRead::Complete { digest, .. } => {
+                assert!(digest.is_none(), "facts reads carry no digest")
+            }
+            CappedRead::OverCap { .. } => panic!("a 25-byte file reads complete"),
+        }
+        let file = std::fs::File::open(&path).unwrap();
+        let mut reader =
+            |file: &std::fs::File, bytes: &mut [u8], offset: u64| file.read_at(bytes, offset);
+        match read_object_bytes_capped_with_digest(&file, &mut reader, u64::MAX - 1).unwrap() {
+            CappedRead::Complete {
+                data,
+                digest: Some(digest),
+            } => {
+                let mut expected = Sha256::new();
+                expected.update(&data);
+                assert_eq!(digest, <[u8; 32]>::from(expected.finalize()));
+            }
+            CappedRead::Complete { .. } => {
+                panic!("identifying reads fill the digest")
+            }
+            CappedRead::OverCap { .. } => panic!("a 25-byte file reads complete"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     struct CountingBudget {

@@ -935,6 +935,14 @@ fn bounded_inspect_writer_thread_racing_read_stays_named() {
             }
         })
     };
+    // Wait until the writer is hot: the read must overlap live
+    // hammering (a 15 KiB read otherwise finishes before thread
+    // startup and the race never happens). From here the file only
+    // ever reads 50+ GiB, so the capped read deterministically hits
+    // over-cap and proves the held prefix.
+    while iterations.load(Ordering::Relaxed) < 50 {
+        std::thread::yield_now();
+    }
     let file = std::fs::OpenOptions::new().read(true).open(&so).unwrap();
     let outcome = inspect_file_with_reader_bounded(
         &file,
@@ -943,12 +951,12 @@ fn bounded_inspect_writer_thread_racing_read_stays_named() {
     );
     done.store(true, Ordering::Relaxed);
     writer.join().unwrap();
-    assert!(
-        iterations.load(Ordering::Relaxed) > 0,
-        "the writer armed the race"
-    );
     match outcome {
         Ok(bounded) => {
+            assert!(
+                !bounded.inspected.exports.is_empty(),
+                "the held prefix proves"
+            );
             if bounded.grew {
                 let note = bounded.inspected.identity.note.as_deref().unwrap();
                 assert!(note.contains("grew past"), "growth is named: {note}");

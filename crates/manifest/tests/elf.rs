@@ -3360,15 +3360,19 @@ fn bounded_exports_writer_thread_racing_read_stays_bounded() {
             }
         })
     };
+    // Wait until the writer is hot: the read must overlap live
+    // hammering (a 15 KiB read otherwise finishes before thread
+    // startup and the race never happens). From here the file only
+    // ever reads 50+ GiB, so the capped read deterministically hits
+    // over-cap and proves the held prefix.
+    while iterations.load(Ordering::Relaxed) < 50 {
+        std::thread::yield_now();
+    }
     let file = std::fs::File::open(&provider).unwrap();
     let wanted = ["C_GetFunctionList"];
     let outcome = exports_matching_bounded(&file, &wanted);
     done.store(true, Ordering::Relaxed);
     writer.join().unwrap();
-    assert!(
-        iterations.load(Ordering::Relaxed) > 0,
-        "the writer armed the race"
-    );
     match outcome {
         Ok((exports, _)) => assert_eq!(exports.len(), 1, "a sound prefix proof finds the export"),
         Err(error) => assert!(

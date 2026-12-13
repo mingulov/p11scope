@@ -18420,10 +18420,13 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
 ];
 // Absolute compatibility phrases removed from the 0.8.0 release
 // surfaces (drop-all): each must stay absent from the 0.8.0 notes,
-// the 0.8.0 changelog section and the README/overview status
-// blocks. Lowercase collapsed needles matching the strict file
-// stream (keyops_normalize_tail). Frozen history (v0.7.x notes,
-// CHANGELOG at or below 0.7.3) is outside the checked spans.
+// the 0.8.0 changelog span, the whole README and overview files,
+// and the live known-limitations head. One table checked two
+// ways: exact needles against the strict file stream, and the
+// same needles through keyops_normalize_080_text against the
+// folded stream (markup stripped, punctuation folded). Frozen
+// history (v0.7.x notes, CHANGELOG at or below 0.7.3, frozen
+// known-limitations sections) is outside the checked spans.
 const KEYOPS_FORBIDDEN_080: &[KeyopsForbiddenRow] = &[
     KeyopsForbiddenRow {
         id: "F00",
@@ -18484,6 +18487,21 @@ const KEYOPS_FORBIDDEN_080: &[KeyopsForbiddenRow] = &[
         id: "F11",
         text: "no behaviour change",
         evidence: "removed 0.8.0 absolute (split/dependency bullets); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F12",
+        text: "same install steps and commands",
+        evidence: "removed 0.8.0 absolute (notes upgrade bullet); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F13",
+        text: "reread the same",
+        evidence: "removed 0.8.0 absolute (notes upgrade bullet); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F14",
+        text: "the commands are unchanged in v0.8.0",
+        evidence: "removed 0.8.0 absolute (overview body); must not return",
     },
 ];
 // Raw claim sentences (fix17): needle-derivation source for
@@ -26531,31 +26549,66 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
     keyops_stream_selected_lines(keyops_release_span_lines(&text, heading, rel), rel, true)
 }
 
-/// Lines of the `> **Status:` blockquote: from its opening line to
-/// the next blank line. Scopes README/overview forbidden checks to
-/// the release status block instead of the whole live file.
-fn keyops_status_span_lines(text: &str, rel: &str) -> Vec<(usize, String)> {
-    let lines: Vec<&str> = text.lines().collect();
-    let Some(start) = lines.iter().position(|l| l.starts_with("> **Status:")) else {
-        panic!("status block missing: {rel}");
-    };
-    let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate().skip(start) {
-        if i > start && line.trim().is_empty() {
-            break;
+/// Folded word stream for the 0.8.0 forbidden check: lowercase,
+/// markdown markup stripped (`*`, `_`, `` ` ``, `>`), links already
+/// reduced to text by the stream, every other punctuation mark and
+/// hyphen/dash turned into a space, whitespace collapsed. Applied
+/// to the non-strict stream output and, identically, to the
+/// needles, so emphasis, quotes, commas and hyphen variants of a
+/// banned phrase still match. Underscore is removed (not spaced)
+/// so identifiers never fold into word phrases.
+fn keyops_normalize_080_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_alphanumeric() {
+            for l in c.to_lowercase() {
+                out.push(l);
+            }
+        } else if c.is_whitespace() {
+            out.push(' ');
+        } else if c == '*' || c == '_' || c == '`' || c == '>' {
+            continue;
+        } else {
+            out.push(' ');
         }
-        out.push((i + 1, (*line).to_string()));
     }
-    out
+    keyops_collapse(&out)
 }
 
-fn keyops_file_stream_status(path: &std::path::Path, rel: &str) -> String {
+/// Lines of the live known-limitations head: file top up to (but
+/// excluding) the first frozen `## Known limitations in 0.7`
+/// section. Fails closed when the frozen boundary is missing.
+fn keyops_kl_current_span_lines(text: &str, rel: &str) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(end) = lines
+        .iter()
+        .position(|l| l.starts_with("## Known limitations in 0.7"))
+    else {
+        panic!("release span missing: {rel} ## Known limitations in 0.7");
+    };
+    lines
+        .iter()
+        .enumerate()
+        .take(end)
+        .map(|(i, l)| (i + 1, (*l).to_string()))
+        .collect()
+}
+
+fn keyops_file_stream_nonstrict(
+    path: &std::path::Path,
+    rel: &str,
+    heading: Option<&str>,
+) -> String {
     let text = keyops_read_text(path, rel);
-    // Non-strict line processing: the status block legitimately
-    // uses emphasis markup (`**Status:**`), which strict refusal
-    // detection rejects. Normalization is identical, so the same
-    // needles apply.
-    keyops_stream_selected_lines(keyops_status_span_lines(&text, rel), rel, false)
+    keyops_stream_selected_lines(keyops_release_span_lines(&text, heading, rel), rel, false)
+}
+
+fn keyops_file_stream_kl_current(path: &std::path::Path, rel: &str) -> String {
+    let text = keyops_read_text(path, rel);
+    // Non-strict line processing: the live head legitimately uses
+    // emphasis and code spans, which strict refusal detection
+    // rejects. The folded leg catches markup variants.
+    keyops_stream_selected_lines(keyops_kl_current_span_lines(&text, rel), rel, false)
 }
 
 fn keyops_file_stream_lenient(path: &std::path::Path, rel: &str) -> String {
@@ -26751,12 +26804,20 @@ fn keyops_json_field(value: Option<&str>) -> String {
 fn keyops_parse_frozen_outcome(msg: &str) -> Option<(Option<String>, Option<String>)> {
     if let Some(rest) = msg.strip_prefix("row=") {
         let (id, tail) = rest.split_once(' ')?;
-        let tail = tail.strip_prefix("(forbidden claim matched in normalized stream of ")?;
+        let tail = tail
+            .strip_prefix("(forbidden claim matched in normalized stream of ")
+            .or_else(|| {
+                tail.strip_prefix("(forbidden 0.8.0 claim matched in normalized stream of ")
+            })
+            .or_else(|| tail.strip_prefix("(forbidden 0.8.0 claim matched in folded stream of "))?;
         let (file, tail) = tail.split_once("); evidence: ")?;
         if file.is_empty() || tail.is_empty() {
             return None;
         }
-        if !id.starts_with('N') || id.len() < 2 || !id[1..].chars().all(|c| c.is_ascii_digit()) {
+        if (!id.starts_with('N') && !id.starts_with('F'))
+            || id.len() < 2
+            || !id[1..].chars().all(|c| c.is_ascii_digit())
+        {
             return None;
         }
         return Some((Some(id.to_string()), Some("forbidden".to_string())));
@@ -27055,9 +27116,12 @@ fn keyops_check_forbidden_lenient() {
 
 /// The absolute compatibility phrases removed from the 0.8.0
 /// release surfaces must not return there: the 0.8.0 notes file,
-/// the 0.8.0 changelog span, and the README/overview status
-/// blocks. Frozen history (v0.7.x notes, CHANGELOG at or below
-/// 0.7.3) is outside every checked span.
+/// the 0.8.0 changelog span, the whole README and overview files,
+/// and the live known-limitations head. Each phrase is checked
+/// twice per surface: folded first (row-attributed RED for
+/// punctuation/markup variants), then exact on the strict stream.
+/// Frozen history (v0.7.x notes, CHANGELOG at or below 0.7.3,
+/// frozen known-limitations sections) is outside every span.
 fn keyops_check_forbidden_080() {
     assert!(!KEYOPS_FORBIDDEN_080.is_empty(), "no 0.8.0 forbidden rows");
     for row in KEYOPS_FORBIDDEN_080 {
@@ -27066,12 +27130,26 @@ fn keyops_check_forbidden_080() {
             "row={} is an empty needle (matches everything)",
             row.id
         );
+        assert!(
+            !keyops_normalize_080_text(row.text).is_empty(),
+            "row={} folds to an empty needle (matches everything)",
+            row.id
+        );
     }
     for (file, heading) in [
         ("docs/releases/v0.8.0.md", None),
         ("CHANGELOG.md", Some("## [0.8.0] - UNRELEASED")),
     ] {
         let path = std::path::PathBuf::from(file);
+        let folded = keyops_normalize_080_text(&keyops_file_stream_nonstrict(&path, file, heading));
+        for row in KEYOPS_FORBIDDEN_080 {
+            assert!(
+                !folded.contains(&keyops_normalize_080_text(row.text)),
+                "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
+                row.id,
+                row.evidence
+            );
+        }
         let stream = keyops_file_stream(&path, file, heading);
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
@@ -27084,11 +27162,44 @@ fn keyops_check_forbidden_080() {
     }
     for file in ["README.md", "docs/overview.md"] {
         let path = std::path::PathBuf::from(file);
-        let stream = keyops_file_stream_status(&path, file);
+        // Non-strict base: whole live files legitimately use
+        // emphasis markup, which strict refusal detection rejects.
+        let base = keyops_file_stream_nonstrict(&path, file, None);
+        let folded = keyops_normalize_080_text(&base);
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
-                !stream.contains(row.text),
-                "row={} (forbidden 0.8.0 claim matched in status block of {file}); evidence: {}",
+                !folded.contains(&keyops_normalize_080_text(row.text)),
+                "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
+                row.id,
+                row.evidence
+            );
+        }
+        for row in KEYOPS_FORBIDDEN_080 {
+            assert!(
+                !base.contains(row.text),
+                "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
+                row.id,
+                row.evidence
+            );
+        }
+    }
+    {
+        let file = "docs/known-limitations.md";
+        let path = std::path::PathBuf::from(file);
+        let base = keyops_file_stream_kl_current(&path, file);
+        let folded = keyops_normalize_080_text(&base);
+        for row in KEYOPS_FORBIDDEN_080 {
+            assert!(
+                !folded.contains(&keyops_normalize_080_text(row.text)),
+                "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
+                row.id,
+                row.evidence
+            );
+        }
+        for row in KEYOPS_FORBIDDEN_080 {
+            assert!(
+                !base.contains(row.text),
+                "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
                 row.id,
                 row.evidence
             );
@@ -29070,6 +29181,26 @@ fn keyops_parse_frozen_outcome_pins() {
             Some("forbidden"),
         ),
         (
+            "row=F05 (forbidden 0.8.0 claim matched in normalized stream of docs/releases/v0.8.0.md); evidence: x",
+            Some("F05"),
+            Some("forbidden"),
+        ),
+        (
+            "row=F12 (forbidden 0.8.0 claim matched in folded stream of README.md); evidence: x",
+            Some("F12"),
+            Some("forbidden"),
+        ),
+        (
+            "row=F (forbidden 0.8.0 claim matched in folded stream of README.md); evidence: x",
+            None,
+            None,
+        ),
+        (
+            "row=G01 (forbidden 0.8.0 claim matched in folded stream of README.md); evidence: x",
+            None,
+            None,
+        ),
+        (
             "REFUSAL kind=DECODE file=docs/known-limitations.md",
             None,
             Some("refusal-decode"),
@@ -29096,6 +29227,11 @@ fn keyops_parse_frozen_outcome_pins() {
         ),
         (
             "release span missing: docs/known-limitations.md ## Foo",
+            None,
+            Some("span_missing"),
+        ),
+        (
+            "release span missing: docs/known-limitations.md ## Known limitations in 0.7",
             None,
             Some("span_missing"),
         ),

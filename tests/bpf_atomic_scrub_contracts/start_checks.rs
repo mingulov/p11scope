@@ -799,10 +799,10 @@ pub(crate) fn resolve_param_map_inner(
 }
 
 /// BPF call-site form pin: `live_pop` must remove the live slot with the
-/// top-only `pop_top_if` form. An any-match `pop_slot` mutant changes LIFO
-/// evacuation order in stacked executions (killed here); it is equivalent
-/// only in executions the two-entry LIFO stack cannot reach, which the
-/// drain-model equivalence note documents.
+/// top-only `pop_top_if` form. An any-match `pop_slot` mutant releases a
+/// slot the top-only form keeps after a missed inner return — an
+/// observable divergence (killed here); the drain-model module note
+/// records when the two forms coincide and diverge.
 #[test]
 pub(crate) fn live_pop_uses_top_only_pop_form() {
     let rust_files = load_rust_files();

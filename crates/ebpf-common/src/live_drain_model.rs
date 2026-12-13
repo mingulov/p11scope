@@ -10,6 +10,18 @@
 //! any-match pop) fails here exactly as it would misbehave in the
 //! kernel. The privileged behaviour cell executes the real drain
 //! against a loaded object and kills the same mutants there.
+//!
+//! Any-match pop (M10) note: in strictly-nested executions — every
+//! return answering the innermost live entry — the top-only and an
+//! any-match pop coincide, because the returning endpoint is always
+//! the top (or, for an unpushed endpoint, absent everywhere). The
+//! forms differ only when a return arrives for a non-top tracked
+//! endpoint, which needs a missed inner return: top-only keeps the
+//! returned slot while any-match releases it, so a later push can
+//! refuse under one form and succeed under the other. The exit drain
+//! stays safe either way (replayed deletes only name this thread's
+//! rows), but the divergence is observable, so the out-of-order
+//! model test and the `pop_top_if` call-site pin kill the mutant.
 extern crate alloc;
 
 use alloc::collections::BTreeMap;

@@ -1335,102 +1335,102 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:1161` | " (sufficient: CAP_SYS_ADMIN covers BPF, perf and checkpoint/restore; \\ | cap-admin-doc | prod | STAYS (message text) |
 | `src/doctor.rs:1174` | .map(\|cap\| crate::caps::needs_line(cap)) | cap-needs,caps-path | prod | STAYS (doctor rows) |
 | `src/doctor.rs:1293` | &crate::caps::current_binary(), | cap-current-bin,caps-path | prod | STAYS (doctor rows) |
-| `src/doctor.rs:1808` | name == crate::process_access::CHECK_NAME | label-check-name,label-path | prod | STAYS (doctor/gap vocabulary) |
-| `src/doctor.rs:2045` | crate::render::escape_controls(&crate::caps::current_binary()), | cap-current-bin,caps-path | prod | STAYS (doctor rows) |
-| `src/doctor.rs:2153` | crate::userns::NEXT_STEP.to_string() | userns-next,userns-path | prod | STAYS (message text) |
-| `src/doctor.rs:2232` | return crate::process_access::FIX.into(); | label-fix,label-path | prod | STAYS (doctor/gap vocabulary) |
-| `src/doctor.rs:2341` | let _ = writeln!(out, "cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | prod | STAYS (message text) |
-| `src/doctor.rs:3046` | crate::caps::read_effective().unwrap_or(0), | cap-read-eff,caps-path | test | TEST (expected-detail helper in doctor tests) |
-| `src/doctor.rs:3047` | &crate::caps::current_binary(), | cap-current-bin,caps-path | test | TEST (expected-detail helper in doctor tests) |
-| `src/doctor.rs:3048` | crate::userns::in_init_user_ns(), | userns-init,userns-path | test | TEST (expected-detail helper in doctor tests) |
-| `src/doctor.rs:3122` | Some(libc::EMFILE), | fd-emfile | test |  |
-| `src/doctor.rs:3385` | status: Status::Warn("4 - uprobes need CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:3621` | decode_caps(mask), | cap-decode | test |  |
-| `src/doctor.rs:3622` | vec!["CAP_BPF", "CAP_DAC_READ_SEARCH", "CAP_SYS_PTRACE"] | cap-ptrace-wd | test |  |
-| `src/doctor.rs:3624` | assert!(CAP_BITS.contains(&(2, "CAP_DAC_READ_SEARCH"))); | cap-bits-table | test |  |
-| `src/doctor.rs:3625` | assert!(!CAP_BITS.iter().any(\|(_, name)\| *name == "CAP_SYS_RESOURCE")); | cap-bits-table | test |  |
-| `src/doctor.rs:3626` | assert!(decode_caps(0).is_empty()); | cap-decode | test |  |
-| `src/doctor.rs:3628` | assert!(decode_caps(1u64 << 12).is_empty()); | cap-decode | test |  |
-| `src/doctor.rs:4683` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:4691` | line.contains("file learning unavailable (needs CAP_SYS_ADMIN)"), | cap-admin-doc | test |  |
-| `src/doctor.rs:4699` | status: Status::Ok("CAP_SYS_ADMIN held".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:4716` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:4795` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/doctor.rs:5053` | "CAP_SYS_ADMIN lifts perf_event_paranoid: {:?}", | cap-admin-doc | test |  |
-| `src/doctor.rs:5059` | detail.contains("this process has CAP_SYS_ADMIN"), | cap-admin-doc | test |  |
-| `src/doctor.rs:5069` | "same-uid non-descendants need CAP_SYS_PTRACE", | cap-ptrace-wd | test |  |
-| `src/doctor.rs:5071` | capability: "CAP_SYS_PTRACE", | cap-ptrace-wd | test |  |
-| `src/doctor.rs:5102` | "paranoid {value:?} without CAP_SYS_ADMIN must warn: {:?}", | cap-admin-doc | test |  |
-| `src/doctor.rs:5117` | "CAP_SYS_ADMIN lifts paranoid {value:?}: {:?}", | cap-admin-doc | test |  |
-| `src/doctor.rs:5121` | assert!(detail.contains("CAP_SYS_ADMIN"), "{detail}"); | cap-admin-doc | test |  |
-| `src/doctor.rs:5258` | detail.contains("uprobes need CAP_SYS_ADMIN on this host"), | cap-admin-doc | test |  |
-| `src/doctor.rs:5271` | "CAP_SYS_ADMIN still lifts paranoid below 6.9" | cap-admin-doc | test |  |
-| `src/doctor.rs:5581` | status: Status::Warn("1 - needs CAP_SYS_PTRACE".into()), | cap-ptrace-wd | test |  |
-| `src/doctor.rs:5762` | detected.push(user_namespace_check(&ObserverUserNs::Nested)); | userns-enum | test |  |
-| `src/doctor.rs:5764` | let cause = format!("cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | test |  |
-| `src/doctor.rs:5782` | next.contains(crate::userns::NEXT_STEP), | userns-next,userns-path | test |  |
-| `src/doctor.rs:5795` | assert!(verbose.contains(crate::userns::CAUSE_LINE), "{verbose}"); | userns-cause-line,userns-path | test |  |
-| `src/doctor.rs:5801` | (ObserverUserNs::Initial, false), | userns-enum | test |  |
-| `src/doctor.rs:5802` | (ObserverUserNs::Unknown("probe withheld".to_string()), true), | userns-enum | test |  |
-| `src/doctor.rs:5828` | let checks = vec![user_namespace_check(&ObserverUserNs::Nested)]; | userns-enum | test |  |
-| `src/doctor.rs:5831` | text.contains(&format!("cause: {}", crate::userns::CAUSE_LINE)), | userns-cause-line,userns-path | test |  |
-| `src/doctor.rs:5839` | assert!(next.contains(crate::userns::NEXT_STEP), "{text}"); | userns-next,userns-path | test |  |
-| `src/doctor.rs:5850` | for cap in &crate::caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:5851` | assert!(detail.contains(&crate::caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
-| `src/doctor.rs:5873` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5874` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5875` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5891` | let cap = caps::MINIMAL_LIVE | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:5895` | caps::needs_line(cap) | cap-needs,caps-path | test |  |
-| `src/doctor.rs:5898` | capabilities_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5903` | detail.contains(&needs(caps::CAP_DAC_READ_SEARCH_BIT)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5907` | detail.contains(&needs(caps::CAP_SYS_PTRACE_BIT)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5920` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:5929` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:5935` | assert!(detail.contains(&caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
-| `src/doctor.rs:5936` | for other in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:5938` | assert!(!detail.contains(&caps::needs_line(other)), "{detail}"); | cap-needs,caps-path | test |  |
-| `src/doctor.rs:5950` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
-| `src/doctor.rs:5952` | setcap_status(Ok(caps::minimal_live_mask()), binary, Some(true)), | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:5962` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:5979` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5980` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5981` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5984` | Status::Ok(caps::setcap_command(binary)) | cap-setcap,caps-path | test |  |
-| `src/doctor.rs:5987` | setcap_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), binary, Some(true)) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:5992` | detail.contains("CAP_DAC_READ_SEARCH, CAP_SYS_PTRACE"), | cap-ptrace-wd | test |  |
-| `src/doctor.rs:6015` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6022` | let admin = (1u64 << crate::caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6023` | \| (1u64 << crate::caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6024` | \| (1u64 << crate::caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6037` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6086` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6090` | file_learning_status(Ok(caps::minimal_live_mask()), Some(true)), | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6091` | Status::NotApplicable("needs CAP_SYS_ADMIN".into()) | cap-admin-doc | test |  |
-| `src/doctor.rs:6107` | let covered = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6108` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6109` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6142` | for mask in [0, crate::caps::minimal_live_mask(), u64::MAX] { | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6148` | assert!(detail.contains(crate::userns::NEXT_STEP), "{detail}"); | userns-next,userns-path | test | TEST (stays) |
-| `src/doctor.rs:6166` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(false)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6170` | file_learning_status(Ok(caps::minimal_live_mask()), Some(false)), | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6171` | Status::NotApplicable("needs CAP_SYS_ADMIN".into()) | cap-admin-doc | test |  |
-| `src/doctor.rs:6174` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), None), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6191` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:6201` | status: Status::Fail(crate::userns::CAUSE_LINE.to_string()), | userns-cause-line,userns-path | test | TEST (stays) |
-| `src/doctor.rs:6317` | let _guard = crate::caps::snapshot_test_guard(); | cap-snapshot-guard,caps-path | test |  |
-| `src/doctor.rs:6318` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
-| `src/doctor.rs:6319` | crate::caps::set_invoking_effective(0xdeadbeef); | cap-set-invoking,caps-path | test |  |
-| `src/doctor.rs:6320` | assert_eq!(read_cap_eff(), Ok(0xdeadbeef)); | cap-read-doctor | test |  |
-| `src/doctor.rs:6321` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
-| `src/doctor.rs:6322` | assert_ne!(read_cap_eff().ok(), Some(0xdeadbeef)); | cap-read-doctor | test |  |
-| `src/fanotify.rs:7076` | if let Ok(entries) = std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test | TEST (stays) |
-| `src/fanotify.rs:7405` | libc::EMFILE, | fd-emfile | test | TEST (row in a test table) |
-| `src/fanotify.rs:7410` | libc::ENFILE, | fd-enfile | test |  |
-| `src/fanotify.rs:9104` | rlim_cur: 0, | rlimit-cur | test | TEST (stays) |
-| `src/fanotify.rs:9105` | rlim_max: 0, | rlimit-max | test | TEST (inline spans) |
-| `src/fanotify.rs:9108` | let floor: libc::c_int = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 { | rlimit-get,rlimit-nofile | test |  |
-| `src/fanotify.rs:9111` | 1024u64.min(lim.rlim_cur.saturating_sub(16)) as libc::c_int | rlimit-cur | test |  |
+| `src/doctor.rs:1839` | name == crate::process_access::CHECK_NAME | label-check-name,label-path | prod | STAYS (doctor/gap vocabulary) |
+| `src/doctor.rs:2076` | crate::render::escape_controls(&crate::caps::current_binary()), | cap-current-bin,caps-path | prod | STAYS (doctor rows) |
+| `src/doctor.rs:2184` | crate::userns::NEXT_STEP.to_string() | userns-next,userns-path | prod | STAYS (message text) |
+| `src/doctor.rs:2263` | return crate::process_access::FIX.into(); | label-fix,label-path | prod | STAYS (doctor/gap vocabulary) |
+| `src/doctor.rs:2372` | let _ = writeln!(out, "cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | prod | STAYS (message text) |
+| `src/doctor.rs:3077` | crate::caps::read_effective().unwrap_or(0), | cap-read-eff,caps-path | test | TEST (expected-detail helper in doctor tests) |
+| `src/doctor.rs:3078` | &crate::caps::current_binary(), | cap-current-bin,caps-path | test | TEST (expected-detail helper in doctor tests) |
+| `src/doctor.rs:3079` | crate::userns::in_init_user_ns(), | userns-init,userns-path | test | TEST (expected-detail helper in doctor tests) |
+| `src/doctor.rs:3153` | Some(libc::EMFILE), | fd-emfile | test |  |
+| `src/doctor.rs:3416` | status: Status::Warn("4 - uprobes need CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
+| `src/doctor.rs:3652` | decode_caps(mask), | cap-decode | test |  |
+| `src/doctor.rs:3653` | vec!["CAP_BPF", "CAP_DAC_READ_SEARCH", "CAP_SYS_PTRACE"] | cap-ptrace-wd | test |  |
+| `src/doctor.rs:3655` | assert!(CAP_BITS.contains(&(2, "CAP_DAC_READ_SEARCH"))); | cap-bits-table | test |  |
+| `src/doctor.rs:3656` | assert!(!CAP_BITS.iter().any(\|(_, name)\| *name == "CAP_SYS_RESOURCE")); | cap-bits-table | test |  |
+| `src/doctor.rs:3657` | assert!(decode_caps(0).is_empty()); | cap-decode | test |  |
+| `src/doctor.rs:3659` | assert!(decode_caps(1u64 << 12).is_empty()); | cap-decode | test |  |
+| `src/doctor.rs:4714` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
+| `src/doctor.rs:4722` | line.contains("file learning unavailable (needs CAP_SYS_ADMIN)"), | cap-admin-doc | test |  |
+| `src/doctor.rs:4730` | status: Status::Ok("CAP_SYS_ADMIN held".into()), | cap-admin-doc | test |  |
+| `src/doctor.rs:4747` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
+| `src/doctor.rs:4826` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
+| `src/doctor.rs:5336` | "CAP_SYS_ADMIN lifts perf_event_paranoid: {:?}", | cap-admin-doc | test |  |
+| `src/doctor.rs:5342` | detail.contains("this process has CAP_SYS_ADMIN"), | cap-admin-doc | test |  |
+| `src/doctor.rs:5352` | "same-uid non-descendants need CAP_SYS_PTRACE", | cap-ptrace-wd | test |  |
+| `src/doctor.rs:5354` | capability: "CAP_SYS_PTRACE", | cap-ptrace-wd | test |  |
+| `src/doctor.rs:5385` | "paranoid {value:?} without CAP_SYS_ADMIN must warn: {:?}", | cap-admin-doc | test |  |
+| `src/doctor.rs:5400` | "CAP_SYS_ADMIN lifts paranoid {value:?}: {:?}", | cap-admin-doc | test |  |
+| `src/doctor.rs:5404` | assert!(detail.contains("CAP_SYS_ADMIN"), "{detail}"); | cap-admin-doc | test |  |
+| `src/doctor.rs:5541` | detail.contains("uprobes need CAP_SYS_ADMIN on this host"), | cap-admin-doc | test |  |
+| `src/doctor.rs:5554` | "CAP_SYS_ADMIN still lifts paranoid below 6.9" | cap-admin-doc | test |  |
+| `src/doctor.rs:5864` | status: Status::Warn("1 - needs CAP_SYS_PTRACE".into()), | cap-ptrace-wd | test |  |
+| `src/doctor.rs:6045` | detected.push(user_namespace_check(&ObserverUserNs::Nested)); | userns-enum | test |  |
+| `src/doctor.rs:6047` | let cause = format!("cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | test |  |
+| `src/doctor.rs:6065` | next.contains(crate::userns::NEXT_STEP), | userns-next,userns-path | test |  |
+| `src/doctor.rs:6078` | assert!(verbose.contains(crate::userns::CAUSE_LINE), "{verbose}"); | userns-cause-line,userns-path | test |  |
+| `src/doctor.rs:6084` | (ObserverUserNs::Initial, false), | userns-enum | test |  |
+| `src/doctor.rs:6085` | (ObserverUserNs::Unknown("probe withheld".to_string()), true), | userns-enum | test |  |
+| `src/doctor.rs:6111` | let checks = vec![user_namespace_check(&ObserverUserNs::Nested)]; | userns-enum | test |  |
+| `src/doctor.rs:6114` | text.contains(&format!("cause: {}", crate::userns::CAUSE_LINE)), | userns-cause-line,userns-path | test |  |
+| `src/doctor.rs:6122` | assert!(next.contains(crate::userns::NEXT_STEP), "{text}"); | userns-next,userns-path | test |  |
+| `src/doctor.rs:6133` | for cap in &crate::caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor.rs:6134` | assert!(detail.contains(&crate::caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
+| `src/doctor.rs:6156` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6157` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6158` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6174` | let cap = caps::MINIMAL_LIVE | cap-minimal,caps-path | test |  |
+| `src/doctor.rs:6178` | caps::needs_line(cap) | cap-needs,caps-path | test |  |
+| `src/doctor.rs:6181` | capabilities_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6186` | detail.contains(&needs(caps::CAP_DAC_READ_SEARCH_BIT)), | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6190` | detail.contains(&needs(caps::CAP_SYS_PTRACE_BIT)), | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6203` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
+| `src/doctor.rs:6212` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor.rs:6218` | assert!(detail.contains(&caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
+| `src/doctor.rs:6219` | for other in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor.rs:6221` | assert!(!detail.contains(&caps::needs_line(other)), "{detail}"); | cap-needs,caps-path | test |  |
+| `src/doctor.rs:6233` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
+| `src/doctor.rs:6235` | setcap_status(Ok(caps::minimal_live_mask()), binary, Some(true)), | cap-minimal-mask,caps-path | test |  |
+| `src/doctor.rs:6245` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor.rs:6262` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6263` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6264` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6267` | Status::Ok(caps::setcap_command(binary)) | cap-setcap,caps-path | test |  |
+| `src/doctor.rs:6270` | setcap_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), binary, Some(true)) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6275` | detail.contains("CAP_DAC_READ_SEARCH, CAP_SYS_PTRACE"), | cap-ptrace-wd | test |  |
+| `src/doctor.rs:6298` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
+| `src/doctor.rs:6305` | let admin = (1u64 << crate::caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6306` | \| (1u64 << crate::caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6307` | \| (1u64 << crate::caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6320` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
+| `src/doctor.rs:6369` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)), | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6373` | file_learning_status(Ok(caps::minimal_live_mask()), Some(true)), | cap-minimal-mask,caps-path | test |  |
+| `src/doctor.rs:6374` | Status::NotApplicable("needs CAP_SYS_ADMIN".into()) | cap-admin-doc | test |  |
+| `src/doctor.rs:6390` | let covered = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6391` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6392` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6425` | for mask in [0, crate::caps::minimal_live_mask(), u64::MAX] { | cap-minimal-mask,caps-path | test |  |
+| `src/doctor.rs:6431` | assert!(detail.contains(crate::userns::NEXT_STEP), "{detail}"); | userns-next,userns-path | test | TEST (stays) |
+| `src/doctor.rs:6449` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(false)), | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6453` | file_learning_status(Ok(caps::minimal_live_mask()), Some(false)), | cap-minimal-mask,caps-path | test |  |
+| `src/doctor.rs:6454` | Status::NotApplicable("needs CAP_SYS_ADMIN".into()) | cap-admin-doc | test |  |
+| `src/doctor.rs:6457` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), None), | cap-bit,caps-path | test |  |
+| `src/doctor.rs:6474` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
+| `src/doctor.rs:6484` | status: Status::Fail(crate::userns::CAUSE_LINE.to_string()), | userns-cause-line,userns-path | test | TEST (stays) |
+| `src/doctor.rs:6600` | let _guard = crate::caps::snapshot_test_guard(); | cap-snapshot-guard,caps-path | test |  |
+| `src/doctor.rs:6601` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
+| `src/doctor.rs:6602` | crate::caps::set_invoking_effective(0xdeadbeef); | cap-set-invoking,caps-path | test |  |
+| `src/doctor.rs:6603` | assert_eq!(read_cap_eff(), Ok(0xdeadbeef)); | cap-read-doctor | test |  |
+| `src/doctor.rs:6604` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
+| `src/doctor.rs:6605` | assert_ne!(read_cap_eff().ok(), Some(0xdeadbeef)); | cap-read-doctor | test |  |
+| `src/fanotify.rs:7190` | if let Ok(entries) = std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test | TEST (stays) |
+| `src/fanotify.rs:7519` | libc::EMFILE, | fd-emfile | test | TEST (row in a test table) |
+| `src/fanotify.rs:7524` | libc::ENFILE, | fd-enfile | test |  |
+| `src/fanotify.rs:9218` | rlim_cur: 0, | rlimit-cur | test | TEST (stays) |
+| `src/fanotify.rs:9219` | rlim_max: 0, | rlimit-max | test | TEST (inline spans) |
+| `src/fanotify.rs:9222` | let floor: libc::c_int = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 { | rlimit-get,rlimit-nofile | test |  |
+| `src/fanotify.rs:9225` | 1024u64.min(lim.rlim_cur.saturating_sub(16)) as libc::c_int | rlimit-cur | test |  |
 | `src/fd_budget.rs:18` | pub(crate) const FD_RESERVE: u64 = 128; | fd-reserve-const | prod | STAYS (reserve constant in the app) |
 | `src/fd_budget.rs:28` | pub(crate) const MAX_CONCURRENT_LIBRARY_HANDLES: usize = 1000; | fd-max-handles | prod | STAYS (reserve constant) |
 | `src/fd_budget.rs:33` | pub(crate) fn library_handle_budget_exhausted(held: usize, cap: usize) -> bool { | fd-handle-exhausted | prod | PORTED (`fd::library_handle_budget_exhausted`) |

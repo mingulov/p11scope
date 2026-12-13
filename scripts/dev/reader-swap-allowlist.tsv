@@ -104,7 +104,7 @@ tests/artifact_contracts.rs	7041	variable-read: reads tempdir sentinel (protecte
 tests/artifact_contracts.rs	7076	variable-read: reads tempdir tripwire.log (fixture=tempdir @7046; tripwire_log @7048)
 tests/artifact_contracts.rs	7099	variable-read: reads tempdir report.tsv (fixture=tempdir @7046; report @7047)
 tests/artifact_contracts.rs	7317	variable-read: reads tempdir argv record (work=tempdir @7206; argv_path @7209)
-tests/artifact_contracts.rs	8449	variable-read: reads src loop literals render.rs+trace.rs+output.rs (@DELETED?; render/output are swap, direct generic reads, no rows; loop unrolling out of scope)
+tests/artifact_contracts.rs	8449	variable-read: reads src loop literals render.rs+trace.rs+output.rs (@8447; render/output are swap, direct generic reads, no rows; loop unrolling out of scope)
 tests/artifact_contracts.rs	8671	variable-read: reads src loop literals metrics.rs+trace.rs+output.rs (@8670; output is swap, direct generic reads, no rows; loop unrolling out of scope)
 tests/artifact_contracts.rs	9513	variable-read: reads tempdir fixture .o bytes (directory=tempdir @9426; object @9461)
 tests/artifact_contracts.rs	11197	variable-read: reads docs .md loop pairs (overview/usage/... @11182+; .md non-swap)

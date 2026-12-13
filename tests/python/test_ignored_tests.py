@@ -2295,12 +2295,13 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertEqual(CHECKER_MOD["ALLOWED_UNTIL_VERSIONS"],
                          ("0.7.3", "0.8.0", "0.9.0"))
 
-    def test_versioned_untils_all_say_080(self):
+    def test_versioned_untils_all_say_090(self):
         # Every versioned deferral in the real inventory names the
-        # next feature release: moving one to another known label
-        # (0.7.3, 0.9.0) would pass the checker silently, so the
-        # values and the exact path set are pinned here and any move
-        # needs a reviewed bump of this test.
+        # next feature release: 0.8.0 expired as a deferral label and
+        # all 25 moved to 0.9.0, so moving one to another known label
+        # (0.7.3, 0.8.0) would pass the checker silently; the values
+        # and the exact path set are pinned here and any move needs a
+        # reviewed bump of this test.
         sites = json.loads(INVENTORY.read_text(encoding="utf-8"))["sites"]
         versioned = {entry["path"]: entry["until"] for entry in sites
                      if isinstance(entry.get("until"), str)}
@@ -2333,7 +2334,7 @@ class IgnoredTestsTests(unittest.TestCase):
              'semantics_edge::resource_tests::native_semantic_resource_probe'])
         for path, until in sorted(versioned.items()):
             with self.subTest(path=path):
-                self.assertEqual(until, "0.8.0")
+                self.assertEqual(until, "0.9.0")
 
     def test_malformed_until_fails(self):
         for until in ("0.6.x", "soon", 7,

@@ -20,9 +20,9 @@ versioned separately and are opaque, exact dispatch keys.
   had names; unknown ids stay hex), matching what profile text
   already showed.
 - The code is reorganised into smaller modules and files (the first
-  move-only split); the behaviour of the split itself is unchanged.
-  Test tooling (guard-sweep coverage of the release checks) and
-  CI/test fixes ride along invisibly.
+  move-only split); the reorganisation itself is not meant to change
+  behaviour. Test tooling (guard-sweep coverage of the release
+  checks) and CI/test fixes ride along invisibly.
 - Dependency updates for security advisories: serde_json 1.0.151
   to 1.0.157, rustix 1.1.4 to 1.1.6, pin-project-lite 0.2.17 to
   0.2.19. No behaviour change from these.
@@ -30,10 +30,11 @@ versioned separately and are opaque, exact dispatch keys.
 ### Fixed
 
 - Refresh retries and eviction follow the owning process generation
-  across PID reuse, instead of chasing dead work or misattributing
-  it: retried scans no longer file loss for processes whose
-  generation provably ended. Past the exit-order bound the run reads
-  PARTIAL with a generic discovery skip instead of guessing.
+  across PID reuse: retried scans defer while their owning generation
+  can still be reached, and file loss once the owning generation is
+  proved to have ended; a reused PID no longer rescues the dead
+  generation's work. Past the exit-order bound the run reads PARTIAL
+  with a generic discovery skip instead of guessing.
 - A deferred provider attach that loses its process generation is
   re-armed and rescanned on the next pass instead of dropped, unless
   the exit already accounts for it.
@@ -41,7 +42,7 @@ versioned separately and are opaque, exact dispatch keys.
   restore, so interim refusals judge against the exits in hand.
 - Kernels without time namespaces compare clocks instead of reading
   unknown: absent time-namespace files mean one shared clock origin.
-  Unreadable time-namespace files now name the unreadable file on
+  Unreadable time-namespace files now name the unreadable cause on
   the owned-detail-refusal diagnostic instead of the generic kernel
   message.
 

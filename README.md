@@ -11,12 +11,11 @@ mechanisms, how fast, what errors": eBPF uprobes observe the providers already
 mapped by running processes, so there is no shim to install and no restart.
 
 > **Status: v0.8.0**, over v0.7.3: the code is reorganised into
-> smaller modules and files (the split itself changes no behaviour),
-> with clearer
-> wrap-tally and trace-mechanism wording, rare-path discovery and
-> attach fixes, and dependency updates for advisories. Commands,
-> options, JSON, schemas and exit codes are unchanged; capture-document
-> reasons keep the same vocabulary.
+> smaller modules and files (the reorganisation itself is not meant
+> to change behaviour), with clearer wrap-tally and trace-mechanism
+> wording, rare-path discovery and attach fixes, and dependency
+> updates for advisories. Capture-document reasons keep the same
+> vocabulary.
 > v0.7.3 answers "which application used which key, and how": per-key
 > tracking starts on `--system` without `--module`, inside the
 > documented Docker command.

@@ -15,12 +15,11 @@ when their tables can be acquired; probes attach by file offset. Saved inventory
 snapshots support offline comparison; detailed profiles support investigation.
 
 > **Status: v0.8.0**, over v0.7.3: the code is reorganised into
-> smaller modules and files (the split itself changes no behaviour),
-> with clearer
-> wrap-tally and trace-mechanism wording, rare-path discovery and
-> attach fixes, and dependency updates for advisories. Commands,
-> options, JSON, schemas and exit codes are unchanged; capture-document
-> reasons keep the same vocabulary.
+> smaller modules and files (the reorganisation itself is not meant
+> to change behaviour), with clearer wrap-tally and trace-mechanism
+> wording, rare-path discovery and attach fixes, and dependency
+> updates for advisories. Capture-document reasons keep the same
+> vocabulary.
 > v0.7.3 starts per-key tracking on `--system` without `--module`,
 > inside the documented Docker command. Read the
 > [known limitations](../CHANGELOG.md#known-limitations) and
@@ -66,7 +65,7 @@ recorded with the v0.7.2 release candidate binary
 staged at /tmp/p11scope on Ubuntu 26.04 (kernel 7.0.0-44-generic,
 `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window
 is shortened to 15 s here and the `--pid` target is a long-lived
-SoftHSM caller. The commands are unchanged in v0.8.0:
+SoftHSM caller. For example:
 
 ```sh
 sudo p11scope doctor

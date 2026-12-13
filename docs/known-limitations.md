@@ -379,7 +379,7 @@ limit, not as evidence of an ia32 live-canary pass.
 ### KI-28: With the p11-kit proxy, some `run` captures can show zero calls
 
 With the p11-kit proxy, some `run` captures can show zero calls.
-v0.7.1 behaves the same. A fix is planned after the 0.7.3 restructuring.
+v0.7.1 behaves the same. A fix is planned in 0.9.0.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
 

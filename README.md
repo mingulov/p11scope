@@ -11,10 +11,12 @@ mechanisms, how fast, what errors": eBPF uprobes observe the providers already
 mapped by running processes, so there is no shim to install and no restart.
 
 > **Status: v0.8.0**, over v0.7.3: the code is reorganised into
-> crates (the split itself changes no behaviour), with clearer
+> smaller modules and files (the split itself changes no behaviour),
+> with clearer
 > wrap-tally and trace-mechanism wording, rare-path discovery and
 > attach fixes, and dependency updates for advisories. Commands,
-> options, JSON, schemas, exit codes and reasons are unchanged.
+> options, JSON, schemas and exit codes are unchanged; capture-document
+> reasons keep the same vocabulary.
 > v0.7.3 answers "which application used which key, and how": per-key
 > tracking starts on `--system` without `--module`, inside the
 > documented Docker command.
@@ -26,17 +28,17 @@ mapped by running processes, so there is no shim to install and no restart.
 
 Get the bundles from the [Releases page](https://github.com/mingulov/p11scope/releases)
 (observer tarball, optional discovery helpers, DEB/RPM packages, source export).
-The 0.7.3 files are listed under the v0.7.3 release.
-For example, install **v0.7.3** after verifying its checksum:
+The 0.8.0 files are listed under the v0.8.0 release.
+For example, install **v0.8.0** after verifying its checksum:
 
 ```sh
 download_dir=$(mktemp -d /var/tmp/p11scope-install.XXXXXX)
 cd "$download_dir"
-curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.3/p11scope-0.7.3-x86_64-linux-musl.tar.gz
-curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.3/SHA256SUMS
+curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.8.0/p11scope-0.8.0-x86_64-linux-musl.tar.gz
+curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.8.0/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf p11scope-0.7.3-x86_64-linux-musl.tar.gz
-sudo install -m 0755 p11scope-0.7.3-x86_64-linux-musl/p11scope /usr/local/bin/p11scope
+tar -xzf p11scope-0.8.0-x86_64-linux-musl.tar.gz
+sudo install -m 0755 p11scope-0.8.0-x86_64-linux-musl/p11scope /usr/local/bin/p11scope
 p11scope --version
 sudo p11scope doctor
 ```
@@ -47,7 +49,7 @@ with no interim output; that is normal.)
 System packages, the discovery helper and local builds are in [Install](docs/install.md#install).
 To check a download before installing, see [Verify a download](docs/install.md#verify-a-download).
 Container: the release publishes `ghcr.io/mingulov/p11scope:latest`
-(`:0.7.3` pins the exact version).
+(`:0.8.0` pins the exact version).
 Run `doctor` through it ([privileges](deploy/k8s/README.md)):
 
 ```sh
@@ -95,7 +97,7 @@ and attached so later runs are counted. The first use itself stays a
 named miss. Pass `--prearm-module PATH` for a known provider file when
 first-run coverage matters.
 
-`doctor` reports host readiness (real captured output from the v0.8.0 candidate binary; rows and paths vary by host):
+`doctor` reports host readiness (illustrative output in the shape a candidate binary prints; rows and paths vary by host):
 
 ```
 Doctor: requested-lane checks passed.

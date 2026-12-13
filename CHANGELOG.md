@@ -16,12 +16,13 @@ versioned separately and are opaque, exact dispatch keys.
   `base key` on derive), so the family no longer reads as the
   wrapped key. Text reports only; JSON keeps `failed`.
 - Trace lines print mechanism names from the shared registry for
-  every registered id instead of bare hex (unknown ids stay hex),
-  matching what profile text already showed.
-- The code is reorganised into crates (the first move-only split);
-  the behaviour of the split itself is unchanged. Test tooling
-  (guard-sweep coverage of the release checks) and CI/test fixes
-  ride along invisibly.
+  every other registered id instead of bare hex (two ids already
+  had names; unknown ids stay hex), matching what profile text
+  already showed.
+- The code is reorganised into smaller modules and files (the first
+  move-only split); the behaviour of the split itself is unchanged.
+  Test tooling (guard-sweep coverage of the release checks) and
+  CI/test fixes ride along invisibly.
 - Dependency updates for security advisories: serde_json 1.0.151
   to 1.0.157, rustix 1.1.4 to 1.1.6, pin-project-lite 0.2.17 to
   0.2.19. No behaviour change from these.
@@ -30,13 +31,19 @@ versioned separately and are opaque, exact dispatch keys.
 
 - Refresh retries and eviction follow the owning process generation
   across PID reuse, instead of chasing dead work or misattributing
-  it: retried scans no longer file loss for processes that exited.
+  it: retried scans no longer file loss for processes whose
+  generation provably ended. Past the exit-order bound the run reads
+  PARTIAL with a generic discovery skip instead of guessing.
 - A deferred provider attach that loses its process generation is
-  re-armed and rescanned on the next pass instead of dropped.
+  re-armed and rescanned on the next pass instead of dropped, unless
+  the exit already accounts for it.
 - Pause/resume keeps exit-order bookkeeping across terminal-batch
   restore, so interim refusals judge against the exits in hand.
 - Kernels without time namespaces compare clocks instead of reading
   unknown: absent time-namespace files mean one shared clock origin.
+  Unreadable time-namespace files now name the unreadable file on
+  the owned-detail-refusal diagnostic instead of the generic kernel
+  message.
 
 ### Known limitations
 
@@ -46,9 +53,9 @@ versioned separately and are opaque, exact dispatch keys.
 - Every Chromium signing capture still reports the gap cause
   `discovery_truncated` and reads PARTIAL, idle or loaded (10/10
   idle; 10/10 and 5/5 loaded); Firefox runs without `--module`
-  report it in about 1 run in 8 under heavy CPU load, never idle.
+  report it in about 1 run in 8 under heavy CPU load, not seen idle.
   The gap is named and counts stay exact. See
-  [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.8.x.
+  [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.9.0.
 - The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
   not fixed above still apply.
 

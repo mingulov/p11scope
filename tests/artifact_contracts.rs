@@ -12070,7 +12070,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("## Known limitations in 0.7.2"),
         shape_is_table: false,
         index: 4,
-        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.x."],
+        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.9.0."],
         evidence: "KI-49 discovery truncated under load",
     },
     // CHANGELOG.md:11-11 [head]
@@ -15932,7 +15932,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "Since: measured in a new test shape; v0.7.1 was not tested in that shape. Planned fix: 0.8.0.",
+            "Since: measured in a new test shape; v0.7.1 was not tested in that shape. Planned fix: 0.9.0.",
         ],
         evidence: "KI-13 slow-VM admission",
     },
@@ -15987,7 +15987,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-17\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
+        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.9.0."],
         evidence: "KI-16 memory growth",
     },
     // docs/known-limitations.md:322-322 [anchor]
@@ -16070,7 +16070,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss counting is new in 0.7.2. Planned fix: 0.8.0 for the inventory half.",
+            "Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss counting is new in 0.7.2. Planned fix: 0.9.0 for the inventory half.",
         ],
         evidence: "99eecc392 stop-loss counted (KI-36 fix1 rewrite)",
     },
@@ -16127,7 +16127,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
+        parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.9.0."],
         evidence: "KI-37 diff fan-out",
     },
     // docs/known-limitations.md:445-445 [anchor]
@@ -16182,7 +16182,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.8.0.",
+            "Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.9.0.",
         ],
         evidence: "KI-38 cgroup fork PARTIAL",
     },
@@ -16254,7 +16254,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-40\"></a>"),
         shape_is_table: false,
         index: 4,
-        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
+        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.9.0."],
         evidence: "KI-39 early-exit PARTIAL",
     },
     // docs/known-limitations.md:452-452 [anchor]
@@ -16308,7 +16308,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-41\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new in v0.7.2. Planned fix: 0.8.0."],
+        parts: &["Since: new in v0.7.2. Planned fix: 0.9.0."],
         evidence: "KI-40 uncharged pin sweep",
     },
     // docs/known-limitations.md:474-474 [anchor]
@@ -16364,7 +16364,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-42\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: the binding refusal is new in v0.7.2. Planned fix: 0.8.0."],
+        parts: &["Since: the binding refusal is new in v0.7.2. Planned fix: 0.9.0."],
         evidence: "KI-41 time-namespace refusals",
     },
     // docs/known-limitations.md:481-481 [anchor]
@@ -16420,7 +16420,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-43\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new in v0.7.2. Planned fix: 0.8.0."],
+        parts: &["Since: new in v0.7.2. Planned fix: 0.9.0."],
         evidence: "KI-42 deferred re-arm PARTIAL",
     },
     // docs/known-limitations.md:488-488 [anchor]
@@ -16476,7 +16476,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-44\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: 0.1.0 behaves the same. Planned fix: 0.8.0."],
+        parts: &["Since: 0.1.0 behaves the same. Planned fix: 0.9.0."],
         evidence: "KI-43 refused first scan never rescanned",
     },
     // docs/known-limitations.md:470-470 [anchor]
@@ -16532,7 +16532,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-45\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: 0.2.0 behaves the same. Planned fix: 0.8.0."],
+        parts: &["Since: 0.2.0 behaves the same. Planned fix: 0.9.0."],
         evidence: "KI-44 late-arrival undercount",
     },
     // docs/known-limitations.md:477-477 [anchor]
@@ -16588,7 +16588,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-46\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.8.0."],
+        parts: &["Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.9.0."],
         evidence: "KI-45 metrics short-lived PARTIAL",
     },
     // docs/known-limitations.md:483-483 [anchor]
@@ -16645,7 +16645,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "Since: v0.7.1 behaves the same. Planned fix: 0.8.0 (the report will name why the proof was withheld).",
+            "Since: v0.7.1 behaves the same. Planned fix: 0.9.0 (the report will name why the proof was withheld).",
         ],
         evidence: "KI-46 prearm witness Keep",
     },
@@ -16703,7 +16703,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.8.0.",
+            "Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.9.0.",
         ],
         evidence: "KI-47 ambient burst PARTIAL",
     },
@@ -16758,7 +16758,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-30\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: v0.7.1 behaves the same. Planned fix: after the 0.7.3 restructuring."],
+        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.9.0."],
         evidence: "KI-28 owner zero-call wording",
     },
     // docs/known-limitations.md:335-335 [anchor]
@@ -16814,7 +16814,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-31\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new in v0.7.2. Planned fix: 0.8.0."],
+        parts: &["Since: new in v0.7.2. Planned fix: 0.9.0."],
         evidence: "KI-30 retire window",
     },
     // docs/known-limitations.md:362-362 [anchor]
@@ -16868,7 +16868,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-32\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: v0.7.1 behaves the same or worse. Planned fix: 0.8.0."],
+        parts: &["Since: v0.7.1 behaves the same or worse. Planned fix: 0.9.0."],
         evidence: "KI-31 churn-attach zero calls",
     },
     // docs/known-limitations.md:357-357 [anchor]
@@ -16922,7 +16922,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-33\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
+        parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.9.0."],
         evidence: "KI-32 caller overcount",
     },
     // docs/known-limitations.md:369-369 [anchor]
@@ -16976,7 +16976,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-34\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.8.0."],
+        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.9.0."],
         evidence: "KI-33 cgroup observation gaps",
     },
     // docs/known-limitations.md:379-379 [anchor]
@@ -17030,7 +17030,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-35\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.8.0."],
+        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.9.0."],
         evidence: "KI-34 exit settlement truncation",
     },
     // docs/known-limitations.md:1371-1371 [head]
@@ -17382,7 +17382,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 0,
         parts: &[
-            "> **Status: v0.8.0**, over v0.7.3: the code is reorganised into > crates (the split itself changes no behaviour), with clearer > wrap-tally and trace-mechanism wording, rare-path discovery and > attach fixes, and dependency updates for advisories. Commands, > options, JSON, schemas, exit codes and reasons are unchanged. > v0.7.3 starts per-key tracking on `--system` without `--module`, > inside the documented Docker command. Read the > [known limitations](../CHANGELOG.md#known-limitations) and > [known-limitations.md](known-limitations.md) before relying on a > capture. `--system` selects whole-machine scope; > [CHANGELOG.md](../CHANGELOG.md#qualification-of-this-release) records what > this release was qualified on.",
+            "> **Status: v0.8.0**, over v0.7.3: the code is reorganised into > smaller modules and files (the split itself changes no behaviour), > with clearer > wrap-tally and trace-mechanism wording, rare-path discovery and > attach fixes, and dependency updates for advisories. Commands, > options, JSON, schemas and exit codes are unchanged; capture-document > reasons keep the same vocabulary. > v0.7.3 starts per-key tracking on `--system` without `--module`, > inside the documented Docker command. Read the > [known limitations](../CHANGELOG.md#known-limitations) and > [known-limitations.md](known-limitations.md) before relying on a > capture. `--system` selects whole-machine scope; > [CHANGELOG.md](../CHANGELOG.md#qualification-of-this-release) records what > this release was qualified on.",
         ],
         evidence: "overview status quote",
     },
@@ -17828,7 +17828,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 0,
         parts: &[
-            "> **Status: v0.8.0**, over v0.7.3: the code is reorganised into > crates (the split itself changes no behaviour), with clearer > wrap-tally and trace-mechanism wording, rare-path discovery and > attach fixes, and dependency updates for advisories. Commands, > options, JSON, schemas, exit codes and reasons are unchanged. > v0.7.3 answers \"which application used which key, and how\": per-key > tracking starts on `--system` without `--module`, inside the > documented Docker command. > Read the [known limitations](CHANGELOG.md#known-limitations) before > relying on a capture; > [CHANGELOG.md](CHANGELOG.md#qualification-of-this-release) records what this release was qualified on.",
+            "> **Status: v0.8.0**, over v0.7.3: the code is reorganised into > smaller modules and files (the split itself changes no behaviour), > with clearer > wrap-tally and trace-mechanism wording, rare-path discovery and > attach fixes, and dependency updates for advisories. Commands, > options, JSON, schemas and exit codes are unchanged; capture-document > reasons keep the same vocabulary. > v0.7.3 answers \"which application used which key, and how\": per-key > tracking starts on `--system` without `--module`, inside the > documented Docker command. > Read the [known limitations](CHANGELOG.md#known-limitations) before > relying on a capture; > [CHANGELOG.md](CHANGELOG.md#qualification-of-this-release) records what this release was qualified on.",
         ],
         evidence: "README status block",
     },
@@ -17894,12 +17894,12 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         class: "R",
         file: "README.md",
         after: None,
-        start: "`doctor` reports host readiness (real captured output from the v0.8.0 candidate binary; rows and paths vary by host):",
+        start: "`doctor` reports host readiness (illustrative output in the shape a candidate binary prints; rows and paths vary by host):",
         end: Some("Rows vary by host; `run with -v for details` lists every check."),
         shape_is_table: false,
         index: 0,
         parts: &[
-            "`doctor` reports host readiness (real captured output from the v0.8.0 candidate binary; rows and paths vary by host):",
+            "`doctor` reports host readiness (illustrative output in the shape a candidate binary prints; rows and paths vary by host):",
         ],
         evidence: "README doctor sample (c12 candidate regen fix2)",
     },
@@ -17909,7 +17909,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         class: "R",
         file: "README.md",
         after: None,
-        start: "`doctor` reports host readiness (real captured output from the v0.8.0 candidate binary; rows and paths vary by host):",
+        start: "`doctor` reports host readiness (illustrative output in the shape a candidate binary prints; rows and paths vary by host):",
         end: Some("Rows vary by host; `run with -v for details` lists every check."),
         shape_is_table: false,
         index: 1,

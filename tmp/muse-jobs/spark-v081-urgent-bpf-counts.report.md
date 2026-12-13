@@ -830,3 +830,61 @@ equality on every other code section proves nothing else moved):
 - Python suites: no new or renamed suites (only table rows in
   existing suites); `run-python-suites.py --check` clean
   (254 suites covered: 203 runs here, 52 driven, 0 excluded).
+
+## Fix round 2
+
+CURATED 54af33018
+
+- Step 1 (controller 10:55 note): curated
+  `attach::inventory::activation::privileged_tests::info_stop_
+  scrubs_real_info_live_and_leaves_the_map_empty` in its own
+  commit — `tests/ignored-tests.json` site row (reason matches
+  the `#[ignore]` string), `DEFAULT_TESTS` in
+  `scripts/run-privileged-lib-tests.sh` at the runner position
+  after the INFO_START twin, `tests/privileged-campaign.json`
+  `default_floor` 299 → 300 with the cell at the matching
+  position, plus the regenerated `scripts/dev/class-closure-
+  table.md` (123 pure +3 line shifts, no other row touched).
+  Proof: `scripts/check-ignored-tests.py` green (414 sites
+  match; DEFAULT_TESTS=299) and
+  `test_privileged_tests_workflow.py` green via the runner
+  (173 tests, 132 s, shell sweep 6/6).
+
+- Step 2 (controller 07:50/08:20 notes): the exec-churn
+  wrong-count regression. The cell
+  `inventory::privileged_tests::privileged_native_lane_system_
+  exec_churn_lp64` demands `records >= 1.9 * execs` with no
+  counted loss; at tip `2d9a304e8` it failed 3/3 on fedora
+  (27030/23281/25052 records for ~20000 execs) and 1/1 on
+  sm1 (13896/19999) with `ring_loss=0, malformed=0`.
+  Controller base `19fb4534d` (my base plus test-only commits)
+  passes 3/3, so the delta is this lane. Cause, by code
+  inspection: at `2d9a304e8` the exit AND exec roots ran
+  `scrub_info_exit`, a loop of up to `endpoint_capacity`
+  `INFO_START.remove()` calls — and the native lane's
+  `USAGE_CONFIG` capacity is the default budget of 32768, so
+  every system-wide thread exit/exec (before scope gating)
+  burned ~32768 map deletes (~3 ms). At 1000 churn/s that
+  saturates CPUs; the ring drain starves in bursts and
+  `reserve_discovery()` fails, which `emit_lifecycle` drops
+  SILENTLY (`let Some ... else return`, no counter). Hence
+  missing records with zero counted loss, rate-dependent
+  (the 100/s phase passed) and CPU-dependent (12-CPU local
+  passes at 2.3x, 5-CPU fedora 1.2x, sm1 0.69x). The +393k
+  verifier-state blowup measured for that shape is the same
+  loop (32768 x ~12 states). No userspace changed, so the
+  counting side is identical — the loss is purely the
+  probe-cost/starvation mechanism.
+- On `f21e56552`/`934a77119`: NOT written to fix this cell.
+  Both predate my first sight of any controller note (fix1
+  READY missed them all); they replace the sweep with the
+  const-depth live-slot drain to fix the verifier blowup.
+  But they mechanically remove the O(32768) exit cost (drain
+  is O(7)), so the current head is expected to pass the cell
+  again. Proof: [PENDING: fedora 3/3 on current head].
+- Exact selector for the controller rerun (as in
+  `tmp/controller/rerun-cell.sh`):
+  `inventory::privileged_tests::privileged_native_lane_system_exec_churn_lp64`,
+  via `scripts/run-privileged-lib-tests.sh <bindir>/p11scope-lib
+  <outdir> <selector>` under `lane-run.sh shared bpf` with
+  `P11SCOPE_E2E_OBSERVER` / `P11SCOPE_DISCOVER_BIN` set.

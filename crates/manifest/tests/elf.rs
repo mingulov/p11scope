@@ -3325,3 +3325,55 @@ fn bounded_snapshot_marks_a_sectionless_prefix_partial() {
     );
     assert_eq!(snapshot.defined_symbol("C_GetFunctionList").unwrap(), None);
 }
+
+#[test]
+fn bounded_exports_writer_thread_racing_read_stays_bounded() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let d = tmp("elf-bounded-race");
+    let provider = cc_so(&d, "provider", provider_source());
+    // A writer thread hammers the length for the whole query; the
+    // exact interleaving is scheduling, but every outcome completes
+    // on bounded retention with a named gap or a sound proof.
+    let done = Arc::new(AtomicBool::new(false));
+    let iterations = Arc::new(AtomicUsize::new(0));
+    let writer = {
+        let done = Arc::clone(&done);
+        let iterations = Arc::clone(&iterations);
+        let handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&provider)
+            .unwrap();
+        std::thread::spawn(move || {
+            let mut big = false;
+            while !done.load(Ordering::Relaxed) {
+                big = !big;
+                let len = if big {
+                    50 * 1024 * 1024 * 1024
+                } else {
+                    51 * 1024 * 1024 * 1024
+                };
+                if handle.set_len(len).is_err() {
+                    break;
+                }
+                iterations.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+    };
+    let file = std::fs::File::open(&provider).unwrap();
+    let wanted = ["C_GetFunctionList"];
+    let outcome = exports_matching_bounded(&file, &wanted);
+    done.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(
+        iterations.load(Ordering::Relaxed) > 0,
+        "the writer armed the race"
+    );
+    match outcome {
+        Ok((exports, _)) => assert_eq!(exports.len(), 1, "a sound prefix proof finds the export"),
+        Err(error) => assert!(
+            error.contains("changed during read"),
+            "a torn read names itself: {error}"
+        ),
+    }
+}

@@ -28,7 +28,7 @@ use std::path::Path;
 use crate::elf::{
     ElfAbi, ExportWalk, MAX_BOUNDED_PROOF_BYTES, classified_object, classified_validated_object,
     exports_matching_in_object, exports_proof_within_prefix, function_starts_in_object,
-    read_capped_prefix, validated_segment_ranges,
+    read_table_bounds_with, validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
@@ -385,6 +385,10 @@ pub struct BoundedInspection {
     pub inspected: InspectedObject,
     pub exports_authoritative: bool,
     pub file_len: u64,
+    /// The read reached past the retention although the pre-read
+    /// length was within it: the file grew during the read, so the
+    /// retained prefix is a partial proof of a moving file.
+    pub grew: bool,
 }
 
 #[cfg(feature = "identify")]
@@ -400,6 +404,11 @@ impl BoundedInspection {
             return Some(format!(
                 "exports witness is incomplete for {file_len} bytes (fault past {retained} retained)",
                 file_len = self.file_len,
+            ));
+        }
+        if self.grew {
+            return Some(format!(
+                "prefix proof only: file grew past the {MAX_BOUNDED_PROOF_BYTES}-byte retention during the read; exports past it are unproven",
             ));
         }
         if retained < self.file_len {
@@ -419,20 +428,26 @@ impl BoundedInspection {
 /// [`inspect_file_with_reader_exporting`] that retains at most
 /// [`MAX_BOUNDED_PROOF_BYTES`], for callers that check untrusted
 /// files without their own byte budget (the file-learning drain,
-/// doctor): the bounds probe runs first, so over-cap tables and
-/// non-ELF files refuse with their named reasons before any large
-/// retention, and files past the retention are proven from their
-/// leading prefix with an unavailable identity (a prefix digest is
-/// not the file's identity). Complete files report the same identity
-/// the whole-file path would. Read errors keep their precedence over
-/// parse errors, exactly as on the whole-file path. Never a mapping,
-/// for the same reason as the whole-file path.
+/// doctor). No length comes from stat: one capped read takes
+/// `cap + 1`, so complete files prove whole and files past the
+/// retention — statically huge or grown mid-read — prove from the
+/// held prefix with an unavailable identity (a prefix digest is not
+/// the file's identity). A grown file names its growth in the gap.
+/// The single stat below feeds messages and segment validation only,
+/// never an allocation or loop bound. On the prefix path the bounds
+/// probe runs first, so over-cap tables and non-ELF files refuse with
+/// their named reasons before any large retention. Read errors keep
+/// their precedence over parse errors, exactly as on the whole-file
+/// path. Never a mapping, for the same reason as the whole-file path.
 #[cfg(feature = "identify")]
 pub fn inspect_file_with_reader_bounded(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
 ) -> Result<BoundedInspection, String> {
+    // Message/validation length only: the capped read below enforces
+    // the retention at the read call however the file moves, so this
+    // stat can neither raise the retention nor skip the proof.
     let metadata = file
         .metadata()
         .map_err(|error| format!("metadata failed: {error}"))?;
@@ -440,19 +455,31 @@ pub fn inspect_file_with_reader_bounded(
         return Err("not a regular file".into());
     }
     let file_len = metadata.len();
-    let complete = file_len <= MAX_BOUNDED_PROOF_BYTES;
-    let (data, digest) = if complete {
-        let (data, digest) = read_object_bytes_with(file, reader)?;
-        (data, Some(digest))
+    // The bounds probe runs first through the same reader, so
+    // over-cap tables and non-ELF files refuse with their named
+    // reasons before any large retention. It shares the parse gate,
+    // so its refusals agree with the parse path exactly.
+    let mut reader = reader;
+    let (bounds, _) = read_table_bounds_with(|bytes, offset| reader(file, bytes, offset), file_len);
+    bounds?;
+    let (data, digest, grew) =
+        match read_object_bytes_capped(file, reader, MAX_BOUNDED_PROOF_BYTES)? {
+            CappedRead::Complete { data, digest } => (data, Some(digest), false),
+            CappedRead::OverCap { prefix } => (prefix, None, file_len <= MAX_BOUNDED_PROOF_BYTES),
+        };
+    let complete = digest.is_some();
+    // Segments validate against the held bytes' length when complete
+    // (exact) and against the message length past the retention
+    // (best-effort under a racing file; either way the parser stays
+    // inside the retained bytes, so staleness only refuses or doubts,
+    // never proves beyond them).
+    let validation_len = if complete {
+        data.len() as u64
     } else {
-        (read_capped_prefix(file, reader, file_len)?, None)
+        file_len
     };
-    // Segments validate against the true file length: corrupt
-    // headers refuse exactly as on the whole-file path (identical
-    // when complete), while honest truncation past the retained
-    // prefix parses on.
     let (object, abi) = classified_object(&data)?;
-    let executable_ranges = validated_segment_ranges(&object, file_len)?;
+    let executable_ranges = validated_segment_ranges(&object, validation_len)?;
     let walk = if wanted.is_empty() {
         ExportWalk::default()
     } else {
@@ -464,14 +491,19 @@ pub fn inspect_file_with_reader_bounded(
         let sha256 = hex(&digest.expect("a complete read streams its digest"));
         identify_parsed_object(&object, &sha256)
     } else {
+        let note = if grew {
+            format!(
+                "prefix proof only: file grew past the {MAX_BOUNDED_PROOF_BYTES}-byte retention during the read; identity unproven"
+            )
+        } else {
+            format!("prefix proof only: {retained} of {file_len} bytes retained; identity unproven")
+        };
         ObjectIdentity {
             kind: IdentityKind::Unavailable,
             value: None,
             sha256: None,
             reusable: false,
-            note: Some(format!(
-                "prefix proof only: {retained} of {file_len} bytes retained; identity unproven"
-            )),
+            note: Some(note),
         }
     };
     Ok(BoundedInspection {
@@ -486,6 +518,7 @@ pub fn inspect_file_with_reader_bounded(
         },
         exports_authoritative,
         file_len,
+        grew,
     })
 }
 
@@ -494,6 +527,101 @@ pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String>
     let (data, _) =
         read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))?;
     Ok(data)
+}
+
+/// Outcome of a length-capped object read: either the complete
+/// bytes (EOF at or under the cap, with a pre/post pin agreeing the
+/// file did not change under the read) or the retained capped prefix
+/// (the read reached past the cap, so the file exceeds it or grew
+/// past it mid-read). The over-cap bytes carry no digest: capped
+/// bytes are not the file's identity.
+#[cfg(feature = "identify")]
+pub(crate) enum CappedRead {
+    Complete { data: Vec<u8>, digest: [u8; 32] },
+    OverCap { prefix: Vec<u8> },
+}
+
+/// Reads the object through `reader` with the byte bound enforced at
+/// the read call itself: at most `cap + 1` bytes are ever retained,
+/// and the `+1` only witnesses over-cap (it is not kept). No length
+/// comes from stat — the loop ends at EOF (`Ok(0)`), at a reader
+/// refusal, or past the cap — so a file that grows mid-read cannot
+/// grow the retention: growth surfaces as [`CappedRead::OverCap`],
+/// never as an unbounded `Vec`. A size/mtime/ctime pin taken before
+/// and after the read refuses torn reads by name; only pin-stable
+/// bytes earn a digest. Interrupted reads retry; short nonzero reads
+/// continue at the new offset; a reader reporting more than it was
+/// offered is clamped to what it was offered.
+#[cfg(feature = "identify")]
+pub(crate) fn read_object_bytes_capped(
+    file: &std::fs::File,
+    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    cap: u64,
+) -> Result<CappedRead, String> {
+    use std::os::unix::fs::MetadataExt as _;
+    // A capped read needs a real cap: u64::MAX would disable
+    // over-cap detection, so refuse it loudly rather than read
+    // unbounded.
+    debug_assert!(cap < u64::MAX, "a capped read needs a real cap");
+    let before = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?;
+    if !before.file_type().is_file() {
+        return Err("not a regular file".into());
+    }
+    let pin = (
+        before.len(),
+        before.mtime(),
+        before.mtime_nsec(),
+        before.ctime(),
+        before.ctime_nsec(),
+    );
+    let cap_len = usize::try_from(cap).unwrap_or(usize::MAX);
+    let mut digest = Sha256::new();
+    let mut data = Vec::new();
+    loop {
+        let done = data.len();
+        if done > cap_len {
+            data.truncate(cap_len);
+            return Ok(CappedRead::OverCap { prefix: data });
+        }
+        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
+        data.resize(done + want, 0);
+        let read = match reader(file, &mut data[done..], done as u64) {
+            Ok(read) => read.min(want),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                data.truncate(done);
+                continue;
+            }
+            Err(error) => {
+                data.truncate(done);
+                return Err(format!("read failed: {error}"));
+            }
+        };
+        if read == 0 {
+            data.truncate(done);
+            break;
+        }
+        data.truncate(done + read);
+        digest.update(&data[done..done + read]);
+    }
+    let after = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?;
+    if (
+        after.len(),
+        after.mtime(),
+        after.mtime_nsec(),
+        after.ctime(),
+        after.ctime_nsec(),
+    ) != pin
+    {
+        return Err("file changed during read; whole-file identity unproven".into());
+    }
+    Ok(CappedRead::Complete {
+        data,
+        digest: digest.finalize().into(),
+    })
 }
 
 /// Reads the whole object through `reader`, returning the bytes with
@@ -1202,6 +1330,36 @@ mod tests {
         std::fs::write(&path, "p11scope-self-mapping-probe:page-one").unwrap();
         let file = std::fs::File::open(&path).unwrap();
         (dir, file)
+    }
+
+    /// The capped read stops past the cap however the file moves:
+    /// a reader that extends the file to 50 GiB on its first call
+    /// still retains exactly the cap, and the over-cap outcome names
+    /// the growth instead of sizing from either stat.
+    #[test]
+    fn capped_read_stops_past_the_cap() {
+        use std::os::unix::fs::FileExt as _;
+        let (dir, _ro) = probe_tempfile("cap");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join("probed.so"))
+            .unwrap();
+        let grown = Cell::new(false);
+        let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+            if !grown.get() {
+                grown.set(true);
+                file.set_len(50 * 1024 * 1024 * 1024).unwrap();
+            }
+            file.read_at(bytes, offset)
+        };
+        match read_object_bytes_capped(&file, &mut reader, 1024 * 1024).unwrap() {
+            CappedRead::OverCap { prefix } => {
+                assert_eq!(prefix.len(), 1024 * 1024);
+                assert!(prefix.starts_with(b"p11scope-self-mapping-probe:page-one"));
+            }
+            CappedRead::Complete { .. } => panic!("a 50 GiB growth must not read complete"),
+        }
     }
 
     struct CountingBudget {

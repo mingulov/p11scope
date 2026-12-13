@@ -1072,16 +1072,24 @@ impl ElfSnapshot {
     }
 
     /// [`read`](Self::read) that retains at most
-    /// [`MAX_BOUNDED_PROOF_BYTES`]: files past it are proven from
-    /// their leading prefix. Returns the snapshot plus whether its
-    /// exports answers are authoritative (see
+    /// [`MAX_BOUNDED_PROOF_BYTES`]: no length comes from stat — one
+    /// capped read takes `cap + 1`, so complete files snapshot whole
+    /// and files past the retention (statically huge or grown
+    /// mid-read) snapshot from the held prefix. Returns the snapshot
+    /// plus whether its exports answers are authoritative (see
     /// [`exports_proof_within_prefix`]): a miss under `false` is
     /// unproven, never a negative, while found exports stay sound
-    /// positives from real bytes. Refusals (non-ELF, over-cap
-    /// tables, read failures) carry their named reasons. Never a
-    /// mapping.
+    /// positives from real bytes. Whole bytes still run the
+    /// verifier: a complete file without a section table (or without
+    /// `SHT_DYNSYM` under a `PT_DYNAMIC`) proves no negative either.
+    /// Refusals (non-ELF, over-cap tables, read failures) carry their
+    /// named reasons. Never a mapping.
     pub fn read_bounded(file: &std::fs::File) -> Result<(Self, bool), String> {
+        use crate::identity::CappedRead;
         use std::os::unix::fs::FileExt as _;
+        // Message/validation length only: the capped read below
+        // enforces the retention at the read call however the file
+        // moves.
         let metadata = file
             .metadata()
             .map_err(|error| format!("metadata failed: {error}"))?;
@@ -1089,20 +1097,24 @@ impl ElfSnapshot {
             return Err("not a regular file".into());
         }
         let file_len = metadata.len();
-        if file_len <= MAX_BOUNDED_PROOF_BYTES {
-            // Whole bytes still run the verifier: a complete file
-            // without a section table (or without `SHT_DYNSYM` under
-            // a `PT_DYNAMIC`) proves no negative either.
-            let snapshot = Self::read(file)?;
-            let authoritative = exports_proof_within_prefix(&snapshot.data);
-            return Ok((snapshot, authoritative));
-        }
-        let data = read_capped_prefix(
+        // The bounds probe runs first, so over-cap tables and
+        // non-ELF files refuse with their named reasons before any
+        // large retention. It shares the parse gate, so its refusals
+        // agree with the parse path exactly.
+        let (bounds, _) =
+            read_table_bounds_with(|bytes, offset| file.read_at(bytes, offset), file_len);
+        bounds?;
+        // The capped outcome — not any length — decides whole vs
+        // prefix: a file that grew to exactly the retention still
+        // proves from its prefix, never as whole bytes.
+        let snapshot = match crate::identity::read_object_bytes_capped(
             file,
             |file, bytes, offset| file.read_at(bytes, offset),
-            file_len,
-        )?;
-        let snapshot = Self::from_prefix(data, file_len)?;
+            MAX_BOUNDED_PROOF_BYTES,
+        )? {
+            CappedRead::Complete { data, .. } => Self::from_data(data)?,
+            CappedRead::OverCap { prefix } => Self::from_prefix(prefix, file_len)?,
+        };
         let authoritative = exports_proof_within_prefix(&snapshot.data);
         Ok((snapshot, authoritative))
     }
@@ -1710,59 +1722,6 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     } else {
         !has_dynamic_segment
     }
-}
-
-/// Read the leading `[0, min(file_len, MAX_BOUNDED_PROOF_BYTES))`
-/// prefix of `file` for a bounded proof. The bounds probe runs first
-/// through the same reader, so over-cap tables and non-ELF files
-/// refuse with their named reasons before any large retention; past
-/// the probe the retention is one bounded read in 1 MiB chunks.
-/// Short reads loop; a clean EOF before the retention ends is a
-/// short-read error (the length moved under the read), and any read
-/// failure propagates. Never a mapping.
-#[cfg(feature = "identify")]
-pub(crate) fn read_capped_prefix(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    file_len: u64,
-) -> Result<Vec<u8>, String> {
-    let mut reader = reader;
-    let (bounds, _) = read_table_bounds_with(|bytes, offset| reader(file, bytes, offset), file_len);
-    bounds?;
-    let retain = file_len.min(MAX_BOUNDED_PROOF_BYTES);
-    let Ok(retain_usize) = usize::try_from(retain) else {
-        return Err("bounded retention does not fit usize".to_string());
-    };
-    let mut data = Vec::new();
-    data.try_reserve(retain_usize)
-        .map_err(|error| format!("cannot retain {retain} bytes for a bounded proof: {error}"))?;
-    let mut done = 0usize;
-    while done < retain_usize {
-        let want = (retain_usize - done).min(1024 * 1024);
-        data.resize(done + want, 0);
-        let mut at = done;
-        loop {
-            match reader(file, &mut data[at..done + want], at as u64) {
-                Ok(0) => {
-                    data.truncate(done);
-                    return Err(format!("short read: {done} of {retain} bytes"));
-                }
-                Ok(read) => {
-                    at += read;
-                    if at == done + want {
-                        break;
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(error) => {
-                    data.truncate(done);
-                    return Err(format!("read failed: {error}"));
-                }
-            }
-        }
-        done += want;
-    }
-    Ok(data)
 }
 
 /// File offsets of proven function entries: every `STT_FUNC` definition in

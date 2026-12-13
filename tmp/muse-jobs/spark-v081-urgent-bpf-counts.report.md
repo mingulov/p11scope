@@ -881,7 +881,14 @@ CURATED 54af33018
   const-depth live-slot drain to fix the verifier blowup.
   But they mechanically remove the O(32768) exit cost (drain
   is O(7)), so the current head is expected to pass the cell
-  again. Proof: [PENDING: fedora 3/3 on current head].
+  again. Proof: fedora 3/3 PASS on head `0500d8eee` via
+  `tmp/controller/rerun-cell.sh` (evidence
+  `tmp/muse-jobs/evidence/rerun-privileged_native_lane_system_
+  exec_churn_lp64-1635/`), exact counts 40032/40033/40033
+  lifecycle records for 20000 execs (2.000x, zero loss) —
+  against 27030/23281/25052 at `2d9a304e8`. Local twin also
+  passes (2.5x under load1=22). No count loosened; the bar
+  is unchanged. Task dir cleaned on fedora.
 - Exact selector for the controller rerun (as in
   `tmp/controller/rerun-cell.sh`):
   `inventory::privileged_tests::privileged_native_lane_system_exec_churn_lp64`,

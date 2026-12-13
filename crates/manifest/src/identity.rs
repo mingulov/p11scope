@@ -470,9 +470,9 @@ impl BoundedInspection {
 /// held prefix with an unavailable identity (a prefix digest is not
 /// the file's identity). A grown file names its growth in the gap.
 /// The single stat below feeds messages and segment validation only,
-/// never an allocation or loop bound. On the prefix path the bounds
-/// probe runs first, so over-cap tables and non-ELF files refuse with
-/// their named reasons before any large retention. Read errors keep
+/// never an allocation or loop bound. The bounds probe runs before
+/// any large retention on both arms, so over-cap tables and non-ELF
+/// files refuse with their named reasons first. Read errors keep
 /// their precedence over parse errors, exactly as on the whole-file
 /// path. Never a mapping, for the same reason as the whole-file path.
 /// An unproven over-cap prefix — tables past the retention, like a

@@ -5091,6 +5091,42 @@ mod tests {
     /// Point `bytes`' `PT_INTERP` at `target`: the path must fit, and
     /// the length shrinks to it (a shorter path over a longer field
     /// would read as an embedded NUL, which the parser refuses).
+    /// A short home for the redirected loader: the test's own temp
+    /// dir when a short name there fits the interpreter field, else
+    /// `/tmp` — the field's fixed length sets the budget, not the
+    /// test, so the fallback stays documented and narrow. Callers
+    /// remove the file when done.
+    fn redirected_loader_path(
+        dir: &std::path::Path,
+        tag: &str,
+        interp_len: usize,
+    ) -> std::path::PathBuf {
+        let name = format!("l{tag}{}.so", std::process::id());
+        let preferred = dir.join(&name);
+        if preferred.to_string_lossy().len() < interp_len {
+            preferred
+        } else {
+            std::path::PathBuf::from("/tmp").join(name)
+        }
+    }
+
+    #[test]
+    fn redirected_loader_path_prefers_the_provided_dir() {
+        let dir = tempfile::tempdir().expect("a fixture directory");
+        let roomy = redirected_loader_path(dir.path(), "t", 4096);
+        assert_eq!(
+            roomy.parent(),
+            Some(dir.path()),
+            "a fitting field keeps the provided dir: {roomy:?}"
+        );
+        let tight = redirected_loader_path(dir.path(), "t", 10);
+        assert_eq!(
+            tight.parent(),
+            Some(std::path::Path::new("/tmp")),
+            "an over-long field falls back to /tmp: {tight:?}"
+        );
+    }
+
     fn redirect_interp(bytes: &mut [u8], target: &str) {
         let (_, off, len, entry) = interp_path_of(bytes);
         assert!(
@@ -5125,17 +5161,17 @@ mod tests {
                 .success()
         );
         let bytes = std::fs::read(&exe).unwrap();
-        let (interp, _, _, _) = interp_path_of(&bytes);
-        // The redirected loader lives at a short /tmp path (read,
-        // never executed) so it fits any host interpreter field.
-        let redirected = format!("/tmp/l{}.so", std::process::id());
+        let (interp, _, interp_len, _) = interp_path_of(&bytes);
+        // The redirected loader lives at a short path (read, never
+        // executed) so it fits any host interpreter field.
+        let redirected = redirected_loader_path(dir.path(), "", interp_len);
         let mut loader = std::fs::read(&interp).expect("the system loader reads");
         loader[40..48].copy_from_slice(&0u64.to_le_bytes());
         loader[60..62].copy_from_slice(&0u16.to_le_bytes());
         loader[62..64].copy_from_slice(&0u16.to_le_bytes());
         std::fs::write(&redirected, &loader).unwrap();
         let mut patched = bytes.clone();
-        redirect_interp(&mut patched, &redirected);
+        redirect_interp(&mut patched, &redirected.to_string_lossy());
         let patched_exe = dir.path().join("hello-patched");
         std::fs::write(&patched_exe, &patched).unwrap();
 
@@ -5190,8 +5226,8 @@ mod tests {
         );
 
         // The loader grown sparse behind a redirected interpreter.
-        let (interp, _, _, _) = interp_path_of(&bytes);
-        let redirected = format!("/tmp/lg{}.so", std::process::id());
+        let (interp, _, interp_len, _) = interp_path_of(&bytes);
+        let redirected = redirected_loader_path(dir.path(), "g", interp_len);
         let loader = std::fs::read(&interp).expect("the system loader reads");
         std::fs::write(&redirected, &loader).unwrap();
         let file = std::fs::OpenOptions::new()
@@ -5202,7 +5238,7 @@ mod tests {
         file.set_len(FIFTY_GIB).unwrap();
         drop(file);
         let mut patched = bytes.clone();
-        redirect_interp(&mut patched, &redirected);
+        redirect_interp(&mut patched, &redirected.to_string_lossy());
         let patched_exe = dir.path().join("hello-loader-grown");
         std::fs::write(&patched_exe, &patched).unwrap();
         assert_eq!(

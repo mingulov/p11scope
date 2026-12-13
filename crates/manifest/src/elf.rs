@@ -58,6 +58,13 @@ pub const MAX_EXPORT_MATCHES: usize = 4096;
 /// tables before the walk spends unbounded time in them.
 pub const MAX_DYNAMIC_ENTRIES_SCANNED: usize = 65_536;
 
+/// Bound on GNU hash chain entries the section/dynamic agreement
+/// walks to establish the runtime symbol count: 2^20 symbols (4 MiB
+/// of chain). Real chains are thousands; the walk reads 4 bytes per
+/// entry and allocates nothing, so the cap only bounds time — past
+/// it the extent is unproven and the answer doubts, fail-closed.
+pub const MAX_HASH_CHAIN_SYMBOLS: usize = 1 << 20;
+
 /// Bound on DT_NEEDED entries any object reports: 4096 names. Real
 /// objects need dozens (64 max over 6,356 system ELFs, in
 /// libwebkit), so the cap refuses only crafted floods.
@@ -1561,6 +1568,219 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
     }
 }
 
+/// Symbol count from a SysV hash table: the `nchain` word after
+/// `nbucket`, inside the hash section's end. Pure arithmetic over 8
+/// fetched bytes — no allocation, so no cap: an absurd count simply
+/// outgrows every span and the agreement doubts.
+fn sysv_hash_symbol_count(
+    hash_off: u64,
+    hash_end: u64,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+) -> Option<u64> {
+    if hash_off.checked_add(8)? > hash_end {
+        return None;
+    }
+    let header = read_at(hash_off, 8)?;
+    if header.len() < 8 {
+        return None;
+    }
+    Some(u32::from_le_bytes(header[4..8].try_into().unwrap()) as u64)
+}
+
+/// Symbol count from a GNU hash table: the chain past the bloom and
+/// buckets runs from `symoffset` to the first word with the low bit
+/// set, so the table holds that many symbols plus the skipped head.
+/// The walk stays inside the hash section's end and reads 4 bytes
+/// per entry, allocating nothing; past [`MAX_HASH_CHAIN_SYMBOLS`]
+/// the extent is unproven. An empty chain region (the section ends
+/// where the chain would start) counts exactly `symoffset`: the
+/// linker sized the section, so no chain words means no symbols past
+/// the head — and the loader, reading the same bytes, agrees. A
+/// chain that runs past the section end instead is truncated, never
+/// a count.
+fn gnu_hash_symbol_count(
+    hash_off: u64,
+    hash_end: u64,
+    class64: bool,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+) -> Option<u64> {
+    if hash_off.checked_add(16)? > hash_end {
+        return None;
+    }
+    let header = read_at(hash_off, 16)?;
+    if header.len() < 16 {
+        return None;
+    }
+    let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+    let (nbuckets, symoffset, bloom_size) = (word(0), word(4), word(8));
+    let bloom_word = if class64 { 8u64 } else { 4u64 };
+    let chain_off = hash_off
+        .checked_add(16)?
+        .checked_add((bloom_size as u64).checked_mul(bloom_word)?)?
+        .checked_add((nbuckets as u64).checked_mul(4)?)?;
+    let mut index = symoffset as u64;
+    loop {
+        let walked = index.checked_sub(symoffset as u64)?;
+        if walked >= MAX_HASH_CHAIN_SYMBOLS as u64 {
+            return None;
+        }
+        let at = chain_off.checked_add(walked.checked_mul(4)?)?;
+        if at.checked_add(4)? > hash_end {
+            // The section ends here: an untouched chain region is
+            // empty (nothing past the head), a touched one is cut.
+            return if walked == 0 { Some(index) } else { None };
+        }
+        let entry = read_at(at, 4)?;
+        if entry.len() < 4 {
+            return None;
+        }
+        index += 1;
+        if u32::from_le_bytes(entry[0..4].try_into().unwrap()) & 1 == 1 {
+            return Some(index);
+        }
+    }
+}
+
+/// Whether the section view and the dynamic-segment view of the
+/// dynamic symbols are the same table: the section-driven walk sees
+/// every symbol the loader could resolve, so its miss is a certain
+/// negative. `loads` are the `PT_LOAD` `(vaddr, file_off, filesz)`
+/// triples for address translation, `dynsym_span`/`strtab_span` the
+/// section file ranges, `dynamic` the `PT_DYNAMIC` array bytes,
+/// `hash_span`/`gnu_span` the hash section ranges (each hash table
+/// must start its section exactly, and the count stays inside the
+/// section's end), and `read_at` fetches hash bytes by file offset
+/// (a slice for retained bytes, positioned reads for scattered ones
+/// — the agreement logic is identical either way).
+///
+/// Every check fail-doubts: the dynamic array must terminate in
+/// `DT_NULL` inside the scan cap with `DT_SYMTAB`/`DT_STRTAB`/
+/// `DT_STRSZ` present, both addresses must translate inside a load,
+/// both starts must equal the section starts exactly, the loader's
+/// string range must fit the section strings, the symbol stride must
+/// match the class, and the hash-established runtime extent (SysV
+/// `nchain`, else the GNU chain walk) must fit the section symbols.
+/// An empty or truncated section table over a live runtime table —
+/// the decoy shape — therefore doubts instead of clearing. No
+/// allocation scales with file content: the entry scan and the chain
+/// walk are capped counts over fetched bytes.
+pub(crate) fn dynamic_symbol_views_agree(
+    loads: &[(u64, u64, u64)],
+    dynsym_span: (u64, u64),
+    strtab_span: (u64, u64),
+    dynamic: &[u8],
+    hash_span: Option<(u64, u64)>,
+    gnu_span: Option<(u64, u64)>,
+    class64: bool,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+) -> bool {
+    let entry_size = if class64 { 16usize } else { 8usize };
+    let stride = if class64 { 24u64 } else { 16u64 };
+    let mut symtab = None;
+    let mut strtab = None;
+    let mut strsz = None;
+    let mut hash = None;
+    let mut gnu_hash = None;
+    let mut syment = None;
+    let mut saw_null = false;
+    for index in 0..MAX_DYNAMIC_ENTRIES_SCANNED {
+        let Some(entry) = dynamic.get(index * entry_size..(index + 1) * entry_size) else {
+            break;
+        };
+        let (tag, value) = if class64 {
+            (
+                i64::from_le_bytes(entry[0..8].try_into().unwrap()),
+                u64::from_le_bytes(entry[8..16].try_into().unwrap()),
+            )
+        } else {
+            (
+                i32::from_le_bytes(entry[0..4].try_into().unwrap()) as i64,
+                u32::from_le_bytes(entry[4..8].try_into().unwrap()) as u64,
+            )
+        };
+        if tag == 0 {
+            saw_null = true;
+            break;
+        }
+        match tag {
+            t if t == elf::DT_SYMTAB => symtab = Some(value),
+            t if t == elf::DT_STRTAB => strtab = Some(value),
+            t if t == elf::DT_STRSZ => strsz = Some(value),
+            t if t == elf::DT_HASH => hash = Some(value),
+            t if t == elf::DT_GNU_HASH => gnu_hash = Some(value),
+            t if t == elf::DT_SYMENT => syment = Some(value),
+            _ => {}
+        }
+    }
+    if !saw_null {
+        return false;
+    }
+    let (Some(symtab), Some(strtab), Some(strsz)) = (symtab, strtab, strsz) else {
+        return false;
+    };
+    let translate = |addr: u64| {
+        loads.iter().find_map(|(vaddr, off, filesz)| {
+            addr.checked_sub(*vaddr)
+                .filter(|relative| *relative < *filesz)
+                .and_then(|relative| off.checked_add(relative))
+        })
+    };
+    let (Some(symtab_off), Some(strtab_off)) = (translate(symtab), translate(strtab)) else {
+        return false;
+    };
+    if symtab_off != dynsym_span.0 || strtab_off != strtab_span.0 {
+        return false;
+    }
+    let Some(strtab_end) = strtab_off.checked_add(strsz) else {
+        return false;
+    };
+    let Some(section_strtab_end) = strtab_span.0.checked_add(strtab_span.1) else {
+        return false;
+    };
+    if strtab_end > section_strtab_end {
+        return false;
+    }
+    if syment.is_some_and(|syment| syment != stride) {
+        return false;
+    }
+    let count = if let Some(hash) = hash {
+        let (Some(span), Some(hash_off)) = (hash_span, translate(hash)) else {
+            return false;
+        };
+        if hash_off != span.0 {
+            return false;
+        }
+        let Some(hash_end) = span.0.checked_add(span.1) else {
+            return false;
+        };
+        sysv_hash_symbol_count(hash_off, hash_end, read_at)
+    } else if let Some(gnu_hash) = gnu_hash {
+        let (Some(span), Some(hash_off)) = (gnu_span, translate(gnu_hash)) else {
+            return false;
+        };
+        if hash_off != span.0 {
+            return false;
+        }
+        let Some(hash_end) = span.0.checked_add(span.1) else {
+            return false;
+        };
+        gnu_hash_symbol_count(hash_off, hash_end, class64, read_at)
+    } else {
+        return false;
+    };
+    let Some(count) = count else {
+        return false;
+    };
+    let Some(runtime_end) = symtab_off.checked_add(count.checked_mul(stride).unwrap_or(u64::MAX))
+    else {
+        return false;
+    };
+    let Some(section_end) = dynsym_span.0.checked_add(dynsym_span.1) else {
+        return false;
+    };
+    runtime_end <= section_end
+}
+
 /// Whether an exports answer parsed from `data` (a retained prefix,
 /// or whole bytes) is authoritative: every byte the symbol walks
 /// could touch is inside `data`, and no symbols hide where the
@@ -1570,16 +1790,20 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
 /// headers, the section table, the symbol tables, and their linked
 /// string tables eagerly, so a successful parse over a prefix means
 /// every exports-relevant byte landed inside it (tables past the
-/// prefix fail the parse instead). What the parse cannot prove is
-/// the second half: `object` finds symbols through section headers
-/// only, so a file without `SHT_DYNSYM` that still carries a
-/// `PT_DYNAMIC` segment may export names the walk never sees. Those
-/// shapes — plus corrupt headers — report false: found exports stay
-/// sound positives (real bytes never fabricate a name), but a miss
-/// is unproven, never a negative. A sectionless file without a
-/// dynamic segment reports true: no dynamic segment means no dynamic
-/// exports by construction, so the empty walk is a certain negative
-/// (the defined-symbol walk answers separately — see
+/// prefix fail the parse instead). The second half is proven by
+/// agreement (see [`dynamic_symbol_views_agree`]): `object` finds
+/// symbols through section headers only, so when a `PT_DYNAMIC`
+/// segment is present the section starts must equal the translated
+/// dynamic addresses exactly and the hash-established runtime extent
+/// must fit the section spans — an empty or truncated section table
+/// over a live runtime table doubts. A file without `SHT_DYNSYM`
+/// that still carries a `PT_DYNAMIC` segment, and corrupt headers,
+/// report false: found exports stay sound positives (real bytes
+/// never fabricate a name), but a miss is unproven, never a
+/// negative. A sectionless file without a dynamic segment reports
+/// true: no dynamic segment means no dynamic exports by
+/// construction, so the empty walk is a certain negative (the
+/// defined-symbol walk answers separately — see
 /// [`symbol_file_offset_bounded`]). No I/O.
 pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<u64> {
@@ -1680,10 +1904,51 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     if ph_end > data.len() as u64 {
         return false;
     }
-    let has_dynamic_segment = (0..phnum).any(|index| {
+    // Program field offsets are class-shaped (the 32-bit header
+    // orders offset before flags, the 64-bit one after).
+    let (o_p_offset, o_p_vaddr, o_p_filesz) = if wide {
+        (8usize, 16usize, 32usize)
+    } else {
+        (4usize, 8usize, 16usize)
+    };
+    let phdr_field = |at: usize, field: usize| -> Option<u64> {
+        let bytes = data.get(at + field..at + field + layout.w_size)?;
+        let mut padded = [0u8; 8];
+        padded[..layout.w_size].copy_from_slice(bytes);
+        Some(u64::from_le_bytes(padded))
+    };
+    let mut loads = Vec::new();
+    let mut dynamic_range = None;
+    let mut has_dynamic_segment = false;
+    for index in 0..phnum {
         let at = phoff as usize + index * phdr;
-        data.get(at..at + 4) == Some(elf::PT_DYNAMIC.to_le_bytes().as_slice())
-    });
+        let Some(tag) = data
+            .get(at..at + 4)
+            .map(|tag| u32::from_le_bytes(tag.try_into().unwrap()))
+        else {
+            return false;
+        };
+        if tag == elf::PT_LOAD {
+            let (Some(offset), Some(vaddr), Some(filesz)) = (
+                phdr_field(at, o_p_offset),
+                phdr_field(at, o_p_vaddr),
+                phdr_field(at, o_p_filesz),
+            ) else {
+                return false;
+            };
+            loads.push((vaddr, offset, filesz));
+        } else if tag == elf::PT_DYNAMIC {
+            has_dynamic_segment = true;
+            if dynamic_range.is_none() {
+                let (Some(offset), Some(filesz)) =
+                    (phdr_field(at, o_p_offset), phdr_field(at, o_p_filesz))
+                else {
+                    return false;
+                };
+                dynamic_range = Some((offset, filesz));
+            }
+        }
+    }
     // No section table: a dynamic segment may carry exports the
     // section-driven walk never sees, so the miss is unproven. A
     // file without a dynamic segment has no dynamic exports by
@@ -1723,16 +1988,35 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
         let end = off.checked_add(len)?;
         (end <= data.len() as u64).then_some((off, len))
     };
-    let mut found_dynsym = false;
+    let mut found_dynsym = None;
+    let mut hash_span = None;
+    let mut gnu_span = None;
     for index in 0..shnum {
         let at = shoff + index.saturating_mul(layout.shdr);
         let Some(entry) = data.get(at..at + layout.shdr) else {
             return false;
         };
-        if u32::from_le_bytes(entry[4..8].try_into().unwrap()) != elf::SHT_DYNSYM {
+        let section_type = u32::from_le_bytes(entry[4..8].try_into().unwrap());
+        // The hash tables bound the runtime extent check: the first
+        // of each kind wins, like the symbol table below.
+        if section_type == elf::SHT_HASH && hash_span.is_none() {
+            let Some(span) = section_span(entry) else {
+                return false;
+            };
+            hash_span = Some(span);
             continue;
         }
-        let Some(_) = section_span(entry) else {
+        if section_type == elf::SHT_GNU_HASH && gnu_span.is_none() {
+            let Some(span) = section_span(entry) else {
+                return false;
+            };
+            gnu_span = Some(span);
+            continue;
+        }
+        if section_type != elf::SHT_DYNSYM || found_dynsym.is_some() {
+            continue;
+        }
+        let Some(dynsym_span) = section_span(entry) else {
             return false;
         };
         let link = u32::from_le_bytes(entry[o_link..o_link + 4].try_into().unwrap()) as usize;
@@ -1743,17 +2027,51 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
         let Some(linked) = data.get(linked..linked + layout.shdr) else {
             return false;
         };
-        let Some(_) = section_span(linked) else {
+        let Some(strtab_span) = section_span(linked) else {
             return false;
         };
-        found_dynsym = true;
-        break;
+        found_dynsym = Some((dynsym_span, strtab_span));
     }
     // The first dynamic symbol table and its strings are inside the
     // data exactly when the walk's bytes are; without one, a dynamic
     // segment may still carry exports the section-driven walk misses.
-    if found_dynsym {
-        true
+    // With one, the section view must agree with the dynamic segment
+    // view (same starts, loader ranges inside the section spans, the
+    // hash-established runtime extent covered): an empty or
+    // truncated section table over a live runtime table doubts.
+    if let Some((dynsym_span, strtab_span)) = found_dynsym {
+        if !has_dynamic_segment {
+            return true;
+        }
+        let Some((dyn_off, dyn_filesz)) = dynamic_range else {
+            return false;
+        };
+        let Ok(dyn_off) = usize::try_from(dyn_off) else {
+            return false;
+        };
+        let Ok(dyn_filesz) = usize::try_from(dyn_filesz) else {
+            return false;
+        };
+        let Some(dyn_end) = dyn_off.checked_add(dyn_filesz) else {
+            return false;
+        };
+        let Some(dynamic) = data.get(dyn_off..dyn_end) else {
+            return false;
+        };
+        dynamic_symbol_views_agree(
+            &loads,
+            dynsym_span,
+            strtab_span,
+            dynamic,
+            hash_span,
+            gnu_span,
+            wide,
+            &|off, len| {
+                let at = usize::try_from(off).ok()?;
+                let end = at.checked_add(len)?;
+                data.get(at..end).map(<[u8]>::to_vec)
+            },
+        )
     } else {
         !has_dynamic_segment
     }
@@ -2271,4 +2589,294 @@ pub fn entry_file_offset(file: &std::fs::File) -> Result<Option<u64>, String> {
     let (snapshot, _) = ElfSnapshot::read_bounded(file)?;
     let object = parse(&snapshot.data)?;
     Ok(file_offset(&object, object.entry()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dyn64(entries: &[(i64, u64)]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (tag, value) in entries {
+            bytes.extend_from_slice(&tag.to_le_bytes());
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn dyn32(entries: &[(i64, u64)]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (tag, value) in entries {
+            bytes.extend_from_slice(&(*tag as i32).to_le_bytes());
+            bytes.extend_from_slice(&(*value as u32).to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn sysv_hash_count_is_the_nchain_word() {
+        let read_at = |off: u64, len: usize| {
+            let table = [3u32.to_le_bytes(), 7u32.to_le_bytes()].concat();
+            table
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(sysv_hash_symbol_count(0, 8, &read_at), Some(7));
+        assert_eq!(sysv_hash_symbol_count(4, 12, &read_at), None);
+        assert_eq!(sysv_hash_symbol_count(0, 4, &read_at), None);
+    }
+
+    #[test]
+    fn gnu_hash_count_runs_the_chain_to_its_low_bit() {
+        // nbuckets=1, symoffset=1, bloom_size=1: 16 header + 8 bloom
+        // + 4 bucket, then chain words 0x0 (continue) and 0x1 (stop)
+        // covering symbols [0, 3).
+        let mut table = vec![0u8; 16 + 8 + 4 + 8];
+        table[0..4].copy_from_slice(&1u32.to_le_bytes());
+        table[4..8].copy_from_slice(&1u32.to_le_bytes());
+        table[8..12].copy_from_slice(&1u32.to_le_bytes());
+        table[28..32].copy_from_slice(&0u32.to_le_bytes());
+        table[32..36].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            table
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(gnu_hash_symbol_count(0, 36, true, &read_at), Some(3));
+        // A chain cut mid-walk by the section end is not a count.
+        assert_eq!(gnu_hash_symbol_count(0, 32, true, &read_at), None);
+        // An endless zero chain stops at the cap instead of walking
+        // forever; a short table stops at its end.
+        let zeros = |_: u64, len: usize| Some(vec![0u8; len]);
+        assert_eq!(gnu_hash_symbol_count(0, u64::MAX, true, &zeros), None);
+        let short = |_: u64, _: usize| Some(vec![0u8; 2]);
+        assert_eq!(gnu_hash_symbol_count(0, 36, true, &short), None);
+        // An empty chain region (the section ends where the chain
+        // would start) counts exactly the head: nothing past it.
+        let mut empty = vec![0u8; 16 + 8 + 4];
+        empty[0..4].copy_from_slice(&1u32.to_le_bytes());
+        empty[4..8].copy_from_slice(&5u32.to_le_bytes());
+        empty[8..12].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            empty
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(gnu_hash_symbol_count(0, 28, true, &read_at), Some(5));
+    }
+
+    #[test]
+    fn section_and_dynamic_views_agree_on_matching_tables() {
+        let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+        let dynamic = dyn64(&[
+            (elf::DT_SYMTAB, 0x401_000),
+            (elf::DT_STRTAB, 0x402_000),
+            (elf::DT_STRSZ, 0x300),
+            (elf::DT_HASH, 0x403_000),
+            (elf::DT_SYMENT, 24),
+            (0, 0),
+        ]);
+        // SysV nchain=8 covers 8 symbols; the section span covers 8+.
+        let read_at = |off: u64, len: usize| {
+            let table = [1u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
+            let base = off.checked_sub(0x3000)?;
+            table
+                .get(base as usize..base as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert!(dynamic_symbol_views_agree(
+            &loads,
+            (0x1000, 0x200),
+            (0x2000, 0x300),
+            &dynamic,
+            Some((0x3000, 8)),
+            None,
+            true,
+            &read_at,
+        ));
+    }
+
+    #[test]
+    fn agreement_doubts_every_mismatch_shape() {
+        let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+        let table = [1u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
+        let read_at = |off: u64, len: usize| {
+            let base = off.checked_sub(0x3000)?;
+            table
+                .get(base as usize..base as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        let dynamic = dyn64(&[
+            (elf::DT_SYMTAB, 0x401_000),
+            (elf::DT_STRTAB, 0x402_000),
+            (elf::DT_STRSZ, 0x300),
+            (elf::DT_HASH, 0x403_000),
+            (elf::DT_SYMENT, 24),
+            (0, 0),
+        ]);
+        // Empty section table over a live runtime table: the decoy.
+        assert!(!dynamic_symbol_views_agree(
+            &loads,
+            (0x1000, 0),
+            (0x2000, 0x300),
+            &dynamic,
+            Some((0x3000, 8)),
+            None,
+            true,
+            &read_at,
+        ));
+        // Truncated to one entry while the runtime holds eight.
+        assert!(!dynamic_symbol_views_agree(
+            &loads,
+            (0x1000, 24),
+            (0x2000, 0x300),
+            &dynamic,
+            Some((0x3000, 8)),
+            None,
+            true,
+            &read_at,
+        ));
+        // Starts must match exactly, not merely overlap.
+        assert!(!dynamic_symbol_views_agree(
+            &loads,
+            (0x1080, 0x200),
+            (0x2000, 0x300),
+            &dynamic,
+            Some((0x3000, 8)),
+            None,
+            true,
+            &read_at,
+        ));
+        // The loader's strings must fit the section strings.
+        assert!(!dynamic_symbol_views_agree(
+            &loads,
+            (0x1000, 0x200),
+            (0x2000, 0x100),
+            &dynamic,
+            Some((0x3000, 8)),
+            None,
+            true,
+            &read_at,
+        ));
+        // Missing string size, missing terminator, missing hash,
+        // wrong stride, and an untranslatable address all doubt.
+        for dynamic in [
+            dyn64(&[
+                (elf::DT_SYMTAB, 0x401_000),
+                (elf::DT_STRTAB, 0x402_000),
+                (elf::DT_HASH, 0x403_000),
+                (0, 0),
+            ]),
+            dyn64(&[
+                (elf::DT_SYMTAB, 0x401_000),
+                (elf::DT_STRTAB, 0x402_000),
+                (elf::DT_STRSZ, 0x300),
+                (elf::DT_HASH, 0x403_000),
+            ]),
+            dyn64(&[
+                (elf::DT_SYMTAB, 0x401_000),
+                (elf::DT_STRTAB, 0x402_000),
+                (elf::DT_STRSZ, 0x300),
+                (0, 0),
+            ]),
+            dyn64(&[
+                (elf::DT_SYMTAB, 0x401_000),
+                (elf::DT_STRTAB, 0x402_000),
+                (elf::DT_STRSZ, 0x300),
+                (elf::DT_HASH, 0x403_000),
+                (elf::DT_SYMENT, 32),
+                (0, 0),
+            ]),
+            dyn64(&[
+                (elf::DT_SYMTAB, 0x900_000),
+                (elf::DT_STRTAB, 0x402_000),
+                (elf::DT_STRSZ, 0x300),
+                (elf::DT_HASH, 0x403_000),
+                (0, 0),
+            ]),
+        ] {
+            assert!(!dynamic_symbol_views_agree(
+                &loads,
+                (0x1000, 0x200),
+                (0x2000, 0x300),
+                &dynamic,
+                Some((0x3000, 8)),
+                None,
+                true,
+                &read_at,
+            ));
+        }
+        // A hash entry without its section cannot bound the count.
+        assert!(!dynamic_symbol_views_agree(
+            &loads,
+            (0x1000, 0x200),
+            (0x2000, 0x300),
+            &dynamic,
+            None,
+            None,
+            true,
+            &read_at,
+        ));
+    }
+
+    #[test]
+    fn agreement_covers_32_bit_layouts_and_gnu_hash() {
+        let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+        let dynamic = dyn32(&[
+            (elf::DT_SYMTAB, 0x401_000),
+            (elf::DT_STRTAB, 0x402_000),
+            (elf::DT_STRSZ, 0x300),
+            (elf::DT_HASH, 0x403_000),
+            (elf::DT_SYMENT, 16),
+            (0, 0),
+        ]);
+        let table = [1u32.to_le_bytes(), 4u32.to_le_bytes()].concat();
+        let read_at = |off: u64, len: usize| {
+            let base = off.checked_sub(0x3000)?;
+            table
+                .get(base as usize..base as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        // Four 16-byte symbols fit the 64-byte section span exactly.
+        assert!(dynamic_symbol_views_agree(
+            &loads,
+            (0x1000, 64),
+            (0x2000, 0x300),
+            &dynamic,
+            Some((0x3000, 8)),
+            None,
+            false,
+            &read_at,
+        ));
+        // GNU-hash-only tables agree through the chain walk: three
+        // 24-byte symbols fit the span.
+        let dynamic = dyn64(&[
+            (elf::DT_SYMTAB, 0x401_000),
+            (elf::DT_STRTAB, 0x402_000),
+            (elf::DT_STRSZ, 0x300),
+            (elf::DT_GNU_HASH, 0x403_000),
+            (0, 0),
+        ]);
+        let mut gnu = vec![0u8; 16 + 8 + 4 + 8];
+        gnu[0..4].copy_from_slice(&1u32.to_le_bytes());
+        gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
+        gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
+        gnu[28..32].copy_from_slice(&0u32.to_le_bytes());
+        gnu[32..36].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            let base = off.checked_sub(0x3000)?;
+            gnu.get(base as usize..base as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert!(dynamic_symbol_views_agree(
+            &loads,
+            (0x1000, 0x200),
+            (0x2000, 0x300),
+            &dynamic,
+            None,
+            Some((0x3000, 36)),
+            true,
+            &read_at,
+        ));
+    }
 }

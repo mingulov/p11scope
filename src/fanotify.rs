@@ -3883,9 +3883,7 @@ mod tests {
         let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
         let dynamic = (0..phnum)
             .map(|index| phoff + index * phentsize)
-            .find(|at| {
-                u32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap()) == 2
-            })
+            .find(|at| u32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap()) == 2)
             .expect("the provider links a dynamic segment");
         let dyn_off = u64::from_le_bytes(bytes[dynamic + 8..dynamic + 16].try_into().unwrap());
         let resolve = |path: &std::path::Path| {

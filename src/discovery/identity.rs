@@ -1861,10 +1861,7 @@ pub(crate) mod test_fixture {
             self.btrfs
         }
 
-        fn fd_is_on_overlayfs_checked(
-            &self,
-            file: &std::fs::File,
-        ) -> Result<bool, String> {
+        fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
             if self.fail_checks {
                 return Err("fstatfs failed: injected".into());
             }

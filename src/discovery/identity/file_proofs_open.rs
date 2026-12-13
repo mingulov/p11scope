@@ -172,10 +172,8 @@ pub(super) fn preexec_object_key_with(
     // The plain key is only taken on two proven negatives: a failed
     // membership check never authorizes it (a file the check could
     // not place may be the split the probe exists to catch).
-    let plain = matches!(
-        probe.fd_is_on_overlayfs_checked(file),
-        Ok(false)
-    ) && matches!(probe.fd_is_on_btrfs_checked(file), Ok(false));
+    let plain = matches!(probe.fd_is_on_overlayfs_checked(file), Ok(false))
+        && matches!(probe.fd_is_on_btrfs_checked(file), Ok(false));
     if plain {
         return Ok(fd_key);
     }

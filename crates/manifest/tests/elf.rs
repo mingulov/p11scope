@@ -3546,6 +3546,157 @@ fn sectionless_static_exports_are_an_authoritative_skip() {
     );
 }
 
+/// The loader resolves an export through the dynamic segment while
+/// the section-driven walk looks at an emptied or truncated section
+/// table: the miss doubts instead of clearing as a negative.
+fn still_exports(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    let name = std::ffi::CString::new("C_GetFunctionList").unwrap();
+    // SAFETY: a private fixture path, `RTLD_NOW` resolution, closed
+    // before return; only the symbol's presence is read.
+    unsafe {
+        let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+        assert!(!handle.is_null(), "the fixture loads");
+        let symbol = libc::dlsym(handle, name.as_ptr());
+        let found = !symbol.is_null();
+        libc::dlclose(handle);
+        found
+    }
+}
+
+#[test]
+fn decoy_dynsym_section_doubts_while_the_loader_exports() {
+    let d = tmp("elf-decoy-dynsym");
+    let provider = cc_so(&d, "provider", provider_source());
+    let original = std::fs::read(&provider).unwrap();
+    let (start, size, _) = section_table(&original);
+    let index = section_index(&original, elf::SHT_DYNSYM).expect("fixture has a dynsym");
+    let entry = start + index * size;
+    // Empty and one-entry section tables over the live runtime
+    // table: the walk is blind but the loader resolves, so the
+    // answer doubts instead of caching a negative.
+    for (name, sh_size) in [("empty", 0u64), ("truncated", 24u64)] {
+        let mut decoy = original.clone();
+        decoy[entry + 32..entry + 40].copy_from_slice(&sh_size.to_le_bytes());
+        let path = d.join(format!("decoy-{name}.so"));
+        std::fs::write(&path, &decoy).unwrap();
+        assert!(still_exports(&path), "the {name} file still exports");
+        let file = std::fs::File::open(&path).unwrap();
+        let (exports, authoritative) =
+            exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+        assert!(exports.is_empty(), "the section walk is blind");
+        assert!(
+            !authoritative,
+            "a {name} section table over a live runtime table doubts"
+        );
+    }
+}
+
+#[test]
+fn mismatched_dynamic_symtab_doubts() {
+    let d = tmp("elf-dynamic-mismatch");
+    let provider = cc_so(&d, "provider", provider_source());
+    let original = std::fs::read(&provider).unwrap();
+    // Retarget DT_SYMTAB at file offset 0: the section walk still
+    // finds the export in the intact section table, but the views
+    // disagree, so any miss would be unproven.
+    let dynamic = section_index(&original, elf::SHT_DYNAMIC).expect("fixture has a dynamic");
+    let (_, dyn_off, dyn_len, _, _) = section_entry(&original, dynamic);
+    let mut patched = original.clone();
+    let mut retargeted = false;
+    let mut at = dyn_off as usize;
+    while at + 16 <= dyn_off as usize + dyn_len as usize {
+        let tag = i64::from_le_bytes(patched[at..at + 8].try_into().unwrap());
+        if tag == 0 {
+            break;
+        }
+        if tag == 6 {
+            patched[at + 8..at + 16].copy_from_slice(&0u64.to_le_bytes());
+            retargeted = true;
+            break;
+        }
+        at += 16;
+    }
+    assert!(retargeted, "the fixture links a DT_SYMTAB");
+    let path = d.join("mismatch.so");
+    std::fs::write(&path, &patched).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let (exports, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+    assert_eq!(exports.len(), 1, "the section walk still finds it");
+    assert!(
+        !authoritative,
+        "disagreeing section and segment views doubt"
+    );
+}
+
+#[test]
+fn agreement_holds_for_both_hash_styles() {
+    // No-regression control: ordinary dynamic files agree through
+    // either hash table and keep their authoritative negatives.
+    let d = tmp("elf-hash-styles");
+    let build = |name: &str, style: Option<&str>| {
+        let c = d.join(format!("{name}.c"));
+        let so = d.join(format!("{name}.so"));
+        std::fs::write(&c, provider_source()).unwrap();
+        let mut command = Command::new("gcc");
+        command.args(["-shared", "-fPIC", "-o"]).arg(&so).arg(&c);
+        if let Some(style) = style {
+            command.arg(format!("-Wl,--hash-style={style}"));
+        }
+        assert!(command.status().unwrap().success(), "gcc {name}");
+        so
+    };
+    let tags = |bytes: &[u8]| {
+        let dynamic = section_index(bytes, elf::SHT_DYNAMIC).expect("a dynamic section");
+        let (_, dyn_off, dyn_len, _, _) = section_entry(bytes, dynamic);
+        let mut tags = Vec::new();
+        let mut at = dyn_off as usize;
+        while at + 16 <= dyn_off as usize + dyn_len as usize {
+            let tag = i64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            if tag == 0 {
+                break;
+            }
+            tags.push(tag);
+            at += 16;
+        }
+        tags
+    };
+    for (name, style, want_hash, want_gnu) in [
+        ("provider-sysv", Some("sysv"), true, false),
+        ("provider-gnu", Some("gnu"), false, true),
+        ("provider-both", Some("both"), true, true),
+    ] {
+        let path = build(name, style);
+        let bytes = std::fs::read(&path).unwrap();
+        let tags = tags(&bytes);
+        assert_eq!(
+            tags.contains(&4),
+            want_hash,
+            "{name} carries the SysV hash entry"
+        );
+        assert_eq!(
+            tags.contains(&0x6ffffef5),
+            want_gnu,
+            "{name} carries the GNU hash entry"
+        );
+        let file = std::fs::File::open(&path).unwrap();
+        let (exports, authoritative) =
+            exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+        assert_eq!(exports.len(), 1);
+        assert!(authoritative, "{name} agrees and proves");
+        let (missing, authoritative) =
+            exports_matching_bounded(&file, &["no_such_export_xyz"]).unwrap();
+        assert!(missing.is_empty());
+        assert!(authoritative, "{name} proves its negatives");
+    }
+    // A real system binary proves its negative too.
+    let file = std::fs::File::open("/bin/true").unwrap();
+    let (missing, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+    assert!(missing.is_empty());
+    assert!(authoritative, "a real dynamic file proves its negative");
+}
+
 #[test]
 fn snapshot_read_capped_growth_during_read_declines() {
     // The launch TOCTOU shape, deterministic: the file is small at

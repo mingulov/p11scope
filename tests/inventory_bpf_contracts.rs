@@ -393,19 +393,20 @@ fn info_return_counts_unmatched_only_in_scope() {
             return false;
         }
         // The refused block itself deletes, releases the live slot
-        // exactly when the delete removed a row, and returns early
+        //  and returns early
         // as its direct statements, in order (later deletes — the
         // live-kind gate, the unconditional row delete — do not
         // count), and closes ahead of the unmatched count.
         let Some((statements, end)) = refusal_block_statements(&lines, delete) else {
             return false;
         };
-        if end >= unmatched || statements != ["if INFO_START.remove(&key).is_ok() {", "return 0;"] {
-            return false;
-        }
-        lines[delete..=end]
-            .iter()
-            .any(|line| is_code(line) && line.trim_start() == "live_pop(pid_tgid, endpoint);")
+        end < unmatched
+            && statements
+                == [
+                    "let _ = INFO_START.remove(&key);",
+                    "live_pop(pid_tgid, endpoint);",
+                    "return 0;",
+                ]
     }
     let source =
         std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
@@ -447,8 +448,8 @@ fn info_return_counts_unmatched_only_in_scope() {
     // near the words.
     let after = &body[scope..];
     let tail = after.replacen(
-        "if INFO_START.remove(&key).is_ok() {\n            live_pop(pid_tgid, endpoint);\n        }\n        return 0;",
-        "if false {\n            if INFO_START.remove(&key).is_ok() {\n                live_pop(pid_tgid, endpoint);\n            }\n            return 0;\n        }",
+        "let _ = INFO_START.remove(&key);\n        live_pop(pid_tgid, endpoint);\n        return 0;",
+        "if false {\n            let _ = INFO_START.remove(&key);\n            live_pop(pid_tgid, endpoint);\n            return 0;\n        }",
         1,
     );
     assert!(
@@ -522,19 +523,20 @@ fn info_return_enforces_live_kind_before_reading_or_counting() {
             return false;
         }
         // The refused block deletes silently, releases the live
-        // slot exactly when the delete removed a row, and returns
+        // slot  and returns
         // early as its direct statements, in order (the
         // unconditional delete below the gate does not count), and
         // closes before the unmatched count.
         let Some((statements, end)) = refusal_block_statements(&lines, gate) else {
             return false;
         };
-        if end >= unmatched || statements != ["if INFO_START.remove(&key).is_ok() {", "return 0;"] {
-            return false;
-        }
-        if !lines[gate..=end]
-            .iter()
-            .any(|line| is_code(line) && line.trim_start() == "live_pop(pid_tgid, endpoint);")
+        if end >= unmatched
+            || statements
+                != [
+                    "let _ = INFO_START.remove(&key);",
+                    "live_pop(pid_tgid, endpoint);",
+                    "return 0;",
+                ]
         {
             return false;
         }
@@ -613,8 +615,8 @@ fn info_return_enforces_live_kind_before_reading_or_counting() {
     // A delete and return nested in a dead branch must fail.
     let after = &body[gate..];
     let tail = after.replacen(
-        "if INFO_START.remove(&key).is_ok() {\n            live_pop(pid_tgid, endpoint);\n        }\n        return 0;",
-        "if false {\n            if INFO_START.remove(&key).is_ok() {\n                live_pop(pid_tgid, endpoint);\n            }\n            return 0;\n        }",
+        "let _ = INFO_START.remove(&key);\n        live_pop(pid_tgid, endpoint);\n        return 0;",
+        "if false {\n            let _ = INFO_START.remove(&key);\n            live_pop(pid_tgid, endpoint);\n            return 0;\n        }",
         1,
     );
     assert!(
@@ -972,7 +974,7 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
             }
         }
         // The out-of-scope refusal deletes silently, releases the
-        // live slot exactly when the delete removed a row, and
+        // live slot  and
         // returns early as its direct statements, in order, and
         // closes ahead of the unmatched count.
         let delete = lines
@@ -990,12 +992,13 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
         let Some((statements, end)) = refusal_block_statements(&lines, delete) else {
             return false;
         };
-        if end >= unmatched || statements != ["if INFO_START.remove(&key).is_ok() {", "return 0;"] {
-            return false;
-        }
-        lines[delete..=end]
-            .iter()
-            .any(|line| is_code(line) && line.trim_start() == "live_pop(pid_tgid, endpoint);")
+        end < unmatched
+            && statements
+                == [
+                    "let _ = INFO_START.remove(&key);",
+                    "live_pop(pid_tgid, endpoint);",
+                    "return 0;",
+                ]
     }
     let source =
         std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");

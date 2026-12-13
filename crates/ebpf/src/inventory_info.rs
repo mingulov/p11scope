@@ -82,8 +82,9 @@ fn live_key(pid_tgid: u64) -> StartKey {
 /// Record a stashed endpoint in the thread's live set. False when
 /// the set is full or the row insert fails: the caller must skip
 /// the stash and count the refusal (usage-only, never a silent
-/// leak).
-#[inline(always)]
+/// leak). Outlined (not inlined): the subprogram verifies once no
+/// matter how many entry roots call it.
+#[inline(never)]
 fn live_push(pid_tgid: u64, endpoint: u32) -> bool {
     let key = live_key(pid_tgid);
     // Copy-mutate-insert, never an in-place write: the row is
@@ -100,10 +101,13 @@ fn live_push(pid_tgid: u64, endpoint: u32) -> bool {
 }
 
 /// Release the thread's innermost tracked endpoint when it is the
-/// return's slot; retires the row when the set empties. Returns
-/// without touching a live ancestor when the return's entry never
-/// pushed.
-#[inline(always)]
+/// return's slot; retires the row when the set empties. Runs on
+/// every return unconditionally: the top check makes an unpushed
+/// return a no-op (or releases a rowless entry, which the drain
+/// would only no-op), and row aliasing mirrors the pre-existing
+/// row behavior it shadows. Outlined like the push: one
+/// verification for all three return sites.
+#[inline(never)]
 fn live_pop(pid_tgid: u64, endpoint: u32) {
     let key = live_key(pid_tgid);
     let Some(mut set) = INFO_LIVE.get_ptr(&key).map(|row| unsafe { *row }) else {
@@ -322,9 +326,8 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
         // Out-of-scope returns never stashed (the entry refuses
         // them): delete any row silently and count nothing, so the
         // unmatched diagnostic counts only eligible calls.
-        if INFO_START.remove(&key).is_ok() {
-            live_pop(pid_tgid, endpoint);
-        }
+        let _ = INFO_START.remove(&key);
+        live_pop(pid_tgid, endpoint);
         return 0;
     }
     // Revocation authority (spec §17.4): the zero-write read-back is
@@ -334,15 +337,13 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
     // nothing — no saved-pointer read, no unmatched count.
     let live_kind = INFO_KIND.get(endpoint).copied().unwrap_or(0) as u8;
     if !info_kind_valid(live_kind) {
-        if INFO_START.remove(&key).is_ok() {
-            live_pop(pid_tgid, endpoint);
-        }
+        let _ = INFO_START.remove(&key);
+        live_pop(pid_tgid, endpoint);
         return 0;
     }
     let stash = INFO_START.get_ptr(&key).map(|row| unsafe { *row });
-    if INFO_START.remove(&key).is_ok() {
-        live_pop(pid_tgid, endpoint);
-    }
+    let _ = INFO_START.remove(&key);
+    live_pop(pid_tgid, endpoint);
     let Some(stash) = stash else {
         bump_info_evidence(INFO_EVIDENCE_UNMATCHED_RETURNS);
         return 0;

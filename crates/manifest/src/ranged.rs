@@ -632,10 +632,12 @@ pub(crate) fn ranged_complete_for_raw_scan(ranged: &RangedElf) -> bool {
     let stride = if ranged.class64 { 24u64 } else { 16u64 };
     // The contiguous symbol parse refuses a size that is not a whole
     // number of entries; the fetch walks what's there.
-    if ranged.dynsym_span.1 % stride != 0 {
+    if !ranged.dynsym_span.1.is_multiple_of(stride) {
         return false;
     }
-    if ranged.symtab_table == RangedTable::Complete && ranged.symtab.len() as u64 % stride != 0 {
+    if ranged.symtab_table == RangedTable::Complete
+        && !(ranged.symtab.len() as u64).is_multiple_of(stride)
+    {
         return false;
     }
     let section_index = |wanted: u32| {

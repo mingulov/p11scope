@@ -1965,7 +1965,7 @@ fn ranged_export_table_bytes(ranged: &crate::ranged::RangedElf) -> u64 {
                             .checked_add(linked.size)
                             .is_some_and(|end| end <= ranged.file_len)
                 });
-        if section.size % entry == 0
+        if section.size.is_multiple_of(entry)
             && section
                 .offset
                 .checked_add(section.size)
@@ -3612,7 +3612,7 @@ mod tests {
                     file.read_at(bytes, offset)
                 })
                 .ok()
-                .filter(|ranged| crate::ranged::ranged_complete_for_raw_scan(ranged))
+                .filter(crate::ranged::ranged_complete_for_raw_scan)
                 .map(|ranged| raw_scan_facts_from_ranged(&ranged, &wanted));
                 match (&contiguous, &mirror) {
                     (Ok(expected), Some(Ok(seen))) => {

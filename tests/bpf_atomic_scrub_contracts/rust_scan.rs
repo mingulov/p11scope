@@ -420,8 +420,13 @@ impl<'a> Ctx<'a> {
             }
             Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => false,
             Expr::Cast(cast) => {
-                matches!(strip_type_parens(&cast.ty), Type::Ptr(_))
-                    && mentions_tainted(&cast.expr, tainted)
+                // Fail closed (M8b): a cast never launders taint. The
+                // old Ptr-target gate let `value as usize` wash the
+                // binding clean, so a later `as *mut` recast
+                // dereferenced untainted. Any re-binding of taint
+                // stays tainted; only never-dereferenced integers
+                // stay harmless (taint alone is not a violation).
+                mentions_tainted(&cast.expr, tainted)
             }
             Expr::MethodCall(call) => {
                 let method = call.method.to_string();

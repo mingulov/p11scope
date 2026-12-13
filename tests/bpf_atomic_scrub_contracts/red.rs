@@ -418,3 +418,46 @@ fn c_shared_sink_is_green() {
         "shared sink flagged as a violation: {rendered:?}"
     );
 }
+
+#[test]
+fn rust_single_expression_int_cast_is_red() {
+    // M8 boundary: `*mut -> usize -> *mut` in one expression was
+    // already killed; this control locks the boundary.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    unsafe {{ *(cell as usize as *mut u64) = 1; }}\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains(":f: deref_store:")),
+        "single-expression laundering went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_two_statement_int_laundering_is_red() {
+    // M8b: the two-statement form washed taint through `usize`
+    // until casts stopped laundering. The violation must be the
+    // recast dereference store, not incidental noise.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let addr = cell as usize;\n    let back = addr as *mut u64;\n    unsafe {{ *back = (*back).saturating_add(1); }}\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains(":f: deref_store:")),
+        "two-statement laundering went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_never_dereferenced_int_cast_is_green() {
+    // Taint alone is not a violation: an integer re-binding that
+    // is never dereferenced and never handed off stays green.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let addr = cell as usize;\n    let _ = addr;\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count == 0,
+        "unused integer re-binding flagged as a violation: {rendered:?}"
+    );
+}

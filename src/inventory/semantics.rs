@@ -1084,6 +1084,15 @@ pub(crate) trait LaneTestIo {
     ) -> Option<Result<SemanticBatch, SemanticRefusal>> {
         None
     }
+    /// The real H0 collected tick through substituted I/O. The
+    /// default refuses, like an unmodelled collected arm.
+    fn tick_collected(
+        &mut self,
+        _domain: NativeDomainId,
+        _raw: &mut RawJointQuantum,
+    ) -> Result<SemanticBatch, SemanticRefusal> {
+        Err(SemanticRefusal::Unavailable)
+    }
     /// The real H0 receipt validation through substituted I/O.
     fn validate_current(
         &mut self,
@@ -4831,6 +4840,18 @@ impl AttestedSemanticLane {
         self.tick_collected_inner(bindings, raw, None)
     }
 
+    /// Test-only collected tick through substituted H0 I/O (see
+    /// [`refresh_candidate`](Self::refresh_candidate)): drives the
+    /// production wrapper without a live Session.
+    #[cfg(test)]
+    pub(crate) fn tick_collected_for_test(
+        &mut self,
+        bindings: &[SemanticCallerBinding],
+        raw: &mut RawJointQuantum,
+    ) -> Result<SemanticBatch, SemanticRefusal> {
+        self.tick_collected_inner(bindings, raw, None)
+    }
+
     #[allow(dead_code)] // Actual Session bridge; the live Joint driver ticks here.
     fn tick_collected_at_q(
         &mut self,
@@ -4860,6 +4881,10 @@ impl AttestedSemanticLane {
         raw: &mut RawJointQuantum,
         q: Option<&crate::attach::CollectedFinishQ>,
     ) -> Result<SemanticBatch, SemanticRefusal> {
+        #[cfg(test)]
+        if let Some(test) = self.test_io.as_mut() {
+            return test.tick_collected(self.domain, raw);
+        }
         let live = self
             .live
             .as_deref_mut()

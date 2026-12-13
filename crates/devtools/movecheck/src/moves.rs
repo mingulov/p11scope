@@ -449,6 +449,10 @@ struct State<'o> {
     /// Head-side `#[path]`-loaded files (unconditional and
     /// conditional): decides the required declaration form.
     head_loaded: HashSet<String>,
+    /// Base-side `#[path]`-loaded files: the base visibility
+    /// denotation is proven from the base loader graph, so a base
+    /// file reached through `#[path]` cannot prove a parent either.
+    base_loaded: HashSet<String>,
 }
 
 impl<'o> State<'o> {
@@ -475,9 +479,13 @@ impl<'o> State<'o> {
         let (plain, conditional) = opts.head_graph.path_loads();
         let mut head_loaded = plain;
         head_loaded.extend(conditional);
+        let (base_plain, base_conditional) = opts.base_graph.path_loads();
+        let mut base_loaded = base_plain;
+        base_loaded.extend(base_conditional);
         State {
             opts,
             head_loaded,
+            base_loaded,
             base_items,
             head_items,
             base_matched: vec![false; base_len],
@@ -1162,8 +1170,8 @@ impl<'o> State<'o> {
                 match vis_transition(
                     base_item,
                     &head_item,
-                    &self.opts.head_graph,
-                    &self.head_loaded,
+                    &self.opts.base_graph,
+                    &self.base_loaded,
                 ) {
                     VisVerdict::Ok(paths) => {
                         found = Some((position, *base_index, paths));
@@ -1414,6 +1422,8 @@ impl<'o> State<'o> {
             self.classify_pair(&base_item, &head_item);
         }
         self.classify_head_leftovers(&moved_super)?;
+        self.check_moved_impl_headers()?;
+        self.check_moved_variant_vis()?;
         self.check_child_uses(&moved_super)?;
         self.check_facades_present();
         self.check_pub_in_paths();
@@ -1531,6 +1541,9 @@ impl<'o> State<'o> {
                 ItemKind::Impl | ItemKind::Extern | ItemKind::Trait
                     if base_headers.contains(&head_item.norm) =>
                 {
+                    if head_item.kind == ItemKind::Impl {
+                        self.check_new_impl_header(&head_item)?;
+                    }
                     self.allow(
                         AllowedKind::NewImplHeader,
                         head_item.describe(),
@@ -1555,7 +1568,7 @@ impl<'o> State<'o> {
         let site = format!("use @ {}:{}", head_item.file, head_item.line);
         let detail = format!("`{}`", head_item.extra);
         let is_child = self.children.contains_key(&head_item.file);
-        let class = self.classify_use(&head_item.extra, &head_item.file, is_child, moved_super)?;
+        let class = self.classify_use(head_item, is_child, moved_super)?;
         match class {
             UseClass::FacadeChild => {
                 self.allow(AllowedKind::Facade, site, detail);
@@ -1599,6 +1612,142 @@ impl<'o> State<'o> {
     /// identically (R6 allows every moved `use`; only new lines must be
     /// the facade). A recipe move changes the module path, so moved
     /// imports there still fail.
+    /// Import obligations of moved impl headers: every header name
+    /// the source file provides must still resolve in the target
+    /// file (defined or imported there), else the moved header
+    /// dangles and the proof refuses. Members carry their impl
+    /// frame's header names; positions under an inline module are
+    /// out of file scope and skipped.
+    fn check_moved_impl_headers(&self) -> Result<(), MoveError> {
+        let mut base_scopes: HashMap<String, FileScope> = HashMap::new();
+        let mut head_scopes: HashMap<String, FileScope> = HashMap::new();
+        for (head_index, head_item) in self.head_items.iter().enumerate() {
+            if head_item.header_names.is_empty() {
+                continue;
+            }
+            if !matches!(
+                self.match_kind[head_index],
+                MatchKind::Recipe | MatchKind::TestsOut
+            ) {
+                continue;
+            }
+            let Some(base_index) = self.head_twin[head_index] else {
+                continue;
+            };
+            let base_item = &self.base_items[base_index];
+            if base_item.file == head_item.file {
+                continue;
+            }
+            if [&base_item, &head_item].iter().any(|item| {
+                item.chain
+                    .iter()
+                    .any(|frame| frame.container == Container::Mod)
+            }) {
+                continue;
+            }
+            let source = base_scopes
+                .entry(base_item.file.clone())
+                .or_insert_with(|| file_scope_strict(&self.base_items, &base_item.file));
+            let target = head_scopes
+                .entry(head_item.file.clone())
+                .or_insert_with(|| {
+                    file_scope_target(&self.head_items, &head_item.file, &self.opts.head_graph)
+                });
+            for name in &head_item.header_names {
+                if source.contains(name) && !target.contains(name) {
+                    return Err(refusal(
+                        &head_item.file,
+                        head_item.line,
+                        &format!(
+                            "impl header names `{name}` from {} without an import in {}",
+                            base_item.file, head_item.file
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Import obligations of a new impl header: the header equals a
+    /// base header, so its names must resolve in the new file
+    /// whenever they resolve where the header came from.
+    fn check_new_impl_header(&self, head_item: &NormItem) -> Result<(), MoveError> {
+        if head_item
+            .chain
+            .iter()
+            .any(|frame| frame.container == Container::Mod)
+        {
+            return Ok(());
+        }
+        let source_file = self
+            .base_items
+            .iter()
+            .find(|item| item.norm == head_item.norm)
+            .map(|item| item.file.clone())
+            .or_else(|| {
+                self.base_items
+                    .iter()
+                    .find(|item| {
+                        item.chain.iter().any(|frame| {
+                            frame.container == Container::Impl && frame.canon == head_item.norm
+                        })
+                    })
+                    .map(|item| item.file.clone())
+            });
+        let Some(source_file) = source_file else {
+            return Ok(());
+        };
+        let source = file_scope_strict(&self.base_items, &source_file);
+        let target = file_scope_target(&self.head_items, &head_item.file, &self.opts.head_graph);
+        for name in &head_item.header_names {
+            if source.contains(name) && !target.contains(name) {
+                return Err(refusal(
+                    &head_item.file,
+                    head_item.line,
+                    &format!(
+                        "impl header names `{name}` from {source_file} without an import in {}",
+                        head_item.file
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Visibility qualifiers on moved enum variant fields: syn
+    /// parses them but rustc rejects them, so any move carrying one
+    /// (on either side) refuses instead of proving a transition over
+    /// illegal code.
+    fn check_moved_variant_vis(&self) -> Result<(), MoveError> {
+        for (head_index, head_item) in self.head_items.iter().enumerate() {
+            if head_item.kind != ItemKind::Enum {
+                continue;
+            }
+            if !matches!(
+                self.match_kind[head_index],
+                MatchKind::Recipe | MatchKind::TestsOut
+            ) {
+                continue;
+            }
+            let Some(base_index) = self.head_twin[head_index] else {
+                continue;
+            };
+            let base_item = &self.base_items[base_index];
+            if base_item.file == head_item.file {
+                continue;
+            }
+            if head_item.has_variant_vis || base_item.has_variant_vis {
+                return Err(refusal(
+                    &head_item.file,
+                    head_item.line,
+                    "enum variant field carries a visibility qualifier (rustc rejects it)",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check_child_uses(
         &mut self,
         moved_super: &HashMap<String, HashSet<String>>,
@@ -1614,7 +1763,7 @@ impl<'o> State<'o> {
             if head_item.kind != ItemKind::Use || !self.children.contains_key(&head_item.file) {
                 continue;
             }
-            let class = self.classify_use(&head_item.extra, &head_item.file, true, moved_super)?;
+            let class = self.classify_use(&head_item, true, moved_super)?;
             if !matches!(class, UseClass::FacadeChild) {
                 self.violate(
                     ViolationKind::UseChanged,
@@ -1868,8 +2017,8 @@ enum VisVerdict {
 fn vis_transition(
     base: &NormItem,
     head: &NormItem,
-    graph: &ModuleGraph,
-    head_loaded: &HashSet<String>,
+    base_graph: &ModuleGraph,
+    base_loaded: &HashSet<String>,
 ) -> VisVerdict {
     let root = base.file.as_str();
     let mut paths = Vec::new();
@@ -1877,7 +2026,7 @@ fn vis_transition(
     for pair in
         std::iter::once((&base.vis, &head.vis)).chain(base.field_vis.iter().zip(&head.field_vis))
     {
-        match vis_pair(pair.0, pair.1, root, graph, head_loaded) {
+        match vis_pair(pair.0, pair.1, root, &base.chain, base_graph, base_loaded) {
             VisVerdict::Ok(mut found) => paths.append(&mut found),
             VisVerdict::No => return VisVerdict::No,
             VisVerdict::Unprovable(reason) => {
@@ -1903,8 +2052,9 @@ fn vis_pair(
     before: &VisDetail,
     after: &VisDetail,
     root: &str,
+    chain: &[EnvelopeFrame],
     graph: &ModuleGraph,
-    head_loaded: &HashSet<String>,
+    loaded: &HashSet<String>,
 ) -> VisVerdict {
     if before == after {
         return VisVerdict::Ok(Vec::new());
@@ -1912,7 +2062,7 @@ fn vis_pair(
     match (before, after) {
         (VisDetail::Private, VisDetail::Super) => VisVerdict::Ok(Vec::new()),
         (VisDetail::Super, VisDetail::InPath(path)) => {
-            match expected_parent_module(root, graph, head_loaded) {
+            match expected_parent_module(root, chain, graph, loaded) {
                 ParentProof::Known(expected) if normalize_in_path(path) == expected => {
                     VisVerdict::Ok(vec![path.clone()])
                 }
@@ -1935,32 +2085,39 @@ enum ParentProof {
     Unknown(String),
 }
 
-/// The parent module of root `root`, proven from the head loader
-/// graph: crate roots have no parent; any other file's parent is its
-/// proven module path minus its own segment. Loaded files,
-/// substituted or conditional chains, disagreeing loaders and
-/// unreached files cannot be proven: the caller refuses instead of
-/// guessing from the filename.
+/// The parent module of the base item in root `root`, proven from
+/// the base loader graph plus the item's own inline-module chain:
+/// the proven file module extended by the `Mod` frames, minus the
+/// last segment (`impl`, `extern` and `trait` frames do not move the
+/// module). A `pub(super)` in the file body proves the file's parent
+/// as before; one frame deeper proves the file's own module. A lone
+/// crate segment has no parent; loaded files, substituted or
+/// conditional chains, disagreeing loaders and unreached files
+/// cannot be proven: the caller refuses instead of guessing from
+/// the filename.
 fn expected_parent_module(
     root: &str,
+    chain: &[EnvelopeFrame],
     graph: &ModuleGraph,
-    head_loaded: &HashSet<String>,
+    loaded: &HashSet<String>,
 ) -> ParentProof {
-    if head_loaded.contains(root) {
+    if loaded.contains(root) {
         return ParentProof::Unknown(format!("{root} is #[path]-loaded"));
     }
-    if graph.roots.contains(root) {
+    let mut enclosing = match graph.module_path(root) {
+        ModulePathProof::Known(path) => path,
+        ModulePathProof::Unknown(reason) => return ParentProof::Unknown(reason),
+    };
+    for frame in chain {
+        if frame.container == Container::Mod {
+            enclosing.push(frame.name.clone());
+        }
+    }
+    if enclosing.len() < 2 {
         return ParentProof::NoParent;
     }
-    match graph.module_path(root) {
-        ModulePathProof::Known(path) => match path.split_last() {
-            Some((_, [])) | None => {
-                ParentProof::Unknown(format!("{root} has an empty module path"))
-            }
-            Some((_, parent)) => ParentProof::Known(parent.join("::")),
-        },
-        ModulePathProof::Unknown(reason) => ParentProof::Unknown(reason),
-    }
+    enclosing.pop();
+    ParentProof::Known(enclosing.join("::"))
 }
 
 /// Normalize a `pub(in …)` path for comparison: whitespace is not
@@ -2124,13 +2281,13 @@ impl State<'_> {
     /// unique widest visibility refuses.
     fn classify_use(
         &mut self,
-        text: &str,
-        file: &str,
+        head_item: &NormItem,
         is_child: bool,
         moved_super: &HashMap<String, HashSet<String>>,
     ) -> Result<UseClass, MoveError> {
         let ok = |class: UseClass| -> Result<UseClass, MoveError> { Ok(class) };
-        let parsed: Result<syn::ItemUse, _> = syn::parse_str(text);
+        let file = head_item.file.as_str();
+        let parsed: Result<syn::ItemUse, _> = syn::parse_str(head_item.extra.as_str());
         let Ok(item) = parsed else {
             return ok(UseClass::Other("unparseable use".to_owned()));
         };
@@ -2193,26 +2350,34 @@ impl State<'_> {
                             return ok(UseClass::Other("import from an unknown child".to_owned()));
                         };
                         let imported = named.ident.to_string();
-                        let matches: Vec<VisDetail> = self
+                        let found: Vec<&NormItem> = self
                             .head_items
                             .iter()
                             .filter(|item| item.file == child_rel && item.name == imported)
-                            .map(|item| item.vis.clone())
                             .collect();
-                        if matches.is_empty() {
+                        if found.is_empty() {
                             return ok(UseClass::Other(format!(
                                 "import of unknown name {imported} in child {name}"
                             )));
                         }
                         let actual = crate::collect::vis_detail(&item.vis);
-                        let exact = matches.iter().all(|item_vis| {
-                            vis_equal_normalized(&actual, &required_import_vis(item_vis))
+                        let exact = found.iter().all(|item| {
+                            vis_equal_normalized(&actual, &required_import_vis(&item.vis))
                         });
                         if !exact {
                             return ok(UseClass::Other(format!(
                                 "helper import visibility {} does not match {imported} in child {name}",
                                 vis_word(&actual),
                             )));
+                        }
+                        if !helper_import_visible(&found, file, &self.opts.head_graph) {
+                            return Err(refusal(
+                                file,
+                                head_item.line,
+                                &format!(
+                                    "helper import of {imported} from child {name} is not visible in {file}"
+                                ),
+                            ));
                         }
                         if self.helper_named.insert((
                             file.to_owned(),
@@ -2251,6 +2416,27 @@ impl State<'_> {
                         return ok(UseClass::Other(
                             "helper import outside a split root".to_owned(),
                         ));
+                    }
+                    // A tests-out root is covered by the extraction
+                    // grant, so its super-group imports must resolve
+                    // in the parent module; an unresolvable one voids
+                    // the grant instead of merely violating.
+                    if self
+                        .testsout_pairs
+                        .keys()
+                        .any(|pair| pair.0.as_str() == file)
+                    {
+                        let scope =
+                            parent_module_scope(file, &self.head_items, &self.opts.head_graph);
+                        if let Some(unresolved) = names.iter().find(|name| !scope.contains(name)) {
+                            return Err(refusal(
+                                file,
+                                head_item.line,
+                                &format!(
+                                    "super import of {unresolved} in tests-out root {file}: no such item in the parent module"
+                                ),
+                            ));
+                        }
                     }
                     if let Some(unproven) = names.iter().find(|name| {
                         !moved_super
@@ -2699,6 +2885,155 @@ fn refusal(root: &str, line: usize, kind: &str) -> MoveError {
         line,
         kind: kind.to_owned(),
     }
+}
+
+/// Textual scope of one file: names defined at its top level plus
+/// names its top-level `use` items import. Glob imports contribute
+/// nothing (their set is unprovable here); macro definitions live in
+/// their own namespace and are excluded, as are `impl` and `extern`
+/// blocks (neither introduces a type name an impl header could
+/// satisfy its obligation with).
+#[derive(Default)]
+struct FileScope {
+    defined: HashSet<String>,
+    imported: HashSet<String>,
+}
+
+impl FileScope {
+    fn contains(&self, name: &str) -> bool {
+        self.defined.contains(name) || self.imported.contains(name)
+    }
+}
+
+/// The strict textual scope of `file` over `items`: top-level
+/// definitions plus direct imports. Glob imports contribute nothing
+/// (used where an extra name would over-fire: the source side of an
+/// obligation, and parent-module members).
+fn file_scope_strict(items: &[NormItem], file: &str) -> FileScope {
+    let mut scope = FileScope::default();
+    for item in items {
+        if item.file != file || !item.chain.is_empty() {
+            continue;
+        }
+        match item.kind {
+            ItemKind::Use => {
+                if let Ok(parsed) = syn::parse_str::<syn::ItemUse>(&item.extra) {
+                    import_idents(&parsed.tree, &mut scope.imported);
+                }
+            }
+            ItemKind::Macro | ItemKind::Inner | ItemKind::Impl | ItemKind::Extern => {}
+            _ => {
+                if !item.name.is_empty() {
+                    scope.defined.insert(item.name.clone());
+                }
+            }
+        }
+    }
+    scope
+}
+
+/// True for exactly `use super::*;` (any visibility): the facade
+/// glob that imports the parent module's scope.
+fn is_super_glob(tree: &syn::UseTree) -> bool {
+    match tree {
+        syn::UseTree::Path(path) if path.ident == "super" => {
+            matches!(path.tree.as_ref(), syn::UseTree::Glob(_))
+        }
+        _ => false,
+    }
+}
+
+/// The textual scope of `file` over `items`, resolving a facade
+/// `use super::*;` to the parent module's strict scope (one level:
+/// glob chains past the parent stay unproven). Used where a missing
+/// name would over-fire: the target side of an obligation.
+fn file_scope_target(items: &[NormItem], file: &str, graph: &ModuleGraph) -> FileScope {
+    let mut scope = file_scope_strict(items, file);
+    for item in items {
+        if item.file != file || !item.chain.is_empty() || item.kind != ItemKind::Use {
+            continue;
+        }
+        if let Ok(parsed) = syn::parse_str::<syn::ItemUse>(&item.extra)
+            && is_super_glob(&parsed.tree)
+        {
+            let parent = parent_module_scope(file, items, graph);
+            scope.defined.extend(parent.defined);
+            scope.imported.extend(parent.imported);
+        }
+    }
+    scope
+}
+
+/// Idents one `use` tree binds (aliases count; globs bind nothing
+/// provable).
+fn import_idents(tree: &syn::UseTree, out: &mut HashSet<String>) {
+    match tree {
+        syn::UseTree::Name(named) => {
+            out.insert(named.ident.to_string());
+        }
+        syn::UseTree::Rename(renamed) => {
+            out.insert(renamed.rename.to_string());
+        }
+        syn::UseTree::Path(path) => import_idents(&path.tree, out),
+        syn::UseTree::Group(group) => {
+            for member in &group.items {
+                import_idents(member, out);
+            }
+        }
+        syn::UseTree::Glob(_) => {}
+    }
+}
+
+/// True when a `use self::child::name` import can see its target
+/// from the importing root: some top-level match that is public,
+/// crate-visible, `pub(super)` (the child is direct, so its parent
+/// is the importer), or restricted to a module containing the
+/// importer. Nested matches never satisfy a top-level import, and
+/// an unproven importer module proves no containment.
+fn helper_import_visible(found: &[&NormItem], file: &str, graph: &ModuleGraph) -> bool {
+    let importer = match graph.module_path(file) {
+        ModulePathProof::Known(path) => Some(path),
+        ModulePathProof::Unknown(_) => None,
+    };
+    found
+        .iter()
+        .filter(|item| item.chain.is_empty())
+        .any(|item| match &item.vis {
+            VisDetail::Pub | VisDetail::Crate | VisDetail::Super => true,
+            VisDetail::Private => false,
+            VisDetail::InPath(path) => importer.as_ref().is_some_and(|module| {
+                let scope: Vec<&str> = path.split("::").map(str::trim).collect();
+                module.len() >= scope.len()
+                    && module
+                        .iter()
+                        .zip(scope.iter())
+                        .all(|(have, want)| have == want)
+            }),
+        })
+}
+
+/// Union scope of the files holding the parent module of `file`
+/// (empty when the parent module is unproven or holds no file: a
+/// crate root has no parent to import from).
+fn parent_module_scope(file: &str, items: &[NormItem], graph: &ModuleGraph) -> FileScope {
+    let mut scope = FileScope::default();
+    let parent = match graph.module_path(file) {
+        ModulePathProof::Known(path) if path.len() > 1 => path[..path.len() - 1].to_vec(),
+        _ => return scope,
+    };
+    let mut holders: HashSet<&str> = HashSet::new();
+    for item in items {
+        if matches!(graph.module_path(&item.file), ModulePathProof::Known(other) if other == parent)
+        {
+            holders.insert(item.file.as_str());
+        }
+    }
+    for holder in holders {
+        let holder_scope = file_scope_strict(items, holder);
+        scope.defined.extend(holder_scope.defined);
+        scope.imported.extend(holder_scope.imported);
+    }
+    scope
 }
 
 /// Directory of a repo-relative path (`""` for a top-level file).
@@ -3175,7 +3510,7 @@ mod tests {
         for (index, (root, roots, files, loaded, expected)) in rows.iter().enumerate() {
             let graph = proof_tree(roots, files);
             assert_eq!(
-                &expected_parent_module(root, &graph, loaded),
+                &expected_parent_module(root, &[], &graph, loaded),
                 expected,
                 "row {index}: {root}"
             );
@@ -3194,8 +3529,74 @@ mod tests {
             &["src/x.rs"],
         );
         assert_eq!(
-            expected_parent_module("src/x.rs", &graph, &empty),
+            expected_parent_module("src/x.rs", &[], &graph, &empty),
             ParentProof::Unknown("src/x.rs is reached but no loader record explains it".to_owned())
+        );
+    }
+
+    /// One chain frame for parent-proof tests.
+    fn chain_frame(container: Container, name: &str) -> EnvelopeFrame {
+        EnvelopeFrame {
+            container,
+            name: name.to_owned(),
+            canon: String::new(),
+            vis: VisDetail::Private,
+        }
+    }
+
+    #[test]
+    fn parent_module_chain_frames() {
+        let empty: HashSet<String> = HashSet::new();
+        let graph = proof_tree(
+            &["src/lib.rs"],
+            &[("src/lib.rs", "mod b;\n"), ("src/b.rs", "")],
+        );
+        // One inline module deeper proves the file's own module, not
+        // the file's parent.
+        assert_eq!(
+            expected_parent_module(
+                "src/b.rs",
+                &[chain_frame(Container::Mod, "child")],
+                &graph,
+                &empty
+            ),
+            ParentProof::Known("crate::b".to_owned())
+        );
+        // `impl`, `extern` and `trait` frames do not move the module.
+        assert_eq!(
+            expected_parent_module(
+                "src/b.rs",
+                &[chain_frame(Container::Impl, "S")],
+                &graph,
+                &empty
+            ),
+            ParentProof::Known("crate".to_owned())
+        );
+        assert_eq!(
+            expected_parent_module(
+                "src/b.rs",
+                &[
+                    chain_frame(Container::Mod, "m"),
+                    chain_frame(Container::Impl, "S"),
+                    chain_frame(Container::Extern, "C"),
+                    chain_frame(Container::Trait, "T"),
+                    chain_frame(Container::Mod, "n"),
+                ],
+                &graph,
+                &empty
+            ),
+            ParentProof::Known("crate::b::m".to_owned())
+        );
+        // A crate root with an inline module proves the root itself.
+        let rooted = proof_tree(&["src/lib.rs"], &[("src/lib.rs", "")]);
+        assert_eq!(
+            expected_parent_module(
+                "src/lib.rs",
+                &[chain_frame(Container::Mod, "child")],
+                &rooted,
+                &empty
+            ),
+            ParentProof::Known("crate".to_owned())
         );
     }
 
@@ -3254,7 +3655,7 @@ mod tests {
         loaded: &HashSet<String>,
     ) -> VisVerdict {
         let graph = proof_graph(&[]);
-        vis_pair(&before, &after, root, &graph, loaded)
+        vis_pair(&before, &after, root, &[], &graph, loaded)
     }
 
     /// [`pair`] against a real loader tree (`src/lib.rs` loads
@@ -3275,7 +3676,7 @@ mod tests {
                 ("src/engine/parent.rs", ""),
             ],
         );
-        vis_pair(&before, &after, root, &graph, loaded)
+        vis_pair(&before, &after, root, &[], &graph, loaded)
     }
 
     #[test]
@@ -3360,6 +3761,7 @@ mod tests {
                 &VisDetail::Super,
                 &VisDetail::InPath("crate".to_owned()),
                 "src/lib.rs",
+                &[],
                 &rooted,
                 &empty
             ),
@@ -3422,6 +3824,8 @@ mod tests {
             has_super_path: false,
             has_encoded_path: false,
             extra: String::new(),
+            header_names: Vec::new(),
+            has_variant_vis: false,
         }
     }
 

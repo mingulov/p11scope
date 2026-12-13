@@ -288,6 +288,14 @@ pub struct NormItem {
     pub has_encoded_path: bool,
     /// Readable one-line form, filled for `use` items only.
     pub extra: String,
+    /// Single-segment path idents in the item's impl header (empty
+    /// for non-impl positions): names that must resolve in scope
+    /// wherever the header lands.
+    pub header_names: Vec<String>,
+    /// True when an enum item has a visibility qualifier on a
+    /// variant field (syn accepts it; rustc rejects it, so the proof
+    /// refuses to reason about its visibility transitions).
+    pub has_variant_vis: bool,
 }
 
 impl NormItem {
@@ -728,6 +736,8 @@ impl Collector<'_> {
             has_super_path,
             has_encoded_path,
             extra: String::new(),
+            header_names: Vec::new(),
+            has_variant_vis: false,
         });
     }
 
@@ -904,6 +914,11 @@ impl Collector<'_> {
                     );
                     if let Some(last) = self.collected.items.last_mut() {
                         last.field_vis = enum_field_vis(item);
+                        last.has_variant_vis = item
+                            .variants
+                            .iter()
+                            .flat_map(|variant| variant.fields.iter())
+                            .any(|field| !matches!(field.vis, syn::Visibility::Inherited));
                     }
                 }
                 syn::Item::Union(item) => {
@@ -1092,6 +1107,7 @@ impl Collector<'_> {
         let header = canon_tokens(&header_stream);
         let line = item.span().start().line;
         let end_line = item.span().end().line;
+        let header_names = impl_header_names(item);
         if item.items.is_empty() {
             self.push(
                 ItemKind::Impl,
@@ -1106,6 +1122,9 @@ impl Collector<'_> {
                 end_line,
                 &header_stream,
             );
+            if let Some(last) = self.collected.items.last_mut() {
+                last.header_names = header_names;
+            }
             return Ok(());
         }
         let owner = ty_simple_name(&item.self_ty);
@@ -1116,6 +1135,7 @@ impl Collector<'_> {
             vis: VisDetail::Private,
         });
         self.headers.push(header_stream);
+        let pushed_at = self.collected.items.len();
         for associated in &item.items {
             match associated {
                 syn::ImplItem::Fn(method) => {
@@ -1188,6 +1208,9 @@ impl Collector<'_> {
                     ));
                 }
             }
+        }
+        for member in &mut self.collected.items[pushed_at..] {
+            member.header_names = header_names.clone();
         }
         self.chain.pop();
         self.headers.pop();
@@ -1508,6 +1531,173 @@ fn strip_union_vis(item: &syn::ItemUnion) -> String {
         field.vis = syn::Visibility::Inherited;
     }
     canon_item(&bare)
+}
+
+/// Single-segment path idents in an impl header that must resolve
+/// in scope: self type, trait path and where-clause bounds, minus
+/// the impl's own generic parameters. Multi-segment paths
+/// (`super::`, `crate::`, module-relative) and qualified-self paths
+/// (the associated tail is not a scope name) are skipped, as are
+/// const-generic expressions beyond single paths. Callers compare
+/// source against target scope, so prelude, extern and `Self` names
+/// never fire (absent from both sides).
+fn impl_header_names(item: &syn::ItemImpl) -> Vec<String> {
+    let mut params = Vec::new();
+    for param in &item.generics.params {
+        match param {
+            syn::GenericParam::Type(typed) => params.push(typed.ident.to_string()),
+            syn::GenericParam::Const(named) => params.push(named.ident.to_string()),
+            syn::GenericParam::Lifetime(_) => {}
+        }
+    }
+    let mut names = Vec::new();
+    push_header_ty(&item.self_ty, &params, &mut names);
+    if let Some((_, path, _)) = &item.trait_ {
+        push_header_path(path, &params, &mut names);
+    }
+    if let Some(clause) = &item.generics.where_clause {
+        for predicate in &clause.predicates {
+            match predicate {
+                syn::WherePredicate::Type(typed) => {
+                    push_header_ty(&typed.bounded_ty, &params, &mut names);
+                    for bound in &typed.bounds {
+                        push_header_bound(bound, &params, &mut names);
+                    }
+                }
+                syn::WherePredicate::Lifetime(_) => {}
+                _ => {}
+            }
+        }
+    }
+    names
+}
+
+/// One header ident, deduped in first-seen order.
+fn push_header_ident(name: &str, params: &[String], names: &mut Vec<String>) {
+    if !params.iter().any(|param| param == name) && !names.iter().any(|seen| seen == name) {
+        names.push(name.to_owned());
+    }
+}
+
+/// Single-segment idents in a path: a lone segment counts (its
+/// generic arguments recurse); longer paths contribute only their
+/// arguments.
+fn push_header_path(path: &syn::Path, params: &[String], names: &mut Vec<String>) {
+    if path.segments.len() == 1 {
+        let segment = &path.segments[0];
+        push_header_ident(&segment.ident.to_string(), params, names);
+        push_header_args(&segment.arguments, params, names);
+    } else {
+        for segment in &path.segments {
+            push_header_args(&segment.arguments, params, names);
+        }
+    }
+}
+
+/// Idents in generic arguments (types, bounds and single-path const
+/// expressions recurse).
+fn push_header_args(args: &syn::PathArguments, params: &[String], names: &mut Vec<String>) {
+    match args {
+        syn::PathArguments::None => {}
+        syn::PathArguments::AngleBracketed(bracketed) => {
+            for arg in &bracketed.args {
+                match arg {
+                    syn::GenericArgument::Lifetime(_) => {}
+                    syn::GenericArgument::Type(typed) => push_header_ty(typed, params, names),
+                    syn::GenericArgument::Const(expr) => push_header_const(expr, params, names),
+                    syn::GenericArgument::AssocType(binding) => {
+                        push_header_ty(&binding.ty, params, names);
+                    }
+                    syn::GenericArgument::AssocConst(equal) => {
+                        push_header_const(&equal.value, params, names);
+                    }
+                    syn::GenericArgument::Constraint(constraint) => {
+                        for bound in &constraint.bounds {
+                            push_header_bound(bound, params, names);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        syn::PathArguments::Parenthesized(grouped) => {
+            for input in &grouped.inputs {
+                push_header_ty(input, params, names);
+            }
+            if let syn::ReturnType::Type(_, output) = &grouped.output {
+                push_header_ty(output, params, names);
+            }
+        }
+    }
+}
+
+/// A single-path const expression contributes its ident; anything
+/// else is out of textual scope.
+fn push_header_const(expr: &syn::Expr, params: &[String], names: &mut Vec<String>) {
+    if let syn::Expr::Path(candidate) = expr
+        && candidate.qself.is_none()
+        && candidate.path.segments.len() == 1
+    {
+        push_header_ident(&candidate.path.segments[0].ident.to_string(), params, names);
+    }
+}
+
+/// Idents in a type, recursing through wrappers (qualified-self
+/// paths contribute only the self type).
+fn push_header_ty(typed: &syn::Type, params: &[String], names: &mut Vec<String>) {
+    match typed {
+        syn::Type::Path(candidate) => {
+            if let Some(qself) = &candidate.qself {
+                push_header_ty(&qself.ty, params, names);
+            } else {
+                push_header_path(&candidate.path, params, names);
+            }
+        }
+        syn::Type::Reference(shared) => push_header_ty(&shared.elem, params, names),
+        syn::Type::Ptr(raw) => push_header_ty(&raw.elem, params, names),
+        syn::Type::Slice(slice) => push_header_ty(&slice.elem, params, names),
+        syn::Type::Array(array) => {
+            push_header_ty(&array.elem, params, names);
+            push_header_const(&array.len, params, names);
+        }
+        syn::Type::Tuple(tuple) => {
+            for elem in &tuple.elems {
+                push_header_ty(elem, params, names);
+            }
+        }
+        syn::Type::Paren(grouped) => push_header_ty(&grouped.elem, params, names),
+        syn::Type::Group(grouped) => push_header_ty(&grouped.elem, params, names),
+        syn::Type::TraitObject(bounded) => {
+            for bound in &bounded.bounds {
+                push_header_bound(bound, params, names);
+            }
+        }
+        syn::Type::ImplTrait(bounded) => {
+            for bound in &bounded.bounds {
+                push_header_bound(bound, params, names);
+            }
+        }
+        syn::Type::BareFn(func) => {
+            for input in &func.inputs {
+                push_header_ty(&input.ty, params, names);
+            }
+            if let syn::ReturnType::Type(_, output) = &func.output {
+                push_header_ty(output, params, names);
+            }
+        }
+        syn::Type::Infer(_)
+        | syn::Type::Macro(_)
+        | syn::Type::Never(_)
+        | syn::Type::Verbatim(_) => {}
+        _ => {}
+    }
+}
+
+/// Idents in a bound (trait paths only; lifetimes never name scope).
+fn push_header_bound(bound: &syn::TypeParamBound, params: &[String], names: &mut Vec<String>) {
+    if let syn::TypeParamBound::Trait(bounded) = bound {
+        push_header_path(&bounded.path, params, names);
+    }
 }
 
 /// Field visibilities of a struct in token order.
@@ -2317,6 +2507,35 @@ mod tests {
         );
         let collected = collect_file("a.rs", "pub union U {\n    a: u32,\n}\n").unwrap();
         assert_eq!(collected.items[0].field_vis, vec![VisDetail::Private]);
+    }
+
+    #[test]
+    fn variant_vis_flag_marks_qualified_variant_fields() {
+        let collected = collect_file(
+            "a.rs",
+            "pub enum E {\n    V { pub(super) x: u32 },\n    W(u32),\n}\n",
+        )
+        .unwrap();
+        assert!(collected.items[0].has_variant_vis);
+        let collected = collect_file("a.rs", "pub enum E {\n    V { x: u32 },\n}\n").unwrap();
+        assert!(!collected.items[0].has_variant_vis);
+        let collected = collect_file("a.rs", "pub union U {\n    pub(super) x: u32,\n}\n").unwrap();
+        assert!(!collected.items[0].has_variant_vis);
+        let collected = collect_file(
+            "a.rs",
+            "pub struct S;\n\nimpl S {\n    pub fn f(&self) -> u32 {\n        1\n    }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(collected.items[1].header_names, vec!["S".to_owned()]);
+        let collected = collect_file(
+            "a.rs",
+            "pub struct S;\n\nimpl<T> Store<T> where T: Clone {\n}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            collected.items[1].header_names,
+            vec!["Store".to_owned(), "Clone".to_owned()]
+        );
     }
 
     #[test]

@@ -18,12 +18,16 @@
 //! as rustc joins it, refusing anything unprovable. Whether a root is
 //! itself `#[path]`-loaded decides the required declaration form.
 //!
-//! Every grant that depends on a module path or a loaded file comes
-//! from the loader graph (what the resolver walked, with every
-//! direct or `cfg_attr` `#[path]` substitution on the whole reached
-//! chain, inline modules included). A substituted, conditional, or
+//! No module-path or load proof comes from filename layout: every
+//! grant that depends on a module path or a loaded file comes from
+//! the loader graph (what the resolver walked, with every direct or
+//! `cfg_attr` `#[path]` substitution on the whole reached chain,
+//! inline modules included). A substituted, conditional, or
 //! otherwise unproven step makes the answer unknown and the verdict
-//! refuses; no filename-layout inference grants anything.
+//! refuses. R3 policy placement still derives paths from filenames
+//! (the promised child directory, pairing targets, filename ties):
+//! policy proposes, the loader graph and the declaration-form check
+//! dispose, and any divergence is a violation, never a grant.
 //!
 //! Subcommand helpers: [`items`] (per-file inventory for cut planning),
 //! [`kind`] (the declaration row that applies to a file), [`git`] (revision

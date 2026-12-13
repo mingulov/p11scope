@@ -4453,8 +4453,8 @@ impl S {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        path_loaded: &[], expect: Expect::Refusal("without an import"),
+        allowed: &[],
         must_mention: None,
     },
     Case {
@@ -11951,9 +11951,13 @@ fn grant_scratch(case: &str, side: &str) -> PathBuf {
 /// `TestsOut` allow on a violation verdict) must compile under rustc
 /// 1.99.1 (`--edition 2024 --crate-type lib`, each root its own
 /// crate, both sides). A grant on a tree rustc rejects is a false
-/// proof and fails the suite. Cases whose deliberate gap both sides
-/// share (the dep-info oracle's exempt pairs) are exempt here for
-/// the same stated reason, never silently.
+/// proof and fails the suite. Exemptions hold only pairs rustc
+/// cannot judge: fragments reaching outside the materialized tree
+/// (absolute includes, extern crates, external macros, external
+/// self types), plus tolerance pins whose identical both-sides
+/// break predates the move, so no compiling tree exists by design.
+/// Every entry is consumed on both sides; a head-only gap cannot
+/// hide here.
 #[test]
 fn oracle_grants_compile_with_rustc() {
     let rustc = resolve_oracle_rustc();
@@ -11971,9 +11975,11 @@ fn oracle_grants_compile_with_rustc() {
         version.starts_with("rustc 1.99.1"),
         "grant oracle pins rustc 1.99.1, found {version}"
     );
-    // Exemptions: each names a deliberate gap the pinned move is
-    // proved relatively to (shared by both sides, or the pinned
-    // violation itself), so no compiling tree exists by design.
+    // Exemptions: fragment-external gaps rustc cannot judge
+    // (absolute includes, extern crates, external macros and self
+    // types), plus tolerance pins whose identical both-sides break
+    // predates the move. Every entry below is consumed on both
+    // sides; nothing here excuses a broken granted head.
     const EXEMPT: &[(&str, &str)] = &[
         (
             "root-relative-include-moves",
@@ -12004,10 +12010,6 @@ fn oracle_grants_compile_with_rustc() {
             "macro definition external to the fragment",
         ),
         (
-            "assoc-macro-moves",
-            "macro definition external to the fragment",
-        ),
-        (
             "trait-macro-moves",
             "macro definition external to the fragment",
         ),
@@ -12020,48 +12022,12 @@ fn oracle_grants_compile_with_rustc() {
             "macro definitions external to the fragment (order pin)",
         ),
         (
-            "enum-union-field-vis-allowed",
-            "enum variant fields cannot carry vis qualifiers (E0449 by construction)",
-        ),
-        (
-            "testsout-helper-overproof",
-            "head broken by the pinned UseChanged violation (unresolvable helper import)",
-        ),
-        (
             "impl-plain-moves",
             "impl self type external to the fragment",
         ),
         (
             "impl-doctest-stays",
             "impl self type external to the fragment",
-        ),
-        (
-            "root-helper-use-child-name",
-            "child helper stays private (E0603 by construction); named-import mechanics pin",
-        ),
-        (
-            "empty-impl-moves",
-            "moved impl header names its parent-local trait without an import (E0405 by construction)",
-        ),
-        (
-            "new-impl-header-equal-to-base",
-            "new impl header names its parent-local type without an import (E0425 by construction)",
-        ),
-        (
-            "generics-and-where-kept",
-            "moved impl header names its parent-local type without an import (E0425 by construction)",
-        ),
-        (
-            "same-method-two-impls",
-            "moved impl header names its parent-local type without an import (E0425 by construction)",
-        ),
-        (
-            "trait-against-inherent",
-            "moved impl header names its parent-local type without an import (E0425 by construction)",
-        ),
-        (
-            "assoc-const-and-type-move",
-            "inherent associated types unstable (E0658 by construction) plus an unimported header type",
         ),
     ];
     let mut compiled: usize = 0;

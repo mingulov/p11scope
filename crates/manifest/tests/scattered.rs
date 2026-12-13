@@ -638,6 +638,55 @@ fn proof_gap_names_classify_from_real_proof_output() {
         ProofGapReason::ScatteredDoubt,
         "decoys file scattered-doubt gaps: {reason}"
     );
+    // A grown in-retention decoy: the prefix parses (valid tables
+    // within the retention) but the views disagree, so the Ok arm
+    // stands its prefix with a disagreement attempt. The front names
+    // past-retention; only the attempt-first rule files scattered
+    // doubt — a front-match classifier misfiles this case.
+    let mut bytes = std::fs::read(&so).unwrap();
+    let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+    let shentsize = u16::from_le_bytes(bytes[62..64].try_into().unwrap()) as usize;
+    let shnum = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+    let mut dynsym = None;
+    for index in 0..shnum {
+        let at = shoff + index * shentsize;
+        if u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) == 11 {
+            dynsym = Some(at);
+            break;
+        }
+    }
+    let at = dynsym.expect("the fixture links a dynsym section");
+    bytes[at + 32..at + 40].copy_from_slice(&0u64.to_le_bytes());
+    let grown_decoy = d.join("decoy-grown.so");
+    std::fs::write(&grown_decoy, &bytes).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&grown_decoy)
+        .unwrap()
+        .set_len(FILE_LEN)
+        .unwrap();
+    let file = open_object(&grown_decoy).unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap();
+    assert!(!bounded.exports_authoritative);
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.starts_with("prefix proof only:"),
+        "the standing prefix fronts the joined reason: {reason}"
+    );
+    assert_eq!(
+        proof_gap_reason(&format!("identify failed: {reason}")),
+        ProofGapReason::ScatteredDoubt,
+        "grown in-retention decoys file scattered doubt from the attempt: {reason}"
+    );
+    assert_eq!(
+        bounded.gap_reason(),
+        Some(ProofGapReason::ScatteredDoubt)
+    );
     // An unreadable name faults the witness (the export still drops
     // out, so the miss cannot clear).
     let mut bytes = std::fs::read(&so).unwrap();

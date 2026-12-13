@@ -767,7 +767,8 @@ fn budgeted_reader_for(
             let within = charged.saturating_sub(offset);
             if within == 0 && !bytes.is_empty() {
                 return Err(std::io::Error::other(format!(
-                    "recheck past the {charged}-byte charged span refused: the file grew after identification"
+                    "recheck past the {charged}-byte charged span refused: \
+                     the file grew after identification, so its identity is unproven"
                 )));
             }
             let allowed = within.min(bytes.len() as u64) as usize;

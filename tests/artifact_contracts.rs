@@ -15808,7 +15808,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("New to p11scope? Start here:"),
         shape_is_table: false,
         index: 2,
-        parts: &["v0.8.0 adds no new limitation; the 0.7.3 section below is the newest and applies to 0.8.0."],
+        parts: &[
+            "v0.8.0 adds no new limitation; the 0.7.3 section below is the newest and applies to 0.8.0.",
+        ],
         evidence: "KL lede",
     },
     // docs/known-limitations.md:33-33 [head]
@@ -27152,6 +27154,16 @@ fn keyops_check_forbidden_lenient() {
     }
 }
 
+fn keyops_080_contains(haystack: &str, needle: &str) -> bool {
+    // Word-boundary match for the 0.8.0 legs: both sides are
+    // space-padded so a needle never matches inside a longer
+    // word (`Mono new options` must not trip F02). Both sides
+    // are already folded/lowercased by the caller. Sentence
+    // boundaries are not segments: a needle spanning a full
+    // stop still matches (documented at the table).
+    format!(" {haystack} ").contains(&format!(" {needle} "))
+}
+
 /// The absolute compatibility phrases removed from the 0.8.0
 /// release surfaces must not return there: the 0.8.0 notes file,
 /// the 0.8.0 changelog span, the whole README and overview files,
@@ -27184,8 +27196,7 @@ fn keyops_check_forbidden_080() {
         let path = std::path::PathBuf::from(file);
         let resolved;
         let heading = if file == "CHANGELOG.md" {
-            resolved =
-                keyops_resolve_080_changelog_heading(&keyops_read_text(&path, file), file);
+            resolved = keyops_resolve_080_changelog_heading(&keyops_read_text(&path, file), file);
             Some(resolved.as_str())
         } else {
             None
@@ -27193,7 +27204,7 @@ fn keyops_check_forbidden_080() {
         let folded = keyops_normalize_080_text(&keyops_file_stream_nonstrict(&path, file, heading));
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
-                !folded.contains(&keyops_normalize_080_text(row.text)),
+                !keyops_080_contains(&folded, &keyops_normalize_080_text(row.text)),
                 "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
                 row.id,
                 row.evidence
@@ -27202,7 +27213,7 @@ fn keyops_check_forbidden_080() {
         let stream = keyops_file_stream(&path, file, heading);
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
-                !stream.contains(row.text),
+                !keyops_080_contains(&stream, row.text),
                 "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
                 row.id,
                 row.evidence
@@ -27217,7 +27228,7 @@ fn keyops_check_forbidden_080() {
         let folded = keyops_normalize_080_text(&base);
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
-                !folded.contains(&keyops_normalize_080_text(row.text)),
+                !keyops_080_contains(&folded, &keyops_normalize_080_text(row.text)),
                 "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
                 row.id,
                 row.evidence
@@ -27225,7 +27236,7 @@ fn keyops_check_forbidden_080() {
         }
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
-                !base.contains(row.text),
+                !keyops_080_contains(&base, row.text),
                 "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
                 row.id,
                 row.evidence
@@ -27239,7 +27250,7 @@ fn keyops_check_forbidden_080() {
         let folded = keyops_normalize_080_text(&base);
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
-                !folded.contains(&keyops_normalize_080_text(row.text)),
+                !keyops_080_contains(&folded, &keyops_normalize_080_text(row.text)),
                 "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
                 row.id,
                 row.evidence
@@ -27247,7 +27258,7 @@ fn keyops_check_forbidden_080() {
         }
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(
-                !base.contains(row.text),
+                !keyops_080_contains(&base, row.text),
                 "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
                 row.id,
                 row.evidence

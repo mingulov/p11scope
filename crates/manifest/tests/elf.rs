@@ -2752,7 +2752,7 @@ fn executable_load(bytes: &[u8]) -> (usize, u64, u64, u64) {
 }
 
 #[test]
-fn unwind_table_fde_flood_stays_capped() {
+fn unwind_table_fde_flood_refuses_loudly() {
     use p11scope_manifest::identity::inspect_file;
     let d = tmp("elf-fde-flood");
     let provider = cc_so(&d, "provider", provider_source());
@@ -2779,7 +2779,7 @@ fn unwind_table_fde_flood_stays_capped() {
             .expect("the fixture links a .eh_frame_hdr section")
     };
     let (_, _, _, _, eh_addr) = section_entry(&original, eh_index);
-    let (load_at, load_vaddr, load_off, _) = executable_load(&original);
+    let (load_at, load_vaddr, _, _) = executable_load(&original);
 
     // Widen the executable LOAD to 16 MiB (sparse) so millions of
     // distinct unwind locations resolve to distinct file offsets.
@@ -2832,25 +2832,20 @@ fn unwind_table_fde_flood_stays_capped() {
     drop(file);
 
     let file = std::fs::File::open(&path).unwrap();
-    let inspected = inspect_file(&file).unwrap();
     assert_eq!(
-        inspected.function_starts.len(),
-        1_048_576,
-        "the FDE walk stops at its entry cap instead of pushing millions"
-    );
-    assert!(
-        inspected.function_starts.contains(&load_off),
-        "the retained starts are the flood's own resolved offsets"
+        inspect_file(&file).unwrap_err(),
+        FUNCTION_STARTS_FLOOD_REFUSAL,
+        "an FDE table past the entry bound refuses instead of keeping a silent prefix"
     );
 }
 
 #[test]
-fn symbol_table_flood_stays_within_the_total_starts_cap() {
+fn symbol_table_flood_refuses_loudly() {
     use p11scope_manifest::identity::inspect_file;
     let d = tmp("elf-symtab-flood");
     let provider = cc_so(&d, "provider", provider_source());
     let original = std::fs::read(&provider).unwrap();
-    let (load_at, load_vaddr, load_off, _) = executable_load(&original);
+    let (load_at, load_vaddr, _, _) = executable_load(&original);
     let mut hostile = original.clone();
 
     // Five million defined STT_FUNC symbols after the old end of
@@ -2900,20 +2895,15 @@ fn symbol_table_flood_stays_within_the_total_starts_cap() {
     drop(file);
 
     let file = std::fs::File::open(&path).unwrap();
-    let inspected = inspect_file(&file).unwrap();
     assert_eq!(
-        inspected.function_starts.len(),
-        4_194_304,
-        "the starts walk stops at its total cap instead of pushing millions"
-    );
-    assert!(
-        inspected.function_starts.contains(&(load_off + FLOOD_BASE)),
-        "the retained starts are the flood's own resolved offsets"
+        inspect_file(&file).unwrap_err(),
+        FUNCTION_STARTS_FLOOD_REFUSAL,
+        "a symbol table past the total starts bound refuses instead of keeping a silent prefix"
     );
 }
 
 #[test]
-fn export_match_flood_stops_capped_with_witness_fault() {
+fn export_match_flood_refuses_loudly() {
     use p11scope_manifest::identity::inspect_file_with_reader_exporting;
     let d = tmp("elf-export-flood");
     let provider = cc_so(&d, "provider", provider_source());
@@ -2963,30 +2953,22 @@ fn export_match_flood_stops_capped_with_witness_fault() {
     drop(file);
 
     let file = std::fs::File::open(&path).unwrap();
-    let inspected = inspect_file_with_reader_exporting(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        &["C_Sign"],
-    )
-    .unwrap();
     assert_eq!(
-        inspected.exports.len(),
-        4096,
-        "the exports walk stops at its match cap instead of cloning thousands"
+        inspect_file_with_reader_exporting(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            &["C_Sign"],
+        )
+        .unwrap_err(),
+        DUPLICATE_FLOOD_REFUSAL,
+        "a duplicate flood refuses instead of keeping a silent capped prefix"
     );
-    assert!(
-        inspected.witness_fault,
-        "the capped walk reports its witness incomplete through the fault bit"
-    );
-    // The bounded query API folds the same fault into its authority
-    // bit: 4096 matches out of 5000 is an incomplete witness, never
-    // a complete answer.
+    // The bounded query API refuses the same flood: corruption is
+    // loud there too, never an authority-cleared partial.
     let file = std::fs::File::open(&path).unwrap();
-    let (exports, authoritative) = exports_matching_bounded(&file, &["C_Sign"]).unwrap();
-    assert_eq!(exports.len(), 4096);
-    assert!(
-        !authoritative,
-        "a faulted walk is unproven through the bounded API too"
+    assert_eq!(
+        exports_matching_bounded(&file, &["C_Sign"]).unwrap_err(),
+        DUPLICATE_FLOOD_REFUSAL
     );
 }
 
@@ -3860,6 +3842,134 @@ fn raw_scan_fast_path_reads_tables_not_files() {
     );
 }
 
+fn many_exports_source(count: usize) -> String {
+    (0..count)
+        .map(|i| format!("void fix4_export_{i:05}(void){{}}\n"))
+        .collect()
+}
+
+fn many_exports_wanted(count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("fix4_export_{i:05}")).collect()
+}
+
+/// The controller's 8192-shape through both whole-file export APIs:
+/// every distinct export comes back, never a capped prefix.
+fn assert_all_distinct_exports_returned(path: &Path, count: usize) {
+    let wanted = many_exports_wanted(count);
+    let borrowed: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let snapshot = ElfSnapshot::read(&file).unwrap();
+    let mut index = snapshot.exports_matching(&borrowed).unwrap();
+    index.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let names: Vec<&str> = index.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, borrowed, "snapshot API returns all {count}");
+    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let mut direct = p11scope_manifest::elf::exports_matching(&file, &borrowed).unwrap();
+    direct.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(direct, index, "file API agrees with the snapshot API");
+}
+
+#[test]
+fn exports_matching_returns_all_8192_distinct_exports() {
+    let d = tmp("elf-exports-8192");
+    let provider = cc_so(&d, "many8192", &many_exports_source(8192));
+    assert_all_distinct_exports_returned(&provider, 8192);
+}
+
+#[test]
+fn exports_matching_returns_all_16384_distinct_exports() {
+    let d = tmp("elf-exports-16384");
+    let provider = cc_so(&d, "many16384", &many_exports_source(16384));
+    assert_all_distinct_exports_returned(&provider, 16384);
+}
+
+/// Duplicate one dynsym definition over the table tail: `copies`
+/// extra twins of the first definition, so the name matches
+/// `copies + 1` times. Returns the duplicated name.
+fn duplicate_dynsym_tail(path: &Path, copies: usize) -> String {
+    let mut bytes = std::fs::read(path).unwrap();
+    let (shoff, entsize, count) = section_table(&bytes);
+    let mut dynsym_at = None;
+    for index in 0..count {
+        let at = shoff + index * entsize;
+        let kind = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+        if kind == elf::SHT_DYNSYM {
+            dynsym_at = Some(at);
+            break;
+        }
+    }
+    let at = dynsym_at.expect("fixture carries .dynsym");
+    let off = u64::from_le_bytes(bytes[at + 24..at + 32].try_into().unwrap()) as usize;
+    let size = u64::from_le_bytes(bytes[at + 32..at + 40].try_into().unwrap()) as usize;
+    let entries = size / 24;
+    assert!(entries > copies + 1, "dynsym holds the flood");
+    // First true definition (entry 0 is the null symbol; imports,
+    // absolute markers, and mapping symbols never match the walk).
+    let mut donor = None;
+    for index in 1..entries {
+        let entry = off + index * 24;
+        let shndx = u16::from_le_bytes(bytes[entry + 6..entry + 8].try_into().unwrap());
+        let kind = bytes[entry + 4] & 0xf;
+        let defined = shndx != elf::SHN_UNDEF
+            && (shndx < elf::SHN_LORESERVE || shndx == elf::SHN_XINDEX)
+            && (kind == elf::STT_FUNC || kind == elf::STT_OBJECT);
+        if defined {
+            donor = Some(entry);
+            break;
+        }
+    }
+    let donor = donor.expect("fixture defines a symbol");
+    let name_off = u32::from_le_bytes(bytes[donor..donor + 4].try_into().unwrap()) as usize;
+    let link = u32::from_le_bytes(bytes[at + 40..at + 44].try_into().unwrap()) as usize;
+    let str_at = shoff + link * entsize;
+    let str_off = u64::from_le_bytes(bytes[str_at + 24..str_at + 32].try_into().unwrap()) as usize;
+    let name_end = bytes[str_off + name_off..]
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap();
+    let name = String::from_utf8(bytes[str_off + name_off..str_off + name_off + name_end].to_vec())
+        .unwrap();
+    let donor_bytes = bytes[donor..donor + 24].to_vec();
+    for index in 0..copies {
+        let at = off + (entries - 1 - index) * 24;
+        bytes[at..at + 24].copy_from_slice(&donor_bytes);
+    }
+    std::fs::write(path, &bytes).unwrap();
+    name
+}
+
+const DUPLICATE_FLOOD_REFUSAL: &str =
+    "duplicate export flood past the per-name bound; exports unproven";
+const FUNCTION_STARTS_FLOOD_REFUSAL: &str = "function starts past the bound; starts unproven";
+
+#[test]
+fn exports_matching_refuses_duplicate_floods_loudly() {
+    // Twenty twins of one name: every export API refuses with the
+    // named reason — never a silent capped prefix.
+    let d = tmp("elf-exports-flood");
+    let provider = cc_so(&d, "donor64", &many_exports_source(64));
+    let path = d.join("flood.so");
+    std::fs::copy(&provider, &path).unwrap();
+    let name = duplicate_dynsym_tail(&path, 19);
+    let wanted = [&*name];
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    assert_eq!(
+        p11scope_manifest::elf::exports_matching(&file, &wanted).unwrap_err(),
+        DUPLICATE_FLOOD_REFUSAL
+    );
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let snapshot = ElfSnapshot::read(&file).unwrap();
+    assert_eq!(
+        snapshot.exports_matching(&wanted).unwrap_err(),
+        DUPLICATE_FLOOD_REFUSAL
+    );
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    assert_eq!(
+        p11scope_manifest::elf::exports_matching_bounded(&file, &wanted).unwrap_err(),
+        DUPLICATE_FLOOD_REFUSAL
+    );
+}
+
 #[test]
 fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
     // Every mutant the fast path cannot hold whole — corrupt
@@ -3873,6 +3983,11 @@ fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
     let mut bad_magic = original.clone();
     bad_magic[0] = 0;
     mutants.push(("bad-magic", bad_magic));
+    // Sections with no resolvable name table: the contiguous parse
+    // refuses, so the fast path must decline (not walk nameless).
+    let mut no_shstrndx = original.clone();
+    no_shstrndx[62..64].copy_from_slice(&0u16.to_le_bytes());
+    mutants.push(("shstrndx-zero", no_shstrndx));
     for cut in [64, 512, 4096, original.len() / 2, original.len() - 100] {
         mutants.push(("truncated", original[..cut.min(original.len())].to_vec()));
     }
@@ -3903,12 +4018,31 @@ fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
     }
     assert_eq!(
         mutants.len(),
-        8,
+        9,
         "the provider fixture must carry the mutated tables"
     );
     for (name, bytes) in &mutants {
         let path = d.join(format!("mutant-{name}"));
         std::fs::write(&path, bytes).unwrap();
         assert_raw_scan_matches_oracle(&path, REGISTRY);
+    }
+    // A name duplicated within the per-name bound parses on both
+    // paths with every twin kept; one past it refuses identically.
+    // The wanted list names the flood: otherwise the walk never
+    // matches it and the mutant exercises nothing.
+    let donor64 = cc_so(&d, "donor64", &many_exports_source(64));
+    for (copies, tag) in [(15, "flood-16-kept"), (16, "flood-17-refused")] {
+        let path = d.join(format!("mutant-{tag}"));
+        std::fs::copy(&donor64, &path).unwrap();
+        let name = duplicate_dynsym_tail(&path, copies);
+        let wanted = [&*name];
+        assert_raw_scan_matches_oracle(&path, &wanted);
+        let file = p11scope_manifest::identity::open_object(&path).unwrap();
+        let seen = read_raw_scan_facts_bounded(&file, &wanted, u64::MAX);
+        if copies == 15 {
+            assert_eq!(seen.unwrap().exports.len(), 16, "16 twins kept");
+        } else {
+            assert_eq!(seen.unwrap_err(), DUPLICATE_FLOOD_REFUSAL);
+        }
     }
 }

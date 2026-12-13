@@ -50,11 +50,25 @@ pub const MAX_EH_FRAME_HDR_FDE_ENTRIES: usize = 1_048_576;
 /// crafted floods, fail-closed like the FDE cap.
 pub const MAX_FUNCTION_STARTS: usize = 4_194_304;
 
-/// Bound on `.dynsym` definitions the exports walk retains: 4096
-/// matches. Real matches are dozens, so the cap only stops crafted
-/// duplicate floods — and it reports through the walk's own witness
-/// fault bit, so a capped walk never reads as a complete witness.
-pub const MAX_EXPORT_MATCHES: usize = 4096;
+/// Bound on same-name definitions the exports walk retains: 16
+/// twins per name. Distinct names are unbounded-by-count — large
+/// real tables (8k+ exports) read completely; memory is bounded by
+/// the caller's wanted list times this cap. Real duplicates are
+/// version twins (a handful), so past the cap the walk flags a
+/// duplicate flood and every consumer refuses loudly — never a
+/// silent cut.
+pub const MAX_EXPORT_DUPLICATES_PER_NAME: usize = 16;
+
+/// Refusal when a walk meets a duplicate flood: corruption or a
+/// hostile table, not an over-cap table (neither the table-cap nor
+/// the format-refusal matcher claims it), so the verdict is loud
+/// and stable, never a silent cut.
+pub(crate) const DUPLICATE_FLOOD_REFUSAL: &str =
+    "duplicate export flood past the per-name bound; exports unproven";
+
+/// Refusal when function starts meet a flood: corruption or a
+/// hostile table, loud for the same reason as [`DUPLICATE_FLOOD_REFUSAL`].
+pub(crate) const FUNCTION_STARTS_REFUSAL: &str = "function starts past the bound; starts unproven";
 
 /// Bound on dynamic-table entries the DT_NEEDED walk scans: 65536
 /// (1 MiB of table). Real tables are dozens of entries (94 max over
@@ -1258,7 +1272,11 @@ impl ElfSnapshot {
         // refusing ranges the constructor admitted.
         let (object, _) = classified_object(&self.data)?;
         let _ = validated_segment_ranges(&object, self.validated_len)?;
-        Ok(exports_matching_in_object(&object, wanted))
+        let walk = exports_matching_in_object(&object, wanted);
+        if walk.duplicate_flood {
+            return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+        }
+        Ok(walk)
     }
 
     pub fn raw_scan_facts(&self, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
@@ -1775,6 +1793,9 @@ fn raw_scan_facts_from_bytes_with_names(
         _ => unreachable!("classified ELF"),
     };
     let walk = exports_matching_in_object(&object, wanted);
+    if walk.duplicate_flood {
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+    }
     Ok(RawScanElfFacts {
         abi,
         exports: walk.exports,
@@ -1907,6 +1928,9 @@ fn raw_scan_facts_from_ranged(
     ranges = subtract_raw_zero_fill_projections(ranges, &zero_fill, &mut work_units);
     let examined_names_bytes = got_checks.saturating_mul(9).min(names.len() as u64);
     let walk = crate::ranged::ranged_export_walk(ranged, wanted);
+    if walk.duplicate_flood {
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+    }
     Ok(RawScanElfFacts {
         abi: ranged.abi,
         exports: walk.exports,
@@ -2083,21 +2107,25 @@ pub fn read_raw_scan_facts_bounded_with_reader(
 /// `.dynsym`, in dynsym order with their file offsets, plus the two
 /// witness-completeness bits the legacy-prefix proof relies on (see
 /// [`RawScanElfFacts`]). Per-symbol faults skip the symbol; the walk
-/// itself cannot fail. At most [`MAX_EXPORT_MATCHES`] matches are
-/// retained; further matches set the witness fault (the witness may
-/// be incomplete) while the walk continues for getter presence, so a
-/// capped walk never reads as a complete witness.
+/// itself cannot fail. At most [`MAX_EXPORT_DUPLICATES_PER_NAME`]
+/// twins per name are retained; further twins flag a duplicate
+/// flood (and the witness fault) while the walk continues for
+/// getter presence, so a flooded walk never reads as a complete
+/// witness — every consumer refuses on the flood instead.
 #[derive(Debug, Default)]
 pub(crate) struct ExportWalk {
     pub(crate) exports: Vec<(String, u64)>,
     pub(crate) getter_present: bool,
     pub(crate) witness_fault: bool,
+    pub(crate) duplicate_flood: bool,
 }
 
 pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&str]) -> ExportWalk {
     let mut found = Vec::new();
     let mut getter_present = false;
     let mut witness_fault = false;
+    let mut duplicate_flood = false;
+    let mut twins: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for symbol in object.dynamic_symbols() {
         let Ok(name) = symbol.name() else {
             // An unreadable name: the walk cannot tell whether this
@@ -2117,9 +2145,14 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
             continue;
         }
         if let Some(offset) = file_offset(object, symbol.address()) {
-            if found.len() >= MAX_EXPORT_MATCHES {
-                // A duplicate flood: the witness is incomplete, but
-                // the walk continues so getter presence stays exact.
+            let twins = twins.entry(name).or_insert(0);
+            *twins += 1;
+            if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
+                // A duplicate flood: the walk flags it and keeps
+                // scanning so getter presence stays exact; every
+                // consumer refuses on the flag instead of keeping a
+                // silent prefix.
+                duplicate_flood = true;
                 witness_fault = true;
             } else {
                 found.push((name.to_string(), offset));
@@ -2134,6 +2167,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
         exports: found,
         getter_present,
         witness_fault,
+        duplicate_flood,
     }
 }
 
@@ -2667,15 +2701,15 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
 /// offset. Sorted, deduplicated. Best-effort over already-parsed
 /// bytes: a corrupt unwind table contributes nothing (its symbols still
 /// count), and an absent `.eh_frame_hdr` is simply no FDE proof — the
-/// caller fails closed when the set is empty. The set is capped at
+/// caller fails closed when the set is empty. The set refuses past
 /// [`MAX_FUNCTION_STARTS`] (symbols first, unwind fills the rest):
-/// real objects are thousands, so the cap truncates only crafted
-/// floods, fail-closed. No I/O.
-pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Vec<u64> {
+/// real objects are thousands, so only crafted floods refuse — a
+/// silent capped prefix would read as complete coverage. No I/O.
+pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Result<Vec<u64>, String> {
     let mut starts = Vec::new();
     for symbol in object.dynamic_symbols().chain(object.symbols()) {
         if starts.len() >= MAX_FUNCTION_STARTS {
-            break;
+            return Err(FUNCTION_STARTS_REFUSAL.to_string());
         }
         if !symbol.is_definition() || symbol.kind() != SymbolKind::Text {
             continue;
@@ -2687,16 +2721,16 @@ pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Vec<u64> {
     if let Some(section) = object.section_by_name(".eh_frame_hdr")
         && let Ok(data) = section.data()
     {
+        let (fde_starts, fde_capped) = eh_frame_hdr_starts(object, section.address(), data);
         let room = MAX_FUNCTION_STARTS.saturating_sub(starts.len());
-        starts.extend(
-            eh_frame_hdr_starts(object, section.address(), data)
-                .into_iter()
-                .take(room),
-        );
+        if fde_capped || fde_starts.len() > room {
+            return Err(FUNCTION_STARTS_REFUSAL.to_string());
+        }
+        starts.extend(fde_starts);
     }
     starts.sort_unstable();
     starts.dedup();
-    starts
+    Ok(starts)
 }
 
 /// FDE initial locations from `.eh_frame_hdr`'s binary-search table, as file
@@ -2707,43 +2741,50 @@ pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Vec<u64> {
 /// locations parsed so far (possibly none) instead of an error, so callers
 /// treat a missing proof as unproven rather than a parse failure. At most
 /// [`MAX_EH_FRAME_HDR_FDE_ENTRIES`] pairs are parsed: the count bounds
-/// both time and memory before any allocation.
-fn eh_frame_hdr_starts(object: &object::File<'_>, section_address: u64, data: &[u8]) -> Vec<u64> {
+/// both time and memory before any allocation, and the capped flag
+/// reports a table past the bound so the caller refuses loudly
+/// instead of keeping a silent prefix.
+fn eh_frame_hdr_starts(
+    object: &object::File<'_>,
+    section_address: u64,
+    data: &[u8],
+) -> (Vec<u64>, bool /* capped */) {
     let mut starts = Vec::new();
     if data.len() < 4 || data[0] != 1 {
-        return starts;
+        return (starts, false);
     }
     let eh_frame_ptr_enc = data[1];
     let fde_count_enc = data[2];
     let table_enc = data[3];
     if table_enc == 0xff {
-        return starts;
+        return (starts, false);
     }
     // Indirect table entries point through runtime addresses the observer
     // must not dereference; a table that needs them contributes no proof.
     if table_enc & 0x80 != 0 {
-        return starts;
+        return (starts, false);
     }
     let address_size = match object.architecture() {
         Architecture::X86_64 => 8,
         Architecture::I386 => 4,
-        _ => return starts,
+        _ => return (starts, false),
     };
     let mut pos = 4usize;
     // The frame pointer itself is not a function start; skip it.
     let Some(next) = eh_pe_skip(data, pos, eh_frame_ptr_enc, address_size) else {
-        return starts;
+        return (starts, false);
     };
     pos = next;
     let Some((fde_count, next)) =
         eh_pe_read(data, pos, section_address, fde_count_enc, address_size)
     else {
-        return starts;
+        return (starts, false);
     };
     pos = next;
     let Ok(fde_count) = usize::try_from(fde_count) else {
-        return starts;
+        return (starts, false);
     };
+    let capped = fde_count > MAX_EH_FRAME_HDR_FDE_ENTRIES;
     for _ in 0..fde_count.min(MAX_EH_FRAME_HDR_FDE_ENTRIES) {
         let Some((location, next)) =
             eh_pe_read(data, pos, section_address, table_enc, address_size)
@@ -2759,7 +2800,7 @@ fn eh_frame_hdr_starts(object: &object::File<'_>, section_address: u64, data: &[
             starts.push(offset);
         }
     }
-    starts
+    (starts, capped)
 }
 
 /// Size of one `DW_EH_PE_*` value, or `None` when the encoding is omitted,
@@ -2937,8 +2978,15 @@ fn export_facts_from_bytes(
     // The same segment-range validation the snapshot applies: without it,
     // `file_offset` translates through corrupt headers to offsets past EOF.
     let (object, abi, _) = classified_validated_object(data)?;
-    let exports = exports_matching_in_object(&object, wanted).exports;
-    Ok((abi, exports, export_table_bytes(&object, data.len() as u64)))
+    let walk = exports_matching_in_object(&object, wanted);
+    if walk.duplicate_flood {
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+    }
+    Ok((
+        abi,
+        walk.exports,
+        export_table_bytes(&object, data.len() as u64),
+    ))
 }
 
 /// `(abi, exports)` for `wanted` from ranged positional reads: whole
@@ -2996,6 +3044,9 @@ fn export_facts_scattered(
         Ok(read)
     })?;
     let walk = ranged_export_walk(&ranged, wanted);
+    if walk.duplicate_flood {
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+    }
     if !ranged_exports_authoritative(&ranged, agree, walk.witness_fault) {
         if walk.witness_fault {
             return Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
@@ -3059,8 +3110,8 @@ pub fn exports_matching(
 /// Returns the matches plus whether the answer is authoritative: under
 /// `false` a miss is unproven, never a negative, while found matches
 /// stay sound positives from real bytes. A witness fault in the walk
-/// (duplicate flood past the match cap, unreadable names, dropped
-/// definitions) clears the bit exactly as the inspection API does.
+/// (unreadable names, dropped definitions) clears the bit exactly as
+/// the inspection API does; a duplicate flood refuses outright.
 /// Never a mapping.
 pub fn exports_matching_bounded(
     file: &std::fs::File,
@@ -3585,6 +3636,129 @@ mod tests {
             true,
             &read_at,
         ));
+    }
+
+    const FUNCTION_STARTS_REFUSAL: &str = "function starts past the bound; starts unproven";
+
+    /// Minimal ELF64 executive: one RX LOAD over the whole file plus
+    /// the given sections. Returns the bytes.
+    fn craft_exec(sections: &[(&[u8], u32, usize)], shstrtab: Option<&[u8]>) -> Vec<u8> {
+        // Layout: ehdr (64) + phdr (56), section blobs from 4096,
+        // shstrtab, then shdrs. shstrndx 0 unless a name table ships.
+        let mut names: Vec<u8> = vec![0];
+        let mut name_off = Vec::new();
+        for (index, _) in sections.iter().enumerate() {
+            name_off.push(names.len());
+            names.extend_from_slice(format!("s{index}\0").as_bytes());
+        }
+        let shstrtab_bytes;
+        let (shstrndx, shstrtab_len) = match shstrtab {
+            Some(table) => {
+                shstrtab_bytes = table.to_vec();
+                (sections.len() + 1, table.len())
+            }
+            None => {
+                shstrtab_bytes = names.clone();
+                (sections.len() + 1, names.len())
+            }
+        };
+        let mut blobs = Vec::new();
+        let mut blob_off = 4096usize;
+        for (data, _, _) in sections {
+            blobs.push(blob_off);
+            blob_off += data.len();
+        }
+        let str_off = blob_off;
+        blob_off += shstrtab_len;
+        let shoff = blob_off.div_ceil(8) * 8;
+        let shnum = sections.len() + 2;
+        let file_len = shoff + shnum * 64;
+        let mut bytes = vec![0u8; file_len];
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+        bytes[32..40].copy_from_slice(&64u64.to_le_bytes());
+        bytes[40..48].copy_from_slice(&(shoff as u64).to_le_bytes());
+        bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+        bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+        bytes[56..58].copy_from_slice(&1u16.to_le_bytes());
+        bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+        bytes[60..62].copy_from_slice(&(shnum as u16).to_le_bytes());
+        bytes[62..64].copy_from_slice(&(shstrndx as u16).to_le_bytes());
+        // LOAD RX over everything.
+        bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
+        bytes[68..72].copy_from_slice(&5u32.to_le_bytes());
+        bytes[72..80].copy_from_slice(&0u64.to_le_bytes());
+        bytes[80..88].copy_from_slice(&0u64.to_le_bytes());
+        bytes[96..104].copy_from_slice(&(file_len as u64).to_le_bytes());
+        bytes[104..112].copy_from_slice(&(file_len as u64).to_le_bytes());
+        bytes[112..120].copy_from_slice(&0x1000u64.to_le_bytes());
+        for (index, ((data, kind, link), off)) in sections.iter().zip(blobs.iter()).enumerate() {
+            bytes[*off..*off + data.len()].copy_from_slice(data);
+            let at = shoff + (index + 1) * 64;
+            bytes[at..at + 4].copy_from_slice(&(name_off[index] as u32).to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
+            bytes[at + 8..at + 16].copy_from_slice(&2u64.to_le_bytes());
+            bytes[at + 16..at + 24].copy_from_slice(&(*off as u64).to_le_bytes());
+            bytes[at + 24..at + 32].copy_from_slice(&(*off as u64).to_le_bytes());
+            bytes[at + 32..at + 40].copy_from_slice(&(data.len() as u64).to_le_bytes());
+            bytes[at + 40..at + 44].copy_from_slice(&(*link as u32).to_le_bytes());
+        }
+        bytes[str_off..str_off + shstrtab_bytes.len()].copy_from_slice(&shstrtab_bytes);
+        let at = shoff + (sections.len() + 1) * 64;
+        if shstrtab.is_some() {
+            bytes[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        }
+        bytes[at + 4..at + 8].copy_from_slice(&3u32.to_le_bytes());
+        bytes[at + 24..at + 32].copy_from_slice(&(str_off as u64).to_le_bytes());
+        bytes[at + 32..at + 40].copy_from_slice(&(shstrtab_bytes.len() as u64).to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn function_starts_refuse_symbol_floods_loudly() {
+        // 4M + 2 text definitions (`object` skips the null symbol):
+        // the starts set refuses with the named reason instead of
+        // silently keeping the first 4M.
+        let count = MAX_FUNCTION_STARTS + 2;
+        let mut symtab = vec![0u8; count * 24];
+        for index in 0..count {
+            let at = index * 24;
+            symtab[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+            symtab[at + 4] = 0x12;
+            symtab[at + 6..at + 8].copy_from_slice(&1u16.to_le_bytes());
+            symtab[at + 8..at + 16].copy_from_slice(&((index * 16) as u64).to_le_bytes());
+        }
+        let bytes = craft_exec(&[(&symtab, 2, 2), (b"\0x\0", 3, 0)], None);
+        let (object, _, _) = classified_validated_object(&bytes).unwrap();
+        assert_eq!(
+            function_starts_in_object(&object).unwrap_err(),
+            FUNCTION_STARTS_REFUSAL
+        );
+    }
+
+    #[test]
+    fn function_starts_refuse_fde_table_floods_loudly() {
+        // An FDE table past the entry bound: the starts set refuses
+        // instead of silently keeping the table's prefix.
+        let fde_count = MAX_EH_FRAME_HDR_FDE_ENTRIES + 1;
+        let mut hdr = vec![0u8; 16 + fde_count * 8];
+        hdr[0] = 1;
+        hdr[1] = 0x00;
+        hdr[2] = 0x03;
+        hdr[3] = 0x03;
+        hdr[12..16].copy_from_slice(&(fde_count as u32).to_le_bytes());
+        let shstrtab = b"\0.eh_frame_hdr\0";
+        let bytes = craft_exec(&[(&hdr, 1, 0)], Some(shstrtab));
+        let (object, _, _) = classified_validated_object(&bytes).unwrap();
+        assert_eq!(
+            function_starts_in_object(&object).unwrap_err(),
+            FUNCTION_STARTS_REFUSAL
+        );
     }
 
     /// The raw-scan mirror proof: at every truncation point of two

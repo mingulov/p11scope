@@ -26,9 +26,9 @@ use std::path::Path;
 
 #[cfg(feature = "identify")]
 use crate::elf::{
-    ElfAbi, ExportWalk, MAX_BOUNDED_PROOF_BYTES, classified_object, classified_validated_object,
-    exports_matching_in_object, exports_proof_within_prefix, function_starts_in_object,
-    read_table_bounds_with, validated_segment_ranges,
+    DUPLICATE_FLOOD_REFUSAL, ElfAbi, ExportWalk, MAX_BOUNDED_PROOF_BYTES, classified_object,
+    classified_validated_object, exports_matching_in_object, exports_proof_within_prefix,
+    function_starts_in_object, read_table_bounds_with, validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
@@ -362,7 +362,10 @@ pub fn inspect_file_with_reader_exporting(
     } else {
         exports_matching_in_object(&object, wanted)
     };
-    let function_starts = function_starts_in_object(&object);
+    if walk.duplicate_flood {
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+    }
+    let function_starts = function_starts_in_object(&object)?;
     Ok(InspectedObject {
         identity,
         executable_ranges,
@@ -538,6 +541,9 @@ pub fn inspect_file_with_reader_bounded(
             } else {
                 exports_matching_in_object(&object, wanted)
             };
+            if walk.duplicate_flood {
+                return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+            }
             let exports_authoritative = exports_proof_within_prefix(&data) && !walk.witness_fault;
             let retained = data.len() as u64;
             let identity = if complete {
@@ -569,7 +575,7 @@ pub fn inspect_file_with_reader_bounded(
                     exports: walk.exports,
                     getter_present: walk.getter_present,
                     witness_fault: walk.witness_fault,
-                    function_starts: function_starts_in_object(&object),
+                    function_starts: function_starts_in_object(&object)?,
                 },
                 exports_authoritative,
                 file_len,
@@ -640,6 +646,9 @@ pub fn inspect_scattered_with_reader(
     } else {
         ranged_export_walk(&ranged, wanted)
     };
+    if walk.duplicate_flood {
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+    }
     let exports_authoritative = ranged_exports_authoritative(&ranged, agree, walk.witness_fault);
     let note = format!(
         "scattered proof: exports proven from ranged reads past the {MAX_BOUNDED_PROOF_BYTES}-byte retention; identity and function starts unproven"

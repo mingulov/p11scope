@@ -19,7 +19,7 @@
 
 use crate::elf::{
     ElfAbi, ElfHeaderLayout, MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES,
-    MAX_DT_NEEDED_TOTAL_BYTES, MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_MATCHES,
+    MAX_DT_NEEDED_TOTAL_BYTES, MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_DUPLICATES_PER_NAME,
     MAX_INTERPRETER_BYTES, SymbolFact, SymbolViewSpans, dynamic_symbol_views_agree,
     elf_header_layout, section_table_range, section0_location, table_bounds_from_header,
 };
@@ -110,8 +110,9 @@ pub(crate) struct RangedElf {
     /// The section-name string table for the raw-scan GOT checks:
     /// absent when no name table is named (the checks match nothing,
     /// exactly like the contiguous empty slice), truncated past the
-    /// span cap or short of the claim (the raw-scan fast path
-    /// declines to the contiguous fallback either way).
+    /// span cap, short of the claim, or unresolvable with sections
+    /// present (the raw-scan fast path declines to the contiguous
+    /// fallback on any of them).
     pub shstrtab: Vec<u8>,
     pub shstrtab_table: RangedTable,
     /// Header carriers for the raw-scan mirror: the ELF/program
@@ -520,6 +521,13 @@ pub(crate) fn fetch_ranged_elf(
         .filter(|section| section.section_type != elf::SHT_NOBITS)
         .map(|section| (section.offset, section.size))
     {
+        None if !sections.is_empty() && shstrtab_index.is_none() => {
+            // No resolvable name table with sections present: `object`
+            // refuses these files, so the span marks truncated and the
+            // raw-scan gate declines to the contiguous fallback.
+            // Typeless R1f consumers never read the name table.
+            (Vec::new(), (0, 0), RangedTable::Truncated)
+        }
         None => (Vec::new(), (0, 0), RangedTable::Absent),
         Some(span @ (off, len)) => {
             if off.checked_add(len).is_none() {
@@ -815,8 +823,10 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::elf::ExportWalk {
     let mut found = Vec::new();
     let mut getter_present = false;
+    let mut duplicate_flood = false;
     let mut witness_fault = ranged.dynsym_table == RangedTable::Truncated
         || ranged.dynstr_table == RangedTable::Truncated;
+    let mut twins: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let stride = if ranged.class64 { 24 } else { 16 };
     for entry in ranged.dynsym.chunks_exact(stride) {
         let Some(symbol) = parse_symbol(entry, ranged.class64) else {
@@ -834,7 +844,10 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
             continue;
         }
         if let Some(offset) = ranged_file_offset(&ranged.loads, symbol.value) {
-            if found.len() >= MAX_EXPORT_MATCHES {
+            let twins = twins.entry(name).or_insert(0);
+            *twins += 1;
+            if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
+                duplicate_flood = true;
                 witness_fault = true;
             } else {
                 found.push((name.to_string(), offset));
@@ -847,6 +860,7 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
         exports: found,
         getter_present,
         witness_fault,
+        duplicate_flood,
     }
 }
 
@@ -1471,5 +1485,63 @@ mod tests {
                 .unwrap_err(),
             "invalid ELF dynamic table"
         );
+    }
+
+    #[test]
+    fn ranged_export_walk_floods_past_the_per_name_bound() {
+        fn walk_with_twins(twins: usize) -> crate::elf::ExportWalk {
+            let mut dynsym = Vec::new();
+            for _ in 0..twins {
+                // st_name = 1 ("x"), FUNC|GLOBAL, shndx 1, value 0x1000.
+                dynsym.extend_from_slice(&1u32.to_le_bytes());
+                dynsym.push(0x12);
+                dynsym.push(0);
+                dynsym.extend_from_slice(&1u16.to_le_bytes());
+                dynsym.extend_from_slice(&0x1000u64.to_le_bytes());
+                dynsym.extend_from_slice(&0u64.to_le_bytes());
+            }
+            let ranged = RangedElf {
+                class64: true,
+                abi: ElfAbi::Lp64,
+                loads: vec![RangedLoad {
+                    vaddr: 0,
+                    offset: 0,
+                    filesz: 0x10000,
+                    memsz: 0x10000,
+                    flags: 5,
+                }],
+                sections: Vec::new(),
+                dynamic_bytes: Vec::new(),
+                has_dynamic_segment: false,
+                dynamic_table: RangedTable::Absent,
+                dynsym,
+                dynsym_span: (0, 0),
+                dynsym_table: RangedTable::Complete,
+                dynstr: b"\0x\0".to_vec(),
+                dynstr_span: (0, 0),
+                dynstr_table: RangedTable::Complete,
+                symtab: Vec::new(),
+                symtab_table: RangedTable::Absent,
+                symtab_strtab: Vec::new(),
+                symtab_strtab_table: RangedTable::Absent,
+                interp: Vec::new(),
+                executable_ranges: Vec::new(),
+                shstrtab: Vec::new(),
+                shstrtab_table: RangedTable::Absent,
+                ehdr_len: 64,
+                phoff: 64,
+                phdr_bytes: 0,
+                phnum: 0,
+                file_len: 0,
+            };
+            ranged_export_walk(&ranged, &["x"])
+        }
+        let kept = walk_with_twins(16);
+        assert_eq!(kept.exports.len(), 16);
+        assert!(!kept.duplicate_flood, "16 twins are within the bound");
+        let flood = walk_with_twins(17);
+        assert!(flood.duplicate_flood, "the 17th twin floods");
+        assert!(flood.witness_fault, "a flood faults the witness too");
+        assert_eq!(flood.exports.len(), 16, "the walk keeps the bound");
     }
 }

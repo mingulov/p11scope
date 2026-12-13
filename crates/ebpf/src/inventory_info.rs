@@ -89,7 +89,7 @@ fn live_push(pid_tgid: u64, endpoint: u32) -> bool {
     let key = live_key(pid_tgid);
     // Copy-mutate-insert, never an in-place write: the row is
     // keyed by pid_tgid and touched only in its owner thread's
-    // entry/return/exit context, so no second writer exists.
+    // entry/return/exit/exec context, so no second writer exists.
     let mut set = INFO_LIVE
         .get_ptr(&key)
         .map(|row| unsafe { *row })

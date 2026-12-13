@@ -797,3 +797,22 @@ pub(crate) fn resolve_param_map_inner(
     }
     resolved
 }
+
+/// BPF call-site form pin: `live_pop` must remove the live slot with the
+/// top-only `pop_top_if` form. An any-match `pop_slot` mutant changes LIFO
+/// evacuation order in stacked executions (killed here); it is equivalent
+/// only in executions the two-entry LIFO stack cannot reach, which the
+/// drain-model equivalence note documents.
+#[test]
+pub(crate) fn live_pop_uses_top_only_pop_form() {
+    let rust_files = load_rust_files();
+    let text = rust_files
+        .iter()
+        .find(|(short, _)| short == "inventory_info.rs")
+        .map(|(_, text)| text)
+        .expect("inventory_info.rs is a scanned file");
+    assert!(
+        super::start_wiring::rust_body_uses_method(text, "live_pop", "pop_top_if"),
+        "live_pop must pop via pop_top_if (top-only); any-match pop changes drain order"
+    );
+}

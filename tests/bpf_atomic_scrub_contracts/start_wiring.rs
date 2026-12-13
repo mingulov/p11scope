@@ -9,6 +9,7 @@ use super::c_tokens::{
 };
 use super::{read_source, repo_root};
 use syn::Item;
+use syn::visit::Visit;
 
 use super::start_checks::{
     COpWalk, check_delete_keys_match_inserts, collect_c_calls, collect_c_params,
@@ -128,6 +129,39 @@ pub(crate) fn rust_function_body(text: &str, name: &str) -> String {
             let end = func.block.brace_token.span.join().end().line;
             let lines: Vec<&str> = text.split('\n').collect();
             return lines[start.saturating_sub(1)..end.min(lines.len())].join("\n");
+        }
+    }
+    panic!("rust function {name} exists");
+}
+
+struct MethodProbe<'a> {
+    method: &'a str,
+    found: bool,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for MethodProbe<'_> {
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if node.method == self.method {
+            self.found = true;
+        }
+        syn::visit::visit_expr_method_call(self, node);
+    }
+}
+
+/// True when the named Rust function body contains a `.method(...)` call,
+/// detected on parsed syntax (not text) so a rename or re-form fails the pin.
+pub(crate) fn rust_body_uses_method(text: &str, name: &str, method: &str) -> bool {
+    let parsed: syn::File = syn::parse_str(text).expect("parse rust source");
+    for item in &parsed.items {
+        if let Item::Fn(func) = item
+            && func.sig.ident == name
+        {
+            let mut probe = MethodProbe {
+                method,
+                found: false,
+            };
+            probe.visit_block(&func.block);
+            return probe.found;
         }
     }
     panic!("rust function {name} exists");

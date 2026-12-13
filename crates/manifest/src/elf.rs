@@ -16,7 +16,7 @@ use object::{
     ObjectSymbol as _, SymbolKind, elf,
 };
 
-const MAX_INTERPRETER_BYTES: usize = 4096;
+pub(crate) const MAX_INTERPRETER_BYTES: usize = 4096;
 
 /// Bound on an ELF program-header table any parse may walk: 64 KiB
 /// (1,170 entries at 56 bytes). Tables are demand-paged, but the
@@ -241,19 +241,19 @@ pub fn is_gate_refusal_reason(reason: &str) -> bool {
 /// by the bounds gate and the section-0 locator so the two cannot
 /// drift.
 #[derive(Debug, Clone, Copy)]
-struct ElfHeaderLayout {
-    ehdr: usize,
-    o_phoff: usize,
-    o_shoff: usize,
-    o_phentsize: usize,
-    o_phnum: usize,
-    o_shentsize: usize,
-    o_shnum: usize,
-    phdr: usize,
-    shdr: usize,
-    o_info: usize,
-    o_size: usize,
-    w_size: usize,
+pub(crate) struct ElfHeaderLayout {
+    pub(crate) ehdr: usize,
+    pub(crate) o_phoff: usize,
+    pub(crate) o_shoff: usize,
+    pub(crate) o_phentsize: usize,
+    pub(crate) o_phnum: usize,
+    pub(crate) o_shentsize: usize,
+    pub(crate) o_shnum: usize,
+    pub(crate) phdr: usize,
+    pub(crate) shdr: usize,
+    pub(crate) o_info: usize,
+    pub(crate) o_size: usize,
+    pub(crate) w_size: usize,
 }
 
 const ELF_LAYOUT64: ElfHeaderLayout = ElfHeaderLayout {
@@ -286,7 +286,7 @@ const ELF_LAYOUT32: ElfHeaderLayout = ElfHeaderLayout {
     w_size: 4,
 };
 
-fn elf_header_layout(class: u8) -> Option<ElfHeaderLayout> {
+pub(crate) fn elf_header_layout(class: u8) -> Option<ElfHeaderLayout> {
     match class {
         1 => Some(ELF_LAYOUT32),
         2 => Some(ELF_LAYOUT64),
@@ -478,7 +478,7 @@ pub fn table_bounds_from_header(
 /// it (`e_phnum == PN_XNUM`, or `e_shnum == 0` with a section table
 /// present): `None` when unneeded or undeterminable, in which case
 /// the gate admits and the legacy parser rules.
-fn section0_location(header: &[u8]) -> Option<(u64, usize)> {
+pub(crate) fn section0_location(header: &[u8]) -> Option<(u64, usize)> {
     let class = header.get(4).copied()?;
     let layout = elf_header_layout(class)?;
     let ElfHeaderLayout {
@@ -607,7 +607,7 @@ fn dyn_span_sizes(
 /// Section-table file range from one admitted header: `(offset, bytes)`
 /// when a table is present and bounded, `None` when absent or
 /// unreadable (the parser fails fast on those).
-fn section_table_range(header: &[u8], bounds: &ElfTableBounds) -> Option<(u64, usize)> {
+pub(crate) fn section_table_range(header: &[u8], bounds: &ElfTableBounds) -> Option<(u64, usize)> {
     if bounds.section_table_bytes == 0 || bounds.section_entries == 0 {
         return None;
     }
@@ -1645,10 +1645,9 @@ fn gnu_hash_symbol_count(
 /// dynamic symbols are the same table: the section-driven walk sees
 /// every symbol the loader could resolve, so its miss is a certain
 /// negative. `loads` are the `PT_LOAD` `(vaddr, file_off, filesz)`
-/// triples for address translation, `dynsym_span`/`strtab_span` the
-/// section file ranges, `dynamic` the `PT_DYNAMIC` array bytes,
-/// `hash_span`/`gnu_span` the hash section ranges (each hash table
-/// must start its section exactly, and the count stays inside the
+/// triples for address translation, `spans` the section file ranges
+/// (`dynamic` is the `PT_DYNAMIC` array bytes; each hash table must
+/// start its section exactly, and the count stays inside the
 /// section's end), and `read_at` fetches hash bytes by file offset
 /// (a slice for retained bytes, positioned reads for scattered ones
 /// — the agreement logic is identical either way).
@@ -1664,16 +1663,30 @@ fn gnu_hash_symbol_count(
 /// the decoy shape — therefore doubts instead of clearing. No
 /// allocation scales with file content: the entry scan and the chain
 /// walk are capped counts over fetched bytes.
+/// The section spans the symbol-view agreement compares: the
+/// dynamic symbols and their strings plus the hash sections that
+/// bound the runtime extent. Original file offsets in all four.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SymbolViewSpans {
+    pub dynsym: (u64, u64),
+    pub strtab: (u64, u64),
+    pub hash: Option<(u64, u64)>,
+    pub gnu_hash: Option<(u64, u64)>,
+}
+
 pub(crate) fn dynamic_symbol_views_agree(
     loads: &[(u64, u64, u64)],
-    dynsym_span: (u64, u64),
-    strtab_span: (u64, u64),
+    spans: SymbolViewSpans,
     dynamic: &[u8],
-    hash_span: Option<(u64, u64)>,
-    gnu_span: Option<(u64, u64)>,
     class64: bool,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
 ) -> bool {
+    let SymbolViewSpans {
+        dynsym: dynsym_span,
+        strtab: strtab_span,
+        hash: hash_span,
+        gnu_hash: gnu_span,
+    } = spans;
     let entry_size = if class64 { 16usize } else { 8usize };
     let stride = if class64 { 24u64 } else { 16u64 };
     let mut symtab = None;
@@ -1771,8 +1784,7 @@ pub(crate) fn dynamic_symbol_views_agree(
     let Some(count) = count else {
         return false;
     };
-    let Some(runtime_end) = symtab_off.checked_add(count.checked_mul(stride).unwrap_or(u64::MAX))
-    else {
+    let Some(runtime_end) = symtab_off.checked_add(count.saturating_mul(stride)) else {
         return false;
     };
     let Some(section_end) = dynsym_span.0.checked_add(dynsym_span.1) else {
@@ -2060,11 +2072,13 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
         };
         dynamic_symbol_views_agree(
             &loads,
-            dynsym_span,
-            strtab_span,
+            SymbolViewSpans {
+                dynsym: dynsym_span,
+                strtab: strtab_span,
+                hash: hash_span,
+                gnu_hash: gnu_span,
+            },
             dynamic,
-            hash_span,
-            gnu_span,
             wide,
             &|off, len| {
                 let at = usize::try_from(off).ok()?;
@@ -2631,7 +2645,7 @@ mod tests {
         // nbuckets=1, symoffset=1, bloom_size=1: 16 header + 8 bloom
         // + 4 bucket, then chain words 0x0 (continue) and 0x1 (stop)
         // covering symbols [0, 3).
-        let mut table = vec![0u8; 16 + 8 + 4 + 8];
+        let mut table = [0u8; 16 + 8 + 4 + 8];
         table[0..4].copy_from_slice(&1u32.to_le_bytes());
         table[4..8].copy_from_slice(&1u32.to_le_bytes());
         table[8..12].copy_from_slice(&1u32.to_le_bytes());
@@ -2653,7 +2667,7 @@ mod tests {
         assert_eq!(gnu_hash_symbol_count(0, 36, true, &short), None);
         // An empty chain region (the section ends where the chain
         // would start) counts exactly the head: nothing past it.
-        let mut empty = vec![0u8; 16 + 8 + 4];
+        let mut empty = [0u8; 16 + 8 + 4];
         empty[0..4].copy_from_slice(&1u32.to_le_bytes());
         empty[4..8].copy_from_slice(&5u32.to_le_bytes());
         empty[8..12].copy_from_slice(&1u32.to_le_bytes());
@@ -2686,11 +2700,13 @@ mod tests {
         };
         assert!(dynamic_symbol_views_agree(
             &loads,
-            (0x1000, 0x200),
-            (0x2000, 0x300),
+            SymbolViewSpans {
+                dynsym: (0x1000, 0x200),
+                strtab: (0x2000, 0x300),
+                hash: Some((0x3000, 8)),
+                gnu_hash: None,
+            },
             &dynamic,
-            Some((0x3000, 8)),
-            None,
             true,
             &read_at,
         ));
@@ -2717,44 +2733,52 @@ mod tests {
         // Empty section table over a live runtime table: the decoy.
         assert!(!dynamic_symbol_views_agree(
             &loads,
-            (0x1000, 0),
-            (0x2000, 0x300),
+            SymbolViewSpans {
+                dynsym: (0x1000, 0),
+                strtab: (0x2000, 0x300),
+                hash: Some((0x3000, 8)),
+                gnu_hash: None,
+            },
             &dynamic,
-            Some((0x3000, 8)),
-            None,
             true,
             &read_at,
         ));
         // Truncated to one entry while the runtime holds eight.
         assert!(!dynamic_symbol_views_agree(
             &loads,
-            (0x1000, 24),
-            (0x2000, 0x300),
+            SymbolViewSpans {
+                dynsym: (0x1000, 24),
+                strtab: (0x2000, 0x300),
+                hash: Some((0x3000, 8)),
+                gnu_hash: None,
+            },
             &dynamic,
-            Some((0x3000, 8)),
-            None,
             true,
             &read_at,
         ));
         // Starts must match exactly, not merely overlap.
         assert!(!dynamic_symbol_views_agree(
             &loads,
-            (0x1080, 0x200),
-            (0x2000, 0x300),
+            SymbolViewSpans {
+                dynsym: (0x1080, 0x200),
+                strtab: (0x2000, 0x300),
+                hash: Some((0x3000, 8)),
+                gnu_hash: None,
+            },
             &dynamic,
-            Some((0x3000, 8)),
-            None,
             true,
             &read_at,
         ));
         // The loader's strings must fit the section strings.
         assert!(!dynamic_symbol_views_agree(
             &loads,
-            (0x1000, 0x200),
-            (0x2000, 0x100),
+            SymbolViewSpans {
+                dynsym: (0x1000, 0x200),
+                strtab: (0x2000, 0x100),
+                hash: Some((0x3000, 8)),
+                gnu_hash: None,
+            },
             &dynamic,
-            Some((0x3000, 8)),
-            None,
             true,
             &read_at,
         ));
@@ -2797,11 +2821,13 @@ mod tests {
         ] {
             assert!(!dynamic_symbol_views_agree(
                 &loads,
-                (0x1000, 0x200),
-                (0x2000, 0x300),
+                SymbolViewSpans {
+                    dynsym: (0x1000, 0x200),
+                    strtab: (0x2000, 0x300),
+                    hash: Some((0x3000, 8)),
+                    gnu_hash: None,
+                },
                 &dynamic,
-                Some((0x3000, 8)),
-                None,
                 true,
                 &read_at,
             ));
@@ -2809,11 +2835,13 @@ mod tests {
         // A hash entry without its section cannot bound the count.
         assert!(!dynamic_symbol_views_agree(
             &loads,
-            (0x1000, 0x200),
-            (0x2000, 0x300),
+            SymbolViewSpans {
+                dynsym: (0x1000, 0x200),
+                strtab: (0x2000, 0x300),
+                hash: None,
+                gnu_hash: None,
+            },
             &dynamic,
-            None,
-            None,
             true,
             &read_at,
         ));
@@ -2840,11 +2868,13 @@ mod tests {
         // Four 16-byte symbols fit the 64-byte section span exactly.
         assert!(dynamic_symbol_views_agree(
             &loads,
-            (0x1000, 64),
-            (0x2000, 0x300),
+            SymbolViewSpans {
+                dynsym: (0x1000, 64),
+                strtab: (0x2000, 0x300),
+                hash: Some((0x3000, 8)),
+                gnu_hash: None,
+            },
             &dynamic,
-            Some((0x3000, 8)),
-            None,
             false,
             &read_at,
         ));
@@ -2857,7 +2887,7 @@ mod tests {
             (elf::DT_GNU_HASH, 0x403_000),
             (0, 0),
         ]);
-        let mut gnu = vec![0u8; 16 + 8 + 4 + 8];
+        let mut gnu = [0u8; 16 + 8 + 4 + 8];
         gnu[0..4].copy_from_slice(&1u32.to_le_bytes());
         gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
         gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
@@ -2870,11 +2900,13 @@ mod tests {
         };
         assert!(dynamic_symbol_views_agree(
             &loads,
-            (0x1000, 0x200),
-            (0x2000, 0x300),
+            SymbolViewSpans {
+                dynsym: (0x1000, 0x200),
+                strtab: (0x2000, 0x300),
+                hash: None,
+                gnu_hash: Some((0x3000, 36)),
+            },
             &dynamic,
-            None,
-            Some((0x3000, 36)),
             true,
             &read_at,
         ));

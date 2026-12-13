@@ -10,6 +10,8 @@ pub mod identity;
 pub mod manifest;
 #[cfg(feature = "identify")]
 pub mod maps;
+#[cfg(feature = "identify")]
+pub(crate) mod ranged;
 pub mod validate;
 
 pub use identity::{IdentityKind, ObjectIdentity};

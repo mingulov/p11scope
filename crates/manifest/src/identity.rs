@@ -823,6 +823,18 @@ pub(crate) fn read_object_bytes_capped(
     })
 }
 
+/// Whether `offset` is at end-of-file: one positioned byte read
+/// outside any allowance. A bounding reader whose allowance is
+/// exhausted uses this to tell a clean end from a shortfall: the
+/// whole-read loop terminates on a zero read, so an exactly-spent
+/// allowance must still return `Ok(0)` at EOF instead of refusing
+/// the terminating probe. I/O errors propagate.
+#[cfg(feature = "identify")]
+pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
+    let mut probe = [0u8; 1];
+    file.read_at(&mut probe, offset).map(|read| read == 0)
+}
+
 /// Reads the whole object through `reader`, returning the bytes with
 /// the SHA-256 the same chunks streamed into. Callers that only need
 /// the bytes drop the digest.
@@ -833,9 +845,15 @@ pub(crate) fn read_object_bytes_capped(
 /// reader's own refusal. Untrusted callers must pass a bounding
 /// reader (every production caller does: pin, scan and discover
 /// allowances refuse past their span at the read call); a plain
-/// reader reads to end-of-file. Interrupted reads retry; short
-/// nonzero reads continue at the new offset; a reader reporting more
-/// than it was offered is clamped to what it was offered.
+/// reader reads to end-of-file. A bounding reader that refuses an
+/// empty allowance must still let the terminating zero-read through:
+/// probe [`eof_at`] before spending allowance and return `Ok(0)` at
+/// end-of-file, so an exactly-spent allowance ends the read instead
+/// of refusing it as a shortfall (and, on budgets that latch stops,
+/// instead of latching a stop for a completed read). Interrupted
+/// reads retry; short nonzero reads continue at the new offset; a
+/// reader reporting more than it was offered is clamped to what it
+/// was offered.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_with(
     file: &std::fs::File,
@@ -1441,6 +1459,18 @@ mod tests {
         ] {
             assert!(!is_missing_mount_id_error(other), "{other}");
         }
+    }
+
+    #[test]
+    fn eof_probe_reads_one_byte_outside_any_allowance() {
+        let path = std::env::temp_dir().join(format!("p11scope-eof-probe-{}", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let file = open_object(&path).unwrap();
+        assert!(!eof_at(&file, 0).unwrap());
+        assert!(!eof_at(&file, 2).unwrap());
+        assert!(eof_at(&file, 3).unwrap());
+        assert!(eof_at(&file, 99).unwrap());
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

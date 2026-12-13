@@ -38,6 +38,17 @@ pub(super) fn read_elf_snapshot_with(
         if let Some(reason) = deadline(budget) {
             return Err(std::io::Error::other(reason));
         }
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        // Probe EOF before spending allowance: the terminating call
+        // needs zero bytes, and asking the budget for a nonzero want
+        // at a spent ceiling would latch a pass stop for a read that
+        // already holds every byte. An exactly-spent allowance ends
+        // the read here instead of refusing it as a shortfall.
+        if p11scope_manifest::identity::eof_at(file, offset)? {
+            return Ok(0);
+        }
         let allowed = budget.allowed_io(operation_bytes, bytes.len());
         if allowed == 0 {
             let reason = budget.io_shortfall_reason(operation_bytes);

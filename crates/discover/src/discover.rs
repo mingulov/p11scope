@@ -760,6 +760,15 @@ fn budgeted_reader_for(
     // budget).
     let spent_before = budget.spent.get();
     let reader = move |file: &File, bytes: &mut [u8], offset: u64| {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        // Probe EOF before spending allowance (the reader contract):
+        // the terminating call needs zero bytes, so an exactly-spent
+        // span or total ends the read instead of refusing it.
+        if identity::eof_at(file, offset)? {
+            return Ok(0);
+        }
         if let Some(charged) = budget.charged_bytes(&key) {
             // A recheck streams free only inside the charged span:
             // past it the file grew after its first identification,
@@ -2933,6 +2942,22 @@ mod tests {
             MAX_TOTAL_OBJECT_BYTES,
             "the partial head stays debited"
         );
+    }
+
+    /// An identification that spends its total exactly ends cleanly:
+    /// the terminating zero-read probes EOF free instead of refusing
+    /// the spent allowance as a shortfall — and the recheck streams
+    /// its charged span the same way.
+    #[test]
+    fn exact_total_budget_ends_at_eof_instead_of_refusing() {
+        let path = copied_owned_elf("exact-total");
+        let len = std::fs::metadata(&path).unwrap().len();
+        let budget = IdentifyBudget::default();
+        budget.spent.set(MAX_TOTAL_OBJECT_BYTES - len);
+        let (key, _) = identity_and_key(&path, &budget).unwrap();
+        assert_eq!(budget.spent.get(), MAX_TOTAL_OBJECT_BYTES);
+        validated_identity(&path, key, &budget).unwrap();
+        assert_eq!(budget.spent.get(), MAX_TOTAL_OBJECT_BYTES);
     }
 
     /// Charge-state lifecycle twin: a first identification that fails

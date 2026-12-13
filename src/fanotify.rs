@@ -269,7 +269,8 @@ pub(crate) type LoaderNaming = (Option<String>, Option<&'static str>);
 /// positive from real bytes. `Ok(None)` is a certain negative (whole
 /// proof, no entry point); `Ok(Some(loader))` a proved provider with
 /// whatever `name_loader` returned; `Err` an I/O failure or an
-/// unproven partial proof, which the caller must not cache.
+/// unproven partial proof, which the caller parks only when the file
+/// sat still under it (a racing file retries on the next open).
 pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
@@ -524,11 +525,22 @@ pub(crate) fn resolve_loader_exe(pid: u32) -> (Option<String>, Option<&'static s
     }
 }
 
+/// Parked stable doubts per generation, so a persistently unprovable
+/// file (a decoy layout, a truncated table) is examined once per
+/// generation instead of re-read on every open. Doubts are rare next
+/// to decisions, so the park is small.
+pub(crate) const LEARN_DOUBT_CAP: usize = 4096;
+/// Parked gap reasons name the outcome, never file bytes; truncate
+/// defensively so the park's memory stays bounded whatever an OS
+/// error string carries.
+pub(crate) const LEARN_DOUBT_REASON_CHARS: usize = 512;
+
 /// Per-generation drain decision: each file generation is proved at most
 /// once. Keys identity only; paths never enter the cache.
 #[derive(Debug, Default)]
 pub(crate) struct LearnCache {
     decided: HashMap<FileGeneration, bool>,
+    doubted: HashMap<FileGeneration, String>,
 }
 
 impl LearnCache {
@@ -538,7 +550,7 @@ impl LearnCache {
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.decided.len()
+        self.decided.len() + self.doubted.len()
     }
 
     /// Whether this generation still needs its one check.
@@ -563,6 +575,36 @@ impl LearnCache {
     pub(crate) fn decided_provider(&self, generation: FileGeneration) -> Option<bool> {
         self.decided.get(&generation).copied()
     }
+
+    /// Parks a stable doubt: the generation proved unprovable and had
+    /// not moved when re-checked after the proof, so the same bytes
+    /// would doubt again. Forgetting a doubt only re-examines once,
+    /// never wrongly, so pressure drops the whole park. A parked
+    /// doubt never clears and never suppresses kernel events: a new
+    /// generation still reports and still proves.
+    pub(crate) fn note_doubted(&mut self, generation: FileGeneration, reason: &str) {
+        let reason: String = reason.chars().take(LEARN_DOUBT_REASON_CHARS).collect();
+        self.doubted.insert(generation, reason);
+        if self.doubted.len() > LEARN_DOUBT_CAP {
+            let reason = self
+                .doubted
+                .remove(&generation)
+                .unwrap_or_else(|| "exports proof is partial".to_string());
+            self.doubted.clear();
+            self.doubted.insert(generation, reason);
+        }
+    }
+
+    pub(crate) fn doubted_reason(&self, generation: FileGeneration) -> Option<&str> {
+        self.doubted.get(&generation).map(String::as_str)
+    }
+}
+
+/// Whether a re-stat after a proof still names the same bytes: length
+/// plus ctime, the parts a racing writer cannot preserve (an open fd
+/// pins device and inode already). Mirrors the ignore-mark re-check.
+pub(crate) fn generation_unchanged(before: FileGeneration, after: FileGeneration) -> bool {
+    before.2 == after.2 && before.3 == after.3 && before.4 == after.4
 }
 
 /// Pseudo filesystems that never hold providers and are never marked.
@@ -2411,6 +2453,8 @@ struct DrainStats {
     sent_loads: u64,
     overflows: u64,
     unreadable: u64,
+    doubted: u64,
+    doubted_hits: u64,
 }
 
 /// The drain's per-event state: the decision cache, the counters and
@@ -2716,6 +2760,13 @@ impl DrainCtx<'_> {
             self.stats.sent_loads = self.stats.sent_loads.saturating_add(1);
             return true;
         }
+        // A parked stable doubt: the same bytes doubted before, so
+        // skip the re-read without suppressing anything — a new
+        // generation still proves.
+        if self.cache.doubted_reason(generation).is_some() {
+            self.stats.doubted_hits = self.stats.doubted_hits.saturating_add(1);
+            return true;
+        }
         self.stats.checked = self.stats.checked.saturating_add(1);
         // The loader is named inside the proof, after the cheap byte
         // tests admitted the file and before the full parse, bracketed
@@ -2730,9 +2781,19 @@ impl DrainCtx<'_> {
                 self.note_negative(generation, &file);
                 return true;
             }
-            Err(_) => {
-                // Unreadable now: not cached, retried on the next open.
-                self.stats.unreadable = self.stats.unreadable.saturating_add(1);
+            Err(reason) => {
+                // Unprovable: park the doubt when the file sat still
+                // under its proof (the same bytes would doubt again),
+                // else retry on the next open like a transient stall.
+                let settled = file_generation(&file)
+                    .map(|fresh| generation_unchanged(generation, fresh))
+                    .unwrap_or(false);
+                if settled {
+                    self.cache.note_doubted(generation, &reason);
+                    self.stats.doubted = self.stats.doubted.saturating_add(1);
+                } else {
+                    self.stats.unreadable = self.stats.unreadable.saturating_add(1);
+                }
                 return true;
             }
         };
@@ -3216,7 +3277,7 @@ fn adopt_remark_result(
 fn print_drain_telemetry(ctx: &DrainCtx<'_>, state: &LearnShutdownState) {
     let stats = &ctx.stats;
     eprintln!(
-        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}",
+        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}",
         stats.events,
         stats.checked,
         stats.proved,
@@ -3224,6 +3285,8 @@ fn print_drain_telemetry(ctx: &DrainCtx<'_>, state: &LearnShutdownState) {
         stats.sent_loads,
         stats.overflows,
         stats.unreadable,
+        stats.doubted,
+        stats.doubted_hits,
         state.loss_shed.load(Ordering::Relaxed),
         state.loss_tail_deadline.load(Ordering::Relaxed),
         state.loss_read_error.load(Ordering::Relaxed),
@@ -3245,7 +3308,7 @@ fn print_final_telemetry(state: &LearnShutdownState) {
         .map(|guard| *guard)
         .unwrap_or_default();
     eprintln!(
-        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}",
+        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}",
         stats.events,
         stats.checked,
         stats.proved,
@@ -3253,6 +3316,8 @@ fn print_final_telemetry(state: &LearnShutdownState) {
         stats.sent_loads,
         stats.overflows,
         stats.unreadable,
+        stats.doubted,
+        stats.doubted_hits,
         state.loss_shed.load(Ordering::Relaxed),
         state.loss_tail_deadline.load(Ordering::Relaxed),
         state.loss_read_error.load(Ordering::Relaxed),
@@ -9265,6 +9330,116 @@ mod tests {
             }
         }
         assert_eq!(cache.decided_provider((7, 1, 1024, 0, 0)), Some(true));
+    }
+
+    /// Parked doubts consult by generation without deciding: the park
+    /// skips re-reads, never clears.
+    #[test]
+    fn learn_cache_parks_and_consults_stable_doubts() {
+        let mut cache = super::LearnCache::new();
+        let generation = (7, 9, 128, 11, 12);
+        assert_eq!(cache.doubted_reason(generation), None);
+        cache.note_doubted(generation, "identify failed: not an ELF object");
+        assert_eq!(
+            cache.doubted_reason(generation),
+            Some("identify failed: not an ELF object")
+        );
+        assert!(cache.needs_check(generation), "a doubt is not a decision");
+        assert_eq!(cache.doubted_reason((7, 10, 128, 11, 12)), None);
+    }
+
+    /// The doubt park stays bounded: pressure drops parked doubts
+    /// (forgetting one only re-examines once) but keeps the current.
+    #[test]
+    fn learn_doubt_park_stays_bounded() {
+        let mut cache = super::LearnCache::new();
+        for ino in 0..(super::LEARN_DOUBT_CAP as u64 + 10) {
+            cache.note_doubted((7, ino, 128, 0, 0), "identify failed: always");
+        }
+        assert!(
+            cache.len() <= super::LEARN_DOUBT_CAP,
+            "doubts must not grow without bound: {}",
+            cache.len()
+        );
+        let current = (7, super::LEARN_DOUBT_CAP as u64 + 9, 128, 0, 0);
+        assert_eq!(
+            cache.doubted_reason(current),
+            Some("identify failed: always")
+        );
+        cache.note_doubted(current, &"x".repeat(2000));
+        assert_eq!(
+            cache.doubted_reason(current).unwrap().chars().count(),
+            super::LEARN_DOUBT_REASON_CHARS,
+            "parked reasons truncate"
+        );
+    }
+
+    /// The stability re-check compares length plus ctime: the parts a
+    /// racing writer cannot preserve.
+    #[test]
+    fn generation_unchanged_compares_length_and_ctime() {
+        let before = (7u64, 9u64, 128u64, 11i64, 12i64);
+        assert!(super::generation_unchanged(before, before));
+        assert!(!super::generation_unchanged(before, (7, 9, 129, 11, 12)));
+        assert!(!super::generation_unchanged(before, (7, 9, 128, 13, 12)));
+        assert!(!super::generation_unchanged(before, (7, 9, 128, 11, 14)));
+        // Device and inode ride the open fd, not the comparison.
+        assert!(super::generation_unchanged(before, (8, 10, 128, 11, 12)));
+    }
+
+    /// A stably unprovable file parks its doubt on the first open and
+    /// skips the re-proof on later opens of the same bytes; a new
+    /// generation re-proves.
+    #[test]
+    fn learn_stable_doubt_parks_and_skips_reproof() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("magic-only");
+        let mut bytes = vec![0u8; 128];
+        bytes[..4].copy_from_slice(b"\x7fELF");
+        std::fs::write(&path, &bytes).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<super::LearnMsg>(16);
+        let state = std::sync::Arc::new(super::LearnShutdownState::default());
+        let null = std::fs::File::open("/dev/null").unwrap();
+        let mut ctx = super::DrainCtx {
+            group: std::os::unix::io::AsRawFd::as_raw_fd(&null),
+            tx: &tx,
+            state: &state,
+            self_pid: std::process::id(),
+            fionread_unit: super::FANOTIFY_META_LEN,
+            fionread_exact: true,
+            cache: super::LearnCache::new(),
+            stats: super::DrainStats::default(),
+            ignore_marks: 0,
+            marked_this_period: std::collections::HashSet::new(),
+        };
+        let event_for = || {
+            let file = std::fs::File::open(&path).unwrap();
+            super::ParsedFanotifyEvent {
+                fd: std::os::unix::io::IntoRawFd::into_raw_fd(file),
+                pid: 1,
+                pidfd: None,
+                overflow: false,
+                total_len: 32,
+            }
+        };
+        assert!(ctx.process_event(event_for(), super::SendWindow::Live));
+        assert_eq!(ctx.stats.checked, 1);
+        assert_eq!(ctx.stats.doubted, 1);
+        assert_eq!(ctx.stats.unreadable, 0);
+        let generation = super::file_generation(&std::fs::File::open(&path).unwrap()).unwrap();
+        let reason = ctx.cache.doubted_reason(generation).expect("parked");
+        assert!(reason.contains("identify failed"), "gap named: {reason}");
+        assert!(rx.try_recv().is_err(), "no candidate and no load");
+        assert!(ctx.process_event(event_for(), super::SendWindow::Live));
+        assert_eq!(ctx.stats.checked, 1, "the park skips the re-proof");
+        assert_eq!(ctx.stats.doubted_hits, 1);
+        assert_eq!(ctx.stats.doubted, 1);
+        // New bytes are a new generation: re-prove, re-park.
+        bytes.extend_from_slice(&[1u8; 64]);
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(ctx.process_event(event_for(), super::SendWindow::Live));
+        assert_eq!(ctx.stats.checked, 2);
+        assert_eq!(ctx.stats.doubted, 2);
     }
     /// Suffix-shared dynamic string tables: `PrefixC_GetFunctionList`
     /// stores the entry name mid-token. The pre-filter must let it

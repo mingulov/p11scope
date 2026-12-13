@@ -6871,6 +6871,32 @@ fn unusable_path_vocabulary_stays_pinned_for_the_classifier() {
 }
 
 #[test]
+fn table_cap_declines_are_terminal_while_format_and_mapping_failures_retry() {
+    // A past-retention decline is a stable verdict for its pinned file
+    // identity: rescanning re-derives the same decline, so the scan
+    // stays complete and the filed gap names the unproven anchors.
+    // Format refusals and mapping races stay truncating: a short or
+    // racing file can become provable, so a rescan is useful.
+    for reason in [
+        "ELF tables are past the 134217728-byte retention; raw-scan anchors unproven",
+        "ELF program-header table is over its entry bound",
+        "ELF section-header table is over its entry bound",
+        "ELF dynamic-symbol table is over its entry bound",
+        "ELF dynamic-string table is over its entry bound",
+        "ELF dynamic table is over its entry bound",
+    ] {
+        assert!(!scan_skip_truncates(reason), "{reason:?} must stay benign");
+    }
+    for reason in [
+        "not an ELF object: bad magic",
+        MAPPING_CHANGED_REASON,
+        "memory scan refused: torn read",
+    ] {
+        assert!(scan_skip_truncates(reason), "{reason:?} must truncate");
+    }
+}
+
+#[test]
 fn every_layout_a_version_word_selects_is_fully_nameable() {
     // decode_candidate names ordinals from the pinned catalog. Pin that every
     // walkable layout a target can select stays inside it, so a dependency

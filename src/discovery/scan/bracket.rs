@@ -428,11 +428,19 @@ pub(super) fn scan_skip(subject: &str, reason: String) -> Skipped {
 /// absent: a deleted mapping may still carry executable code, so it
 /// truncates (fail closed) like any other unproven omission.
 pub(crate) fn scan_skip_truncates(reason: &str) -> bool {
+    // Table-cap declines are stable verdicts, not transient failures:
+    // the tables are provably past the byte retention for this pinned
+    // file identity (cached per identity), so rescanning re-derives
+    // the same decline forever. Truncating would owe a rescan that
+    // can never complete; the filed gap names the unproven anchors
+    // instead. Format refusals stay truncating: a short or racing
+    // file can grow into a provable one, so a rescan is useful.
     !(reason.contains(NO_TABLE_FOUND_MARKER)
         || reason == HINT_NOT_MAPPED_REASON
         || reason == NO_ABSOLUTE_PATHNAME_REASON
         || reason == "ambiguous \\012 pathname"
-        || reason == "non-UTF-8 pathname")
+        || reason == "non-UTF-8 pathname"
+        || p11scope_manifest::elf::is_table_cap_reason(reason))
 }
 
 /// A visited module left with no decoded table because a table-decode

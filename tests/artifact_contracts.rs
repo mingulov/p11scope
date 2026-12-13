@@ -25254,13 +25254,13 @@ fn keyops_reduce_links(s: &str) -> String {
             if j >= chars.len() || chars.get(j + 1) != Some(&'(') {
                 continue;
             }
-            let mut k = j + 2;
-            while k < chars.len() && chars[k] != ')' {
-                k += 1;
-            }
-            if k >= chars.len() {
+            // Balanced destination close: a valid inline
+            // destination may nest parens; stopping at the first
+            // `)` would leave destination residue beside the
+            // visible words.
+            let Some(k) = keyops_scan_dest_close(&chars, j + 1) else {
                 continue;
-            }
+            };
             for &c in &chars[open..j] {
                 out.push(c);
             }
@@ -25292,11 +25292,10 @@ fn keyops_reduce_links_stream(s: &str) -> String {
                 continue;
             }
             if chars.get(j + 1) == Some(&'(') {
-                let mut k = j + 2;
-                while k < chars.len() && chars[k] != ')' {
-                    k += 1;
-                }
-                if k < chars.len() {
+                // Balanced close (see keyops_reduce_links); an
+                // unbalanced destination falls through to the
+                // reference/shortcut forms below, as before.
+                if let Some(k) = keyops_scan_dest_close(&chars, j + 1) {
                     for &c in &chars[i + 2..j] {
                         out.push(c);
                     }
@@ -25334,11 +25333,10 @@ fn keyops_reduce_links_stream(s: &str) -> String {
                 continue;
             }
             if chars.get(j + 1) == Some(&'(') {
-                let mut k = j + 2;
-                while k < chars.len() && chars[k] != ')' {
-                    k += 1;
-                }
-                if k < chars.len() {
+                // Balanced close (see keyops_reduce_links); an
+                // unbalanced destination falls through to the
+                // reference/shortcut forms below, as before.
+                if let Some(k) = keyops_scan_dest_close(&chars, j + 1) {
                     for &c in &chars[i + 1..j] {
                         out.push(c);
                     }
@@ -25436,8 +25434,13 @@ fn keyops_process_line(line: &str, lineno: usize, rel: &str, strict: bool) -> St
             let reduced = keyops_reduce_links(seg);
             if strict {
                 keyops_detect_refusals(&reduced, lineno, rel);
+                out.push_str(&reduced);
+            } else {
+                // Non-strict only: known inline tags are not
+                // rendered words, so the folded leg sees past
+                // them. Strict keeps refusing `<` (fail closed).
+                out.push_str(&keyops_strip_tags(&reduced));
             }
-            out.push_str(&reduced);
         }
     }
     out
@@ -28489,6 +28492,7 @@ fn keyops_process_line_pins_edge_cases() {
         ("a_b stays", "a_b stays"),
         ("[[a]](u)", "[[a]](u)"),
         ("[a](u)v", "av"),
+        ("[no new](x(y)z) tail", "no new tail"),
         ("[t][r] kept", "[t][r] kept"),
         ("", ""),
         ("   ", ""),
@@ -28525,12 +28529,16 @@ fn keyops_process_line_pins_edge_cases() {
         ("[t][r] tail", "t tail"),
         ("[edges][e] tail", "edges tail"),
         ("[t] tail", "t tail"),
+        ("[no new](x(y)z) tail", "no new tail"),
+        ("No <em>new</em> options", "no new options"),
+        ("a <manifest.json> b", "a <manifest.json> b"),
     ] {
         assert_eq!(keyops_normalize_row(raw), want, "row {raw:?}");
     }
     // Stream link reduction (all forms, unconditional).
     for (raw, want) in [
         ("[t](u)", "t"),
+        ("[t](a(b)c)", "t"),
         ("[a](u1) and [b](u2)", "a and b"),
         ("[t][r]", "t"),
         ("[t][]", "t"),

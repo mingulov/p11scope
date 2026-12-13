@@ -783,10 +783,14 @@ pub(crate) fn ranged_defined_complete(ranged: &RangedElf) -> bool {
 
 /// Whether an exports answer walked from these ranges is
 /// authoritative: the exact mirror of the contiguous prefix rule.
-/// Truncated spans and faulted walks doubt; without a symbol table,
-/// or with one but no dynamic segment, the loader resolves nothing
-/// further, so a clean miss is a certain negative; otherwise the
-/// section view must agree with the dynamic-segment view.
+/// Truncated spans and faulted walks doubt; without a dynamic segment
+/// the loader resolves nothing further, so a clean miss is a certain
+/// negative. A dynamic segment without a symbol table doubts: the
+/// loader resolves dynamic symbols without sections (stripped
+/// libraries still load), so the section-driven miss cannot clear —
+/// and without a section view there is nothing for agreement to
+/// check. Otherwise the section view must agree with the
+/// dynamic-segment view.
 pub(crate) fn ranged_exports_authoritative(
     ranged: &RangedElf,
     agree: bool,
@@ -797,8 +801,10 @@ pub(crate) fn ranged_exports_authoritative(
     let dynsym_present = !matches!(ranged.dynsym_table, RangedTable::Absent);
     if !whole || witness_fault {
         false
-    } else if !dynsym_present || !ranged.has_dynamic_segment {
+    } else if !ranged.has_dynamic_segment {
         true
+    } else if !dynsym_present {
+        false
     } else {
         agree
     }

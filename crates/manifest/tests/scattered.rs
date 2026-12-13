@@ -359,6 +359,68 @@ fn scattered_grown_file_refuses_as_torn() {
     );
 }
 
+/// A grown sectionless file doubts: the prefix parses but cannot
+/// establish exports without sections, and the scattered mirror
+/// doubts too — the loader resolves dynamic symbols without
+/// sections, so the miss cannot clear as a negative (a stripped
+/// provider must file a gap, never a silent negative). Pins the
+/// parsed-but-unproven dispatch: without it no attempt is named.
+#[test]
+fn scattered_grown_sectionless_file_doubts_without_sections() {
+    let d = tmpdir("scattered-grown-sectionless");
+    let src = d.join("provider.c");
+    std::fs::write(
+        &src,
+        "unsigned long C_GetFunctionList(void **p){(void)p;return 0;}\n",
+    )
+    .unwrap();
+    let so = d.join("provider.so");
+    let ok = Command::new("gcc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "gcc failed");
+    let mut bytes = std::fs::read(&so).unwrap();
+    bytes[40..48].copy_from_slice(&0u64.to_le_bytes());
+    bytes[60..62].copy_from_slice(&0u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&0u16.to_le_bytes());
+    let grown = d.join("sectionless-grown.so");
+    std::fs::write(&grown, &bytes).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&grown)
+        .unwrap()
+        .set_len(FILE_LEN)
+        .unwrap();
+    let file = open_object(&grown).unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap();
+    assert!(
+        !bounded.scattered,
+        "the examined-but-unproven prefix stands"
+    );
+    assert!(!bounded.exports_authoritative);
+    let attempt = bounded.scattered_attempt.as_ref().expect(
+        "the parsed-but-unproven arm names its scattered attempt",
+    );
+    assert!(
+        attempt.starts_with("scattered proof only:"),
+        "the attempt carries the scattered verdict: {attempt}"
+    );
+    assert_eq!(
+        bounded.gap_reason(),
+        Some(ProofGapReason::ScatteredDoubt),
+        "a sectionless dynamic file files scattered doubt"
+    );
+}
+
 #[test]
 fn export_facts_prove_past_the_retention_without_mapping() {
     let d = tmpdir("scattered-export-facts");

@@ -15,7 +15,7 @@ use super::start_checks::{
     COpWalk, check_delete_keys_match_inserts, collect_c_calls, collect_c_params,
     resolve_param_map_inner, split_c_args, tokens_text,
 };
-use super::start_records::{MapOp, RustOpWalk};
+use super::start_records::{MapOp, OpCheck, RustOpWalk};
 
 /// Extract map ops from C sources via helper numbers (2 = update, 3/157
 /// = delete). File names are short (`task_owner.c`). Map targets that
@@ -426,9 +426,10 @@ pub(crate) fn extract_rust_ops_items(
                     file,
                     function: format!("{prefix}{}", func.sig.ident),
                     ops: Vec::new(),
+                    checks: Vec::new(),
                     calls: Vec::new(),
                 };
-                walk.walk_block(&func.block);
+                walk.walk_block(&func.block, true);
                 ops.extend(walk.ops);
             }
             Item::Mod(module) => {
@@ -450,9 +451,10 @@ pub(crate) fn extract_rust_ops_items(
                             file,
                             function: format!("{prefix}{}", method.sig.ident),
                             ops: Vec::new(),
+                            checks: Vec::new(),
                             calls: Vec::new(),
                         };
-                        walk.walk_block(&method.block);
+                        walk.walk_block(&method.block, true);
                         ops.extend(walk.ops);
                     }
                 }
@@ -467,10 +469,100 @@ pub(crate) fn extract_rust_ops_items(
                             file,
                             function: format!("{prefix}{}::{}", tr.ident, method.sig.ident),
                             ops: Vec::new(),
+                            checks: Vec::new(),
                             calls: Vec::new(),
                         };
-                        walk.walk_block(default);
+                        walk.walk_block(default, true);
                         ops.extend(walk.ops);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every mutating map op with its result disposition (checked vs
+/// discarded). Shares the op walker's traversal, so the check view
+/// can never disagree with the op table on which ops exist.
+pub(crate) fn extract_rust_op_checks(
+    files: &[(String, String)],
+    maps: &HashSet<String>,
+) -> Vec<OpCheck> {
+    let mut checks = Vec::new();
+    for (file, text) in files {
+        let parsed: syn::File =
+            syn::parse_str(text).unwrap_or_else(|err| panic!("parse {file}: {err}"));
+        extract_rust_op_checks_items(&parsed.items, String::new(), file, maps, &mut checks);
+    }
+    checks.sort();
+    checks.dedup();
+    checks
+}
+
+pub(crate) fn extract_rust_op_checks_items(
+    items: &[Item],
+    prefix: String,
+    file: &str,
+    maps: &HashSet<String>,
+    checks: &mut Vec<OpCheck>,
+) {
+    for item in items {
+        match item {
+            Item::Fn(func) => {
+                let mut walk = RustOpWalk {
+                    maps,
+                    file,
+                    function: format!("{prefix}{}", func.sig.ident),
+                    ops: Vec::new(),
+                    checks: Vec::new(),
+                    calls: Vec::new(),
+                };
+                walk.walk_block(&func.block, true);
+                checks.extend(walk.checks);
+            }
+            Item::Mod(module) => {
+                if let Some((_, content)) = &module.content {
+                    extract_rust_op_checks_items(
+                        content,
+                        format!("{prefix}{}::", module.ident),
+                        file,
+                        maps,
+                        checks,
+                    );
+                }
+            }
+            Item::Impl(block) => {
+                for inner in &block.items {
+                    if let syn::ImplItem::Fn(method) = inner {
+                        let mut walk = RustOpWalk {
+                            maps,
+                            file,
+                            function: format!("{prefix}{}", method.sig.ident),
+                            ops: Vec::new(),
+                            checks: Vec::new(),
+                            calls: Vec::new(),
+                        };
+                        walk.walk_block(&method.block, true);
+                        checks.extend(walk.checks);
+                    }
+                }
+            }
+            Item::Trait(tr) => {
+                for inner in &tr.items {
+                    if let syn::TraitItem::Fn(method) = inner
+                        && let Some(default) = &method.default
+                    {
+                        let mut walk = RustOpWalk {
+                            maps,
+                            file,
+                            function: format!("{prefix}{}::{}", tr.ident, method.sig.ident),
+                            ops: Vec::new(),
+                            checks: Vec::new(),
+                            calls: Vec::new(),
+                        };
+                        walk.walk_block(default, true);
+                        checks.extend(walk.checks);
                     }
                 }
             }
@@ -511,9 +603,10 @@ pub(crate) fn extract_rust_calls_items(
                     file,
                     function: format!("{prefix}{}", func.sig.ident),
                     ops: Vec::new(),
+                    checks: Vec::new(),
                     calls: Vec::new(),
                 };
-                walk.walk_block(&func.block);
+                walk.walk_block(&func.block, true);
                 for callee in walk.calls {
                     calls.push((file.to_string(), walk.function.clone(), callee));
                 }
@@ -537,9 +630,10 @@ pub(crate) fn extract_rust_calls_items(
                             file,
                             function: format!("{prefix}{}", method.sig.ident),
                             ops: Vec::new(),
+                            checks: Vec::new(),
                             calls: Vec::new(),
                         };
-                        walk.walk_block(&method.block);
+                        walk.walk_block(&method.block, true);
                         for callee in walk.calls {
                             calls.push((file.to_string(), walk.function.clone(), callee));
                         }
@@ -556,9 +650,10 @@ pub(crate) fn extract_rust_calls_items(
                             file,
                             function: format!("{prefix}{}::{}", tr.ident, method.sig.ident),
                             ops: Vec::new(),
+                            checks: Vec::new(),
                             calls: Vec::new(),
                         };
-                        walk.walk_block(default);
+                        walk.walk_block(default, true);
                         for callee in walk.calls {
                             calls.push((file.to_string(), walk.function.clone(), callee));
                         }

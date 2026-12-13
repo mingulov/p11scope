@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use super::{NATIVE_ROLES, NativeInputs, RUST_BPF_FILES, read_source, repo_root};
-use syn::{Block, Expr, Item, Stmt};
+use syn::{Block, Expr, Item, Pat, Stmt};
 
 use super::start_wiring::{extract_all_helpers, extract_c_ops, extract_rust_ops};
 
@@ -18,6 +18,20 @@ pub(crate) struct MapOp {
     pub(crate) file: String,
     pub(crate) function: String,
     pub(crate) key: String,
+}
+
+/// One mutating map op with its result disposition: `checked` is
+/// true when the op's value flows somewhere (a binding, condition,
+/// return, argument), false when the statement discards it
+/// (`let _ = ...` or a bare `;`). Rust only; the C walker and the
+/// pinned TOML table carry no check claim.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OpCheck {
+    pub(crate) file: String,
+    pub(crate) function: String,
+    pub(crate) kind: String,
+    pub(crate) map: String,
+    pub(crate) checked: bool,
 }
 
 #[derive(Debug)]
@@ -294,6 +308,7 @@ pub(crate) struct RustOpWalk<'a> {
     pub(crate) file: &'a str,
     pub(crate) function: String,
     pub(crate) ops: Vec<MapOp>,
+    pub(crate) checks: Vec<OpCheck>,
     /// Plain `name(...)` calls by callee name (last path segment).
     /// Method calls are excluded: FFI roots are never methods. Used
     /// for the parammap deadness pins and the scrub wiring pins.
@@ -337,9 +352,20 @@ impl<'a> RustOpWalk<'a> {
         flush(&mut word);
     }
 
-    pub(crate) fn walk_block(&mut self, block: &Block) {
-        for stmt in &block.stmts {
-            self.walk_stmt(stmt);
+    /// `used` is true when the block's trailing value (if any)
+    /// flows to the block's parent: function bodies and value
+    /// positions pass true, loop bodies pass false.
+    pub(crate) fn walk_block(&mut self, block: &Block, used: bool) {
+        let mut stmts = block.stmts.iter().peekable();
+        while let Some(stmt) = stmts.next() {
+            if stmts.peek().is_none()
+                && let Stmt::Expr(expr, None) = stmt
+            {
+                // A trailing value flows where the block flows.
+                self.walk_expr(expr, used);
+            } else {
+                self.walk_stmt(stmt);
+            }
         }
     }
 
@@ -347,21 +373,35 @@ impl<'a> RustOpWalk<'a> {
         match stmt {
             Stmt::Local(local) => {
                 if let Some(init) = &local.init {
-                    self.walk_expr(&init.expr);
+                    // `let _ = ...` discards; a named binding keeps.
+                    let kept = !matches!(local.pat, Pat::Wild(_));
+                    self.walk_expr(&init.expr, kept);
+                    if let Some((_, diverge)) = &init.diverge {
+                        // A let-else body diverges, so its value
+                        // never flows out — but its calls and ops
+                        // still execute and must stay visible.
+                        self.walk_expr(diverge, false);
+                    }
                 }
             }
-            Stmt::Expr(expr, _) => self.walk_expr(expr),
+            Stmt::Expr(expr, semi) => self.walk_expr(expr, semi.is_none()),
             Stmt::Item(Item::Fn(func)) => {
                 let nested = format!("{}::{}", self.function, func.sig.ident);
                 let outer = std::mem::replace(&mut self.function, nested);
-                self.walk_block(&func.block);
+                self.walk_block(&func.block, true);
                 self.function = outer;
             }
             _ => {}
         }
     }
 
-    pub(crate) fn walk_expr(&mut self, expr: &Expr) {
+    /// `used` is true when this expression's value is consumed by
+    /// its parent (a binding, condition, return, argument, or an
+    /// enclosing value position): a mutating map op walked with
+    /// `used` reports `checked`. Nearly every child position
+    /// consumes its value; only statement discard (`let _`, a bare
+    /// `;`) and loop bodies pass false.
+    pub(crate) fn walk_expr(&mut self, expr: &Expr, used: bool) {
         match expr {
             Expr::MethodCall(call) => {
                 let method = call.method.to_string();
@@ -373,22 +413,30 @@ impl<'a> RustOpWalk<'a> {
                     if self.maps.contains(&map)
                         && let Some(key) = call.args.first()
                     {
+                        let kind = if method == "insert" {
+                            "insert".to_string()
+                        } else {
+                            "delete".to_string()
+                        };
                         self.ops.push(MapOp {
-                            map,
-                            kind: if method == "insert" {
-                                "insert".to_string()
-                            } else {
-                                "delete".to_string()
-                            },
+                            map: map.clone(),
+                            kind: kind.clone(),
                             file: self.file.to_string(),
                             function: self.function.clone(),
                             key: normalize_rust_key(key),
                         });
+                        self.checks.push(OpCheck {
+                            file: self.file.to_string(),
+                            function: self.function.clone(),
+                            kind,
+                            map,
+                            checked: used,
+                        });
                     }
                 }
-                self.walk_expr(&call.receiver);
+                self.walk_expr(&call.receiver, true);
                 for arg in &call.args {
-                    self.walk_expr(arg);
+                    self.walk_expr(arg, true);
                 }
             }
             Expr::Call(call) => {
@@ -397,100 +445,100 @@ impl<'a> RustOpWalk<'a> {
                 {
                     self.calls.push(segment.ident.to_string());
                 }
-                self.walk_expr(&call.func);
+                self.walk_expr(&call.func, true);
                 for arg in &call.args {
-                    self.walk_expr(arg);
+                    self.walk_expr(arg, true);
                 }
             }
-            Expr::Block(block) => self.walk_block(&block.block),
-            Expr::Unsafe(block) => self.walk_block(&block.block),
+            Expr::Block(block) => self.walk_block(&block.block, used),
+            Expr::Unsafe(block) => self.walk_block(&block.block, used),
             Expr::If(if_expr) => {
-                self.walk_expr(&if_expr.cond);
-                self.walk_block(&if_expr.then_branch);
+                self.walk_expr(&if_expr.cond, true);
+                self.walk_block(&if_expr.then_branch, used);
                 if let Some((_, otherwise)) = &if_expr.else_branch {
-                    self.walk_expr(otherwise);
+                    self.walk_expr(otherwise, used);
                 }
             }
             Expr::Match(match_expr) => {
-                self.walk_expr(&match_expr.expr);
+                self.walk_expr(&match_expr.expr, true);
                 for arm in &match_expr.arms {
-                    self.walk_expr(&arm.body);
+                    self.walk_expr(&arm.body, used);
                     if let Some((_, guard)) = &arm.guard {
-                        self.walk_expr(guard);
+                        self.walk_expr(guard, true);
                     }
                 }
             }
-            Expr::Loop(loop_expr) => self.walk_block(&loop_expr.body),
+            Expr::Loop(loop_expr) => self.walk_block(&loop_expr.body, false),
             Expr::While(while_expr) => {
-                self.walk_expr(&while_expr.cond);
-                self.walk_block(&while_expr.body);
+                self.walk_expr(&while_expr.cond, true);
+                self.walk_block(&while_expr.body, false);
             }
             Expr::ForLoop(for_expr) => {
-                self.walk_expr(&for_expr.expr);
-                self.walk_block(&for_expr.body);
+                self.walk_expr(&for_expr.expr, true);
+                self.walk_block(&for_expr.body, false);
             }
-            Expr::Closure(closure) => self.walk_expr(&closure.body),
-            Expr::Paren(paren) => self.walk_expr(&paren.expr),
-            Expr::Group(group) => self.walk_expr(&group.expr),
-            Expr::Reference(reference) => self.walk_expr(&reference.expr),
-            Expr::Try(inner) => self.walk_expr(&inner.expr),
+            Expr::Closure(closure) => self.walk_expr(&closure.body, true),
+            Expr::Paren(paren) => self.walk_expr(&paren.expr, used),
+            Expr::Group(group) => self.walk_expr(&group.expr, used),
+            Expr::Reference(reference) => self.walk_expr(&reference.expr, true),
+            Expr::Try(inner) => self.walk_expr(&inner.expr, true),
             Expr::Return(ret) => {
                 if let Some(value) = &ret.expr {
-                    self.walk_expr(value);
+                    self.walk_expr(value, true);
                 }
             }
-            Expr::Let(let_expr) => self.walk_expr(&let_expr.expr),
+            Expr::Let(let_expr) => self.walk_expr(&let_expr.expr, true),
             Expr::Assign(assign) => {
-                self.walk_expr(&assign.left);
-                self.walk_expr(&assign.right);
+                self.walk_expr(&assign.left, true);
+                self.walk_expr(&assign.right, true);
             }
             Expr::Binary(binary) => {
-                self.walk_expr(&binary.left);
-                self.walk_expr(&binary.right);
+                self.walk_expr(&binary.left, true);
+                self.walk_expr(&binary.right, true);
             }
             Expr::Array(array) => {
                 for element in &array.elems {
-                    self.walk_expr(element);
+                    self.walk_expr(element, true);
                 }
             }
             Expr::Repeat(repeat) => {
-                self.walk_expr(&repeat.expr);
-                self.walk_expr(&repeat.len);
+                self.walk_expr(&repeat.expr, true);
+                self.walk_expr(&repeat.len, true);
             }
             Expr::Tuple(tuple) => {
                 for element in &tuple.elems {
-                    self.walk_expr(element);
+                    self.walk_expr(element, true);
                 }
             }
             Expr::Struct(structure) => {
                 for field in &structure.fields {
-                    self.walk_expr(&field.expr);
+                    self.walk_expr(&field.expr, true);
                 }
                 if let Some(rest) = &structure.rest {
-                    self.walk_expr(rest);
+                    self.walk_expr(rest, true);
                 }
             }
-            Expr::Field(field) => self.walk_expr(&field.base),
+            Expr::Field(field) => self.walk_expr(&field.base, true),
             Expr::Index(index) => {
-                self.walk_expr(&index.expr);
-                self.walk_expr(&index.index);
+                self.walk_expr(&index.expr, true);
+                self.walk_expr(&index.index, true);
             }
-            Expr::Cast(cast) => self.walk_expr(&cast.expr),
-            Expr::Unary(unary) => self.walk_expr(&unary.expr),
-            Expr::Await(awaited) => self.walk_expr(&awaited.base),
-            Expr::Async(block) => self.walk_block(&block.block),
+            Expr::Cast(cast) => self.walk_expr(&cast.expr, true),
+            Expr::Unary(unary) => self.walk_expr(&unary.expr, true),
+            Expr::Await(awaited) => self.walk_expr(&awaited.base, true),
+            Expr::Async(block) => self.walk_block(&block.block, true),
             Expr::Range(range) => {
                 if let Some(start) = &range.start {
-                    self.walk_expr(start);
+                    self.walk_expr(start, true);
                 }
                 if let Some(end) = &range.end {
-                    self.walk_expr(end);
+                    self.walk_expr(end, true);
                 }
             }
-            Expr::RawAddr(addr) => self.walk_expr(&addr.expr),
+            Expr::RawAddr(addr) => self.walk_expr(&addr.expr, true),
             Expr::Break(broken) => {
                 if let Some(value) = &broken.expr {
-                    self.walk_expr(value);
+                    self.walk_expr(value, true);
                 }
             }
             Expr::Macro(mac) => {

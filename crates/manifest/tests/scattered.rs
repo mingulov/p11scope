@@ -7,7 +7,8 @@ use p11scope_manifest::elf::{
     read_export_facts_bounded, read_raw_scan_facts_bounded,
 };
 use p11scope_manifest::identity::{
-    IdentityKind, inspect_file_with_reader_bounded, inspect_scattered_with_reader, open_object,
+    IdentityKind, ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
+    open_object, proof_gap_reason,
 };
 use std::cell::Cell;
 use std::os::unix::fs::FileExt as _;
@@ -470,6 +471,184 @@ fn sparse_two_gig_provider_proves_without_following_stat() {
         "prefix-complete facts parse: {:?}",
         facts.exports
     );
+}
+
+/// The first defined dynamic symbol's name field, so the witness
+/// test can make exactly one name unreadable.
+fn first_defined_name_field(bytes: &[u8]) -> usize {
+    let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+    let shnum = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+    for index in 0..shnum {
+        let entry = &bytes[shoff + index * 64..shoff + (index + 1) * 64];
+        if u32::from_le_bytes(entry[4..8].try_into().unwrap()) != 11 {
+            continue;
+        }
+        let off = u64::from_le_bytes(entry[24..32].try_into().unwrap()) as usize;
+        let size = u64::from_le_bytes(entry[32..40].try_into().unwrap()) as usize;
+        for symbol in 0..size / 24 {
+            let shndx = u16::from_le_bytes(
+                bytes[off + symbol * 24 + 6..off + symbol * 24 + 8]
+                    .try_into()
+                    .unwrap(),
+            );
+            if shndx != 0 && shndx < 0xff00 {
+                return off + symbol * 24;
+            }
+        }
+    }
+    panic!("the provider defines a dynamic symbol");
+}
+
+/// Every gap name classifies from real proof output: a reworded
+/// reason breaks here instead of silently misfiling its gaps.
+#[test]
+fn proof_gap_names_classify_from_real_proof_output() {
+    let d = tmpdir("scattered-gap-names");
+    // Past the retention with unestablished tables.
+    let src = d.join("provider.c");
+    std::fs::write(
+        &src,
+        "unsigned long C_GetFunctionList(void **p){(void)p;return 0;}\n",
+    )
+    .unwrap();
+    let so = d.join("provider.so");
+    assert!(
+        Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&so)
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // A sectionless file (the prefix cannot establish exports
+    // without sections) under monotonic growth on every read: the
+    // still twin proves via the scattered pass, but the moving
+    // size pin tears the scattered fetch, so the prefix story —
+    // the file grew past the retention — stands. Unconditional
+    // growth needs no read counts or threads: any read after the
+    // scattered pin trips the tear, deterministically, all sparse.
+    use std::cell::Cell;
+    let mut bytes = std::fs::read(&so).unwrap();
+    bytes[40..48].copy_from_slice(&0u64.to_le_bytes());
+    bytes[60..62].copy_from_slice(&0u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&0u16.to_le_bytes());
+    let grown = d.join("sectionless-growing.so");
+    std::fs::write(&grown, &bytes).unwrap();
+    // Read-write: the growing reader extends the same inode mid-read.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&grown)
+        .unwrap();
+    let next_len = Cell::new(50 * 1024 * 1024 * 1024);
+    let reader = |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+        file.set_len(next_len.get()).unwrap();
+        next_len.set(next_len.get() + 1024 * 1024 * 1024);
+        file.read_at(bytes, offset)
+    };
+    let bounded = inspect_file_with_reader_bounded(&file, reader, WANTED).unwrap();
+    assert!(bounded.grew, "the growth landed during the read");
+    assert!(!bounded.exports_authoritative);
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.contains("changed during read"),
+        "the attempt tears: {reason}"
+    );
+    assert_eq!(
+        proof_gap_reason(&format!("identify failed: {reason}")),
+        ProofGapReason::PastRetention,
+        "growing files file past-retention gaps: {reason}"
+    );
+    assert_eq!(bounded.gap_reason(), Some(ProofGapReason::PastRetention));
+    // Disagreeing views doubt.
+    let path = write_scattered(&d, "libdecoy.so", true, 0, false);
+    let file = open_object(&path).unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap();
+    let reason = bounded.partial_reason().unwrap();
+    assert_eq!(
+        proof_gap_reason(&reason),
+        ProofGapReason::ScatteredDoubt,
+        "decoys file scattered-doubt gaps: {reason}"
+    );
+    // An unreadable name faults the witness (the export still drops
+    // out, so the miss cannot clear).
+    let mut bytes = std::fs::read(&so).unwrap();
+    let field = first_defined_name_field(&bytes);
+    bytes[field..field + 4].copy_from_slice(&0x00ff_ffff_u32.to_le_bytes());
+    let faulted = d.join("faulted.so");
+    std::fs::write(&faulted, &bytes).unwrap();
+    let file = open_object(&faulted).unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap();
+    assert!(bounded.inspected.witness_fault);
+    let reason = bounded.partial_reason().unwrap();
+    assert_eq!(
+        proof_gap_reason(&reason),
+        ProofGapReason::WitnessFault,
+        "faulted walks file witness gaps: {reason}"
+    );
+    // A grown faulted walk faults its scattered attempt too: the
+    // witness fault names the gap, never the retention.
+    let grown_faulted = d.join("faulted-grown.so");
+    std::fs::write(&grown_faulted, &bytes).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&grown_faulted)
+        .unwrap()
+        .set_len(FILE_LEN)
+        .unwrap();
+    let file = open_object(&grown_faulted).unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap();
+    assert!(!bounded.exports_authoritative);
+    let reason = bounded.partial_reason().unwrap();
+    assert_eq!(
+        proof_gap_reason(&reason),
+        ProofGapReason::WitnessFault,
+        "grown faulted walks file witness gaps: {reason}"
+    );
+    // Refusals file refused gaps.
+    let mut magic = vec![0u8; 128];
+    magic[..4].copy_from_slice(b"\x7fELF");
+    let refused = d.join("magic-only");
+    std::fs::write(&refused, &magic).unwrap();
+    let file = open_object(&refused).unwrap();
+    let error = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap_err();
+    assert_eq!(
+        proof_gap_reason(&format!("identify failed: {error}")),
+        ProofGapReason::Refused,
+        "refusals file refused gaps: {error}"
+    );
+    // Authoritative proofs file nothing.
+    let path = write_scattered(&d, "libpast.so", true, 72, false);
+    let file = open_object(&path).unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap();
+    assert!(bounded.exports_authoritative);
+    assert_eq!(bounded.gap_reason(), None);
 }
 
 #[test]

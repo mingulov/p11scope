@@ -2146,8 +2146,16 @@ pub(crate) fn semantic_stop_line(
 /// time. Emitted beside the stop line only when the run latched;
 /// healthy runs disclose nothing. Finite trigger labels, errno
 /// detail and the latch time; no identities, paths or payloads.
-pub(crate) fn semantic_coverage_failed_line(cause: &CoverageFailureCause) -> String {
-    format!("p11scope: semantic coverage failed: {cause}")
+/// One stderr line naming a lane's latched coverage cause. The
+/// line carries the lane's domain (the `domain=` closed
+/// vocabulary shared with gap reasons), so two lanes latched in
+/// one run print distinguishable lines. Domains are per-run
+/// minted counters: no pids, paths or payloads.
+pub(crate) fn semantic_coverage_failed_line(
+    domain: NativeDomainId,
+    cause: &CoverageFailureCause,
+) -> String {
+    format!("p11scope: semantic coverage failed: domain={domain:?} {cause}")
 }
 
 /// One stderr line for the diagnostic settlement-latency summary:

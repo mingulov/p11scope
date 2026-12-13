@@ -1226,6 +1226,7 @@ pub(super) fn name_latched_coverage_cause(
     }
     if let Some(cause) = lane.coverage_cell() {
         warn.emit(&crate::inventory_semantics::semantic_coverage_failed_line(
+            lane.domain(),
             &cause,
         ));
         lane.mark_coverage_cause_named();

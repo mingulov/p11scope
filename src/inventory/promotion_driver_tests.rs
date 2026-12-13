@@ -7550,15 +7550,9 @@ fn owner_names_latched_cause_once_and_marks_named() {
     // The latch lands through real H0 validation first, so the
     // cell holds it before the owner ever runs.
     take_warned_for_test();
-    let cause = owner_unit_cause();
-    let latched_line = format!("p11scope: semantic coverage failed: {cause}");
-    assert_eq!(
-        latched_line,
-        "p11scope: semantic coverage failed: health-read read=fault-cell errno=5 at=4242"
-    );
     let mut lane = coverage_stop_shell_lane();
     let mut io = WindDownIo::completing();
-    io.validate_audit_latch = Some(cause);
+    io.validate_audit_latch = Some(owner_unit_cause());
     lane.install_test_io(Box::new(io));
     assert!(
         matches!(
@@ -7566,6 +7560,17 @@ fn owner_names_latched_cause_once_and_marks_named() {
             Err(crate::semantic_capture::CurrentReceiptRefusal::Audit)
         ),
         "the twin latches through real validation"
+    );
+    let domain = lane.domain();
+    let latched_line = format!(
+        "p11scope: semantic coverage failed: domain={domain:?} {}",
+        owner_unit_cause()
+    );
+    assert_eq!(
+        latched_line,
+        format!(
+            "p11scope: semantic coverage failed: domain={domain:?} health-read read=fault-cell errno=5 at=4242"
+        )
     );
     assert!(
         !lane.coverage_cause_named(),
@@ -7598,13 +7603,12 @@ fn owner_silent_without_latch_and_names_later_latch() {
     // An unlatched owner call emits nothing and arms nothing: a
     // latch that lands after still gets named exactly once.
     take_warned_for_test();
-    let cause = terminal_commit_latch_cause();
-    let expected = format!("p11scope: semantic coverage failed: {cause}");
     let mut io = WindDownIo::completing();
-    io.validate_audit_latch = Some(cause);
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let latched = Rc::clone(&io.audit_latched);
     let mut lane = coverage_stop_shell_lane();
     lane.install_test_io(Box::new(io));
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     let headless = headless_display();
     let mut display = Some(headless.display);
     let mut warn = WarnSink {
@@ -7776,15 +7780,11 @@ fn hold_names_coverage_latched_by_terminal_commit() {
     // latches there, and the hold must still name it at stop.
     take_warned_for_test();
     let cause = terminal_commit_latch_cause();
-    let expected = format!("p11scope: semantic coverage failed: {cause}");
-    assert_eq!(
-        expected,
-        "p11scope: semantic coverage failed: receipt-read refusal=audit at=4242"
-    );
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(cause.clone());
     let latched = Rc::clone(&io.audit_latched);
     let mut lane = joint_lane(io, false);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     let mut coordinator = coordinator();
     stage_unvalidated_current_receipt(&mut coordinator, lane.domain());
     lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
@@ -7854,11 +7854,11 @@ fn hold_names_terminal_commit_latch_for_already_disclosed_winding() {
     // still go out exactly once.
     take_warned_for_test();
     let cause = terminal_commit_latch_cause();
-    let expected = format!("p11scope: semantic coverage failed: {cause}");
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(cause.clone());
     let latched = Rc::clone(&io.audit_latched);
     let mut lane = joint_lane(io, false);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     let mut coordinator = coordinator();
     stage_unvalidated_current_receipt(&mut coordinator, lane.domain());
     lane.note_joint_finish_failure(crate::inventory_semantics::SemanticRefusal::ProviderStorage);
@@ -7917,11 +7917,11 @@ fn unlatched_hold_names_terminal_commit_latch() {
     // must still name the latch it sets.
     take_warned_for_test();
     let cause = terminal_commit_latch_cause();
-    let expected = format!("p11scope: semantic coverage failed: {cause}");
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(cause.clone());
     let latched = Rc::clone(&io.audit_latched);
     let mut lane = joint_lane(io, false);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     lane.mark_collected_finish_requested();
     assert!(
         !lane.joint_finish_disposition_required(),
@@ -7972,11 +7972,10 @@ fn hold_does_not_repeat_pre_latched_coverage_cause() {
     // hold's end; the armed named-gate keeps every later owner
     // call silent.
     take_warned_for_test();
-    let cause = terminal_commit_latch_cause();
-    let expected = format!("p11scope: semantic coverage failed: {cause}");
     let mut io = WindDownIo::completing();
-    io.validate_audit_latch = Some(cause.clone());
+    io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = joint_lane(io, false);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8019,12 +8018,14 @@ fn hold_does_not_repeat_pre_latched_coverage_cause() {
 /// (set after an already-disclosed winding, or after the last
 /// disclosure on a path) must still be named exactly once, by the
 /// stop-path owner at the end.
-fn expected_terminal_commit_latch_line() -> String {
+fn expected_terminal_commit_latch_line(domain: crate::attach::capture::NativeDomainId) -> String {
     let cause = terminal_commit_latch_cause();
-    let expected = format!("p11scope: semantic coverage failed: {cause}");
+    let expected = format!("p11scope: semantic coverage failed: domain={domain:?} {cause}");
     assert_eq!(
         expected,
-        "p11scope: semantic coverage failed: receipt-read refusal=audit at=4242"
+        format!(
+            "p11scope: semantic coverage failed: domain={domain:?} receipt-read refusal=audit at=4242"
+        )
     );
     expected
 }
@@ -8036,10 +8037,10 @@ fn hold_names_prelatched_cause_for_already_disclosed_winding() {
     // before the hold snapshot. The silent hold must still name it
     // exactly once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = joint_lane(io, false);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8079,7 +8080,6 @@ fn winding_stop_then_hold_names_between_disclosure_latch() {
     // discloses while unlatched, a commit then latches through the
     // retiring lane, and the later hold names it exactly once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let cause = terminal_commit_latch_cause();
     let mut coordinator = coordinator();
     let headless = headless_display();
@@ -8089,6 +8089,7 @@ fn winding_stop_then_hold_names_between_disclosure_latch() {
     let latched = Rc::clone(&io.audit_latched);
     let lane = joint_lane(io, false);
     let domain = lane.domain();
+    let expected = expected_terminal_commit_latch_line(domain);
     driver.retiring = Some(RetiringDomain::winding(lane, true));
     driver.record_unjoined_winding_gap();
     assert!(
@@ -8168,13 +8169,13 @@ fn join_tail_names_prelatched_cause_for_already_disclosed_winding() {
     // unlatched; the latch landed after; the join tail (no hold on
     // this path) must still name it exactly once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = completed_joint_lane(io);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8223,7 +8224,6 @@ fn retry_names_coverage_latched_by_retry_commit() {
     // unlatched, its finish commit fails, and the stale retry commit
     // latches through the kept lane. The retry must name it once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8232,6 +8232,7 @@ fn retry_names_coverage_latched_by_retry_commit() {
     let latched = Rc::clone(&io.audit_latched);
     driver.semantic = Some(wind_down_lane(io));
     let domain = driver.semantic.as_ref().expect("lane").domain();
+    let expected = expected_terminal_commit_latch_line(domain);
     install_promotion_for_wind_down(&mut driver);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
@@ -8285,13 +8286,13 @@ fn final_disclosures_name_prelatched_seated_lane() {
     // Savant backstop twin (seated): a pre-latched seated lane at
     // run end is named exactly once by the final dispatcher.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = wind_down_lane(io);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8313,13 +8314,13 @@ fn final_disclosures_name_prelatched_retiring_lane() {
     // Savant backstop twin (retiring): a pre-latched retiring lane
     // at run end is named exactly once by the final dispatcher.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = wind_down_lane(io);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8342,13 +8343,13 @@ fn terminal_sequence_names_prelatched_cause_once() {
     // counts, the owner names the latch right after, and the later
     // final dispatcher stays silent through the armed gate.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = wind_down_lane(io);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8388,7 +8389,6 @@ fn terminal_sequence_names_cause_latched_by_terminal_commit() {
     // sequence's own commits, latching past nothing the disclosure
     // saw; the owner names it once right after the stop line.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8397,6 +8397,7 @@ fn terminal_sequence_names_cause_latched_by_terminal_commit() {
     let latched = Rc::clone(&io.audit_latched);
     driver.semantic = Some(wind_down_lane(io));
     let domain = driver.semantic.as_ref().expect("lane").domain();
+    let expected = expected_terminal_commit_latch_line(domain);
     stage_unvalidated_current_receipt(&mut *driver.coordinator, domain);
     driver.run_semantic_terminal_sequence();
     assert!(
@@ -8435,13 +8436,13 @@ fn final_handoff_names_prelatched_cause_once() {
     // handoff discloses its counts and the owner names the latch
     // before the lane shell releases.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = completed_joint_lane(io);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8490,13 +8491,13 @@ fn join_tail_names_prelatched_cause_with_counts() {
     // lane is pre-latched, and the join names counts and cause
     // together, exactly once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = completed_joint_lane(io);
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8575,7 +8576,6 @@ fn final_disclosures_name_latch_after_first_dispatch() {
     // nothing, so a commit that latches after still gets named once
     // by the second dispatch.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8584,6 +8584,7 @@ fn final_disclosures_name_latch_after_first_dispatch() {
     let latched = Rc::clone(&io.audit_latched);
     driver.semantic = Some(wind_down_lane(io));
     let domain = driver.semantic.as_ref().expect("lane").domain();
+    let expected = expected_terminal_commit_latch_line(domain);
     driver.commit_terminal_disclosures_for_final(true, false);
     assert!(
         take_warned_for_test().is_empty(),
@@ -8618,7 +8619,6 @@ fn final_disclosures_name_capture_commit_latch() {
     // discloses healthy, a later tail commit validates a surviving
     // receipt and latches, and the final dispatcher names it once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8627,6 +8627,7 @@ fn final_disclosures_name_capture_commit_latch() {
     let latched = Rc::clone(&io.audit_latched);
     driver.semantic = Some(wind_down_lane(io));
     let domain = driver.semantic.as_ref().expect("lane").domain();
+    let expected = expected_terminal_commit_latch_line(domain);
     driver.run_semantic_terminal_sequence();
     assert!(
         !latched.get(),
@@ -8661,7 +8662,6 @@ fn legacy_reap_names_latched_cause_on_join() {
     // must name the latch before consuming it; the later dispatcher
     // stays silent.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8669,6 +8669,7 @@ fn legacy_reap_names_latched_cause_on_join() {
     io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut lane = wind_down_lane(io);
     lane.finish_semantic_stop();
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8694,7 +8695,6 @@ fn legacy_reap_names_latched_cause_on_failure() {
     // Ember F2 Failed twin: a latched legacy winding whose detach
     // fails is exit-held; the reap still names the latch first.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8703,6 +8703,7 @@ fn legacy_reap_names_latched_cause_on_failure() {
     io.fail_poll = true;
     let mut lane = wind_down_lane(io);
     lane.finish_semantic_stop();
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     assert!(
         matches!(
             latch_lane_through_validate(&mut lane),
@@ -8752,7 +8753,6 @@ fn legacy_reap_names_tick_commit_latch() {
     // and latches, the retry finds nothing staged, the wind-down
     // transfers the lane, and the reap names the latch once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8761,6 +8761,7 @@ fn legacy_reap_names_tick_commit_latch() {
     let latched = Rc::clone(&io.audit_latched);
     driver.semantic = Some(wind_down_lane(io));
     let domain = driver.semantic.as_ref().expect("lane").domain();
+    let expected = expected_terminal_commit_latch_line(domain);
     install_promotion_for_wind_down(&mut driver);
     driver.run_semantic_terminal_sequence();
     assert!(
@@ -8809,8 +8810,11 @@ fn posed_cause_pin_lane() -> (
     String,
 ) {
     let cause = owner_unit_cause();
-    let expected = format!("p11scope: semantic coverage failed: {cause}");
     let mut lane = coverage_stop_shell_lane();
+    let expected = format!(
+        "p11scope: semantic coverage failed: domain={:?} {cause}",
+        lane.domain()
+    );
     lane.install_test_io(Box::new(CoverageStopOwner {
         cause: Some(cause.clone()),
     }));
@@ -8926,8 +8930,8 @@ fn stop_cell_keeps_first_latch() {
     // not overwrite the cell; the stop names the first latch.
     take_warned_for_test();
     let first = terminal_commit_latch_cause();
-    let expected = format!("p11scope: semantic coverage failed: {first}");
     let mut lane = coverage_stop_shell_lane();
+    let expected = expected_terminal_commit_latch_line(lane.domain());
     let mut io = WindDownIo::completing();
     io.validate_audit_latch = Some(first.clone());
     lane.install_test_io(Box::new(io));
@@ -8960,7 +8964,6 @@ fn retry_names_coverage_latched_by_failing_retry_commit() {
     // publication) but its publication fails. The retry owner
     // still names the latch exactly once.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -8969,6 +8972,7 @@ fn retry_names_coverage_latched_by_failing_retry_commit() {
     let latched = Rc::clone(&io.audit_latched);
     driver.semantic = Some(wind_down_lane(io));
     let domain = driver.semantic.as_ref().expect("lane").domain();
+    let expected = expected_terminal_commit_latch_line(domain);
     install_promotion_for_wind_down(&mut driver);
     FAIL_TERMINAL_PUBLICATION.with(|fail| fail.set(true));
     driver.wind_down_installed_promotion(PromotionEnd::Cancelled);
@@ -9025,9 +9029,10 @@ fn final_disclosures_name_both_latched_lanes() {
     // Ember F4 / savant-2 both-latched twin: the once-gate lives
     // on the lane (a per-driver gate would drop the second lane's
     // latch), so a seated and a retiring lane latched in the same
-    // run each get their own line from the final dispatcher.
+    // run each get their own line from the final dispatcher. Each
+    // line names its lane's domain, so the two lines are
+    // distinguishable even when both lanes latched the same cause.
     take_warned_for_test();
-    let expected = expected_terminal_commit_latch_line();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
@@ -9041,6 +9046,7 @@ fn final_disclosures_name_both_latched_lanes() {
         ),
         "the seated twin latches through real validation"
     );
+    let seated_line = expected_terminal_commit_latch_line(seated.domain());
     let mut retiring_io = WindDownIo::completing();
     retiring_io.validate_audit_latch = Some(terminal_commit_latch_cause());
     let mut retiring = wind_down_lane(retiring_io);
@@ -9051,13 +9057,18 @@ fn final_disclosures_name_both_latched_lanes() {
         ),
         "the retiring twin latches through real validation"
     );
+    let retiring_line = expected_terminal_commit_latch_line(retiring.domain());
+    assert_ne!(
+        seated_line, retiring_line,
+        "the two lanes' lines name different domains"
+    );
     driver.semantic = Some(seated);
     driver.retiring = Some(RetiringDomain::winding(retiring, false));
     driver.commit_terminal_disclosures_for_final(true, false);
     assert_eq!(
         take_warned_for_test(),
-        vec![expected.clone(), expected],
-        "the dispatcher names each latched lane once"
+        vec![seated_line, retiring_line],
+        "the dispatcher names each latched lane once, on its own line"
     );
 }
 

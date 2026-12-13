@@ -1507,8 +1507,8 @@ def _corpus_table_entries_over():
 
 
 # Committed refusal corpus: every case was refused by the pre-fix5
-# typed boundary (verified against 298d0c500 during development) and
-# must stay refused — through the entry and through both real lanes.
+# typed boundary and must stay refused — through the entry and
+# through both real lanes.
 REFUSAL_CORPUS = (
     ("target-dev-one-item",
      lambda: _target_with(

@@ -11998,7 +11998,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 6,
         parts: &[
-            "Since: v0.7.1 behaves the same. Planned fix: 0.8.1 (same-provider nesting fix round covers late-loaded providers).",
+            "Since: v0.7.1 behaves the same. Planned fix: 0.9.0 (providers join one by one as they appear).",
         ],
         evidence: "KI-48 late provider pending",
     },

@@ -66,8 +66,8 @@ scans, or named as pending if tracking starts before that.
 Start p11scope after the program has loaded its provider, and keep it
 running for a little while, to get its per-key rows.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.8.1 (same-provider
-nesting fix round covers late-loaded providers).
+Since: v0.7.1 behaves the same. Planned fix: 0.9.0 (providers join
+one by one as they appear).
 
 <a id="ki-49"></a>
 ### KI-49: Chromium signing runs report `discovery_truncated` and read PARTIAL, idle or loaded; some loaded Firefox runs do too

@@ -2394,14 +2394,17 @@ fn sched_process_exit_impl(_ctx: RawTracePointContext) -> u32 {
     }
     #[cfg(feature = "inventory-only")]
     let _ = unsafe { p11_owner_cleanup() };
-    // The info stash is a Rust map the native cleanup cannot see: scrub
-    // this thread's rows here, mandatorily, next to owner cleanup.
-    #[cfg(all(feature = "inventory-only", not(feature = "stub-object-attributes")))]
-    inventory_info::scrub_info_exit(helpers::bpf_get_current_pid_tgid());
     #[cfg(not(feature = "inventory-only"))]
     unsafe {
         p11_root_current_exit()
     };
+    // The info stash is a Rust map the native cleanup cannot see: scrub
+    // this thread's rows here, mandatorily, after the affiliation
+    // teardown (the hook-order pin keeps root cleanup adjacent to owner
+    // cleanup; this arm is cfg-exclusive with it, so no build observes
+    // both).
+    #[cfg(all(feature = "inventory-only", not(feature = "stub-object-attributes")))]
+    inventory_info::scrub_info_exit(helpers::bpf_get_current_pid_tgid());
     let pid_tgid = helpers::bpf_get_current_pid_tgid();
     if pid_tgid as u32 != (pid_tgid >> 32) as u32 {
         return 0;

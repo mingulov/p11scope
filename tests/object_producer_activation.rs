@@ -3382,8 +3382,10 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// source changes since the count-only pin: the two
 /// `scrub_info_exit` call sites in the exit/exec roots with their
 /// FULL-only cfg gates, plus their comment lines — landed in
-/// `ca872930f`, pin catching up in fix round 3):
-/// 155767 B, measured with this same lexer on the integrated source;
+/// `ca872930f`, pin catching up in fix round 3; the exit call then
+/// moved below the affiliation teardown for the hook-order pin, adding
+/// three comment lines whose indentation the lexer keeps):
+/// 155782 B, measured with this same lexer on the integrated source;
 /// the previous pin matches its parent.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
@@ -3394,8 +3396,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            155767,
-            "f13bdebc0a89be35ee82ab4bcab9e6ddf56c44b2acf24be0acb73845c5ecf88c"
+            155782,
+            "3b206abe4c04f0ab83e7de39edb235100b5752f347646486ec91852e486cb6ed"
         ),
         "stripped BPF dump must stay byte-identical"
     );

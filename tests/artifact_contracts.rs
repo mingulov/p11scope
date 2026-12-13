@@ -15808,7 +15808,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("New to p11scope? Start here:"),
         shape_is_table: false,
         index: 2,
-        parts: &["The newest section below is the current release."],
+        parts: &["v0.8.0 adds no new limitation; the 0.7.3 section below is the newest and applies to 0.8.0."],
         evidence: "KL lede",
     },
     // docs/known-limitations.md:33-33 [head]

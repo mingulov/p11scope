@@ -7,7 +7,7 @@ v0.7.3, a fix release over v0.7.2, starts per-key tracking on
 release; v0.7.2 added inferred families, creation-template metadata
 and the `departed_use` fold. Prior entries retain their context.
 
-The newest section below is the current release.
+v0.8.0 adds no new limitation; the 0.7.3 section below is the newest and applies to 0.8.0.
 
 New to p11scope? Start here:
 

@@ -6049,21 +6049,8 @@ fn a_phased_stop_with_both_traversals_inexact_reports_the_loss() {
     );
 }
 
-/// The terminal sweep is bounded: a sweep that never completes stops
-/// reading at the budget and the stop goes on (its reads are not clean).
-#[test]
-fn a_terminal_sweep_that_never_completes_is_bounded() {
-    let log = Log::default();
-    let mut scene = Scene::new(&log);
-    let mut lane = ScriptedLane::new(&log);
-    // 10 ms reads, partial up to read 300: the 500 ms budget allows ~50.
-    lane.partial_reads.extend(2..=300);
-    lane.read_delay = Duration::from_millis(10);
-    let (stopped, _) = run(&mut scene, lane, 1);
-    let reads = terminal_reads(&entries(&log)).len() / 2;
-    assert!((1..150).contains(&reads), "{reads}");
-    assert!(matches!(stopped.summary.retirement, Retirement::Closed(_)));
-}
+#[path = "capture_sweep_tests.rs"]
+mod sweep_tests;
 
 /// Each Singles link pays its own kernel detach (about 73 ms on host 7.0,
 /// 68 links in 4.9 s), so the budget grows with the attached endpoints —

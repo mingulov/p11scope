@@ -1336,56 +1336,8 @@ fn quota_at_16384_tickets_names_identity_unavailable_with_counts() {
     );
 }
 
-#[test]
-fn a_watch_counter_rise_is_one_regression_and_unreadable_health_is_unproven_not_sticky() {
-    let mut book = test_book(8, 8, None);
-    assert_eq!(regression(&mut book, &health([0; 4], [0; 3], 0)), None);
-    let rose = regression(&mut book, &health([0, 0, 2, 0], [0; 3], 0)).unwrap();
-    assert!(rose.contains("CALLER_EVIDENCE[2] 0->2"), "{rose}");
-    // The same elevated counters are not a second regression.
-    assert_eq!(
-        regression(&mut book, &health([0, 0, 2, 0], [0; 3], 0)),
-        None
-    );
-    let identity = regression(&mut book, &health([0, 0, 2, 0], [0, 1, 0], 4)).unwrap();
-    assert!(identity.contains("USAGE_EVIDENCE[1]") && identity.contains("COOKIE_CTL"));
-    // I5: unreadable health is unproven for that read only — never a
-    // regression, never sticky — and the baseline stays, so a rise hidden
-    // behind it is reported by the next readable read.
-    let unreadable = CaptureHealth {
-        failures: vec!["CALLER_EVIDENCE[0]: denied".into()],
-        ..health([0, 0, 2, 0], [0, 1, 0], 4)
-    };
-    let assessed = assess_health(&mut book, &unreadable);
-    assert_eq!(assessed.regression, None);
-    assert!(
-        assessed
-            .unproven
-            .as_deref()
-            .is_some_and(|reason| reason.contains("unreadable")),
-        "{assessed:?}"
-    );
-    let missing = CaptureHealth {
-        owner: None,
-        ..health([0, 0, 2, 0], [0, 1, 0], 4)
-    };
-    assert!(assess_health(&mut book, &missing).unproven.is_some());
-    assert_eq!(
-        assess_health(&mut book, &health([0, 0, 2, 0], [0, 1, 0], 4)),
-        HealthAssessment::default(),
-        "readable again: proven, nothing rose"
-    );
-    let _ = assess_health(&mut book, &unreadable);
-    let hidden = assess_health(&mut book, &health([0, 0, 3, 0], [0, 1, 0], 4));
-    assert!(
-        hidden
-            .regression
-            .as_deref()
-            .is_some_and(|reason| reason.contains("CALLER_EVIDENCE[2] 2->3")),
-        "{hidden:?}"
-    );
-    assert_eq!(hidden.unproven, None);
-}
+#[path = "health_tests.rs"]
+mod health_tests;
 
 #[test]
 fn a_cookie_answer_needs_the_pidfd_live_before_and_after_the_lookup() {

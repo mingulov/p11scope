@@ -1850,27 +1850,7 @@ impl<L> NativeLane<L> {
         // stages with the terminal cut below.)
         let (held_events, held_info) = self.stage_held(host);
         events.extend(held_events);
-        // Drain the lifecycle ring completely (bounded) right before the
-        // terminal read, each quantum staged before the coverage ends: a
-        // loss still in the ring then reaches the watch before it freezes
-        // (C5.2 closure I-1). A failed quantum is a loss the coordinator
-        // dates; retrying it would not drain more.
-        let drain_deadline = Instant::now() + self.windows.terminal_sweep_budget;
-        loop {
-            let batch = self.drain_one();
-            let done = batch.drained() || batch.failure.is_some();
-            let head_pending = batch.head_pending;
-            events.extend(
-                host.stage_native(NativeBatch::Lifecycle(batch), &mut self.capture, now_ns())
-                    .events,
-            );
-            if done || Instant::now() >= drain_deadline {
-                break;
-            }
-            if head_pending {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
+        terminal_sweep::sweep_terminal_lifecycle(&mut self, host, &mut events);
         // The terminal read's coverage half counts only before the end, and
         // only a completed sweep proves it clean: read on (bounded) until
         // one completes.
@@ -3361,18 +3341,8 @@ pub(crate) fn take_collection_deadline_noted_for_test() -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod collection_deadline_test {
-    use std::cell::Cell;
-    thread_local! {
-        static NOTED: Cell<bool> = const { Cell::new(false) };
-    }
-    pub(super) fn note() {
-        NOTED.with(|noted| noted.set(true));
-    }
-    pub(super) fn take_noted() -> bool {
-        NOTED.with(|noted| noted.replace(false))
-    }
-}
+#[path = "capture_collection_deadline_test.rs"]
+pub(crate) mod collection_deadline_test;
 
 /// Runs `job` on an owned worker thread and calls `service` every `tick`
 /// until its result arrives (C5.7, ruling D8): the lifecycle ring is
@@ -3557,25 +3527,11 @@ fn worker_spawn_test_failure() -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod worker_spawn_test {
-    use std::cell::Cell;
-    thread_local! {
-        static FAIL: Cell<bool> = const { Cell::new(false) };
-    }
-    pub(super) fn take_failure() -> bool {
-        FAIL.with(|flag| flag.replace(false))
-    }
-    pub(crate) fn fail_next<R>(run: impl FnOnce() -> R) -> R {
-        struct Restore(bool);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                FAIL.with(|flag| flag.set(self.0));
-            }
-        }
-        let _restore = Restore(FAIL.with(|flag| flag.replace(true)));
-        run()
-    }
-}
+#[path = "capture_worker_spawn_test.rs"]
+pub(crate) mod worker_spawn_test;
+
+#[path = "capture_terminal_sweep.rs"]
+mod terminal_sweep;
 
 /// A fixed-rate tick schedule (C5.3): each tick falls due one period after
 /// the previous one fell due, not one period after its work ended. Work a

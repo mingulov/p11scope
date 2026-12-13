@@ -26475,6 +26475,29 @@ fn keyops_release_span_lines(text: &str, heading: Option<&str>, rel: &str) -> Ve
     }
     out
 }
+/// Resolve the 0.8.0 CHANGELOG span heading in either its
+/// pre-release (`## [0.8.0] - UNRELEASED`) or released
+/// (`## [0.8.0] - <date>`) form. UNRELEASED wins when both are
+/// present (never, in practice). Fails closed with the usual
+/// span-missing panic when no 0.8.0 heading exists, so finalise
+/// (which dates the heading) never silently unpins the span.
+fn keyops_resolve_080_changelog_heading(text: &str, rel: &str) -> String {
+    const UNRELEASED: &str = "## [0.8.0] - UNRELEASED";
+    const PREFIX: &str = "## [0.8.0] - ";
+    for line in text.lines() {
+        if line.trim() == UNRELEASED {
+            return UNRELEASED.to_string();
+        }
+    }
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(PREFIX) && trimmed.len() > PREFIX.len() {
+            return trimmed.to_string();
+        }
+    }
+    panic!("release span missing: {rel} {UNRELEASED}");
+}
+
 fn keyops_read_text(path: &std::path::Path, rel: &str) -> String {
     let bytes =
         fs::read(path).unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
@@ -27157,11 +27180,16 @@ fn keyops_check_forbidden_080() {
             row.id
         );
     }
-    for (file, heading) in [
-        ("docs/releases/v0.8.0.md", None),
-        ("CHANGELOG.md", Some("## [0.8.0] - UNRELEASED")),
-    ] {
+    for file in ["docs/releases/v0.8.0.md", "CHANGELOG.md"] {
         let path = std::path::PathBuf::from(file);
+        let resolved;
+        let heading = if file == "CHANGELOG.md" {
+            resolved =
+                keyops_resolve_080_changelog_heading(&keyops_read_text(&path, file), file);
+            Some(resolved.as_str())
+        } else {
+            None
+        };
         let folded = keyops_normalize_080_text(&keyops_file_stream_nonstrict(&path, file, heading));
         for row in KEYOPS_FORBIDDEN_080 {
             assert!(

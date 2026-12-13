@@ -16,9 +16,9 @@ mapped by running processes, so there is no shim to install and no restart.
 > wording, rare-path discovery and attach fixes, and dependency
 > updates for advisories. Capture-document reasons keep the same
 > vocabulary.
-> v0.7.3 answers "which application used which key, and how": per-key
-> tracking starts on `--system` without `--module`, inside the
-> documented Docker command.
+> v0.7.2 answers "which application used which key, and how"; v0.7.3
+> starts per-key tracking on `--system` without `--module`, inside
+> the documented Docker command.
 > Read the [known limitations](CHANGELOG.md#known-limitations) before
 > relying on a capture;
 > [CHANGELOG.md](CHANGELOG.md#qualification-of-this-release) records what this release was qualified on.

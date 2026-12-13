@@ -2121,8 +2121,8 @@
    "triggers": [
     "--module"
    ],
-   "sentence": "> v0.7.3 answers \"which application used which key, and how\": per-key > tracking starts on `--system` without `--module`, inside the > documented Docker command.",
-   "sha256": "cd318f6225bc646e5025fe8fdccb79ccd1d798d6ab1662ea802eec848481d6a5",
+   "sentence": "> v0.7.2 answers \"which application used which key, and how\"; v0.7.3 > starts per-key tracking on `--system` without `--module`, inside > the documented Docker command.",
+   "sha256": "8399e2737dbbd45d9b1425f82a2224176a8a23e70325ba1131026b305ad61e71",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
    "count": 1

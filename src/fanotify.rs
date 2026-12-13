@@ -390,7 +390,7 @@ fn elf_may_export_entry_points_with(
         return Ok(false);
     }
     let (phoff, phentsize, phnum) = (word(0x20), half(0x36), half(0x38));
-    if phentsize < PHDR_64 || phentsize > MAX_PHENTSIZE || phnum == 0 || phnum > MAX_PHNUM {
+    if !(PHDR_64..=MAX_PHENTSIZE).contains(&phentsize) || phnum == 0 || phnum > MAX_PHNUM {
         return Ok(true);
     }
     // One bounded read for all program headers (the drain runs this on

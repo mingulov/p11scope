@@ -143,37 +143,7 @@ fn map_fixture(n: u32) -> BTreeMap<String, (InventoryMapKind, ExactMapMetadata)>
     // Keymeta Task 7 (spec §17.4): the FULL manifest gains the INFO
     // rows; the P0 manifest keeps the pre-info set.
     #[cfg(not(feature = "stub-object-attributes"))]
-    rows.extend([
-        ("INFO_START", K::Hash, MapType::Hash, 16, 32, 1024, 0),
-        ("INFO_LIVE", K::Hash, MapType::Hash, 16, 32, 1024, 0),
-        (
-            "INFO",
-            K::RingBuf,
-            MapType::RingBuf,
-            0,
-            0,
-            EXPECTED_INVENTORY_INFO_BYTES,
-            0,
-        ),
-        (
-            "INFO_KIND",
-            K::Array,
-            MapType::Array,
-            4,
-            8,
-            n,
-            BPF_F_RDONLY_PROG,
-        ),
-        (
-            "INFO_EVIDENCE",
-            K::PerCpuArray,
-            MapType::PerCpuArray,
-            4,
-            8,
-            5,
-            0,
-        ),
-    ]);
+    rows.extend(super::info_test_tables::info_test_rows(n));
     rows.into_iter()
         .map(
             |(name, kind, map_type, key_size, value_size, max_entries, flags)| {
@@ -885,16 +855,9 @@ fn inventory_full_program_shape_carries_the_info_pair() {
 /// the manifest still lists the pre-info set.
 #[test]
 fn inventory_full_map_manifest_carries_the_info_ring_and_stash() {
-    use InventoryMapKind as K;
     let manifest = inventory_maps(capacity(576));
     if cfg!(feature = "stub-object-attributes") {
-        for absent in [
-            "INFO_START",
-            "INFO_LIVE",
-            "INFO",
-            "INFO_KIND",
-            "INFO_EVIDENCE",
-        ] {
+        for absent in super::info_test_tables::INFO_TEST_NAMES {
             assert!(
                 !manifest.contains_key(absent),
                 "the P0 flavor omits {absent}"
@@ -904,29 +867,9 @@ fn inventory_full_map_manifest_carries_the_info_ring_and_stash() {
     }
     let produced = manifest.get("PRODUCED").expect("PRODUCED row");
     assert_eq!(produced.1.max_entries, 3, "PRODUCED counts the INFO ring");
-    for (name, kind, map_type, key_size, value_size, max_entries, flags) in [
-        ("INFO_START", K::Hash, MapType::Hash, 16, 32, 1024, 0),
-        ("INFO_LIVE", K::Hash, MapType::Hash, 16, 32, 1024, 0),
-        ("INFO", K::RingBuf, MapType::RingBuf, 0, 0, 64 * 1024, 0),
-        (
-            "INFO_KIND",
-            K::Array,
-            MapType::Array,
-            4,
-            8,
-            576,
-            BPF_F_RDONLY_PROG,
-        ),
-        (
-            "INFO_EVIDENCE",
-            K::PerCpuArray,
-            MapType::PerCpuArray,
-            4,
-            8,
-            5,
-            0,
-        ),
-    ] {
+    for (name, kind, map_type, key_size, value_size, max_entries, flags) in
+        super::info_test_tables::info_test_rows(576)
+    {
         let (actual_kind, actual) = manifest.get(name).unwrap_or_else(|| panic!("{name} row"));
         assert_eq!(*actual_kind, kind, "{name} kind");
         assert_eq!(actual.map_type, map_type, "{name} type");

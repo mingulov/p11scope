@@ -2,6 +2,10 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use std::process::Command;
 
+#[path = "inventory_bpf_contracts/inventory_refusal.rs"]
+mod refusal;
+use refusal::{assert_pop_mirrors_delete, refusal_block_statements, refusal_releases_live_slot};
+
 /// Whether BPF rustflags carry an opt-level override. Flags arrive
 /// `\u{1f}`-separated (CARGO_ENCODED_RUSTFLAGS); the host environment can
 /// contribute a single-token `-Copt-level=` (no space), so the match is a
@@ -321,37 +325,6 @@ fn info_entry_guards_each_arg_read_by_kind() {
     assert!(!contract(&tail), "a dynamic fetch index");
 }
 
-/// The direct code statements of the `{...}` block the condition
-/// at `lines[start]` opens, plus the closing line's index:
-/// brace-matched to the `}` at the condition's own indent,
-/// comments and blanks stripped, nested lines excluded. `None`
-/// when the block never closes. Refusal pins match the whole block
-/// so a disabled condition or a dead nested branch fails them.
-fn refusal_block_statements<'a>(lines: &[&'a str], start: usize) -> Option<(Vec<&'a str>, usize)> {
-    let base = lines[start].len() - lines[start].trim_start().len();
-    let mut depth = 0i32;
-    let mut statements = Vec::new();
-    for (offset, line) in lines[start..].iter().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with("//") {
-            continue;
-        }
-        let indent = line.len() - trimmed.len();
-        if depth == 1 && indent == base + 4 {
-            statements.push(trimmed);
-        }
-        depth += trimmed.chars().filter(|c| *c == '{').count() as i32
-            - trimmed.chars().filter(|c| *c == '}').count() as i32;
-        if depth == 0 {
-            return Some((statements, start + offset));
-        }
-        if depth < 0 {
-            return None;
-        }
-    }
-    None
-}
-
 /// Task 7 return eligibility (spec §17.4): the info return counts
 /// an unmatched return only for eligible (in-scope) calls, whose
 /// entries could have stashed. Out-of-scope returns — whose entries
@@ -392,21 +365,13 @@ fn info_return_counts_unmatched_only_in_scope() {
         if !(scope < delete && delete < unmatched) {
             return false;
         }
-        // The refused block itself deletes, releases the live slot
-        //  and returns early
-        // as its direct statements, in order (later deletes — the
-        // live-kind gate, the unconditional row delete — do not
-        // count), and closes ahead of the unmatched count.
+        // The refused block is the shared pinned refusal sequence
+        // (later deletes do not count), closing ahead of the
+        // unmatched count.
         let Some((statements, end)) = refusal_block_statements(&lines, delete) else {
             return false;
         };
-        end < unmatched
-            && statements
-                == [
-                    "let _ = INFO_START.remove(&key);",
-                    "live_pop(pid_tgid, endpoint);",
-                    "return 0;",
-                ]
+        end < unmatched && refusal_releases_live_slot(&statements)
     }
     let source =
         std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
@@ -456,12 +421,11 @@ fn info_return_counts_unmatched_only_in_scope() {
         !contract(&format!("{}{}", &body[..scope], tail)),
         "an out-of-scope path whose delete and return cannot execute"
     );
-    // A delete without the live-slot release must fail: the pop
-    // mirrors the row deletion.
-    let tail = after.replacen("live_pop(pid_tgid, endpoint);", "REMOVED;", 1);
-    assert!(
-        !contract(&format!("{}{}", &body[..scope], tail)),
-        "an out-of-scope path that deletes without releasing its live slot"
+    assert_pop_mirrors_delete(
+        &contract,
+        &body[..scope],
+        after,
+        "an out-of-scope path that deletes without releasing its live slot",
     );
     // A disabled scope evaluation must fail (the exact-condition guard).
     let tail = body.replacen(
@@ -522,22 +486,13 @@ fn info_return_enforces_live_kind_before_reading_or_counting() {
         if !(live_read < gate && gate < unmatched && gate < adapter) {
             return false;
         }
-        // The refused block deletes silently, releases the live
-        // slot  and returns
-        // early as its direct statements, in order (the
-        // unconditional delete below the gate does not count), and
-        // closes before the unmatched count.
+        // The refused block is the shared pinned refusal sequence
+        // (the unconditional delete below the gate does not
+        // count), closing before the unmatched count.
         let Some((statements, end)) = refusal_block_statements(&lines, gate) else {
             return false;
         };
-        if end >= unmatched
-            || statements
-                != [
-                    "let _ = INFO_START.remove(&key);",
-                    "live_pop(pid_tgid, endpoint);",
-                    "return 0;",
-                ]
-        {
+        if end >= unmatched || !refusal_releases_live_slot(&statements) {
             return false;
         }
         // Kind skew refuses without reading: the stash/live
@@ -594,12 +549,11 @@ fn info_return_enforces_live_kind_before_reading_or_counting() {
         !contract(&format!("{}{}", &body[..gate], tail)),
         "a gate without the early return"
     );
-    // A gate that deletes without releasing the live slot must
-    // fail: the pop mirrors the row deletion.
-    let tail = after.replacen("live_pop(pid_tgid, endpoint);", "REMOVED;", 1);
-    assert!(
-        !contract(&format!("{}{}", &body[..gate], tail)),
-        "a gate that deletes without releasing its live slot"
+    assert_pop_mirrors_delete(
+        &contract,
+        &body[..gate],
+        after,
+        "a gate that deletes without releasing its live slot",
     );
     // A return without the skew check must fail.
     let tail = body.replacen("stash.kind != live_kind", "REMOVED", 1);
@@ -973,10 +927,8 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
                 return false;
             }
         }
-        // The out-of-scope refusal deletes silently, releases the
-        // live slot  and
-        // returns early as its direct statements, in order, and
-        // closes ahead of the unmatched count.
+        // The out-of-scope refusal is the shared pinned refusal
+        // sequence, closing ahead of the unmatched count.
         let delete = lines
             .iter()
             .position(|line| is_code(line) && line.trim_start() == "if !in_scope {");
@@ -992,13 +944,7 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
         let Some((statements, end)) = refusal_block_statements(&lines, delete) else {
             return false;
         };
-        end < unmatched
-            && statements
-                == [
-                    "let _ = INFO_START.remove(&key);",
-                    "live_pop(pid_tgid, endpoint);",
-                    "return 0;",
-                ]
+        end < unmatched && refusal_releases_live_slot(&statements)
     }
     let source =
         std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
@@ -1047,12 +993,11 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
         !contract(&format!("{}{}", &body[..delete], tail)),
         "an out-of-scope path without the early return"
     );
-    // An out-of-scope path that deletes without releasing its live
-    // slot must fail.
-    let tail = after.replacen("live_pop(pid_tgid, endpoint);", "REMOVED;", 1);
-    assert!(
-        !contract(&format!("{}{}", &body[..delete], tail)),
-        "an out-of-scope path that deletes without releasing its live slot"
+    assert_pop_mirrors_delete(
+        &contract,
+        &body[..delete],
+        after,
+        "an out-of-scope path that deletes without releasing its live slot",
     );
     // An inverted out-of-scope refusal must fail.
     let tail = body.replacen("if !in_scope {", "if in_scope {", 1);

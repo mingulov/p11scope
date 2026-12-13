@@ -3472,15 +3472,8 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// returns and template continuation, the armed-gate switch read, and
 /// the narrowed length-path comment correction, plus their comment
 /// lines):
-/// 155504 B, measured with this same lexer on the integrated source;
-/// the previous pin matches its parent.
-/// Re-baselined for the urgent BPF counts lane (the only main.rs
-/// change, and this dump reads main.rs only: the EVIDENCE_START
-/// lifecycle comment now documents the native START-removal
-/// retirement; the inventory `counter_add` fixes and all native
-/// changes live outside this dump):
-/// 155505 B, measured with this same lexer on the integrated source;
-/// the previous pin matches its parent.
+/// 155505 B, measured with this same lexer on the integrated source
+/// (BPF counts lane: main.rs comment churn only); the previous pin matches its parent.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};

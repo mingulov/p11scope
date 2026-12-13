@@ -597,37 +597,9 @@ fn inventory_maps(
         ),
     ];
     // Keymeta Task 7 (spec §17.4): the FULL manifest gains the
-    // `INFO_START` stash, the `INFO_LIVE` live-slot sets, the
-    // `INFO` ring, the `INFO_KIND` publication and the
-    // `INFO_EVIDENCE` cells. The P0 manifest keeps the pre-info set.
+    // INFO rows; the P0 manifest keeps the pre-info set.
     #[cfg(not(feature = "stub-object-attributes"))]
-    rows.extend([
-        (
-            "INFO_START",
-            K::Hash,
-            map_metadata(MapType::Hash, 16, 32, 1024, 0),
-        ),
-        (
-            "INFO_LIVE",
-            K::Hash,
-            map_metadata(MapType::Hash, 16, 32, 1024, 0),
-        ),
-        (
-            "INFO",
-            K::RingBuf,
-            map_metadata(MapType::RingBuf, 0, 0, EXPECTED_INVENTORY_INFO_BYTES, 0),
-        ),
-        (
-            "INFO_KIND",
-            K::Array,
-            map_metadata(MapType::Array, 4, 8, capacity.get(), BPF_F_RDONLY_PROG),
-        ),
-        (
-            "INFO_EVIDENCE",
-            K::PerCpuArray,
-            map_metadata(MapType::PerCpuArray, 4, 8, 5, 0),
-        ),
-    ]);
+    rows.extend(info_manifest::info_manifest_rows(capacity));
     rows.into_iter()
         .map(|(name, kind, meta)| (name, (kind, meta)))
         .collect()
@@ -1129,6 +1101,8 @@ fn take_load_program_fault(name: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod info_test_tables;
+#[cfg(test)]
 mod privileged_tests;
 #[cfg(test)]
 mod tests;
@@ -1136,3 +1110,4 @@ mod tests;
 mod activation;
 mod callers;
 pub(crate) mod capture;
+mod info_manifest;

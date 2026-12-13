@@ -3,7 +3,7 @@
 //! Behavioral contracts for the production Inventory activation helpers.
 //! Only kernel link/map operations are replaced; target pinning uses real files.
 
-use super::*;
+use super::{info_scrub_step::scrub_table_capacity_with, *};
 
 #[path = "exit_retention_tests.rs"]
 mod exit_retention;

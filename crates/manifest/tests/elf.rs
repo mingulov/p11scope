@@ -3845,17 +3845,13 @@ fn raw_scan_fast_path_reads_tables_not_files() {
     );
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     let mut moved = 0u64;
-    let seen = read_raw_scan_facts_bounded_with_reader(
-        &file,
-        REGISTRY,
-        u64::MAX,
-        |file, buf, offset| {
+    let seen =
+        read_raw_scan_facts_bounded_with_reader(&file, REGISTRY, u64::MAX, |file, buf, offset| {
             let read = file.read_at(buf, offset)?;
             moved = moved.saturating_add(read as u64);
             Ok(read)
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     assert_eq!(seen, expected);
     assert!(
         moved < 1024 * 1024,

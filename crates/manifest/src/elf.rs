@@ -1805,8 +1805,7 @@ fn raw_scan_facts_from_ranged(
 ) -> Result<RawScanElfFacts, String> {
     let mut ranges = Vec::new();
     let mut work_units = 0u64;
-    work_units =
-        work_units.saturating_add(ranged.sections.len() as u64 + ranged.phnum);
+    work_units = work_units.saturating_add(ranged.sections.len() as u64 + ranged.phnum);
     let mut by_bias = std::collections::BTreeMap::new();
     let mut loaded_file = Vec::new();
     let mut zero_fill = Vec::new();
@@ -1845,9 +1844,9 @@ fn raw_scan_facts_from_ranged(
             got_checks = got_checks.saturating_add(1);
         }
         let got = kind == elf::SHT_PROGBITS
-            && names.get(section.name as usize..).is_some_and(|name| {
-                name.starts_with(b".got\0") || name.starts_with(b".got.plt\0")
-            });
+            && names
+                .get(section.name as usize..)
+                .is_some_and(|name| name.starts_with(b".got\0") || name.starts_with(b".got.plt\0"));
         let metadata = matches!(
             kind,
             elf::SHT_SYMTAB
@@ -2038,9 +2037,9 @@ pub fn read_raw_scan_facts_bounded_with_reader(
     // declines into the contiguous read below, so verdicts agree
     // with the whole-file path by construction while only the
     // parsed tables move.
-    if let Ok(ranged) = crate::ranged::fetch_ranged_elf(file, |file, bytes, offset| {
-        reader(file, bytes, offset)
-    }) && crate::ranged::ranged_complete_for_raw_scan(&ranged)
+    if let Ok(ranged) =
+        crate::ranged::fetch_ranged_elf(file, |file, bytes, offset| reader(file, bytes, offset))
+        && crate::ranged::ranged_complete_for_raw_scan(&ranged)
     {
         return raw_scan_facts_from_ranged(&ranged, wanted);
     }
@@ -3599,10 +3598,8 @@ mod tests {
         use std::os::unix::fs::FileExt as _;
         let wanted = ["main", "malloc", "no_such_symbol_xyz_sweep"];
         let wanted: Vec<&str> = wanted.to_vec();
-        let scratch = std::env::temp_dir().join(format!(
-            "p11scope-raw-scan-sweep-{}",
-            std::process::id()
-        ));
+        let scratch =
+            std::env::temp_dir().join(format!("p11scope-raw-scan-sweep-{}", std::process::id()));
         for path in ["/bin/true", "/bin/sh"] {
             let original = std::fs::read(path).unwrap();
             let mut cut = 0usize;

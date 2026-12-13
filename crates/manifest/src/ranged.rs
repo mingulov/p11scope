@@ -635,11 +635,15 @@ pub(crate) fn ranged_complete_for_raw_scan(ranged: &RangedElf) -> bool {
     if ranged.dynsym_span.1 % stride != 0 {
         return false;
     }
-    if ranged.symtab_table == RangedTable::Complete && ranged.symtab.len() as u64 % stride != 0
-    {
+    if ranged.symtab_table == RangedTable::Complete && ranged.symtab.len() as u64 % stride != 0 {
         return false;
     }
-    let section_index = |wanted: u32| ranged.sections.iter().position(|s| s.section_type == wanted);
+    let section_index = |wanted: u32| {
+        ranged
+            .sections
+            .iter()
+            .position(|s| s.section_type == wanted)
+    };
     // The contiguous strings parse refuses a non-string linked
     // table; the fetch reads any linked span.
     for wanted in [elf::SHT_DYNSYM, elf::SHT_SYMTAB] {
@@ -697,7 +701,9 @@ pub(crate) fn ranged_complete_for_raw_scan(ranged: &RangedElf) -> bool {
             return false;
         };
         let target_kind = target.section_type;
-        if target_kind == elf::SHT_REL || target_kind == elf::SHT_RELA || target_kind == elf::SHT_CREL
+        if target_kind == elf::SHT_REL
+            || target_kind == elf::SHT_RELA
+            || target_kind == elf::SHT_CREL
         {
             return false;
         }

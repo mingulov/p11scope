@@ -692,9 +692,7 @@ fn movecheck_refusal_kinds_pin_fourth_kind() {
 #[test]
 fn movecheck_refusals_guard_detects_planted_violations() {
     let sha = "0123456789abcdef0123456789abcdef01234567";
-    let good = format!(
-        "# comment\n\n{sha}\tinline module inner attributes\tdocs/plan.md:117\n"
-    );
+    let good = format!("# comment\n\n{sha}\tinline module inner attributes\tdocs/plan.md:117\n");
     assert!(refusals_violations(&good).is_empty());
     for kind in MOVECHECK_REFUSAL_KINDS {
         let row = format!("{sha}\t{kind}\tdocs/plan.md:117\n");

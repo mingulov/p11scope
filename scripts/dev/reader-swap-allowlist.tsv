@@ -110,7 +110,7 @@ tests/artifact_contracts.rs	9513	variable-read: reads tempdir fixture .o bytes (
 tests/artifact_contracts.rs	11197	variable-read: reads docs .md loop pairs (overview/usage/... @11182+; .md non-swap)
 tests/artifact_contracts.rs	11545	variable-read: reads docs/releases/v{version}.md (format! docs .md; .md non-swap)
 tests/artifact_contracts.rs	11637	variable-read: reads keyops_surface_files .md set (README/CHANGELOG + docs+deploy .md @26769-26608)
-tests/artifact_contracts.rs	26505	variable-read: keyops_file_stream(path) helper; sole caller passes CHANGELOG/docs .md (@26810 loop)
+tests/artifact_contracts.rs	26505	variable-read: keyops_read_text(path) helper; callers pass release-surface .md (file_stream @26582, nonstrict @26642, kl_current @26647, 080 heading @27199)
 tests/artifact_contracts.rs	26656	variable-read: keyops_file_stream_lenient(path) helper; sole caller passes keyops_surface_files .md (@26841)
 tests/artifact_contracts.rs	27024	variable-read: reads KEYOPS row files via order loop (row.file @26725; const table incl. some swap .rs; const-table flow unresolvable)
 tests/artifact_contracts.rs	27272	variable-read: reads KEYOPS_QUOTES producer files (row.producer.file; const table, mostly .md + some swap .rs; direct generic reads, no rows)

@@ -3340,7 +3340,7 @@
    "site": "docs/known-limitations.md:504",
    "claim": "fixed in 0.8.0: absent files compare, slots reused, binding succeeds",
    "commits": [],
-   "measurement": "first-report on candidate; v0.7.1 never recycled slots and bound native callers",
+   "measurement": "first-report on candidate; v0.7.1 never recycled slots and bound native callers. Fixed in 0.8.0 by 09b962508 (twins clock_origins_all_absent_files_compare, automatic_exec_completed_rearm_final_clock_absent_files_accepts).",
    "guard": "kl-ki41#u02",
    "unit": "KI-41",
    "limits": [
@@ -3355,7 +3355,7 @@
    "site": "docs/known-limitations.md:511",
    "claim": "fixed in 0.8.0: deferred re-arm retries on generation loss",
    "commits": [],
-   "measurement": "first-report on candidate",
+   "measurement": "first-report on candidate. Fixed in 0.8.0 by 71559c362 (twin generation_lost_deferred_rearm_retries_without_filing_the_gap).",
    "guard": "kl-ki42#u02",
    "unit": "KI-42",
    "limits": [

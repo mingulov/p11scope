@@ -18405,6 +18405,74 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
         evidence: "same claim as N28 as a lenient word sequence",
     },
 ];
+// Absolute compatibility phrases removed from the 0.8.0 release
+// surfaces (drop-all): each must stay absent from the 0.8.0 notes,
+// the 0.8.0 changelog section and the README/overview status
+// blocks. Lowercase collapsed needles matching the strict file
+// stream (keyops_normalize_tail). Frozen history (v0.7.x notes,
+// CHANGELOG at or below 0.7.3) is outside the checked spans.
+const KEYOPS_FORBIDDEN_080: &[KeyopsForbiddenRow] = &[
+    KeyopsForbiddenRow {
+        id: "F00",
+        text: "drop-in otherwise",
+        evidence: "removed 0.8.0 absolute (notes upgrade bullet); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F01",
+        text: "no schema or json change",
+        evidence: "removed 0.8.0 absolute (notes upgrade bullet); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F02",
+        text: "no new options",
+        evidence: "removed 0.8.0 absolute (notes upgrade bullet); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F03",
+        text: "no renamed capture-document reasons",
+        evidence: "removed 0.8.0 absolute (notes upgrade bullet); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F04",
+        text: "behaves like v0.7.3",
+        evidence: "removed 0.8.0 absolute (notes intro); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F05",
+        text: "same commands, same reports",
+        evidence: "removed 0.8.0 absolute (notes intro); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F06",
+        text: "unchanged from v0.7.3",
+        evidence: "removed 0.8.0 absolute (notes intro); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F07",
+        text: "exactly as in v0.7.3",
+        evidence: "removed 0.8.0 absolute (changelog split bullet); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F08",
+        text: "commands, options, json, schemas and exit codes are unchanged",
+        evidence: "removed 0.8.0 absolute (status blocks, notes intro); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F09",
+        text: "the split itself changes no behaviour",
+        evidence: "removed 0.8.0 absolute (status blocks, notes intro); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F10",
+        text: "split itself is unchanged",
+        evidence: "removed 0.8.0 absolute (notes/changelog split bullets); must not return",
+    },
+    KeyopsForbiddenRow {
+        id: "F11",
+        text: "no behaviour change",
+        evidence: "removed 0.8.0 absolute (split/dependency bullets); must not return",
+    },
+];
 // Raw claim sentences (fix17): needle-derivation source for
 // the self-check (structure stripped, then the file pipeline).
 const KEYOPS_LENIENT_RAW: &[&str] = &[
@@ -26367,18 +26435,22 @@ fn keyops_release_span_lines(text: &str, heading: Option<&str>, rel: &str) -> Ve
     }
     out
 }
-fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) -> String {
+fn keyops_read_text(path: &std::path::Path, rel: &str) -> String {
     let bytes =
         fs::read(path).unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
-    let text =
-        std::str::from_utf8(&bytes).unwrap_or_else(|_| panic!("REFUSAL kind=DECODE file={rel}"));
+    std::str::from_utf8(&bytes)
+        .unwrap_or_else(|_| panic!("REFUSAL kind=DECODE file={rel}"))
+        .to_string()
+}
+
+fn keyops_stream_selected_lines(selected: Vec<(usize, String)>, rel: &str, strict: bool) -> String {
     let mut parts = Vec::new();
     let mut fence_tracker = KeyopsFenceTracker {
         open: None,
         offense: None,
     };
     let mut in_comment = false;
-    for (lineno, line) in keyops_release_span_lines(text, heading, rel) {
+    for (lineno, line) in selected {
         if line.trim().is_empty() {
             continue;
         }
@@ -26387,7 +26459,7 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
             if let Some(tail) = tail {
                 in_comment = false;
                 if !tail.trim().is_empty() {
-                    parts.push(keyops_process_line(tail, lineno, rel, true));
+                    parts.push(keyops_process_line(tail, lineno, rel, strict));
                 }
             }
             continue;
@@ -26415,7 +26487,7 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
         if t.starts_with("<!--") {
             if let Some((_, tail)) = line.split_once("-->") {
                 if !tail.trim().is_empty() {
-                    parts.push(keyops_process_line(tail, lineno, rel, true));
+                    parts.push(keyops_process_line(tail, lineno, rel, strict));
                 }
             } else {
                 in_comment = true;
@@ -26428,7 +26500,7 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
         if keyops_is_hrule_line(&line) {
             continue;
         }
-        parts.push(keyops_process_line(&line, lineno, rel, true));
+        parts.push(keyops_process_line(&line, lineno, rel, strict));
     }
     if let Some(oline) = keyops_fence_finish(&fence_tracker) {
         // Fail-fast above means finish() here can only report an
@@ -26439,6 +26511,38 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
         panic!("REFUSAL kind=UNTERMINATED_COMMENT file={rel}");
     }
     keyops_normalize_tail(&keyops_reduce_links_stream(&parts.join(" ")))
+}
+
+fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) -> String {
+    let text = keyops_read_text(path, rel);
+    keyops_stream_selected_lines(keyops_release_span_lines(&text, heading, rel), rel, true)
+}
+
+/// Lines of the `> **Status:` blockquote: from its opening line to
+/// the next blank line. Scopes README/overview forbidden checks to
+/// the release status block instead of the whole live file.
+fn keyops_status_span_lines(text: &str, rel: &str) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(start) = lines.iter().position(|l| l.starts_with("> **Status:")) else {
+        panic!("status block missing: {rel}");
+    };
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate().skip(start) {
+        if i > start && line.trim().is_empty() {
+            break;
+        }
+        out.push((i + 1, (*line).to_string()));
+    }
+    out
+}
+
+fn keyops_file_stream_status(path: &std::path::Path, rel: &str) -> String {
+    let text = keyops_read_text(path, rel);
+    // Non-strict line processing: the status block legitimately
+    // uses emphasis markup (`**Status:**`), which strict refusal
+    // detection rejects. Normalization is identical, so the same
+    // needles apply.
+    keyops_stream_selected_lines(keyops_status_span_lines(&text, rel), rel, false)
 }
 
 fn keyops_file_stream_lenient(path: &std::path::Path, rel: &str) -> String {
@@ -26936,6 +27040,49 @@ fn keyops_check_forbidden_lenient() {
     }
 }
 
+/// The absolute compatibility phrases removed from the 0.8.0
+/// release surfaces must not return there: the 0.8.0 notes file,
+/// the 0.8.0 changelog span, and the README/overview status
+/// blocks. Frozen history (v0.7.x notes, CHANGELOG at or below
+/// 0.7.3) is outside every checked span.
+fn keyops_check_forbidden_080() {
+    assert!(!KEYOPS_FORBIDDEN_080.is_empty(), "no 0.8.0 forbidden rows");
+    for row in KEYOPS_FORBIDDEN_080 {
+        assert!(
+            !row.text.is_empty(),
+            "row={} is an empty needle (matches everything)",
+            row.id
+        );
+    }
+    for (file, heading) in [
+        ("docs/releases/v0.8.0.md", None),
+        ("CHANGELOG.md", Some("## [0.8.0] - UNRELEASED")),
+    ] {
+        let path = std::path::PathBuf::from(file);
+        let stream = keyops_file_stream(&path, file, heading);
+        for row in KEYOPS_FORBIDDEN_080 {
+            assert!(
+                !stream.contains(row.text),
+                "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
+                row.id,
+                row.evidence
+            );
+        }
+    }
+    for file in ["README.md", "docs/overview.md"] {
+        let path = std::path::PathBuf::from(file);
+        let stream = keyops_file_stream_status(&path, file);
+        for row in KEYOPS_FORBIDDEN_080 {
+            assert!(
+                !stream.contains(row.text),
+                "row={} (forbidden 0.8.0 claim matched in status block of {file}); evidence: {}",
+                row.id,
+                row.evidence
+            );
+        }
+    }
+}
+
 fn keyops_check_quotes() {
     for row in KEYOPS_QUOTES {
         let text = read(row.producer.file);
@@ -27150,6 +27297,13 @@ fn release_docs_carry_no_forbidden_claim_units_lenient() {
             keyops_check_forbidden_lenient();
         },
     );
+}
+
+#[test]
+fn release_docs_carry_no_forbidden_080_claims() {
+    keyops_run_recorded("release_docs_carry_no_forbidden_080_claims", || {
+        keyops_check_forbidden_080();
+    });
 }
 
 /// Pin-omission proof prose must never again credit a bare merge with
@@ -29886,7 +30040,9 @@ fn keyops_corpus_oracle_same_length_runs() {
 /// `fn keyops_fence_step` definition, (b) a call inside
 /// keyops_lex_lenient_file (the lenient line classifier) plus
 /// delegation from keyops_lenient_process_text, (c) a call
-/// inside keyops_file_stream, (d) a call inside
+/// inside keyops_stream_selected_lines (the shared strict loop
+/// keyops_file_stream and keyops_file_stream_status delegate
+/// to), (d) a call inside
 /// keyops_corpus_code_spans, (e) no remaining private fence
 /// toggle in any of the three callers, (f) the shared call is
 /// the FIRST fence decision in each caller (no
@@ -29928,7 +30084,7 @@ fn keyops_both_streams_share_fence_routine() {
     );
     for stream in [
         "keyops_lex_lenient_file",
-        "keyops_file_stream",
+        "keyops_stream_selected_lines",
         "keyops_corpus_code_spans",
     ] {
         let body = scrape(stream);

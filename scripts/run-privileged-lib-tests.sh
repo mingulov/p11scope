@@ -409,6 +409,9 @@ attach::object_stop::tests::evidence_stop_scrubs_real_stash_after_q
 # Keymeta Task 7 teardown scrub: the stop phase zero-verify-removes every
 # INFO_START row on the loaded Inventory object and leaves the map empty.
 attach::inventory::activation::privileged_tests::info_stop_scrubs_real_info_start_and_leaves_the_map_empty
+# INFO live-slot scrub twin: the stop phase zero-verify-removes every
+# INFO_LIVE row on the loaded Inventory object and leaves the map empty.
+attach::inventory::activation::privileged_tests::info_stop_scrubs_real_info_live_and_leaves_the_map_empty
 # R1 native-retirement cells over a real Detailed Session with an owned
 # provider child (each well under a minute): Multi close at Q then mint,
 # Singles deferral to the terminal detach, and the partial-group guards.

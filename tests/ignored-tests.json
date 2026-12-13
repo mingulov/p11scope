@@ -381,6 +381,12 @@
     },
     {
       "file": "src/attach/inventory/activation/privileged_tests.rs",
+      "path": "attach::inventory::activation::privileged_tests::info_stop_scrubs_real_info_live_and_leaves_the_map_empty",
+      "reason": "root-owned BPF lane; real INFO_LIVE rows scrubbed on the loaded Inventory object",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/inventory/activation/privileged_tests.rs",
       "path": "attach::inventory::activation::privileged_tests::inventory_sweep_test!",
       "reason": "root-owned BPF lane; bounded physical Inventory sweep",
       "cell": "privileged"

@@ -18421,12 +18421,18 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
 // Absolute compatibility phrases removed from the 0.8.0 release
 // surfaces (drop-all): each must stay absent from the 0.8.0 notes,
 // the 0.8.0 changelog span, the whole README and overview files,
-// and the live known-limitations head. One table checked two
-// ways: exact needles against the strict file stream, and the
-// same needles through keyops_normalize_080_text against the
-// folded stream (markup stripped, punctuation folded). Frozen
-// history (v0.7.x notes, CHANGELOG at or below 0.7.3, frozen
-// known-limitations sections) is outside the checked spans.
+// and the live known-limitations surface (head plus the newest
+// release section). One table checked two ways per surface: the
+// folded leg runs on the non-strict stream everywhere (same
+// needles through keyops_normalize_080_text: links reduced,
+// markup stripped, punctuation folded); the exact leg runs on the
+// strict stream for the notes and changelog span and on the
+// non-strict stream for README, overview and known-limitations.
+// Frozen history (v0.7.x notes, CHANGELOG at or below 0.7.3,
+// older known-limitations sections) is outside the checked spans.
+// Boundary (not caught): word insertions, drops, reorderings,
+// synonyms, underscore joins and character references break the
+// word sequence by design; the table holds exact sequences only.
 const KEYOPS_FORBIDDEN_080: &[KeyopsForbiddenRow] = &[
     KeyopsForbiddenRow {
         id: "F00",
@@ -26575,17 +26581,23 @@ fn keyops_normalize_080_text(s: &str) -> String {
     keyops_collapse(&out)
 }
 
-/// Lines of the live known-limitations head: file top up to (but
-/// excluding) the first frozen `## Known limitations in 0.7`
-/// section. Fails closed when the frozen boundary is missing.
+/// Lines of the live known-limitations surface: the file head
+/// plus the first (newest) `## Known limitations in ...` release
+/// section, ending before the next older release section (or EOF
+/// when only one section exists). No version is hard-coded: the
+/// newest section is current by position. Fails closed when no
+/// release section exists. Frozen older sections stay out.
 fn keyops_kl_current_span_lines(text: &str, rel: &str) -> Vec<(usize, String)> {
     let lines: Vec<&str> = text.lines().collect();
-    let Some(end) = lines
+    let mut starts = lines
         .iter()
-        .position(|l| l.starts_with("## Known limitations in 0.7"))
-    else {
-        panic!("release span missing: {rel} ## Known limitations in 0.7");
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("## Known limitations in "))
+        .map(|(i, _)| i);
+    let Some(_first) = starts.next() else {
+        panic!("release span missing: {rel} ## Known limitations in ...");
     };
+    let end = starts.next().unwrap_or(lines.len());
     lines
         .iter()
         .enumerate()
@@ -26605,8 +26617,8 @@ fn keyops_file_stream_nonstrict(
 
 fn keyops_file_stream_kl_current(path: &std::path::Path, rel: &str) -> String {
     let text = keyops_read_text(path, rel);
-    // Non-strict line processing: the live head legitimately uses
-    // emphasis and code spans, which strict refusal detection
+    // Non-strict line processing: the live surface legitimately
+    // uses emphasis and code spans, which strict refusal detection
     // rejects. The folded leg catches markup variants.
     keyops_stream_selected_lines(keyops_kl_current_span_lines(&text, rel), rel, false)
 }
@@ -27117,11 +27129,17 @@ fn keyops_check_forbidden_lenient() {
 /// The absolute compatibility phrases removed from the 0.8.0
 /// release surfaces must not return there: the 0.8.0 notes file,
 /// the 0.8.0 changelog span, the whole README and overview files,
-/// and the live known-limitations head. Each phrase is checked
-/// twice per surface: folded first (row-attributed RED for
-/// punctuation/markup variants), then exact on the strict stream.
-/// Frozen history (v0.7.x notes, CHANGELOG at or below 0.7.3,
-/// frozen known-limitations sections) is outside every span.
+/// and the live known-limitations surface (head plus the newest
+/// release section). Each phrase is checked twice per surface.
+/// Folded leg first (row-attributed RED for punctuation/markup
+/// variants), on the non-strict stream on all five surfaces. Then
+/// the exact leg: on the strict stream for the notes and the
+/// changelog span (refusal grammar applies there), on the same
+/// non-strict stream for README, overview and known-limitations
+/// (no refusal grammar there: those files legitimately use
+/// emphasis markup). Frozen history (v0.7.x notes, CHANGELOG at or
+/// below 0.7.3, older known-limitations sections) is outside every
+/// span.
 fn keyops_check_forbidden_080() {
     assert!(!KEYOPS_FORBIDDEN_080.is_empty(), "no 0.8.0 forbidden rows");
     for row in KEYOPS_FORBIDDEN_080 {

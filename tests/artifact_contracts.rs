@@ -17382,7 +17382,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 0,
         parts: &[
-            "> **Status: v0.8.0**, over v0.7.3: the code is reorganised into > smaller modules and files (the reorganisation itself is not meant > to change behaviour), with clearer wrap-tally and trace-mechanism > wording, rare-path discovery and > attach fixes, and dependency > updates for advisories. Capture-document reasons keep the same > vocabulary. > v0.7.3 starts per-key tracking on `--system` without `--module`, > inside the documented Docker command. Read the > [known limitations](../CHANGELOG.md#known-limitations) and > [known-limitations.md](known-limitations.md) before relying on a > capture. `--system` selects whole-machine scope; > [CHANGELOG.md](../CHANGELOG.md#qualification-of-this-release) records what > this release was qualified on.",
+            "> **Status: v0.8.0**, over v0.7.3: the code is reorganised into > smaller modules and files (the reorganisation itself is not meant > to change behaviour), with clearer wrap-tally and trace-mechanism > wording, rare-path discovery and attach fixes, and dependency > updates for advisories. Capture-document reasons keep the same > vocabulary. > v0.7.3 starts per-key tracking on `--system` without `--module`, > inside the documented Docker command. Read the > [known limitations](../CHANGELOG.md#known-limitations) and > [known-limitations.md](known-limitations.md) before relying on a > capture. `--system` selects whole-machine scope; > [CHANGELOG.md](../CHANGELOG.md#qualification-of-this-release) records what > this release was qualified on.",
         ],
         evidence: "overview status quote",
     },

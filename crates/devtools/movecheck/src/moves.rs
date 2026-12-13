@@ -49,6 +49,11 @@ pub struct VerifyOptions {
     pub base_graph: ModuleGraph,
     /// The head side's module graph (roots, ownership, edges).
     pub head_graph: ModuleGraph,
+    /// Additional head-side files collected for scope proofs only:
+    /// never matched, counted or reported (fixture scaffolding; real
+    /// runs leave this empty and void scope proofs over uncollected
+    /// holders instead).
+    pub scope_files: Vec<FileContent>,
 }
 
 /// A file of the compared set.
@@ -418,6 +423,14 @@ struct State<'o> {
     children: HashMap<String, String>,
     /// New-file rels (head-only).
     new_files: HashSet<String>,
+    /// Compared head rels: parent-module scopes below prove only
+    /// over collected files, so uncollected holders void the proof.
+    head_rels: HashSet<String>,
+    /// Scope-only head items (fixture scaffolding): visible to scope
+    /// proofs, invisible to matching, counts and reports.
+    scope_items: Vec<NormItem>,
+    /// Scope-only head rels (see `scope_items`).
+    scope_rels: HashSet<String>,
     /// Child rels holding a facade line (at most one each).
     facade_child: HashSet<String>,
     /// (root, child) facade re-exports (at most one each).
@@ -470,6 +483,20 @@ impl<'o> State<'o> {
         for file in base {
             base_texts.insert(file.rel.clone(), file.text.clone());
         }
+        // Scaffolding parses with the graph inputs already, so a
+        // scope file that fails here is skipped (its holder then
+        // voids scope proofs instead of poisoning them).
+        let mut scope_items = Vec::new();
+        for file in &opts.scope_files {
+            if let Ok(collected) = Collected::collect(&file.rel, &file.text) {
+                scope_items.extend(collected.items);
+            }
+        }
+        let scope_rels: HashSet<String> = opts
+            .scope_files
+            .iter()
+            .map(|file| file.rel.clone())
+            .collect();
         let mut head_items = Vec::new();
         for file in head_files {
             head_items.extend(file.items.iter().cloned());
@@ -497,6 +524,9 @@ impl<'o> State<'o> {
             match_kind: vec![MatchKind::Same; head_len],
             children: HashMap::new(),
             new_files: HashSet::new(),
+            head_rels: head_files.iter().map(|file| file.rel.clone()).collect(),
+            scope_items,
+            scope_rels,
             facade_child: HashSet::new(),
             facade_root: HashSet::new(),
             facade_seen: HashSet::new(),
@@ -1647,11 +1677,17 @@ impl<'o> State<'o> {
             }
             let source = base_scopes
                 .entry(base_item.file.clone())
-                .or_insert_with(|| file_scope_strict(&self.base_items, &base_item.file));
+                .or_insert_with(|| file_scope_strict(&self.base_items, &[], &base_item.file));
             let target = head_scopes
                 .entry(head_item.file.clone())
                 .or_insert_with(|| {
-                    file_scope_target(&self.head_items, &head_item.file, &self.opts.head_graph)
+                    file_scope_target(
+                        &self.head_items,
+                        &self.scope_items,
+                        &head_item.file,
+                        &self.scoped_rels(),
+                        &self.opts.head_graph,
+                    )
                 });
             for name in &head_item.header_names {
                 if source.contains(name) && !target.contains(name) {
@@ -1698,8 +1734,14 @@ impl<'o> State<'o> {
         let Some(source_file) = source_file else {
             return Ok(());
         };
-        let source = file_scope_strict(&self.base_items, &source_file);
-        let target = file_scope_target(&self.head_items, &head_item.file, &self.opts.head_graph);
+        let source = file_scope_strict(&self.base_items, &[], &source_file);
+        let target = file_scope_target(
+            &self.head_items,
+            &self.scope_items,
+            &head_item.file,
+            &self.scoped_rels(),
+            &self.opts.head_graph,
+        );
         for name in &head_item.header_names {
             if source.contains(name) && !target.contains(name) {
                 return Err(refusal(
@@ -1746,6 +1788,12 @@ impl<'o> State<'o> {
             }
         }
         Ok(())
+    }
+
+    /// Rels whose items scope proofs may use: compared head files
+    /// plus scope-only scaffolding.
+    fn scoped_rels(&self) -> HashSet<String> {
+        self.head_rels.union(&self.scope_rels).cloned().collect()
     }
 
     fn check_child_uses(
@@ -2420,23 +2468,30 @@ impl State<'_> {
                     // A tests-out root is covered by the extraction
                     // grant, so its super-group imports must resolve
                     // in the parent module; an unresolvable one voids
-                    // the grant instead of merely violating.
+                    // the grant instead of merely violating. An
+                    // uncollected parent file voids the proof instead
+                    // (its items are unknown): real runs fall back to
+                    // the moved-bodies proof there.
                     if self
                         .testsout_pairs
                         .keys()
                         .any(|pair| pair.0.as_str() == file)
+                        && let Some(scope) = parent_module_scope_known(
+                            file,
+                            &self.head_items,
+                            &self.scope_items,
+                            &self.scoped_rels(),
+                            &self.opts.head_graph,
+                        )
+                        && let Some(unresolved) = names.iter().find(|name| !scope.contains(name))
                     {
-                        let scope =
-                            parent_module_scope(file, &self.head_items, &self.opts.head_graph);
-                        if let Some(unresolved) = names.iter().find(|name| !scope.contains(name)) {
-                            return Err(refusal(
-                                file,
-                                head_item.line,
-                                &format!(
-                                    "super import of {unresolved} in tests-out root {file}: no such item in the parent module"
-                                ),
-                            ));
-                        }
+                        return Err(refusal(
+                            file,
+                            head_item.line,
+                            &format!(
+                                "super import of {unresolved} in tests-out root {file}: no such item in the parent module"
+                            ),
+                        ));
                     }
                     if let Some(unproven) = names.iter().find(|name| {
                         !moved_super
@@ -2905,13 +2960,14 @@ impl FileScope {
     }
 }
 
-/// The strict textual scope of `file` over `items`: top-level
-/// definitions plus direct imports. Glob imports contribute nothing
-/// (used where an extra name would over-fire: the source side of an
-/// obligation, and parent-module members).
-fn file_scope_strict(items: &[NormItem], file: &str) -> FileScope {
+/// The strict textual scope of `file` over `items` plus scope-only
+/// `extra` items: top-level definitions plus direct imports. Glob
+/// imports contribute nothing (used where an extra name would
+/// over-fire: the source side of an obligation, and parent-module
+/// members).
+fn file_scope_strict(items: &[NormItem], extra: &[NormItem], file: &str) -> FileScope {
     let mut scope = FileScope::default();
-    for item in items {
+    for item in items.iter().chain(extra.iter()) {
         if item.file != file || !item.chain.is_empty() {
             continue;
         }
@@ -2947,18 +3003,28 @@ fn is_super_glob(tree: &syn::UseTree) -> bool {
 /// `use super::*;` to the parent module's strict scope (one level:
 /// glob chains past the parent stay unproven). Used where a missing
 /// name would over-fire: the target side of an obligation.
-fn file_scope_target(items: &[NormItem], file: &str, graph: &ModuleGraph) -> FileScope {
-    let mut scope = file_scope_strict(items, file);
-    for item in items {
+fn file_scope_target(
+    items: &[NormItem],
+    extra: &[NormItem],
+    file: &str,
+    collected: &HashSet<String>,
+    graph: &ModuleGraph,
+) -> FileScope {
+    let mut scope = file_scope_strict(items, extra, file);
+    for item in items.iter().chain(extra.iter()) {
         if item.file != file || !item.chain.is_empty() || item.kind != ItemKind::Use {
             continue;
         }
         if let Ok(parsed) = syn::parse_str::<syn::ItemUse>(&item.extra)
             && is_super_glob(&parsed.tree)
         {
-            let parent = parent_module_scope(file, items, graph);
-            scope.defined.extend(parent.defined);
-            scope.imported.extend(parent.imported);
+            // Uncollected holders void the glob: without the parent
+            // file the import set is unknown (moved pairs always
+            // compare the root, so obligation targets prove).
+            if let Some(parent) = parent_module_scope_known(file, items, extra, collected, graph) {
+                scope.defined.extend(parent.defined);
+                scope.imported.extend(parent.imported);
+            }
         }
     }
     scope
@@ -3012,28 +3078,37 @@ fn helper_import_visible(found: &[&NormItem], file: &str, graph: &ModuleGraph) -
         })
 }
 
-/// Union scope of the files holding the parent module of `file`
-/// (empty when the parent module is unproven or holds no file: a
-/// crate root has no parent to import from).
-fn parent_module_scope(file: &str, items: &[NormItem], graph: &ModuleGraph) -> FileScope {
+/// Union scope of the files holding the parent module of `file`,
+/// or `None` when some holder is uncollected (an uncompared parent
+/// file voids the proof: its items are unknown). A crate root or an
+/// unproven module has no parent to import from (empty, complete).
+fn parent_module_scope_known(
+    file: &str,
+    items: &[NormItem],
+    extra: &[NormItem],
+    collected: &HashSet<String>,
+    graph: &ModuleGraph,
+) -> Option<FileScope> {
     let mut scope = FileScope::default();
     let parent = match graph.module_path(file) {
         ModulePathProof::Known(path) if path.len() > 1 => path[..path.len() - 1].to_vec(),
-        _ => return scope,
+        _ => return Some(scope),
     };
     let mut holders: HashSet<&str> = HashSet::new();
-    for item in items {
-        if matches!(graph.module_path(&item.file), ModulePathProof::Known(other) if other == parent)
-        {
-            holders.insert(item.file.as_str());
+    for reached in graph.reached_files() {
+        if matches!(graph.module_path(reached), ModulePathProof::Known(other) if other == parent) {
+            holders.insert(reached.as_str());
         }
     }
+    if holders.iter().any(|holder| !collected.contains(*holder)) {
+        return None;
+    }
     for holder in holders {
-        let holder_scope = file_scope_strict(items, holder);
+        let holder_scope = file_scope_strict(items, extra, holder);
         scope.defined.extend(holder_scope.defined);
         scope.imported.extend(holder_scope.imported);
     }
-    scope
+    Some(scope)
 }
 
 /// Directory of a repo-relative path (`""` for a top-level file).
@@ -3911,6 +3986,91 @@ mod tests {
             })
             .collect();
         item
+    }
+
+    #[test]
+    fn helper_import_visibility_table() {
+        let graph = proof_tree(
+            &["src/lib.rs"],
+            &[("src/lib.rs", "mod parent;\n"), ("src/parent.rs", "")],
+        );
+        let unreached = proof_graph(&[]);
+        let named = |file: &str, vis: VisDetail, chain: Vec<Container>| {
+            let mut item = vis_item(file, vis, Vec::new());
+            item.name = "helper".to_owned();
+            item.chain = chain
+                .into_iter()
+                .map(|container| chain_frame(container, "inner"))
+                .collect();
+            item
+        };
+        let visible = |items: &[NormItem], file: &str, graph: &ModuleGraph| {
+            let found: Vec<&NormItem> = items.iter().collect();
+            helper_import_visible(&found, file, graph)
+        };
+        let top_pub = named("src/parent/child.rs", VisDetail::Pub, vec![]);
+        let top_private = named("src/parent/child.rs", VisDetail::Private, vec![]);
+        let top_super = named("src/parent/child.rs", VisDetail::Super, vec![]);
+        let top_crate = named("src/parent/child.rs", VisDetail::Crate, vec![]);
+        let top_in_crate = named(
+            "src/parent/child.rs",
+            VisDetail::InPath("crate".to_owned()),
+            vec![],
+        );
+        let top_in_parent = named(
+            "src/parent/child.rs",
+            VisDetail::InPath("crate :: parent".to_owned()),
+            vec![],
+        );
+        let top_in_other = named(
+            "src/parent/child.rs",
+            VisDetail::InPath("crate :: other".to_owned()),
+            vec![],
+        );
+        let nested_pub = named("src/parent/child.rs", VisDetail::Pub, vec![Container::Mod]);
+        // Public, crate, super and containing-path helpers import;
+        // private and outside-path ones do not.
+        assert!(visible(&[top_pub], "src/parent.rs", &graph));
+        assert!(!visible(&[top_private], "src/parent.rs", &graph));
+        assert!(visible(&[top_super], "src/parent.rs", &graph));
+        assert!(visible(&[top_crate], "src/parent.rs", &graph));
+        assert!(visible(&[top_in_crate], "src/parent.rs", &graph));
+        assert!(visible(&[top_in_parent], "src/parent.rs", &graph));
+        assert!(!visible(&[top_in_other], "src/parent.rs", &graph));
+        // A nested-only public match never satisfies a top-level
+        // import, and an unproven importer module proves no
+        // containment.
+        assert!(!visible(&[nested_pub], "src/parent.rs", &graph));
+        assert!(!visible(
+            &[named(
+                "src/parent/child.rs",
+                VisDetail::InPath("crate".to_owned()),
+                vec![]
+            )],
+            "src/nowhere.rs",
+            &unreached
+        ));
+    }
+
+    #[test]
+    fn import_idents_bind_aliases_not_globs() {
+        let bound = |text: &str| {
+            let item: syn::ItemUse = syn::parse_str(text).unwrap();
+            let mut out = HashSet::new();
+            import_idents(&item.tree, &mut out);
+            let mut sorted: Vec<String> = out.into_iter().collect();
+            sorted.sort();
+            sorted
+        };
+        assert_eq!(bound("use a::B;"), vec!["B".to_owned()]);
+        assert_eq!(bound("use a::B as C;"), vec!["C".to_owned()]);
+        assert_eq!(
+            bound("use a::{B, C as D};"),
+            vec!["B".to_owned(), "D".to_owned()]
+        );
+        assert_eq!(bound("use a::b::{C};"), vec!["C".to_owned()]);
+        assert!(bound("use a::*;").is_empty());
+        assert!(bound("use a::b::*;").is_empty());
     }
 
     #[test]

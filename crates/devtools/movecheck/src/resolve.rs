@@ -1335,6 +1335,11 @@ impl ModuleGraph {
         self.reached.contains(file)
     }
 
+    /// Every file reached from the roots (what rustc expands).
+    pub(crate) fn reached_files(&self) -> &HashSet<String> {
+        &self.reached
+    }
+
     /// The proven module path of `file`: `Known` with the
     /// `crate`-led segments only when every loader agrees and the
     /// whole reached chain is unconditional and substitution-free;

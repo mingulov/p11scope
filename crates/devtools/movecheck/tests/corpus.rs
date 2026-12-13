@@ -961,6 +961,42 @@ fn helper() -> u32 {
         allowed: &[],
         must_mention: None,
     },
+    // A named helper import of a nested-only name: the child holds
+    // `helper` solely inside an inline module, so the top-level
+    // import resolves nowhere and refuses.
+    Case {
+        kind: EditKind::HelperNamedImport, name: "root-helper-import-nested-only-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::helper;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+mod inner {
+    pub fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("is not visible in"),
+        allowed: &[],
+        must_mention: None,
+    },
     Case {
         kind: EditKind::HelperNamedImport, name: "root-helper-import-unknown-name",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -6103,6 +6139,63 @@ fn t() {
         allowed: &[],
         must_mention: None,
     },
+    // Resolvable-but-unused twin of the overproof: the import
+    // resolves in the parent module, so the root keeps its
+    // moved-bodies violation (and the extraction allow) instead of
+    // refusing.
+    Case {
+        kind: EditKind::HelperTestsOutOnly, name: "testsout-super-group-resolvable-unused",
+        base: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+
+pub fn upstream() {}
+"#),
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests {
+    #[test]
+    fn t() {
+        super::top();
+    }
+}
+"#),
+        ],
+        head: &[
+            ("src/lib.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod parent;
+
+pub fn upstream() {}
+"#),
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests;
+
+use super::{upstream};
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[test]
+fn t() {
+    super::top();
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("unused by moved bodies"),
+    },
     Case {
         kind: EditKind::SuperGroupNewInChild, name: "super-group-new-in-child",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -10717,6 +10810,14 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         force_unstemmed: &[],
         occupants: &["src/parent/m/x.rs", "src/parent/m/x/mod.rs"],
     },
+    ModuleContext {
+        name: "testsout-super-group-resolvable-unused",
+        roots: &["src/lib.rs"],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &[],
+    },
 ];
 
 /// Generated parent file name: sorts after every plausible case file
@@ -10768,6 +10869,7 @@ fn bare_opts(base: &[FileContent], head: &[FileContent]) -> VerifyOptions {
         head_rev: "head".to_owned(),
         base_graph,
         head_graph,
+        scope_files: Vec::new(),
     }
 }
 
@@ -11124,6 +11226,20 @@ fn is_module_ident(name: &str) -> bool {
         .contains(&name)
 }
 
+/// Generated-only sources for one case side (claim loaders and
+/// stem parents): graph scaffolding the resolver sees.
+fn generated_side_sources(case: &Case, files: &[FileContent], rev: &str) -> Vec<(String, String)> {
+    let context = MODULE_CONTEXTS.iter().find(|row| row.name == case.name);
+    let inputs = side_inputs(case.name, case.path_loaded, files, rev, context)
+        .expect("generated sources build with the case graph");
+    let present: HashSet<&str> = files.iter().map(|file| file.rel.as_str()).collect();
+    inputs
+        .sources
+        .into_iter()
+        .filter(|(rel, _)| !present.contains(rel.as_str()))
+        .collect()
+}
+
 fn case_inputs(case: &Case) -> Result<(Vec<FileContent>, Vec<FileContent>, VerifyOptions), String> {
     let base: Vec<FileContent> = case
         .base
@@ -11143,11 +11259,19 @@ fn case_inputs(case: &Case) -> Result<(Vec<FileContent>, Vec<FileContent>, Verif
         .collect();
     let base_graph = case_graph(case, &base, "base").map_err(|error| error.to_string())?;
     let head_graph = case_graph(case, &head, "head").map_err(|error| error.to_string())?;
+    // Generated scaffolding rides scope-only (never matched or
+    // counted): parent-module scopes then prove over the tree rustc
+    // compiles, while uncollected holders void the proof instead.
+    let scope_files: Vec<FileContent> = generated_side_sources(case, &head, "head")
+        .into_iter()
+        .map(|(rel, text)| FileContent { rel, text })
+        .collect();
     let opts = VerifyOptions {
         base_rev: "base".to_owned(),
         head_rev: "head".to_owned(),
         base_graph,
         head_graph,
+        scope_files,
     };
     Ok((base, head, opts))
 }
@@ -12127,7 +12251,7 @@ fn oracle_grants_compile_with_rustc() {
         stale.join(", ")
     );
     assert_eq!(
-        compiled, 152,
+        compiled, 154,
         "grant oracle: compiled count moved (grants added or lost?)"
     );
     assert!(

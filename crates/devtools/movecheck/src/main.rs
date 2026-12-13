@@ -171,6 +171,7 @@ fn cmd_verify(args: &[String]) -> i32 {
         head_rev: head,
         base_graph,
         head_graph,
+        scope_files: Vec::new(),
     };
     let report = match moves::verify_files(&revisions.base, &revisions.head, &options) {
         Ok(report) => report,
@@ -384,6 +385,7 @@ fn cmd_where(args: &[String]) -> i32 {
         head_rev: head,
         base_graph,
         head_graph,
+        scope_files: Vec::new(),
     };
     let rel = match repo_relative(&top, &opts.positional[0]) {
         Ok(rel) => rel,

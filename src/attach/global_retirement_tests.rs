@@ -551,3 +551,328 @@ fn global_retirement_session_aggregate_close_revalidates_earlier_completed_pair(
     assert!(session.retirements.summary().open);
     assert_eq!(session.retirements.summary().max_gap_ns, None);
 }
+
+#[test]
+fn global_retirement_session_reretire_under_new_index_merges_and_closes_exact_gap() {
+    let (_dir, pins, target) = fixture();
+    let mut sibling = target.clone();
+    sibling.slot.index = 1;
+    sibling.slot.file_offset += 8;
+    let mut session = GlobalSession::default();
+    session.attach(
+        &[target.clone(), sibling.clone()],
+        &[10, 20, 21, 22, 30],
+        false,
+    );
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    assert_eq!(session.retirements.summary(), PhysicalGapSummary::default());
+    // Provider A revives under a fresh slot index while B keeps its own.
+    let mut revival_a = target.clone();
+    revival_a.slot.index = 7;
+    revival_a.slot.descriptor_index = 9;
+    session.retirements.select(
+        &[revival_a.slot.clone(), sibling.slot.clone()],
+        &pins,
+    );
+    assert_eq!(session.retirements.summary().episodes, 1);
+    assert!(session.retirements.summary().open);
+    // A attaches cleanly; B fails. The episode stays open with A completed.
+    session.attach(&[revival_a], &[60, 70, 80], false);
+    session.attach(&[sibling.clone()], &[90, 95, 99], true);
+    assert!(session.retirements.summary().open);
+    assert_eq!(session.retirements.summary().episodes, 1);
+    assert_eq!(session.retirements.summary().max_gap_ns, None);
+    // A exits again before B recovers: the re-retire under index 7 must
+    // merge into the existing point for the same file+offset, not ledger
+    // a twin that wedges every later reselect.
+    session.retirements.retire_selected(
+        UProbeScope::AllProcesses,
+        false,
+        &session.links,
+        &vec![true; session.links.len()],
+        &BTreeSet::from([1]),
+        &session.retained,
+        || Some(45),
+    );
+    drop(extract_selected_links(
+        &mut session.links,
+        &mut session.pairs,
+        |link| link.slots().contains(&7),
+    ));
+    prune_linkless_retained(&mut session.retained, &session.links);
+    assert_eq!(session.retirements.points.len(), 2);
+    assert!(!session.retirements.points.contains_key(&7));
+    assert_eq!(session.retirements.summary().episodes, 1);
+    assert!(session.retirements.summary().open);
+    // Both providers return; A under yet another index. Reselect must publish.
+    let mut comeback_a = target.clone();
+    comeback_a.slot.index = 9;
+    comeback_a.slot.descriptor_index = 11;
+    session.retirements.select(
+        &[comeback_a.slot.clone(), sibling.slot.clone()],
+        &pins,
+    );
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 1,
+            max_gap_ns: None,
+            open: true,
+            unknown: false,
+        }
+    );
+    session.attach(&[comeback_a], &[110, 120, 130], false);
+    session.attach(&[sibling], &[140, 150, 180], false);
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 1,
+            max_gap_ns: Some(140),
+            open: false,
+            unknown: false,
+        }
+    );
+    assert_eq!(session.retirements.points.len(), 0);
+}
+
+#[test]
+fn global_retirement_session_select_merges_twin_points_and_keeps_earliest_start() {
+    let (_dir, pins, target) = fixture();
+    let mut session = GlobalSession::default();
+    session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    // A twin ledgered for the same file+offset under another key: reselect
+    // must merge it into one selection instead of bailing forever.
+    let (target0, pair) = {
+        let point = session.retirements.points.get(&0).expect("retired point");
+        (point.target.clone(), point.pair)
+    };
+    let mut twin_target = target0.clone();
+    twin_target.slot.index = 7;
+    session.retirements.points.insert(
+        7,
+        RetiredPoint {
+            target: twin_target,
+            pair,
+            started_ns: Some(50),
+            selected: None,
+        },
+    );
+    let mut comeback = target;
+    comeback.slot.index = 9;
+    comeback.slot.descriptor_index = 11;
+    session
+        .retirements
+        .select(std::slice::from_ref(&comeback.slot), &pins);
+    assert_eq!(session.retirements.summary().episodes, 1);
+    assert!(session.retirements.summary().open);
+    assert_eq!(session.retirements.points.len(), 1);
+    session.attach(&[comeback], &[60, 70, 100], false);
+    // The gap starts at the earliest retirement (40), not the twin's (50);
+    // the merge itself is noted as unknown, but the episode still closes.
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 1,
+            max_gap_ns: Some(60),
+            open: false,
+            unknown: true,
+        }
+    );
+    assert_eq!(session.retirements.points.len(), 0);
+}
+
+#[test]
+fn global_retirement_session_select_retained_merges_twin_points_and_closes() {
+    let (_dir, _pins, target) = fixture();
+    let mut session = GlobalSession::default();
+    session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    let (target0, pair) = {
+        let point = session.retirements.points.get(&0).expect("retired point");
+        (point.target.clone(), point.pair)
+    };
+    let mut twin_target = target0.clone();
+    twin_target.slot.index = 7;
+    session.retirements.points.insert(
+        7,
+        RetiredPoint {
+            target: twin_target,
+            pair,
+            started_ns: Some(50),
+            selected: None,
+        },
+    );
+    // One surviving target proves both twin ledger entries: select once.
+    let mut survivor = target0.clone();
+    survivor.slot.index = 7;
+    session
+        .retirements
+        .select_retained(std::slice::from_ref(&survivor));
+    assert_eq!(session.retirements.summary().episodes, 1);
+    assert!(session.retirements.summary().open);
+    assert_eq!(session.retirements.points.len(), 1);
+    session.attach(&[survivor], &[60, 70, 100], false);
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 1,
+            max_gap_ns: Some(60),
+            open: false,
+            unknown: true,
+        }
+    );
+    assert_eq!(session.retirements.points.len(), 0);
+}
+
+#[test]
+fn global_retirement_publish_refuses_twin_group_for_different_files() {
+    use crate::discovery::identity::test_fixture;
+    let (dir, _pins, target) = fixture();
+    let key = target.held.as_ref().unwrap().object_key();
+    // Same bytes, another kernel file: never one retirement point.
+    let other_path = dir.path().join("other-provider");
+    std::fs::write(&other_path, b"held provider bytes").unwrap();
+    let other = test_fixture::real_scan_pin(&other_path, Some(key), 1, test_fixture::SHA);
+    let other_object = other.pinned().next().unwrap().id;
+    let mut session = GlobalSession::default();
+    session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    let (target0, pair) = {
+        let point = session.retirements.points.get(&0).expect("retired point");
+        (point.target.clone(), point.pair)
+    };
+    let mut foreign_target = target.clone();
+    foreign_target.slot.index = 1;
+    foreign_target.slot.object = other_object;
+    foreign_target.path = other.attach_path_for(other_object).unwrap();
+    foreign_target.held = Some(other.retain_inventory_target(other_object).unwrap());
+    session.retirements.points.insert(
+        1,
+        RetiredPoint {
+            target: foreign_target,
+            pair,
+            started_ns: Some(40),
+            selected: None,
+        },
+    );
+    // Force both ledger entries onto one slot: the merge must refuse.
+    let mut first = target0.clone();
+    first.slot.index = 5;
+    let mut second = session
+        .retirements
+        .points
+        .get(&1)
+        .expect("foreign point")
+        .target
+        .clone();
+    second.slot.index = 5;
+    session.retirements.publish_selection(vec![(0, first), (1, second)]);
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 0,
+            max_gap_ns: None,
+            open: false,
+            unknown: true,
+        }
+    );
+    assert!(
+        session.retirements.points.get(&0).expect("point").selected.is_none()
+    );
+    assert!(
+        session.retirements.points.get(&1).expect("point").selected.is_none()
+    );
+}
+
+#[test]
+fn global_retirement_publish_refuses_twin_group_for_different_offsets() {
+    let (_dir, _pins, target) = fixture();
+    let mut sibling = target.clone();
+    sibling.slot.index = 1;
+    sibling.slot.file_offset += 8;
+    let mut session = GlobalSession::default();
+    session.attach(
+        &[target.clone(), sibling.clone()],
+        &[10, 20, 21, 22, 30],
+        false,
+    );
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    // Force both ledger entries onto one slot: the merge must refuse.
+    let mut first = session
+        .retirements
+        .points
+        .get(&0)
+        .expect("point")
+        .target
+        .clone();
+    first.slot.index = 5;
+    let mut second = session
+        .retirements
+        .points
+        .get(&1)
+        .expect("point")
+        .target
+        .clone();
+    second.slot.index = 5;
+    session.retirements.publish_selection(vec![(0, first), (1, second)]);
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 0,
+            max_gap_ns: None,
+            open: false,
+            unknown: true,
+        }
+    );
+    assert!(
+        session.retirements.points.get(&0).expect("point").selected.is_none()
+    );
+    assert!(
+        session.retirements.points.get(&1).expect("point").selected.is_none()
+    );
+}
+
+#[test]
+fn global_retirement_session_twin_merge_keeps_unknown_start_honest() {
+    let (_dir, pins, target) = fixture();
+    let mut session = GlobalSession::default();
+    session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    // The first retirement lost its clock; a twin kept one. Merging must
+    // keep the unknown start rather than fabricate a gap from the later one.
+    let (target0, pair) = {
+        let point = session.retirements.points.get(&0).expect("retired point");
+        (point.target.clone(), point.pair)
+    };
+    let mut twin_target = target0.clone();
+    twin_target.slot.index = 7;
+    session.retirements.points.insert(
+        7,
+        RetiredPoint {
+            target: twin_target,
+            pair,
+            started_ns: Some(50),
+            selected: None,
+        },
+    );
+    session.retirements.points.get_mut(&0).expect("point").started_ns = None;
+    let mut comeback = target;
+    comeback.slot.index = 9;
+    comeback.slot.descriptor_index = 11;
+    session
+        .retirements
+        .select(std::slice::from_ref(&comeback.slot), &pins);
+    assert_eq!(session.retirements.summary().episodes, 1);
+    assert!(session.retirements.summary().open);
+    session.attach(&[comeback], &[60, 70, 100], false);
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 1,
+            max_gap_ns: None,
+            open: true,
+            unknown: true,
+        }
+    );
+}

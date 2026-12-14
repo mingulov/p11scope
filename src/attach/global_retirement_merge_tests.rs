@@ -446,6 +446,229 @@ fn merge_changed_descriptions_are_refused_despite_stored_agreement() {
     );
 }
 
+/// A marked keeper keeps its sticky unproven mark through the retire
+/// merge branch: re-retiring the same description under a new index
+/// merges into the keeper and clears only the stale completion.
+#[test]
+fn merge_marked_keeper_survives_retire_merge_mark() {
+    let (_dir, pins, target) = fixture();
+    let mut sibling = target.clone();
+    sibling.slot.index = 1;
+    sibling.slot.file_offset += 8;
+    let mut session = GlobalSession::default();
+    session.attach(
+        &[target.clone(), sibling.clone()],
+        &[10, 20, 21, 22, 30],
+        false,
+    );
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    session
+        .retirements
+        .select(&[target.slot.clone(), sibling.slot.clone()], &pins);
+    session.attach(&[target], &[60, 70, 100], false);
+    assert!(session.retirements.summary().open);
+    let pair = session.retirements.points.get(&0).expect("point").pair;
+    session
+        .retirements
+        .points
+        .get_mut(&0)
+        .expect("keeper")
+        .unproven_merge = true;
+    let mut revival_a = session.retained.get(&0).expect("retained").clone();
+    revival_a.slot.index = 7;
+    revival_a.slot.descriptor_index = 9;
+    session.attach(&[revival_a], &[110, 120, 130], false);
+    session.retirements.retire_selected(
+        UProbeScope::AllProcesses,
+        false,
+        &session.links,
+        &vec![true; session.links.len()],
+        &BTreeSet::from([0, 1]),
+        &session.retained,
+        || Some(145),
+    );
+    let keeper = session.retirements.points.get(&0).expect("keeper");
+    let selected = keeper.selected.as_ref().expect("selected keeper");
+    assert_eq!(selected.completed_ns, None);
+    assert_eq!(selected.completed_pair, None);
+    assert_eq!(keeper.started_ns, Some(40));
+    assert_eq!(keeper.pair, pair);
+    assert!(keeper.unproven_merge);
+    assert_eq!(session.retirements.points.len(), 2);
+}
+
+/// A marked point keeps its sticky mark through the same-index re-touch
+/// branch as well: only the stale completion is cleared.
+#[test]
+fn merge_marked_point_survives_same_index_retouch_mark() {
+    let (_dir, _pins, target) = fixture();
+    let mut session = GlobalSession::default();
+    session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    let (target0, pair) = {
+        let point = session.retirements.points.get(&0).expect("retired point");
+        (point.target.clone(), point.pair)
+    };
+    let point = session.retirements.points.get_mut(&0).expect("point");
+    point.unproven_merge = true;
+    point.selected = Some(Selection {
+        target: target0.clone(),
+        completed_ns: Some(90),
+        completed_pair: pair,
+    });
+    session.attach(std::slice::from_ref(&target), &[60, 70, 80], false);
+    session.retirements.retire_selected(
+        UProbeScope::AllProcesses,
+        false,
+        &session.links,
+        &vec![true; session.links.len()],
+        &BTreeSet::new(),
+        &session.retained,
+        || Some(145),
+    );
+    let point = session.retirements.points.get(&0).expect("point");
+    let selected = point.selected.as_ref().expect("selected point");
+    assert_eq!(selected.completed_ns, None);
+    assert_eq!(selected.completed_pair, None);
+    assert_eq!(point.started_ns, Some(40));
+    assert_eq!(point.pair, pair);
+    assert!(point.unproven_merge);
+    assert_eq!(session.retirements.points.len(), 1);
+}
+
+/// Validity gates before the same-description fast path: twins sharing
+/// one lease whose file changed in place must refuse, never merge. The
+/// stored pins still agree, so only the validity order decides this.
+#[test]
+fn merge_same_lease_changed_descriptions_are_refused() {
+    let (dir, _pins, target) = fixture();
+    let mut session = GlobalSession::default();
+    session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    let (target0, pair) = {
+        let point = session.retirements.points.get(&0).expect("retired point");
+        (point.target.clone(), point.pair)
+    };
+    let mut twin_target = target0.clone();
+    twin_target.slot.index = 7;
+    session.retirements.points.insert(
+        7,
+        RetiredPoint {
+            target: twin_target,
+            pair,
+            started_ns: Some(50),
+            selected: None,
+            unproven_merge: false,
+        },
+    );
+    let path = dir.path().join("provider");
+    std::fs::write(&path, b"rewritten provider bytes of another size").unwrap();
+    let mut first = target0.clone();
+    first.slot.index = 5;
+    let mut second = session
+        .retirements
+        .points
+        .get(&7)
+        .expect("twin point")
+        .target
+        .clone();
+    second.slot.index = 5;
+    session
+        .retirements
+        .publish_selection(vec![(0, first), (7, second)]);
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 0,
+            max_gap_ns: None,
+            open: false,
+            unknown: true,
+        }
+    );
+    assert_eq!(session.retirements.points.len(), 2);
+    assert!(
+        session
+            .retirements
+            .points
+            .get(&0)
+            .expect("point")
+            .selected
+            .is_none()
+    );
+    assert!(
+        session
+            .retirements
+            .points
+            .get(&7)
+            .expect("twin point")
+            .selected
+            .is_none()
+    );
+}
+
+/// The same-index re-touch latch: a slot retired again under different
+/// custody keeps its earliest point, clears the stale completion and
+/// latches unknown instead of inserting a twin or re-proving identity.
+#[test]
+fn merge_same_index_retouch_under_new_custody_latches_and_clears() {
+    let (dir, pins, target) = fixture();
+    let mut sibling = target.clone();
+    sibling.slot.index = 1;
+    sibling.slot.file_offset += 8;
+    let mut session = GlobalSession::default();
+    session.attach(
+        &[target.clone(), sibling.clone()],
+        &[10, 20, 21, 22, 30],
+        false,
+    );
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    session
+        .retirements
+        .select(&[target.slot.clone(), sibling.slot.clone()], &pins);
+    session.attach(&[target], &[60, 70, 100], false);
+    assert!(session.retirements.summary().open);
+    assert!(!session.retirements.summary().unknown);
+    let pair = session.retirements.points.get(&0).expect("point").pair;
+    assert!(
+        session
+            .retirements
+            .points
+            .get(&0)
+            .expect("point")
+            .selected
+            .as_ref()
+            .expect("selected point")
+            .completed_ns
+            .is_some()
+    );
+    let path = dir.path().join("provider");
+    let pins_b = test_fixture::real_scan_pin(&path, None, 1, test_fixture::SHA);
+    let object_b = pins_b.pinned().next().unwrap().id;
+    let mut foreign = session.retained.get(&0).expect("retained").clone();
+    foreign.slot.object = object_b;
+    foreign.path = pins_b.attach_path_for(object_b).unwrap();
+    foreign.held = Some(pins_b.retain_inventory_target(object_b).unwrap());
+    session.retained.insert(0, foreign);
+    session.retirements.retire_selected(
+        UProbeScope::AllProcesses,
+        false,
+        &session.links,
+        &vec![true; session.links.len()],
+        &BTreeSet::new(),
+        &session.retained,
+        || Some(145),
+    );
+    assert!(session.retirements.summary().unknown);
+    let point = session.retirements.points.get(&0).expect("point");
+    let selected = point.selected.as_ref().expect("selected point");
+    assert_eq!(selected.completed_ns, None);
+    assert_eq!(selected.completed_pair, None);
+    assert_eq!(point.started_ns, Some(40));
+    assert_eq!(point.pair, pair);
+    assert!(!point.unproven_merge);
+    assert_eq!(session.retirements.points.len(), 2);
+}
+
 /// Metered native reads of one retire pass: evidence is read once per
 /// ledgered point and once per affected slot, never per pair. Every
 /// target shares one probe offset in its own file, so no offset

@@ -699,3 +699,7 @@ mod tests;
 #[cfg(test)]
 #[path = "global_retirement_merge_tests.rs"]
 mod merge_tests;
+
+#[cfg(test)]
+#[path = "global_retirement_retained_tests.rs"]
+mod retained_tests;

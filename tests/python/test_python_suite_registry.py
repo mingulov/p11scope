@@ -297,6 +297,34 @@ class SuiteShardTests(unittest.TestCase):
         self.assertTrue(set(seconds) <= labels,
                         "weights name suites outside the registry")
 
+    def test_malformed_weights_tables_refuse(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cases = {
+                "missing.json": None,
+                "text.json": "not json",
+                "list.json": "[]",
+                "schema.json": {"default_seconds": 1.0, "seconds": {}},
+                "bool-default.json": {"schema": "p11scope/python-suite-weights/v1",
+                                      "default_seconds": True, "seconds": {}},
+                "zero-default.json": {"schema": "p11scope/python-suite-weights/v1",
+                                      "default_seconds": 0, "seconds": {}},
+                "bool-weight.json": {"schema": "p11scope/python-suite-weights/v1",
+                                     "default_seconds": 1.0,
+                                     "seconds": {"a": False}},
+                "negative-weight.json": {"schema": "p11scope/python-suite-weights/v1",
+                                         "default_seconds": 1.0,
+                                         "seconds": {"a": -2.0}},
+            }
+            for name, body in cases.items():
+                path = root / name
+                if body is not None:
+                    path.write_text(body if isinstance(body, str) else json.dumps(body),
+                                    encoding="utf-8")
+                with self.subTest(name=name):
+                    with self.assertRaises(ValueError):
+                        RUNNER["load_weights"](path)
+
 
 def shard_document(path, selection, results, complete=True,
                    runner="python-suite", host="github"):

@@ -2390,10 +2390,10 @@
             ".debug_frame": 144,
             ".debug_info": 26308,
             ".debug_line": 4480,
-            ".debug_line_str": 134,
+            ".debug_line_str": 135,
             ".debug_loclists": 11686,
             ".debug_rnglists": 2449,
-            ".debug_str": 15865,
+            ".debug_str": 16010,
             ".debug_str_offsets": 1056,
             ".rel.BTF": 96,
             ".rel.BTF.ext": 7104,
@@ -2407,7 +2407,7 @@
             ".relraw_tp/sched_process_exit": 16,
             ".reluprobe": 352,
             ".reluretprobe": 448,
-            ".strtab": 315,
+            ".strtab": 320,
             ".symtab": 288,
             ".text": 4696,
             "maps": 168,
@@ -2460,7 +2460,7 @@
       },
       "identical": [],
       "lane": "urgent BPF counts: counted-info construction",
-      "rationale": "Cumulative v0.6.0-anchored shape of the urgent-BPF-counts counted construction. Since transition 25 the inventory info path moved its in-flight bookkeeping into always-inline counted helpers: the outlined live_push folded into the outlined stash_info_entry, the exit retire and INFO reservation carry their counters and failure arms inside the helpers, and the drain counts abandoned in-flight calls in a sixth INFO_EVIDENCE cell. Inventory raw_tp/sched_process_exec and sched_process_exit stay +24/+24 over v0.6.0 while .text grows to +4696 (the folded subprogram); maps stay +168 and uretprobe +9536 (callers +10448), with symmetric BTF/debug growth. Detailed code sections are unchanged from transition 25 (iter/task -8, maps +56, uprobe +680); its small debug deltas come from the shared comment and constant edits. All three objects differ; no section added or removed. Measured with the repo harness under the pinned release/nightly toolchains and proven by the harness matcher."
+      "rationale": "Cumulative v0.6.0-anchored shape of the urgent-BPF-counts counted construction. Since transition 25 the inventory info path moved its in-flight bookkeeping into always-inline counted helpers: the outlined live_push folded into the outlined stash_info_entry, the exit retire and INFO reservation carry their counters and failure arms inside the helpers, and the drain counts abandoned in-flight calls in a sixth INFO_EVIDENCE cell. Inventory raw_tp/sched_process_exec and sched_process_exit stay +24/+24 over v0.6.0 while .text grows to +4696 (the folded subprogram); maps stay +168 and uretprobe +9536 (callers +10448), with symmetric BTF/debug growth. Detailed code sections are unchanged from transition 25 (iter/task -8, maps +56, uprobe +680); its small debug deltas come from the shared comment and constant edits. All three objects differ; no section added or removed. Measured with the repo harness under the pinned release/nightly toolchains and proven by the harness matcher. Correction for the integrated tip (CI run 49346284001 at 689f1a5be, bpf-noninterference job): every code section matches this shape exactly; only the plain Inventory DWARF/symbol string tables move (.debug_str 16010 not 15865, .debug_line_str 135, .strtab 320), the same work-path disambiguator variance pinned on CI at transition 8. The record pins the CI build values; .text, maps, relocations and BTF are unchanged."
     }
   ],
   "version": 1

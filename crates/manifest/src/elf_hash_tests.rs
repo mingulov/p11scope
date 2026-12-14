@@ -185,6 +185,37 @@ fn gnu_hash_count_doubts_a_headed_but_truncated_chain() {
 }
 
 #[test]
+fn gnu_hash_count_doubts_a_chain_region_past_the_section_end() {
+    // Zero buckets with the chain region starting past the section
+    // end: the table is truncated garbage, not an empty table — the
+    // empty-region count only covers a chain region that starts
+    // inside the span. (The per-word span checks would otherwise
+    // misread the missing first word as an untouched empty region.)
+    let mut table = [0u8; 16];
+    table[0..4].copy_from_slice(&0u32.to_le_bytes());
+    table[4..8].copy_from_slice(&1u32.to_le_bytes());
+    table[8..12].copy_from_slice(&1u32.to_le_bytes());
+    let read_at = |off: u64, len: usize| {
+        table
+            .get(off as usize..off as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    assert_eq!(gnu_hash_symbol_count(0, 16, true, &read_at), None);
+    // Control: the same header with the chain region starting
+    // inside the span counts the empty region exactly.
+    let mut table = [0u8; 16 + 8];
+    table[0..4].copy_from_slice(&0u32.to_le_bytes());
+    table[4..8].copy_from_slice(&1u32.to_le_bytes());
+    table[8..12].copy_from_slice(&1u32.to_le_bytes());
+    let read_at = |off: u64, len: usize| {
+        table
+            .get(off as usize..off as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    assert_eq!(gnu_hash_symbol_count(0, 24, true, &read_at), Some(1));
+}
+
+#[test]
 fn name_hashes_match_the_loader_bucket_functions() {
     // Linker-checked values: both bucket functions must hash
     // exactly like the loader (the SysV `h << 4` fold and the

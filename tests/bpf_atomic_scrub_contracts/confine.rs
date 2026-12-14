@@ -98,10 +98,17 @@ fn is_counted(name: &str) -> bool {
     super::mention::COUNTED_MAPS.contains(&name)
 }
 
+/// Normalized ident text: a raw identifier (`r#INFO_START`) names the
+/// same item, so the `r#` prefix can never hide a match.
+fn ident_text(ident: &proc_macro2::Ident) -> String {
+    let text = ident.to_string();
+    text.strip_prefix("r#").map(str::to_string).unwrap_or(text)
+}
+
 /// First ident of a group's token stream (attribute names).
 fn first_ident(group: &proc_macro2::Group) -> Option<String> {
     match group.stream().into_iter().next() {
-        Some(TokenTree::Ident(ident)) => Some(ident.to_string()),
+        Some(TokenTree::Ident(ident)) => Some(ident_text(&ident)),
         _ => None,
     }
 }
@@ -109,7 +116,7 @@ fn first_ident(group: &proc_macro2::Group) -> Option<String> {
 /// True when a token stream names any counted map, at any group depth.
 fn stream_mentions_counted(tokens: &TokenStream) -> bool {
     tokens.clone().into_iter().any(|tree| match tree {
-        TokenTree::Ident(ident) => is_counted(&ident.to_string()),
+        TokenTree::Ident(ident) => is_counted(&ident_text(&ident)),
         TokenTree::Group(group) => stream_mentions_counted(&group.stream()),
         TokenTree::Punct(_) | TokenTree::Literal(_) => false,
     })
@@ -203,7 +210,7 @@ impl Scan<'_> {
         for (index, tree) in tokens.iter().enumerate() {
             match tree {
                 TokenTree::Ident(ident) => {
-                    let name = ident.to_string();
+                    let name = ident_text(ident);
                     let line = ident.span().start().line;
                     if is_counted(&name) && !self.allowlisted {
                         self.push(RULE_MENTION, line, name.clone());
@@ -228,10 +235,12 @@ impl Scan<'_> {
                 }
                 TokenTree::Group(group) => {
                     let nested: Vec<TokenTree> = group.stream().into_iter().collect();
+                    // The helper context covers the whole item: the
+                    // signature groups as well as the body braces.
                     let context = if group.delimiter() == Delimiter::Brace {
                         pending.take()
                     } else {
-                        None
+                        pending.clone()
                     };
                     self.walk(&nested, context.as_deref().or(helper));
                 }
@@ -243,7 +252,7 @@ impl Scan<'_> {
                             self.push(RULE_PATH, group.span().start().line, "#[path]".to_string());
                         }
                         if (name == "cfg" || name == "cfg_attr")
-                            && let Some(helper) = helper
+                            && let Some(helper) = pending.as_deref().or(helper)
                         {
                             self.push(
                                 RULE_CFG,
@@ -420,6 +429,23 @@ fn green_allowlisted_file_mentions() {
 fn red_path_attribute_refused() {
     let refusals = scan(&[(ROGUE, "#[path = \"evil.rs\"]\nmod m;\n")]);
     assert_one(&refusals, RULE_PATH, "#[path]");
+}
+
+#[test]
+fn red_raw_ident_mention() {
+    // A raw identifier names the same static: `r#INFO_START` is a
+    // mention, not a spelling that hides.
+    let refusals = scan(&[(ROGUE, "fn f() { let _ = r#INFO_START; }\n")]);
+    assert_one(&refusals, RULE_MENTION, "INFO_START");
+}
+
+#[test]
+fn red_cfg_on_helper_param_refused() {
+    // A cfg on a formal parameter can delete an argument: the helper
+    // context covers the signature groups, not only the body.
+    let text = "fn stash_info_counted(#[cfg(any())] key: StartKey) {}\n";
+    let refusals = scan(&[(INFO_RS, text)]);
+    assert_one(&refusals, RULE_CFG, "#[cfg] in stash_info_counted");
 }
 
 #[test]

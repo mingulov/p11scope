@@ -98,15 +98,20 @@ def diag_steps(document):
     return assembly, upload
 
 
+def public_upload(document):
+    """The public package upload, selected by name, never by position."""
+    return next(
+        item for item in package_steps(document)
+        if item.get("with", {}).get("name") == "${{ matrix.artifact }}"
+    )
+
+
 def check_diag_wiring(document):
     """The diagnostic steps call the assembler and the reviewed pin."""
     assembly, upload = diag_steps(document)
     if assembly.get("run") != ASSEMBLY_RUN:
         raise AssertionError("diagnostic assembly must call the assembler exactly")
-    public = next(
-        item for item in package_steps(document)
-        if item.get("uses", "").startswith("actions/upload-artifact@")
-    )
+    public = public_upload(document)
     if upload.get("uses") != public.get("uses"):
         raise AssertionError("diagnostic upload must use the reviewed action pin")
     with_ = upload.get("with", {})
@@ -140,10 +145,7 @@ def check_diag_blast_radius(document):
         if fnmatch.fnmatch(rendered, pattern):
             raise AssertionError(
                 f"attestation would claim the diagnostic {rendered!r}")
-    public = next(
-        item for item in package_steps(document)
-        if item.get("uses", "").startswith("actions/upload-artifact@")
-    )
+    public = public_upload(document)
     retention = with_.get("retention-days")
     public_retention = public["with"].get("retention-days")
     if not isinstance(retention, int) or retention <= 0 \
@@ -157,10 +159,7 @@ def check_success_path(document):
     build = next(item for item in steps if item.get("name") == STEP_NAME)
     if build.get("run") != BUILD_RUN:
         raise AssertionError("the build body must stay byte-identical")
-    public = next(
-        item for item in steps
-        if item.get("uses", "").startswith("actions/upload-artifact@")
-    )
+    public = public_upload(document)
     if "if" in public:
         raise AssertionError("the public upload stays unconditional")
     with_ = public.get("with", {})
@@ -568,12 +567,26 @@ class PackageDiagTests(unittest.TestCase):
         mutate("build body changed", edit_build, check_success_path)
 
         def edit_public_gate(mutant):
-            public = next(
-                item for item in package_steps(mutant)
-                if item.get("uses", "").startswith("actions/upload-artifact@"))
-            public["if"] = "success()"
+            public_upload(mutant)["if"] = "success()"
 
         mutate("public upload gated", edit_public_gate, check_success_path)
+
+    def test_checks_do_not_depend_on_upload_order(self):
+        # The success and failure uploads have disjoint conditions, so
+        # their relative order is free: moving the public upload after
+        # the diagnostic steps must keep every check green. This proves
+        # the checks select by name instead of passing vacuously on
+        # positions.
+        mutant = copy.deepcopy(workflow())
+        steps = package_steps(mutant)
+        public_at = next(
+            index for index, item in enumerate(steps)
+            if item.get("with", {}).get("name") == "${{ matrix.artifact }}")
+        public = steps.pop(public_at)
+        steps.append(public)
+        check_diag_wiring(mutant)
+        check_diag_blast_radius(mutant)
+        check_success_path(mutant)
 
 
 if __name__ == "__main__":

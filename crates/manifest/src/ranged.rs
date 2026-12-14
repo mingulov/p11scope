@@ -513,10 +513,12 @@ pub(crate) fn fetch_ranged_elf(
         .map(|section| (section.offset, section.size))
     {
         None if !sections.is_empty() && shstrtab_index.is_none() => {
-            // No resolvable name table with sections present: `object`
-            // refuses these files, so the span marks truncated and the
-            // raw-scan gate declines to the contiguous fallback.
-            // Typeless R1f consumers never read the name table.
+            // No resolvable name table with sections present: the
+            // span marks truncated and the raw-scan gate declines to
+            // the contiguous fallback, which walks with empty names.
+            // Decline-before-walk is defense in depth (the oracle
+            // pins the equivalence either way); typeless R1f
+            // consumers never read the name table.
             (Vec::new(), (0, 0), RangedTable::Truncated)
         }
         None => (Vec::new(), (0, 0), RangedTable::Absent),

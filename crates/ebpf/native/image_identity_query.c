@@ -368,9 +368,20 @@ int p11_image_query(struct image_iter_task *ctx)
     if (!ctl || !ctx || !ctx->meta || !ctx->meta->seq)
         return 0;
     if (!ctl->generation || !ctl->count || ctl->count > IMG_REQUEST_LIMIT ||
-        !ctl->visit_limit || ctl->visit_limit > IMG_VISIT_LIMIT || ctl->failed ||
-        ctl->visits >= ctl->visit_limit || image_ktime() >= ctl->deadline_ns) {
-        IMG_STORE(ctl->failed, 1);
+        !ctl->visit_limit || ctl->visit_limit > IMG_VISIT_LIMIT || ctl->failed) {
+        /* First cause wins: a recorded trip keeps its own cause. */
+        if (!ctl->failed)
+            IMG_STORE(ctl->failed, IMG_FAIL_GENERIC);
+        return 1;
+    }
+    /* Budget trips record their own cause: the caller degrades per
+     * item and retries next pass instead of failing the whole view. */
+    if (ctl->visits >= ctl->visit_limit) {
+        IMG_STORE(ctl->failed, IMG_FAIL_VISITS);
+        return 1;
+    }
+    if (image_ktime() >= ctl->deadline_ns) {
+        IMG_STORE(ctl->failed, IMG_FAIL_DEADLINE);
         return 1;
     }
     /* Shared control cell: the increment is atomic, never a plain
@@ -388,14 +399,14 @@ int p11_image_query(struct image_iter_task *ctx)
     struct task_struct___p11image *task = ctx->task;
     if (!task) {
         if (ctl->emitted != ctl->count || !image_allowed()) {
-            IMG_STORE(ctl->failed, 1);
+            IMG_STORE(ctl->failed, IMG_FAIL_GENERIC);
             return 1;
         }
         row.exec_id = ctl->emitted;
         row.sequence = ctl->visits;
         row.slot = (u32)ctl->count;
         if (image_seq_write(ctx->meta->seq, &row, sizeof(row)))
-            IMG_STORE(ctl->failed, 1);
+            IMG_STORE(ctl->failed, IMG_FAIL_GENERIC);
         return 0;
     }
     /* Epoch before cell: the qualifier below must match the ticket's bank
@@ -468,7 +479,7 @@ int p11_image_query(struct image_iter_task *ctx)
 #undef IMG_FRESH_WANT
     }
     if (image_seq_write(ctx->meta->seq, &row, sizeof(row))) {
-        IMG_STORE(ctl->failed, 1);
+        IMG_STORE(ctl->failed, IMG_FAIL_GENERIC);
         return 1;
     }
     /* Shared control cell: the increment is atomic, never a plain

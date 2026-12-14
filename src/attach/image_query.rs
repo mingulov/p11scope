@@ -308,9 +308,23 @@ impl ImageQueryOwner {
 
 /// Attribute an iterator read error through the control block the
 /// kernel just wrote: a recorded deadline/visit trip is per-item
-/// budget exhaustion; anything else stays Stream.
-fn read_error_refusal(_ebpf: &aya::Ebpf, _control: &QueryControl) -> ImageQueryRefusal {
-    ImageQueryRefusal::Stream
+/// budget exhaustion; anything else stays Stream. Only the echoes
+/// are validated here: a failed run's visit/emitted counters are
+/// partial by construction.
+fn read_error_refusal(ebpf: &aya::Ebpf, control: &QueryControl) -> ImageQueryRefusal {
+    match recorded_trip_cause(ebpf, control) {
+        Some(cause) => trip_cause_refusal(cause),
+        None => ImageQueryRefusal::Stream,
+    }
+}
+
+/// The failure cause the kernel recorded for this run, once the
+/// echoes prove the block is this run's completion.
+fn recorded_trip_cause(ebpf: &aya::Ebpf, control: &QueryControl) -> Option<u64> {
+    let ctl: aya::maps::Array<_, QueryControl> =
+        aya::maps::Array::try_from(ebpf.map("IMAGE_QUERY_CTL")?).ok()?;
+    let done = ctl.get(&0, 0).ok()?;
+    control_echoes_match(&done, control).then_some(done.failed)
 }
 
 pub(super) fn check_deadline(deadline: Instant) -> Result<(), ImageQueryRefusal> {
@@ -337,9 +351,12 @@ pub(super) fn conservative_deadline(deadline: Instant) -> Result<u64, ImageQuery
 
 fn conservative_deadline_with(
     deadline: Instant,
-    _comparable: bool,
+    comparable: bool,
     clock: Option<u64>,
 ) -> Result<u64, ImageQueryRefusal> {
+    if !comparable {
+        return Err(ImageQueryRefusal::Deadline);
+    }
     let clock = clock.ok_or(ImageQueryRefusal::Deadline)?;
     let remaining = deadline
         .checked_duration_since(Instant::now())
@@ -476,19 +493,34 @@ impl super::Session {
         pins: &[&crate::process::PidPin],
         window: ReadWindow,
     ) -> Result<ImageQueryBatch, ImageQueryRefusal> {
+        self.query_images_raised(pins, window)
+            .map(|(batch, _)| batch)
+    }
+
+    /// [`Self::query_images`], reporting whether the query's own
+    /// internal pre/post audits raised the fault era: bracket callers
+    /// must retry when it did, since reads outside the query predate
+    /// the raise. One-shot callers without a bracket use
+    /// [`Self::query_images`], which discards the flag.
+    pub(crate) fn query_images_raised(
+        &mut self,
+        pins: &[&crate::process::PidPin],
+        window: ReadWindow,
+    ) -> Result<(ImageQueryBatch, bool), ImageQueryRefusal> {
         if !self.policy.wants_instance_hooks() {
             return Err(ImageQueryRefusal::Policy);
         }
         check_deadline(window.deadline())?;
-        self.audit_image_continuity()?;
+        let pre = self.audit_image_continuity_raised()?;
         let result = self
             .image_query
             .as_mut()
             .ok_or(ImageQueryRefusal::Coverage)?
             .query(&mut self.ebpf, pins, window);
-        self.audit_image_continuity()?;
+        let post = self.audit_image_continuity_raised()?;
         check_deadline(window.deadline())?;
-        result
+        let batch = result?;
+        Ok((batch, query_raised_union(pre, post)))
     }
 
     /// Acquire one watched file through retained proc custody and complete
@@ -572,6 +604,12 @@ impl super::Session {
     }
 }
 
+/// A bracket query's internal audits bracket the native lookup: a
+/// raise on either side invalidates reads outside the query.
+fn query_raised_union(pre: bool, post: bool) -> bool {
+    pre || post
+}
+
 struct LiveImageScan<'a, F> {
     session: &'a mut super::Session,
     pin: &'a crate::process::PidPin,
@@ -598,7 +636,7 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
         Ok(raised)
     }
     fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
-        let batch = self.session.query_images(&[self.pin], self.window)?;
+        let (batch, raised) = self.session.query_images_raised(&[self.pin], self.window)?;
         if Some(batch.domain()) != self.session.native_domain() {
             return Err(ImageQueryRefusal::Stream);
         }
@@ -608,7 +646,7 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
             .next()
             .copied()
             .ok_or(ImageQueryRefusal::Unknown)?;
-        Ok((image, false))
+        Ok((image, raised))
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
         self.budget()?;
@@ -722,11 +760,21 @@ fn read_parsed_maps_with(
     let bytes = proc
         .read_maps(deadline, max_bytes)
         .map_err(|_| ImageQueryRefusal::Custody)?;
-    if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
+    // A live process always maps something, so an empty listing is a
+    // corrupt read, never a witness: refuse exactly like the absence
+    // path's empty-listing refusal. Both the 0-byte read and a blank
+    // listing that parses to no entries refuse here.
+    if bytes.is_empty() {
+        return Err(ImageQueryRefusal::Stream);
+    }
+    if bytes.last() != Some(&b'\n') {
         return Err(ImageQueryRefusal::Stream);
     }
     let entries =
         p11scope_manifest::maps::parse_maps(&bytes).map_err(|_| ImageQueryRefusal::Stream)?;
+    if entries.is_empty() {
+        return Err(ImageQueryRefusal::Stream);
+    }
     after_maps();
     Ok(entries)
 }
@@ -765,6 +813,23 @@ pub(crate) const QUERY_LIMIT: usize = 1_024;
 const ROW_LEN: usize = 40;
 const VISIT_LIMIT: u64 = 65_536;
 
+/// `IMAGE_QUERY_CTL.failed` values, mirroring `IMG_FAIL_*` in
+/// `crates/ebpf/native/image_identity_query.h`. Zero is success;
+/// any other unlisted value refuses like generic.
+const QUERY_FAILED_GENERIC: u64 = 1;
+const QUERY_FAILED_VISITS: u64 = 2;
+const QUERY_FAILED_DEADLINE: u64 = 3;
+
+/// A recorded kernel trip cause to its refusal: deadline and visit
+/// trips are per-item budget exhaustion (retried next pass), never a
+/// whole-view failure; every other recorded value stays fail-closed.
+fn trip_cause_refusal(failed: u64) -> ImageQueryRefusal {
+    match failed {
+        QUERY_FAILED_VISITS | QUERY_FAILED_DEADLINE => ImageQueryRefusal::Deadline,
+        _ => ImageQueryRefusal::Stream,
+    }
+}
+
 /// The installed control block echoed back: the completed run is the
 /// run this caller configured, not a stale or foreign completion.
 fn control_echoes_match(done: &QueryControl, control: &QueryControl) -> bool {
@@ -787,9 +852,11 @@ fn completed_query_refusal(
         || done.emitted != pins as u64
         || done.visits < pins as u64 + 1
         || done.visits > VISIT_LIMIT
-        || done.failed != 0
     {
         return Err(ImageQueryRefusal::Stream);
+    }
+    if done.failed != 0 {
+        return Err(trip_cause_refusal(done.failed));
     }
     Ok(())
 }
@@ -1288,22 +1355,29 @@ fn scan_with(
     for _ in 0..3 {
         source.budget()?;
         source.audit()?;
-        let (image, _query_raised) = source.query()?;
+        let (image, query_raised) = source.query()?;
         if image.task_cookie == 0 {
             return Err(ImageQueryRefusal::Unknown);
         }
         let epochs = source.epochs()?;
         let mut ranges = source.ranges()?;
         let after_epochs = source.epochs()?;
-        let (after_image, _after_query_raised) = source.query()?;
+        let (after_image, after_query_raised) = source.query()?;
         // A closing audit that raised the fault era (new hook misses)
         // means the epochs above predate the raise: retry the bracket.
+        // A query whose own internal audits raised invalidates the
+        // reads outside it the same way.
         let raised = source.audit()?;
         source.budget()?;
         if !source.fence(fence) {
             return Err(ImageQueryRefusal::Fence);
         }
-        if raised || image != after_image || epochs != after_epochs {
+        if raised
+            || query_raised
+            || after_query_raised
+            || image != after_image
+            || epochs != after_epochs
+        {
             continue;
         }
         if epochs.sticky != 0
@@ -1358,7 +1432,7 @@ fn prove_absence_with(
     for _ in 0..3 {
         source.budget()?;
         source.audit()?;
-        let (image, _query_raised) = source.query()?;
+        let (image, query_raised) = source.query()?;
         if image.task_cookie == 0 {
             return Err(ImageQueryRefusal::Unknown);
         }
@@ -1366,15 +1440,22 @@ fn prove_absence_with(
         let entries = source.entries()?;
         let attach_generation = source.attach_generation()?;
         let after_epochs = source.epochs()?;
-        let (after_image, _after_query_raised) = source.query()?;
+        let (after_image, after_query_raised) = source.query()?;
         // A closing audit that raised the fault era (new hook misses)
         // means the epochs above predate the raise: retry the bracket.
+        // A query whose own internal audits raised invalidates the
+        // reads outside it the same way.
         let raised = source.audit()?;
         source.budget()?;
         if !source.fence(fence) {
             return Err(ImageQueryRefusal::Fence);
         }
-        if raised || image != after_image || epochs != after_epochs {
+        if raised
+            || query_raised
+            || after_query_raised
+            || image != after_image
+            || epochs != after_epochs
+        {
             continue;
         }
         if epochs.sticky != 0
@@ -1440,13 +1521,13 @@ fn prove_absence_with(
         // attach cell then mismatches the live closure and the birth
         // refuses on generation.)
         let verify_epochs = source.epochs()?;
-        let (verify_image, _verify_query_raised) = source.query()?;
+        let (verify_image, verify_query_raised) = source.query()?;
         let raised = source.audit()?;
         source.budget()?;
         if !source.fence(fence) {
             return Err(ImageQueryRefusal::Fence);
         }
-        if raised || image != verify_image || epochs != verify_epochs {
+        if raised || verify_query_raised || image != verify_image || epochs != verify_epochs {
             continue;
         }
         return Ok(ImageAbsenceProof {

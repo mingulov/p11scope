@@ -746,13 +746,21 @@ fn a_raising_internal_query_audit_retries_the_positive_seal() {
     }
 }
 
+/// A bracket query's raise union: a raise on either internal side
+/// invalidates the reads outside the query.
+#[test]
+fn query_raised_union_decision_table() {
+    assert!(!query_raised_union(false, false));
+    assert!(query_raised_union(true, false));
+    assert!(query_raised_union(false, true));
+    assert!(query_raised_union(true, true));
+}
+
 /// Kernel budget trips refuse per item: a recorded deadline/visit
 /// cause maps to Deadline (counted, retried next pass), never to a
 /// whole-view Stream. Cause values mirror `IMG_FAIL_*`.
 #[test]
 fn completed_control_maps_budget_trips_to_deadline() {
-    const VISITS_TRIP: u64 = 2;
-    const DEADLINE_TRIP: u64 = 3;
     let control = QueryControl {
         generation: 3,
         deadline_ns: 100,
@@ -770,15 +778,15 @@ fn completed_control_maps_budget_trips_to_deadline() {
         failed,
     };
     assert_eq!(
-        completed_query_refusal(&done(VISITS_TRIP), &control, 1).err(),
+        completed_query_refusal(&done(QUERY_FAILED_VISITS), &control, 1).err(),
         Some(ImageQueryRefusal::Deadline)
     );
     assert_eq!(
-        completed_query_refusal(&done(DEADLINE_TRIP), &control, 1).err(),
+        completed_query_refusal(&done(QUERY_FAILED_DEADLINE), &control, 1).err(),
         Some(ImageQueryRefusal::Deadline)
     );
     // A trip cause on a desynced completion stays fail-closed.
-    let mut stale = done(VISITS_TRIP);
+    let mut stale = done(QUERY_FAILED_VISITS);
     stale.generation = 2;
     assert_eq!(
         completed_query_refusal(&stale, &control, 1).err(),
@@ -786,7 +794,7 @@ fn completed_control_maps_budget_trips_to_deadline() {
     );
     // Generic and unknown causes stay fail-closed; clean runs pass.
     assert_eq!(
-        completed_query_refusal(&done(1), &control, 1).err(),
+        completed_query_refusal(&done(QUERY_FAILED_GENERIC), &control, 1).err(),
         Some(ImageQueryRefusal::Stream)
     );
     assert_eq!(
@@ -794,6 +802,18 @@ fn completed_control_maps_budget_trips_to_deadline() {
         Some(ImageQueryRefusal::Stream)
     );
     assert!(completed_query_refusal(&done(0), &control, 1).is_ok());
+}
+
+/// The cause decision table: only the two budget trips degrade
+/// per item; zero, generic and unknown values stay Stream.
+#[test]
+fn trip_cause_refusal_decision_table() {
+    use ImageQueryRefusal::{Deadline, Stream};
+    assert_eq!(trip_cause_refusal(0), Stream);
+    assert_eq!(trip_cause_refusal(QUERY_FAILED_GENERIC), Stream);
+    assert_eq!(trip_cause_refusal(QUERY_FAILED_VISITS), Deadline);
+    assert_eq!(trip_cause_refusal(QUERY_FAILED_DEADLINE), Deadline);
+    assert_eq!(trip_cause_refusal(u64::MAX), Stream);
 }
 
 /// Every echo field and every completion counter guards the seal:
@@ -878,21 +898,24 @@ fn deadline_without_comparable_origins_refuses() {
 /// absence path's empty-listing refusal.
 #[test]
 fn empty_maps_listing_refuses_as_corrupt_read() {
-    let fixture = ProcFixture::new();
-    std::fs::write(fixture.directory.path().join("maps"), b"").unwrap();
-    let proc =
-        crate::process::ProcPin::test_open_at(&fixture.pin, fixture.directory.path()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    assert_eq!(
-        read_confirmed_ranges_with(
-            &proc,
-            &[fixture.key],
-            fixture.identity,
-            deadline,
-            1024,
-            || {}
-        )
-        .err(),
-        Some(ImageQueryRefusal::Stream)
-    );
+    for (case, bytes) in [("zero-byte", b"" as &[u8]), ("blank-lines", b"\n\n")] {
+        let fixture = ProcFixture::new();
+        std::fs::write(fixture.directory.path().join("maps"), bytes).unwrap();
+        let proc =
+            crate::process::ProcPin::test_open_at(&fixture.pin, fixture.directory.path()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert_eq!(
+            read_confirmed_ranges_with(
+                &proc,
+                &[fixture.key],
+                fixture.identity,
+                deadline,
+                1024,
+                || {}
+            )
+            .err(),
+            Some(ImageQueryRefusal::Stream),
+            "{case} maps listing refuses"
+        );
+    }
 }

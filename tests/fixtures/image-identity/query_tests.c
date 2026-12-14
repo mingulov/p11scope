@@ -393,15 +393,16 @@ int main(int argc, char **argv)
     reset(); assert(p11_image_entry(77, 1, 0)); deadline_after_write = 1; query();
     assert(writes == 1 && rows[0].status == IMG_ROW_READY && control.failed);
     /* Trip causes: visits/deadline exhaustion records its own cause
-     * for a per-item retry; a malformed control block stays generic. */
+     * for a per-item retry; a malformed control block stays generic.
+     * The literal pins fix the ABI values the host mirror shares. */
     reset(); assert(p11_image_entry(77, 1, 0)); control.visit_limit = 1; query();
-    assert(control.failed == IMG_FAIL_VISITS);
+    assert(control.failed == IMG_FAIL_VISITS && control.failed == 2);
     reset(); assert(p11_image_entry(77, 1, 0)); now = 100; query();
-    assert(control.failed == IMG_FAIL_DEADLINE);
+    assert(control.failed == IMG_FAIL_DEADLINE && control.failed == 3);
     reset(); assert(p11_image_entry(77, 1, 0)); deadline_after_write = 1; query();
-    assert(control.failed == IMG_FAIL_DEADLINE);
+    assert(control.failed == IMG_FAIL_DEADLINE && control.failed == 3);
     reset(); assert(p11_image_entry(77, 1, 0)); control.count = 0; query();
-    assert(control.failed == IMG_FAIL_GENERIC);
+    assert(control.failed == IMG_FAIL_GENERIC && control.failed == 1);
     reset(); assert(p11_image_entry(77, 1, 0)); storage_busy = 1; query();
     assert(control.failed == IMG_FAIL_GENERIC);
     reset(); assert(p11_image_entry(77, 1, 0)); write_fail_at = 0; query();

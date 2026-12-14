@@ -1021,9 +1021,19 @@ int p11_bank_query_cover(struct bank_iter_task *ctx)
     if (!ctl || !ctx || !ctx->meta || !ctx->meta->seq)
         return 0;
     if (!ctl->generation || !ctl->count || ctl->count > IMG_REQUEST_LIMIT ||
-        !ctl->visit_limit || ctl->visit_limit > IMG_VISIT_LIMIT || ctl->failed ||
-        ctl->visits >= ctl->visit_limit || bank_ktime() >= ctl->deadline_ns) {
-        *(volatile u64 *)&ctl->failed = 1;
+        !ctl->visit_limit || ctl->visit_limit > IMG_VISIT_LIMIT || ctl->failed) {
+        /* First cause wins, mirroring p11_image_query. */
+        if (!ctl->failed)
+            *(volatile u64 *)&ctl->failed = IMG_FAIL_GENERIC;
+        return 1;
+    }
+    /* Budget trips record their own cause, as in p11_image_query. */
+    if (ctl->visits >= ctl->visit_limit) {
+        *(volatile u64 *)&ctl->failed = IMG_FAIL_VISITS;
+        return 1;
+    }
+    if (bank_ktime() >= ctl->deadline_ns) {
+        *(volatile u64 *)&ctl->failed = IMG_FAIL_DEADLINE;
         return 1;
     }
     /* Shared control cell: the increment is atomic, never a plain
@@ -1039,7 +1049,7 @@ int p11_bank_query_cover(struct bank_iter_task *ctx)
         struct image_query_row end;
 
         if (ctl->emitted != ctl->count) {
-            *(volatile u64 *)&ctl->failed = 1;
+            *(volatile u64 *)&ctl->failed = IMG_FAIL_GENERIC;
             return 1;
         }
         end.generation = ctl->generation;
@@ -1049,7 +1059,7 @@ int p11_bank_query_cover(struct bank_iter_task *ctx)
         end.slot = (u32)ctl->count;
         end.status = IMG_ROW_END;
         if (bank_seq_write(ctx->meta->seq, &end, sizeof(end)))
-            *(volatile u64 *)&ctl->failed = 1;
+            *(volatile u64 *)&ctl->failed = IMG_FAIL_GENERIC;
         return 0;
     }
     leader = task->group_leader;
@@ -1135,7 +1145,7 @@ int p11_bank_query_cover(struct bank_iter_task *ctx)
             }
         }
         if (bank_seq_write(ctx->meta->seq, &row, sizeof(row))) {
-            *(volatile u64 *)&ctl->failed = 1;
+            *(volatile u64 *)&ctl->failed = IMG_FAIL_GENERIC;
             return 1;
         }
         /* Shared control cell: the increment is atomic, never a plain

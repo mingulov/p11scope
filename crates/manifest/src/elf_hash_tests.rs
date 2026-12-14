@@ -641,3 +641,21 @@ fn chain_walks_share_one_step_account() {
         None
     );
 }
+
+#[test]
+fn resumed_account_carries_the_prior_spend_and_names_exhaustion() {
+    // A fallback proof resumes the declined proof's account: the
+    // steps already spent stay spent, and a refused spend names
+    // itself so the gap can say exhaustion instead of borrowing
+    // the disagreement text.
+    let cap = MAX_HASH_CHAIN_SYMBOLS as u64;
+    let mut resumed = HashWorkBudget::resumed(cap - 1, 40);
+    assert!(!resumed.exhausted());
+    assert_eq!(resumed.bytes_moved(), 40);
+    assert!(resumed.spend_step(), "one step remains");
+    assert!(!resumed.spend_step(), "the resumed account is spent");
+    assert!(resumed.exhausted(), "the refused spend names exhaustion");
+    let spent = HashWorkBudget::resumed(cap, 0);
+    assert!(spent.exhausted(), "a fully spent account resumes exhausted");
+    assert_eq!(spent.steps_spent(), cap);
+}

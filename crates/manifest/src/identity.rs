@@ -638,8 +638,7 @@ pub fn inspect_file_with_reader_bounded(
             // skipped outright past a failed agreement, exactly
             // like the scattered arm.
             let resolved = found.is_empty()
-                || (agree
-                    && found_exports_resolve_within_prefix(&data, &found, &mut hash_budget));
+                || (agree && found_exports_resolve_within_prefix(&data, &found, &mut hash_budget));
             let exports_authoritative = agree && !walk.witness_fault && !uncovered && resolved;
             let retained = data.len() as u64;
             let identity = if complete {
@@ -693,7 +692,8 @@ pub fn inspect_file_with_reader_bounded(
             }
             // The scattered fallback shares the prefix proof's
             // per-open account: one allowance per open, never two.
-            let shared = HashWorkBudget::resumed(hash_budget.steps_spent(), hash_budget.bytes_moved());
+            let shared =
+                HashWorkBudget::resumed(hash_budget.steps_spent(), hash_budget.bytes_moved());
             Ok(finish_with_scattered(
                 file, reader, wanted, file_len, prefix, shared,
             ))

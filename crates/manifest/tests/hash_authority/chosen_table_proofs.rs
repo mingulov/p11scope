@@ -515,7 +515,11 @@ fn mixed_twin_decoy(dir: &Path) -> PathBuf {
     let original = std::fs::read(&provider).unwrap();
     let func_at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the FUNC twin");
     let twin_at = dynsym_entry_at(&original, "NSC_GetFunctionList").expect("the second entry");
-    assert_eq!(original[func_at + 4] & 0xf, 2, "the fixture FUNC is STT_FUNC");
+    assert_eq!(
+        original[func_at + 4] & 0xf,
+        2,
+        "the fixture FUNC is STT_FUNC"
+    );
     let mut patched = original.clone();
     patched[twin_at..twin_at + 4].copy_from_slice(&original[func_at..func_at + 4]);
     patched[twin_at + 4] = 0x16; // STB_GLOBAL | STT_TLS
@@ -553,13 +557,9 @@ fn counted_twin_does_not_suppress_uncovered_twin_scattered() {
     let path = mixed_twin_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded = inspect_scattered_with_reader(
-        &file,
-        plain_reader(),
-        &["C_GetFunctionList"],
-        file_len,
-    )
-    .unwrap();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
+            .unwrap();
     assert_eq!(bounded.inspected.exports.len(), 1, "the Count twin lists");
     assert!(
         !bounded.exports_authoritative,
@@ -623,13 +623,9 @@ fn gnu_hash_section_past_eof_doubts_scattered() {
     std::fs::write(&path, &patched).unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded = inspect_scattered_with_reader(
-        &file,
-        plain_reader(),
-        &["C_GetFunctionList"],
-        file_len,
-    )
-    .unwrap();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
+            .unwrap();
     assert!(
         !bounded.exports_authoritative,
         "a hash span past end of file doubts, never an authoritative answer"
@@ -652,8 +648,8 @@ fn empty_find_resolved_is_vacuous_on_both_arms() {
     let path = dir_join(&d, "count-mismatch.so");
     std::fs::write(&path, &patched).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let bounded = inspect_file_with_reader_bounded(&file, plain_reader(), &["NoSuchSymbol"])
-        .unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["NoSuchSymbol"]).unwrap();
     assert!(
         bounded.resolved,
         "an empty find resolves vacuously, like the scattered arm"
@@ -665,8 +661,7 @@ fn empty_find_resolved_is_vacuous_on_both_arms() {
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
     let scattered =
-        inspect_scattered_with_reader(&file, plain_reader(), &["NoSuchSymbol"], file_len)
-            .unwrap();
+        inspect_scattered_with_reader(&file, plain_reader(), &["NoSuchSymbol"], file_len).unwrap();
     assert!(scattered.resolved, "the scattered arm says the same");
     assert!(!scattered.exports_authoritative);
 }

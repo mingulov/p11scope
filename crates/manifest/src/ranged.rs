@@ -814,12 +814,7 @@ pub(crate) fn fetch_ranged_elf_with_proof(
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
 ) -> Result<RangedProof, String> {
-    fetch_ranged_elf_with_proof_budget(
-        file,
-        reader,
-        wanted,
-        &mut HashWorkBudget::per_open(),
-    )
+    fetch_ranged_elf_with_proof_budget(file, reader, wanted, &mut HashWorkBudget::per_open())
 }
 
 /// [`fetch_ranged_elf_with_proof`] over a caller-owned account: a

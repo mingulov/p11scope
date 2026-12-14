@@ -15,8 +15,8 @@ use crate::elf_hash::HashWorkBudget;
 use crate::elf_snapshot::classified_validated_object;
 use crate::elf_tables::{
     elf_header_layout, intersect_raw_metadata_ranges, merge_raw_metadata_ranges,
-    parse_raw_scan_shdrs, raw_scan_spans_within,
-    raw_scan_spans_within_prefix, subtract_raw_zero_fill_projections,
+    parse_raw_scan_shdrs, raw_scan_spans_within, raw_scan_spans_within_prefix,
+    subtract_raw_zero_fill_projections,
 };
 use crate::io_capped::loop_read_capped_at;
 use object::elf;
@@ -655,12 +655,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         retention,
     )? {
         crate::identity::CappedRead::Complete { data, .. } => {
-            raw_scan_facts_from_bytes_with_names_budget(
-                &data,
-                wanted,
-                None,
-                &mut hash_budget,
-            )
+            raw_scan_facts_from_bytes_with_names_budget(&data, wanted, None, &mut hash_budget)
         }
         crate::identity::CappedRead::OverCap { prefix } => {
             // Tables past the retention decline — unless every table

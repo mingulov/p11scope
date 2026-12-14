@@ -756,10 +756,9 @@ fn needed_libraries_loader_view(
                 return Ok(None);
             };
             let invalid_table = "invalid ELF dynamic table".to_string();
-            let (Ok(dyn_off), Ok(dyn_filesz)) = (
-                usize::try_from(dyn_off),
-                usize::try_from(dyn_filesz),
-            ) else {
+            let (Ok(dyn_off), Ok(dyn_filesz)) =
+                (usize::try_from(dyn_off), usize::try_from(dyn_filesz))
+            else {
                 return Err(invalid_table);
             };
             let Some(dynamic_end) = dyn_off.checked_add(dyn_filesz) else {
@@ -774,15 +773,13 @@ fn needed_libraries_loader_view(
                         .to_string(),
                 );
             };
-            let Some(strtab_off) =
-                crate::elf_agreement::translate_load_addr(&loads, tags.strtab)
+            let Some(strtab_off) = crate::elf_agreement::translate_load_addr(&loads, tags.strtab)
             else {
                 return Err("invalid DT_NEEDED string".to_string());
             };
-            let (Ok(strtab_off), Ok(strsz)) = (
-                usize::try_from(strtab_off),
-                usize::try_from(tags.strsz),
-            ) else {
+            let (Ok(strtab_off), Ok(strsz)) =
+                (usize::try_from(strtab_off), usize::try_from(tags.strsz))
+            else {
                 return Err("invalid DT_NEEDED string".to_string());
             };
             let Some(strings_end) = strtab_off.checked_add(strsz) else {
@@ -820,9 +817,7 @@ fn needed_libraries_loader_view(
                     continue;
                 }
                 if needed.len() >= MAX_DT_NEEDED_ENTRIES {
-                    return Err(format!(
-                        "DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"
-                    ));
+                    return Err(format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"));
                 }
                 let Ok(at) = usize::try_from(value) else {
                     return Err("invalid DT_NEEDED string".to_string());

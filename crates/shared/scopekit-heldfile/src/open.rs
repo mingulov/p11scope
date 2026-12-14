@@ -1,0 +1,300 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//!
+//! Safe opens of regular files, ported from the in-tree `open_regular` and
+//! `open_object`: pin the pathname with `O_PATH` (never invoking
+//! device/FIFO open semantics), verify the pinned inode is regular, then
+//! obtain a readable descriptor for that same inode through
+//! `/proc/self/fd`. Normal symlinks keep working: the pin follows them once,
+//! and everything after addresses the pinned inode, never the pathname.
+
+use std::fmt::{Display, Formatter};
+use std::os::fd::AsRawFd as _;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
+
+/// Where an [`open_regular`]/[`open_object`] refusal happened. Every
+/// production decision the in-tree callers make (handle-exhaustion waits
+/// via the errno, gone-vs-missing classification) is expressible from
+/// this kind plus [`OpenError::errno`]; no caller parses reason text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenKind {
+    /// The initial pathname open failed.
+    Open,
+    /// `fstat` on the pinned or reopened descriptor failed.
+    Metadata,
+    /// The pinned inode is not a regular file. A type refusal: carries no
+    /// errno and never classifies as exhaustion.
+    NotRegular,
+    /// Reopening the pinned descriptor readably failed.
+    PinnedReopen,
+}
+
+/// A typed [`open_regular`]/[`open_object`] refusal: the refusal kind, the
+/// open(2)-family errno when the failure came from a syscall, and the
+/// historical reason text, byte-identical to the `String` the in-tree
+/// functions report for the same failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenError {
+    kind: OpenKind,
+    reason: String,
+    errno: Option<i32>,
+}
+
+impl OpenError {
+    /// Where the open was refused.
+    pub fn kind(&self) -> OpenKind {
+        self.kind
+    }
+
+    /// The historical reason text, byte-identical to the in-tree `String`
+    /// for the same failure.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// The open(2)-family errno when the failure came from opening or
+    /// stating; `None` for the `NotRegular` type refusal.
+    pub fn errno(&self) -> Option<i32> {
+        self.errno
+    }
+}
+
+impl Display for OpenError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+/// Pins the pathname without invoking device/FIFO open semantics, verifies
+/// the pinned inode is regular, then obtains a readable descriptor for that
+/// same inode. Normal symlinks remain supported safely.
+///
+/// Refusals (reasons byte-identical to the in-tree `open_regular`):
+/// `Open` (`open failed: …`, errno kept), `Metadata` (`metadata failed:
+/// …`, errno kept), `NotRegular` (`not a regular file`, no errno),
+/// `PinnedReopen` (`opening pinned regular file failed: …`, errno kept).
+pub fn open_regular(path: &Path) -> Result<std::fs::File, crate::HeldError> {
+    let pinned = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|error| {
+            open_error(
+                OpenKind::Open,
+                format!("open failed: {error}"),
+                error.raw_os_error(),
+            )
+        })?;
+    let metadata = pinned.metadata().map_err(|error| {
+        open_error(
+            OpenKind::Metadata,
+            format!("metadata failed: {error}"),
+            error.raw_os_error(),
+        )
+    })?;
+    if !metadata.file_type().is_file() {
+        return Err(open_error(OpenKind::NotRegular, "not a regular file".into(), None).into());
+    }
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        .map_err(|error| {
+            open_error(
+                OpenKind::PinnedReopen,
+                format!("opening pinned regular file failed: {error}"),
+                error.raw_os_error(),
+            )
+            .into()
+        })
+}
+
+/// [`open_regular`] plus a metadata read on the reopened descriptor: the
+/// same extra `fstat` the in-tree `open_object` performs, with its reason
+/// (`metadata failed: …`) and errno.
+pub fn open_object(path: &Path) -> Result<std::fs::File, crate::HeldError> {
+    let file = open_regular(path)?;
+    file.metadata().map_err(|error| {
+        crate::HeldError::from(open_error(
+            OpenKind::Metadata,
+            format!("metadata failed: {error}"),
+            error.raw_os_error(),
+        ))
+    })?;
+    Ok(file)
+}
+
+fn open_error(kind: OpenKind, reason: String, errno: Option<i32>) -> OpenError {
+    OpenError {
+        kind,
+        reason,
+        errno,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The repo's `TMPDIR` lane override applies through the process temp
+    /// dir, so fixtures land on the lane's disk filesystem.
+    fn lane_tempdir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scopekit-heldfile-open-{}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn missing_path_refuses_open_with_its_errno() {
+        let missing = Path::new("/private/definitely-missing-scopekit-heldfile.so");
+        let error = open_object(missing).unwrap_err();
+        assert_eq!(
+            error.reason(),
+            &format!("open failed: {}", {
+                let io = std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
+                    .open(missing)
+                    .unwrap_err();
+                io.to_string()
+            })
+        );
+        assert_eq!(error.errno(), Some(libc::ENOENT));
+        assert!(matches!(
+            error,
+            crate::HeldError::Open(OpenError {
+                kind: OpenKind::Open,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn directory_refuses_not_regular_without_errno() {
+        for error in [
+            open_object(&std::env::temp_dir()).unwrap_err(),
+            open_regular(&std::env::temp_dir()).unwrap_err(),
+        ] {
+            assert_eq!(error.reason(), "not a regular file");
+            assert_eq!(error.errno(), None);
+            assert!(matches!(
+                error,
+                crate::HeldError::Open(OpenError {
+                    kind: OpenKind::NotRegular,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn regular_file_opens_readable_with_cloexec() {
+        use std::os::fd::AsRawFd as _;
+
+        let dir = lane_tempdir("regular");
+        let path = dir.join("plain.txt");
+        std::fs::write(&path, b"held bytes").unwrap();
+        for file in [open_object(&path).unwrap(), open_regular(&path).unwrap()] {
+            let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFD) };
+            assert_ne!(flags, -1);
+            assert_ne!(
+                flags & libc::FD_CLOEXEC,
+                0,
+                "the held fd must stay close-on-exec"
+            );
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut &file, &mut text).unwrap();
+            assert_eq!(text, "held bytes");
+        }
+    }
+
+    #[test]
+    fn symlink_to_regular_opens_the_target_inode() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = lane_tempdir("symlink");
+        let target = dir.join("target.txt");
+        std::fs::write(&target, b"target").unwrap();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let file = open_regular(&link).unwrap();
+        assert_eq!(
+            file.metadata().unwrap().ino(),
+            std::fs::metadata(&target).unwrap().ino()
+        );
+    }
+
+    #[test]
+    fn symlink_to_directory_refuses_not_regular() {
+        let dir = lane_tempdir("symlink-dir");
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert_eq!(
+            open_regular(&link).unwrap_err().reason(),
+            "not a regular file"
+        );
+    }
+
+    #[test]
+    fn dangling_symlink_refuses_open_with_enoent() {
+        let dir = lane_tempdir("dangling");
+        let link = dir.join("dangling");
+        std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
+        let error = open_regular(&link).unwrap_err();
+        assert_eq!(error.errno(), Some(libc::ENOENT));
+        assert!(
+            error.reason().starts_with("open failed: "),
+            "{}",
+            error.reason()
+        );
+    }
+
+    #[test]
+    fn fifo_refuses_not_regular_without_blocking() {
+        let dir = lane_tempdir("fifo");
+        let fifo = dir.join("pipe");
+        assert_eq!(
+            unsafe {
+                libc::mkfifo(
+                    std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes())
+                        .unwrap()
+                        .as_ptr(),
+                    0o644,
+                )
+            },
+            0
+        );
+        // An O_PATH pin never blocks on a writerless FIFO; the type check
+        // then refuses it. A plain open would hang here instead.
+        assert_eq!(
+            open_regular(&fifo).unwrap_err().reason(),
+            "not a regular file"
+        );
+    }
+
+    #[test]
+    fn display_renders_the_reason() {
+        let error = open_object(Path::new(
+            "/private/definitely-missing-scopekit-heldfile.so",
+        ))
+        .unwrap_err();
+        assert_eq!(format!("{error}"), error.reason());
+        assert_eq!(
+            format!(
+                "{}",
+                crate::HeldError::from(open_error(
+                    OpenKind::Metadata,
+                    "metadata failed: stale".into(),
+                    Some(libc::ESTALE),
+                ))
+            ),
+            "metadata failed: stale"
+        );
+    }
+}

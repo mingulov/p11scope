@@ -1,0 +1,102 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//!
+//! Held regular files: safe opens, bounded positional reads, content hashes.
+//!
+//! This crate owns one job: opening a regular file safely (an `O_PATH` pin,
+//! a regular-file check, then a readable reopen of that same inode, so a
+//! FIFO never blocks the open and a pathname swap cannot mix two files in
+//! one read), reading a held descriptor back positionally in bounded
+//! chunks, and hashing exactly the bytes read. It never maps the file and
+//! never follows a pathname twice.
+//!
+//! The logic is ported from `p11scope-manifest`'s `identity` module
+//! (`open_object`, `open_regular`, the whole-file read core and `hex`) at
+//! v0.7.2: same bounds, same refusals, same streaming shape. The differences
+//! are the ones the modularization design requires of every shared crate:
+//! typed errors instead of `Result<_, String>`, no PKCS#11 or manifest
+//! vocabulary, and no dependency beyond `std`, `libc` and `sha2`.
+//!
+//! Two deliberate non-ports, both decided by the design's crate map:
+//!
+//! * The `open_object` / `open_object_errno` split collapses: the in-tree
+//!   pair exists because a `String` cannot carry an errno, while
+//!   [`HeldError`] always does ([`HeldError::errno`]). Every `open_object`
+//!   and `open_object_errno` caller is served by [`open_object`], every
+//!   `open_regular` and `open_regular_errno` caller by [`open_regular`].
+//! * `inspect_file*` composes this crate's bytes-plus-digest with ELF
+//!   classification, which belongs to `scopekit-elf`. That composition
+//!   stays in `p11scope-manifest` until the switchover; see `CALLERS.md`.
+//!
+//! Charging stays with the caller, as today: the read functions take the
+//! caller's reader closure (`FnMut(&File, &mut [u8], u64) ->
+//! io::Result<usize>`), which enforces its own time/progress budget and
+//! reports read failures. The pin-before/after discipline around the read
+//! stays with the caller too. (A `scopekit-credit` permit parameter is the
+//! switchover's mechanical follow-up once that crate lands; the reader seam
+//! keeps its shape.)
+
+pub mod budget;
+pub mod hash;
+pub mod open;
+pub mod read;
+
+pub use budget::{ProbeBudget, UnboundedProbeBudget};
+pub use hash::hex;
+pub use open::{OpenError, OpenKind, open_object, open_regular};
+pub use read::{READ_CHUNK_BYTES, ReadError, ReadKind, read_object_bytes, read_object_bytes_with};
+
+use std::fmt::{Display, Formatter};
+
+/// Every refusal this crate reports: an open refusal or a read refusal.
+/// `Display` renders the historical reason text, byte-identical to the
+/// `String` the in-tree functions report for the same failure, so log
+/// output and gap text survive the switchover unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldError {
+    /// An [`open_regular`]/[`open_object`] refusal.
+    Open(OpenError),
+    /// A [`read_object_bytes`]/[`read_object_bytes_with`] refusal.
+    Read(ReadError),
+}
+
+impl HeldError {
+    /// The historical reason text, byte-identical to the in-tree `String`
+    /// for the same failure.
+    pub fn reason(&self) -> &str {
+        match self {
+            HeldError::Open(error) => error.reason(),
+            HeldError::Read(error) => error.reason(),
+        }
+    }
+
+    /// The open(2)-family errno when the failure came from a syscall.
+    /// Type refusals (`NotRegular`, `LengthOverflow`, `ShortRead`) carry
+    /// none and never classify as exhaustion, exactly as today.
+    pub fn errno(&self) -> Option<i32> {
+        match self {
+            HeldError::Open(error) => error.errno(),
+            HeldError::Read(_) => None,
+        }
+    }
+}
+
+impl Display for HeldError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for HeldError {}
+
+impl From<OpenError> for HeldError {
+    fn from(error: OpenError) -> Self {
+        HeldError::Open(error)
+    }
+}
+
+impl From<ReadError> for HeldError {
+    fn from(error: ReadError) -> Self {
+        HeldError::Read(error)
+    }
+}

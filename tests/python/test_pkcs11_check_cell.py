@@ -1312,7 +1312,7 @@ class TransientVerdictTests(unittest.TestCase):
             result = self.run_compare(cell)
             self.assertEqual(result.returncode, 1,
                              result.stdout + result.stderr)
-            self.assertIn("pause_partial",
+            self.assertIn("pause fields are missing",
                           self.manifest_row(cell)["detail"])
 
     def test_pause_partial_counter_without_cause_is_refused(self):

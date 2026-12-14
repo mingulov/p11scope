@@ -528,6 +528,11 @@ def accepted_pause_partial(want_obs, got_obs, records):
     partial = records["pause_partial"]
     if partial is None or partial < 1:
         return False
+    if records["pause_unavailable"] != 0:
+        # The pin carries no pause_unavailable cause, so any
+        # unavailable attempt is a different shape than the
+        # characterized drift (and its counter demands its cause).
+        return False
     if records["pause"] != "partial":
         return False
     if records["pause_attempts"] != (
@@ -574,28 +579,31 @@ def judged_terminal_records(observed):
             "evidence.semantic_capture_failures is not a count")
         return records
     records["semantic_capture_failures"] = counter
-    # The typed pause lattice, when the evidence carries it: all
-    # five fields together or none (the pinned test fixtures carry
-    # none; shipped evidence always carries all five). A partial
-    # or mistyped pause record is malformed, never dropped.
+    # The typed pause lattice: all five fields are required.
+    # Shipped v3 evidence always carries them (the producer renders
+    # the full live-evidence set; see LIVE_EVIDENCE_FIELDS in
+    # render.rs), so absence is malformed, never a tolerated empty
+    # record. A partial or mistyped pause record is malformed too,
+    # never dropped.
     pause_fields = ("pause", "pause_attempts", "pause_confirmed",
                     "pause_partial", "pause_unavailable")
     present = [name for name in pause_fields if name in evidence]
-    if present and len(present) != len(pause_fields):
-        records["malformed"] = "evidence pause fields are incomplete"
+    if len(present) != len(pause_fields):
+        records["malformed"] = (
+            "evidence pause fields are missing" if not present else
+            "evidence pause fields are incomplete")
         return records
-    if present:
-        if evidence["pause"] not in ("none", "sigstop", "partial"):
-            records["malformed"] = "evidence.pause is not a pause state"
+    if evidence["pause"] not in ("none", "sigstop", "partial"):
+        records["malformed"] = "evidence.pause is not a pause state"
+        return records
+    for name in pause_fields[1:]:
+        value = evidence[name]
+        if (not isinstance(value, int) or isinstance(value, bool)
+                or value < 0):
+            records["malformed"] = f"evidence.{name} is not a count"
             return records
-        for name in pause_fields[1:]:
-            value = evidence[name]
-            if (not isinstance(value, int) or isinstance(value, bool)
-                    or value < 0):
-                records["malformed"] = f"evidence.{name} is not a count"
-                return records
-            records[name] = value
-        records["pause"] = evidence["pause"]
+        records[name] = value
+    records["pause"] = evidence["pause"]
     classes = evidence.get("gap_classes")
     if not isinstance(classes, dict):
         records["malformed"] = "gap_classes is not an object"
@@ -695,6 +703,41 @@ def terminal_verdict_check(observed, mode, leg):
     got_detail = records["verdict_detail"]
     got_causes = records["gap_causes"]
     pairs = [(row["name"], row["reason"]) for row in records["skipped"]]
+    # The pause lattice and its cause implications are shape, not
+    # value: they judge in every mode, before the full-mode
+    # UNVERIFIED return, because full legs compare no values but
+    # still refuse internally contradictory evidence. The lattice
+    # is the producer's derivation (none iff no attempts, sigstop
+    # iff attempts>0 with no partial/unavailable, partial
+    # otherwise; counters add up), and each pause cause is present
+    # iff its counter is positive (render.rs emits both pairs).
+    if records["pause"] is not None:
+        attempts = records["pause_attempts"]
+        partial = records["pause_partial"]
+        unavailable = records["pause_unavailable"]
+        lattice = ("none" if attempts == 0 else
+                   "sigstop" if partial == 0 and unavailable == 0
+                   else "partial")
+        if records["pause"] != lattice or attempts != (
+                records["pause_confirmed"] + partial + unavailable):
+            return False, (
+                f"evidence pause counters do not form the "
+                f"{records['pause']!r} lattice (attempts={attempts} "
+                f"confirmed={records['pause_confirmed']} "
+                f"partial={partial} unavailable={unavailable})")
+        obs_causes = got_causes["observation"]
+        for cause, counter in (("pause_partial", partial),
+                               ("pause_unavailable", unavailable)):
+            if (cause in obs_causes) == (counter > 0):
+                continue
+            if cause in obs_causes:
+                return False, (
+                    f"gap_classes.observation.causes names {cause} "
+                    f"but evidence.{cause} is {counter} "
+                    f"(cause iff counter)")
+            return False, (
+                f"evidence.{cause} is {counter} without the {cause} "
+                f"cause (cause iff counter)")
     if mode in UNVERIFIED_MODES:
         if got_complete not in COMPLETENESS_VALUES:
             return False, (
@@ -727,25 +770,6 @@ def terminal_verdict_check(observed, mode, leg):
         return False, (
             f"gap_classes.attribution.causes: want {want}, "
             f"got {got_causes['attribution']}")
-    # The pause lattice, when the typed record is present, must be
-    # internally consistent (the producer's derivation: none iff no
-    # attempts, sigstop iff attempts>0 with no partial/unavailable,
-    # partial otherwise; counters add up). An inconsistent lattice
-    # refuses even when the causes match the pin.
-    if records["pause"] is not None:
-        attempts = records["pause_attempts"]
-        partial = records["pause_partial"]
-        unavailable = records["pause_unavailable"]
-        lattice = ("none" if attempts == 0 else
-                   "sigstop" if partial == 0 and unavailable == 0
-                   else "partial")
-        if records["pause"] != lattice or attempts != (
-                records["pause_confirmed"] + partial + unavailable):
-            return False, (
-                f"evidence pause counters do not form the "
-                f"{records['pause']!r} lattice (attempts={attempts} "
-                f"confirmed={records['pause_confirmed']} "
-                f"partial={partial} unavailable={unavailable})")
     # The observation term judges the real invariant, not absolute
     # absence of the pause disclosure. A partly confirmed pause
     # (pause_partial) varies run to run on identical binaries under
@@ -753,16 +777,13 @@ def terminal_verdict_check(observed, mode, leg):
     # exactly the pinned causes plus that one cause, proven by the
     # typed pause lattice (:func:`accepted_pause_partial`). Recall
     # is gated separately in the same row, so the accept never
-    # excuses a missed call. A pause_partial counter with no cause
-    # contradicts the producer (cause iff counter) and refuses.
+    # excuses a missed call. (Cause-iff-counter for both pause
+    # counters was already judged above, in every mode.)
     want_obs = sorted(want_causes["observation"])
     got_obs = got_causes["observation"]
     pause_accepted = False
     if got_obs == want_obs:
-        if records["pause_partial"] not in (None, 0):
-            return False, (
-                f"evidence.pause_partial is {records['pause_partial']} "
-                f"without the pause_partial cause (cause iff counter)")
+        pass
     elif accepted_pause_partial(want_obs, got_obs, records):
         pause_accepted = True
     else:
@@ -770,14 +791,16 @@ def terminal_verdict_check(observed, mode, leg):
             f"gap_classes.observation.causes: want {want_obs}, "
             f"got {got_obs}")
     # The semantics term judges the real invariant, not absolute
-    # absence. A transient single-detail loss is honest product
-    # behavior: every call observed (recall is gated separately),
-    # every table identical, the loss named and counted exactly once.
-    # The gate accepts exactly that shape -- pinned empty causes with
-    # a zero count, or the single cause with a count of one -- and
-    # refuses every other combination, including a count with no
-    # cause and a cause with any other count (the producer names the
-    # cause iff the counter is positive).
+    # absence. Measured on identical binaries: a transient
+    # single-detail loss recurs with recall exact, every table
+    # identical and the counter exactly one, while the positive
+    # increment path behind it is not yet identified; the accept
+    # is provisional pending that mechanism. The gate accepts
+    # exactly that shape -- pinned empty causes with a zero count,
+    # or the single cause with a count of one -- and refuses every
+    # other combination, including a count with no cause and a
+    # cause with any other count (the producer names the cause
+    # iff the counter is positive).
     want_sem = sorted(want_causes["semantics"])
     got_sem = got_causes["semantics"]
     counter = records["semantic_capture_failures"]

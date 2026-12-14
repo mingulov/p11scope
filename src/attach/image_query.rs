@@ -96,7 +96,13 @@ pub(crate) fn absence_query_storage_bytes(
     // One-image query: old request-map keys (<=QUERY_LIMIT), one requested
     // cookie, an image+END stream, and one image B-tree node. Proc stat and
     // ftrace sysctl are kernel records within a page, including grow overlap.
-    let native = growth::<u64>(QUERY_LIMIT)?
+    // The conservative deadline also samples clock-origin comparability:
+    // two `read_link` path buffers and one `read_to_string` offsets text,
+    // each charged within a page including grow overlap.
+    let native = growth::<u8>(4096)?
+        .checked_add(growth::<u8>(4096)?)?
+        .checked_add(growth::<u8>(4096)?)?
+        .checked_add(growth::<u64>(QUERY_LIMIT)?)?
         .checked_add(growth::<u64>(1)?)?
         .checked_add(growth::<u8>(2 * ROW_LEN)?)?
         .checked_add(tree_node::<u64, ImageIdentity>()?)?
@@ -312,19 +318,29 @@ impl ImageQueryOwner {
 /// are validated here: a failed run's visit/emitted counters are
 /// partial by construction.
 fn read_error_refusal(ebpf: &aya::Ebpf, control: &QueryControl) -> ImageQueryRefusal {
-    match recorded_trip_cause(ebpf, control) {
-        Some(cause) => trip_cause_refusal(cause),
-        None => ImageQueryRefusal::Stream,
-    }
+    trip_refusal_for(recorded_control(ebpf).as_ref(), control)
 }
 
-/// The failure cause the kernel recorded for this run, once the
-/// echoes prove the block is this run's completion.
-fn recorded_trip_cause(ebpf: &aya::Ebpf, control: &QueryControl) -> Option<u64> {
+/// The control block's current contents, when it can be read at all.
+fn recorded_control(ebpf: &aya::Ebpf) -> Option<QueryControl> {
     let ctl: aya::maps::Array<_, QueryControl> =
         aya::maps::Array::try_from(ebpf.map("IMAGE_QUERY_CTL")?).ok()?;
-    let done = ctl.get(&0, 0).ok()?;
-    control_echoes_match(&done, control).then_some(done.failed)
+    ctl.get(&0, 0).ok()
+}
+
+/// One recorded completion to the refusal its trip cause earns,
+/// shared by the mid-iteration read-error path and the terminal
+/// EOF path: echo-matching trips degrade per item, every other
+/// shape (unreadable, desynced, generic, unknown, clean) stays
+/// fail-closed Stream. Counters are never consulted here: a
+/// failed run's visit/emitted counters are partial by
+/// construction on every path (first query, bracket, END row and
+/// terminal callback alike).
+fn trip_refusal_for(done: Option<&QueryControl>, control: &QueryControl) -> ImageQueryRefusal {
+    match done {
+        Some(done) if control_echoes_match(done, control) => trip_cause_refusal(done.failed),
+        _ => ImageQueryRefusal::Stream,
+    }
 }
 
 pub(super) fn check_deadline(deadline: Instant) -> Result<(), ImageQueryRefusal> {
@@ -836,24 +852,32 @@ fn control_echoes_match(done: &QueryControl, control: &QueryControl) -> bool {
         && done.visit_limit == control.visit_limit
 }
 
-/// A completed control block to its refusal: echo or counter
-/// mismatch refuses Stream (fail-closed on desync); a recorded
-/// deadline/visit trip refuses Deadline (per item, counted, retried
-/// next pass); any other recorded failure refuses Stream.
+/// A completed control block to its refusal, in one precedence on
+/// every path: a desynced echo refuses Stream (fail-closed); a
+/// recorded failure then refuses through its trip cause
+/// (deadline/visit trips degrade per item, counted and retried
+/// next pass; generic and unknown stay Stream) BEFORE the
+/// clean-run counters are consulted, because a failed run's
+/// counters are partial by construction — a terminal-callback
+/// trip in particular (visits spent, no END row) must never be
+/// overridden into Stream by the counter guards. Only a clean
+/// (`failed == 0`) completion faces the counter checks.
 fn completed_query_refusal(
     done: &QueryControl,
     control: &QueryControl,
     pins: usize,
 ) -> Result<(), ImageQueryRefusal> {
-    if !control_echoes_match(done, control)
-        || done.emitted != pins as u64
+    if !control_echoes_match(done, control) {
+        return Err(ImageQueryRefusal::Stream);
+    }
+    if done.failed != 0 {
+        return Err(trip_refusal_for(Some(done), control));
+    }
+    if done.emitted != pins as u64
         || done.visits < pins as u64 + 1
         || done.visits > VISIT_LIMIT
     {
         return Err(ImageQueryRefusal::Stream);
-    }
-    if done.failed != 0 {
-        return Err(trip_cause_refusal(done.failed));
     }
     Ok(())
 }

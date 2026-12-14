@@ -7083,8 +7083,14 @@ fn empty_and_full_custody_confirm_identically() {
     };
     let mut empty = build(false);
     let mut full = build(true);
-    assert!(!empty.failed(), "empty custody failed on a deterministic census");
-    assert!(!full.failed(), "full custody failed on a deterministic census");
+    assert!(
+        !empty.failed(),
+        "empty custody failed on a deterministic census"
+    );
+    assert!(
+        !full.failed(),
+        "full custody failed on a deterministic census"
+    );
     assert!(empty.candidates.is_empty());
     assert_eq!(full.candidates.len(), 40);
     assert_eq!(empty.owner.examined_for_test().0, 0);

@@ -266,6 +266,18 @@ pub(super) struct CgroupAdmission {
     pub(super) closed_ns: Option<u64>,
 }
 
+impl TraceWorkTicket {
+    /// Remaining external-read allowance on the shared ticket state, for
+    /// tests that pin per-sample read costs. `None` without a ticket.
+    #[cfg(test)]
+    pub(crate) fn test_reads_remaining(&self) -> Option<u32> {
+        self.state
+            .as_ref()
+            .and_then(|state| state.lock().ok())
+            .map(|state| state.reads)
+    }
+}
+
 impl CgroupAdmission {
     pub(super) fn covers(self, hook_ts_ns: u64, pid: u32) -> bool {
         self.pid == pid

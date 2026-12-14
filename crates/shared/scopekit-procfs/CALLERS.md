@@ -148,7 +148,7 @@ the switch-over lane rules on each):
 | Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
 |------|--------|------|---------------|------------|---------|-------|
 
-| `src/attach/detailed_identity.rs:2544` | `birth` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/attach/detailed_identity/sample_sources.rs:53` | `drain_birth` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
 | `src/attach/inventory/capture.rs:1941` | `read_leader_stat` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
 | `src/attach/inventory/capture.rs:1985` | `poll_custody_with` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING |
 | `src/attach/inventory/capture.rs:2019` | `<top>` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING |
@@ -817,10 +817,10 @@ owning lane with a reason.
 | `src/attach/counter_banks/budgets.rs:466` | `read_fd_snapshot` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
 | `src/attach/counter_banks/budgets.rs:474` | `read_fd_snapshot` | `call:read_dir:literal` | hostenv fd-count copy collapses to the hostenv lane | - | OUT |  |
 | `src/attach/counter_banks/io.rs:581` | `validate_maps_for` | `call:unresolved:unknown` | ebpf map-metadata seam | - | OUT | injected `metadata` FnMut param (unresolved, rowed fail-closed); BPF map metadata, no /proc |
-| `src/attach/detailed_identity.rs:2500` | `stat` | `call:metadata:literal` | identity trace-proof exe identity via metered mechanism | - | OUT |  |
-| `src/attach/detailed_identity.rs:2513` | `link` | `call:libc-readlink:bound` | identity raw link read for trace-proof exe identity | - | OUT | NUL-safe path build |
-| `src/attach/detailed_identity.rs:2526` | `birth` | `call:File-open:literal` | identity trace-proof birth stat read | - | OUT |  |
-| `src/attach/detailed_identity.rs:2554` | `namespace` | `call:metadata:literal` | identity mountns identity numbering | - | OUT |  |
+| `src/attach/detailed_identity/sample_sources.rs:73` | `stat` | `call:metadata:literal` | identity trace-proof exe identity via metered mechanism | - | OUT |  |
+| `src/attach/detailed_identity/sample_sources.rs:86` | `link` | `call:libc-readlink:bound` | identity raw link read for trace-proof exe identity | - | OUT | NUL-safe path build |
+| `src/attach/detailed_identity/sample_sources.rs:98` | `birth` | `call:File-open:literal` | identity trace-proof birth stat read | - | OUT |  |
+| `src/attach/detailed_identity/sample_sources.rs:104` | `namespace` | `call:metadata:literal` | identity mountns identity numbering | - | OUT |  |
 | `src/attach/host_btf.rs:124` | `read_btf` | `call:read:unknown` | ebpf BTF object read (aya::BtfError domain) | - | OUT |  |
 | `src/attach/identity_iter/iter_sys.rs:189` | `bpf` | `call:libc-syscall-bpf:unknown` | ebpf raw bpf() wrapper over runtime command | - | OUT |  |
 | `src/attach/identity_iter/iter_sys.rs:220` | `encode_tid_selector` | `call:libc-syscall-tgkill:unknown` | product thread signal delivery, no file contact | - | OUT |  |
@@ -908,7 +908,10 @@ owning lane with a reason.
 | `src/attach/instance.rs:795` | `start_with_failure_ownership` | `call:read_to_string:literal` | product host kernel version/config reads; hostenv candidacy | - | OUT |  |
 | `src/attach/instance.rs:866` | `audit` | `call:read_to_string:literal` | product host kernel version/config reads; hostenv candidacy | - | OUT |  |
 | `src/attach/instance.rs:907` | `audit_step` | `call:read_to_string:literal` | product host kernel version/config reads; hostenv candidacy | - | OUT |  |
-| `src/attach/inventory/callers.rs:458` | `bpf_map_batch_syscall` | `call:libc-syscall-bpf:unknown` | ebpf map batch ops over runtime command | - | OUT |  |
+| `src/attach/inventory/activation/owned_ids.rs:32` | `id_exists` | `call:libc-syscall-bpf:unknown` | ebpf ID-existence probe over owned-ID command (GET_NEXT_ID reads the registry, acquires no reference) | - | OUT |  |
+| `src/attach/inventory/activation/owned_ids.rs:224` | `inspect_links` | `call:metadata:unknown` | ebpf retained-ID link metadata via pin path | - | OUT |  |
+| `src/attach/inventory/activation/owned_ids.rs:281` | `inspect_links` | `call:opaque:unknown` | product owned-ID link inspection event JSON | - | OUT | serde_json::json! DSL; `metadata` reuses the :224 binding (dev/ino), never a fresh fs read (opaque) |
+| `src/attach/inventory/callers.rs:461` | `bpf_map_batch_syscall` | `call:libc-syscall-bpf:unknown` | ebpf map batch ops over runtime command | - | OUT |  |
 | `src/attach/inventory/capture.rs:1939` | `read_leader_stat` | `call:read_to_string:literal` | product stat text read stays std; state+flags+start parses switch (exact rows) | - | OUT |  |
 | `src/attach/inventory/capture.rs:274` | `fds_in_use` | `call:read_dir:literal` | hostenv fd-count copy collapses to the hostenv lane | - | OUT |  |
 | `src/attach/load.rs:1069` | `bpf_loop_prog_load` | `call:libc-syscall-bpf:unknown` | ebpf loop program load (BPF_PROG_LOAD) | - | OUT |  |

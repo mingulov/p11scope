@@ -1,9 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! RED controls for the native-C scanner: synthetic snippets,
-//! one per known evasion form. Split from `red.rs` (which keeps
-//! the Rust controls) at the size ratchet; the two files share
-//! no helpers.
+//! one per known evasion form.
 
 use super::allow::Allowlist;
 

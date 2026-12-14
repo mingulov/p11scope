@@ -2,20 +2,25 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Structural atomicity and start-map scrub contracts for the BPF programs.
 //!
-//! Design (fail closed): every MUTABLE access to a map value in
-//! `crates/ebpf` must be either the shared atomic counter path or an
-//! allowlisted non-counter write with a one-line reason; anything else
-//! fails. Rust is parsed with `syn` (full AST, taint from
-//! `get_ptr_mut`/`get_mut`, interprocedural edges into local callees and
-//! closures). Tainted values propagate only through an allowlist of
-//! accepted forms (source bindings, `Some`/`?`/`match` unwraps, call
-//! results, pure reads, read-method results); any re-binding, cast or
-//! method call outside the allowlist refuses, order-independently, so
-//! shadowing and same-name rebinding cannot launder. Native C goes
-//! through a small tokenizer plus a taint tracker over lookup results,
-//! aliases, helpers and store-shaped macros. There is no line-regex
-//! policy anywhere: split lines, parens, temps and decoy tokens cannot
-//! change the classification of an access.
+//! Two guarantees, kept apart on purpose:
+//!
+//! - **Confinement, not semantics.** [`confine`] is a lexical,
+//!   fail-closed check: a counted-map ident may be mentioned only in the
+//!   files of its exact allowlist (the scan is token-based, so comments
+//!   and string literals can neither hide nor create a mention), and
+//!   `#[path]`, include-family macros, `macro_rules!` naming a counted map
+//!   or `#[cfg]` in an allowlisted helper refuse unless pinned with a
+//!   one-line reason. It deliberately does not try to prove arbitrary Rust
+//!   semantics: that walker class was retired because it can always be
+//!   outflanked. Whether the counted helpers actually count atomically is
+//!   covered by the behavioural count pins below and the product count
+//!   tests.
+//! - **Behaviour.** Every MUTABLE access to a map value in `crates/ebpf`
+//!   must be either the shared atomic counter path or an allowlisted
+//!   non-counter write with a one-line reason; anything else fails. Native
+//!   C goes through a small tokenizer plus a taint tracker over lookup
+//!   results, aliases, helpers and store-shaped macros, and the counted
+//!   helpers are pinned statement by statement.
 //!
 //! Typed records (decided from, not described in prose):
 //! - `tests/bpf_atomic_sites.toml`: every classified access as
@@ -27,10 +32,10 @@
 //!
 //! The lane report renders its site tables from these files.
 //!
-//! Evasion controls live in [`red`]: one synthetic-snippet test per known
-//! evasion form (alias, helper, pointer-method, paren-deref, split-line,
-//! temp, compensating occurrence, macro store, member self-RMW). The
-//! mutation sweep replays the same forms as real tree mutants.
+//! Evasion controls: [`red_c`] holds one synthetic-snippet test per known
+//! native-C evasion form, [`counted_red`] pins the counted-construction
+//! refusals and [`confine`] pins the confinement refusals. Each control
+//! fails first if its rule goes blind.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -48,14 +53,7 @@ mod counted_bodies;
 mod counted_red;
 mod counted_tables;
 mod mention;
-mod mention_collect;
-mod red;
 mod red_c;
-mod rust_calls;
-mod rust_scan;
-mod rust_seam;
-mod rust_tables;
-mod rust_walk;
 mod scope;
 mod start_checks;
 mod start_records;

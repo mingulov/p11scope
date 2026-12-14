@@ -1,35 +1,18 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Counted-map mention confinement: any mention of a counted map
-//! identifier anywhere in the BPF crate outside the counted helper
-//! bodies (and the justified rows) is refused, whatever the syntax.
-//! Method call, UFCS, path, fn pointer, macro, cast, use-tree,
-//! const initializer, cross-file handoff — the mention collector
-//! sees the identifier and the pinned table drifts.
-//!
-//! Three cooperating rules:
-//! - the mention table ([`expected_mentions`]): every counted-ident
-//!   mention outside helper bodies as `(file::func) -> ordered
-//!   (ident, role, detail)` rows with no dedupe. A new, moved,
-//!   removed or reworded mention drifts the table.
-//! - the operation rules (called from the census walker): mutating
-//!   map methods (method or UFCS spelling) refuse outside helpers
-//!   and the reasoned allowlist; any other map method or chain
-//!   combinator not on the explicit allowlists refuses; a counted
-//!   ident passed as a call argument (the cross-file handoff)
-//!   refuses; `bpf_*` helper paths not on the explicit helper
-//!   allowlist refuse, including through `use ... as` aliases.
-//! - the item rules: unknown item shapes (in-body `impl`/`mod`/
-//!   `trait`/..., top-level `extern` blocks) refuse; `const`/
-//!   `static` initializers are walked for helper paths so a
-//!   function-pointer alias cannot hide there.
+//! Counted-map op rules shared by the counted-construction census:
+//! the counted map idents, the map-method and chain allowlists, the
+//! raw-helper allowlist and the shape predicates that keep an op on a
+//! counted root honest (copy-out closures, UFCS spellings, use-tree
+//! aliases). These are structural rules over the pinned aya surface,
+//! not a taint analysis: the census pins occurrences and the helper
+//! bodies are pinned exactly.
 //!
 //! Allowlist discipline: every entry names a production use and its
-//! reason. An unobserved-but-safe spelling (e.g. `query`,
-//! `is_none`) stays refused until a review adds it with a RED
-//! control — fail closed, never fail open.
+//! reason. An unobserved-but-safe spelling stays refused until a
+//! review adds it with a RED control: fail closed, never fail open.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use syn::visit::Visit;
 use syn::{Expr, Pat, Stmt};
@@ -96,152 +79,6 @@ pub(crate) const BPF_HELPER_ALLOWLIST: &[(&str, &str)] = &[
         "read-only user-memory copy; failure is handled at the call site, no count channel",
     ),
 ];
-
-/// A single counted-ident mention: where it is, what it is, and the
-/// normalized source text that pins it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Mention {
-    pub(crate) file: String,
-    pub(crate) func: String,
-    pub(crate) ident: String,
-    pub(crate) role: String,
-    pub(crate) detail: String,
-}
-
-/// The expected mention table: `file::func -> ordered (ident,
-/// role, detail)` rows with no dedupe. Every row names a production
-/// mention outside the counted helper bodies (which the body pins
-/// cover instead). Roles: `def` (the static definition),
-/// `recv:<method>` (method receiver), `arg:<callee>` (call
-/// argument — none today: any cross-file handoff drifts),
-/// `use`/`attr`/`item`/`macro`/`other:*` (none today).
-/// Reviewed collector output: 15 mentions, all reads or
-/// allowlisted ops. `arg:*` has zero rows (any cross-file handoff
-/// drifts); `use`/`attr`/`item`/`macro`/`other:*` have zero rows;
-/// every other file has zero rows.
-fn expected_mentions() -> BTreeMap<String, Vec<(String, String, String)>> {
-    BTreeMap::from([
-        (
-            "inventory_info.rs::".to_string(),
-            vec![
-                (
-                    "INFO_START".to_string(),
-                    "def".to_string(),
-                    "static INFO_START : HashMap<StartKey, InfoStart> = HashMap::with_max_entries(1024, 0) ;"
-                        .to_string(),
-                ),
-                (
-                    "INFO_LIVE".to_string(),
-                    "def".to_string(),
-                    "static INFO_LIVE : HashMap<StartKey, InfoLiveSet> = HashMap::with_max_entries(1024, 0) ;"
-                        .to_string(),
-                ),
-                (
-                    "INFO".to_string(),
-                    "def".to_string(),
-                    "static INFO : RingBuf = RingBuf::with_byte_size(INVENTORY_INFO_BYTES, 0) ;"
-                        .to_string(),
-                ),
-            ],
-        ),
-        (
-            "inventory_info.rs::live_pop".to_string(),
-            vec![
-                (
-                    "INFO_LIVE".to_string(),
-                    "recv:get_ptr".to_string(),
-                    "INFO_LIVE.get_ptr(&key)".to_string(),
-                ),
-                (
-                    "INFO_LIVE".to_string(),
-                    "recv:remove".to_string(),
-                    "INFO_LIVE.remove(&key)".to_string(),
-                ),
-                (
-                    "INFO_LIVE".to_string(),
-                    "recv:insert".to_string(),
-                    "INFO_LIVE.insert(&key, &set, 0)".to_string(),
-                ),
-            ],
-        ),
-        (
-            "inventory_info.rs::p11_info_return".to_string(),
-            vec![
-                (
-                    "INFO_START".to_string(),
-                    "recv:remove".to_string(),
-                    "INFO_START.remove(&key)".to_string(),
-                ),
-                (
-                    "INFO_START".to_string(),
-                    "recv:remove".to_string(),
-                    "INFO_START.remove(&key)".to_string(),
-                ),
-                (
-                    "INFO_START".to_string(),
-                    "recv:get_ptr".to_string(),
-                    "INFO_START.get_ptr(&key)".to_string(),
-                ),
-                (
-                    "INFO_START".to_string(),
-                    "recv:remove".to_string(),
-                    "INFO_START.remove(&key)".to_string(),
-                ),
-            ],
-        ),
-        (
-            "inventory_info.rs::scrub_info_exit".to_string(),
-            vec![
-                (
-                    "INFO_LIVE".to_string(),
-                    "recv:get_ptr".to_string(),
-                    "INFO_LIVE.get_ptr(&key)".to_string(),
-                ),
-                (
-                    "INFO_LIVE".to_string(),
-                    "recv:remove".to_string(),
-                    "INFO_LIVE.remove(&key)".to_string(),
-                ),
-            ],
-        ),
-        (
-            "inventory_info.rs::stash_info_entry".to_string(),
-            vec![(
-                "INFO_START".to_string(),
-                "recv:remove".to_string(),
-                "INFO_START.remove(&key)".to_string(),
-            )],
-        ),
-        (
-            "main.rs::".to_string(),
-            vec![
-                (
-                    "DISCOVERY".to_string(),
-                    "def".to_string(),
-                    "static DISCOVERY : RingBuf = RingBuf::with_byte_size(INVENTORY_DISCOVERY_BYTES, 0) ;"
-                        .to_string(),
-                ),
-                (
-                    "DISCOVERY".to_string(),
-                    "def".to_string(),
-                    "static DISCOVERY : RingBuf = RingBuf::with_byte_size(DISCOVERY_BYTES, 0) ;"
-                        .to_string(),
-                ),
-            ],
-        ),
-    ])
-}
-
-/// True when a path segment names a counted map.
-pub(crate) fn counted_segment(path: &syn::Path) -> Option<String> {
-    for segment in &path.segments {
-        let name = segment.ident.to_string();
-        if COUNTED_MAPS.contains(&name.as_str()) {
-            return Some(name);
-        }
-    }
-    None
-}
 
 /// Identifier names mentioned by a node (member names excluded).
 #[derive(Default)]
@@ -439,23 +276,6 @@ pub(crate) fn check_chain_call(method: &str, receiver: &Expr, args: &[&Expr]) ->
     }
 }
 
-/// True when an expression is a copy-out value: a copy-out chain,
-/// or `unwrap_or_default` (no arguments) over one. The bound value
-/// is owned data, never a pointer.
-pub(crate) fn is_copy_out_value(expr: &Expr) -> bool {
-    if is_copy_out_chain(expr) {
-        return true;
-    }
-    match super::counted_tables::bare(expr) {
-        Expr::MethodCall(call) => {
-            call.method == "unwrap_or_default"
-                && call.args.is_empty()
-                && is_copy_out_chain(&call.receiver)
-        }
-        _ => false,
-    }
-}
-
 /// True when an expression is a copy-out chain: `.map(copy)` over a
 /// `get_ptr` result (one level; deeper combinators refuse).
 pub(crate) fn is_copy_out_chain(expr: &Expr) -> bool {
@@ -538,56 +358,4 @@ pub(crate) fn check_use_tree(tree: &syn::UseTree) -> Option<String> {
     let mut hits = Vec::new();
     walk(tree, &mut hits);
     hits.into_iter().next()
-}
-
-/// The counted helper rows as owned `(short file, function)` pairs.
-pub(crate) fn counted_helper_set() -> HashSet<(String, String)> {
-    super::counted::COUNTED_HELPERS
-        .iter()
-        .map(|(file, func)| (file.to_string(), func.to_string()))
-        .collect()
-}
-
-/// Group mentions by `file::func`, preserving source order.
-fn group_mentions(collected: &[Mention]) -> BTreeMap<String, Vec<(String, String, String)>> {
-    let mut grouped: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
-    for mention in collected {
-        grouped
-            .entry(format!("{}::{}", mention.file, mention.func))
-            .or_default()
-            .push((
-                mention.ident.clone(),
-                mention.role.clone(),
-                mention.detail.clone(),
-            ));
-    }
-    grouped
-}
-
-/// Every counted-ident mention outside the helper bodies, exactly:
-/// a new, moved, removed or reworded mention drifts this table.
-/// Helper bodies are pinned by the body verifiers instead.
-#[test]
-fn counted_mentions_pinned() {
-    let root = super::repo_root();
-    let files = super::scope::expanded_bpf_sources(&root);
-    let collected = super::mention_collect::collect_mentions(&files, &counted_helper_set());
-    let actual = group_mentions(&collected);
-    let expected = expected_mentions();
-    if actual != expected {
-        let mut report = String::from("mention table drift:\n");
-        let mut keys: Vec<&String> = actual.keys().chain(expected.keys()).collect();
-        keys.sort();
-        keys.dedup();
-        for key in keys {
-            let have = actual.get(key);
-            let want = expected.get(key);
-            if have != want {
-                report.push_str(&format!(
-                    "  {key}:\n    have: {have:#?}\n    want: {want:#?}\n"
-                ));
-            }
-        }
-        panic!("{report}");
-    }
 }

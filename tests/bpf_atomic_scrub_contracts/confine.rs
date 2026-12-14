@@ -141,7 +141,7 @@ impl Scan<'_> {
 
     /// The bracket group of an attribute starting at `at` (`# [...]` or
     /// `#! [...]`), if any.
-    fn attribute_group<'t>(tokens: &'t [TokenTree], at: usize) -> Option<&'t proc_macro2::Group> {
+    fn attribute_group(tokens: &[TokenTree], at: usize) -> Option<&proc_macro2::Group> {
         let group_at = match tokens.get(at + 1) {
             Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket => at + 1,
             Some(TokenTree::Punct(mark)) if mark.as_char() == '!' => at + 2,

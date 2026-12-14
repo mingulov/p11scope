@@ -388,37 +388,3 @@ fn red_const_fnptr_refused() {
         "says what: {bad:#?}"
     );
 }
-
-#[test]
-fn red_const_alias_mention_visible() {
-    // A counted map borrowed into another static's initializer
-    // records as an `item` mention: table drift refuses.
-    let files = BTreeMap::from([(
-        "mutant.rs".to_string(),
-        "const P: &u8 = &INFO_START;".to_string(),
-    )]);
-    let mentions = super::mention_collect::collect_mentions(&files, &HashSet::new());
-    assert!(
-        mentions
-            .iter()
-            .any(|m| m.ident == "INFO_START" && m.role == "item"),
-        "const-alias mention invisible: {mentions:#?}"
-    );
-}
-
-#[test]
-fn red_fn_pointer_mention_visible() {
-    // A counted map taken as a function value (`let f =
-    // INFO_START.insert;`) is still a mention the collector
-    // must see: blindness here would hide the call from the
-    // mention table.
-    let files = BTreeMap::from([(
-        "mutant.rs".to_string(),
-        "fn rogue() { let f = INFO_START.insert; let _ = f; }".to_string(),
-    )]);
-    let mentions = super::mention_collect::collect_mentions(&files, &HashSet::new());
-    assert!(
-        mentions.iter().any(|m| m.ident == "INFO_START"),
-        "fn-pointer mention invisible: {mentions:#?}"
-    );
-}

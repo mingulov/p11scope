@@ -2080,6 +2080,12 @@ impl ProofSession {
         }
         let mut started = false;
         let result = (|| {
+            // A sample that begins with a full allowance owns its
+            // deferral; one starting on a partially consumed ticket is
+            // under shared-budget pressure from earlier samplers: it
+            // resumes next pass without burning a start toward the park
+            // bound. Captured before this sample's own baseline read.
+            let full_ticket = work.read_allowance_full();
             let (deadline, first, starts) = {
                 let ledger = self.ledger()?;
                 let slot = &ledger.pending[&candidate.id()];
@@ -2131,8 +2137,10 @@ impl ProofSession {
                         .ok_or(TraceProofUnknown::Unreadable)?;
                     state.first_start = Some(start);
                 }
-                state.starts += 1;
-                started = true;
+                if full_ticket {
+                    state.starts += 1;
+                    started = true;
+                }
                 *deadline
             };
             let mut reader = work.cgroup_reader(fixed_deadline, Some(candidate.id()));
@@ -2499,12 +2507,21 @@ impl SampleSource for FixtureSample<'_> {
     }
     fn birth(
         &mut self,
-        _proof: &ProofSession,
-        _work: &mut TraceWorkTicket,
+        proof: &ProofSession,
+        work: &mut TraceWorkTicket,
     ) -> Result<u64, TraceWorkError> {
-        self.view
+        // Same drain loop and read charges as the production OS reader,
+        // over canned stat bytes carrying this view's start time at
+        // field 22 (zero-based index 19 past the command).
+        let start_time = self
+            .view
             .start_time()
-            .ok_or(TraceProofUnknown::Unreadable.into())
+            .ok_or(TraceProofUnknown::Unreadable)?;
+        let stat = format!(
+            "{} (fixture) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 {start_time} 20 21",
+            self.view.pid()
+        );
+        sample_sources::drain_birth(proof, work, &mut std::io::Cursor::new(stat.into_bytes()))
     }
     fn namespace(&mut self) -> Result<crate::process::MountNamespaceId, TraceProofUnknown> {
         Ok(self.view.mount_namespace())
@@ -2515,6 +2532,6 @@ mod sample_sources;
 use sample_sources::{ExeStat, OsSample, SampleSource};
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod cgroup_budget_tests;
+#[cfg(test)]
+mod tests;

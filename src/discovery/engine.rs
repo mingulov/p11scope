@@ -201,7 +201,7 @@ impl TraceWorkTicket {
                 deadline,
                 last_clock: start,
                 visits: 32,
-                reads: 32,
+                reads: TRACE_TICKET_READ_ALLOWANCE,
                 health_attempted: false,
                 closed: None,
                 terminal,

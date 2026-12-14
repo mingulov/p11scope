@@ -266,7 +266,22 @@ pub(super) struct CgroupAdmission {
     pub(super) closed_ns: Option<u64>,
 }
 
+/// External-read allowance a fresh trace ticket starts with. The
+/// cgroup sampler compares against it to tell shared-budget pressure
+/// (a partially consumed ticket) from a sample that fails on its own.
+pub(super) const TRACE_TICKET_READ_ALLOWANCE: u32 = 32;
+
 impl TraceWorkTicket {
+    /// Whether the shared ticket still holds its full read allowance.
+    /// A sample that begins here owns its deferral; one starting on a
+    /// partially consumed ticket resumes next pass without burning a
+    /// start toward the park bound.
+    pub(crate) fn read_allowance_full(&self) -> bool {
+        self.state
+            .as_ref()
+            .and_then(|state| state.lock().ok())
+            .is_some_and(|state| state.reads == TRACE_TICKET_READ_ALLOWANCE)
+    }
     /// Remaining external-read allowance on the shared ticket state, for
     /// tests that pin per-sample read costs. `None` without a ticket.
     #[cfg(test)]

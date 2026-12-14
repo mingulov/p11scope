@@ -178,9 +178,7 @@ fn cgroup_budget_four_production_samplers_complete_without_park() {
     for _ in 0..12 {
         let mut work = fresh_ticket(&proof);
         let mut last_visited = start;
-        for (index, (candidate, cookie)) in
-            candidates.iter_mut().enumerate().skip(start)
-        {
+        for (index, (candidate, cookie)) in candidates.iter_mut().enumerate().skip(start) {
             last_visited = index;
             if proof
                 .test_cgroup_snapshot(candidate.id())
@@ -257,6 +255,12 @@ fn cgroup_budget_two_full_ticket_deferrals_still_park() {
         probe.test_reads_remaining().unwrap(),
         allowance - 1,
         "one consumed read shows on the shared state"
+    );
+    let full = fresh_ticket(&proof);
+    assert!(full.read_allowance_full(), "a fresh ticket reads full");
+    assert!(
+        !spent.read_allowance_full(),
+        "a consumed ticket reads short"
     );
 
     for attempt in 1u8..=2 {
@@ -358,8 +362,7 @@ fn cgroup_budget_oversize_path_parks_without_ticket_pressure() {
     for (len, fits) in [(4096, true), (4097, false)] {
         let proof = cgroup_proof();
         proof.test_health(Ok(0), 7, 8).unwrap();
-        let view =
-            crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let view = crate::process::ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let mut candidate = registered_candidate(&proof, &view);
         proof.test_set_time(300);
         witness_call(&proof, &view, 11, 201);

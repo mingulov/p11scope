@@ -9,31 +9,31 @@ use std::ops::Range;
 
 // Table bounds, spans, and offset queries live in `elf_tables`; the
 // re-exports keep every caller's `elf::` path working.
-pub use crate::elf_tables::{
-    ElfTableBounds, entry_file_offset, read_table_bounds, read_table_bounds_with,
-    symbol_file_offset, symbol_file_offset_bounded, table_bounds_from_header,
-};
 pub(crate) use crate::elf_agreement::{
     SymbolViewSpans, dynamic_symbol_views_agree, exports_proof_within_prefix,
 };
 pub(crate) use crate::elf_tables::{
-    ElfHeaderLayout, elf_header_layout, section0_location, section_table_range,
+    ElfHeaderLayout, elf_header_layout, section_table_range, section0_location,
+};
+pub use crate::elf_tables::{
+    ElfTableBounds, entry_file_offset, read_table_bounds, read_table_bounds_with,
+    symbol_file_offset, symbol_file_offset_bounded, table_bounds_from_header,
 };
 // Snapshot construction and offset translation live in
 // `elf_snapshot`; exports answers in `elf_exports`; raw-scan facts in
 // `elf_rawscan`. The re-exports keep every caller's `elf::` path.
+pub(crate) use crate::elf_exports::{
+    ExportWalk, exports_matching_in_object, function_starts_in_object,
+};
 pub use crate::elf_exports::{
     exports_matching, exports_matching_bounded, needed_libraries, read_export_facts,
     read_export_facts_bounded,
 };
+pub(crate) use crate::elf_rawscan::raw_scan_facts_from_bytes_with_names;
 pub use crate::elf_rawscan::{
     read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_with_reader,
 };
 pub use crate::elf_snapshot::classified_object;
-pub(crate) use crate::elf_exports::{
-    ExportWalk, exports_matching_in_object, function_starts_in_object,
-};
-pub(crate) use crate::elf_rawscan::raw_scan_facts_from_bytes_with_names;
 pub(crate) use crate::elf_snapshot::{
     classified_validated_object, file_offset, parse, validated_segment_ranges,
 };
@@ -132,7 +132,6 @@ pub const MAX_BOUNDED_PROOF_BYTES: u64 = 128 * 1024 * 1024;
 // path. There is deliberately no `MAX_DYN_SPAN_BYTES`: a fixed per-span
 // cap refuses real files.
 
-
 /// Whether a refusal reason names an over-cap table: the fixed header
 /// caps plus the whole-window dynamic-span (and walked-total) refusals,
 /// plus the retention-past refusal (tables past the byte retention the
@@ -225,4 +224,3 @@ pub struct ElfSnapshot {
     /// not corruption).
     pub(crate) validated_len: u64,
 }
-

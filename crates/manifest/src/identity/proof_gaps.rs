@@ -3,7 +3,6 @@
 //! Capture-visible proof-gap names: why a proof stayed unproven,
 //! classified from the proof's own fixed texts.
 
-
 /// Why a proof stayed unproven, as a fixed capture-visible name:
 /// the drain files one gap row per name plus the aggregate count.
 /// No paths, no file bytes, no lengths — the names alone file the
@@ -62,4 +61,3 @@ fn classify_proof_text(inner: &str) -> ProofGapReason {
         ProofGapReason::Refused
     }
 }
-

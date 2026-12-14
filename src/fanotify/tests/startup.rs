@@ -167,11 +167,8 @@ fn learn_production_wrappers_select_pinned_leaves() {
 fn learn_startup_drive_stops_between_slices_on_cancel() {
     let dir = tempfile::tempdir().unwrap();
     let table = write_task_mountinfo(dir.path(), "mountinfo", 4100, 30);
-    let driven = super::drive_startup_slices(
-        &table,
-        |point, _| marked(task_id_of(point), 8, 1),
-        || true,
-    );
+    let driven =
+        super::drive_startup_slices(&table, |point, _| marked(task_id_of(point), 8, 1), || true);
     assert_eq!(driven.slices, 1, "cancel stops after the first slice");
     assert_eq!(driven.outcome.attempted, 4086);
     assert_eq!(driven.outcome.covered.len(), 4086);

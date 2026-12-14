@@ -14,8 +14,7 @@ use crate::elf_agreement::exports_proof_within_prefix;
 use crate::elf_exports::{ExportWalk, exports_matching_in_object};
 use crate::elf_tables::{
     ElfTableBounds, dyn_span_sizes, elf_header_layout, raw_scan_facts_from_bytes,
-    read_table_bounds_with, section0_location, section_table_range,
-    table_bounds_from_header,
+    read_table_bounds_with, section_table_range, section0_location, table_bounds_from_header,
 };
 use crate::identity::{read_object_bytes, read_object_bytes_with};
 use object::read::elf::ProgramHeader as _;

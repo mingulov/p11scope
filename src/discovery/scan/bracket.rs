@@ -638,8 +638,6 @@ pub(crate) fn is_work_ceiling_stop(reason: &str) -> bool {
     scan_stop_kind(reason, None) == Some(ScanStopKind::WorkCeiling)
 }
 
-
-
 /// [`scan_process_view`] plus the objects this scan examined: opened,
 /// identified, and found to export nothing wanted, read from this scan's
 /// own maps snapshot (never an earlier sweep's). Empty when the scan's
@@ -2681,5 +2679,5 @@ pub(super) fn scan_view_examined_mode(
 }
 
 mod entry;
-pub(crate) use self::entry::scan_process_view_without_memory;
 pub(super) use self::entry::scan_process_view_with_io;
+pub(crate) use self::entry::scan_process_view_without_memory;

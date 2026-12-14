@@ -690,7 +690,10 @@ pub(crate) fn subtract_raw_zero_fill_projections(
     retained
 }
 
-pub(crate) fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfFacts, String> {
+pub(crate) fn raw_scan_facts_from_bytes(
+    data: &[u8],
+    wanted: &[&str],
+) -> Result<RawScanElfFacts, String> {
     raw_scan_facts_from_bytes_with_names(data, wanted, None)
 }
 

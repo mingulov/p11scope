@@ -129,8 +129,6 @@ fn cc_build(source: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
-
-
 /// Owned workload directory: compiled fixture binaries, one private
 /// provider copy (bytes-identical to the system provider, distinguished
 /// by its inode), and a private token store.

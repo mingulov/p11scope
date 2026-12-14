@@ -27,8 +27,7 @@ fn trace_identity_renderer_event_time_boundary() {
     store.admit(receipt).unwrap();
     for ts in [0, 5, 10, 20, 21, u64::MAX] {
         let ev = event(key, ts);
-        let line =
-            format_line_with_executable(&ev, 0, "C_GetInfo", None, store.lookup(key, ts));
+        let line = format_line_with_executable(&ev, 0, "C_GetInfo", None, store.lookup(key, ts));
         if [20, 21].contains(&ts) {
             assert!(line.contains("\"fixture\" (PID "), "t={ts}: {line}");
             assert!(
@@ -129,9 +128,7 @@ fn trace_identity_renderer_to_actual_python_consumers() {
         "C_FindObjects",
         "C_FindObjectsFinal",
     ]
-    .map(|function| {
-        format_line_with_executable(&ev, 0, function, Some(7), store.lookup(key, 20))
-    });
+    .map(|function| format_line_with_executable(&ev, 0, function, Some(7), store.lookup(key, 20)));
     assert!(lines.iter().all(|line| line.contains(" exe=")), "{lines:?}");
     let text = format!(
         "{}\n{}\n{}\nCOUNT_EVIDENCE {}\nEVIDENCE {}\n",

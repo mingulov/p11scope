@@ -746,13 +746,7 @@ fn btrfs_split_identity_consults_the_kernel_probe_like_overlay() {
     ] {
         let probe = FakeSelfMappingProbe::new_btrfs(key);
         assert_eq!(
-            opened_file_matches_maps(
-                &file,
-                btrfs_fd_key(),
-                btrfs_maps_key(),
-                &mut budget,
-                &probe
-            ),
+            opened_file_matches_maps(&file, btrfs_fd_key(), btrfs_maps_key(), &mut budget, &probe),
             matches,
             "match verdict for rendering {key:?}"
         );

@@ -1750,7 +1750,6 @@ fn write_entry_size_attack_elf(path: &Path) {
     std::fs::write(path, bytes).unwrap();
 }
 
-
 #[test]
 fn bounded_exports_writer_thread_racing_read_stays_bounded() {
     use std::sync::Arc;
@@ -2111,7 +2110,6 @@ fn agreement_holds_for_both_hash_styles() {
     assert!(missing.is_empty());
     assert!(authoritative, "a real dynamic file proves its negative");
 }
-
 
 fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
     let file = p11scope_manifest::identity::open_object(path).unwrap();

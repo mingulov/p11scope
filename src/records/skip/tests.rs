@@ -1,4 +1,5 @@
-use super::*;use crate::discovery::scan as old_scan;
+use super::*;
+use crate::discovery::scan as old_scan;
 /// Every projection arm's exact internal pair, from the old unit-test
 /// vectors. No function-name literal appears: every subject here has
 /// no `kinds::function_id`, asserted below.
@@ -316,5 +317,5 @@ fn schema_skip_reason_enums() -> Vec<Vec<String>> {
     walk(&schema, &mut out);
     out
 }
-mod projections;
 mod handoff;
+mod projections;

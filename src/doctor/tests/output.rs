@@ -480,8 +480,7 @@ fn admin_alone_still_warns_for_dac_and_ptrace_only() {
             .unwrap();
         caps::needs_line(cap)
     };
-    let Status::Warn(detail) =
-        capabilities_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true))
+    let Status::Warn(detail) = capabilities_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true))
     else {
         panic!("admin alone must warn");
     };
@@ -512,8 +511,7 @@ fn partial_capabilities_warn_with_each_missing_capability() {
         Status::Ok(_)
     ));
     for cap in &caps::MINIMAL_LIVE {
-        let Status::Warn(detail) =
-            capabilities_status(Ok(full & !(1u64 << cap.bit)), Some(true))
+        let Status::Warn(detail) = capabilities_status(Ok(full & !(1u64 << cap.bit)), Some(true))
         else {
             panic!("{} missing must warn", cap.name);
         };
@@ -716,8 +714,7 @@ fn admin_cover_applies_only_in_the_initial_user_namespace() {
 #[test]
 fn container_recipe_defers_to_the_userns_cause_in_a_child_namespace() {
     for mask in [0, crate::caps::minimal_live_mask(), u64::MAX] {
-        let Status::NotApplicable(detail) = container_flags_status(Ok(mask), Some(false))
-        else {
+        let Status::NotApplicable(detail) = container_flags_status(Ok(mask), Some(false)) else {
             panic!("mask {mask:#x} in a child userns must stay out of the way");
         };
         assert!(detail.contains("no container grant helps"), "{detail}");

@@ -366,8 +366,8 @@ fn concise_checks() -> Vec<Check> {
         },
     ]
 }
-mod report;
 mod checks;
 mod lanes;
 mod output;
 mod progress;
+mod report;

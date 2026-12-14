@@ -32,8 +32,6 @@ pub const VERDICT_CONCRETE_GAP: &str = "concrete_gap";
 /// (review answer (a)). Still `PARTIAL`.
 pub const VERDICT_ATTRIBUTION_ONLY: &str = "attribution_only";
 
-
-
 /// Whether this build's architecture carries the quiescence proof. The
 /// argument rests on x86's lock-prefixed add being a full barrier; arm64
 /// JITs the non-fetch add without barriers, so it stays unproven there.

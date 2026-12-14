@@ -1132,7 +1132,6 @@ pub(crate) mod tests {
     /// One evidence mutation for the table-driven gate pins below.
     type EvidenceMutation = fn(&mut Evidence);
 
-
     /// A report on a layout-unproven slot: the scan never proved the
     /// table behind it, so mechanism arguments stay unread there.
     fn unverified_report(name: &str, calls: u64) -> SlotReport {

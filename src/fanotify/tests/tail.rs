@@ -214,20 +214,19 @@ fn learn_tail_counts_events_not_bytes_across_fionread_units() {
     for _ in 0..EVENTS {
         queued.extend_from_slice(&synthetic_open_record());
     }
-    let done =
-        super::drain_final_tail_with(reader.as_raw_fd(), &mut ctx, &mut buf, |_, into| {
-            if queued.is_empty() {
-                // SAFETY: test-only errno for the injected drain end.
-                unsafe {
-                    *libc::__errno_location() = libc::EAGAIN;
-                }
-                return -1;
+    let done = super::drain_final_tail_with(reader.as_raw_fd(), &mut ctx, &mut buf, |_, into| {
+        if queued.is_empty() {
+            // SAFETY: test-only errno for the injected drain end.
+            unsafe {
+                *libc::__errno_location() = libc::EAGAIN;
             }
-            let take = queued.len().min(7 * 32);
-            into[..take].copy_from_slice(&queued[..take]);
-            queued.drain(..take);
-            take as libc::ssize_t
-        });
+            return -1;
+        }
+        let take = queued.len().min(7 * 32);
+        into[..take].copy_from_slice(&queued[..take]);
+        queued.drain(..take);
+        take as libc::ssize_t
+    });
     assert!(done, "the tail decides the whole snapshot");
     assert_eq!(
         ctx.stats.events, EVENTS as u64,
@@ -291,9 +290,8 @@ fn learn_tail_empty_with_no_bytes_counts_lease_last_event() {
                 // Drain the pipe (the lease consumed the head), then report
                 // empty: the re-check sees no bytes left.
                 // SAFETY: libc read into a live buffer; the pipe has one payload.
-                let _ = unsafe {
-                    libc::read(fd, into.as_mut_ptr() as *mut libc::c_void, into.len())
-                };
+                let _ =
+                    unsafe { libc::read(fd, into.as_mut_ptr() as *mut libc::c_void, into.len()) };
                 // SAFETY: test-only errno for the injected lease block.
                 unsafe {
                     *libc::__errno_location() = libc::EAGAIN;
@@ -354,26 +352,25 @@ fn learn_tail_empty_with_no_bytes_counts_each_lease_blocked_head() {
     };
     let mut buf = vec![0u8; 64 * 1024];
     let mut calls = 0;
-    let done =
-        super::drain_final_tail_with(reader.as_raw_fd(), &mut ctx, &mut buf, |fd, into| {
-            calls += 1;
-            // Each lease consumes one head: drain one unit, report
-            // empty. The first re-check still sees the second event's
-            // bytes; the second sees an empty queue with two owed.
-            // SAFETY: libc read of one unit into a live buffer.
-            let _ = unsafe {
-                libc::read(
-                    fd,
-                    into.as_mut_ptr() as *mut libc::c_void,
-                    super::FANOTIFY_META_LEN,
-                )
-            };
-            // SAFETY: test-only errno for the injected lease block.
-            unsafe {
-                *libc::__errno_location() = libc::EAGAIN;
-            }
-            -1
-        });
+    let done = super::drain_final_tail_with(reader.as_raw_fd(), &mut ctx, &mut buf, |fd, into| {
+        calls += 1;
+        // Each lease consumes one head: drain one unit, report
+        // empty. The first re-check still sees the second event's
+        // bytes; the second sees an empty queue with two owed.
+        // SAFETY: libc read of one unit into a live buffer.
+        let _ = unsafe {
+            libc::read(
+                fd,
+                into.as_mut_ptr() as *mut libc::c_void,
+                super::FANOTIFY_META_LEN,
+            )
+        };
+        // SAFETY: test-only errno for the injected lease block.
+        unsafe {
+            *libc::__errno_location() = libc::EAGAIN;
+        }
+        -1
+    });
     assert!(done, "the tail decides the drained snapshot");
     assert_eq!(calls, 2, "each lease-blocked head takes one empty read");
     assert_eq!(
@@ -426,40 +423,35 @@ fn learn_tail_empty_with_bytes_continues_past_lease() {
     let mut buf = vec![0u8; 64 * 1024];
     let mut calls = 0;
     let record = synthetic_open_record();
-    let done =
-        super::drain_final_tail_with(reader.as_raw_fd(), &mut ctx, &mut buf, |fd, into| {
-            calls += 1;
-            if calls == 1 {
-                // The lease consumes one head: drain one unit, report empty.
-                // The re-check still sees the second event's bytes.
-                // SAFETY: libc read into a live buffer; the pipe has two payloads.
-                let mut dummy = [0u8; 24];
-                let _ = unsafe {
-                    libc::read(fd, dummy.as_mut_ptr() as *mut libc::c_void, dummy.len())
-                };
-                // SAFETY: test-only errno for the injected lease block.
-                unsafe {
-                    *libc::__errno_location() = libc::EAGAIN;
-                }
-                return -1;
-            }
-            if calls == 2 {
-                // The next event decides: drain the second unit, serve one record.
-                // SAFETY: libc read into a live buffer; one payload remains.
-                let mut dummy = [0u8; 24];
-                let _ = unsafe {
-                    libc::read(fd, dummy.as_mut_ptr() as *mut libc::c_void, dummy.len())
-                };
-                into[..record.len()].copy_from_slice(&record);
-                return record.len() as libc::ssize_t;
-            }
-            // The queue is drained: empty with nothing left.
-            // SAFETY: test-only errno for the injected drain end.
+    let done = super::drain_final_tail_with(reader.as_raw_fd(), &mut ctx, &mut buf, |fd, into| {
+        calls += 1;
+        if calls == 1 {
+            // The lease consumes one head: drain one unit, report empty.
+            // The re-check still sees the second event's bytes.
+            // SAFETY: libc read into a live buffer; the pipe has two payloads.
+            let mut dummy = [0u8; 24];
+            let _ = unsafe { libc::read(fd, dummy.as_mut_ptr() as *mut libc::c_void, dummy.len()) };
+            // SAFETY: test-only errno for the injected lease block.
             unsafe {
                 *libc::__errno_location() = libc::EAGAIN;
             }
-            -1
-        });
+            return -1;
+        }
+        if calls == 2 {
+            // The next event decides: drain the second unit, serve one record.
+            // SAFETY: libc read into a live buffer; one payload remains.
+            let mut dummy = [0u8; 24];
+            let _ = unsafe { libc::read(fd, dummy.as_mut_ptr() as *mut libc::c_void, dummy.len()) };
+            into[..record.len()].copy_from_slice(&record);
+            return record.len() as libc::ssize_t;
+        }
+        // The queue is drained: empty with nothing left.
+        // SAFETY: test-only errno for the injected drain end.
+        unsafe {
+            *libc::__errno_location() = libc::EAGAIN;
+        }
+        -1
+    });
     assert!(done, "the tail continues past the lease and decides");
     assert_eq!(
         ctx.stats.events, 1,
@@ -771,8 +763,7 @@ fn learn_taken_slot_closes_group_while_helper_stuck() {
         "the take never waits for the stuck helper"
     );
     // SAFETY: libc write to our own pipe whose reader just closed.
-    let rc =
-        unsafe { libc::write(writer.as_raw_fd(), [7u8].as_ptr() as *const libc::c_void, 1) };
+    let rc = unsafe { libc::write(writer.as_raw_fd(), [7u8].as_ptr() as *const libc::c_void, 1) };
     assert_eq!(rc, -1, "a closed reader breaks the writer");
     assert_eq!(
         std::io::Error::last_os_error().raw_os_error(),

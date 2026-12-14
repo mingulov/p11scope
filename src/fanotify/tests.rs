@@ -33,12 +33,7 @@ fn mnt(mount_id: u64, dev_major: u32, dev_minor: u32) -> super::MountIdentity {
     }
 }
 
-fn visible_mount(
-    point: &str,
-    mount_id: u64,
-    dev_major: u32,
-    dev_minor: u32,
-) -> super::MountToMark {
+fn visible_mount(point: &str, mount_id: u64, dev_major: u32, dev_minor: u32) -> super::MountToMark {
     super::MountToMark {
         point: std::path::PathBuf::from(point),
         identity: Some(mnt(mount_id, dev_major, dev_minor)),
@@ -286,10 +281,10 @@ fn dup_fd_high(fd: std::os::unix::io::RawFd) -> std::os::unix::io::RawFd {
     high
 }
 
-mod events;
-mod proofs;
-mod mounts;
-mod startup;
 mod drain;
-mod tail;
+mod events;
 mod live;
+mod mounts;
+mod proofs;
+mod startup;
+mod tail;

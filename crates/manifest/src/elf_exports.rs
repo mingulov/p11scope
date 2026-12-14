@@ -7,17 +7,17 @@
 use std::os::unix::fs::FileExt as _;
 
 use crate::elf::{
-    DUPLICATE_FLOOD_REFUSAL, ElfAbi, ElfSnapshot, FUNCTION_STARTS_REFUSAL,
-    MAX_BOUNDED_PROOF_BYTES, MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES,
-    MAX_DT_NEEDED_TOTAL_BYTES, MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EH_FRAME_HDR_FDE_ENTRIES,
-    MAX_EXPORT_DUPLICATES_PER_NAME, MAX_FUNCTION_STARTS,
+    DUPLICATE_FLOOD_REFUSAL, ElfAbi, ElfSnapshot, FUNCTION_STARTS_REFUSAL, MAX_BOUNDED_PROOF_BYTES,
+    MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES, MAX_DT_NEEDED_TOTAL_BYTES,
+    MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EH_FRAME_HDR_FDE_ENTRIES, MAX_EXPORT_DUPLICATES_PER_NAME,
+    MAX_FUNCTION_STARTS,
 };
 use crate::elf_snapshot::{classified_validated_object, executable_file_offset, file_offset};
 use crate::ranged::{
     fetch_ranged_elf_with_agreement, ranged_export_walk, ranged_exports_authoritative,
 };
-use object::read::elf::SectionHeader as _;
 use object::ObjectSection as _;
+use object::read::elf::SectionHeader as _;
 use object::{Architecture, Object as _, ObjectSymbol as _, SymbolKind, elf};
 
 /// The shared exports walk: names from `wanted` that the image exports in
@@ -628,7 +628,10 @@ mod tests {
     /// and the kernel maps key probe its own divorced page.
     #[test]
     fn fact_queries_parse_from_reads_never_a_mapping() {
-        let source = concat!(include_str!("elf_exports.rs"), include_str!("elf_rawscan.rs"));
+        let source = concat!(
+            include_str!("elf_exports.rs"),
+            include_str!("elf_rawscan.rs")
+        );
         // Match a top-level definition (line start, possibly after
         // `pub`), never the entry names in this test's own list.
         for entry in [

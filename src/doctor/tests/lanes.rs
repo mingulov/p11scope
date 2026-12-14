@@ -204,8 +204,7 @@ fn a_static_executable_offers_no_loader_sample() {
     let dir = tempfile::tempdir().expect("a fixture directory");
     let fixture = static_exe_fixture(dir.path());
     let file = std::fs::File::open(&fixture).expect("the fixture opens");
-    let snapshot =
-        p11scope_manifest::elf::ElfSnapshot::read(&file).expect("the fixture parses");
+    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&file).expect("the fixture parses");
     assert_eq!(snapshot.interpreter(), None);
     assert_eq!(
         loader_sample_at(&fixture.to_string_lossy()),
@@ -373,8 +372,7 @@ fn loader_sample_at_proves_a_fifty_gigabyte_prefix() {
     // Differential only: whatever the host loader offers, the
     // grown twins must offer the same (never pinned absolute, so
     // a libc without the hook still passes).
-    let expected =
-        loader_sample_at(&exe.to_string_lossy()).expect("the small executable samples");
+    let expected = loader_sample_at(&exe.to_string_lossy()).expect("the small executable samples");
 
     // The executable grown sparse: same sample, bounded reads.
     let grown_exe = dir.path().join("hello-grown");
@@ -736,9 +734,8 @@ fn the_pid_namespace_row_refuses_a_requested_pid_scope_outside_the_initial_names
             "{detail}"
         );
         assert!(
-            detail.contains(
-                "/proc numbering foreign, no entry for this process: /proc/self: ENOENT"
-            ),
+            detail
+                .contains("/proc numbering foreign, no entry for this process: /proc/self: ENOENT"),
             "{detail}"
         );
     }

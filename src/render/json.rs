@@ -100,8 +100,6 @@ pub(super) struct LatencyOut {
     pub(super) max: u64,
 }
 
-
-
 /// The per-row Initialize claim: the outcome class over the row's own
 /// completed calls plus the potential-provider likelihood. Render-time
 /// only, from `rv_counts` already on the row — no new read, no new

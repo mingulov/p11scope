@@ -18,12 +18,12 @@ use crate::discovery::test_subject::{OwnedMapper, poll_fd as system_scope_poll_f
 mod cancellation;
 #[path = "carried_fix3_tests.rs"]
 mod carried_fix3;
+#[path = "exit_proof_tests.rs"]
+mod exit_proof;
 #[path = "inventory_claims_tests.rs"]
 mod inventory_claims;
 #[path = "tabled_readiness_tests.rs"]
 mod tabled_readiness;
-#[path = "exit_proof_tests.rs"]
-mod exit_proof;
 use crate::discovery::identity::test_fixture::{
     PATH as OVERLAY_PATH, SHA as OVERLAY_SHA, backing_file as overlay_backing_file,
     module as overlay_module, overlay as overlay_key, own_all_raws, own_all_raws_under,
@@ -129640,4 +129640,3 @@ fn removal_settles_a_held_record_by_the_views_exit_proof() {
     assert_eq!(alive.scan_unavailable_now(), Some("gone"));
     drop(live_child);
 }
-

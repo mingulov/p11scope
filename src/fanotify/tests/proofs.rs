@@ -489,13 +489,8 @@ fn learn_replacement_filesystem_at_covered_path_is_uncovered() {
     let covered: std::collections::BTreeSet<super::MountIdentity> =
         [mnt(51, 8, 1)].into_iter().collect();
     let visible = vec![visible_mount("/mnt/provider", 68, 8, 2)];
-    let outcome = super::evaluate_mark_coverage(
-        &covered,
-        &visible,
-        |_| failed(68, 8, 2),
-        &mut || true,
-        None,
-    );
+    let outcome =
+        super::evaluate_mark_coverage(&covered, &visible, |_| failed(68, 8, 2), &mut || true, None);
     assert_eq!(
         outcome.uncovered, 1,
         "the replacement filesystem was never marked"
@@ -513,13 +508,8 @@ fn learn_remount_of_same_device_is_uncovered() {
     let covered: std::collections::BTreeSet<super::MountIdentity> =
         [mnt(51, 8, 1)].into_iter().collect();
     let visible = vec![visible_mount("/mnt/provider", 68, 8, 1)];
-    let outcome = super::evaluate_mark_coverage(
-        &covered,
-        &visible,
-        |_| failed(68, 8, 1),
-        &mut || true,
-        None,
-    );
+    let outcome =
+        super::evaluate_mark_coverage(&covered, &visible, |_| failed(68, 8, 1), &mut || true, None);
     assert_eq!(outcome.uncovered, 1, "a remount is not the marked mount");
     assert!(outcome.covered.is_empty());
 }
@@ -550,13 +540,8 @@ fn learn_failed_new_filesystem_mark_is_uncovered() {
         visible_mount("/", 51, 8, 1),
         visible_mount("/mnt/new", 68, 8, 2),
     ];
-    let outcome = super::evaluate_mark_coverage(
-        &covered,
-        &visible,
-        |_| failed(68, 8, 2),
-        &mut || true,
-        None,
-    );
+    let outcome =
+        super::evaluate_mark_coverage(&covered, &visible, |_| failed(68, 8, 2), &mut || true, None);
     assert_eq!(outcome.uncovered, 1, "the unmarked new filesystem is a gap");
     assert_eq!(
         outcome.covered, covered,
@@ -603,13 +588,8 @@ fn learn_overmount_between_snapshot_and_mark_covers_the_path() {
     let visible = vec![visible_mount("/mnt/provider", 51, 8, 1)];
     // The syscall marked the racing overmount (68), not the
     // snapshot mount (51).
-    let outcome = super::evaluate_mark_coverage(
-        &covered,
-        &visible,
-        |_| marked(68, 8, 2),
-        &mut || true,
-        None,
-    );
+    let outcome =
+        super::evaluate_mark_coverage(&covered, &visible, |_| marked(68, 8, 2), &mut || true, None);
     assert_eq!(outcome.uncovered, 0, "the resolving overmount is marked");
     assert!(
         !outcome.covered.contains(&mnt(51, 8, 1)),
@@ -698,13 +678,8 @@ fn learn_mark_through_shadowing_mount_covers_the_path() {
 fn learn_transitive_coverage_does_not_retain_the_snapshot() {
     let covered = std::collections::BTreeSet::new();
     let visible = vec![visible_mount("/mnt/provider", 51, 8, 1)];
-    let outcome = super::evaluate_mark_coverage(
-        &covered,
-        &visible,
-        |_| marked(68, 8, 2),
-        &mut || true,
-        None,
-    );
+    let outcome =
+        super::evaluate_mark_coverage(&covered, &visible, |_| marked(68, 8, 2), &mut || true, None);
     assert_eq!(outcome.uncovered, 0, "the overmount's mark covers the path");
     assert_eq!(
         outcome.covered,

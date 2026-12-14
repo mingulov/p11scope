@@ -114,8 +114,7 @@ fn learn_live_stop_under_open_churn_drains_without_loss() {
         std::fs::write(dir.path().join(format!("f{index}")), b"not elf").unwrap();
     }
     for round in 0..3 {
-        let (mut learner, rx) =
-            super::FileLearner::start().expect("fanotify group (run as root)");
+        let (mut learner, rx) = super::FileLearner::start().expect("fanotify group (run as root)");
         learner.begin_drain().expect("spawn drain");
         // A *child* reopens the files without pause: its opens are
         // never the observer's own, and the queue is never empty
@@ -171,8 +170,7 @@ fn learn_live_stop_under_rewrite_churn_decides_queued_tail() {
             .success()
     );
     for round in 0..3 {
-        let (mut learner, rx) =
-            super::FileLearner::start().expect("fanotify group (run as root)");
+        let (mut learner, rx) = super::FileLearner::start().expect("fanotify group (run as root)");
         learner.begin_drain().expect("spawn drain");
         let mut churn = std::process::Command::new("sh")
             .args([

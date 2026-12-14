@@ -3040,7 +3040,6 @@ pub(super) use self::formatting::{
     format_capacity_refusal_summary, format_module_refusal, format_slot_sizing_summary,
 };
 
-
 /// Merge the rebuilt aggregate into the cumulative retry totals, then
 /// clear every noise source so live accumulation starts fresh. Shared by
 /// the initial-discovery flush and the stale-view flush: both rebuild

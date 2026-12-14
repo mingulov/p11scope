@@ -2099,7 +2099,6 @@ impl Engine {
     pub(crate) const RUN_LEARNED_VIEW_ID: ProcessViewId = ProcessViewId(u32::MAX - 1);
 }
 
-
 /// The already-staged key for one owned-learn proof: the proving
 /// file's digest plus the raw observation (mount namespace, maps
 /// key, path). See `owned_learned_staged`.
@@ -2188,7 +2187,6 @@ pub(super) fn loader_name_for_proving_view(
     }
 }
 
-
 pub(super) fn skipped_out(s: &Skipped) -> render::SkippedOut {
     render::SkippedOut {
         name: s.subject.clone(),
@@ -2196,7 +2194,7 @@ pub(super) fn skipped_out(s: &Skipped) -> render::SkippedOut {
     }
 }
 
+mod small_helpers;
 #[cfg(test)]
 mod test_support;
-mod small_helpers;
 pub(super) use self::small_helpers::exact_owned_string;

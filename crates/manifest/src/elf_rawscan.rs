@@ -17,8 +17,8 @@ use crate::elf_tables::{
     raw_scan_spans_within_prefix, subtract_raw_zero_fill_projections,
 };
 use crate::io_capped::loop_read_capped_at;
-use object::read::elf::{FileHeader as _, ProgramHeader as _, SectionHeader as _};
 use object::elf;
+use object::read::elf::{FileHeader as _, ProgramHeader as _, SectionHeader as _};
 
 /// Whether the raw-scan tables provably extend past `retention`
 /// bytes, from positioned header reads alone (64 bytes plus the

@@ -508,8 +508,7 @@ fn correction1_wrapped_verifier_errors_preserve_program_and_bound_output() {
     })
     .context("loading required typed task_newtask")
     .context("capture\npreflight");
-    let checks =
-        bpf_checks_with::<()>(Err(error), |_| panic!("diagnostic after verifier failure"));
+    let checks = bpf_checks_with::<()>(Err(error), |_| panic!("diagnostic after verifier failure"));
     let detail = status_detail(&checks[0].status);
     assert!(
         detail.contains("loading required typed task_newtask"),

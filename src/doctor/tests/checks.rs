@@ -599,9 +599,7 @@ fn inventory_preflight_failure_fails_the_requested_lane_verdict() {
         row("host program preflight", Status::Ok("available".into())),
         row(
             "inventory program preflight",
-            Status::Fail(
-                "verifier budget refused the program (E2BIG); verifier: denied".into(),
-            ),
+            Status::Fail("verifier budget refused the program (E2BIG); verifier: denied".into()),
         ),
     ];
     assert_eq!(verdict(&checks), 1);
@@ -635,15 +633,11 @@ fn verdict_names_inventory_failure_beside_host_failure() {
         row("BPF map create", Status::Ok("available".into())),
         row(
             "host program preflight",
-            Status::Fail(
-                "BPF_PROG_LOAD failed with EPERM (os error 1); verifier: denied".into(),
-            ),
+            Status::Fail("BPF_PROG_LOAD failed with EPERM (os error 1); verifier: denied".into()),
         ),
         row(
             "inventory program preflight",
-            Status::Fail(
-                "verifier budget refused the program (E2BIG); verifier: denied".into(),
-            ),
+            Status::Fail("verifier budget refused the program (E2BIG); verifier: denied".into()),
         ),
     ];
     assert_eq!(verdict(&checks), 1);
@@ -689,9 +683,7 @@ fn verdict_inventory_part_drops_unstable_map_names() {
     );
     // Details without a map name pass through untouched.
     assert_eq!(
-        verdict_inventory_reason(
-            "verifier budget refused the program (E2BIG); verifier: denied"
-        ),
+        verdict_inventory_reason("verifier budget refused the program (E2BIG); verifier: denied"),
         "verifier budget refused the program (E2BIG); verifier: denied"
     );
     // An unbalanced backtick keeps the remainder verbatim.

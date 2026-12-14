@@ -155,8 +155,8 @@ fn learn_drain_loop_files_gap_when_spawn_refused() {
 /// postdates the snapshot), never to silence.
 #[test]
 fn learn_mount_identity_of_fd_prefers_snapshot_device() {
-    let text = std::fs::read_to_string("/proc/self/mountinfo")
-        .expect("the test host has a mount table");
+    let text =
+        std::fs::read_to_string("/proc/self/mountinfo").expect("the test host has a mount table");
     let mut table = super::mounts_for_marks(&text);
     assert!(!table.is_empty(), "the test host shows mounts");
     // SAFETY: open(2) on / for a held directory descriptor.

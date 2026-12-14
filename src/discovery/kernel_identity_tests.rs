@@ -7064,82 +7064,27 @@ fn empty_and_full_custody_confirm_identically() {
     // release-binary A/B in the report.)
     let dir = tempfile::tempdir().unwrap();
     let policy = SegmentPolicy::from_headroom(64, 4, 100);
-    // Load-exposed outcomes (see the auto_kernel twins): either
-    // creation census, or the full side's single gate census, can
-    // refuse under host load. Each refusal has its own exact contract
-    // below; a mixed outcome pins each failed side while the parity
-    // path below keeps every original assertion.
+    // Deterministic fixtures, no real census: parity is the subject
+    // here, and a live 10 ms census can refuse under host load, which
+    // used to return early and skip the parity assertions below. The
+    // live creation/gate refusal contracts stay pinned by the
+    // explicit_userspace/auto_kernel twins above.
     let build = |take: bool| {
-        let mut custody = crate::inspect_system::build_identity_custody(BTreeMap::new(), take);
-        let created_failed = custody.failed();
+        let cap = if take { EXAMINED_ANCHOR_CAP } else { 0 };
+        let mut custody = custody(cap, BTreeMap::new());
         let scan = custody.begin_scan();
         for index in 0..40 {
             let (file, examined) = opened(dir.path(), &format!("c{}-{index}.so", u8::from(take)));
-            custody.offer(scan, examined, file);
+            custody.offer_with_census(scan, examined, file, || {
+                Ok(SegmentPolicy::from_headroom(10_000, 0, 0))
+            });
         }
-        (created_failed, custody)
+        custody
     };
-    let (empty_created_failed, mut empty) = build(false);
-    let (full_created_failed, mut full) = build(true);
-    if empty_created_failed || full_created_failed {
-        for (name, created_failed, custody) in [
-            ("empty", empty_created_failed, &empty),
-            ("full", full_created_failed, &full),
-        ] {
-            if created_failed {
-                assert_eq!(
-                    crate::discovery::sweep_attribution::FD_CENSUS_REASON,
-                    "identity file-descriptor census is unavailable",
-                    "{name}: the creation refusal names its exact census reason"
-                );
-                assert_eq!(
-                    custody.owner.examined_capacity(),
-                    0,
-                    "{name}: refused custody holds capacity"
-                );
-                assert!(
-                    custody.candidates.is_empty(),
-                    "{name}: refused custody holds candidates"
-                );
-                assert_eq!(
-                    custody.owner.examined_for_test(),
-                    (0, 0),
-                    "{name}: refused custody holds examined leases"
-                );
-            }
-        }
-        return;
-    }
-    if full.failed() {
-        // Gate-census refusal (empty offers never census: zero capacity
-        // refuses first): takes drain and every offer records FdHeadroom.
-        assert_eq!(
-            crate::discovery::sweep_attribution::FD_CENSUS_REASON,
-            "identity file-descriptor census is unavailable",
-            "the gate refusal names its exact census reason"
-        );
-        assert!(
-            full.candidates.is_empty(),
-            "the gate refusal kept candidates"
-        );
-        assert_eq!(
-            full.owner.examined_for_test().0,
-            0,
-            "the gate refusal leaked examined leases"
-        );
-        assert_eq!(
-            full.missing.len(),
-            40,
-            "the gate refusal lost offer records"
-        );
-        assert!(
-            full.missing
-                .values()
-                .all(|reason| *reason == AnchorDeny::FdHeadroom),
-            "the gate refusal recorded a non-headroom reason"
-        );
-        return;
-    }
+    let mut empty = build(false);
+    let mut full = build(true);
+    assert!(!empty.failed(), "empty custody failed on a deterministic census");
+    assert!(!full.failed(), "full custody failed on a deterministic census");
     assert!(empty.candidates.is_empty());
     assert_eq!(full.candidates.len(), 40);
     assert_eq!(empty.owner.examined_for_test().0, 0);

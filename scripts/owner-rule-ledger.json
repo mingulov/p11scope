@@ -69,6 +69,7 @@
   "spike/README.md",
   "src/cli.rs",
   "src/inventory/capture.rs",
+  "src/inventory/capture_terminal_sweep.rs",
   "src/inventory/cbom/classify.rs",
   "src/inventory/cbom/input.rs",
   "src/inventory/cbom/mod.rs",
@@ -13265,7 +13266,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 2708,
+   "line": 2688,
    "triggers": [
     "run"
    ],
@@ -13277,7 +13278,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 2713,
+   "line": 2693,
    "triggers": [
     "run"
    ],
@@ -13289,7 +13290,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 2718,
+   "line": 2698,
    "triggers": [
     "run"
    ],
@@ -13301,7 +13302,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 2835,
+   "line": 2815,
    "triggers": [
     "run"
    ],
@@ -13313,7 +13314,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 2920,
+   "line": 2900,
    "triggers": [
     "run"
    ],
@@ -13325,7 +13326,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 2943,
+   "line": 2923,
    "triggers": [
     "run"
    ],
@@ -13337,7 +13338,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3006,
+   "line": 2986,
    "triggers": [
     "run"
    ],
@@ -13349,7 +13350,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3015,
+   "line": 2995,
    "triggers": [
     "run"
    ],
@@ -13361,7 +13362,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3092,
+   "line": 3072,
    "triggers": [
     "run"
    ],
@@ -13373,7 +13374,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3279,
+   "line": 3259,
    "triggers": [
     "run"
    ],
@@ -13385,7 +13386,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3311,
+   "line": 3291,
    "triggers": [
     "run"
    ],
@@ -13397,7 +13398,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3311,
+   "line": 3291,
    "triggers": [
     "run"
    ],
@@ -13409,7 +13410,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3311,
+   "line": 3291,
    "triggers": [
     "run"
    ],
@@ -13421,7 +13422,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 3635,
+   "line": 3591,
    "triggers": [
     "run"
    ],
@@ -13433,7 +13434,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 5758,
+   "line": 5714,
    "triggers": [
     "idle"
    ],
@@ -13445,7 +13446,7 @@
   },
   {
    "file": "src/inventory/capture.rs",
-   "line": 7087,
+   "line": 7043,
    "triggers": [
     "run"
    ],

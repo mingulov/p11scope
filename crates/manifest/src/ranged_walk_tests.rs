@@ -509,3 +509,34 @@ fn ranged_export_walk_floods_past_the_per_name_bound() {
     assert!(flood.witness_fault, "a flood faults the witness too");
     assert_eq!(flood.exports.len(), 16, "the walk keeps the bound");
 }
+
+#[test]
+fn whitelist_classifier_admits_only_plain_entry_points() {
+    use WhitelistClass::{Absent, Count, PresentUncovered};
+    // (info, other, shndx, value) -> class.
+    let cases: &[(u8, u8, u16, u64, WhitelistClass)] = &[
+        (0x12, 0, 1, 0x1000, Count),                 // GLOBAL FUNC, default vis
+        (0x22, 0, 1, 0x1000, Count),                 // WEAK FUNC
+        (0x1a, 0, 1, 0x1000, Count),                 // GLOBAL IFUNC
+        (0x2a, 3, 1, 0x1000, Count),                 // WEAK IFUNC, protected vis
+        (0x12, 3, 1, 0x1000, Count),                 // GLOBAL FUNC, protected vis
+        (0x12, 0, 0, 0x1000, Absent),                // UNDEF import
+        (0x02, 0, 1, 0x1000, PresentUncovered),      // LOCAL FUNC
+        (0x12, 2, 1, 0x1000, PresentUncovered),      // HIDDEN
+        (0x12, 1, 1, 0x1000, PresentUncovered),      // INTERNAL
+        (0x12, 0, 1, 0, PresentUncovered),           // zero value
+        (0x11, 0, 1, 0x1000, PresentUncovered),      // OBJECT
+        (0x10, 0, 1, 0x1000, PresentUncovered),      // NOTYPE
+        (0x16, 0, 1, 0x1000, PresentUncovered),      // TLS
+        (0x12, 0, 0xfff1, 0x1000, PresentUncovered), // ABS
+        (0x12, 0, 0xfff2, 0x1000, PresentUncovered), // COMMON
+        (0xa2, 0, 1, 0x1000, PresentUncovered),      // GNU_UNIQUE
+    ];
+    for (info, other, shndx, value, expected) in cases {
+        assert_eq!(
+            classify_dynsym(*info, *other, *shndx, *value),
+            *expected,
+            "info={info:#x} other={other} shndx={shndx:#x} value={value:#x}"
+        );
+    }
+}

@@ -36,15 +36,48 @@ pub(crate) struct ExportWalk {
     pub(crate) getter_present: bool,
     pub(crate) witness_fault: bool,
     pub(crate) duplicate_flood: bool,
+    /// A wanted name matches a present-but-uncovered dynamic symbol
+    /// (outside [`crate::ranged_walk::classify_dynsym`]) that the
+    /// walk did not count: its miss is UNPROVEN, never certain.
+    pub(crate) uncovered: bool,
 }
 
 pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&str]) -> ExportWalk {
+    // The raw table zips 1:1 with the generic iterator: both start
+    // at index 1 over the same section-backed table with no
+    // filtering (verified against object 0.39.1's
+    // `ElfSymbolIterator`/`SymbolIterator` passthrough), so each
+    // position classifies exactly the symbol the walk reads.
+    let raw = match object {
+        object::File::Elf32(elf) => Some((
+            object::pod::bytes_of_slice(elf.elf_dynamic_symbol_table().symbols()),
+            false,
+        )),
+        object::File::Elf64(elf) => Some((
+            object::pod::bytes_of_slice(elf.elf_dynamic_symbol_table().symbols()),
+            true,
+        )),
+        _ => None,
+    };
+    let Some((raw, class64)) = raw else {
+        // Non-ELF objects have no dynamic-symbol whitelist to
+        // classify against; production callers pass validated ELF.
+        return ExportWalk::default();
+    };
+    let stride = if class64 { 24 } else { 16 };
+    let mut raws = raw.chunks_exact(stride).skip(1);
     let mut found = Vec::new();
+    let mut found_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut uncovered_names: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut getter_present = false;
     let mut witness_fault = false;
     let mut duplicate_flood = false;
     let mut twins: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for symbol in object.dynamic_symbols() {
+        // The raw entry zips positionally with this symbol (both
+        // from index 1, unfiltered); advance once per symbol
+        // whatever follows, so alignment never drifts.
+        let raw_entry = raws.next();
         let Ok(name) = symbol.name() else {
             // An unreadable name: the walk cannot tell whether this
             // symbol was wanted, so the witness may be incomplete.
@@ -52,40 +85,67 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
             continue;
         };
         // Getter presence is recorded whatever the symbol type —
-        // including non-definitions (`STT_GNU_IFUNC`, absolute) the
-        // `is_definition` filter below excludes from `found` — and
-        // whatever the caller asked for, so a narrow `wanted` cannot
-        // hide a 3.x route from the legacy-prefix proof.
+        // including uncovered shapes the whitelist below excludes
+        // from `found` — and whatever the caller asked for, so a
+        // narrow `wanted` cannot hide a 3.x route from the
+        // legacy-prefix proof.
         if name == "C_GetInterface" || name == "C_GetInterfaceList" {
             getter_present = true;
         }
-        if !wanted.contains(&name) || !symbol.is_definition() {
+        if !wanted.contains(&name) {
             continue;
         }
-        if let Some(offset) = file_offset(object, symbol.address()) {
-            let twins = twins.entry(name).or_insert(0);
-            *twins += 1;
-            if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
-                // A duplicate flood: the walk flags it and keeps
-                // scanning so getter presence stays exact; every
-                // consumer refuses on the flag instead of keeping a
-                // silent prefix.
-                duplicate_flood = true;
-                witness_fault = true;
-            } else {
-                found.push((name.to_string(), offset));
-            }
-        } else {
-            // A wanted definition outside every segment: dropped from
-            // the witness, so the witness may be incomplete.
+        let Some(entry) = raw_entry else {
             witness_fault = true;
+            continue;
+        };
+        let Some(parsed) = crate::ranged_walk::parse_symbol(entry, class64) else {
+            witness_fault = true;
+            continue;
+        };
+        match crate::ranged_walk::classify_dynsym(
+            parsed.info,
+            parsed.other,
+            parsed.shndx,
+            parsed.value,
+        ) {
+            crate::ranged_walk::WhitelistClass::Absent => {}
+            crate::ranged_walk::WhitelistClass::PresentUncovered => {
+                uncovered_names.insert(name.to_string());
+            }
+            crate::ranged_walk::WhitelistClass::Count => {
+                if let Some(offset) = file_offset(object, symbol.address()) {
+                    let twins = twins.entry(name).or_insert(0);
+                    *twins += 1;
+                    if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
+                        // A duplicate flood: the walk flags it and keeps
+                        // scanning so getter presence stays exact; every
+                        // consumer refuses on the flag instead of keeping a
+                        // silent prefix.
+                        duplicate_flood = true;
+                        witness_fault = true;
+                    } else {
+                        found.push((name.to_string(), offset));
+                        found_names.insert(name.to_string());
+                    }
+                } else {
+                    // A wanted whitelist symbol outside every segment:
+                    // dropped from the witness, so the witness may be
+                    // incomplete.
+                    witness_fault = true;
+                }
+            }
         }
     }
+    // An uncovered present name doubts its miss; a name the walk
+    // also counts is decided by the count, not the twin.
+    uncovered_names.retain(|name| !found_names.contains(name));
     ExportWalk {
         exports: found,
         getter_present,
         witness_fault,
         duplicate_flood,
+        uncovered: !uncovered_names.is_empty(),
     }
 }
 
@@ -400,6 +460,12 @@ fn export_facts_from_bytes(
                 .to_string(),
         );
     }
+    if walk.uncovered {
+        return Err(
+            "export facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+                .to_string(),
+        );
+    }
     Ok((
         abi,
         walk.exports,
@@ -473,7 +539,7 @@ fn export_facts_scattered(
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
-    if !ranged_exports_authoritative(&ranged, agree, walk.witness_fault) {
+    if !ranged_exports_authoritative(&ranged, agree, walk.witness_fault, walk.uncovered) {
         if walk.witness_fault {
             return Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
                 .to_string());
@@ -483,6 +549,10 @@ fn export_facts_scattered(
     }
     if !resolved {
         return Err("scattered proof only: a found export is not loader-resolvable through any present hash form; exports are unproven"
+            .to_string());
+    }
+    if walk.uncovered {
+        return Err("scattered proof only: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
             .to_string());
     }
     Ok((ranged.abi, walk.exports, moved.get()))
@@ -526,9 +596,14 @@ pub fn read_export_facts_bounded(
     }
 }
 
-/// Names from `wanted` that the object exports in .dynsym, with their file offsets.
-/// Offsets are ELF object-file byte offsets — the same domain as manifest offsets
-/// and `UProbeAttachLocation::AbsoluteOffset` (docs/notes/aya-offset-semantics.md).
+/// Names from `wanted` that the object exports in .dynsym under the
+/// fix4 whitelist (defined `STT_FUNC`/`STT_GNU_IFUNC`, global or weak
+/// binding, default or protected visibility, nonzero value), with
+/// their file offsets. Offsets are ELF object-file byte offsets — the
+/// same domain as manifest offsets and
+/// `UProbeAttachLocation::AbsoluteOffset` (docs/notes/aya-offset-semantics.md).
+/// An IFUNC offset names its resolver. Uncovered present names are
+/// absent here; authority-gated callers doubt their miss instead.
 pub fn exports_matching(
     file: &std::fs::File,
     wanted: &[&str],
@@ -540,9 +615,10 @@ pub fn exports_matching(
 /// Returns the matches plus whether the answer is authoritative: under
 /// `false` a miss is unproven, never a negative, and a found match
 /// is unproven until it resolves through a present hash form. A
-/// witness fault in the walk (unreadable names, dropped
-/// definitions) clears the bit exactly as the inspection API does;
-/// a duplicate flood refuses outright.
+/// witness fault in the walk (unreadable names, dropped whitelist
+/// symbols) or a present-but-uncovered wanted name clears the bit
+/// exactly as the inspection API does; a duplicate flood refuses
+/// outright.
 /// Never a mapping.
 pub fn exports_matching_bounded(
     file: &std::fs::File,
@@ -554,7 +630,7 @@ pub fn exports_matching_bounded(
     let resolved = found_exports_resolve_within_prefix(&snapshot.data, &found);
     Ok((
         walk.exports,
-        authoritative && !walk.witness_fault && resolved,
+        authoritative && !walk.witness_fault && !walk.uncovered && resolved,
     ))
 }
 

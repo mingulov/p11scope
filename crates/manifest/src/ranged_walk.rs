@@ -20,10 +20,12 @@ use crate::ranged::{
 };
 use object::elf;
 
-/// One parsed symbol: name offset, type/binding, section index and value.
+/// One parsed symbol: name offset, type/binding, other
+/// (visibility), section index and value.
 pub(crate) struct RangedSymbol {
     pub(crate) name_off: u32,
     pub(crate) info: u8,
+    pub(crate) other: u8,
     pub(crate) shndx: u16,
     pub(crate) value: u64,
 }
@@ -36,6 +38,7 @@ pub(crate) fn parse_symbol(entry: &[u8], class64: bool) -> Option<RangedSymbol> 
         Some(RangedSymbol {
             name_off: u32::from_le_bytes(entry[0..4].try_into().unwrap()),
             info: entry[4],
+            other: entry[5],
             shndx: u16::from_le_bytes(entry[6..8].try_into().unwrap()),
             value: u64::from_le_bytes(entry[8..16].try_into().unwrap()),
         })
@@ -46,6 +49,7 @@ pub(crate) fn parse_symbol(entry: &[u8], class64: bool) -> Option<RangedSymbol> 
         Some(RangedSymbol {
             name_off: u32::from_le_bytes(entry[0..4].try_into().unwrap()),
             info: entry[12],
+            other: entry[13],
             shndx: u16::from_le_bytes(entry[14..16].try_into().unwrap()),
             value: u32::from_le_bytes(entry[4..8].try_into().unwrap()) as u64,
         })
@@ -73,6 +77,53 @@ pub(crate) fn ranged_is_definition(symbol: &RangedSymbol, strings: &[u8]) -> boo
         return !name.starts_with('$');
     }
     symbol_type == elf::STT_FUNC || symbol_type == elf::STT_OBJECT || symbol_type == elf::STT_NOTYPE
+}
+
+/// Where a dynamic symbol falls in the fix4 export whitelist: a
+/// plain loader-resolved entry point ([`WhitelistClass::Count`]), a
+/// present-but-uncovered name that doubts any miss
+/// ([`WhitelistClass::PresentUncovered`]), or an import that says
+/// nothing ([`WhitelistClass::Absent`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WhitelistClass {
+    Count,
+    PresentUncovered,
+    Absent,
+}
+
+/// The fix4 export whitelist over one raw dynamic-symbol entry: a
+/// defined function (`STT_FUNC`) or indirect function
+/// (`STT_GNU_IFUNC`) with global or weak binding, default or
+/// protected visibility, and a nonzero value. Anything else present
+/// — local bindings, hidden visibility, object/notype/tls types,
+/// absolute or common symbols, zero values — is loader-invisible or
+/// outside the plain case, so a miss over it is UNPROVEN, never
+/// certain. Only `SHN_UNDEF` imports are absent. This deliberately
+/// stops modelling the loader: the whitelist admits the plain
+/// common case and doubts every other shape by name.
+pub(crate) fn classify_dynsym(info: u8, other: u8, shndx: u16, value: u64) -> WhitelistClass {
+    if shndx == elf::SHN_UNDEF {
+        return WhitelistClass::Absent;
+    }
+    if shndx >= elf::SHN_LORESERVE && shndx != elf::SHN_XINDEX {
+        return WhitelistClass::PresentUncovered;
+    }
+    let symbol_type = info & 0xf;
+    if symbol_type != elf::STT_FUNC && symbol_type != elf::STT_GNU_IFUNC {
+        return WhitelistClass::PresentUncovered;
+    }
+    let bind = info >> 4;
+    if bind != elf::STB_GLOBAL && bind != elf::STB_WEAK {
+        return WhitelistClass::PresentUncovered;
+    }
+    let visibility = other & 0x3;
+    if visibility != elf::STV_DEFAULT && visibility != elf::STV_PROTECTED {
+        return WhitelistClass::PresentUncovered;
+    }
+    if value == 0 {
+        return WhitelistClass::PresentUncovered;
+    }
+    WhitelistClass::Count
 }
 
 /// `object`'s NUL-and-UTF-8 name: bytes from the offset to the first
@@ -121,6 +172,8 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 /// spans fault up front: found positives stay sound, misses doubt.
 pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::elf::ExportWalk {
     let mut found = Vec::new();
+    let mut found_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut uncovered_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut getter_present = false;
     let mut duplicate_flood = false;
     let mut witness_fault = ranged.dynsym_table == RangedTable::Truncated
@@ -139,27 +192,40 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
         if name == "C_GetInterface" || name == "C_GetInterfaceList" {
             getter_present = true;
         }
-        if !wanted.contains(&name) || !ranged_is_definition(&symbol, &ranged.dynstr) {
+        if !wanted.contains(&name) {
             continue;
         }
-        if let Some(offset) = ranged_file_offset(&ranged.loads, symbol.value) {
-            let twins = twins.entry(name).or_insert(0);
-            *twins += 1;
-            if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
-                duplicate_flood = true;
-                witness_fault = true;
-            } else {
-                found.push((name.to_string(), offset));
+        match classify_dynsym(symbol.info, symbol.other, symbol.shndx, symbol.value) {
+            WhitelistClass::Absent => {}
+            WhitelistClass::PresentUncovered => {
+                uncovered_names.insert(name);
             }
-        } else {
-            witness_fault = true;
+            WhitelistClass::Count => {
+                if let Some(offset) = ranged_file_offset(&ranged.loads, symbol.value) {
+                    let twins = twins.entry(name).or_insert(0);
+                    *twins += 1;
+                    if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
+                        duplicate_flood = true;
+                        witness_fault = true;
+                    } else {
+                        found.push((name.to_string(), offset));
+                        found_names.insert(name);
+                    }
+                } else {
+                    witness_fault = true;
+                }
+            }
         }
     }
+    // An uncovered present name doubts its miss; a name the walk
+    // also counts is decided by the count, not the twin.
+    uncovered_names.retain(|name| !found_names.contains(name));
     crate::elf::ExportWalk {
         exports: found,
         getter_present,
         witness_fault,
         duplicate_flood,
+        uncovered: !uncovered_names.is_empty(),
     }
 }
 
@@ -339,23 +405,24 @@ pub(crate) fn ranged_defined_complete(ranged: &RangedElf) -> bool {
 
 /// Whether an exports answer walked from these ranges is
 /// authoritative: the exact mirror of the contiguous prefix rule.
-/// Truncated spans and faulted walks doubt; without a dynamic segment
-/// the loader resolves nothing further, so a clean miss is a certain
-/// negative. A dynamic segment without a symbol table doubts: the
-/// loader resolves dynamic symbols without sections (stripped
-/// libraries still load), so the section-driven miss cannot clear —
-/// and without a section view there is nothing for agreement to
-/// check. Otherwise the section view must agree with the
-/// dynamic-segment view.
+/// Truncated spans, faulted walks, and present-but-uncovered wanted
+/// names doubt; without a dynamic segment the loader resolves
+/// nothing further, so a clean miss is a certain negative. A dynamic
+/// segment without a symbol table doubts: the loader resolves
+/// dynamic symbols without sections (stripped libraries still
+/// load), so the section-driven miss cannot clear — and without a
+/// section view there is nothing for agreement to check. Otherwise
+/// the section view must agree with the dynamic-segment view.
 pub(crate) fn ranged_exports_authoritative(
     ranged: &RangedElf,
     agree: bool,
     witness_fault: bool,
+    uncovered: bool,
 ) -> bool {
     let whole = !matches!(ranged.dynsym_table, RangedTable::Truncated)
         && !matches!(ranged.dynstr_table, RangedTable::Truncated);
     let dynsym_present = !matches!(ranged.dynsym_table, RangedTable::Absent);
-    if !whole || witness_fault {
+    if !whole || witness_fault || uncovered {
         false
     } else if !ranged.has_dynamic_segment {
         true

@@ -560,13 +560,15 @@ pub fn inspect_file_with_reader_bounded(
                 return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
             }
             let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-            // Authority is extent plus resolution: the section must
-            // cover the runtime extent (a miss is certain), and every
-            // found name must resolve through a present hash form (a
-            // positive is loader-resolvable, never a blind-table
-            // false positive).
+            // Authority is extent plus resolution plus coverage: the
+            // section must cover the runtime extent (a miss is
+            // certain), every found name must resolve through a
+            // present hash form (a positive is loader-resolvable,
+            // never a blind-table false positive), and no wanted
+            // name may sit present-but-uncovered (its miss doubts).
             let exports_authoritative = exports_proof_within_prefix(&data)
                 && !walk.witness_fault
+                && !walk.uncovered
                 && found_exports_resolve_within_prefix(&data, &found);
             let retained = data.len() as u64;
             let identity = if complete {
@@ -676,11 +678,13 @@ pub fn inspect_scattered_with_reader(
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
-    // Authority is extent plus resolution, exactly like the prefix
-    // proof: the section must cover the runtime extent, and every
-    // found name must resolve through a present hash form.
+    // Authority is extent plus resolution plus coverage, exactly
+    // like the prefix proof: the section must cover the runtime
+    // extent, every found name must resolve through a present hash
+    // form, and no wanted name may sit present-but-uncovered.
     let exports_authoritative =
-        ranged_exports_authoritative(&ranged, agree, walk.witness_fault) && resolved;
+        ranged_exports_authoritative(&ranged, agree, walk.witness_fault, walk.uncovered)
+            && resolved;
     let note = format!(
         "scattered proof: exports proven from ranged reads past the {MAX_BOUNDED_PROOF_BYTES}-byte retention; identity and function starts unproven"
     );

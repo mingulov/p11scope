@@ -5,7 +5,7 @@
 //! the section/dynamic agreement proof, plus the bounded name
 //! lookups that prove a found export loader-resolvable.
 use crate::elf::MAX_HASH_CHAIN_SYMBOLS;
-use crate::ranged_walk::{parse_symbol, ranged_is_definition};
+use crate::ranged_walk::{WhitelistClass, classify_dynsym, parse_symbol};
 
 /// Symbol count from a SysV hash table: the loader resolves through
 /// buckets and chains, so bare `nchain` is not a bound — a file can
@@ -274,7 +274,7 @@ fn hash_reached_symbol_named(
     if dynstr.get(name_end) != Some(&0) {
         return false;
     }
-    ranged_is_definition(&symbol, dynstr)
+    classify_dynsym(symbol.info, symbol.other, symbol.shndx, symbol.value) == WhitelistClass::Count
 }
 
 /// Whether `name` resolves through the SysV table over

@@ -848,3 +848,236 @@ fn scattered_proof_refuses_a_truncation_during_agreement_reads() {
         "a truncation under the proof refuses as torn: {error}"
     );
 }
+
+/// File offset of the `.dynsym` entry naming `name` (64-bit
+/// fixtures, first match).
+fn dynsym_entry_at(bytes: &[u8], name: &str) -> Option<usize> {
+    let dynsym = section_index(bytes, elf::SHT_DYNSYM)?;
+    let (_, sym_off, sym_size, link) = section_entry(bytes, dynsym);
+    let (_, str_off, _, _) = section_entry(bytes, link as usize);
+    let count = sym_size as usize / 24;
+    (1..count)
+        .map(|index| sym_off as usize + index * 24)
+        .find(|at| {
+            let name_off = le_u32(bytes, *at) as usize;
+            let base = str_off as usize + name_off;
+            bytes.get(base..).is_some_and(|tail| {
+                tail.iter()
+                    .position(|byte| *byte == 0)
+                    .is_some_and(|len| &tail[..len] == name.as_bytes())
+            })
+        })
+}
+
+/// A provider whose `C_GetFunctionList` entry carries `info`/`other`
+/// (`None` keeps the linked byte): binding/visibility decoys for the
+/// whitelist predicate. Returns the patched path.
+fn binding_decoy(dir: &Path, file: &str, info: Option<u8>, other: Option<u8>) -> PathBuf {
+    let provider = cc_so_with(dir, "provider", provider_source(), &[]);
+    let original = std::fs::read(&provider).unwrap();
+    let at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the entry point");
+    let mut patched = original.clone();
+    if let Some(info) = info {
+        patched[at + 4] = info;
+    }
+    if let Some(other) = other {
+        patched[at + 5] = other;
+    }
+    let path = dir.join(file);
+    std::fs::write(&path, &patched).unwrap();
+    path
+}
+
+/// Devin 2 (fix4 ruling A): a LOCAL entry point is loader-invisible,
+/// so the export answer is UNPROVEN, never an authoritative
+/// positive. The loader oracle anchors the shape.
+#[test]
+fn local_binding_entry_point_is_unproven() {
+    let d = tmp("elf-hash-local-bind");
+    let path = binding_decoy(&d, "local.so", Some(0x02), None);
+    assert!(
+        !loader_resolves(&path, "C_GetFunctionList"),
+        "the loader does not resolve the LOCAL entry point"
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "a LOCAL symbol is not counted as an export"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "a loader-invisible present name doubts, never a miss"
+    );
+}
+
+/// Devin 2 (fix4 ruling A): a HIDDEN entry point is
+/// loader-invisible: UNPROVEN, never authoritative.
+#[test]
+fn hidden_visibility_entry_point_is_unproven() {
+    let d = tmp("elf-hash-hidden-vis");
+    let path = binding_decoy(&d, "hidden.so", None, Some(2));
+    assert!(
+        !loader_resolves(&path, "C_GetFunctionList"),
+        "the loader does not resolve the HIDDEN entry point"
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "a HIDDEN symbol is not counted as an export"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "a loader-invisible present name doubts, never a miss"
+    );
+}
+
+/// Devin 2 (fix4 ruling A): a zero-value entry point is
+/// loader-invisible: UNPROVEN, never authoritative.
+#[test]
+fn zero_value_entry_point_is_unproven() {
+    let d = tmp("elf-hash-zero-value");
+    let provider = cc_so_with(&d, "provider", provider_source(), &[]);
+    let original = std::fs::read(&provider).unwrap();
+    let at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the entry point");
+    let mut patched = original.clone();
+    patched[at + 8..at + 16].copy_from_slice(&0u64.to_le_bytes());
+    let path = d.join("zero-value.so");
+    std::fs::write(&path, &patched).unwrap();
+    assert!(
+        !loader_resolves(&path, "C_GetFunctionList"),
+        "the loader does not resolve the zero-value entry point"
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "a zero-value symbol is not counted as an export"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "a loader-invisible present name doubts, never a miss"
+    );
+}
+
+/// Positive control for the binding rule: WEAK resolves like
+/// GLOBAL and stays an authoritative positive.
+#[test]
+fn weak_binding_entry_point_stays_authoritative() {
+    let d = tmp("elf-hash-weak-bind");
+    let path = binding_decoy(&d, "weak.so", Some(0x22), None);
+    assert!(
+        loader_resolves(&path, "C_GetFunctionList"),
+        "the loader resolves the WEAK entry point"
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "a WEAK symbol counts as an export"
+    );
+    assert!(
+        bounded.exports_authoritative,
+        "a resolving WEAK entry point stays authoritative"
+    );
+}
+
+/// Spark F1 (fix4 ruling D): an IFUNC entry point is a working
+/// provider shape and counts as an export.
+#[test]
+fn ifunc_entry_point_counts_as_export() {
+    let d = tmp("elf-hash-ifunc-counts");
+    let provider = cc_so_with(
+        &d,
+        "provider",
+        "static unsigned long impl(void) { return 0; }\n\
+         static void *resolver(void) { return (void *)impl; }\n\
+         unsigned long C_GetFunctionList(void) __attribute__((ifunc(\"resolver\")));\n",
+        &[],
+    );
+    let original = std::fs::read(&provider).unwrap();
+    let at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the entry point");
+    assert_eq!(
+        original[at + 4] & 0xf,
+        10,
+        "the fixture really exports an STT_GNU_IFUNC entry point"
+    );
+    assert!(
+        loader_resolves(&provider, "C_GetFunctionList"),
+        "the loader resolves the IFUNC entry point"
+    );
+    let file = std::fs::File::open(&provider).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "an IFUNC entry point counts as an export"
+    );
+    assert!(
+        bounded.exports_authoritative,
+        "a resolving IFUNC entry point is authoritative"
+    );
+}
+
+/// Spark F1 (fix4 ruling D): a TLS entry-point-shaped symbol is
+/// outside the whitelist, so the miss is UNPROVEN, never certain.
+#[test]
+fn tls_entry_point_miss_is_unproven() {
+    let d = tmp("elf-hash-tls-shape");
+    let provider = cc_so_with(
+        &d,
+        "provider",
+        "__thread unsigned long C_GetFunctionList;\n",
+        &[],
+    );
+    let original = std::fs::read(&provider).unwrap();
+    let at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the TLS symbol");
+    assert_eq!(
+        original[at + 4] & 0xf,
+        6,
+        "the fixture really names an STT_TLS symbol"
+    );
+    let file = std::fs::File::open(&provider).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "a TLS symbol is not counted as an export"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "an uncovered present name doubts, never a miss"
+    );
+}
+
+/// Spark F1 (fix4 ruling D): an absolute entry-point-shaped symbol
+/// is outside the whitelist: UNPROVEN, never a miss.
+#[test]
+fn absolute_entry_point_miss_is_unproven() {
+    let d = tmp("elf-hash-abs-shape");
+    let provider = cc_so_with(&d, "provider", provider_source(), &[]);
+    let original = std::fs::read(&provider).unwrap();
+    let at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the entry point");
+    let mut patched = original.clone();
+    patched[at + 6..at + 8].copy_from_slice(&0xfff1u16.to_le_bytes());
+    let path = d.join("abs.so");
+    std::fs::write(&path, &patched).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "an absolute symbol is not counted as an export"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "an uncovered present name doubts, never a miss"
+    );
+}

@@ -311,6 +311,12 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
                     .to_string(),
             );
         }
+        if walk.uncovered {
+            return Err(
+                "raw-scan facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+                    .to_string(),
+            );
+        }
     }
     Ok(RawScanElfFacts {
         abi,
@@ -589,6 +595,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
             &proof.ranged,
             proof.agree,
             proof.walk.witness_fault,
+            proof.walk.uncovered,
         ) && proof.resolved;
         if crate::ranged::ranged_complete_for_raw_scan(&proof.ranged)
             && (wanted.is_empty() || authoritative)

@@ -1315,7 +1315,7 @@ fn dynsym_entry(bytes: &[u8], name: &str) -> Option<usize> {
 }
 
 #[test]
-fn ifunc_getter_sets_presence_bit_but_stays_out_of_definitions() {
+fn ifunc_getter_counts_as_export_with_presence_bit() {
     use object::{Object as _, ObjectSymbol as _};
 
     let d = tmp("elf-ifunc-getter");
@@ -1329,7 +1329,9 @@ fn ifunc_getter_sets_presence_bit_but_stays_out_of_definitions() {
     );
     let bytes = std::fs::read(&so).unwrap();
     // The fixture really exports `C_GetInterface` as an indirect function:
-    // raw type STT_GNU_IFUNC (10), which `is_definition` excludes.
+    // raw type STT_GNU_IFUNC (10). The object crate's `is_definition`
+    // excludes it, but the fix4 whitelist counts IFUNC entry points
+    // (ruling D: a working IFUNC provider must not read as a miss).
     let entry = dynsym_entry(&bytes, "C_GetInterface").expect("dynsym names the getter");
     assert_eq!(
         bytes[entry + 4] & 0xf,
@@ -1343,7 +1345,7 @@ fn ifunc_getter_sets_presence_bit_but_stays_out_of_definitions() {
         .expect("dynamic symbols name the getter");
     assert!(
         !getter.is_definition(),
-        "IFUNC is not a definition: the witness filter hides it"
+        "object's is_definition still excludes IFUNC; the whitelist overrides it"
     );
 
     let wanted = [
@@ -1362,8 +1364,8 @@ fn ifunc_getter_sets_presence_bit_but_stays_out_of_definitions() {
         .collect();
     assert_eq!(
         names,
-        ["C_Initialize"],
-        "definitions only: the IFUNC getter stays out of exports"
+        ["C_GetInterface", "C_Initialize"],
+        "whitelist exports: the IFUNC getter counts alongside definitions"
     );
     assert!(
         facts.getter_present,
@@ -1378,11 +1380,11 @@ fn ifunc_getter_sets_presence_bit_but_stays_out_of_definitions() {
     )
     .unwrap();
     assert!(
-        !inspected
+        inspected
             .exports
             .iter()
             .any(|(name, _)| name == "C_GetInterface"),
-        "the pinned inspection lists definitions only"
+        "the pinned inspection lists the IFUNC getter"
     );
     assert!(
         inspected.getter_present,
@@ -1391,11 +1393,11 @@ fn ifunc_getter_sets_presence_bit_but_stays_out_of_definitions() {
     assert!(!inspected.witness_fault);
 
     assert!(
-        !exports_matching(&file, &wanted)
+        exports_matching(&file, &wanted)
             .unwrap()
             .iter()
             .any(|(name, _)| name == "C_GetInterface"),
-        "the frozen export API keeps listing definitions only"
+        "the export API lists the IFUNC getter"
     );
 }
 

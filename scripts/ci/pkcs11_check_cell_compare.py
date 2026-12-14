@@ -512,6 +512,31 @@ def accepted_single_detail_transient(want_sem, got_sem, counter):
             and counter == 1)
 
 
+def accepted_pause_partial(want_obs, got_obs, records):
+    """Whether the judged observation term is the accepted pause drift.
+
+    A partly confirmed pause is honest timing disclosure, not lost
+    calls (recall is gated separately in the same row): the pinned
+    observation causes plus exactly ``pause_partial``, proven by the
+    typed pause lattice -- state ``partial``, at least one partial
+    attempt, and counters that add up
+    (attempts == confirmed + partial + unavailable). The gate and
+    the printers share this predicate, like the transient's.
+    """
+    if records["malformed"] is not None:
+        return False
+    partial = records["pause_partial"]
+    if partial is None or partial < 1:
+        return False
+    if records["pause"] != "partial":
+        return False
+    if records["pause_attempts"] != (
+            records["pause_confirmed"] + partial
+            + records["pause_unavailable"]):
+        return False
+    return got_obs == sorted(list(want_obs) + ["pause_partial"])
+
+
 def judged_terminal_records(observed):
     """Typed terminal records the verdict judged, best-effort on malformed input.
 
@@ -526,6 +551,11 @@ def judged_terminal_records(observed):
         "completeness": None,
         "verdict_detail": None,
         "semantic_capture_failures": None,
+        "pause": None,
+        "pause_attempts": None,
+        "pause_confirmed": None,
+        "pause_partial": None,
+        "pause_unavailable": None,
         "gap_causes": {"observation": None, "attribution": None,
                        "semantics": None},
         "skipped": None,
@@ -544,6 +574,28 @@ def judged_terminal_records(observed):
             "evidence.semantic_capture_failures is not a count")
         return records
     records["semantic_capture_failures"] = counter
+    # The typed pause lattice, when the evidence carries it: all
+    # five fields together or none (the pinned test fixtures carry
+    # none; shipped evidence always carries all five). A partial
+    # or mistyped pause record is malformed, never dropped.
+    pause_fields = ("pause", "pause_attempts", "pause_confirmed",
+                    "pause_partial", "pause_unavailable")
+    present = [name for name in pause_fields if name in evidence]
+    if present and len(present) != len(pause_fields):
+        records["malformed"] = "evidence pause fields are incomplete"
+        return records
+    if present:
+        if evidence["pause"] not in ("none", "sigstop", "partial"):
+            records["malformed"] = "evidence.pause is not a pause state"
+            return records
+        for name in pause_fields[1:]:
+            value = evidence[name]
+            if (not isinstance(value, int) or isinstance(value, bool)
+                    or value < 0):
+                records["malformed"] = f"evidence.{name} is not a count"
+                return records
+            records[name] = value
+        records["pause"] = evidence["pause"]
     classes = evidence.get("gap_classes")
     if not isinstance(classes, dict):
         records["malformed"] = "gap_classes is not an object"
@@ -624,11 +676,13 @@ def terminal_verdict_check(observed, mode, leg):
     detail says UNVERIFIED. Malformed evidence refuses in every
     mode. A drift in either direction (a new loss row or a silently
     healed PARTIAL) fails naming the field, as does an unproven
-    exit-rescan row. The one exception is the characterized transient:
-    pinned empty semantics causes with a zero count, or the single
-    semantic_capture_failures cause with a count of one (a transient
-    single-detail loss with recall intact); every other semantics
-    combination fails.
+    exit-rescan row. Two characterized exceptions: the transient
+    (pinned empty semantics causes with a zero count, or the single
+    semantic_capture_failures cause with a count of one -- a transient
+    single-detail loss with recall intact; every other semantics
+    combination fails) and the partly confirmed pause (pinned
+    observation causes plus pause_partial, proven by the typed pause
+    lattice; every other observation combination fails).
 
     The judged shapes come from judged_terminal_records, the same
     extraction the failure records keep, so the gate and the kept
@@ -668,12 +722,53 @@ def terminal_verdict_check(observed, mode, leg):
         return False, (
             f"verdict_detail: want {want_detail!r}, "
             f"got {got_detail!r}")
-    for name in ("observation", "attribution"):
-        want = sorted(want_causes[name])
-        if got_causes[name] != want:
+    want = sorted(want_causes["attribution"])
+    if got_causes["attribution"] != want:
+        return False, (
+            f"gap_classes.attribution.causes: want {want}, "
+            f"got {got_causes['attribution']}")
+    # The pause lattice, when the typed record is present, must be
+    # internally consistent (the producer's derivation: none iff no
+    # attempts, sigstop iff attempts>0 with no partial/unavailable,
+    # partial otherwise; counters add up). An inconsistent lattice
+    # refuses even when the causes match the pin.
+    if records["pause"] is not None:
+        attempts = records["pause_attempts"]
+        partial = records["pause_partial"]
+        unavailable = records["pause_unavailable"]
+        lattice = ("none" if attempts == 0 else
+                   "sigstop" if partial == 0 and unavailable == 0
+                   else "partial")
+        if records["pause"] != lattice or attempts != (
+                records["pause_confirmed"] + partial + unavailable):
             return False, (
-                f"gap_classes.{name}.causes: want {want}, "
-                f"got {got_causes[name]}")
+                f"evidence pause counters do not form the "
+                f"{records['pause']!r} lattice (attempts={attempts} "
+                f"confirmed={records['pause_confirmed']} "
+                f"partial={partial} unavailable={unavailable})")
+    # The observation term judges the real invariant, not absolute
+    # absence of the pause disclosure. A partly confirmed pause
+    # (pause_partial) varies run to run on identical binaries under
+    # host load while every call stays observed; the gate accepts
+    # exactly the pinned causes plus that one cause, proven by the
+    # typed pause lattice (:func:`accepted_pause_partial`). Recall
+    # is gated separately in the same row, so the accept never
+    # excuses a missed call. A pause_partial counter with no cause
+    # contradicts the producer (cause iff counter) and refuses.
+    want_obs = sorted(want_causes["observation"])
+    got_obs = got_causes["observation"]
+    pause_accepted = False
+    if got_obs == want_obs:
+        if records["pause_partial"] not in (None, 0):
+            return False, (
+                f"evidence.pause_partial is {records['pause_partial']} "
+                f"without the pause_partial cause (cause iff counter)")
+    elif accepted_pause_partial(want_obs, got_obs, records):
+        pause_accepted = True
+    else:
+        return False, (
+            f"gap_classes.observation.causes: want {want_obs}, "
+            f"got {got_obs}")
     # The semantics term judges the real invariant, not absolute
     # absence. A transient single-detail loss is honest product
     # behavior: every call observed (recall is gated separately),
@@ -702,12 +797,23 @@ def terminal_verdict_check(observed, mode, leg):
         return False, (
             f"skipped rows: want {sorted(want_skipped)}, "
             f"got {sorted(pairs)}")
+    accepts = []
     if transient:
+        accepts.append(
+            "accepted single-detail transient "
+            "(semantic_capture_failures counter==1)")
+    if pause_accepted:
+        accepts.append(
+            f"accepted pause_partial (pause=partial "
+            f"attempts={records['pause_attempts']} "
+            f"confirmed={records['pause_confirmed']} "
+            f"partial={records['pause_partial']} "
+            f"unavailable={records['pause_unavailable']})")
+    if accepts:
         return True, (
             f"terminal {got_complete}/{got_detail} with pinned causes "
-            f"and {len(pairs)} skipped rows except accepted "
-            f"single-detail transient (semantic_capture_failures "
-            f"counter==1)")
+            f"and {len(pairs)} skipped rows except "
+            + "; ".join(accepts))
     return True, (
         f"terminal {got_complete}/{got_detail} with pinned causes "
         f"and {len(pairs)} skipped rows")
@@ -922,7 +1028,15 @@ def main(argv):
                     sorted(EXPECTED_TERMINAL[(args.mode, "c")][2]["semantics"]),
                     records_c["gap_causes"]["semantics"],
                     records_c["semantic_capture_failures"]))
-            if not verdict_c or transient_c or args.mode in UNVERIFIED_MODES:
+            pause_c = (
+                verdict_c
+                and args.mode not in UNVERIFIED_MODES
+                and accepted_pause_partial(
+                    sorted(EXPECTED_TERMINAL[(args.mode, "c")][2]["observation"]),
+                    records_c["gap_causes"]["observation"],
+                    records_c))
+            if (not verdict_c or transient_c or pause_c
+                    or args.mode in UNVERIFIED_MODES):
                 manifest_detail += f"; terminal: {verdict_detail_c}"
         print(f"manifest-exact: {'PASS' if manifest_ok else 'FAIL'} {manifest_detail}")
 
@@ -964,7 +1078,15 @@ def main(argv):
                         sorted(EXPECTED_TERMINAL[(args.mode, "b")][2]["semantics"]),
                         records_b["gap_causes"]["semantics"],
                         records_b["semantic_capture_failures"]))
-                if not verdict_b or transient_b or args.mode in UNVERIFIED_MODES:
+                pause_b = (
+                    verdict_b
+                    and args.mode not in UNVERIFIED_MODES
+                    and accepted_pause_partial(
+                        sorted(EXPECTED_TERMINAL[(args.mode, "b")][2]["observation"]),
+                        records_b["gap_causes"]["observation"],
+                        records_b))
+                if (not verdict_b or transient_b or pause_b
+                        or args.mode in UNVERIFIED_MODES):
                     coverage_detail += (
                         f"; terminal: {verdict_detail_b}")
             elif recall_b < 0.05 and (exhausted or zero_probe):

@@ -959,6 +959,11 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
             "completeness": "PARTIAL",
             "verdict_detail": "concrete_gap",
             "semantic_capture_failures": 0,
+            "pause": None,
+            "pause_attempts": None,
+            "pause_confirmed": None,
+            "pause_partial": None,
+            "pause_unavailable": None,
             "gap_causes": {
                 "observation": ["loader_discovery", "pid_descendant_gaps",
                                 "skipped"],
@@ -1211,6 +1216,146 @@ class TransientVerdictTests(unittest.TestCase):
                             "pkcs11-check-default-coverage")
             self.assertIn("accepted single-detail transient",
                           coverage["detail"])
+
+    @staticmethod
+    def pause_fields(evidence, pause="partial", attempts=6, confirmed=5,
+                     partial=1, unavailable=0):
+        evidence["pause"] = pause
+        evidence["pause_attempts"] = attempts
+        evidence["pause_confirmed"] = confirmed
+        evidence["pause_partial"] = partial
+        evidence["pause_unavailable"] = unavailable
+        return evidence
+
+    def test_pause_partial_is_accepted_and_named(self):
+        # The integrate-r5 shape: one stop unconfirmed (attempts 6,
+        # confirmed 5, partial 1) held by the member-stop backstop,
+        # recall exact. Passes, and the detail names the accept.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = self.pause_fields(pinned_evidence("smoke", "c"))
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            detail = self.manifest_row(cell)["detail"]
+            self.assertIn("accepted pause_partial", detail)
+            self.assertIn("partial=1", detail)
+            self.assertFalse((cell / "failure-records.json").exists())
+
+    def test_pause_and_transient_accept_together(self):
+        # The two characterized drifts compose: both named, neither
+        # widens the other.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = self.pause_fields(pinned_evidence("smoke", "c"))
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            detail = self.manifest_row(cell)["detail"]
+            self.assertIn("accepted pause_partial", detail)
+            self.assertIn("accepted single-detail transient", detail)
+
+    def test_pause_partial_with_missed_call_is_refused(self):
+        # Recall still gates: the pause allowance never excuses a
+        # missed oracle call.
+        rows_b = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {})]
+        evidence_c = self.pause_fields(pinned_evidence("smoke", "c"))
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            self.assertIn("mismatches=2",
+                          self.manifest_row(cell)["detail"])
+
+    def test_pause_partial_cause_without_lattice_is_refused(self):
+        # The cause alone proves nothing: without the typed pause
+        # record (partial state, counters) the drift refuses.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            self.assertIn("pause_partial",
+                          self.manifest_row(cell)["detail"])
+
+    def test_pause_partial_counter_without_cause_is_refused(self):
+        # Cause iff counter: a partial pause honestly counted but
+        # naming no cause contradicts the producer and fails.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = self.pause_fields(pinned_evidence("smoke", "c"))
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            self.assertIn("pause_partial",
+                          self.manifest_row(cell)["detail"])
+
+    def test_pause_partial_wrong_state_is_refused(self):
+        # State sigstop with a partial counter contradicts the
+        # producer's lattice and refuses.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = self.pause_fields(pinned_evidence("smoke", "c"),
+                                        pause="sigstop")
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+
+    def test_pause_partial_counter_drift_is_refused(self):
+        # Counters that do not add up (attempts 7 != 5+1+0) refuse:
+        # the accept needs the exact lattice arithmetic.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = self.pause_fields(pinned_evidence("smoke", "c"),
+                                        attempts=7)
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+
+    def test_incomplete_pause_record_is_malformed(self):
+        # Partial pause evidence (four of five fields) refuses as
+        # malformed instead of silently dropping the missing field.
+        evidence = pinned_evidence("smoke", "c")
+        self.pause_fields(evidence)
+        del evidence["pause_unavailable"]
+        records = _COMPARE.judged_terminal_records({"evidence": evidence})
+        self.assertEqual(records["malformed"],
+                         "evidence pause fields are incomplete")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertEqual(detail, records["malformed"])
 
     def test_transient_needs_the_empty_pin(self):
         # The allowance is scoped to the pinned-empty semantics causes

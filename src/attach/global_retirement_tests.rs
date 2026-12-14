@@ -582,6 +582,14 @@ fn global_retirement_session_reretire_under_new_index_merges_and_closes_exact_ga
     assert!(session.retirements.summary().open);
     assert_eq!(session.retirements.summary().episodes, 1);
     assert_eq!(session.retirements.summary().max_gap_ns, None);
+    // Failed-unit cleanup detaches B's partial links before any retry,
+    // mirroring the production detach cycle; the ledger point stays pending.
+    drop(extract_selected_links(
+        &mut session.links,
+        &mut session.pairs,
+        |link| link.slots().contains(&1),
+    ));
+    prune_linkless_retained(&mut session.retained, &session.links);
     // A exits again before B recovers: the re-retire under index 7 must
     // merge into the existing point for the same file+offset, not ledger
     // a twin that wedges every later reselect.
@@ -667,6 +675,7 @@ fn global_retirement_session_select_merges_twin_points_and_keeps_earliest_start(
     assert_eq!(session.retirements.summary().episodes, 1);
     assert!(session.retirements.summary().open);
     assert_eq!(session.retirements.points.len(), 1);
+    assert!(session.retirements.points.contains_key(&0));
     session.attach(&[comeback], &[60, 70, 100], false);
     // The gap starts at the earliest retirement (40), not the twin's (50);
     // the merge itself is noted as unknown, but the episode still closes.
@@ -692,6 +701,9 @@ fn global_retirement_session_select_retained_merges_twin_points_and_closes() {
         let point = session.retirements.points.get(&0).expect("retired point");
         (point.target.clone(), point.pair)
     };
+    // The twin retired earlier under a higher key: the keeper is the
+    // earliest start, not the lowest key.
+    session.retirements.points.get_mut(&0).expect("point").started_ns = Some(50);
     let mut twin_target = target0.clone();
     twin_target.slot.index = 7;
     session.retirements.points.insert(
@@ -699,7 +711,7 @@ fn global_retirement_session_select_retained_merges_twin_points_and_closes() {
         RetiredPoint {
             target: twin_target,
             pair,
-            started_ns: Some(50),
+            started_ns: Some(40),
             selected: None,
         },
     );
@@ -712,6 +724,7 @@ fn global_retirement_session_select_retained_merges_twin_points_and_closes() {
     assert_eq!(session.retirements.summary().episodes, 1);
     assert!(session.retirements.summary().open);
     assert_eq!(session.retirements.points.len(), 1);
+    assert!(session.retirements.points.contains_key(&7));
     session.attach(&[survivor], &[60, 70, 100], false);
     assert_eq!(
         session.retirements.summary(),
@@ -865,6 +878,8 @@ fn global_retirement_session_twin_merge_keeps_unknown_start_honest() {
         .select(std::slice::from_ref(&comeback.slot), &pins);
     assert_eq!(session.retirements.summary().episodes, 1);
     assert!(session.retirements.summary().open);
+    assert_eq!(session.retirements.points.len(), 1);
+    assert!(session.retirements.points.contains_key(&0));
     session.attach(&[comeback], &[60, 70, 100], false);
     assert_eq!(
         session.retirements.summary(),

@@ -4,10 +4,13 @@
 
 use super::pid_continuity::{AttachRound, PhysicalGapSummary, RegistrationId, current_pair};
 use super::{RegisteredLink, RetainedStaticTarget, StaticEndpoint, current_static_sides_from};
-use crate::discovery::identity::PinnedObjects;
+use crate::discovery::identity::{
+    PinnedObjects, RetainedInventoryTarget, file_inodes_are_unique,
+};
 use crate::plan::Slot;
 use aya::programs::uprobe::UProbeScope;
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -52,6 +55,43 @@ fn same_retained_point(left: &RetainedStaticTarget, right: &RetainedStaticTarget
             .is_some_and(|(left, right)| {
                 Arc::ptr_eq(&left.retirement_lease(), &right.retirement_lease())
             })
+}
+
+/// Cross-store physical identity for one retirement point: the same probe
+/// offset in the same kernel file. Slot indices, descriptor cookies, map
+/// keys and path spellings do not participate; two openings of one file
+/// share content but never an `Arc`, so `same_retained_point` cannot
+/// prove this case.
+fn same_physical_point(left: &RetainedStaticTarget, right: &RetainedStaticTarget) -> bool {
+    left.slot.file_offset == right.slot.file_offset
+        && left.abi == right.abi
+        && held_target_valid(left)
+        && held_target_valid(right)
+        && left
+            .held
+            .as_ref()
+            .zip(right.held.as_ref())
+            .is_some_and(|(left, right)| {
+                left.content_key() == right.content_key()
+                    && same_held_kernel_file(left, right)
+            })
+}
+
+/// Whether two retained targets hold one kernel file: equal device and
+/// inode on filesystems with unique inode numbers. Digest and pin
+/// agreement is checked by the caller; neither proves the file alone.
+fn same_held_kernel_file(left: &RetainedInventoryTarget, right: &RetainedInventoryTarget) -> bool {
+    let (left_file, _) = left.borrowed_file_and_digest();
+    let (right_file, _) = right.borrowed_file_and_digest();
+    match (left_file.metadata(), right_file.metadata()) {
+        (Ok(left_meta), Ok(right_meta)) => {
+            left_meta.dev() == right_meta.dev()
+                && left_meta.ino() == right_meta.ino()
+                && file_inodes_are_unique(left_file)
+                && file_inodes_are_unique(right_file)
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn merge_summaries(
@@ -130,6 +170,28 @@ impl Retirements {
                 if !same_retained_point(&previous.target, target) {
                     self.summary.unknown = true;
                 }
+                if let Some(selected) = &mut previous.selected {
+                    selected.completed_ns = None;
+                    selected.completed_pair = None;
+                }
+                continue;
+            }
+            // A re-retire may arrive under a new slot index while the point
+            // for the same file+offset is still ledgered: merge into the
+            // earliest such point instead of inserting a twin that wedges
+            // every later reselect.
+            if let Some(keeper) = self
+                .points
+                .iter()
+                .filter(|(_, point)| same_physical_point(&point.target, target))
+                .map(|(&key, point)| (point.started_ns, key))
+                .min()
+                .map(|(_, key)| key)
+            {
+                let previous = self
+                    .points
+                    .get_mut(&keeper)
+                    .expect("merged retained point");
                 if let Some(selected) = &mut previous.selected {
                     selected.completed_ns = None;
                     selected.completed_pair = None;
@@ -241,12 +303,62 @@ impl Retirements {
         if selected.is_empty() {
             return;
         }
-        let unique: BTreeSet<_> = selected
-            .iter()
-            .map(|(_, target)| target.slot.index)
-            .collect();
-        if unique.len() != selected.len() {
+        // One physical point may be ledgered twice (a re-retire under a new
+        // slot index, or two custody paths to one file). Twins selecting the
+        // same slot merge into the earliest point; bailing here wedges every
+        // later reselect, sticking `open` and freezing `max_gap_ns`. Groups
+        // that fail the identity proof are refused, never merged.
+        let mut by_slot: BTreeMap<u32, Vec<(u32, RetainedStaticTarget)>> = BTreeMap::new();
+        for (index, target) in selected {
+            by_slot
+                .entry(target.slot.index)
+                .or_default()
+                .push((index, target));
+        }
+        let mut merged = Vec::with_capacity(by_slot.len());
+        for group in by_slot.into_values() {
+            if group.len() == 1 {
+                merged.push(group.into_iter().next().expect("singleton group"));
+                continue;
+            }
             self.summary.unknown = true;
+            let keeper = group
+                .iter()
+                .map(|(key, _)| {
+                    (
+                        self.points.get(key).and_then(|point| point.started_ns),
+                        *key,
+                    )
+                })
+                .min()
+                .map(|(_, key)| key)
+                .expect("nonempty twin group");
+            let reference = self
+                .points
+                .get(&keeper)
+                .expect("selected retained point")
+                .target
+                .clone();
+            let verified = group.iter().all(|(key, _)| {
+                self.points.get(key).is_some_and(|point| {
+                    same_physical_point(&reference, &point.target)
+                })
+            });
+            if !verified {
+                continue;
+            }
+            for (key, _) in &group {
+                if *key != keeper {
+                    self.points.remove(key);
+                }
+            }
+            let (_, target) = group
+                .into_iter()
+                .find(|(key, _)| *key == keeper)
+                .expect("keeper selection");
+            merged.push((keeper, target));
+        }
+        if merged.is_empty() {
             return;
         }
         if !self.summary.open {
@@ -259,7 +371,7 @@ impl Retirements {
             self.summary.episodes = episodes;
             self.summary.open = true;
         }
-        for (index, target) in selected {
+        for (index, target) in merged {
             self.points
                 .get_mut(&index)
                 .expect("selected retained point")

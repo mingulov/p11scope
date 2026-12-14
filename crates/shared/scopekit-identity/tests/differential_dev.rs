@@ -19,6 +19,15 @@
 //! `elf_needed.rs:706`'s masked-minor encode, is pinned exactly
 //! (agree/diverge by the high-bit escape rule), pinning its SHAPE row
 //! in CALLERS.md.
+//!
+//! The `makedev` direction has no named in-tree item, so it is pinned
+//! by a fragment row (`MIRRORS.fragments.toml`): the frozen text of
+//! the `key_is_identity` narrowing-plus-`makedev` arms. The checker
+//! proves the frozen text equals the old lines; the test below proves
+//! the frozen text is still the reviewed arms (narrow major, narrow
+//! minor, `makedev(major, minor)` in that order). An in-tree edit
+//! reds the checker until the fragment is refreshed, and the refresh
+//! reds the test until a human reviews the new arms against the crate.
 
 use scopekit_identity::DevError;
 use scopekit_identity::dev::{KernelDev, MapsDev, StatDev};
@@ -68,9 +77,10 @@ mod oracle {
 }
 
 /// The `makedev` direction exactly as `key_is_identity`
-/// (`src/discovery/identity.rs:1599-1603`) computes it: fallible
-/// `u32` narrowing, then `libc::makedev`. There is no named in-tree
-/// item to freeze, so the live `libc` operations are the oracle.
+/// (`src/discovery/identity.rs:1597-1603`) computes it: fallible
+/// `u32` narrowing, then `libc::makedev`. The live `libc` operations
+/// are the behavioral oracle; the frozen text of the arms (see the
+/// fragment test below) pins their exact in-tree shape.
 fn key_bridge_encode(major: u64, minor: u64) -> Option<u64> {
     let (Ok(major), Ok(minor)) = (u32::try_from(major), u32::try_from(minor)) else {
         return None;
@@ -317,5 +327,22 @@ fn masked_minor_spelling_diverges_only_past_20_bits() {
     assert!(
         agreed_past_range > 0 && diverged_past_range > 0,
         "both past-range classes must occur (agreed {agreed_past_range}, diverged {diverged_past_range})"
+    );
+}
+
+/// The frozen bridge fragment is still the reviewed arms: narrow the
+/// major, narrow the minor, `makedev(major, minor)` in that order,
+/// refusing on either failure. The checker (`check_fragments`) proves
+/// this frozen text equals the in-tree lines; this test proves the
+/// frozen text is what `key_bridge_encode` above replicates. A
+/// swapped-argument (or reordered, or reworded) refresh fails here
+/// until a human reviews the new arms against the crate.
+#[test]
+fn frozen_bridge_fragment_matches_reviewed_arms() {
+    const EXPECTED: &str = "        let (Ok(major), Ok(minor)) = (\n            u32::try_from(key.device.major),\n            u32::try_from(key.device.minor),\n        ) else {\n            return false;\n        };\n        let device = libc::makedev(major, minor);\n";
+    assert_eq!(
+        include_str!("fragments/key_is_identity_makedev.txt"),
+        EXPECTED,
+        "the frozen bridge fragment changed; review the new arms against key_bridge_encode"
     );
 }

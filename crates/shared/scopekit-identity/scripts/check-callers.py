@@ -35,7 +35,11 @@ MIRRORS.toml cross-check: PORTED rows whose marker sits at an item
 declaration must equal the `MIRRORS.toml` rows both ways (same rule as
 `scripts/dev/mirror-check.py`), the named old/copy items must resolve
 exactly once, and the frozen copy must be token-identical to the old
-item (comments/whitespace/visibility ignored).
+item (comments/whitespace/visibility ignored). `MIRRORS.fragments.toml`
+rows (typed source spans for ported fragments) are enforced the same
+way: the enclosing item resolves once, the span lies in its body, and
+the frozen text matches the old lines exactly (trailing whitespace
+ignored, indentation significant).
 
 Exit 0 iff all checks pass. `--emit-records` prints the universe as TSV.
 Deterministic output (stable sorts).
@@ -51,6 +55,7 @@ import tomllib
 LANE_DIR = "crates/shared/scopekit-identity"
 CALLERS = f"{LANE_DIR}/CALLERS.md"
 MIRRORS = f"{LANE_DIR}/MIRRORS.toml"
+FRAGMENTS = f"{LANE_DIR}/MIRRORS.fragments.toml"
 CRATE_SRC = f"{LANE_DIR}/src"
 
 SITE_SECTION = "## Site inventory"
@@ -387,14 +392,21 @@ def parse_callers(text):
             problems.append(f"line {lineno}: table row outside the inventory sections")
             continue
         cells = split_row(stripped)
+        # Structural rows (header/separator) carry no backticks and no
+        # disposition word; anything else must parse strictly in its
+        # section, so a misplaced row fails instead of being skipped.
+        structural = "`" not in stripped and not any(
+            DISP_RE.match(cell) or re.match(r"^TEST\b", cell.strip()) for cell in cells
+        )
         if section == "Site inventory":
+            if structural:
+                continue
             if len(cells) != 6:
-                # Header/separator rows have no disposition; anything else fails.
-                if any(DISP_RE.match(cell) for cell in cells):
-                    problems.append(f"line {lineno}: site row must have 6 cells")
+                problems.append(f"line {lineno}: site row must have 6 cells")
                 continue
             if not any(DISP_RE.match(cell) for cell in cells):
-                continue  # header or separator
+                problems.append(f"line {lineno}: site row needs a disposition")
+                continue
             markers = MARKER_RE.findall(cells[0])
             if len(markers) != 1:
                 problems.append(f"line {lineno}: site row needs exactly one `path:line` marker")
@@ -412,12 +424,14 @@ def parse_callers(text):
                  kind, cells[3].strip(), cells[4].strip(), cells[5])
             )
         else:
+            if structural:
+                continue
             if len(cells) not in (2, 3):
-                if re.match(r"^TEST\b", cells[1]) if len(cells) > 1 else False:
-                    problems.append(f"line {lineno}: blanket row must have 2-3 cells")
+                problems.append(f"line {lineno}: blanket row must have 2-3 cells")
                 continue
             if len(cells) < 2 or not re.match(r"^TEST\b", cells[1].strip()):
-                continue  # header or separator
+                problems.append(f"line {lineno}: blanket row needs a TEST disposition")
+                continue
             glob = cells[0].strip()
             if not (glob.startswith("`") and glob.endswith("`")):
                 problems.append(f"line {lineno}: blanket glob must be backticked")
@@ -533,8 +547,13 @@ def extract_item_body(text, scope, name):
     open_idx = blanked.find("{", fn_end)
     if open_idx == -1:
         raise ValueError(f"no body for {name}")
+    close_idx = _balanced_close_offset(blanked, open_idx, name)
     # The signature (through the body open brace) plus the balanced body.
     sig = text[fn_start:open_idx]
+    return sig + blanked[open_idx:close_idx + 1]
+
+
+def _balanced_close_offset(blanked, open_idx, name):
     depth = 0
     for idx in range(open_idx, len(blanked)):
         if blanked[idx] == "{":
@@ -542,8 +561,50 @@ def extract_item_body(text, scope, name):
         elif blanked[idx] == "}":
             depth -= 1
             if depth == 0:
-                return sig + blanked[open_idx:idx + 1]
+                return idx
     raise ValueError(f"unbalanced body for {name}")
+
+
+def item_body_lines(text, scope, name):
+    """(open_line, close_line) of the body of `fn name`, 1-based.
+
+    `open_line` is the line holding the body `{`; the body occupies
+    `(open_line, close_line]`. Fails closed (raises) unless exactly one
+    definition matches, like `extract_item_body`.
+    """
+    blanked = blank_code(text)
+    fn_start = None
+    fn_end = None
+    if scope:
+        candidates = []
+        for match in re.finditer(r"\bimpl\s+([A-Za-z_][A-Za-z0-9_]*)", blanked):
+            if match.group(1) != scope:
+                continue
+            open_idx = blanked.find("{", match.end())
+            if open_idx == -1:
+                continue
+            end = _balanced_close_offset(blanked, open_idx, scope)
+            region = blanked[open_idx:end]
+            for fn_match in re.finditer(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)", region):
+                if fn_match.group(1) == name:
+                    candidates.append(open_idx + fn_match.end())
+        if candidates:
+            if len(candidates) != 1:
+                raise ValueError(f"expected 1 {scope}::{name}, found {len(candidates)}")
+            fn_end = candidates[0]
+    if fn_end is None:
+        matches = list(re.finditer(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)", blanked))
+        hits = [m for m in matches if m.group(1) == name]
+        if len(hits) != 1:
+            raise ValueError(f"expected 1 fn {name}, found {len(hits)}")
+        fn_end = hits[0].end()
+    open_idx = blanked.find("{", fn_end)
+    if open_idx == -1:
+        raise ValueError(f"no body for {name}")
+    close_idx = _balanced_close_offset(blanked, open_idx, name)
+    open_line = blanked.count("\n", 0, open_idx) + 1
+    close_line = blanked.count("\n", 0, close_idx) + 1
+    return (open_line, close_line)
 
 
 def check_mirrors(root, site_rows):
@@ -597,6 +658,9 @@ def check_mirrors(root, site_rows):
             continue
         old_file = row.get("old_file")
         item = row.get("item")
+        if (old_file, item) in mirrored:
+            problems.append(f"{MIRRORS}: duplicate row for {old_file}::{item}")
+            continue
         state = row.get("state")
         live = row.get("live", False)
         if state not in ("mirrored", "switched"):
@@ -636,6 +700,106 @@ def check_mirrors(root, site_rows):
         problems.append(f"{MIRRORS}: ported item {rel}::{item} has no row")
     for rel, item in sorted(mirrored - ported):
         problems.append(f"{MIRRORS}: row {rel}::{item} is not a PORTED definition row")
+    return problems
+
+
+FRAGMENT_ROW_KEYS = frozenset({"old_file", "item", "lines", "copy_file", "state"})
+
+
+def check_fragments(root):
+    """Fragment rows (`MIRRORS.fragments.toml`): enclosing item unique,
+    span inside its body, frozen text equal to the old lines."""
+    problems = []
+    path = os.path.join(root, FRAGMENTS)
+    try:
+        with open(path, "rb") as handle:
+            data = tomllib.load(handle)
+    except Exception as error:  # noqa: BLE001 - reported, never raised
+        return [f"{FRAGMENTS}: cannot parse TOML: {error}"]
+    if set(data) != {"schema", "crate", "fragments"}:
+        problems.append(f"{FRAGMENTS}: top-level keys must be exactly schema/crate/fragments")
+    if data.get("schema") != 1:
+        problems.append(f"{FRAGMENTS}: schema must be 1")
+    if data.get("crate") != "scopekit-identity":
+        problems.append(f"{FRAGMENTS}: crate must be scopekit-identity")
+    rows = data.get("fragments", [])
+    if not isinstance(rows, list):
+        return problems + [f"{FRAGMENTS}: fragments must be a list"]
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) - FRAGMENT_ROW_KEYS:
+            problems.append(f"{FRAGMENTS}: bad row keys: {row!r}")
+            continue
+        old_file = row.get("old_file")
+        item = row.get("item")
+        if (old_file, item) in seen:
+            problems.append(f"{FRAGMENTS}: duplicate row for {old_file}::{item}")
+            continue
+        seen.add((old_file, item))
+        lines = row.get("lines")
+        copy_file = row.get("copy_file")
+        state = row.get("state")
+        label = f"{old_file}::{item}@{lines}"
+        if state not in ("mirrored", "switched"):
+            problems.append(f"{FRAGMENTS}: row {label}: state must be mirrored/switched")
+            continue
+        if not old_file or not item or not copy_file:
+            problems.append(f"{FRAGMENTS}: row needs old_file, item and copy_file: {row!r}")
+            continue
+        if (
+            not isinstance(lines, list)
+            or len(lines) != 2
+            or not all(isinstance(n, int) for n in lines)
+            or lines[0] < 1
+            or lines[1] < lines[0]
+        ):
+            problems.append(f"{FRAGMENTS}: row {label}: lines must be [start, end], 1-based")
+            continue
+        copy_path = os.path.join(root, LANE_DIR, copy_file)
+        if state == "switched":
+            if os.path.exists(copy_path):
+                problems.append(f"{FRAGMENTS}: row {label}: switched row must delete its copy")
+            continue
+        try:
+            with open(os.path.join(root, old_file), encoding="utf-8") as handle:
+                old_text = handle.read()
+            with open(copy_path, encoding="utf-8") as handle:
+                copy_text = handle.read()
+        except FileNotFoundError as error:
+            problems.append(f"{FRAGMENTS}: row {label}: missing file: {error.filename}")
+            continue
+        try:
+            scope, _, name = item.rpartition("::")
+            open_line, close_line = item_body_lines(old_text, scope, name or item)
+        except ValueError as error:
+            problems.append(f"{FRAGMENTS}: row {label}: {error}")
+            continue
+        start, end = lines
+        if not (open_line < start and end <= close_line):
+            problems.append(
+                f"{FRAGMENTS}: row {label}: span [{start}, {end}] is not inside "
+                f"the body ({open_line}, {close_line}]"
+            )
+            continue
+        old_lines = old_text.split("\n")
+        if end > len(old_lines):
+            problems.append(f"{FRAGMENTS}: row {label}: span past end of file")
+            continue
+        want = [line.rstrip() for line in old_lines[start - 1 : end]]
+        got = [line.rstrip() for line in copy_text.split("\n")]
+        if got and got[-1] == "":
+            got.pop()
+        if want != got:
+            first = next(
+                (
+                    start + idx
+                    for idx, (a, b) in enumerate(zip(want, got))
+                    if a != b
+                ),
+                None,
+            )
+            detail = f"first difference at old line {first}" if first else "line count differs"
+            problems.append(f"{FRAGMENTS}: row {label}: frozen fragment differs ({detail})")
     return problems
 
 
@@ -759,15 +923,23 @@ def main(argv):
     for rel, line, kind in sorted(test_records - covered_all):
         problems.append(f"uncovered test record: {rel}:{line} ({kind})")
     problems.extend(check_mirrors(root, site_rows))
+    problems.extend(check_fragments(root))
     if problems:
         print(f"{len(problems)} problem(s):", file=sys.stderr)
         for problem in sorted(problems):
             print(f"  - {problem}", file=sys.stderr)
         return 1
+    fragment_rows = 0
+    try:
+        with open(os.path.join(root, FRAGMENTS), "rb") as handle:
+            fragment_rows = len(tomllib.load(handle).get("fragments", []))
+    except Exception:  # noqa: BLE001 - already reported above
+        pass
     print(
         f"ok: {len(prod_records)} production records rowed, "
         f"{len(test_records)} test records blanket-covered, "
-        f"{len(site_rows)} site rows, {len(blanket_rows)} blankets"
+        f"{len(site_rows)} site rows, {len(blanket_rows)} blankets, "
+        f"{fragment_rows} fragment row{'s' if fragment_rows != 1 else ''}"
     )
     return 0
 

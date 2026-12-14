@@ -49,13 +49,14 @@ fn callers_inventory_closed() {
         .collect();
     assert_eq!(
         numbers.len(),
-        4,
-        "ok verdict must carry four counts (prod, test, rows, blankets): {line}"
+        5,
+        "ok verdict must carry five counts (prod, test, rows, blankets, fragments): {line}"
     );
-    let (prod_records, test_records, site_rows, _blankets) =
-        (numbers[0], numbers[1], numbers[2], numbers[3]);
+    let (prod_records, test_records, site_rows, _blankets, fragments) =
+        (numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]);
     assert!(prod_records > 0, "no production records matched");
     assert!(test_records > 0, "no test records matched");
+    assert!(fragments > 0, "no fragment rows checked");
     assert_eq!(
         prod_records, site_rows,
         "production records must equal site rows"

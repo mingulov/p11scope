@@ -1,0 +1,7 @@
+        let (Ok(major), Ok(minor)) = (
+            u32::try_from(key.device.major),
+            u32::try_from(key.device.minor),
+        ) else {
+            return false;
+        };
+        let device = libc::makedev(major, minor);

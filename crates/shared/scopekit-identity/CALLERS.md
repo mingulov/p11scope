@@ -65,6 +65,12 @@ spellings. Deliberately outside, with their owners:
   its single owner here while procfs keeps the lexical parse shape
   (`MapEntry`/`Device` without the conversion methods). See the lane
   report.
+- The `makedev` arms have no named in-tree item, so they are mirrored
+  as a typed source span (`MIRRORS.fragments.toml`, enforced by the
+  checker; the differential test pins the frozen text). At the
+  switch the bridge becomes a tiny named function in module `file`
+  (a thin wrapper over `MapsDev::to_stat`, gate visibly separate),
+  and the fragment row closes because whole-item mirroring takes over.
 
 ## Site inventory
 
@@ -86,7 +92,7 @@ spellings. Deliberately outside, with their owners:
 | `src/discovery/identity.rs:1250` | `stat_dev_pair` | `exact:libc-major` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
 | `src/discovery/identity.rs:1251` | `stat_dev_pair` | `exact:libc-minor` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
 | `src/discovery/identity.rs:1386` | `filesystem_without_unique_inodes_metered` | `exact:stat_dev_pair` | `dev::StatDev` | SERVED | switch: StatDev::from_word(st_dev).decode() |
-| `src/discovery/identity.rs:1603` | `key_is_identity` | `exact:libc-makedev` | `dev::MapsDev` | SERVED fallible pair-to-word | switch: MapsDev::to_stat (Err maps to false); module file owns the bridge and the filesystem gate |
+| `src/discovery/identity.rs:1603` | `key_is_identity` | `exact:libc-makedev` | `dev::MapsDev` | SERVED fallible pair-to-word | switch: MapsDev::to_stat (Err maps to false); module file owns the bridge and the filesystem gate; the arms are fragment-mirrored (MIRRORS.fragments.toml) and retire to a named file-module seam at the switch |
 | `src/discovery/identity.rs:10370` | `learned_retry_maps_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
 | `src/discovery/identity.rs:10371` | `learned_retry_maps_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
 | `src/discovery/identity.rs:13872` | `pin_map_files_fallback` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |

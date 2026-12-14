@@ -25025,6 +25025,425 @@ exit 0
     }
 
     #[test]
+    fn counts_for_a_minted_successor_with_dropped_setup_row_base_past_the_seed() {
+        // R071C sm1 overcount (+1): gen-0 binds, then its next image
+        // proves the row-proven transition and the mint retires gen-0.
+        // The setup witness never lands for the successor (refused
+        // pre-mint: no binding for the new exec yet): its first bound
+        // row passes through the ordinary endpoint. The successor's
+        // absolute still opens with the setup seed (a fresh image must
+        // fetch its table on the live setup endpoint), so the bind
+        // bases past it: refresh to 44 reads 43, never 44.
+        let (mut native, caller, setup, ordinary) = watched_native_with_setup();
+        native.scene.coordinator.attach_ticks = Some(400);
+        // Both endpoints attached at capture start (before the spawn):
+        // the pair's counter and the setup seed are both observed.
+        for member in [setup, ordinary] {
+            let endpoint = native.scene.delta.endpoints[member].id;
+            native
+                .scene
+                .coordinator
+                .capture
+                .as_mut()
+                .expect("capture began")
+                .attached_ticks
+                .insert(endpoint, 300);
+        }
+        native.answer(7, 500, 41);
+        // Gen-0 is the pre-exec image: it made no calls (the child
+        // execs first), so its rows carry no first-sight count.
+        let mut first = native.row(41, 1, 7, 100, ordinary);
+        first.entry_count = 0;
+        native.witness(vec![first]);
+        let mut later = native.row(41, 2, 7, 1_100, ordinary);
+        later.entry_count = 0;
+        let events = native.witness(vec![later]);
+        let [CallerEvent::ExecRetired { old, new }] = events.as_slice() else {
+            panic!("the row path must mint the successor: {events:?}");
+        };
+        assert_eq!(*old, caller);
+        let successor = *new;
+        assert_eq!(
+            native
+                .scene
+                .coordinator
+                .adapter
+                .record(successor)
+                .unwrap()
+                .incarnation,
+            1
+        );
+        // The scan maps the successor's image before its rows bind.
+        native.scene.project(7, 1_150);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // The transition row proves but does not bind: the
+        // successor's own first row binds to it, through the
+        // ordinary endpoint (the setup witness dropped pre-mint).
+        let bound = native.row(41, 2, 7, 1_200, ordinary);
+        let bound_events = native.witness(vec![bound]);
+        assert!(bound_events.is_empty(), "{bound_events:?}");
+        native.counts_read(Vec::new(), vec![(41, 2, 0, 44)]);
+        native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let edge = registry
+            .edges()
+            .find(|edge| edge.caller == successor)
+            .expect("the successor has an edge");
+        assert_eq!(edge.entry_count, 43);
+    }
+
+    #[test]
+    fn counts_for_a_hook_minted_successor_with_unread_setup_row_base_past_the_seed() {
+        // The R071C sm1 overcount's other route (+1): the exec hook —
+        // not a row — proves the transition ("none were read"), so the
+        // successor's pair is bound fresh, through the ordinary
+        // endpoint (no setup witness ever landed). The successor's
+        // absolute still opens with the setup seed (a fresh image must
+        // fetch its table on the live setup endpoint): refresh to 44
+        // reads 43, never 44. Contrast
+        // `counts_for_an_ordinary_first_row_keep_base_zero_at_the_same_timing`,
+        // which keeps base 0 for first-image pairs.
+        let (mut native, caller, setup, ordinary) = watched_native_with_setup();
+        native.scene.coordinator.attach_ticks = Some(400);
+        // Both endpoints attached at capture start (before the spawn):
+        // the pair's counter and the setup seed are both observed.
+        for member in [setup, ordinary] {
+            let endpoint = native.scene.delta.endpoints[member].id;
+            native
+                .scene
+                .coordinator
+                .capture
+                .as_mut()
+                .expect("capture began")
+                .attached_ticks
+                .insert(endpoint, 300);
+        }
+        native.answer(7, 500, 41);
+        native.scene.coordinator.exit_clocks_comparable = true;
+        // No rows at all: the live pin, comparable clocks and an
+        // ordered hook with an agreeing ticket mint the successor for
+        // the never-bound predecessor.
+        let at = native.stamps.tick();
+        let admitted = native
+            .scene
+            .coordinator
+            .adapter
+            .record(caller)
+            .unwrap()
+            .admitted_ns;
+        let mut drain = exec_hook_drain(native.domain, at, admitted + 10);
+        drain.records[0].binding_id = 41;
+        let receipt = native.stage(NativeBatch::Lifecycle(drain));
+        let [CallerEvent::ExecRetired { old, new }] = receipt.events.as_slice() else {
+            panic!("the hook must mint the successor: {:?}", receipt.events);
+        };
+        assert_eq!(*old, caller);
+        let successor = *new;
+        assert_eq!(
+            native
+                .scene
+                .coordinator
+                .adapter
+                .record(successor)
+                .unwrap()
+                .incarnation,
+            1
+        );
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert!(
+            native
+                .gap_subjects()
+                .contains(&"exec successor minted without a held predecessor".to_string())
+        );
+        // The scan maps the successor's image before its rows bind.
+        native.scene.project(7, at + 10);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // The successor's first bound row is ordinary (no setup
+        // witness was ever read for the new image).
+        let row = native.row(41, 1, 7, at + 20, ordinary);
+        native.read(vec![row]);
+        native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
+        native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let edge = registry
+            .edges()
+            .find(|edge| edge.caller == successor)
+            .expect("the successor has an edge");
+        assert_eq!(edge.entry_count, 43);
+    }
+
+    #[test]
+    fn counts_for_a_successor_without_named_setup_endpoints_keep_base_zero() {
+        // The unwitnessed-successor seed needs a plan that names setup
+        // endpoints: on a setup-less plan a successor's ordinary first
+        // row keeps base 0 (there is no seed to base past).
+        let (mut native, caller, setup, ordinary) = watched_native_with_setup();
+        native.scene.coordinator.attach_ticks = Some(400);
+        for member in [setup, ordinary] {
+            let endpoint = native.scene.delta.endpoints[member].id;
+            native
+                .scene
+                .coordinator
+                .capture
+                .as_mut()
+                .expect("capture began")
+                .attached_ticks
+                .insert(endpoint, 300);
+        }
+        native.answer(7, 500, 41);
+        native.scene.coordinator.exit_clocks_comparable = true;
+        let at = native.stamps.tick();
+        let admitted = native
+            .scene
+            .coordinator
+            .adapter
+            .record(caller)
+            .unwrap()
+            .admitted_ns;
+        let mut drain = exec_hook_drain(native.domain, at, admitted + 10);
+        drain.records[0].binding_id = 41;
+        let receipt = native.stage(NativeBatch::Lifecycle(drain));
+        let [CallerEvent::ExecRetired { old, new }] = receipt.events.as_slice() else {
+            panic!("the hook must mint the successor: {:?}", receipt.events);
+        };
+        assert_eq!(*old, caller);
+        let successor = *new;
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // The plan names no setup endpoint for this bind.
+        native.scene.coordinator.setup_endpoints.clear();
+        native.scene.project(7, at + 10);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let row = native.row(41, 1, 7, at + 20, ordinary);
+        native.read(vec![row]);
+        native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
+        native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let edge = registry
+            .edges()
+            .find(|edge| edge.caller == successor)
+            .expect("the successor has an edge");
+        assert_eq!(edge.entry_count, 44);
+    }
+
+    #[test]
+    fn counts_for_a_successor_with_late_setup_endpoint_keep_base_zero() {
+        // The unwitnessed-successor seed needs a setup endpoint live
+        // before the spawn: a setup attached after the spawn missed
+        // the seed (it is not in the absolute), so the bind keeps
+        // base 0 even though the pair's own endpoint was live.
+        let (mut native, caller, setup, ordinary) = watched_native_with_setup();
+        native.scene.coordinator.attach_ticks = Some(400);
+        let endpoint = native.scene.delta.endpoints[ordinary].id;
+        native
+            .scene
+            .coordinator
+            .capture
+            .as_mut()
+            .expect("capture began")
+            .attached_ticks
+            .insert(endpoint, 300);
+        let setup_endpoint = native.scene.delta.endpoints[setup].id;
+        native
+            .scene
+            .coordinator
+            .capture
+            .as_mut()
+            .expect("capture began")
+            .attached_ticks
+            .insert(setup_endpoint, 600);
+        native.answer(7, 500, 41);
+        native.scene.coordinator.exit_clocks_comparable = true;
+        let at = native.stamps.tick();
+        let admitted = native
+            .scene
+            .coordinator
+            .adapter
+            .record(caller)
+            .unwrap()
+            .admitted_ns;
+        let mut drain = exec_hook_drain(native.domain, at, admitted + 10);
+        drain.records[0].binding_id = 41;
+        let receipt = native.stage(NativeBatch::Lifecycle(drain));
+        let [CallerEvent::ExecRetired { old, new }] = receipt.events.as_slice() else {
+            panic!("the hook must mint the successor: {:?}", receipt.events);
+        };
+        assert_eq!(*old, caller);
+        let successor = *new;
+        native.scene.coordinator.commit_batch(false).unwrap();
+        native.scene.project(7, at + 10);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let row = native.row(41, 1, 7, at + 20, ordinary);
+        native.read(vec![row]);
+        native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
+        native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let edge = registry
+            .edges()
+            .find(|edge| edge.caller == successor)
+            .expect("the successor has an edge");
+        assert_eq!(edge.entry_count, 44);
+    }
+
+    #[test]
+    fn counts_for_a_successor_reviving_past_a_zero_tombstone_base_past_the_seed() {
+        // The tombstoned twin of the dropped-setup route: the
+        // pre-mint rows drop with nothing attributed, the drop
+        // prunes to a zero tombstone, and the successor revives
+        // past it through the ordinary endpoint. The revival bases
+        // past the unwitnessed setup seed: refresh to 44 reads 43.
+        let (mut native, caller, setup, ordinary) = watched_native_with_setup();
+        native.scene.coordinator.attach_ticks = Some(400);
+        for member in [setup, ordinary] {
+            let endpoint = native.scene.delta.endpoints[member].id;
+            native
+                .scene
+                .coordinator
+                .capture
+                .as_mut()
+                .expect("capture began")
+                .attached_ticks
+                .insert(endpoint, 300);
+        }
+        native.answer(7, 500, 41);
+        let mut first = native.row(41, 1, 7, 100, ordinary);
+        first.entry_count = 0;
+        native.witness(vec![first]);
+        let mut later = native.row(41, 2, 7, 1_100, ordinary);
+        later.entry_count = 0;
+        let events = native.witness(vec![later]);
+        let [CallerEvent::ExecRetired { old, new }] = events.as_slice() else {
+            panic!("the row path must mint the successor: {events:?}");
+        };
+        assert_eq!(*old, caller);
+        let successor = *new;
+        // The zero drop prunes to a zero tombstone before the
+        // successor's rows bind.
+        let at = native.stamps.tick();
+        native
+            .scene
+            .coordinator
+            .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+        native.scene.project(7, at + 10);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let bound = native.row(41, 2, 7, at + 20, ordinary);
+        let bound_events = native.witness(vec![bound]);
+        assert!(bound_events.is_empty(), "{bound_events:?}");
+        native.counts_read(Vec::new(), vec![(41, 2, 0, 44)]);
+        native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let edge = registry
+            .edges()
+            .find(|edge| edge.caller == successor)
+            .expect("the successor has an edge");
+        assert_eq!(edge.entry_count, 43);
+    }
+
+    #[test]
+    fn counts_for_a_successor_rebinding_past_a_nonzero_drop_cover_no_seed() {
+        // Complement of the dropped-setup fix: the pre-mint rows drop
+        // with 5 attributed (folded to the unbound bucket, not the
+        // edge), so the dropped prefix already covers the seed and the
+        // successor's rebind adds none: refresh to 44 past the drop of
+        // 5 reads 39.
+        let (mut native, caller, setup, ordinary) = watched_native_with_setup();
+        native.scene.coordinator.attach_ticks = Some(400);
+        for member in [setup, ordinary] {
+            let endpoint = native.scene.delta.endpoints[member].id;
+            native
+                .scene
+                .coordinator
+                .capture
+                .as_mut()
+                .expect("capture began")
+                .attached_ticks
+                .insert(endpoint, 300);
+        }
+        native.answer(7, 500, 41);
+        let mut first = native.row(41, 1, 7, 100, ordinary);
+        first.entry_count = 0;
+        native.witness(vec![first]);
+        let mut later = native.row(41, 2, 7, 1_100, ordinary);
+        later.entry_count = 5;
+        let events = native.witness(vec![later]);
+        let [CallerEvent::ExecRetired { old, new }] = events.as_slice() else {
+            panic!("the row path must mint the successor: {events:?}");
+        };
+        assert_eq!(*old, caller);
+        let successor = *new;
+        native.scene.project(7, 1_150);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let bound = native.row(41, 2, 7, 1_200, ordinary);
+        let bound_events = native.witness(vec![bound]);
+        assert!(bound_events.is_empty(), "{bound_events:?}");
+        native.counts_read(Vec::new(), vec![(41, 2, 0, 44)]);
+        native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let edge = registry
+            .edges()
+            .find(|edge| edge.caller == successor)
+            .expect("the successor has an edge");
+        assert_eq!(edge.entry_count, 39);
+    }
+
+    #[test]
+    fn counts_for_a_successor_reviving_past_a_nonzero_tombstone_cover_no_seed() {
+        // Tombstoned twin of the nonzero-drop pin: the drop of 5
+        // prunes to a nonzero tombstone, and the revival past it adds
+        // no seed (the tombstoned prefix already covers it): refresh
+        // to 44 reads 39.
+        let (mut native, caller, setup, ordinary) = watched_native_with_setup();
+        native.scene.coordinator.attach_ticks = Some(400);
+        for member in [setup, ordinary] {
+            let endpoint = native.scene.delta.endpoints[member].id;
+            native
+                .scene
+                .coordinator
+                .capture
+                .as_mut()
+                .expect("capture began")
+                .attached_ticks
+                .insert(endpoint, 300);
+        }
+        native.answer(7, 500, 41);
+        let mut first = native.row(41, 1, 7, 100, ordinary);
+        first.entry_count = 0;
+        native.witness(vec![first]);
+        let mut later = native.row(41, 2, 7, 1_100, ordinary);
+        later.entry_count = 5;
+        let events = native.witness(vec![later]);
+        let [CallerEvent::ExecRetired { old, new }] = events.as_slice() else {
+            panic!("the row path must mint the successor: {events:?}");
+        };
+        assert_eq!(*old, caller);
+        let successor = *new;
+        let at = native.stamps.tick();
+        native
+            .scene
+            .coordinator
+            .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+        native.scene.project(7, at + 10);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let bound = native.row(41, 2, 7, at + 20, ordinary);
+        let bound_events = native.witness(vec![bound]);
+        assert!(bound_events.is_empty(), "{bound_events:?}");
+        native.counts_read(Vec::new(), vec![(41, 2, 0, 44)]);
+        native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let edge = registry
+            .edges()
+            .find(|edge| edge.caller == successor)
+            .expect("the successor has an edge");
+        assert_eq!(edge.entry_count, 39);
+    }
+
+    #[test]
     fn counts_for_an_unbound_row_never_publish() {
         // R-C51-1 and DR-C51-PREADMIT: the row never binds, so its
         // first-sight count, its refreshes, and any later refresh all

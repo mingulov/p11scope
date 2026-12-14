@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 
 use super::*;
+use crate::discovery::inventory_attach_set::EndpointId;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The run's lifecycle-ring high-water so far, for the stage-timings
@@ -1314,6 +1315,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !self.setup_endpoints.contains(&row.endpoint) {
             return false;
         }
+        self.seed_timing_proofs_hold(caller, &row.endpoint)
+    }
+
+    /// The spawn/attach/liveness proofs behind [`Self::seeded_first_sight`],
+    /// without the witness-order requirement: the caller provably spawned
+    /// after the initial attach, and `endpoint` (whose counter the pair
+    /// stages) was already live then, so a setup call the caller made is
+    /// inside the pair's absolute. Same-tick births, unknown start times,
+    /// a missing cutover and unproven endpoints all fail closed.
+    fn seed_timing_proofs_hold(&self, caller: CallerId, endpoint: &EndpointId) -> bool {
         let Some(attach) = self.attach_ticks else {
             return false;
         };
@@ -1329,8 +1340,47 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         self.capture
             .as_ref()
-            .and_then(|capture| capture.attached_ticks.get(&row.endpoint))
+            .and_then(|capture| capture.attached_ticks.get(endpoint))
             .is_some_and(|live| *live < started)
+    }
+
+    /// Whether a fresh pair for a post-exec incarnation opens with the
+    /// setup seed even though its first bound row is ordinary: the R071C
+    /// sm1 overcount (+1). A minted successor's setup witness can drop
+    /// pre-mint (refused: no binding for the new exec yet, while the
+    /// counter updates flow); the setup call itself still happened — a
+    /// fresh image must fetch its table — on the live setup endpoint, so
+    /// the pair's absolute opens with the seed. The timing proofs are the
+    /// same as [`Self::seeded_first_sight`], plus a setup endpoint live
+    /// before the spawn (a setup missed before its endpoint attached is
+    /// not in the absolute); only the witness-order requirement is
+    /// lifted, and only for post-exec incarnations on plans that name
+    /// setup endpoints. First-image pairs keep the row proof (an
+    /// ordinary first entry there is genuinely seedless), and
+    /// setup-less plans never base a seed.
+    pub(super) fn unwitnessed_successor_seed(&self, row: &WitnessRow, caller: CallerId) -> bool {
+        if self.setup_endpoints.is_empty() {
+            return false;
+        }
+        let Some(record) = self.adapter.record(caller) else {
+            return false;
+        };
+        if record.incarnation == 0 {
+            return false;
+        }
+        let Some(started) = record.start_time else {
+            return false;
+        };
+        let setup_live = self.setup_endpoints.iter().any(|endpoint| {
+            self.capture
+                .as_ref()
+                .and_then(|capture| capture.attached_ticks.get(endpoint))
+                .is_some_and(|live| *live < started)
+        });
+        if !setup_live {
+            return false;
+        }
+        self.seed_timing_proofs_hold(caller, &row.endpoint)
     }
 
     pub(super) fn suspend_recovery(&mut self, key: PairKey, recovery: &mut PairRecovery) {

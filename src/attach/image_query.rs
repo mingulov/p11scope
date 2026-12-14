@@ -762,11 +762,9 @@ fn read_parsed_maps_with(
         .map_err(|_| ImageQueryRefusal::Custody)?;
     // A live process always maps something, so an empty listing is a
     // corrupt read, never a witness: refuse exactly like the absence
-    // path's empty-listing refusal. Both the 0-byte read and a blank
-    // listing that parses to no entries refuse here.
-    if bytes.is_empty() {
-        return Err(ImageQueryRefusal::Stream);
-    }
+    // path's empty-listing refusal. The 0-byte read has no trailing
+    // newline and refuses here; a blank listing that parses to no
+    // entries refuses below.
     if bytes.last() != Some(&b'\n') {
         return Err(ImageQueryRefusal::Stream);
     }

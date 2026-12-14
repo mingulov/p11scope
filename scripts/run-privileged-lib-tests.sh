@@ -95,7 +95,7 @@
 # loads the Inventory object and releases it with no program, link, or map
 # surviving) is exercised by running it once as root in a v6.6+ guest with
 # the qualification libtest binary, e.g.:
-#   <libtest> doctor::tests::no_bpf_program_link_or_map_survives_a_doctor_probe \
+#   <libtest> doctor::tests::lanes::no_bpf_program_link_or_map_survives_a_doctor_probe \
 #     --exact --nocapture --test-threads=1
 # Expect "test result: ok. 1 passed" and exit 0.
 #
@@ -553,15 +553,15 @@ discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executab
 # a queued snapshot with the provider last; a stalled arming pass times
 # out with no marks left; marks count once per period with a race
 # re-check (root, CAP_SYS_ADMIN; seconds).
-fanotify::tests::learn_live_drain_reports_opened_provider
-fanotify::tests::learn_live_drain_reports_opened_provider_across_mount_ns
-fanotify::tests::learn_live_stop_under_open_churn_drains_without_loss
-fanotify::tests::learn_live_stop_under_rewrite_churn_decides_queued_tail
-fanotify::tests::learn_live_backlog_past_cap_is_shed_as_named_overflow
-fanotify::tests::learn_live_ignore_mark_filters_until_flush
-fanotify::tests::learn_live_final_tail_decides_queued_snapshot
-fanotify::tests::learn_live_arming_timeout_flushes_marks_and_closes_dup
-fanotify::tests::learn_live_ignore_mark_counts_once_and_rechecks_the_race
+fanotify::tests::live::learn_live_drain_reports_opened_provider
+fanotify::tests::live::learn_live_drain_reports_opened_provider_across_mount_ns
+fanotify::tests::live::learn_live_stop_under_open_churn_drains_without_loss
+fanotify::tests::live::learn_live_stop_under_rewrite_churn_decides_queued_tail
+fanotify::tests::live::learn_live_backlog_past_cap_is_shed_as_named_overflow
+fanotify::tests::live::learn_live_ignore_mark_filters_until_flush
+fanotify::tests::live::learn_live_final_tail_decides_queued_snapshot
+fanotify::tests::drain::learn_live_arming_timeout_flushes_marks_and_closes_dup
+fanotify::tests::live::learn_live_ignore_mark_counts_once_and_rechecks_the_race
 # D4 file-identity qualifying cells: ext4 inode-reuse confirmation
 # parity (own loop ext4 per row) and overlay xino backend parity (own
 # loop layers per mode). The copy-up no-re-edge positive runs in the

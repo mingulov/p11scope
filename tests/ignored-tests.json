@@ -1028,55 +1028,55 @@
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_drain_reports_opened_provider",
+      "path": "fanotify::tests::live::learn_live_drain_reports_opened_provider",
       "reason": "privileged: fanotify drain reports a child-opened provider file (root, CAP_SYS_ADMIN)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_drain_reports_opened_provider_across_mount_ns",
+      "path": "fanotify::tests::live::learn_live_drain_reports_opened_provider_across_mount_ns",
       "reason": "privileged: fanotify drain reports a provider opened in a fresh mount namespace (root, CAP_SYS_ADMIN, unshare)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_stop_under_open_churn_drains_without_loss",
+      "path": "fanotify::tests::live::learn_live_stop_under_open_churn_drains_without_loss",
       "reason": "privileged: stopping the fanotify drain under child open churn decides the queued tail without learned loss (root, CAP_SYS_ADMIN)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_stop_under_rewrite_churn_decides_queued_tail",
+      "path": "fanotify::tests::live::learn_live_stop_under_rewrite_churn_decides_queued_tail",
       "reason": "privileged: stopping the fanotify drain under rewrite churn decides the queued tail and still learns a provider opened just before (root, CAP_SYS_ADMIN, gcc)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_backlog_past_cap_is_shed_as_named_overflow",
+      "path": "fanotify::tests::live::learn_live_backlog_past_cap_is_shed_as_named_overflow",
       "reason": "privileged: the unlimited fanotify queue absorbs an undrained flood, and a backlog past the user-space cap is shed as the named overflow (root, CAP_SYS_ADMIN, gcc)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_ignore_mark_filters_until_flush",
+      "path": "fanotify::tests::live::learn_live_ignore_mark_filters_until_flush",
       "reason": "privileged: a fanotify inode ignore mark filters a negative file's opens until the periodic flush (root, CAP_SYS_ADMIN)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_final_tail_decides_queued_snapshot",
+      "path": "fanotify::tests::live::learn_live_final_tail_decides_queued_snapshot",
       "reason": "privileged: the stop tail decides a queued snapshot of negative opens plus a provider opened last (root, CAP_SYS_ADMIN, gcc)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_arming_timeout_flushes_marks_and_closes_dup",
+      "path": "fanotify::tests::drain::learn_live_arming_timeout_flushes_marks_and_closes_dup",
       "reason": "privileged: a stalled arming pass times out with no filesystem marks left and the owner duplicate closed (root, CAP_SYS_ADMIN)",
       "cell": "privileged"
     },
     {
       "file": "src/fanotify.rs",
-      "path": "fanotify::tests::learn_live_ignore_mark_counts_once_and_rechecks_the_race",
+      "path": "fanotify::tests::live::learn_live_ignore_mark_counts_once_and_rechecks_the_race",
       "reason": "privileged: each negative generation is ignore-marked once per period, and a file that moves under its proof keeps no mark and no cache entry (root, CAP_SYS_ADMIN)",
       "cell": "privileged"
     },

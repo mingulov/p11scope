@@ -2,8 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Behaviour model of the `INFO_START`/`INFO_LIVE` lifecycle: replays
 //! the entry/return/exit protocol from
-//! `crates/ebpf/src/inventory_info.rs` (`live_push`, `live_pop`,
-//! `scrub_info_exit`) against recording maps. The model mirrors the
+//! `crates/ebpf/src/inventory_info.rs` (the counted stash,
+//! `live_pop`, `scrub_info_exit`) against recording maps. The
+//! model mirrors the
 //! BPF logic statement for statement — including the unconditional
 //! pop, the insert-failure undo and the index-guarded slot replay —
 //! so a mutant of the protocol (dead drain, wrong-slot keys,

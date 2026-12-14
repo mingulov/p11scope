@@ -583,17 +583,17 @@ fn info_return_enforces_live_kind_before_reading_or_counting() {
 /// nothing, so the loss counts in its own `INFO_EVIDENCE` cell —
 /// never in the shared discovery ring-loss counter, which feeds
 /// lifecycle-loss demotion for the whole capture. The
-/// reserve-failure arm of `emit_info_record` bumps
-/// `INFO_EVIDENCE_RING_LOSS` and returns early, and the info BPF
+/// reserve-failure arm of the counted INFO reservation bumps
+/// `INFO_EVIDENCE_RING_LOSS` and returns `None`, and the info BPF
 /// references no discovery loss counter at all.
 #[test]
 fn info_ring_reserve_failure_counts_its_own_evidence_cell() {
     fn body_of(source: &str) -> &str {
         let start = source
-            .find("fn emit_info_record(")
-            .expect("emit_info_record exists");
+            .find("fn info_reserve_counted(")
+            .expect("info_reserve_counted exists");
         let tail = &source[start..];
-        let end = tail.find("\n}\n").expect("emit_info_record ends") + "\n}".len();
+        let end = tail.find("\n}\n").expect("info_reserve_counted ends") + "\n}".len();
         &tail[..end]
     }
     fn is_code(line: &str) -> bool {
@@ -616,11 +616,15 @@ fn info_ring_reserve_failure_counts_its_own_evidence_cell() {
             return false;
         };
         // The refused arm counts the INFO ring loss and returns
-        // early as its direct statements, in order.
+        // `None` as its direct statements, in order.
         let Some((statements, _)) = refusal_block_statements(&lines, reserve) else {
             return false;
         };
-        statements == ["bump_info_evidence(INFO_EVIDENCE_RING_LOSS);", "return 0;"]
+        statements
+            == [
+                "bump_info_evidence(INFO_EVIDENCE_RING_LOSS);",
+                "return None;",
+            ]
     }
     let source =
         std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
@@ -651,7 +655,7 @@ fn info_ring_reserve_failure_counts_its_own_evidence_cell() {
     assert!(!contract(&tail), "an INFO loss that counts nothing");
     // A reserve failure without the early return must fail.
     let tail = source.replacen(
-        "        bump_info_evidence(INFO_EVIDENCE_RING_LOSS);\n        return 0;",
+        "        bump_info_evidence(INFO_EVIDENCE_RING_LOSS);\n        return None;",
         "        bump_info_evidence(INFO_EVIDENCE_RING_LOSS);",
         1,
     );

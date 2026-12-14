@@ -80,25 +80,70 @@ fn live_key(pid_tgid: u64) -> StartKey {
     }
 }
 
-/// Record a stashed endpoint in the thread's live set. False when
-/// the set is full or the row insert fails: the caller must skip
-/// the stash and count the refusal (usage-only, never a silent
-/// leak). Outlined (not inlined): the subprogram verifies once no
-/// matter how many entry roots call it.
-#[inline(never)]
-fn live_push(pid_tgid: u64, endpoint: u32) -> bool {
-    let key = live_key(pid_tgid);
-    // Copy-mutate-insert, never an in-place write: the row is
-    // keyed by pid_tgid and touched only in its owner thread's
-    // entry/return/exit/exec context, so no second writer exists.
+/// The counted stash: push the endpoint slot, note a nested
+/// overwrite, and insert the row — with every failure arm and its
+/// counter inside this helper, never at the call site. A full live
+/// set or a failed set-row insert counts `INSERT_FAILURES` and
+/// skips the stash (the row would be untracked); a failed row
+/// insert undoes the slot (`live_pop`) and counts the same cell.
+/// Copy-mutate-insert, never an in-place write: the row is keyed by
+/// pid_tgid and touched only in its owner thread's
+/// entry/return/exit/exec context, so no second writer exists.
+/// Always inlined: the single call site sits in the outlined
+/// `stash_info_entry`, so the sequence verifies once.
+#[inline(always)]
+fn stash_info_counted(key: StartKey, row: InfoStart) {
+    let live = live_key(key.pid_tgid);
     let mut set = INFO_LIVE
-        .get_ptr(&key)
+        .get_ptr(&live)
         .map(|row| unsafe { *row })
         .unwrap_or_default();
-    if !set.push_slot(endpoint) {
-        return false;
+    if !set.push_slot(key.slot) {
+        bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);
+        return;
     }
-    INFO_LIVE.insert(&key, &set, 0).is_ok()
+    if INFO_LIVE.insert(&live, &set, 0).is_err() {
+        bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);
+        return;
+    }
+    if INFO_START.get_ptr(&key).is_some() {
+        bump_info_evidence(INFO_EVIDENCE_NESTED_OVERWRITES);
+    }
+    if INFO_START.insert(&key, &row, 0).is_err() {
+        live_pop(key.pid_tgid, key.slot);
+        bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);
+    }
+}
+
+/// The counted exit retire: delete one replayed slot row, counting
+/// the abandoned in-flight call when a row was present. Absent is
+/// normal (an out-of-order return deleted the row while the slot
+/// stayed live) and counts nothing. Always inlined into the
+/// outlined scrub loop.
+#[inline(always)]
+fn exit_retire_counted(pid_tgid: u64, slot: u32) {
+    let slot_key = StartKey {
+        pid_tgid,
+        slot,
+        _pad: 0,
+    };
+    if INFO_START.remove(&slot_key).is_ok() {
+        bump_info_evidence(INFO_EVIDENCE_ABANDONED_CALLS);
+    }
+}
+
+/// The counted INFO reservation: reserve one record slot, counting
+/// `RING_LOSS` when the ring is full. The caller still ends the
+/// record path on `None` (there is no entry to encode into), but
+/// the counter and its arm live here. Always inlined into the
+/// outlined record path.
+#[inline(always)]
+fn info_reserve_counted() -> Option<RingBufEntry<[u8; INFO_RECORD_LEN]>> {
+    let Some(entry) = INFO.reserve::<[u8; INFO_RECORD_LEN]>(0) else {
+        bump_info_evidence(INFO_EVIDENCE_RING_LOSS);
+        return None;
+    };
+    Some(entry)
 }
 
 /// Release the thread's innermost tracked endpoint when it is the
@@ -144,19 +189,7 @@ pub(super) fn scrub_info_exit(pid_tgid: u64) {
     // rejects).
     for (index, slot) in set.slots.iter().enumerate() {
         if (index as u32) < set.len {
-            let slot_key = StartKey {
-                pid_tgid,
-                slot: *slot,
-                _pad: 0,
-            };
-            // Checked (op census pin): a present row is an
-            // abandoned in-flight call — the thread never returned
-            // — so a successful delete counts it; absent is normal
-            // (an out-of-order return deleted the row while the
-            // slot stayed live) and counts nothing.
-            if INFO_START.remove(&slot_key).is_ok() {
-                bump_info_evidence(INFO_EVIDENCE_ABANDONED_CALLS);
-            }
+            exit_retire_counted(pid_tgid, *slot);
         }
     }
     // Unchecked (op census pin): the row was just read above; the
@@ -272,20 +305,11 @@ fn stash_info_entry(ctx: &ProbeContext, endpoint: u32, kind: u8, layout: LinuxLa
         let _ = INFO_START.remove(&key);
         return;
     }
-    if !live_push(key.pid_tgid, endpoint) {
-        // The live set is full or its row insert failed: stay
-        // usage-only (the kind-0 precedent) rather than stashing a
-        // row the exit drain could not find.
-        bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);
-        return;
-    }
-    if INFO_START.get_ptr(&key).is_some() {
-        bump_info_evidence(INFO_EVIDENCE_NESTED_OVERWRITES);
-    }
-    if INFO_START.insert(&key, &row, 0).is_err() {
-        live_pop(key.pid_tgid, endpoint);
-        bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);
-    }
+    // The counted stash carries every failure arm and counter: a
+    // full set or failed set-row insert stays usage-only (the
+    // kind-0 precedent) rather than stashing a row the exit drain
+    // could not find, and a failed row insert undoes the slot.
+    stash_info_counted(key, row);
 }
 
 /// The info return: evaluate scope first, then decode config and
@@ -443,8 +467,9 @@ fn emit_info_record(
         slot: stash.slot,
         mechanism: stash.mechanism,
     };
-    let Some(mut entry) = INFO.reserve::<[u8; INFO_RECORD_LEN]>(0) else {
-        bump_info_evidence(INFO_EVIDENCE_RING_LOSS);
+    // The counted reservation carries the loss arm: on `None`
+    // the ring loss already counted inside, so the path just ends.
+    let Some(mut entry) = info_reserve_counted() else {
         return 0;
     };
     let raw = entry.as_mut_ptr();

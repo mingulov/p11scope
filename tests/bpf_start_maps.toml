@@ -133,7 +133,7 @@ key = "StartKey"
 disposition = "scrubbed"
 note = "info-call stash (inventory flavors without the P0 attribute stub): exit/exec roots of both the global and callers objects replay the thread's tracked live set"
 extra_keys = ["slot_key"]
-extra_keys_why = "scrub_info_exit deletes by &slot_key, replaying the INFO_LIVE slots the entries pushed (push mirrors the stash insert, undone when the insert fails): the same key values the inserts used, reached through the tracked live set rather than the entry key"
+extra_keys_why = "the counted exit retire deletes by &slot_key, replaying the INFO_LIVE slots the counted stash pushed (push mirrors the stash insert, undone when the insert fails): the same key values the inserts used, reached through the tracked live set rather than the entry key"
 
 [[map.link]]
 kind = "delete"
@@ -145,8 +145,8 @@ covers = ["return"]
 [[map.link]]
 kind = "delete"
 file = "inventory_info.rs"
-function = "scrub_info_exit"
-role = "exit/exec drain replaying the thread's INFO_LIVE set, retiring the set row (Rust map the native cleanup cannot see)"
+function = "exit_retire_counted"
+role = "exit/exec drain replaying the thread's INFO_LIVE set through the counted retire (Rust map the native cleanup cannot see)"
 covers = ["exit", "exec"]
 
 [[map.link]]
@@ -244,15 +244,15 @@ key = "&key"
 map = "INFO_START"
 kind = "delete"
 file = "inventory_info.rs"
-function = "scrub_info_exit"
+function = "exit_retire_counted"
 key = "&slot_key"
 
 [[op]]
 map = "INFO_LIVE"
 kind = "insert"
 file = "inventory_info.rs"
-function = "live_push"
-key = "&key"
+function = "stash_info_counted"
+key = "&live"
 
 [[op]]
 map = "INFO_LIVE"
@@ -286,7 +286,7 @@ key = "&key"
 map = "INFO_START"
 kind = "insert"
 file = "inventory_info.rs"
-function = "stash_info_entry"
+function = "stash_info_counted"
 key = "&key"
 
 [[op]]

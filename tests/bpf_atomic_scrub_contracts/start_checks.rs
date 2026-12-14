@@ -811,16 +811,16 @@ pub(crate) fn resolve_param_map_inner(
 /// cell; unchecked rows are safe only for the reason given, argued
 /// at the site too:
 ///
-/// - live_push/INFO_LIVE/insert (checked): `false` skips the stash
-///   and counts `INSERT_FAILURES` — a row the drain could not find
-///   is never stashed.
-/// - stash_info_entry/INFO_START/insert (checked): failure undoes
+/// - stash_info_counted/INFO_LIVE/insert (checked): a failed
+///   set-row insert counts `INSERT_FAILURES` and skips the stash —
+///   a row the drain could not find is never stashed.
+/// - stash_info_counted/INFO_START/insert (checked): failure undoes
 ///   the push and counts `INSERT_FAILURES` — no push without a row.
 /// - live_pop/INFO_LIVE/remove+insert (unchecked): the row was just
 ///   read, so the delete names an existing key and the insert
 ///   updates it; the owner thread is the sole writer of its rows on
 ///   a preallocated map, so neither can fail.
-/// - scrub_info_exit/INFO_START/remove (checked): a present row
+/// - exit_retire_counted/INFO_START/remove (checked): a present row
 ///   is an abandoned in-flight call and counts
 ///   `ABANDONED_CALLS`; absent is normal (an out-of-order return
 ///   deleted the row while the slot stayed live).
@@ -849,14 +849,14 @@ pub(crate) fn info_lifecycle_mutating_ops_are_exactly_the_pinned_set() {
     actual.sort();
     actual.dedup();
     let expected: Vec<(String, String, String, bool)> = [
+        ("exit_retire_counted", "delete", "INFO_START", true),
         ("live_pop", "delete", "INFO_LIVE", false),
         ("live_pop", "insert", "INFO_LIVE", false),
-        ("live_push", "insert", "INFO_LIVE", true),
         ("p11_info_return", "delete", "INFO_START", false),
         ("scrub_info_exit", "delete", "INFO_LIVE", false),
-        ("scrub_info_exit", "delete", "INFO_START", true),
+        ("stash_info_counted", "insert", "INFO_LIVE", true),
+        ("stash_info_counted", "insert", "INFO_START", true),
         ("stash_info_entry", "delete", "INFO_START", false),
-        ("stash_info_entry", "insert", "INFO_START", true),
     ]
     .into_iter()
     .map(|(function, kind, map, checked)| {

@@ -248,8 +248,8 @@ pub(crate) fn info_start_scrubbed_at_exit_and_exec() {
         "scrub_info_exit must read the thread's live set"
     );
     assert!(
-        scrub.contains("INFO_START.remove(&slot_key)"),
-        "scrub_info_exit must replay the live slots"
+        scrub.contains("exit_retire_counted(pid_tgid, *slot)"),
+        "scrub_info_exit must replay the live slots through the counted retire"
     );
     assert!(
         scrub.contains("INFO_LIVE.remove(&key)"),
@@ -259,10 +259,15 @@ pub(crate) fn info_start_scrubbed_at_exit_and_exec() {
         !scrub.contains("endpoint_capacity"),
         "scrub_info_exit must stay const-bounded, not sweep the runtime capacity"
     );
+    let retire = rust_function_body(&info, "exit_retire_counted");
+    assert!(
+        retire.contains("INFO_START.remove(&slot_key)"),
+        "exit_retire_counted must delete the replayed slot row"
+    );
     let entry = rust_function_body(&info, "stash_info_entry");
     assert!(
-        entry.contains("live_push("),
-        "stash_info_entry must track the stashed slot"
+        entry.contains("stash_info_counted(key, row)"),
+        "stash_info_entry must track the stashed slot through the counted stash"
     );
     let ret = rust_function_body(&info, "p11_info_return");
     assert!(

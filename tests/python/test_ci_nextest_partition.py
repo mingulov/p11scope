@@ -704,10 +704,12 @@ class RunShardLayoutTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary) / "ws"
-                out = root / "target" / "debug" / "build" / "p11scope-abc" / "out"
+                unit = root / "target" / "debug" / "build" / "p11scope-abc"
+                out = unit / "out"
                 (out / "journal-v1").mkdir(parents=True)
                 (out / "journal-v1" / "probe-elf").write_bytes(b"elf")
                 (out / "top-level.txt").write_bytes(b"top")
+                (unit / "build-script-build").write_bytes(b"driver")
                 nested = out / "journal-v1" / "nested-target"
                 nested.mkdir()
                 (nested / "CACHEDIR.TAG").write_bytes(b"tag")
@@ -733,6 +735,7 @@ class RunShardLayoutTests(unittest.TestCase):
                                "target/debug/build/p11scope-abc/out/top-level.txt",
                                "target/debug/build/p11scope-abc/out/hardlinked.txt",
                                "target/debug/build/p11scope-abc/out/linked.txt",
+                               "target/debug/build/p11scope-abc/build-script-build",
                                "target/prepared-sources/probe-tree/probe.rs"):
                     self.assertIn(member, listed)
                 self.assertNotIn("nested-target/scratch.o", listed)
@@ -753,6 +756,10 @@ class RunShardLayoutTests(unittest.TestCase):
                 self.assertIn("no build output dirs", str(raised.exception))
                 out = root / "target" / "debug" / "build" / "p11scope-abc" / "out"
                 out.mkdir(parents=True)
+                with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                    NEXT["supplement_archive"]("rest.tar.zst")
+                self.assertIn("no p11scope build-script driver", str(raised.exception))
+                (out.parent / "build_script_build").write_bytes(b"driver")
                 with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
                     NEXT["supplement_archive"]("rest.tar.zst")
                 self.assertIn("prepared sources missing", str(raised.exception))

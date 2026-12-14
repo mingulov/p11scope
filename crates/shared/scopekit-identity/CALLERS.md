@@ -85,21 +85,27 @@ spellings. Deliberately outside, with their owners:
   and the fragment row closes because whole-item mirroring takes over.
 - `libc` conversions are found through the file's own imports, not
   by spelling alone, and unknown shapes are records or refusals,
-  never silent: single, grouped, nested and multi-line `use` trees,
-  item renames (`as`), module renames, and globs are expanded per
-  file. Bare calls record as `exact:bare-<name>`, module-alias
-  calls as `exact:alias-<name>`; any other `X::major|minor|makedev`
+  never silent except for the documented residuals below: single,
+  grouped, nested and multi-line `use` trees, item renames (`as`),
+  module renames, and globs are expanded per file. Bare calls
+  record as `exact:bare-<name>`, module-alias calls as
+  `exact:alias-<name>`; any other `X::major|minor|makedev`
   occurrence (call or value use) records as `exact:suspect-<name>`
   for review (it may be a re-export); a bare call with no binding
-  is suspect unless the file defines that name; a bound local in
-  value position records as `exact:value-<name>`; and every import
-  binding a conversion name records on its own line as
-  `exact:import-<name>` (`exact:suspect-<name>` for
-  module-relative or unknown targets), the backstop for
-  re-exports and value escapes no call shape names. Canonical
-  `libc::name` paths match as token sequences (whitespace/comments
-  around `::` are insignificant; a `::` break across one line break
-  still resolves). A `libc`-rooted import the parser cannot fully
+  is suspect unless the file defines that name with no
+  unresolvable glob in scope (a glob that could smuggle the
+  binding past a cfg-disabled or out-of-scope definition refuses
+  instead); a bound local in value position records as
+  `exact:value-<name>`; and every import binding a conversion
+  name records on its own line as `exact:import-<name>`
+  (`exact:suspect-<name>` for module-relative or unknown
+  targets), the backstop for re-exports and value escapes no
+  call shape names. A glob through a tracked libc alias refuses,
+  and any code-position raw identifier spelling a tracked
+  conversion name refuses. Canonical `libc::name` paths match as
+  token sequences (whitespace/comments around `::` are
+  insignificant; a `::` break across one line break still
+  resolves). A `libc`-rooted import the parser cannot fully
   resolve — and any unparseable import mentioning a conversion
   name — is a typed refusal, never a silent skip. Bindings are
   file-wide and shadowing is not modeled by design (a fn-local
@@ -107,9 +113,13 @@ spellings. Deliberately outside, with their owners:
   over-approximation toward a vetted row, never a miss);
   same-crate-relative imports (`self`/`super`/`crate`) of a target
   name bind conservatively for the same reason. Residuals (the
-  checker documents them): macro-generated conversions, glob
-  imports from unknown targets, and callee shapes broken across
-  more than one line break.
+  only silence the design admits): macro-generated conversions;
+  glob imports from unknown targets (silent on their own line,
+  but they defeat the local proof above); callee shapes broken
+  across more than one line break; `r##`-style raw-string
+  contents, which the blanker cannot see; and bare conversion
+  names in pure value position with no import binding (the
+  libc-fed cases are caught at their import instead).
 
 ## Site inventory
 

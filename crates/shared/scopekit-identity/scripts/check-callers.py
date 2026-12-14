@@ -28,28 +28,42 @@ this universe by design (see CALLERS.md "Boundary"); the file/parser
 inventories own them.
 `libc` conversions are resolved through the file's own imports, not
 by spelling alone, and unknown shapes are records or refusals,
-never silent: single, grouped, nested and multi-line `use` trees,
-item and module renames, and globs are expanded per file, so bare
+never silent except for the documented residuals below: single,
+grouped, nested and multi-line `use` trees, item and module
+renames, and globs are expanded per file, so bare
 `major(`/`minor(`/`makedev(` calls and module-alias-qualified
 calls are records under their own kinds; any other qualified
 `X::major|minor|makedev` occurrence (call or value use) is suspect
 for review; a bare call with no binding is suspect unless the file
-defines that name (positive local proof); a bound local in value
-position records (the conversion escapes as a value); and every
-import binding a conversion name records on its own line (the
-backstop: the import may feed a re-export or a value use no call
-shape names). Canonical `libc::name` paths match as token
-sequences (whitespace/comments around `::` are insignificant, and a
-`::` break across one line break still resolves). Bindings are
+defines that name with no unresolvable glob in scope (positive
+local proof — a glob that could smuggle the binding past a
+cfg-disabled or out-of-scope definition refuses instead); a bound
+local in value position records (the conversion escapes as a
+value); and every import binding a conversion name records on its
+own line (the backstop: the import may feed a re-export or a value
+use no call shape names). A glob through a tracked libc alias
+refuses (the table proves it draws from libc, yet its bindings
+are unenumerable), and any code-position raw identifier spelling a
+tracked conversion name refuses (the matchers cannot see through
+`r#`). Canonical `libc::name` paths match as token sequences
+(whitespace/comments around `::` are insignificant, and a `::`
+break across one line break still resolves). Bindings are
 file-wide and shadowing is not modeled (deliberate
 over-approximation: a fn-local import applies to the whole file
 and a rebinding still records, so a spurious record forces a
 human-vetted row rather than a miss). Any `libc`-rooted import the
 parser cannot fully resolve — and any unparseable import
 mentioning a conversion name — is a typed refusal, never a silent
-skip. Documented residuals: macro-generated conversions, glob
-imports from unknown targets, and callee shapes broken across more
-than one line break.
+skip. Documented residuals (the only silence the design admits):
+macro-generated conversions; glob imports from unknown targets
+(silent on their own line, but they defeat the local proof
+above); callee shapes broken across more than one line break;
+`r##`-style raw-string contents, which the blanker cannot see
+(a conversion hidden in a raw string is invisible, and a mention
+there can misread as code); and bare conversion names in pure
+value position with no import binding (uncompilable as a
+conversion unless a macro provides it — the libc-fed cases are
+caught at their import instead).
 
 Row grammar:
   site rows (6 cells, under `## Site inventory`):
@@ -601,7 +615,8 @@ def _mentions_conversion(text):
 
 
 def resolve_libc_imports(blanked_text):
-    """(bindings, module_aliases, libc_shadowed, refusals, spans, import_records).
+    """(bindings, module_aliases, libc_shadowed, refusals, spans, import_records,
+    has_unresolved_glob).
 
     bindings: local item name -> canonical conversion name for
     `major`/`minor`/`makedev` imported from `libc` (single, grouped,
@@ -610,10 +625,13 @@ def resolve_libc_imports(blanked_text):
     (`use libc as c`, `use libc::{self as c}`, `extern crate libc as
     c`). refusals: [(line, flavor, text)] for `libc`-rooted trees
     that do not fully parse, for unparseable trees mentioning a
-    conversion name, and for any rebinding of the local name `libc`
-    itself (that would silently reroute the canonical spelling).
-    refusals entries are (line, flavor, text) with flavor
-    `unresolved libc import` or `unresolved conversion import`.
+    conversion name, for any rebinding of the local name `libc`
+    itself (that would silently reroute the canonical spelling),
+    and for globs through a tracked libc alias (flavor `unresolved
+    glob import`: the table proves the glob draws from libc, yet its
+    bindings are unenumerable). Flavors are `unresolved libc
+    import`, `unresolved conversion import`, or `unresolved glob
+    import`.
     import_records: [(line, kind)] with one record per conversion
     name bound by an import item, on the item's first line. A
     conversion imported here may be re-exported (`pub use
@@ -626,14 +644,19 @@ def resolve_libc_imports(blanked_text):
     anywhere, libc-rooted imports route to `suspect-<name>` too:
     resolution order is unknowable lexically, so the conservative
     union wins.
+    has_unresolved_glob: True when the file holds a glob import
+    whose base is neither literally `libc` nor a tracked alias.
+    Such a glob stays silent on its own line (flagging every `use
+    outer::*` would drown the inventory: documented residual, like
+    macro-generated calls), but it defeats the same-name-`fn`
+    proof for bare calls (see `_route_bare`): the glob could bind
+    the name past a cfg-disabled or out-of-scope definition.
     File-wide union by design (see the module docstring): a fn-local
     import applies to the whole file, over-approximating toward a
     human-vetted row rather than a miss. Module-relative imports
     (`self`/`super`/`crate`) of a target name bind conservatively
-    for the same reason. Glob imports from unknown targets bind
-    nothing and record nothing: flagging every `use outer::*` would
-    drown the inventory (documented residual, like macro-generated
-    calls).
+    for the same reason. Glob routing runs after the union closes,
+    so an alias declared later still resolves an earlier glob.
     """
     bindings = {}
     module_aliases = set()
@@ -641,6 +664,9 @@ def resolve_libc_imports(blanked_text):
     shadowed = False
     spans = []
     raw_imports = []  # (line, conversion, libc_rooted)
+    pending_globs = []  # (line, base, offset, item): routed after the
+    # union closes, so an alias declared later in the file still
+    # resolves an earlier glob (order-independent, like bindings).
 
     def note_refusal(offset, text, flavor="unresolved libc import"):
         line = blanked_text.count("\n", 0, offset) + 1
@@ -703,10 +729,7 @@ def resolve_libc_imports(blanked_text):
                 shadowed = True
                 note_refusal(match.start(), item + "  // local `libc` rebound")
         for base in globs:
-            if base and base[0] == "libc":
-                for name in LIBC_CONVERSIONS:
-                    bindings.setdefault(name, name)
-                    raw_imports.append((line, name, True))
+            pending_globs.append((line, base, match.start(), item))
 
     for match in EXTERN_CRATE_RE.finditer(blanked_text):
         item = _collect_item(blanked_text, match.start())
@@ -740,11 +763,37 @@ def resolve_libc_imports(blanked_text):
         if renamed in LIBC_CONVERSIONS:
             raw_imports.append((line, renamed, parsed.group(1) == "libc"))
 
+    # Glob routing (after the union closes): a literally libc-rooted
+    # glob binds all three conversions by fiat (existing pinned rule);
+    # a glob through a tracked libc alias REFUSES — the checker's own
+    # table proves it draws from libc, yet its bindings are
+    # unenumerable, so binding nothing would be a proven hole; any
+    # other glob stays silent (documented residual) but marks the
+    # file: an unresolvable glob defeats the same-name-fn proof for
+    # bare calls (see `_route_bare`).
+    has_unresolved_glob = False
+    for line, base, offset, item in pending_globs:
+        if base and base[0] == "libc":
+            for name in LIBC_CONVERSIONS:
+                bindings.setdefault(name, name)
+                raw_imports.append((line, name, True))
+        elif base and base[0] in module_aliases:
+            first = item.split("\n", 1)[0].strip()[:120]
+            refusals.append(
+                (
+                    line,
+                    "unresolved glob import",
+                    f"{first}  // glob through libc alias `{base[0]}` cannot be enumerated",
+                )
+            )
+        else:
+            has_unresolved_glob = True
+
     import_records = [
         (line, f"import-{conversion}" if libc_rooted and not shadowed else f"suspect-{conversion}")
         for line, conversion, libc_rooted in raw_imports
     ]
-    return bindings, module_aliases, shadowed, refusals, spans, import_records
+    return bindings, module_aliases, shadowed, refusals, spans, import_records, has_unresolved_glob
 
 
 # No leading-boundary guard here on purpose: mid-identifier matches
@@ -768,6 +817,12 @@ ROOTED_NAME_RE = re.compile(r"(?<![\w:])::\s*(major|minor|makedev)\b(?!\s*\()")
 PAREN_CALL_RE = re.compile(r"\((major|minor|makedev)\)+\(")
 CONVERSION_NAME_RE = re.compile(r"\b(major|minor|makedev)\b")
 PAREN_CALLEE_AFTER_RE = re.compile(r"\s*\)+\s*\(")
+# Raw spellings of tracked conversion names. `r#` breaks the `\b`
+# anchors every matcher relies on (`libc::r#major` matches nothing,
+# and `r#major(` routes by accident), so any code-position
+# occurrence refuses (the use-tree tokenizer already normalizes
+# `r#`, so import lines never reach this test).
+RAW_IDENT_RE = re.compile(r"\br#(?:major|minor|makedev)\b")
 # A conversion name at end of line is a call shape iff the next
 # line opens a paren (`name` newline `(args)`); otherwise it is a
 # value occurrence (owned by the value scan for bound locals).
@@ -862,13 +917,17 @@ def scan_file(root, rel):
 
     records: list of (line, symbol, kind, is_test) from the static
     patterns plus import-resolved dynamic libc spellings. Unknown
-    shapes are records or refusals, never silent: a bare conversion
-    call without a binding is suspect unless the file defines that
-    name (positive local proof); a bound local in value position
+    shapes are records or refusals, never silent except for the
+    documented residuals: a bare conversion call without a binding
+    is suspect unless the file defines that name with no
+    unresolvable glob in scope (positive local proof; the glob
+    combination refuses instead); a bound local in value position
     records (the conversion escapes as a value); an import binding
     a conversion name records on its own line (the backstop: the
     import may feed a re-export or a value use no call shape names).
-    import_refusals: [(line, message)] for unresolvable imports.
+    A raw identifier spelling a tracked conversion name refuses
+    (the matchers cannot see through `r#`). import_refusals:
+    [(line, message)] for unresolvable imports, scopes, and idents.
     """
     with open(os.path.join(root, rel), encoding="utf-8") as handle:
         text = handle.read()
@@ -880,9 +939,15 @@ def scan_file(root, rel):
     regions = test_regions(raw_lines, blanked, depths)
     whole_test = bool(TEST_FILE_RE.search(rel))
     joined = "\n".join(blanked)
-    bindings, module_aliases, libc_shadowed, import_refusals, spans, import_records = (
-        resolve_libc_imports(joined)
-    )
+    (
+        bindings,
+        module_aliases,
+        libc_shadowed,
+        import_refusals,
+        spans,
+        import_records,
+        has_unresolved_glob,
+    ) = resolve_libc_imports(joined)
     defined_fns = set(FN_NAME_RE.findall(joined))
     renamed_locals = sorted(local for local in bindings if local not in LIBC_CONVERSIONS)
     # Import items are declarations, never conversions: blank them so
@@ -900,7 +965,17 @@ def scan_file(root, rel):
     for line, kind in import_records:
         import_kinds.setdefault(line, []).append(kind)
     records = []
+    scope_refusals = []  # (line, text): bare calls whose local proof a glob defeats
+    raw_refusals = []  # (line, text): raw spellings of tracked conversion names
     for idx, (raw, blank) in enumerate(zip(raw_lines, matchable), start=1):
+        if RAW_IDENT_RE.search(blank):
+            # Raw identifiers are token-equal to the bare names but
+            # invisible to every matcher (`r#` breaks `\b` paths and
+            # the call walk-backs); refuse instead of modeling Rust
+            # lexing. Import lines are blanked above (the use-tree
+            # tokenizer already normalizes `r#`), so only code
+            # positions refuse.
+            raw_refusals.append((idx, blank.strip()[:120]))
         if not blank.strip() and idx not in import_kinds:
             continue
         # Collect the line's kinds first: `enclosing_fn` scans back to
@@ -945,8 +1020,10 @@ def scan_file(root, rel):
         for name, start, paren in _call_shapes(matchable, idx, renamed_locals):
             if paren:
                 # Never a method or definition; route by provenance.
-                kind = _route_bare(name, bindings, defined_fns)
-                if kind is not None:
+                kind, scope_refusal = _route_bare(name, bindings, defined_fns, has_unresolved_glob)
+                if scope_refusal is not None:
+                    scope_refusals.append((idx, scope_refusal))
+                elif kind is not None:
                     kinds.append(kind)
                 continue
             before = blank[:start]
@@ -976,8 +1053,10 @@ def scan_file(root, rel):
                 continue  # cross-line method call (`x.` newline `major(`)
             if FN_DEF_SUFFIX_RE.search(before):
                 continue  # the definition itself, not a call
-            kind = _route_bare(name, bindings, defined_fns)
-            if kind is not None:
+            kind, scope_refusal = _route_bare(name, bindings, defined_fns, has_unresolved_glob)
+            if scope_refusal is not None:
+                scope_refusals.append((idx, scope_refusal))
+            elif kind is not None:
                 kinds.append(kind)
         # Cross-line qualified values (`qualifier::` newline `name`):
         # the name line carries no `::`, so neither the qualified loop
@@ -1036,20 +1115,38 @@ def scan_file(root, rel):
     refusals = [
         (line, f"{flavor}: {rel}:{line}: {text}") for line, flavor, text in import_refusals
     ]
+    refusals.extend(
+        (line, f"unresolved conversion scope: {rel}:{line}: {text}")
+        for line, text in scope_refusals
+    )
+    refusals.extend(
+        (line, f"unresolved raw identifier: {rel}:{line}: {text}")
+        for line, text in raw_refusals
+    )
     return records, refusals
 
 
-def _route_bare(name, bindings, defined_fns):
-    """Record kind for a bare `name(` call shape: through the import
-    when bound, silent when the file defines that name (positive
-    proof the call is local: an import cannot bind the same name or
-    the file would not compile), suspect otherwise (no provenance —
-    the file alone cannot prove it is not libc's)."""
+def _route_bare(name, bindings, defined_fns, has_unresolved_glob):
+    """(kind, scope_refusal) for a bare `name(` call shape: through
+    the import when bound; silent when the file defines that name
+    AND no unresolvable glob is in scope (positive local proof: an
+    import cannot bind the same name or the file would not compile,
+    and with no glob to smuggle a binding the definition must be
+    the callee); a scope refusal when the definition exists but an
+    unresolvable glob defeats the proof (the glob could bind the
+    name past a cfg-disabled or out-of-scope definition, and scopes
+    are not modeled); suspect otherwise (no provenance — the file
+    alone cannot prove it is not libc's)."""
     if name in bindings:
-        return f"bare-{bindings[name]}"
+        return f"bare-{bindings[name]}", None
     if name in defined_fns:
-        return None
-    return f"suspect-{name}"
+        if has_unresolved_glob:
+            return None, (
+                f"bare {name}() call: the same-name definition is not a proof "
+                "while an unresolvable glob import is in scope"
+            )
+        return None, None
+    return f"suspect-{name}", None
 
 
 def _next_opens_paren(matchable, idx):
@@ -1588,6 +1685,14 @@ def main(argv):
         for (rel, line, kind) in sorted(records):
             symbol, is_test = records[(rel, line, kind)]
             print(f"{rel}\t{line}\t{symbol}\t{kind}\t{'test' if is_test else 'prod'}")
+        if problems:
+            # Refusals and unlisted trees are verdicts, not rows: the
+            # TSV still prints (evidence stays complete) but the exit
+            # code refuses, like the closure path below.
+            print(f"{len(problems)} problem(s):", file=sys.stderr)
+            for problem in sorted(problems):
+                print(f"  - {problem}", file=sys.stderr)
+            return 1
         return 0
     with open(os.path.join(root, CALLERS), encoding="utf-8") as handle:
         callers_text = handle.read()

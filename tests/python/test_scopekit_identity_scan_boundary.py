@@ -14,13 +14,16 @@ sibling tree must exactly equal a workspace member enumerated from
 the root Cargo.toml `[workspace] members` list. `libc` conversions
 are resolved through each file's own imports (single, grouped,
 nested, renamed, glob), and unknown shapes are records or refusals,
-never silent: bare and module-alias calls are records, anything
-else qualified is suspect for review, an unbound bare call is
-suspect unless the file defines that name, a bound local in value
-position records, every import binding a conversion name records on
-its own line, canonical paths match as token sequences, and any
-unresolvable `libc` import form (or unparseable import mentioning a
-conversion name) is a typed refusal.
+never silent except for the documented residuals: bare and
+module-alias calls are records, anything else qualified is suspect
+for review, an unbound bare call is suspect unless the file defines
+that name with no unresolvable glob in scope, a bound local in
+value position records, every import binding a conversion name
+records on its own line, canonical paths match as token sequences,
+a glob through a libc alias refuses, a raw spelling of a tracked
+conversion name refuses, and any unresolvable `libc` import form
+(or unparseable import mentioning a conversion name) is a typed
+refusal.
 """
 import contextlib
 import importlib.util
@@ -107,6 +110,14 @@ def run_checker(cc, root):
     stdout, stderr = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
         rc = cc.main(["--root", str(root)])
+    return rc, stdout.getvalue(), stderr.getvalue()
+
+
+def run_checker_emit(cc, root):
+    """(rc, stdout, stderr) for `--emit-records` on a fixture root."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        rc = cc.main(["--root", str(root), "--emit-records"])
     return rc, stdout.getvalue(), stderr.getvalue()
 
 
@@ -990,11 +1001,11 @@ class ScanBoundaryTests(unittest.TestCase):
         resolve = self.cc.resolve_libc_imports
 
         def bound(text):
-            bindings, _, _, _, _, _ = resolve(text)
+            bindings, _, _, _, _, _, _ = resolve(text)
             return bindings
 
         def imported(text):
-            *_, records = resolve(text)
+            *_, records, _ = resolve(text)
             return records
 
         self.assertEqual(bound("use libc::major;"), {"major": "major"})
@@ -1014,14 +1025,34 @@ class ScanBoundaryTests(unittest.TestCase):
         self.assertEqual(bound("use self::major;"), {"major": "major"})
         self.assertEqual(bound("use crate::minor;"), {"minor": "minor"})
         self.assertEqual(bound("use super::makedev;"), {"makedev": "makedev"})
-        _, aliases, _, _, _, _ = resolve("use libc as c;")
+        _, aliases, _, _, _, _, _ = resolve("use libc as c;")
         self.assertEqual(aliases, {"c"})
-        _, aliases, _, _, _, _ = resolve("use libc::{self as c};")
+        _, aliases, _, _, _, _, _ = resolve("use libc::{self as c};")
         self.assertEqual(aliases, {"c"})
-        _, aliases, _, _, _, _ = resolve("use libc;")
+        _, aliases, _, _, _, _, _ = resolve("use libc;")
         self.assertEqual(aliases, set())
-        _, _, _, refusals, _, _ = resolve("use libc::{major,,};")
+        _, _, _, refusals, _, _, _ = resolve("use libc::{major,,};")
         self.assertEqual(len(refusals), 1)
+        # Alias-base globs refuse (order-independent: the alias may
+        # come after the glob); other non-libc globs only mark the
+        # file (they defeat the same-name-fn proof downstream).
+        _, _, _, refusals, _, _, unresolved = resolve(
+            "use libc as hidden;\nuse hidden::*;\n"
+        )
+        self.assertEqual(len(refusals), 1)
+        self.assertEqual(refusals[0][1], "unresolved glob import")
+        self.assertFalse(unresolved)
+        _, _, _, refusals, _, _, unresolved = resolve(
+            "use hidden::*;\nuse libc as hidden;\n"
+        )
+        self.assertEqual(len(refusals), 1)
+        self.assertFalse(unresolved)
+        _, _, _, refusals, _, _, unresolved = resolve("use outer::*;\n")
+        self.assertEqual(refusals, [])
+        self.assertTrue(unresolved)
+        _, _, _, refusals, _, _, unresolved = resolve("use libc::*;\n")
+        self.assertEqual(refusals, [])
+        self.assertFalse(unresolved)
         # Import backstop records: libc-rooted conversion imports
         # record import-<name>; module-relative or unknown targets
         # record suspect-<name>; anything else records nothing.
@@ -1665,6 +1696,239 @@ class ScanBoundaryTests(unittest.TestCase):
             self.assertIn("src/maps.rs:1 (<top>, import-makedev)", err)
             self.assertNotIn("src/maps.rs:3", err)
             self.assertNotIn("src/maps.rs:7", err)
+
+    def test_alias_base_glob_refuses(self):
+        # A glob through a tracked libc alias provably draws from
+        # libc (via the checker's own table) but its bindings are
+        # unenumerable: binding nothing would be a proven hole, so
+        # the import refuses instead of staying silent.
+        code = (
+            "use libc as hidden;\n"
+            "use hidden::*;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved glob import: ", err)
+            self.assertIn("src/maps.rs:2:", err)
+        deep = (
+            "use libc as hidden;\n"
+            "use hidden::unix::*;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", deep),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved glob import: ", err)
+
+    def test_raw_ident_refuses(self):
+        # Raw spellings of tracked conversion names are token-equal
+        # to the bare names but invisible to every matcher; the
+        # checker refuses them instead of modeling Rust lexing.
+        for name in ("major", "minor", "makedev"):
+            with self.subTest(shape=f"value-{name}"):
+                code = (
+                    "pub fn f(dev: u64) -> u64 {\n"
+                    f"    let decode = libc::r#{name};\n"
+                    "    u64::from(decode(dev))\n"
+                    "}\n"
+                )
+                with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+                    root = fixture_root(
+                        Path(work),
+                        ("scopekit-procfs", "src/maps.rs", code),
+                    )
+                    rc, out, err = run_checker(self.cc, root)
+                    self.assertEqual(rc, 1, out + err)
+                    self.assertIn("unresolved raw identifier: ", err)
+                    self.assertIn("src/maps.rs:2:", err)
+            with self.subTest(shape=f"call-{name}"):
+                code = (
+                    "pub fn f(dev: u64) -> u64 {\n"
+                    f"    u64::from(libc::r#{name}(dev))\n"
+                    "}\n"
+                )
+                with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+                    root = fixture_root(
+                        Path(work),
+                        ("scopekit-procfs", "src/maps.rs", code),
+                    )
+                    rc, out, err = run_checker(self.cc, root)
+                    self.assertEqual(rc, 1, out + err)
+                    self.assertIn("unresolved raw identifier: ", err)
+
+    def test_unresolved_glob_blocks_local_proof(self):
+        # The same-name-fn suppression is unsound when an
+        # unresolvable glob can bind the name past a cfg-disabled
+        # or out-of-scope definition: the combination refuses.
+        cfg = (
+            "use outer::*;\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", cfg),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion scope: ", err)
+            self.assertIn("src/maps.rs:7:", err)
+        scoped = (
+            "use outer::*;\n"
+            "mod inner {\n"
+            "    pub fn major(dev: u64) -> u32 {\n"
+            "        dev as u32\n"
+            "    }\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", scoped),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion scope: ", err)
+            self.assertIn("src/maps.rs:8:", err)
+
+    def test_devin_alias_glob_cfg_probe_refuses(self):
+        # The review's exact probe: in a non-test build `major` is
+        # the libc conversion through the aliased glob, while the
+        # only local definition is cfg-gated out. Zero records and
+        # zero refusals would be a false green; the glob refuses.
+        code = (
+            "use libc as hidden;\n"
+            "use hidden::*;\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved glob import: ", err)
+            self.assertIn("src/maps.rs:2:", err)
+
+    def test_devin_raw_ident_value_probe_refuses(self):
+        # The review's exact probe: the conversion escapes as a
+        # value under its raw spelling with no import to backstop.
+        code = (
+            "fn main() {\n"
+            "    let decode = libc::r#major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved raw identifier: ", err)
+            self.assertIn("src/maps.rs:2:", err)
+
+    def test_unterminated_use_conversion_refuses(self):
+        code = "use foo::major"
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
+
+    def test_extern_crate_unparseable_conversion_refuses(self):
+        code = (
+            "extern crate foo::major;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
+
+    def test_extern_crate_unterminated_conversion_refuses(self):
+        code = "extern crate major"
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
+
+    def test_emit_records_honours_refusals(self):
+        clean = (
+            "pub fn f(dev: u64) -> (u64, u64) {\n"
+            "    crate::maps::Device::from_kdev(dev)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", clean),
+            )
+            rc, out, err = run_checker_emit(self.cc, root)
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("from_kdev", out)
+            self.assertEqual(err, "")
+        refused = (
+            "use foo::{major,,};\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", refused),
+            )
+            rc, out, err = run_checker_emit(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion import", err)
 
     def test_shadowed_binding_records_overapproximates(self):
         # Shadowing is not modeled: a local rebinding a bound name

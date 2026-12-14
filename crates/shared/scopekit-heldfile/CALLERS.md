@@ -82,6 +82,13 @@ Each machine-block row carries one token:
   likewise red: dispositions are anchored by enclosing item, never by
   line text alone.
 - `donor-test`: the donors' own tests.
+- `compound-gated`: test-shaped code whose only gate is a compound
+  cfg (e.g. `#[cfg(all(test, ...))]`), which the scanner's closed
+  allowlist refuses, so the classifier context is production; the
+  token itself is context-free and records that refusal at the
+  site. No switchover action is taken on its word alone; retoken
+  to a `test-*` token only when the gate becomes an exact
+  allowlist shape.
 - `procfs`: `/proc` opening/reading staying for the procfs lane
   (census, maps/mem/exe/mountinfo, task dirs, retained opens, metered
   primitives, doctor diagnostics).
@@ -190,9 +197,9 @@ crates/discover/tests/softhsm.rs:96 [test-caller]
 crates/manifest/src/elf.rs:10 [import]
 crates/manifest/src/elf.rs:924 [port-caller]
 crates/manifest/src/elf.rs:932 [port-caller]
-crates/manifest/src/identity.rs:1001 [donor-test]
-crates/manifest/src/identity.rs:1050 [donor-test]
-crates/manifest/src/identity.rs:1071 [donor-test]
+crates/manifest/src/identity.rs:1001 [compound-gated]
+crates/manifest/src/identity.rs:1050 [compound-gated]
+crates/manifest/src/identity.rs:1071 [compound-gated]
 crates/manifest/src/identity.rs:1091 [donor-test]
 crates/manifest/src/identity.rs:1107 [donor-test]
 crates/manifest/src/identity.rs:1122 [donor-test]
@@ -346,9 +353,9 @@ src/attach/identity_iter/probe.rs:76 [attach]
 src/attach/identity_iter/probe.rs:79 [attach]
 src/attach/identity_iter/tests.rs:1799 [test-only]
 src/attach/identity_iter/tests.rs:1805 [test-only]
-src/attach/image_bank_proof.rs:336 [test-only]
-src/attach/image_bank_proof.rs:391 [test-caller]
-src/attach/image_bank_proof.rs:457 [test-caller]
+src/attach/image_bank_proof.rs:336 [compound-gated]
+src/attach/image_bank_proof.rs:391 [compound-gated]
+src/attach/image_bank_proof.rs:457 [compound-gated]
 src/attach/image_bank_proof.rs:5353 [test-only]
 src/attach/image_bank_proof.rs:5680 [test-only]
 src/attach/instance.rs:680 [procfs]

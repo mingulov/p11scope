@@ -1065,6 +1065,7 @@ TOKENS = {
     "fanotify", "hostenv", "attach", "attach-path", "fd-custody",
     "discovery", "orchestration-stays", "local-scan-fn",
     "receipt-fixture", "string-ref", "discover-sandbox",
+    "compound-gated",
 }
 
 ROW = re.compile(r"^(\S+):(\d+) \[([a-z0-9-]+)\]$")

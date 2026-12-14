@@ -115,6 +115,10 @@
       {
         "reason": "info_mechanism_departed_folded",
         "count": 4
+      },
+      {
+        "reason": "info_fact_unavailable",
+        "count": 2
       }
     ]
   }

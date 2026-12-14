@@ -403,6 +403,7 @@ pub(crate) struct ProviderGaps {
     pub mechanisms_refused: u64,
     pub tokens_departed: u64,
     pub mechanisms_departed: u64,
+    pub fact_unavailable: u64,
 }
 
 impl ProviderGaps {
@@ -414,7 +415,7 @@ impl ProviderGaps {
     /// frozen v8 schema enum — pinned by
     /// `info_gap_reasons_all_appear_in_schema_prose` and
     /// `info_gap_reasons_match_schema_enum`.
-    pub(crate) const REASONS: [&str; 9] = [
+    pub(crate) const REASONS: [&str; 10] = [
         "info_aliased_endpoint",
         "info_return_deferred",
         "info_return_refused_hazard",
@@ -424,13 +425,14 @@ impl ProviderGaps {
         "info_mechanism_rows_refused",
         "info_token_departed_folded",
         "info_mechanism_departed_folded",
+        "info_fact_unavailable",
     ];
 
     /// `(reason, count)` pairs in [`Self::REASONS`] order. The
     /// exhaustive destructure fails to compile when a field is
     /// added, so a new reason cannot silently bypass the
     /// renderers: it must take a pair here.
-    pub(crate) fn ordered(&self) -> [(&'static str, u64); 9] {
+    pub(crate) fn ordered(&self) -> [(&'static str, u64); 10] {
         let Self {
             aliased,
             return_deferred,
@@ -441,6 +443,7 @@ impl ProviderGaps {
             mechanisms_refused,
             tokens_departed,
             mechanisms_departed,
+            fact_unavailable,
         } = self;
         [
             (Self::REASONS[0], *aliased),
@@ -452,6 +455,7 @@ impl ProviderGaps {
             (Self::REASONS[6], *mechanisms_refused),
             (Self::REASONS[7], *tokens_departed),
             (Self::REASONS[8], *mechanisms_departed),
+            (Self::REASONS[9], *fact_unavailable),
         ]
     }
 
@@ -467,6 +471,7 @@ impl ProviderGaps {
             .saturating_add(self.mechanisms_refused)
             .saturating_add(self.tokens_departed)
             .saturating_add(self.mechanisms_departed)
+            .saturating_add(self.fact_unavailable)
     }
 }
 
@@ -742,11 +747,13 @@ impl InfoJoin {
 
     /// Fold one decoded record (with drain-resolved module,
     /// optionally resolved caller incarnation, and optional proved
-    /// instance) into the join. Unavailable records publish nothing.
-    /// Provider facts publish regardless of caller resolution;
-    /// token and mechanism rows require a bound caller and refuse
-    /// with the named counted `info_caller_unavailable` gap without
-    /// one (unresolved or zero identity alike).
+    /// instance) into the join. Unavailable records publish no
+    /// facts but count the named `info_fact_unavailable` gap, one
+    /// per record however the caller resolved. Provider facts
+    /// publish regardless of caller resolution; token and
+    /// mechanism rows require a bound caller and refuse with the
+    /// named counted `info_caller_unavailable` gap without one
+    /// (unresolved or zero identity alike).
     pub(crate) fn ingest(
         &mut self,
         record: &InfoRecord,
@@ -755,6 +762,7 @@ impl InfoJoin {
         instance: Option<RegistryInstanceId>,
     ) {
         if record.status == INFO_STATUS_UNAVAILABLE {
+            self.gaps.fact_unavailable = self.gaps.fact_unavailable.saturating_add(1);
             return;
         }
         match parse_info_payload(record) {
@@ -1932,7 +1940,10 @@ mod tests {
         join.ingest(&record, ModuleId(0), Some(CallerId(0)), None);
         let (providers, observations) = join.finish();
         assert!(providers.is_empty());
-        assert!(observations.is_empty());
+        assert!(observations.tokens.is_empty());
+        assert!(observations.mechanisms.is_empty());
+        assert_eq!(observations.gaps.fact_unavailable, 1);
+        assert_eq!(observations.gaps.total(), 1);
     }
 
     #[test]
@@ -2596,6 +2607,7 @@ mod tests {
                 mechanisms_refused: 6,
                 tokens_departed: 7,
                 mechanisms_departed: 8,
+                fact_unavailable: 10,
             },
         };
         let section = provider_observations_json(&observations);
@@ -2616,13 +2628,14 @@ mod tests {
                 "info_mechanism_rows_refused",
                 "info_token_departed_folded",
                 "info_mechanism_departed_folded",
+                "info_fact_unavailable",
             ]
         );
         let counts: Vec<u64> = gaps
             .iter()
             .map(|gap| gap["count"].as_u64().expect("gap count"))
             .collect();
-        assert_eq!(counts, vec![1, 2, 9, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(counts, vec![1, 2, 9, 3, 4, 5, 6, 7, 8, 10]);
     }
 
     /// Every reason the code can emit appears in the schema prose
@@ -2688,6 +2701,7 @@ mod tests {
             mechanisms_refused: 7,
             tokens_departed: 8,
             mechanisms_departed: 9,
+            fact_unavailable: 10,
         };
         let pairs: Vec<(&str, u64)> = gaps.ordered().into_iter().collect();
         assert_eq!(
@@ -2702,11 +2716,12 @@ mod tests {
                 ("info_mechanism_rows_refused", 7),
                 ("info_token_departed_folded", 8),
                 ("info_mechanism_departed_folded", 9),
+                ("info_fact_unavailable", 10),
             ]
         );
         let rendered: u64 = pairs.iter().map(|(_, count)| count).sum();
         assert_eq!(gaps.total(), rendered);
-        assert_eq!(gaps.total(), 45);
+        assert_eq!(gaps.total(), 55);
     }
 
     /// Root-crate LP64 cross-check (spec §17.1 layer 3): the shared
@@ -3080,7 +3095,7 @@ mod tests {
 
     /// An unreadable struct at return still yields a valid record:
     /// status UNAVAILABLE with a zero payload decodes, and the join
-    /// publishes nothing from it.
+    /// publishes no facts from it but counts the unavailable-fact gap.
     #[test]
     fn info_round_trip_unavailable_joins_to_nothing() {
         use p11scope_ebpf_common::LinuxLayout;
@@ -3128,7 +3143,10 @@ mod tests {
         join.ingest(&record, ModuleId(1), Some(CallerId(11)), None);
         let (providers, observations) = join.finish();
         assert!(providers.is_empty());
-        assert!(observations.is_empty());
+        assert!(observations.tokens.is_empty());
+        assert!(observations.mechanisms.is_empty());
+        assert_eq!(observations.gaps.fact_unavailable, 1);
+        assert_eq!(observations.gaps.total(), 1);
     }
 
     #[path = "provider_info_tests.rs"]

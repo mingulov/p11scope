@@ -142,9 +142,111 @@ fn info_unavailable_records_count_one_gap_each() {
     assert!(providers.is_empty());
     assert!(observations.tokens.is_empty() && observations.mechanisms.is_empty());
     assert_eq!(observations.gaps.caller_unavailable, 0);
+    assert_eq!(observations.gaps.fact_unavailable, 3);
     assert_eq!(
         observations.gaps.total(),
         3,
         "one gap per unavailable record"
     );
+}
+
+#[test]
+fn info_unavailable_counts_without_caller_resolution() {
+    // An unavailable row counts its fact gap however the caller
+    // resolved: unbound (None) and zero-identity rows never read
+    // as caller gaps.
+    let mut join = InfoJoin::new();
+    let full = full_token_lp64();
+    let payload = payload_of(&full, &TOKEN_RANGES_LP64);
+    let mut unbound = record_bytes(INFO_KIND_TOKEN, INFO_LAYOUT_LP64, &payload, 3, 0, 11);
+    unbound[51] = INFO_STATUS_UNAVAILABLE;
+    unbound[56..].fill(0);
+    let record = decode_info_record(&unbound).expect("unavailable token decodes");
+    join.ingest(&record, ModuleId(0), None, None);
+    let mech = full_mech_lp64();
+    let mut zero = record_bytes(INFO_KIND_MECHANISM, INFO_LAYOUT_LP64, &mech, 3, 1082, 0);
+    zero[16..32].fill(0);
+    zero[51] = INFO_STATUS_UNAVAILABLE;
+    zero[56..].fill(0);
+    let record = decode_info_record(&zero).expect("zero-identity unavailable decodes");
+    join.ingest(&record, ModuleId(0), Some(CallerId(0)), None);
+    let (providers, observations) = join.finish();
+    assert!(providers.is_empty());
+    assert!(observations.tokens.is_empty() && observations.mechanisms.is_empty());
+    assert_eq!(observations.gaps.caller_unavailable, 0);
+    assert_eq!(observations.gaps.fact_unavailable, 2);
+    assert_eq!(observations.gaps.total(), 2);
+}
+
+#[test]
+fn info_ok_records_leave_fact_unavailable_at_zero() {
+    // Negative control: completed facts publish rows and never
+    // touch the unavailable-fact gap.
+    let mut join = InfoJoin::new();
+    let provider = decode_info_record(&provider_record()).expect("provider decodes");
+    join.ingest(&provider, ModuleId(0), Some(CallerId(0)), None);
+    let full = full_token_lp64();
+    let payload = payload_of(&full, &TOKEN_RANGES_LP64);
+    let token = decode_info_record(&record_bytes(
+        INFO_KIND_TOKEN,
+        INFO_LAYOUT_LP64,
+        &payload,
+        3,
+        0,
+        11,
+    ))
+    .expect("token decodes");
+    join.ingest(&token, ModuleId(0), Some(CallerId(0)), None);
+    let mech = full_mech_lp64();
+    let mechanism = decode_info_record(&record_bytes(
+        INFO_KIND_MECHANISM,
+        INFO_LAYOUT_LP64,
+        &mech,
+        3,
+        1082,
+        11,
+    ))
+    .expect("mechanism decodes");
+    join.ingest(&mechanism, ModuleId(0), Some(CallerId(0)), None);
+    let (providers, observations) = join.finish();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(observations.tokens.len(), 1);
+    assert_eq!(observations.mechanisms.len(), 1);
+    assert_eq!(observations.gaps.fact_unavailable, 0);
+}
+
+#[test]
+fn info_unavailable_only_join_renders_named_gap() {
+    // An unavailable-only join is Task 7 content: the section
+    // renders with the named gap row, never empty.
+    let mut join = InfoJoin::new();
+    for mut bytes in [provider_record(), token_record_ilp32()] {
+        bytes[51] = INFO_STATUS_UNAVAILABLE;
+        bytes[56..].fill(0);
+        let record = decode_info_record(&bytes).expect("unavailable decodes");
+        join.ingest(&record, ModuleId(0), Some(CallerId(0)), None);
+    }
+    let (_, observations) = join.finish();
+    assert!(!observations.is_empty());
+    assert!(observations.tokens.is_empty() && observations.mechanisms.is_empty());
+    let section = provider_observations_json(&observations);
+    assert_eq!(
+        section["gaps"],
+        serde_json::json!([{"reason": "info_fact_unavailable", "count": 2}])
+    );
+}
+
+#[test]
+fn info_fact_unavailable_saturates_at_max() {
+    // The gap counter saturates: one more unavailable record at
+    // u64::MAX keeps MAX instead of wrapping or panicking.
+    let mut join = InfoJoin::new();
+    join.gaps.fact_unavailable = u64::MAX;
+    let mut bytes = provider_record();
+    bytes[51] = INFO_STATUS_UNAVAILABLE;
+    bytes[56..].fill(0);
+    let record = decode_info_record(&bytes).expect("unavailable decodes");
+    join.ingest(&record, ModuleId(0), Some(CallerId(0)), None);
+    let (_, observations) = join.finish();
+    assert_eq!(observations.gaps.fact_unavailable, u64::MAX);
 }

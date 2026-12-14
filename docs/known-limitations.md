@@ -331,13 +331,18 @@ counted and not named. The window is short.
 Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
 
 <a id="ki-23"></a>
-### KI-23: `--provider-info` can drop unreadable facts without naming them
+### KI-23: `--provider-info` can drop unreadable facts without naming them (fixed in 0.8.1)
 
 A provider, token or mechanism fact that cannot be read can be left out
 with no row saying so. Treat absent facts as unknown, not as proof that
 the provider does not report them.
 
-Since: new with `--provider-info` in v0.7.2. Planned fix: 0.9.0.
+Fixed in 0.8.1: every valid record whose fact the return could not read
+counts the named `info_fact_unavailable` gap, one per record, in
+`provider_observations.gaps[]`, the verbose gaps line and the coverage
+total — no facts are synthesized.
+
+Since: new with `--provider-info` in v0.7.2. Fixed in 0.8.1.
 
 <a id="ki-24"></a>
 ### KI-24: Default `run -- chromium` can miss the browser's own provider

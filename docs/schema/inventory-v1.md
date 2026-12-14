@@ -1640,8 +1640,10 @@ when Task 7 content is present, in default inventory as well as under
   (a refused row whose caller identity the return could not
   obtain), `mechanism_info_refused` (the 128-row per-slot cap),
   `info_token_rows_refused` / `info_mechanism_rows_refused`
-  (the run-wide row caps) and `info_token_departed_folded` /
-  `info_mechanism_departed_folded` (departed-caller folding).
+  (the run-wide row caps), `info_token_departed_folded` /
+  `info_mechanism_departed_folded` (departed-caller folding) and
+  `info_fact_unavailable` (a valid record whose fact the return
+  could not read — one gap per record, no facts published).
 - Padded fixed-width strings publish trimmed (trailing spaces and
   NULs removed, truncated at the first embedded NUL; all-spaces
   publishes as the empty string). A non-UTF8 field reads `null`

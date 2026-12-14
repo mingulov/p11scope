@@ -868,12 +868,12 @@ fn native_semantic_resource_final_types_pinned() {
     // counters (two u64; the summary grows 48 -> 64).
     pin!(crate::inventory_semantics::SemanticCaptureSummary, 64);
     // Task 7 provider/token/mechanism projection: two row Vecs
-    // (tokens, mechanisms) plus the nine u64 section gaps
-    // (2 x 24 + 9 x 8 = 120 B, niche-filled inline).
-    pin!(crate::inventory_provider_info::ProviderObservations, 120);
+    // (tokens, mechanisms) plus the ten u64 section gaps
+    // (2 x 24 + 10 x 8 = 128 B, niche-filled inline).
+    pin!(crate::inventory_provider_info::ProviderObservations, 128);
     pin!(
         Option<crate::inventory_provider_info::ProviderObservations>,
-        120
+        128
     );
     // +24 (c9e1dd977): one inline Vec of pre-arm interval rows, one row
     // per `--prearm-module` input; the pin was never re-measured for it.
@@ -909,9 +909,9 @@ fn native_semantic_resource_final_types_pinned() {
     // +32 (Task 7 run-wide bounds): four more u64 section gaps —
     // run-wide token/mechanism refusals and departed-caller folds
     // (2 x 24 + 8 x 8 = 112).
-    // +8 (Task 7 hazard refusal gap): one more u64 section gap —
-    // info endpoints downgraded by the uretprobe-vs-seccomp refusal
-    // (2 x 24 + 9 x 8 = 120).
+    // +8 (Task 7 hazard refusal gap) +8 (unavailable-fact gap):
+    // two more u64 section gaps — downgraded info endpoints, then
+    // valid records with unreadable facts (2 x 24 + 10 x 8 = 128).
     // +16 (length-stash loss publication): the inline
     // `semantic_capture` summary grows 48 -> 64 (two u64 counters).
     // +16 (run-wide unbound fold): the retained pid Vec becomes the

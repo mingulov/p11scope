@@ -796,3 +796,70 @@ fn counts_for_a_successor_reviving_past_a_nonzero_tombstone_cover_no_seed() {
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 39);
 }
+
+#[test]
+fn counts_for_a_setup_first_row_with_missing_attach_cutover_keep_base_zero() {
+    // Missing cutover: the initial-attach tick was never stamped, so
+    // the spawn-after proof cannot hold and the setup-first row
+    // keeps base 0: refresh to 44 reads 44 with no rebase disclosure.
+    let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
+    assert_eq!(native.scene.coordinator.attach_ticks, None);
+    let endpoint = native.scene.delta.endpoints[setup].id;
+    native
+        .scene
+        .coordinator
+        .capture
+        .as_mut()
+        .expect("capture began")
+        .attached_ticks
+        .insert(endpoint, 300);
+    native.answer(7, 500, 41);
+    let row = native.row(41, 1, 7, 200, setup);
+    native.read(vec![row.clone()]);
+    native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
+    native.drain();
+    assert_eq!(pair_base(&native, &row), 0);
+    native.scene.coordinator.commit_batch(false).unwrap();
+    let registry = &native.scene.coordinator.registry;
+    let edge = registry
+        .edges()
+        .find(|edge| edge.caller == caller)
+        .expect("the caller has an edge");
+    assert_eq!(edge.entry_count, 44);
+    assert_eq!(rebase_gaps(&native), 0);
+}
+
+#[test]
+fn counts_for_a_late_bound_setup_first_row_base_past_the_seed() {
+    // Scan-admission (late-bound) seed arm: the row was recorded at
+    // t0 200, before the caller's admission at 500, but the late
+    // bind proves the same task held the same image from the row's
+    // first entry to the sighting. The first recorded entry passed
+    // through the setup endpoint live since 300 and the caller
+    // spawned after the initial attach (500 > 400), so the bind
+    // bases past the seed exactly like an on-time row: refresh to
+    // 44 reads 43.
+    let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
+    native.scene.coordinator.attach_ticks = Some(400);
+    let endpoint = native.scene.delta.endpoints[setup].id;
+    native
+        .scene
+        .coordinator
+        .capture
+        .as_mut()
+        .expect("capture began")
+        .attached_ticks
+        .insert(endpoint, 300);
+    native.answer(7, 500, 41);
+    let row = native.row(41, 1, 7, 200, setup);
+    native.read(vec![row]);
+    native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
+    native.drain();
+    native.scene.coordinator.commit_batch(false).unwrap();
+    let registry = &native.scene.coordinator.registry;
+    let edge = registry
+        .edges()
+        .find(|edge| edge.caller == caller)
+        .expect("the caller has an edge");
+    assert_eq!(edge.entry_count, 43);
+}

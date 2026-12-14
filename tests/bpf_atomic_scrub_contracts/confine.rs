@@ -308,7 +308,7 @@ pub(crate) fn file_mentions(text: &str) -> Vec<(String, usize)> {
         for tree in tokens.clone() {
             match tree {
                 TokenTree::Ident(ident) => {
-                    let name = ident.to_string();
+                    let name = ident_text(&ident);
                     if is_counted(&name) {
                         out.push((name, ident.span().start().line));
                     }

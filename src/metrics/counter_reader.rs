@@ -2005,36 +2005,58 @@ mod tests {
             source = banked_scripted_sample(source.published.take().unwrap(), true);
             if saturated {
                 source.health.saturated = true;
+                assert_eq!(
+                    collector.observe(acquire(
+                        &source,
+                        NonZeroU64::new(8).unwrap(),
+                        &history,
+                        LIMITS,
+                        &pool.reserver()
+                    )),
+                    CounterObservation::Unavailable(CounterIssue::ProducerSaturated)
+                );
+                assert_eq!(
+                    collector
+                        .current()
+                        .unwrap()
+                        .view()
+                        .rows
+                        .unwrap()
+                        .iter()
+                        .map(|row| row.view().returned)
+                        .collect::<Vec<_>>(),
+                    [5, 1]
+                );
             } else {
+                // A counted RV loss advances with exact deltas instead of
+                // latching; the RV table reads as a lower bound.
                 source.kernel.rv_update_failures = 1;
-            }
-            let expected = if saturated {
-                CounterIssue::ProducerSaturated
-            } else {
-                CounterIssue::KernelEvidence
-            };
-            assert_eq!(
-                collector.observe(acquire(
+                match collector.observe(acquire(
                     &source,
                     NonZeroU64::new(8).unwrap(),
                     &history,
                     LIMITS,
-                    &pool.reserver()
-                )),
-                CounterObservation::Unavailable(expected)
-            );
-            assert_eq!(
-                collector
-                    .current()
-                    .unwrap()
-                    .view()
-                    .rows
-                    .unwrap()
-                    .iter()
-                    .map(|row| row.view().returned)
-                    .collect::<Vec<_>>(),
-                [5, 1]
-            );
+                    &pool.reserver(),
+                )) {
+                    CounterObservation::Advanced { deltas, .. } => {
+                        assert_eq!((deltas[0].slot, deltas[1].slot), (0, 2));
+                        assert_eq!((deltas[0].entered, deltas[0].returned), (5, 4));
+                        assert_eq!(deltas[0].rv_counts.get(&HIGH_RV), Some(&1));
+                        assert_eq!(deltas[1].rv_counts.get(&0x1_0000_0204), Some(&1));
+                    }
+                    other => panic!("a counted loss must advance with exact deltas: {other:?}"),
+                }
+                assert_eq!(
+                    collector
+                        .current()
+                        .unwrap()
+                        .view()
+                        .kernel
+                        .rv_update_failures,
+                    1,
+                    "the loss rides the accepted read"
+                );
+            }
         }
     }
 
@@ -2267,14 +2289,14 @@ mod tests {
                 other => panic!("component-wise live read must remain usable: {other:?}"),
             }
         }
-        for (health, kernel, expected) in [
+        for (health, kernel, issue) in [
             (
                 CounterHealth {
                     saturated: true,
                     contended: false,
                 },
                 KernelEvidence::default(),
-                CounterIssue::ProducerSaturated,
+                Some(CounterIssue::ProducerSaturated),
             ),
             (
                 CounterHealth {
@@ -2282,7 +2304,7 @@ mod tests {
                     contended: true,
                 },
                 KernelEvidence::default(),
-                CounterIssue::Contended,
+                Some(CounterIssue::Contended),
             ),
             (
                 CounterHealth::default(),
@@ -2290,7 +2312,7 @@ mod tests {
                     start_insert_failures: 1,
                     ..KernelEvidence::default()
                 },
-                CounterIssue::KernelEvidence,
+                None,
             ),
             (
                 CounterHealth::default(),
@@ -2298,7 +2320,7 @@ mod tests {
                     rv_update_failures: 1,
                     ..KernelEvidence::default()
                 },
-                CounterIssue::KernelEvidence,
+                None,
             ),
         ] {
             let pool = test_pool();
@@ -2306,16 +2328,13 @@ mod tests {
             let mut source = Scripted::sample(CounterMode::Counts, false);
             source.health = health;
             source.kernel = kernel;
-            assert_eq!(
-                collector.observe(acquire(
-                    &source,
-                    NonZeroU64::new(7).unwrap(),
-                    &plan(),
-                    LIMITS,
-                    &pool.reserver()
-                )),
-                CounterObservation::Unavailable(expected)
-            );
+            let first = collector.observe(acquire(
+                &source,
+                NonZeroU64::new(7).unwrap(),
+                &plan(),
+                LIMITS,
+                &pool.reserver(),
+            ));
             let clean = || {
                 acquire(
                     &Scripted::sample(CounterMode::Counts, false),
@@ -2325,10 +2344,22 @@ mod tests {
                     &pool.reserver(),
                 )
             };
-            assert_eq!(
-                collector.observe(clean()),
-                CounterObservation::Unavailable(expected)
-            );
+            let second = collector.observe(clean());
+            match issue {
+                Some(expected) => {
+                    assert_eq!(first, CounterObservation::Unavailable(expected));
+                    assert_eq!(second, CounterObservation::Unavailable(expected));
+                }
+                None => {
+                    // A counted loss installs a baseline and the next
+                    // same-generation read advances from it.
+                    assert_eq!(first, CounterObservation::Initial);
+                    assert!(
+                        matches!(second, CounterObservation::Advanced { .. }),
+                        "a loss-carrying baseline must advance, not latch"
+                    );
+                }
+            }
             assert_eq!(
                 collector.observe(acquire(
                     &Scripted::sample(CounterMode::Counts, false),
@@ -2789,8 +2820,8 @@ mod tests {
                     LIMITS,
                     &pool.reserver()
                 )),
-                CounterObservation::Unavailable(CounterIssue::KernelEvidence),
-                "native control/evidence failure {failure}"
+                CounterObservation::Initial,
+                "native control/evidence failure {failure} installs a baseline"
             );
         }
     }

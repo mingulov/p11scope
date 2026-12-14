@@ -453,27 +453,11 @@ impl CounterRead {
         if self.health.contended {
             return Err(CounterIssue::Contended.into());
         }
-        let kernel = &self.kernel;
-        if [
-            kernel.ring_loss,
-            kernel.start_insert_failures,
-            kernel.unmatched_returns,
-            kernel.rv_update_failures,
-            kernel.cgroup_scope_failures,
-            kernel.semantic_capture_failures,
-            kernel.template_tail_failures,
-            kernel.unregistered_mechanisms,
-            kernel.abi_refusals,
-            kernel.control.owner_poison,
-            kernel.control.owner_admission_failures,
-            kernel.control.identity_unavailable,
-            kernel.control.root_failures,
-        ]
-        .into_iter()
-        .any(|count| count != 0)
-        {
-            return Err(CounterIssue::KernelEvidence.into());
-        }
+        // Kernel loss/control evidence never fails validation: a counted
+        // loss rides the read (`CounterRead.kernel`) while its rows stay
+        // exact for what the kernel counted, and render names the loss.
+        // Only the selected-detail window compares these cells across an
+        // interval, through `counter_loss_cells`.
         let _identity_storage = reserve
             .reserve(tree_bytes::<AttachKey, ()>(rows.len()).ok_or(CollectionFailure::Budget)?)
             .map_err(|_| CollectionFailure::Budget)?;
@@ -497,6 +481,39 @@ impl CounterRead {
         }
         Ok(rows)
     }
+}
+
+/// The loss-cell list length: the 13 cumulative kernel loss/control
+/// cells `counter_loss_cells` returns in fixed order. This is not
+/// `EVIDENCE_CELLS` (the 11 kernel evidence map cells): the list adds
+/// the 4 owner/identity/root control cells and excludes the evidence
+/// map's non-loss cells.
+pub(super) const COUNTER_LOSS_CELLS: usize = 13;
+
+/// The single owner of the kernel loss-cell list, in fixed order: the
+/// 9 per-item loss evidence cells plus the 4 owner/identity/root
+/// control cells. Used only by the selected-detail interval check,
+/// which compares the before/after vectors instead of refusing
+/// cumulative counts. Forward rule for the nesting lane:
+/// `nest_untracked` joins this list (counted uncertainty, PARTIAL)
+/// while `nest_suppressed` never joins it (not a loss; joining would
+/// mismatch every window containing an internal call).
+pub(super) fn counter_loss_cells(kernel: &KernelEvidence) -> [u64; COUNTER_LOSS_CELLS] {
+    [
+        kernel.ring_loss,
+        kernel.start_insert_failures,
+        kernel.unmatched_returns,
+        kernel.rv_update_failures,
+        kernel.cgroup_scope_failures,
+        kernel.semantic_capture_failures,
+        kernel.template_tail_failures,
+        kernel.unregistered_mechanisms,
+        kernel.abi_refusals,
+        kernel.control.owner_poison,
+        kernel.control.owner_admission_failures,
+        kernel.control.identity_unavailable,
+        kernel.control.root_failures,
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1342,6 +1359,9 @@ mod tests {
     fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
         // Unhealthy first samples must never become Initial, nor may a later
         // healthy-looking sample erase same-generation loss or failed bounds.
+        // Kernel loss evidence is the exception: a counted loss rides the
+        // read while its rows stay exact, so the read installs a baseline
+        // and the next read advances.
         let first = slot(3, 1, 0x80);
         let healthy = read(7, vec![latency(&first, [1, 1, 0, 2, 2, 1], &[(0, 1)])]);
         for issue in [
@@ -1359,14 +1379,28 @@ mod tests {
                 _ => unreachable!(),
             }
             let mut collector = new_collector(LIMITS);
-            assert_eq!(
-                collector.observe(Ok(bad)),
-                CounterObservation::Unavailable(issue)
-            );
-            assert_eq!(
-                collector.observe(Ok(healthy.clone())),
-                CounterObservation::Unavailable(issue)
-            );
+            if issue == CounterIssue::KernelEvidence {
+                // A counted loss installs a baseline and the next read
+                // advances; the generation-recovery tail below then runs
+                // identically for every arm.
+                assert_eq!(collector.observe(Ok(bad)), CounterObservation::Initial);
+                assert!(
+                    matches!(
+                        collector.observe(Ok(healthy.clone())),
+                        CounterObservation::Advanced { .. }
+                    ),
+                    "a counted loss installs a baseline and the next read advances"
+                );
+            } else {
+                assert_eq!(
+                    collector.observe(Ok(bad)),
+                    CounterObservation::Unavailable(issue)
+                );
+                assert_eq!(
+                    collector.observe(Ok(healthy.clone())),
+                    CounterObservation::Unavailable(issue)
+                );
+            }
             let mut replacement = healthy.clone();
             replacement.generation = NonZeroU64::new(8).unwrap();
             assert_eq!(
@@ -1550,29 +1584,42 @@ mod tests {
             CounterObservation::Initial
         );
 
-        // Existing START/RV/native-control loss remains additional to the
-        // broad-counter health flags. No clean first baseline hides it.
-        let failures: [fn(&mut KernelEvidence); 13] = [
-            |k| k.ring_loss = 1,
-            |k| k.start_insert_failures = 1,
-            |k| k.unmatched_returns = 1,
-            |k| k.rv_update_failures = 1,
-            |k| k.cgroup_scope_failures = 1,
-            |k| k.semantic_capture_failures = 1,
-            |k| k.template_tail_failures = 1,
-            |k| k.unregistered_mechanisms = 1,
-            |k| k.abi_refusals = 1,
-            |k| k.control.owner_poison = 1,
-            |k| k.control.owner_admission_failures = 1,
-            |k| k.control.identity_unavailable = 1,
-            |k| k.control.root_failures = 1,
+        // Each START/RV/native-control loss cell rides its read: a first
+        // read with any one of them installs a baseline instead of
+        // latching, and exactly that cell stays set on the accepted
+        // read for render to name.
+        let failures: [(fn(&mut KernelEvidence), usize); COUNTER_LOSS_CELLS] = [
+            (|k| k.ring_loss = 1, 0),
+            (|k| k.start_insert_failures = 1, 1),
+            (|k| k.unmatched_returns = 1, 2),
+            (|k| k.rv_update_failures = 1, 3),
+            (|k| k.cgroup_scope_failures = 1, 4),
+            (|k| k.semantic_capture_failures = 1, 5),
+            (|k| k.template_tail_failures = 1, 6),
+            (|k| k.unregistered_mechanisms = 1, 7),
+            (|k| k.abi_refusals = 1, 8),
+            (|k| k.control.owner_poison = 1, 9),
+            (|k| k.control.owner_admission_failures = 1, 10),
+            (|k| k.control.identity_unavailable = 1, 11),
+            (|k| k.control.root_failures = 1, 12),
         ];
-        for fail in failures {
+        for (fail, index) in failures {
             let mut sample = read(7, vec![]);
             fail(&mut sample.kernel);
+            let mut collector = new_collector(LIMITS);
+            assert_eq!(collector.observe(Ok(sample)), CounterObservation::Initial);
+            let cells = counter_loss_cells(
+                &collector
+                    .current()
+                    .expect("loss installs a baseline")
+                    .view()
+                    .kernel,
+            );
+            assert_eq!(cells[index], 1, "loss cell {index} rides the read");
             assert_eq!(
-                new_collector(LIMITS).observe(Ok(sample)),
-                CounterObservation::Unavailable(CounterIssue::KernelEvidence)
+                cells.into_iter().sum::<u64>(),
+                1,
+                "only loss cell {index} is set"
             );
         }
     }

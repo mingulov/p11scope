@@ -56,8 +56,12 @@ impl CounterSpec {
 
     /// Production envelope: the proven growth-cell base (retained,
     /// transient, metadata) with FDs for the host CPU count plus the
-    /// 512-endpoint stage. Preparation validates the floors; the capture
-    /// pool funds the charges.
+    /// 512-endpoint stage. Retained resumes above the base from the
+    /// table-derived floor preparation enforces, so a host the memory
+    /// cap allows never aborts the start here; the cap preflight (ahead
+    /// of this call) and preparation (after it) still gate impossible
+    /// hosts with `counter-memory-limit`. Preparation validates the
+    /// floors; the capture pool funds the charges.
     pub(crate) fn for_production(
         mode: CounterMode,
         cpus: usize,
@@ -70,10 +74,27 @@ impl CounterSpec {
             .checked_mul(4)
             .and_then(|n| n.checked_add(512))
             .ok_or(BankRefusal::Budget)?;
+        // Omitted builds keep the fixed base: preparation refuses them
+        // with the exact build token, and sizing runs only where the
+        // embedded objects exist.
+        let retained_bytes = if env!("P11SCOPE_COUNTER_OBJECTS_ENABLED") == "1" {
+            let object = counter_object_for_mode(mode);
+            let geometry =
+                super::production_geometry_for(object, env!("P11SCOPE_COUNTER_OBJECTS_OUTPUTS"))?;
+            let parsed = aya_obj::Object::parse(object)
+                .map_err(|_| BankRefusal::Shape(BankShapeCause::ObjectUnknown))?;
+            super::validate_object_maps(geometry, |name| parsed.maps.get(name))?;
+            COUNTER_PRODUCTION_RETAINED_BASE.max(
+                counter_prepare_retained_floor(&parsed, geometry, cpus)
+                    .ok_or(BankRefusal::Budget)?,
+            )
+        } else {
+            COUNTER_PRODUCTION_RETAINED_BASE
+        };
         Ok(Self::new(
             mode,
             BankReservation {
-                retained_bytes: 128 * 1024 * 1024,
+                retained_bytes,
                 transient_bytes: 64 * 1024 * 1024,
                 metadata_bytes: 32 * 1024 * 1024,
                 file_descriptors,

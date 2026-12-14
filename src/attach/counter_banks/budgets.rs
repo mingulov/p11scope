@@ -42,6 +42,40 @@ pub(crate) const COUNTER_MAP_MEMORY_LIMIT: usize = 256 * 1024 * 1024;
 /// publishes at most this many RV keys. Read limits pin here.
 pub(crate) const COUNTER_RV_KEY_POOL: usize = 65536;
 
+/// Proven production retained base: the growth-cell stage base every
+/// qualified capture staged under. Large hosts resume above it from
+/// the table-derived floor below, never below it and never by raising
+/// this constant; the memory-cap preflight still gates impossible
+/// hosts first.
+pub(crate) const COUNTER_PRODUCTION_RETAINED_BASE: usize = 128 * 1024 * 1024;
+
+/// Table-derived retained floor for the validated counter object at
+/// this CPU count: the configured payload of its maps (legacy adds
+/// the bank payload growth precharges per stage instead) plus the
+/// retained custody structs. Preparation enforces this floor and
+/// production sizes its envelope from it, so both sides run one
+/// formula. `None` on shape mismatch or checked overflow.
+pub(crate) fn counter_prepare_retained_floor(
+    parsed: &aya_obj::Object,
+    geometry: BankGeometry,
+    cpus: usize,
+) -> Option<usize> {
+    let payload = parsed.maps.values().try_fold(0usize, |total, map| {
+        total.checked_add(configured_payload(map, cpus)?)
+    })?;
+    let payload = if geometry.is_legacy() {
+        payload.checked_add(cpus.checked_mul(24 * BANKS)?)?
+    } else {
+        payload
+    };
+    payload.checked_add(
+        size_of::<CounterBanks>()
+            + size_of::<CounterKeepalive>()
+            + size_of::<crate::attach::Session>()
+            + 16 * OWNED_ALLOCATION_PADDING,
+    )
+}
+
 /// Fixed kernel map bytes: RV_COUNTS plus START plus STATS, with P possible
 /// CPUs. RV is a preallocated PERCPU_HASH charged like `configured_payload`
 /// for type 5 (key plus aligned value times P, times entries); START is a

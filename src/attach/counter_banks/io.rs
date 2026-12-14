@@ -344,31 +344,12 @@ impl<'a> CounterPreparation<'a> {
                 .all(|name| parsed.programs.contains_key(*name)),
             "selected object lacks the exact private counter bank roots"
         );
-        let payload = parsed
-            .maps
-            .values()
-            .try_fold(0usize, |total, map| {
-                total.checked_add(configured_payload(map, cpus)?)
-            })
+        // One formula with production sizing: the table-derived floor
+        // below also sizes the production envelope, so a host the cap
+        // allows never trips this check. Format2 real banks are
+        // precharged by each stage, not here.
+        let payload_floor = counter_prepare_retained_floor(&parsed, geometry, cpus)
             .context("unsupported counter payload shape or checked overflow")?;
-        let payload = if geometry.is_legacy() {
-            payload
-                .checked_add(
-                    cpus.checked_mul(24 * BANKS)
-                        .context("bank payload overflow")?,
-                )
-                .context("counter payload overflow")?
-        } else {
-            payload
-        }; // Format2 real banks are precharged by each stage.
-        let payload_floor = payload
-            .checked_add(
-                size_of::<CounterBanks>()
-                    + size_of::<CounterKeepalive>()
-                    + size_of::<Session>()
-                    + 16 * OWNED_ALLOCATION_PADDING,
-            )
-            .context("counter retained bound overflow")?;
         ensure!(
             envelope.retained_bytes >= payload_floor,
             "counter retained reservation is smaller than configured data capacity"

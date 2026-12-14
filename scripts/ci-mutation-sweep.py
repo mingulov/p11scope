@@ -22,27 +22,27 @@ L/R = ledger/run verifier in scripts/ci-nextest-partition.py):
 | V2 :291 | running != assigned raises | if False | test_missing_test_refuses |
 | V3 :294 | terminal sum != assigned raises | if False | test_terminal_sum_mismatch_refuses |
 | V4 :299 | filtered != listed - assigned raises | if False | test_short_filtered_refuses |
-| L1 :457 | libtest-only rows reported | append -> pass | test_missing_rows_are_named |
-| L2 :461 | nextest-only rows reported | append -> pass | test_missing_rows_are_named |
-| L3 :466 | ignored-flag flips reported | if False | test_an_ignored_flag_flip_is_named |
-| L4 :474 | sharded target in archive reported | if False | test_the_sharded_target_is_refused |
-| L5 :483 | binary lost every test reported | append -> pass | test_a_binary_losing_every_test_is_named |
-| L6 :487 | binary outside selection reported | append -> pass | test_a_binary_outside_the_selection_is_named |
-| L7 :495 | stale empty-bin entry reported | if False | test_the_empty_bin_allowlist_excuses_and_goes_stale |
-| L8 :499 | indexed binary missing via libtest | if False | test_an_indexed_binary_missing_from_both_is_named |
-| L9 :502 | indexed binary missing in archive | if False | test_an_indexed_binary_missing_from_both_is_named |
-| R1 :585 | event-file problems carried over | list -> [] | test_event_problems_fail_the_run |
-| R2 :586 | suite failure reported | if False | test_a_failed_suite_is_named |
-| R3 :594 | unqualified event name reported | append -> pass | test_an_event_name_without_binary_is_named |
-| R4 :599 | outside-selection event reported | append -> pass | test_an_unknown_binary_is_named |
-| R5 :607 | ambiguous attribution reported | if False | test_ambiguous_attribution_is_named |
-| R6 :614 | unlisted execution reported | append -> pass | test_an_unlisted_execution_is_named |
-| R7 :612 | unlisted all-ignored events pass through | if False | test_an_unlisted_ignored_event_passes |
-| R8 :616 | double attribution reported | if False | test_aliased_execution_is_named_twice |
-| R9 :621 | missing runnable execution reported | if False | test_a_missing_execution_is_named |
-| R10 :625 | eventless runnable binary reported | if False | test_a_binary_losing_every_event_is_named |
-| R11 :630 | executed ignored row reported | if False | test_an_ignored_row_with_execution_is_named |
-| R12 :632 | non-ok terminal reported | elif False | test_a_failed_outcome_is_named |
+| L1 :523 | libtest-only rows reported | append -> pass | test_missing_rows_are_named |
+| L2 :527 | nextest-only rows reported | append -> pass | test_missing_rows_are_named |
+| L3 :531 | ignored-flag flips reported | if False | test_an_ignored_flag_flip_is_named |
+| L4 :539 | sharded target in archive reported | if False | test_the_sharded_target_is_refused |
+| L5 :549 | binary lost every test reported | append -> pass | test_a_binary_losing_every_test_is_named |
+| L6 :553 | binary outside selection reported | append -> pass | test_a_binary_outside_the_selection_is_named |
+| L7 :560 | stale empty-bin entry reported | if False | test_the_empty_bin_allowlist_excuses_and_goes_stale |
+| L8 :564 | indexed binary missing via libtest | if False | test_an_indexed_binary_missing_from_both_is_named |
+| L9 :567 | indexed binary missing in archive | if False | test_an_indexed_binary_missing_from_both_is_named |
+| R1 :650 | event-file problems carried over | list -> [] | test_event_problems_fail_the_run |
+| R2 :651 | suite failure reported | if False | test_a_failed_suite_is_named |
+| R3 :660 | unqualified event name reported | append -> pass | test_an_event_name_without_binary_is_named |
+| R4 :665 | outside-selection event reported | append -> pass | test_an_unknown_binary_is_named |
+| R5 :672 | ambiguous attribution reported | if False | test_ambiguous_attribution_is_named |
+| R6 :679 | unlisted execution reported | append -> pass | test_an_unlisted_execution_is_named |
+| R7 :677 | unlisted all-ignored events pass through | if False | test_an_unlisted_ignored_event_passes |
+| R8 :681 | double attribution reported | if False | test_aliased_execution_is_named_twice |
+| R9 :686 | missing runnable execution reported | if False | test_a_missing_execution_is_named |
+| R10 :690 | eventless runnable binary reported | if False | test_a_binary_losing_every_event_is_named |
+| R11 :695 | executed ignored row reported | if False | test_an_ignored_row_with_execution_is_named |
+| R12 :697 | non-ok terminal reported | elif False | test_a_failed_outcome_is_named |
 
 R7's killer is a positive test: the mutant breaks the passthrough,
 so a passing run must fail. All other killers are negative tests

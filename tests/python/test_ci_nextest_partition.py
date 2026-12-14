@@ -576,7 +576,8 @@ def write_probe_tar(path, members):
 
 
 def run_with_fake_root(fake_run, preexisting=(), listed=None,
-                       metadata=None, events_text=None):
+                       metadata=None, events_text=None,
+                       simulate_list_extract=True):
     if listed is None:
         listed = nextest_list_suites({
             "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),
@@ -588,9 +589,18 @@ def run_with_fake_root(fake_run, preexisting=(), listed=None,
     glb = NEXT["run_shard"].__globals__
     real_subprocess, real_root = glb["subprocess"], glb["ROOT"]
     real_partition_module = glb["partition_module"]
+
+    def fake_capture(command, **kwargs):
+        if simulate_list_extract and "list" in command \
+                and "--extract-to" in command:
+            staged = Path(command[command.index("--extract-to") + 1])
+            staged = staged / "target" / "prepared-sources" / "probe-tree"
+            staged.mkdir(parents=True, exist_ok=True)
+            (staged / "probe.rs").write_bytes(b"rs")
+        return fake_run(command, kwargs, listed, events_text)
+
     fake_module = mock.Mock()
-    fake_module.run = lambda command, **kwargs: fake_run(
-        command, kwargs, listed, events_text)
+    fake_module.run = fake_capture
     fake_part = mock.Mock()
     fake_part.cargo_metadata = lambda command: metadata
     glb["subprocess"] = fake_module
@@ -661,22 +671,28 @@ class RunShardLayoutTests(unittest.TestCase):
             run_with_fake_root(fake_run, preexisting=["target/debug/old"])
         self.assertIn("refusing to extract", str(raised.exception))
 
-    def test_archive_layout_accepts_workspace_rooted_members(self):
+    def test_archive_layout_accepts_target_rooted_members(self):
         with tempfile.TemporaryDirectory() as temporary:
             probe = str(Path(temporary) / "probe.tar")
             write_probe_tar(probe, ["target/debug/p11scope",
                                     "target/debug/deps/p11scope-abc",
                                     "target/nextest/binaries-metadata.json",
-                                    "third-party/src/probe-tree/probe.rs"])
+                                    "target/prepared-sources/probe-tree/probe.rs"])
             self.assertIsNone(NEXT["assert_archive_layout"](probe))
 
     def test_archive_layout_refuses_escapes_and_empty_archives(self):
         with tempfile.TemporaryDirectory() as temporary:
             probe = str(Path(temporary) / "probe.tar")
+            write_probe_tar(probe, ["target/debug/p11scope",
+                                    "third-party/src/probe-tree/probe.rs"])
+            with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                NEXT["assert_archive_layout"](probe)
+            self.assertIn("escapes target/", str(raised.exception))
+            probe = str(Path(temporary) / "probe2.tar")
             write_probe_tar(probe, ["target/debug/p11scope", "other/x"])
             with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
                 NEXT["assert_archive_layout"](probe)
-            self.assertIn("escapes its roots", str(raised.exception))
+            self.assertIn("escapes target/", str(raised.exception))
             empty = str(Path(temporary) / "empty.tar")
             write_probe_tar(empty, [])
             with self.assertRaises(NEXT["NextestPartitionError"]):
@@ -709,7 +725,7 @@ class RunShardLayoutTests(unittest.TestCase):
                 for member in ("target/debug/probe-bin",
                                "target/debug/build/p11scope-abc/out/journal-v1/probe-elf",
                                "target/debug/build/p11scope-abc/out/top-level.txt",
-                               "third-party/src/probe-tree/probe.rs"):
+                               "target/prepared-sources/probe-tree/probe.rs"):
                     self.assertIn(member, listed)
         finally:
             glb["ROOT"] = real_root
@@ -789,6 +805,32 @@ class RunShardLayoutTests(unittest.TestCase):
         status, _root = run_with_fake_root(fake_run)
         self.assertEqual(status, 0)
         self.assertNotIn("--test-threads", seen["command"])
+
+    def test_prepared_sources_land_in_the_checkout(self):
+        seen = {}
+
+        def fake_run(command, kwargs, listed, events_text):
+            if "list" in command:
+                return mock.Mock(returncode=0, stdout=listed)
+            root = NEXT["run_shard"].__globals__["ROOT"]
+            seen["placed"] = (root / "third-party" / "src"
+                              / "probe-tree" / "probe.rs").is_file()
+            kwargs["stdout"].write(events_text)
+            return mock.Mock(returncode=0)
+
+        status, _root = run_with_fake_root(fake_run)
+        self.assertEqual(status, 0)
+        self.assertTrue(seen["placed"])
+
+    def test_run_refuses_without_extracted_prepared_sources(self):
+        def fake_run(command, kwargs, listed, events_text):
+            if "list" in command:
+                return mock.Mock(returncode=0, stdout=listed)
+            raise AssertionError("must refuse before running nextest")
+
+        with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+            run_with_fake_root(fake_run, simulate_list_extract=False)
+        self.assertIn("lacks prepared sources", str(raised.exception))
 
 
 class CliTests(unittest.TestCase):

@@ -5,6 +5,9 @@ use crate::events::{EventDrain, LIVE_POLL_QUANTUM, ScriptedRecords};
 use crate::observer_fatal::ObserverFatal;
 use p11scope_ebpf_common::{Event, capture, event_type};
 
+#[path = "capture_loop_tests/loss_tests.rs"]
+mod loss_tests;
+
 #[test]
 fn profile_counter_consumers_share_collection_at_both_terminal_paths() {
     let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
@@ -210,52 +213,6 @@ fn profile_counter_generation_and_stale_status_keep_accepted_identity() {
     assert_eq!(metadata["status"], "stale");
     assert_eq!(stale.reports()[0].mode, CounterMode::Timestamps);
     assert_eq!(stale.reports()[0].calls, 7);
-}
-
-#[test]
-fn profile_counter_kernel_loss_stays_fresh_with_evidence() {
-    use p11scope_ebpf_common::CounterMode;
-    let mut fixture = metrics::ConsumerFixture::new();
-    fixture.fresh(CounterMode::Counts, 1, 5, None).unwrap();
-    let fresh = fixture
-        .fresh(
-            CounterMode::Timestamps,
-            2,
-            8,
-            Some(metrics::ConsumerFault::KernelLoss),
-        )
-        .unwrap();
-    assert_eq!(
-        fresh.kernel_evidence().ring_loss,
-        7,
-        "counter evidence is never metrics-masked"
-    );
-    assert_eq!(fresh.kernel_evidence().start_insert_failures, 3);
-    let collection = fresh.counter_collection().unwrap();
-    assert_eq!(collection["status"], "fresh");
-    assert!(collection["failure"].is_null());
-    assert_eq!(collection["mode"], "timestamps");
-    assert_eq!(collection["generation"], 2);
-    assert_eq!(fresh.reports()[0].calls, 8);
-    assert_eq!(fixture.reads(), (2, 0));
-    // The counted loss renders PARTIAL with its named cause: fold the
-    // snapshot's kernel evidence like the production seal does, then
-    // the verdict names the loss.
-    let mut evidence = crate::render::tests::evidence();
-    evidence.verdict();
-    crate::render::apply_counter_snapshot(&mut evidence, &fresh);
-    evidence.start_insert_failures = fresh.kernel_evidence().start_insert_failures;
-    evidence.event_loss = fresh.kernel_evidence().ring_loss;
-    evidence.verdict();
-    assert_eq!(evidence.completeness, "PARTIAL");
-    assert!(
-        evidence
-            .gap_classes(true)
-            .observation
-            .causes
-            .contains(&"start_insert_failures"),
-        "the verdict must name the counted loss"
-    );
 }
 
 fn open_plan() -> crate::plan::AttachPlan {

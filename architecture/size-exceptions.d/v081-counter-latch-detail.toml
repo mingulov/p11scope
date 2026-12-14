@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-schema = "p11scope-size-exception/2"
-path = "src/metrics/selected_detail.rs"
-max_lines = 7876
-reason = "Urgent 0.8.1 counter-loss lane (v081-urgent-counter-latch): the interval-loss after-bracket rule, unread-evidence arm and their twins had to land with the fix, not after a split."
-planned_fix = "The next counter split lane moves the after-bracket close paths (CloseBracket, accept_after_bracket) into a selected_detail bracket child; then this row is deleted."
-single_item = "NOT a single item: transitional bracket growth; split out the after-bracket close paths (lane v081-urgent-counter-latch)"

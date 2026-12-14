@@ -96,6 +96,24 @@ impl<'a> Ctx<'a> {
                         if self.closures_return.get(&name).copied().unwrap_or(false) {
                             return true;
                         }
+                        // Captured taint is call-site-sensitive: a
+                        // closure returning a captured ident is clean
+                        // where the capture is clean and tainted where
+                        // it is not, so evaluate the body against the
+                        // caller set with parameters bound to argument
+                        // taint. (Internal sources are marked at
+                        // definition time in `walk_local`.)
+                        if let Some((params, body)) = self.closures.get(&name) {
+                            let mut inner = tainted.clone();
+                            for (param, arg) in params.iter().zip(call.args.iter()) {
+                                if self.taint_visible(arg, tainted) || contains_source(arg) {
+                                    inner.insert(param.clone());
+                                }
+                            }
+                            if self.closure_tail_tainted(body, &inner) {
+                                return true;
+                            }
+                        }
                     } else {
                         // Intrinsics and value-returning paths yield
                         // scalars, never map pointers, no matter how
@@ -183,7 +201,12 @@ impl<'a> Ctx<'a> {
         // again for real afterwards; recording is idempotent.
         if matches!(
             top,
-            Expr::If(_) | Expr::Match(_) | Expr::Block(_) | Expr::Unsafe(_) | Expr::Const(_)
+            Expr::If(_)
+                | Expr::Match(_)
+                | Expr::Block(_)
+                | Expr::Unsafe(_)
+                | Expr::Const(_)
+                | Expr::Loop(_)
         ) {
             let mut inner = tainted.clone();
             self.walk_expr(init, function, &mut inner);
@@ -398,6 +421,16 @@ impl<'a> Ctx<'a> {
             }
             Expr::Return(ret) => {
                 if let Some(value) = &ret.expr {
+                    // A returned closure escapes the pre-pass: its
+                    // calls in the caller would bind clean. Refuse.
+                    if matches!(strip_parens(value), Expr::Closure(_)) {
+                        self.violate(
+                            function,
+                            self.line_of(value),
+                            "closure_return",
+                            "closure value returned from a function".to_string(),
+                        );
+                    }
                     if self.taint_visible(value, tainted) {
                         self.return_tainted.insert(function.to_string(), true);
                     }
@@ -582,6 +615,15 @@ impl<'a> Ctx<'a> {
         };
         if matches!(strip_parens(&init.expr), Expr::Closure(_)) {
             // Recorded in the closure pre-pass; analyze the body inline too.
+            // A closure whose body contains a source returns taint
+            // through any call, even when the tail names only an
+            // internal binding: mark it now, while statement order
+            // still makes the mark visible to later call-site binds.
+            if let Pat::Ident(binding) = &local.pat
+                && contains_source(&init.expr)
+            {
+                self.closures_return.insert(binding.ident.to_string(), true);
+            }
             self.walk_expr(&init.expr, function, tainted);
             return;
         }
@@ -636,16 +678,26 @@ impl<'a> Ctx<'a> {
     }
 
     /// Record a function-body tail expression that carries taint: a
-    /// value returned without `return` propagates like one.
+    /// value returned without `return` propagates like one. A tail
+    /// closure is a returned closure: refuse, like `return`.
     pub(crate) fn record_tail_return(
         &mut self,
         name: &str,
         body: &Block,
         tainted: &HashSet<String>,
     ) {
-        if let Some(Stmt::Expr(tail, None)) = body.stmts.last()
-            && self.taint_visible(tail, tainted)
-        {
+        let Some(Stmt::Expr(tail, None)) = body.stmts.last() else {
+            return;
+        };
+        if matches!(strip_parens(tail), Expr::Closure(_)) {
+            self.violate(
+                name,
+                self.line_of(tail),
+                "closure_return",
+                "closure value returned from a function".to_string(),
+            );
+        }
+        if self.taint_visible(tail, tainted) {
             self.return_tainted.insert(name.to_string(), true);
         }
     }

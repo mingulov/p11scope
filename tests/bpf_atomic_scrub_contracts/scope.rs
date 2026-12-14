@@ -415,3 +415,49 @@ fn rust_bpf_files_are_complete() {
             .unwrap_or_else(|err| panic!("parse scope file {path}: {err}"));
     }
 }
+
+/// An `include!` naming a file in a subdirectory resolves
+/// relative to the including file, and a missing target is a
+/// problem, not a silent skip (the file set is the checkers'
+/// whole world).
+#[test]
+fn include_from_subdirectory_resolves() {
+    let files = BTreeMap::from([
+        (
+            "main.rs".to_string(),
+            "include!(\"sub/part.rs\");\n".to_string(),
+        ),
+        ("sub/part.rs".to_string(), "fn part() {}\n".to_string()),
+    ]);
+    let outcome = collect_module_tree(&files, "main.rs");
+    assert!(
+        outcome.problems.is_empty(),
+        "problems: {:?}",
+        outcome.problems
+    );
+    assert!(
+        outcome.tree.contains(&"sub/part.rs".to_string()),
+        "tree: {:?}",
+        outcome.tree
+    );
+    assert!(
+        outcome
+            .includes
+            .contains(&("main.rs".to_string(), "sub/part.rs".to_string())),
+        "edges: {:?}",
+        outcome.includes
+    );
+    let missing = BTreeMap::from([(
+        "main.rs".to_string(),
+        "include!(\"sub/gone.rs\");\n".to_string(),
+    )]);
+    let outcome = collect_module_tree(&missing, "main.rs");
+    assert!(
+        outcome
+            .problems
+            .iter()
+            .any(|problem| problem.contains("include! target is missing")),
+        "missing include must be a problem: {:?}",
+        outcome.problems
+    );
+}

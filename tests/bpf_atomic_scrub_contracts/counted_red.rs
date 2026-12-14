@@ -317,3 +317,66 @@ fn allow_sweep_comment_and_string() {
     assert!(bad.is_empty(), "prose never trips: {bad:#?}");
     assert!(reserve.is_some(), "reserve still extracts");
 }
+
+#[test]
+fn red_ufcs_insert_refused() {
+    // UFCS spelling of a mutating op refuses: the method
+    // spelling is canonical and never allowlisted as UFCS.
+    let bad = census_violations("fn rogue() { HashMap::insert(&INFO_START, &key, &row); }");
+    assert_eq!(bad.len(), 1, "one refusal: {bad:#?}");
+    assert!(
+        bad[0].contains("(UFCS spelling)"),
+        "names the spelling: {bad:#?}"
+    );
+}
+
+#[test]
+fn red_ringbuf_output_refused() {
+    // `bpf_ringbuf_output` drops the record on a full ring: it
+    // is not on the helper allowlist and refuses.
+    let bad =
+        census_violations("fn rogue() { unsafe { helpers::bpf_ringbuf_output(&INFO, &rec, 0); } }");
+    assert_eq!(bad.len(), 1, "one refusal: {bad:#?}");
+    assert!(
+        bad[0].contains("raw helper bpf_ringbuf_output"),
+        "says what: {bad:#?}"
+    );
+}
+
+#[test]
+fn red_reserve_bytes_refused() {
+    // `reserve_bytes` lowers to `bpf_ringbuf_reserve`: the same
+    // ring loss channel under another name, refused raw.
+    let bad = census_violations("fn rogue() { INFO.reserve_bytes(64); }");
+    assert_eq!(bad.len(), 1, "one refusal: {bad:#?}");
+    assert!(
+        bad[0].contains("raw INFO.reserve_bytes"),
+        "says what: {bad:#?}"
+    );
+}
+
+#[test]
+fn red_nested_mod_refused() {
+    let bad = census_violations("fn rogue() { mod inner {} }");
+    assert!(
+        bad.iter().any(|v| v.contains("nested item")),
+        "nested mod refuses: {bad:#?}"
+    );
+}
+
+#[test]
+fn red_fn_pointer_mention_visible() {
+    // A counted map taken as a function value (`let f =
+    // INFO_START.insert;`) is still a mention the collector
+    // must see: blindness here would hide the call from the
+    // mention table.
+    let files = BTreeMap::from([(
+        "mutant.rs".to_string(),
+        "fn rogue() { let f = INFO_START.insert; let _ = f; }".to_string(),
+    )]);
+    let mentions = super::mention_collect::collect_mentions(&files, &HashSet::new());
+    assert!(
+        mentions.iter().any(|m| m.ident == "INFO_START"),
+        "fn-pointer mention invisible: {mentions:#?}"
+    );
+}

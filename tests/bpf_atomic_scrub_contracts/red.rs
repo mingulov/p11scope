@@ -752,3 +752,211 @@ fn rust_let_else_diverge_store_is_red() {
         "diverge store went GREEN: {rendered:?}"
     );
 }
+
+#[test]
+fn rust_tail_return_propagates_is_red() {
+    // A source value returned as a bare tail propagates: the
+    // caller binds taint, and the store through it refuses.
+    let (count, rendered) = scan_rust_snippet(
+        "fn src(map: &Map, key: &Key) -> *mut u64 {\n    map.get_ptr_mut(key)\n}\nfn sink(map: &Map, key: &Key) {\n    let p = src(map, key);\n    unsafe { *p = 1; }\n}\n",
+    );
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":sink: deref_store:")),
+        "tail-return propagation went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_explicit_return_propagates_is_red() {
+    // Same propagation through an explicit `return`.
+    let (count, rendered) = scan_rust_snippet(
+        "fn src(map: &Map, key: &Key) -> *mut u64 {\n    return map.get_ptr_mut(key);\n}\nfn sink(map: &Map, key: &Key) {\n    let p = src(map, key);\n    unsafe { *p = 1; }\n}\n",
+    );
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":sink: deref_store:")),
+        "return propagation went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_closure_call_propagates_is_red() {
+    // A closure returning a source propagates through the
+    // closure call: the binding is tainted, the store refuses.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let c = || map.get_ptr_mut(key);\n    let p = c();\n    unsafe { *p = 1; }\n}\n",
+    );
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("deref_store")),
+        "closure-call propagation went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_struct_pattern_source_is_red() {
+    // A struct pattern over a taint source is outside the
+    // accepted binding patterns (ident, `Some`, `?`): refuse.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let Pair { a } = map.get_ptr(key);\n}\n",
+    );
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: rebind_tainted:")),
+        "struct-pattern source went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_unknown_expr_is_red() {
+    // An expression shape the walker does not model refuses
+    // instead of passing unseen (`async` blocks never appear in
+    // the BPF crate; anything unlisted behaves the same way).
+    let (count, rendered) = scan_rust_snippet("fn f() {\n    let x = async { 1 };\n}\n");
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: unknown_expr:")),
+        "unknown expr went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_in_body_mod_is_red() {
+    // An in-body module could carry a store the walker never
+    // visits: refuse (nested fns are walked, imports are inert).
+    let (count, rendered) = scan_rust_snippet("fn f() {\n    mod inner {}\n}\n");
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: in_body_item:")),
+        "in-body mod went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_nested_fn_body_is_walked() {
+    // Nested fn bodies are walked with a fresh taint set (a
+    // nested fn cannot capture enclosing locals): a store
+    // through its own source refuses under the nested name.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    fn g(map: &Map, key: &Key) {\n        let cell = map.get_ptr_mut(key)?;\n        unsafe { *cell = 1; }\n    }\n}\n",
+    );
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("deref_store")),
+        "nested-fn store went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_in_body_macro_def_is_red() {
+    // An in-body macro template is code the walker cannot
+    // expand: only pinned templates pass, anything else refuses.
+    let (count, rendered) =
+        scan_rust_snippet("fn f() {\n    macro_rules! m { () => {}; }\n    m!();\n}\n");
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains(":f: macro_def:")),
+        "in-body macro def went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "unhandled item kind")]
+fn rust_top_level_macro_def_panics() {
+    // A top-level macro definition hides a template from the
+    // file scan: only `compile_error!` guards pass.
+    scan_rust_snippet("macro_rules! m { () => {}; }\nfn f() {}\n");
+}
+
+#[test]
+fn rust_get_mut_source_is_red() {
+    // `get_mut` is a taint source like `get_ptr_mut`: a store
+    // through its result refuses.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let r = map.get_mut(key)?;\n    unsafe { *r = 1; }\n}\n",
+    );
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
+        "get_mut store went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_captured_taint_call_is_red() {
+    // Captured taint is call-site-sensitive: a closure returning
+    // a captured tainted ident taints the call binding, and the
+    // store through it refuses.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let t = map.get_ptr_mut(key)?;\n    let c = || t;\n    let p = c();\n    unsafe { *p = 1; }\n}\n",
+    );
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
+        "captured-taint call went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_deferred_closure_assign_is_red() {
+    // A closure assigned outside a direct let-binding is
+    // invisible to the closure pre-pass: refuse the assignment.
+    let (count, rendered) = scan_rust_snippet("fn f() {\n    let c;\n    c = || 1;\n}\n");
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: closure_assign:")),
+        "deferred closure assign went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_closure_return_is_red() {
+    // A closure returned from a function escapes the pre-pass:
+    // refuse both the explicit `return` and the bare tail form.
+    let (count, rendered) = scan_rust_snippet("fn f() {\n    return || 1;\n}\n");
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: closure_return:")),
+        "explicit closure return went GREEN: {rendered:?}"
+    );
+    let (count, rendered) = scan_rust_snippet("fn f() {\n    || 1\n}\n");
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: closure_return:")),
+        "tail closure return went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_loop_break_source_is_red() {
+    // A loop's value flows from its `break`s: a source broken
+    // out of a loop taints the binding like any other source.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let x = loop { break map.get_ptr_mut(key); };\n    unsafe { *x = 1; }\n}\n",
+    );
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
+        "loop-break source went GREEN: {rendered:?}"
+    );
+}

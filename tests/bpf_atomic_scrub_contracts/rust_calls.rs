@@ -329,6 +329,25 @@ impl<'a> Ctx<'a> {
         function: &str,
         tainted: &mut HashSet<String>,
     ) {
+        // A closure assigned anywhere but a direct let-binding is
+        // invisible to the closure pre-pass, so its calls would
+        // bind clean: refuse (direct `let c = || ...` is the only
+        // closure-binding form).
+        if let Some(rhs) = right {
+            let mut tails = Vec::new();
+            super::rust_tables::collect_value_tails(rhs, &mut tails);
+            if tails
+                .iter()
+                .any(|tail| matches!(strip_parens(tail), Expr::Closure(_)))
+            {
+                self.violate(
+                    function,
+                    self.line_of(expr),
+                    "closure_assign",
+                    "closure value assigned outside a direct let-binding".to_string(),
+                );
+            }
+        }
         if let Some((shape, member)) = lhs_shape(left, tainted) {
             let base = match strip_parens(left) {
                 Expr::Field(field) => shape_base(&field.base),

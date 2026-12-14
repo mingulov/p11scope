@@ -557,11 +557,12 @@ pub(crate) fn is_pure_read_init(init: &Expr) -> bool {
     }
 }
 
-/// The value-level subexpressions of a compound (`if`/`match`/block)
-/// initializer: branch tails only. Inner statements are someone
-/// else's problem (walked separately); conditions and scrutinees
-/// select but never flow into the bound value. An `if` without
-/// `else` yields unit and contributes no tail.
+/// The value-level subexpressions of a compound
+/// (`if`/`match`/block/`loop`) initializer: branch tails only.
+/// Inner statements are someone else's problem (walked
+/// separately); conditions and scrutinees select but never flow
+/// into the bound value. An `if` without `else` yields unit and
+/// contributes no tail; a loop's value flows from its `break`s.
 pub(crate) fn collect_value_tails<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
     match strip_parens(expr) {
         Expr::If(branch) => {
@@ -580,8 +581,28 @@ pub(crate) fn collect_value_tails<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
         Expr::Block(block) => collect_block_tail(&block.block, out),
         Expr::Unsafe(block) => collect_block_tail(&block.block, out),
         Expr::Const(block) => collect_block_tail(&block.block, out),
+        Expr::Loop(looped) => collect_break_values(&looped.body, out),
         _ => out.push(expr),
     }
+}
+
+/// Every `break <value>` inside a loop body. Labels are ignored:
+/// an inner loop's break over-taints the outer bind, which is the
+/// safe direction. A bare `break` yields unit and contributes no
+/// tail.
+fn collect_break_values<'a>(block: &'a Block, out: &mut Vec<&'a Expr>) {
+    struct Finder<'o, 'e> {
+        out: &'o mut Vec<&'e Expr>,
+    }
+    impl<'o, 'e> syn::visit::Visit<'e> for Finder<'o, 'e> {
+        fn visit_expr_break(&mut self, node: &'e syn::ExprBreak) {
+            if let Some(value) = &node.expr {
+                self.out.push(value);
+            }
+            syn::visit::visit_expr_break(self, node);
+        }
+    }
+    Finder { out }.visit_block(block);
 }
 
 fn collect_block_tail<'a>(block: &'a Block, out: &mut Vec<&'a Expr>) {

@@ -831,14 +831,17 @@ fn counts_for_a_setup_first_row_with_missing_attach_cutover_keep_base_zero() {
 
 #[test]
 fn counts_for_a_late_bound_setup_first_row_base_past_the_seed() {
-    // Scan-admission (late-bound) seed arm: the row was recorded at
-    // t0 200, before the caller's admission at 500, but the late
-    // bind proves the same task held the same image from the row's
-    // first entry to the sighting. The first recorded entry passed
-    // through the setup endpoint live since 300 and the caller
-    // spawned after the initial attach (500 > 400), so the bind
-    // bases past the seed exactly like an on-time row: refresh to
-    // 44 reads 43.
+    // Scan-admission (late-bound) seed arm: the caller was admitted
+    // at tick 50 (`watched_native` admits ScanPinned at 50; 500 is
+    // the process start tick the seed proofs read, not the
+    // admission), and the setup row was recorded at t0 40, before
+    // that admission. The late bind proves the same task held the
+    // same image from the row's first entry to the sighting. The
+    // first recorded entry passed through the setup endpoint live
+    // since 300 and the caller spawned after the initial attach
+    // (500 > 400), so the bind bases past the seed exactly like an
+    // on-time row: refresh to 44 reads 43 with one rebase
+    // disclosure.
     let (mut native, caller, setup, _ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[setup].id;
@@ -851,10 +854,32 @@ fn counts_for_a_late_bound_setup_first_row_base_past_the_seed() {
         .attached_ticks
         .insert(endpoint, 300);
     native.answer(7, 500, 41);
-    let row = native.row(41, 1, 7, 200, setup);
+    let row = native.row(41, 1, 7, 40, setup);
+    let admitted_ns = native
+        .scene
+        .coordinator
+        .adapter
+        .record(caller)
+        .unwrap()
+        .admitted_ns;
+    assert!(
+        row.recorded_at_ns < admitted_ns,
+        "pre-admission row: recorded {} < admitted {admitted_ns}",
+        row.recorded_at_ns
+    );
     native.read(vec![row]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
     native.drain();
+    native.scene.coordinator.commit_batch(false).unwrap();
+    let domain = native.domain;
+    native.stage(NativeBatch::Finish { domain });
+    native.scene.coordinator.commit_batch(false).unwrap();
+    assert!(
+        native
+            .scene
+            .coordinator
+            .disclose_settled_aggregates_for_final()
+    );
     native.scene.coordinator.commit_batch(false).unwrap();
     let registry = &native.scene.coordinator.registry;
     let edge = registry
@@ -862,4 +887,27 @@ fn counts_for_a_late_bound_setup_first_row_base_past_the_seed() {
         .find(|edge| edge.caller == caller)
         .expect("the caller has an edge");
     assert_eq!(edge.entry_count, 43);
+    // The seed entry itself is excluded from the first-seen stamp
+    // (the first counted sighting is the refresh at tick 1031),
+    // while coverage counts from the pre-admission row at 40: the
+    // late bind counted the row's pre-admission calls from t0.
+    assert_eq!(edge.entry_first_seen_ns, Some(1031));
+    assert_eq!(
+        native.scene.coverage(caller),
+        UseCoverage::Counted {
+            since_ns: 40,
+            lossy: false,
+            pid_exit: false
+        }
+    );
+    assert_eq!(
+        registry
+            .gaps()
+            .iter()
+            .filter(|gap| gap.subject == crate::discovery::caller_registry::DEMOTED_COUNT_PLACED)
+            .count(),
+        1,
+        "the rebased seed discloses its window: {:?}",
+        registry.gaps()
+    );
 }

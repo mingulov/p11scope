@@ -1128,31 +1128,32 @@ pub(crate) fn provider_observations_json(observations: &ProviderObservations) ->
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "tests/provider_info_tests.rs"]
+mod provider_info_tests;
 
-    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
-    use crate::discovery::caller_registry::{CallerId, ModuleId};
+#[cfg(test)]
+mod test_helpers {
+    use super::*;
 
     // Spec §17.1 oracles: struct spans and read ranges. These numbers
     // are transcribed from the design, NOT from the implementation
     // consts below — if the implementation drifts, these twins fail.
-    const CK_INFO_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 88), (INFO_LAYOUT_ILP32, 76)];
-    const CK_INFO_RANGES_LP64: [(usize, usize); 2] = [(0, 34), (40, 42)];
-    const CK_INFO_RANGES_ILP32: [(usize, usize); 2] = [(0, 34), (36, 38)];
-    const TOKEN_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 208), (INFO_LAYOUT_ILP32, 160)];
-    const TOKEN_RANGES_LP64: [(usize, usize); 4] = [(32, 48), (96, 8), (136, 16), (184, 4)];
-    const TOKEN_RANGES_ILP32: [(usize, usize); 4] = [(32, 48), (96, 4), (116, 8), (140, 4)];
-    const MECH_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 24), (INFO_LAYOUT_ILP32, 12)];
+    pub(super) const CK_INFO_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 88), (INFO_LAYOUT_ILP32, 76)];
+    pub(super) const CK_INFO_RANGES_LP64: [(usize, usize); 2] = [(0, 34), (40, 42)];
+    pub(super) const CK_INFO_RANGES_ILP32: [(usize, usize); 2] = [(0, 34), (36, 38)];
+    pub(super) const TOKEN_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 208), (INFO_LAYOUT_ILP32, 160)];
+    pub(super) const TOKEN_RANGES_LP64: [(usize, usize); 4] = [(32, 48), (96, 8), (136, 16), (184, 4)];
+    pub(super) const TOKEN_RANGES_ILP32: [(usize, usize); 4] = [(32, 48), (96, 4), (116, 8), (140, 4)];
+    pub(super) const MECH_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 24), (INFO_LAYOUT_ILP32, 12)];
 
-    fn padded(text: &[u8], len: usize) -> Vec<u8> {
+    pub(super) fn padded(text: &[u8], len: usize) -> Vec<u8> {
         let mut out = vec![b' '; len];
         let take = text.len().min(len);
         out[..take].copy_from_slice(&text[..take]);
         out
     }
 
-    fn full_ck_info_lp64() -> [u8; 88] {
+    pub(super) fn full_ck_info_lp64() -> [u8; 88] {
         let mut info = [0xAAu8; 88];
         info[0..2].copy_from_slice(&[3, 1]);
         info[2..34].copy_from_slice(&padded(b"SoftHSM", 32));
@@ -1164,7 +1165,7 @@ mod tests {
         info
     }
 
-    fn full_ck_info_ilp32() -> [u8; 76] {
+    pub(super) fn full_ck_info_ilp32() -> [u8; 76] {
         let mut info = [0xAAu8; 76];
         info[0..2].copy_from_slice(&[3, 1]);
         info[2..34].copy_from_slice(&padded(b"SoftHSM", 32));
@@ -1176,7 +1177,7 @@ mod tests {
         info
     }
 
-    fn full_token_lp64() -> [u8; 208] {
+    pub(super) fn full_token_lp64() -> [u8; 208] {
         let mut token = [0xAAu8; 208];
         // Excluded §17.2 bytes stay sentinel: label, serial, session
         // counts, memory sizes, utcTime must never reach the output.
@@ -1193,7 +1194,7 @@ mod tests {
         token
     }
 
-    fn full_mech_lp64() -> [u8; 24] {
+    pub(super) fn full_mech_lp64() -> [u8; 24] {
         let mut mech = [0u8; 24];
         mech[0..8].copy_from_slice(&1024u64.to_le_bytes());
         mech[8..16].copy_from_slice(&4096u64.to_le_bytes());
@@ -1201,7 +1202,7 @@ mod tests {
         mech
     }
 
-    fn full_token_ilp32() -> [u8; 160] {
+    pub(super) fn full_token_ilp32() -> [u8; 160] {
         let mut token = [0xAAu8; 160];
         token[32..64].copy_from_slice(&padded(b"TokenMfr", 32));
         token[64..80].copy_from_slice(&padded(b"Model-X", 16));
@@ -1214,7 +1215,7 @@ mod tests {
         token
     }
 
-    fn payload_of(full: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
+    pub(super) fn payload_of(full: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
         let mut payload = Vec::new();
         for (off, len) in ranges {
             payload.extend_from_slice(&full[*off..*off + *len]);
@@ -1222,7 +1223,7 @@ mod tests {
         payload
     }
 
-    fn record_bytes(
+    pub(super) fn record_bytes(
         kind: u8,
         layout: u8,
         payload: &[u8],
@@ -1248,26 +1249,35 @@ mod tests {
         record
     }
 
-    fn provider_record() -> Vec<u8> {
+    pub(super) fn provider_record() -> Vec<u8> {
         let full = full_ck_info_lp64();
         let payload = payload_of(&full, &CK_INFO_RANGES_LP64);
         assert_eq!(payload.len(), 76);
         record_bytes(INFO_KIND_PROVIDER, INFO_LAYOUT_LP64, &payload, 0, 0, 11)
     }
 
-    fn provider_record_ilp32() -> Vec<u8> {
+    pub(super) fn provider_record_ilp32() -> Vec<u8> {
         let full = full_ck_info_ilp32();
         let payload = payload_of(&full, &CK_INFO_RANGES_ILP32);
         assert_eq!(payload.len(), 72);
         record_bytes(INFO_KIND_PROVIDER, INFO_LAYOUT_ILP32, &payload, 0, 0, 11)
     }
 
-    fn token_record_ilp32() -> Vec<u8> {
+    pub(super) fn token_record_ilp32() -> Vec<u8> {
         let full = full_token_ilp32();
         let payload = payload_of(&full, &TOKEN_RANGES_ILP32);
         assert_eq!(payload.len(), 64);
         record_bytes(INFO_KIND_TOKEN, INFO_LAYOUT_ILP32, &payload, 3, 0, 11)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_helpers::*;
+    use super::*;
+
+    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
+    use crate::discovery::caller_registry::{CallerId, ModuleId};
 
     #[test]
     fn info_wire_codes_are_frozen() {
@@ -3148,7 +3158,4 @@ mod tests {
         assert_eq!(observations.gaps.fact_unavailable, 1);
         assert_eq!(observations.gaps.total(), 1);
     }
-
-    #[path = "provider_info_tests.rs"]
-    mod provider_info_tests;
 }

@@ -4,6 +4,7 @@
 //! INFO join regression tests: the unavailable-record gap contract
 //! (KI-23) beside the moved nullable-pairs checks.
 
+use super::test_helpers::*;
 use super::*;
 
 fn oo8_check_pair(name: &str, value: &serde_json::Value) {

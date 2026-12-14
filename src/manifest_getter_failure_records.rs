@@ -543,3 +543,7 @@ fn check_evidence_inner(
 #[cfg(test)]
 #[path = "manifest_getter_failure_records_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "manifest_getter_retire_shape_tests.rs"]
+mod retire_shape_tests;

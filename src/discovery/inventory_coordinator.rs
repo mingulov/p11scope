@@ -46912,6 +46912,10 @@ pub(crate) use inventory_diagnostics_tests::{
 mod successor_seed_tests;
 
 #[cfg(test)]
+#[path = "inventory_coordinator/tests/successor_seed_scope_tests.rs"]
+mod successor_seed_scope_tests;
+
+#[cfg(test)]
 mod continuity_clock_tests {
     use super::*;
     #[test]

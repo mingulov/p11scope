@@ -1005,13 +1005,15 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
 class TransientVerdictTests(unittest.TestCase):
     """The verdict gate judges the real invariant, not absolute absence.
 
-    Owner ruling (this lane): a transient single-detail loss is honest
-    product behavior (recall exact, every table identical, counter
-    exactly 1, flaps 0/1 across identical runs). The gate accepts
-    exactly that shape -- semantics causes ["semantic_capture_failures"]
-    with evidence.semantic_capture_failures == 1 and everything else
+    Measured on this lane: a transient single-detail loss recurs with
+    recall exact, every table identical and the counter exactly 1
+    (9 of 60 leg-C hunts), while the positive increment path behind
+    it is not yet identified. The gate accepts exactly that shape --
+    semantics causes ["semantic_capture_failures"] with
+    evidence.semantic_capture_failures == 1 and everything else
     pinned -- and refuses every other drift, including a present cause
-    with any other count and a nonzero count with no cause.
+    with any other count and a nonzero count with no cause. The
+    accept is provisional pending an owner-level mechanism.
     """
 
     maxDiff = 6000

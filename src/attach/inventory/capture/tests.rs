@@ -5931,7 +5931,7 @@ impl super::InfoQuantumSource for CountingInfoSource {
     ) -> Option<super::super::activation::InfoEvidenceRead> {
         self.evidence_calls.set(self.evidence_calls.get() + 1);
         Some(super::super::activation::InfoEvidenceRead::Done(Ok([
-            1, 0, 0, 0, 0,
+            1, 0, 0, 0, 0, 0,
         ])))
     }
 }
@@ -6031,7 +6031,7 @@ impl super::InfoQuantumSource for CellCrossingInfoSource {
             }
         }
         Some(super::super::activation::InfoEvidenceRead::Done(Ok([
-            1, 0, 0, 0, 0,
+            1, 0, 0, 0, 0, 0,
         ])))
     }
 }
@@ -6105,27 +6105,27 @@ fn info_ring_accounting_counts_produced_minus_consumed_per_quantum() {
 #[test]
 fn info_evidence_deltas_span_failures_and_p0() {
     let mut book = test_book(8, 16, None);
-    let quantum = |book: &mut CaptureBook, evidence: Option<Result<[u64; 5], String>>| {
+    let quantum = |book: &mut CaptureBook, evidence: Option<Result<[u64; 6], String>>| {
         book.finish_info_quantum(Vec::new(), 0, None, true, None, evidence)
     };
-    let first = quantum(&mut book, Some(Ok([2, 1, 0, 3, 0])));
-    assert_eq!(first.evidence_delta, [2, 1, 0, 3, 0]);
+    let first = quantum(&mut book, Some(Ok([2, 1, 0, 3, 0, 1])));
+    assert_eq!(first.evidence_delta, [2, 1, 0, 3, 0, 1]);
     assert!(first.evidence_error.is_none());
-    let second = quantum(&mut book, Some(Ok([2, 4, 1, 3, 0])));
-    assert_eq!(second.evidence_delta, [0, 3, 1, 0, 0]);
+    let second = quantum(&mut book, Some(Ok([2, 4, 1, 3, 0, 4])));
+    assert_eq!(second.evidence_delta, [0, 3, 1, 0, 0, 3]);
     assert!(second.evidence_error.is_none());
     let failed = quantum(&mut book, Some(Err("cells broke".into())));
-    assert_eq!(failed.evidence_delta, [0; 5]);
+    assert_eq!(failed.evidence_delta, [0; 6]);
     assert_eq!(failed.evidence_error.as_deref(), Some("cells broke"));
     // The failed read kept the last cells: the next success reports
     // everything since the second quantum.
-    let third = quantum(&mut book, Some(Ok([5, 4, 1, 4, 0])));
-    assert_eq!(third.evidence_delta, [3, 0, 0, 1, 0]);
+    let third = quantum(&mut book, Some(Ok([5, 4, 1, 4, 0, 4])));
+    assert_eq!(third.evidence_delta, [3, 0, 0, 1, 0, 0]);
     assert!(third.evidence_error.is_none());
     // P0: no reading, zero deltas, no error.
     let mut p0 = test_book(8, 16, None);
     let idle = quantum(&mut p0, None);
-    assert_eq!(idle.evidence_delta, [0; 5]);
+    assert_eq!(idle.evidence_delta, [0; 6]);
     assert!(idle.evidence_error.is_none());
 }
 
@@ -6138,9 +6138,15 @@ fn info_evidence_deltas_span_failures_and_p0() {
 #[test]
 fn info_ring_loss_routes_to_evidence_not_lifecycle() {
     let mut book = test_book(8, 16, None);
-    let batch =
-        book.finish_info_quantum(Vec::new(), 0, None, true, None, Some(Ok([0, 0, 0, 0, 7])));
-    assert_eq!(batch.evidence_delta, [0, 0, 0, 0, 7]);
+    let batch = book.finish_info_quantum(
+        Vec::new(),
+        0,
+        None,
+        true,
+        None,
+        Some(Ok([0, 0, 0, 0, 7, 0])),
+    );
+    assert_eq!(batch.evidence_delta, [0, 0, 0, 0, 7, 0]);
     assert_eq!(book.ring_loss, 0);
     assert!(book.lifecycle_lost.is_none());
     book.observe_lifecycle(&CaptureHealth {

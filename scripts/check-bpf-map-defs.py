@@ -2484,7 +2484,7 @@ INVENTORY_MAPS = {name: SAFE_MAPS[name] for name in (
     "INFO_LIVE": map_def(1, 16, 32, 1024),
     "INFO": map_def(27, 0, 0, 64 * 1024),
     "INFO_KIND": map_def(2, 4, 8, 1, 128),
-    "INFO_EVIDENCE": map_def(6, 4, 8, 5),
+    "INFO_EVIDENCE": map_def(6, 4, 8, 6),
 }
 INVENTORY_PROGRAMS = (SAFE_PROGRAMS - {"p11_entry", "p11_return", "task_newtask"}
                       - INSTANCE_PROGRAMS - SELECTED_PROGRAMS) | {
@@ -2673,7 +2673,7 @@ def self_test():
     assert INVENTORY_MAPS["INFO_LIVE"] == map_def(1, 16, 32, 1024)
     assert INVENTORY_MAPS["INFO"] == map_def(27, 0, 0, 64 * 1024)
     assert INVENTORY_MAPS["INFO_KIND"] == map_def(2, 4, 8, 1, 128)
-    assert INVENTORY_MAPS["INFO_EVIDENCE"] == map_def(6, 4, 8, 5)
+    assert INVENTORY_MAPS["INFO_EVIDENCE"] == map_def(6, 4, 8, 6)
     assert "p11_info_entry_lp64" in INVENTORY_PROGRAMS
     assert "p11_info_entry_ia32" in INVENTORY_PROGRAMS
     assert "p11_info_return" in INVENTORY_PROGRAMS

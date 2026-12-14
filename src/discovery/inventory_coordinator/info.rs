@@ -105,6 +105,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             Some(p11scope_ebpf_common::INFO_EVIDENCE_NESTED_OVERWRITES) => Some("nested overwrite"),
             Some(p11scope_ebpf_common::INFO_EVIDENCE_STASH_MISMATCHES) => Some("stash mismatch"),
             Some(p11scope_ebpf_common::INFO_EVIDENCE_RING_LOSS) => Some("info ring loss"),
+            Some(p11scope_ebpf_common::INFO_EVIDENCE_ABANDONED_CALLS) => {
+                Some("abandoned in-flight call")
+            }
             _ => None,
         }
     }

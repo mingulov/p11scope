@@ -46,7 +46,7 @@ pub(super) fn info_manifest_rows(
         (
             "INFO_EVIDENCE",
             K::PerCpuArray,
-            map_metadata(MapType::PerCpuArray, 4, 8, 5, 0),
+            map_metadata(MapType::PerCpuArray, 4, 8, 6, 0),
         ),
     ]
 }

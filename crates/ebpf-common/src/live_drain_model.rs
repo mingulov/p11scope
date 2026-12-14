@@ -33,12 +33,15 @@ use super::object_flow::InfoLiveSet;
 /// `stash` is the `INFO_START` rows keyed by (`pid_tgid`,
 /// endpoint); `live` is the `INFO_LIVE` rows keyed by `pid_tgid`;
 /// `deletes` records every keyed stash delete in order;
-/// `live_retires` counts `INFO_LIVE` row retires.
+/// `live_retires` counts `INFO_LIVE` row retires; `abandoned`
+/// counts replayed slots that held a row (the exit drain's
+/// abandoned in-flight calls — rowless slots count nothing).
 pub struct LiveDrainModel {
     pub stash: BTreeMap<(u64, u32), u32>,
     pub live: BTreeMap<u64, InfoLiveSet>,
     pub deletes: Vec<(u64, u32)>,
     pub live_retires: u32,
+    pub abandoned: u32,
     fail_next_insert: bool,
 }
 
@@ -49,6 +52,7 @@ impl LiveDrainModel {
             live: BTreeMap::new(),
             deletes: Vec::new(),
             live_retires: 0,
+            abandoned: 0,
             fail_next_insert: false,
         }
     }
@@ -102,17 +106,20 @@ impl LiveDrainModel {
     }
 
     /// Mirror of `scrub_info_exit`: replay the thread's tracked
-    /// slots as keyed deletes, then retire the set row. The replay
-    /// guards on the live length exactly like the BPF loop: only
-    /// `slots[..len]` are real, and the delete key carries the
-    /// replayed slot — never the loop position.
+    /// slots as keyed deletes, counting each delete that removed
+    /// a row as an abandoned in-flight call, then retire the set
+    /// row. The replay guards on the live length exactly like the
+    /// BPF loop: only `slots[..len]` are real, and the delete key
+    /// carries the replayed slot — never the loop position.
     pub fn exit(&mut self, pid_tgid: u64) {
         let Some(set) = self.live.get(&pid_tgid).copied() else {
             return;
         };
         for (index, slot) in set.slots.iter().enumerate() {
             if (index as u32) < set.len {
-                self.stash.remove(&(pid_tgid, *slot));
+                if self.stash.remove(&(pid_tgid, *slot)).is_some() {
+                    self.abandoned += 1;
+                }
                 self.deletes.push((pid_tgid, *slot));
             }
         }
@@ -181,6 +188,27 @@ mod tests {
         assert_eq!((set.len, set.slots[0], set.slots[1]), (2, 5, 9));
         model.exit(0xccc);
         assert!(model.stash.is_empty() && model.live_rows().is_empty());
+    }
+
+    #[test]
+    fn exit_counts_present_rows_and_ignores_rowless_slots() {
+        // A rowless live slot (its return deleted the row while
+        // the slot stayed tracked) replays a delete but counts no
+        // abandonment; each present row counts exactly one.
+        let mut model = LiveDrainModel::new();
+        model.entry(0xaaa, 5);
+        model.entry(0xaaa, 9);
+        // A non-top return deletes its row but keeps its slot
+        // tracked: the replayed delete finds no row there.
+        model.ret(0xaaa, 5);
+        model.exit(0xaaa);
+        assert!(model.stash.is_empty() && model.live_rows().is_empty());
+        assert_eq!(
+            model.deletes,
+            [(0xaaa, 5), (0xaaa, 5), (0xaaa, 9)],
+            "return delete, then the replayed pair"
+        );
+        assert_eq!(model.abandoned, 1, "only the surviving row counts");
     }
 
     #[test]

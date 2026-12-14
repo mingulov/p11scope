@@ -187,7 +187,7 @@ fn map_fixture() -> BTreeMap<String, (InventoryMapKind, ExactMapMetadata)> {
             MapType::PerCpuArray,
             4,
             8,
-            5,
+            6,
             0,
         ),
     ]);

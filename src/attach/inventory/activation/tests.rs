@@ -1861,17 +1861,18 @@ fn scrub_poll_resumed_at_remove_counts_against_the_row_batch() {
 }
 
 /// Keymeta Task 7 stop window (spec §17.4): the evidence group
-/// read gates each of its five cell lookups on the quantum
+/// read gates each of its six cell lookups on the quantum
 /// deadline — a clock already past the window yields before the
 /// first cell, and a deadline crossed inside the first cell starts
 /// no further cell. A failed cell ends the group with its cause
-/// and starts no later cell; a healthy group reads all five cells
+/// and starts no later cell; a healthy group reads all six cells
 /// in index order.
 #[test]
 fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
     use p11scope_ebpf_common::{
-        INFO_EVIDENCE_INSERT_FAILURES, INFO_EVIDENCE_NESTED_OVERWRITES, INFO_EVIDENCE_RING_LOSS,
-        INFO_EVIDENCE_STASH_MISMATCHES, INFO_EVIDENCE_UNMATCHED_RETURNS,
+        INFO_EVIDENCE_ABANDONED_CALLS, INFO_EVIDENCE_INSERT_FAILURES,
+        INFO_EVIDENCE_NESTED_OVERWRITES, INFO_EVIDENCE_RING_LOSS, INFO_EVIDENCE_STASH_MISMATCHES,
+        INFO_EVIDENCE_UNMATCHED_RETURNS,
     };
     use std::cell::RefCell;
     let order = [
@@ -1880,6 +1881,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         INFO_EVIDENCE_NESTED_OVERWRITES,
         INFO_EVIDENCE_STASH_MISMATCHES,
         INFO_EVIDENCE_RING_LOSS,
+        INFO_EVIDENCE_ABANDONED_CALLS,
     ];
     // An already-expired window yields with zero cell starts.
     let starts = RefCell::new(Vec::new());
@@ -1926,7 +1928,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         "only the first cell starts: {:?}",
         starts.borrow()
     );
-    // A healthy group reads all five cells in index order.
+    // A healthy group reads all six cells in index order.
     let starts = RefCell::new(Vec::new());
     let mut now = || start;
     let read = read_evidence_cells(deadline, &mut now, |index| {
@@ -1934,7 +1936,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         Ok(u64::from(index) + 1)
     });
     let InfoEvidenceRead::Done(Ok(cells)) = read else {
-        panic!("a healthy group reads all five cells");
+        panic!("a healthy group reads all six cells");
     };
     assert_eq!(
         *starts.borrow(),
@@ -1942,7 +1944,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         "cells read in index order: {:?}",
         starts.borrow()
     );
-    assert_eq!(cells, [1, 2, 3, 4, 5]);
+    assert_eq!(cells, [1, 2, 3, 4, 5, 6]);
     // A failed cell ends the group with its cause: later cells
     // never start.
     let starts = RefCell::new(Vec::new());

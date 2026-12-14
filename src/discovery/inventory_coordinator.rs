@@ -808,10 +808,10 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// provider and unavailable rows probe nothing).
     info_attribution_probes: u64,
     /// Keymeta Task 7 (spec §17.4): saturating run totals of the
-    /// four INFO evidence cells, reported once per nonzero category
+    /// six INFO evidence cells, reported once per nonzero category
     /// at the terminal cut — through the terminal gap headroom, so
     /// a saturated generic log never loses them.
-    info_evidence_totals: [u64; 5],
+    info_evidence_totals: [u64; 6],
     /// Keymeta Task 7 (spec §17.5): the stop already disclosed its
     /// queued-but-unfolded departed INFO folds, once per run.
     info_fold_deferred_disclosed: bool,
@@ -2572,7 +2572,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pending_targets: TargetDelta::default(),
             info_revoked: BTreeSet::new(),
             info_attribution_probes: 0,
-            info_evidence_totals: [0; 5],
+            info_evidence_totals: [0; 6],
             info_fold_deferred_disclosed: false,
             info_last_cut: None,
             info_observed_any: false,
@@ -43450,7 +43450,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -43506,7 +43506,7 @@ int main(void) {
             loss: 2,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -43533,7 +43533,7 @@ int main(void) {
             loss: 2,
             terminal: true,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -43572,7 +43572,7 @@ int main(void) {
             loss: 2,
             terminal: true,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -43619,7 +43619,7 @@ int main(void) {
                 loss: produced.saturating_sub(consumed),
                 terminal: true,
                 failure,
-                evidence_delta: [0; 5],
+                evidence_delta: [0; 6],
                 evidence_error: None,
                 complete,
                 produced_fresh: fresh,
@@ -43705,7 +43705,7 @@ int main(void) {
             loss: 2,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: false,
             produced_fresh: true,
@@ -43740,7 +43740,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: Some("ring read broke".into()),
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: false,
             produced_fresh: true,
@@ -43774,7 +43774,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [2, 1, 0, 3, 0],
+            evidence_delta: [2, 1, 0, 3, 0, 4],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -43788,6 +43788,7 @@ int main(void) {
             "info evidence: 2 stash insert failure(s)",
             "info evidence: 1 unmatched return(s)",
             "info evidence: 3 stash mismatch(s)",
+            "info evidence: 4 abandoned in-flight call(s)",
         ] {
             assert!(
                 gaps.iter()
@@ -43810,7 +43811,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: Some("cells broke".into()),
             complete: true,
             produced_fresh: true,
@@ -43846,7 +43847,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0, 0, 0, 0, 5],
+            evidence_delta: [0, 0, 0, 0, 5, 0],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -43872,7 +43873,7 @@ int main(void) {
             loss: 0,
             terminal: true,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -43919,7 +43920,7 @@ int main(void) {
             "the flood saturates the generic log"
         );
         let domain = native.domain;
-        let quantum = |delta: [u64; 5], error: Option<String>, terminal: bool| {
+        let quantum = |delta: [u64; 6], error: Option<String>, terminal: bool| {
             crate::attach::capture::InfoBatch {
                 domain,
                 records: Vec::new(),
@@ -43937,18 +43938,18 @@ int main(void) {
                 retired: terminal,
             }
         };
-        native.stage(NativeBatch::Info(quantum([2, 1, 0, 3, 0], None, false)));
+        native.stage(NativeBatch::Info(quantum([2, 1, 0, 3, 0, 1], None, false)));
         native.scene.coordinator.commit_batch(false).unwrap();
         native.stage(NativeBatch::Info(quantum(
-            [0; 5],
+            [0; 6],
             Some("cells broke".into()),
             false,
         )));
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.stage(NativeBatch::Info(quantum([5, 0, 1, 0, 0], None, false)));
+        native.stage(NativeBatch::Info(quantum([5, 0, 1, 0, 0, 2], None, false)));
         native.scene.coordinator.commit_batch(false).unwrap();
         native.scene.coordinator.enter_terminal_phase();
-        native.stage(NativeBatch::Info(quantum([1, 1, 1, 1, 0], None, true)));
+        native.stage(NativeBatch::Info(quantum([1, 1, 1, 1, 0, 3], None, true)));
         native.scene.coordinator.commit_batch(false).unwrap();
         let gaps = native.scene.coordinator.registry.gaps();
         let info_gaps: Vec<(&str, &str)> = gaps
@@ -43961,6 +43962,7 @@ int main(void) {
             (2, "unmatched return"),
             (2, "nested overwrite"),
             (4, "stash mismatch"),
+            (6, "abandoned in-flight call"),
         ] {
             let expected = format!("info evidence run total: {total} {cell}(s)");
             assert!(
@@ -44032,7 +44034,7 @@ int main(void) {
                 loss: 0,
                 terminal: true,
                 failure: None,
-                evidence_delta: [0; 5],
+                evidence_delta: [0; 6],
                 evidence_error: None,
                 complete: true,
                 produced_fresh: true,
@@ -44876,7 +44878,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -44924,7 +44926,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -45223,7 +45225,7 @@ int main(void) {
     fn unsettled_finish_reports_evidence_totals_and_the_unsettled_cut() {
         let (mut native, _caller) = NativeScene::new();
         let domain = native.domain;
-        let quantum = |delta: [u64; 5], loss: u64| crate::attach::capture::InfoBatch {
+        let quantum = |delta: [u64; 6], loss: u64| crate::attach::capture::InfoBatch {
             domain,
             records: Vec::new(),
             malformed: 0,
@@ -45239,9 +45241,9 @@ int main(void) {
             produced_error: None,
             retired: false,
         };
-        native.stage(NativeBatch::Info(quantum([2, 1, 0, 3, 0], 0)));
+        native.stage(NativeBatch::Info(quantum([2, 1, 0, 3, 0, 0], 0)));
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.stage(NativeBatch::Info(quantum([5, 0, 1, 0, 0], 7)));
+        native.stage(NativeBatch::Info(quantum([5, 0, 1, 0, 0, 0], 7)));
         native.scene.coordinator.commit_batch(false).unwrap();
         native.stage(NativeBatch::Finish { domain });
         native.scene.coordinator.commit_batch(false).unwrap();
@@ -45290,7 +45292,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [1, 0, 0, 0, 0],
+            evidence_delta: [1, 0, 0, 0, 0, 0],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -45310,7 +45312,7 @@ int main(void) {
             loss: 0,
             terminal: true,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: false,
             produced_fresh: false,
@@ -45354,7 +45356,7 @@ int main(void) {
             loss: 0,
             terminal: true,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -45393,7 +45395,7 @@ int main(void) {
             loss: 0,
             terminal,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: false,
@@ -45445,7 +45447,7 @@ int main(void) {
         );
         let domain = native.domain;
         let quantum =
-            |delta: [u64; 5], loss: u64, terminal: bool| crate::attach::capture::InfoBatch {
+            |delta: [u64; 6], loss: u64, terminal: bool| crate::attach::capture::InfoBatch {
                 domain,
                 records: Vec::new(),
                 malformed: 0,
@@ -45467,13 +45469,13 @@ int main(void) {
         for n in 0..20u64 {
             let base = n * 4;
             native.stage(NativeBatch::Info(quantum(
-                [base + 1, base + 2, base + 3, base + 4, 0],
+                [base + 1, base + 2, base + 3, base + 4, 0, 0],
                 0,
                 false,
             )));
             native.scene.coordinator.commit_batch(false).unwrap();
         }
-        native.stage(NativeBatch::Info(quantum([0; 5], 5, true)));
+        native.stage(NativeBatch::Info(quantum([0; 6], 5, true)));
         native.scene.coordinator.commit_batch(false).unwrap();
         let gaps = native.scene.coordinator.registry.gaps();
         let info_gaps: Vec<&str> = gaps
@@ -45566,7 +45568,7 @@ int main(void) {
         native.scene.coordinator.info_join.enqueue_fold(caller);
         let domain = native.domain;
         let quantum =
-            |delta: [u64; 5], loss: u64, terminal: bool| crate::attach::capture::InfoBatch {
+            |delta: [u64; 6], loss: u64, terminal: bool| crate::attach::capture::InfoBatch {
                 domain,
                 records: Vec::new(),
                 malformed: 0,
@@ -45586,18 +45588,18 @@ int main(void) {
         for n in 0..20u64 {
             let base = n * 4;
             native.stage(NativeBatch::Info(quantum(
-                [base + 1, base + 2, base + 3, base + 4, 0],
+                [base + 1, base + 2, base + 3, base + 4, 0, 0],
                 0,
                 false,
             )));
             native.scene.coordinator.commit_batch(false).unwrap();
         }
         // One stop-time failure diagnostic beside the capped detail.
-        let mut failed = quantum([0; 5], 0, false);
+        let mut failed = quantum([0; 6], 0, false);
         failed.evidence_error = Some("cells broke".into());
         native.stage(NativeBatch::Info(failed));
         native.scene.coordinator.commit_batch(false).unwrap();
-        native.stage(NativeBatch::Info(quantum([0; 5], 5, true)));
+        native.stage(NativeBatch::Info(quantum([0; 6], 5, true)));
         native.scene.coordinator.commit_batch(false).unwrap();
         native.stage(NativeBatch::Finish { domain });
         native.scene.coordinator.commit_batch(false).unwrap();
@@ -45793,7 +45795,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -45844,7 +45846,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,
@@ -45887,7 +45889,7 @@ int main(void) {
             loss: 0,
             terminal: false,
             failure: None,
-            evidence_delta: [0; 5],
+            evidence_delta: [0; 6],
             evidence_error: None,
             complete: true,
             produced_fresh: true,

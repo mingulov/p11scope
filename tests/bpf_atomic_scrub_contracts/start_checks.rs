@@ -820,10 +820,10 @@ pub(crate) fn resolve_param_map_inner(
 ///   read, so the delete names an existing key and the insert
 ///   updates it; the owner thread is the sole writer of its rows on
 ///   a preallocated map, so neither can fail.
-/// - scrub_info_exit/INFO_START/remove (unchecked): absent is
-///   normal (an out-of-order return deleted the row while the slot
-///   stayed live); a present row's delete cannot fail for the
-///   single-writer reason above, and the exiting owner is dead.
+/// - scrub_info_exit/INFO_START/remove (checked): a present row
+///   is an abandoned in-flight call and counts
+///   `ABANDONED_CALLS`; absent is normal (an out-of-order return
+///   deleted the row while the slot stayed live).
 /// - scrub_info_exit/INFO_LIVE/remove (unchecked): the row was just
 ///   read; same single-writer argument.
 /// - stash_info_entry/INFO_START/remove (unchecked): deletes any
@@ -854,7 +854,7 @@ pub(crate) fn info_lifecycle_mutating_ops_are_exactly_the_pinned_set() {
         ("live_push", "insert", "INFO_LIVE", true),
         ("p11_info_return", "delete", "INFO_START", false),
         ("scrub_info_exit", "delete", "INFO_LIVE", false),
-        ("scrub_info_exit", "delete", "INFO_START", false),
+        ("scrub_info_exit", "delete", "INFO_START", true),
         ("stash_info_entry", "delete", "INFO_START", false),
         ("stash_info_entry", "insert", "INFO_START", true),
     ]

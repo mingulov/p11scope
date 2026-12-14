@@ -17,10 +17,10 @@ use p11scope_ebpf_common::object_flow::{
     InfoLiveSet, InfoReturnVerdict, InfoStart, adapter_info_entry, adapter_info_return,
 };
 use p11scope_ebpf_common::{
-    INFO_EVIDENCE_CELLS, INFO_EVIDENCE_INSERT_FAILURES, INFO_EVIDENCE_NESTED_OVERWRITES,
-    INFO_EVIDENCE_RING_LOSS, INFO_EVIDENCE_STASH_MISMATCHES, INFO_EVIDENCE_UNMATCHED_RETURNS,
-    INVENTORY_INFO_BYTES, ImageIdentity, InfoByteReader, LinuxLayout, PRODUCED_INFO, StartKey,
-    inventory_cookie_endpoint,
+    INFO_EVIDENCE_ABANDONED_CALLS, INFO_EVIDENCE_CELLS, INFO_EVIDENCE_INSERT_FAILURES,
+    INFO_EVIDENCE_NESTED_OVERWRITES, INFO_EVIDENCE_RING_LOSS, INFO_EVIDENCE_STASH_MISMATCHES,
+    INFO_EVIDENCE_UNMATCHED_RETURNS, INVENTORY_INFO_BYTES, ImageIdentity, InfoByteReader,
+    LinuxLayout, PRODUCED_INFO, StartKey, inventory_cookie_endpoint,
 };
 
 /// In-flight info-call stash (spec §17.4): one 32-byte row per
@@ -57,8 +57,9 @@ static INFO: RingBuf = RingBuf::with_byte_size(INVENTORY_INFO_BYTES, 0);
 static INFO_KIND: Array<u64> = Array::with_max_entries(1, BPF_F_RDONLY_PROG);
 
 /// Info evidence cells (spec §17.4): insert failures, unmatched
-/// returns, nested overwrites, stash mismatches and INFO ring
-/// losses — never silent, never folded into `EVIDENCE`.
+/// returns, nested overwrites, stash mismatches, INFO ring
+/// losses and abandoned in-flight calls — never silent, never
+/// folded into `EVIDENCE`.
 #[map]
 static INFO_EVIDENCE: PerCpuArray<u64> = PerCpuArray::with_max_entries(INFO_EVIDENCE_CELLS, 0);
 
@@ -126,7 +127,8 @@ fn live_pop(pid_tgid: u64, endpoint: u32) {
 }
 
 /// Exit/exec scrub: delete this thread's in-flight info rows by
-/// replaying its tracked live set, then retire the set row. The
+/// replaying its tracked live set, counting each present row as
+/// an abandoned in-flight call, then retire the set row. The
 /// p11-kit proxy nests info calls on the same thread across
 /// endpoints, so the drain replays every pushed slot; the loop is
 /// const-bounded (a runtime-bound sweep over the endpoint capacity
@@ -147,11 +149,14 @@ pub(super) fn scrub_info_exit(pid_tgid: u64) {
                 slot: *slot,
                 _pad: 0,
             };
-            // Unchecked (op census pin): absent is normal (an
-            // out-of-order return may have deleted the row while the
-            // slot stayed live); a present row's delete cannot fail,
-            // and the exiting owner is dead.
-            let _ = INFO_START.remove(&slot_key);
+            // Checked (op census pin): a present row is an
+            // abandoned in-flight call — the thread never returned
+            // — so a successful delete counts it; absent is normal
+            // (an out-of-order return deleted the row while the
+            // slot stayed live) and counts nothing.
+            if INFO_START.remove(&slot_key).is_ok() {
+                bump_info_evidence(INFO_EVIDENCE_ABANDONED_CALLS);
+            }
         }
     }
     // Unchecked (op census pin): the row was just read above; the

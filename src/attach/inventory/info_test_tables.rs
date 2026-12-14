@@ -51,7 +51,7 @@ pub(super) fn info_test_rows(
             MapType::PerCpuArray,
             4,
             8,
-            5,
+            6,
             0,
         ),
     ]

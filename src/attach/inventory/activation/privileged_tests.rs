@@ -12032,13 +12032,30 @@ fn info_thread_rows(ebpf: &mut aya::Ebpf, map: &'static str, thread: u64) -> Res
         .count())
 }
 
+/// The abandoned in-flight call count now: the production group
+/// read, so the cell observes the same sample the quanta carry.
+fn read_abandoned_calls(ebpf: &aya::Ebpf) -> Result<u64> {
+    use p11scope_ebpf_common::INFO_EVIDENCE_ABANDONED_CALLS;
+    let read = super::read_info_evidence(
+        ebpf,
+        Instant::now() + Duration::from_secs(60),
+        &mut Instant::now,
+    );
+    let super::InfoEvidenceRead::Done(Ok(cells)) = read else {
+        anyhow::bail!("the abandoned-call sample failed to read");
+    };
+    Ok(cells[INFO_EVIDENCE_ABANDONED_CALLS as usize])
+}
+
 /// The BPF exit root drains a thread's in-flight info rows: with an
 /// `INFO_START` pair and its `INFO_LIVE` set planted for a live
 /// helper thread, the thread's exit runs the real `scrub_info_exit`
 /// replay on the loaded Inventory object and retires every row the
-/// thread owns, while a control thread's rows survive. Kills a dead
-/// drain, a wrong-key replay and a wrong-slot replay: each leaves a
-/// planted row behind. FULL flavors only.
+/// thread owns, while a control thread's rows survive. The planted
+/// set carries a third, rowless slot, and the drain must count
+/// exactly the two present rows as abandoned in-flight calls.
+/// Kills a dead drain, a wrong-key replay and a wrong-slot replay:
+/// each leaves a planted row behind. FULL flavors only.
 #[test]
 #[cfg(not(feature = "stub-object-attributes"))]
 #[ignore = "root-owned BPF lane; a helper thread exits with planted INFO rows on the loaded Inventory object"]
@@ -12072,7 +12089,11 @@ fn info_exit_drains_real_thread_rows_and_leaves_no_thread_state() -> Result<()> 
     let mut slots = [0u32; INFO_LIVE_DEPTH];
     slots[0] = 5;
     slots[1] = 9;
-    let live = InfoLiveSet { len: 2, slots };
+    // A rowless tracked slot: its return deleted the row while the
+    // slot stayed live. The replay deletes by key (no row, no-op)
+    // and counts no abandonment for it.
+    slots[2] = 13;
+    let live = InfoLiveSet { len: 3, slots };
     for thread in [pid_tgid, control] {
         let mut table: HashMap<_, [u8; 16], [u8; 32]> =
             HashMap::try_from(prepared.ebpf.map_mut("INFO_LIVE").context("INFO_LIVE")?)?;
@@ -12097,6 +12118,7 @@ fn info_exit_drains_real_thread_rows_and_leaves_no_thread_state() -> Result<()> 
             "planted {map} keeps {found} rows for thread {thread:#x}, want {expect}"
         );
     }
+    let abandoned_before = read_abandoned_calls(&prepared.ebpf)?;
     release.send(())?;
     worker.join().expect("drain worker thread");
     // The exit tracepoint runs inside `do_exit`, so the join already
@@ -12113,6 +12135,15 @@ fn info_exit_drains_real_thread_rows_and_leaves_no_thread_state() -> Result<()> 
             "{map} keeps {found} rows for thread {thread:#x} after the exit, want {expect}"
         );
     }
+    // Exactly the two present rows count as abandoned in-flight
+    // calls: the rowless slot replays a delete but counts nothing,
+    // and no other thread owned rows. A delta (not an absolute)
+    // because preparation may have counted before the plant.
+    let abandoned_after = read_abandoned_calls(&prepared.ebpf)?;
+    ensure!(
+        abandoned_after == abandoned_before + 2,
+        "abandoned in-flight calls went {abandoned_before} -> {abandoned_after}, want +2"
+    );
     drop(exit_link);
     Ok(())
 }

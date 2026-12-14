@@ -519,6 +519,7 @@ pub(super) fn read_mountinfo_pass<R: Read>(
 
     use std::ops::ControlFlow::Break;
     let mut chunk = vec![0; chunk_size.max(1)];
+    let mut interrupted = 0u32;
     loop {
         // Resume: scan the parked tail (bytes the fd already returned
         // past the cursor) and drain it before reading more. The stride
@@ -567,10 +568,26 @@ pub(super) fn read_mountinfo_pass<R: Read>(
         }
 
         let read = match reader.read(&mut chunk[..wanted]) {
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(read) => {
+                interrupted = 0;
+                read
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                // Past a hundred consecutive interrupts without
+                // progress the fd is hostile (or the storm will never
+                // end): fail the read instead of spinning past every
+                // budget, which an unbounded probe can never see.
+                interrupted += 1;
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return Err(format!("cannot read mount table: {error}"));
+                }
+                continue;
+            }
             Err(error) => return Err(format!("cannot read mount table: {error}")),
         };
+        // A lying reader reports more than it was offered: clamp to
+        // the request before the count sizes any slice or charge.
+        let read = read.min(wanted);
         budget.record_io(read);
         if read == 0 {
             if let Some(reason) = deadline(budget) {
@@ -831,6 +848,9 @@ pub(super) fn read_maps_bytes_with_buffers<
             break;
         }
         let read = reader.read(&mut chunk[..allowed])?;
+        // A lying reader reports more than it was offered: clamp to
+        // the request before the count sizes any slice or charge.
+        let read = read.min(allowed);
         #[cfg(test)]
         maps_read_test::returned(read);
         if read == 0 {

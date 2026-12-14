@@ -23,7 +23,7 @@ use crate::elf::{
     MAX_INTERPRETER_BYTES, SymbolFact, SymbolViewSpans, dynamic_symbol_views_agree,
     elf_header_layout, section_table_range, section0_location, table_bounds_from_header,
 };
-use crate::identity::MAX_CONSECUTIVE_INTERRUPTED_READS;
+use crate::io_capped::loop_read_capped_at;
 use object::elf;
 use std::os::unix::fs::MetadataExt as _;
 
@@ -144,31 +144,14 @@ fn half_at(bytes: &[u8], at: usize) -> Option<u64> {
 /// ends. Returns the bytes actually moved.
 fn loop_pread(
     reader: &mut impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
-    mut buf: &mut [u8],
-    mut offset: u64,
+    buf: &mut [u8],
+    offset: u64,
 ) -> Result<usize, String> {
-    let mut done = 0usize;
-    let mut interrupted = 0u32;
-    while !buf.is_empty() {
-        match reader(buf, offset) {
-            Ok(0) => break,
-            Ok(read) => {
-                interrupted = 0;
-                done += read;
-                let (_, rest) = buf.split_at_mut(read.min(buf.len()));
-                buf = rest;
-                offset = offset.saturating_add(read as u64);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                interrupted += 1;
-                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                    return Err(format!("read failed: {error}"));
-                }
-            }
-            Err(error) => return Err(format!("read failed: {error}")),
-        }
+    let (done, error) = loop_read_capped_at(buf, offset, &mut *reader);
+    match error {
+        None => Ok(done),
+        Some(error) => Err(format!("read failed: {error}")),
     }
-    Ok(done)
 }
 
 /// Fetch one capped range: at most `cap` bytes from `offset`, with
@@ -1152,33 +1135,33 @@ pub(crate) fn fetch_ranged_elf_with_agreement(
         reader.borrow_mut()(file, bytes, offset)
     })?;
     let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
-        let len = len.min(64);
-        let mut bytes = vec![0u8; len];
-        let mut done = 0usize;
-        let mut interrupted = 0u32;
-        while done < len {
-            match reader.borrow_mut()(file, &mut bytes[done..], offset.saturating_add(done as u64))
-            {
-                Ok(0) => break,
-                Ok(read) => {
-                    interrupted = 0;
-                    done = done.saturating_add(read.min(len - done));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                    interrupted += 1;
-                    if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                        let _ = error;
-                        return None;
-                    }
-                }
-                Err(_) => return None,
-            }
-        }
-        bytes.truncate(done);
-        Some(bytes)
+        agreement_probe_at(file, offset, len, &reader)
     };
     let agree = ranged_dynamic_agreement(&ranged, &read_at);
     Ok((ranged, agree))
+}
+
+/// One agreement hash read: at most 64 bytes through the shared
+/// capped loop, so a hostile reader fails the probe instead of
+/// spinning the agreement. Short reads truncate; any error doubts.
+fn agreement_probe_at(
+    file: &std::fs::File,
+    offset: u64,
+    len: usize,
+    reader: &std::cell::RefCell<
+        impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    >,
+) -> Option<Vec<u8>> {
+    let len = len.min(64);
+    let mut bytes = vec![0u8; len];
+    let (done, error) = loop_read_capped_at(&mut bytes, offset, |slot, at| {
+        reader.borrow_mut()(file, slot, at)
+    });
+    if error.is_some() {
+        return None;
+    }
+    bytes.truncate(done);
+    Some(bytes)
 }
 
 #[cfg(test)]
@@ -1506,18 +1489,95 @@ mod tests {
     }
 
     #[test]
-    fn ranged_fetch_fails_a_permanently_interrupted_reader() {
+    fn ranged_fetch_fails_a_hundred_first_consecutive_interrupts() {
+        // Valid bytes wait behind the storm: without the budget the
+        // fetch reads through and succeeds, so a removed counter
+        // fails here instead of hanging.
         let file = std::fs::File::open("/bin/true").unwrap();
-        let error = fetch_ranged_elf(&file, |_, _, _| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                "hostile",
-            ))
+        let mut faults = 101u32;
+        let error = fetch_ranged_elf(&file, |file, bytes, offset| {
+            if faults > 0 {
+                faults -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            file.read_at(bytes, offset)
         })
         .unwrap_err();
         assert!(
             error.contains("read failed"),
             "a hundred consecutive interrupts fail the fetch: {error}"
+        );
+    }
+
+    #[test]
+    fn loop_pread_pin_is_a_hundred_first_consecutive_interrupts() {
+        let mut faults = 101u32;
+        let mut reader = |bytes: &mut [u8], _: u64| {
+            if faults > 0 {
+                faults -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            bytes.fill(0xA5);
+            Ok(bytes.len())
+        };
+        let error = loop_pread(&mut reader, &mut [0u8; 8], 0).unwrap_err();
+        assert!(error.contains("read failed"), "the pin names it: {error}");
+        // A hundred storms still read.
+        let mut faults = 100u32;
+        let mut reader = |bytes: &mut [u8], _: u64| {
+            if faults > 0 {
+                faults -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            bytes.fill(0xA5);
+            Ok(bytes.len())
+        };
+        assert_eq!(loop_pread(&mut reader, &mut [0u8; 8], 0).unwrap(), 8);
+    }
+
+    #[test]
+    fn agreement_probe_pin_is_a_hundred_first_consecutive_interrupts() {
+        use std::cell::RefCell;
+        let file = std::fs::File::open("/bin/true").unwrap();
+        let mut faults = 101u32;
+        let reader = RefCell::new(|file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+            if faults > 0 {
+                faults -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            file.read_at(bytes, offset)
+        });
+        assert!(
+            agreement_probe_at(&file, 0, 16, &reader).is_none(),
+            "the 101st consecutive interrupt doubts the probe"
+        );
+        // A hundred storms still probe.
+        let mut faults = 100u32;
+        let reader = RefCell::new(|file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+            if faults > 0 {
+                faults -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            file.read_at(bytes, offset)
+        });
+        assert!(
+            agreement_probe_at(&file, 0, 16, &reader).is_some(),
+            "a hundred interrupts still probe"
         );
     }
 

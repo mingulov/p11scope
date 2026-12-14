@@ -8,9 +8,8 @@
 use std::ops::Range;
 use std::os::unix::fs::FileExt as _;
 
-use crate::identity::{
-    MAX_CONSECUTIVE_INTERRUPTED_READS, read_object_bytes, read_object_bytes_with,
-};
+use crate::identity::{read_object_bytes, read_object_bytes_with};
+use crate::io_capped::loop_read_capped_at;
 use crate::ranged::{
     fetch_ranged_elf_with_agreement, ranged_export_walk, ranged_exports_authoritative,
 };
@@ -687,31 +686,14 @@ pub fn read_table_bounds_with(
     // probe takes any reader). Returns the bytes read.
     fn loop_read(
         reader: &mut impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
-        mut buf: &mut [u8],
-        mut offset: u64,
+        buf: &mut [u8],
+        offset: u64,
     ) -> Result<usize, String> {
-        let mut done = 0usize;
-        let mut interrupted = 0u32;
-        while !buf.is_empty() {
-            match reader(buf, offset) {
-                Ok(0) => break,
-                Ok(read) => {
-                    interrupted = 0;
-                    done += read;
-                    let (_, rest) = buf.split_at_mut(read);
-                    buf = rest;
-                    offset = offset.saturating_add(read as u64);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                    interrupted += 1;
-                    if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                        return Err(format!("read failed: {error}"));
-                    }
-                }
-                Err(error) => return Err(format!("read failed: {error}")),
-            }
+        let (done, error) = loop_read_capped_at(buf, offset, &mut *reader);
+        match error {
+            None => Ok(done),
+            Some(error) => Err(format!("read failed: {error}")),
         }
-        Ok(done)
     }
     let mut header = [0u8; 64];
     let len = match loop_read(&mut reader, &mut header, 0) {
@@ -749,29 +731,18 @@ pub fn read_table_bounds_with(
         return (Ok(bounds), moved);
     };
     let mut table = vec![0u8; bytes];
-    let mut at = 0usize;
-    let mut interrupted = 0u32;
-    while at < bytes {
-        let Some(at_offset) = offset.checked_add(at as u64) else {
-            return (Err("section-table offset overflows u64".to_string()), moved);
-        };
-        match reader(&mut table[at..], at_offset) {
-            Ok(0) => return (Ok(bounds), moved),
-            Ok(read) => {
-                interrupted = 0;
-                moved += read as u64;
-                at += read;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                interrupted += 1;
-                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                    return (Err(format!("read failed: {error}")), moved);
-                }
-            }
-            Err(error) => return (Err(format!("read failed: {error}")), moved),
-        }
+    // The span end stays checked: a lying table whose end overflows
+    // u64 refuses before any read instead of wrapping to a wrong
+    // file offset.
+    if offset.checked_add(bytes as u64).is_none() {
+        return (Err("section-table offset overflows u64".to_string()), moved);
     }
-    if at != bytes {
+    let (read, error) = loop_read_capped_at(&mut table, offset, &mut reader);
+    moved += read as u64;
+    if let Some(error) = error {
+        return (Err(format!("read failed: {error}")), moved);
+    }
+    if read != bytes {
         return (Ok(bounds), moved);
     }
     let (dynsym, dynstr, dynamic) =
@@ -1539,30 +1510,9 @@ fn raw_scan_spans_within_prefix(prefix: &[u8]) -> bool {
 /// corrupt files still refuse with their gate reasons, never with
 /// the retention decline.
 fn raw_scan_tables_past_retention(file: &std::fs::File, retention: u64) -> bool {
-    fn loop_read(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> Option<usize> {
-        let mut done = 0usize;
-        let mut interrupted = 0u32;
-        while !buf.is_empty() {
-            match file.read_at(buf, offset) {
-                Ok(0) => break,
-                Ok(read) => {
-                    interrupted = 0;
-                    done += read.min(buf.len());
-                    let (_, rest) = buf.split_at_mut(read.min(buf.len()));
-                    buf = rest;
-                    offset = offset.saturating_add(read as u64);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                    interrupted += 1;
-                    if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                        let _ = error;
-                        return None;
-                    }
-                }
-                Err(_) => return None,
-            }
-        }
-        Some(done)
+    fn loop_read(file: &std::fs::File, buf: &mut [u8], offset: u64) -> Option<usize> {
+        let (done, error) = loop_read_capped_at(buf, offset, |slot, at| file.read_at(slot, at));
+        if error.is_some() { None } else { Some(done) }
     }
     let mut header = [0u8; 64];
     if loop_read(file, &mut header, 0) != Some(64) {
@@ -2110,24 +2060,10 @@ pub fn read_raw_scan_facts_bounded_with_reader(
             }
             let mut names_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
                 let mut bytes = vec![0u8; len];
-                let mut done = 0usize;
-                let mut interrupted = 0u32;
-                while done < len {
-                    match file.read_at(&mut bytes[done..], offset.saturating_add(done as u64)) {
-                        Ok(0) => break,
-                        Ok(read) => {
-                            interrupted = 0;
-                            done = done.saturating_add(read.min(len - done));
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                            interrupted += 1;
-                            if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                                let _ = error;
-                                return None;
-                            }
-                        }
-                        Err(_) => return None,
-                    }
+                let (done, error) =
+                    loop_read_capped_at(&mut bytes, offset, |slot, at| file.read_at(slot, at));
+                if error.is_some() {
+                    return None;
                 }
                 bytes.truncate(done);
                 Some(bytes)

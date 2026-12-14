@@ -31,6 +31,8 @@ use crate::elf::{
     function_starts_in_object, read_table_bounds_with, validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
+use crate::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS;
+#[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
 #[cfg(feature = "identify")]
 use crate::ranged::{
@@ -705,14 +707,6 @@ fn finish_with_scattered(
 pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String> {
     read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))
 }
-
-/// Bound on consecutive interrupted reads without progress: 100.
-/// Transient signals interrupt a handful of calls; a reader that
-/// reports `Interrupted` a hundred times running — a hostile reader
-/// or a signal storm — fails the read instead of spinning forever.
-/// Every positional read loop in the crate honors it.
-#[cfg(feature = "identify")]
-pub(crate) const MAX_CONSECUTIVE_INTERRUPTED_READS: u32 = 100;
 
 /// Backstop on the whole-object retention below: 1 GiB. The
 /// retention loop itself refuses past `cap + 1`, so a reader that

@@ -575,14 +575,24 @@ fn export_charge_never_exceeds_mapped_length() {
 
 #[test]
 fn hostile_readers_yield_errors_not_panics() {
+    use std::cell::Cell;
+    use std::os::unix::fs::FileExt as _;
     let dir = workdir("reader");
     let seed = build_seed(&dir);
+    // Valid bytes wait behind each storm: without the budget the
+    // reads succeed, so a removed counter fails here instead of
+    // hanging.
     let file = open_of(&dir, &seed);
-    let error = ElfSnapshot::read_with_reader(&file, |_, _, _| {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Interrupted,
-            "hostile",
-        ))
+    let faults = Cell::new(101);
+    let error = ElfSnapshot::read_with_reader(&file, |file, bytes, offset| {
+        if faults.get() > 0 {
+            faults.set(faults.get() - 1);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "hostile",
+            ));
+        }
+        file.read_at(bytes, offset)
     })
     .unwrap_err();
     assert!(error.contains("read failed"), "unexpected error: {error}");
@@ -597,17 +607,22 @@ fn hostile_readers_yield_errors_not_panics() {
     }) {
         assert_facts_in_range(&snapshot, &vec![0u8; seed.len()], "zero reader");
     }
-    // The capped path fails a permanently-interrupted reader too:
+    // The capped path fails a storm with valid bytes behind it too:
     // a hundred consecutive interrupts without progress is a hostile
     // reader, not a signal storm — never a spin.
     let file = open_of(&dir, &seed);
+    let faults = Cell::new(101);
     let error = ElfSnapshot::read_capped_with_reader(
         &file,
-        |_, _, _| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                "hostile",
-            ))
+        |file, bytes, offset| {
+            if faults.get() > 0 {
+                faults.set(faults.get() - 1);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            file.read_at(bytes, offset)
         },
         u64::MAX - 1,
     )

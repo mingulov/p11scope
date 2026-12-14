@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/scan.rs
 
+mod mountinfo_interrupt;
 mod resume_matrix;
 
 use super::super::engine::tests::ParkedSleep;

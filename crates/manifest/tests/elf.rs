@@ -2673,6 +2673,72 @@ fn bounds_probe_loops_interrupted_and_short_reads() {
 }
 
 #[test]
+fn bounds_probe_pin_is_a_hundred_first_consecutive_interrupts() {
+    use std::cell::Cell;
+    let d = tmp("elf-probe-eintr-pin");
+    let provider = cc_so(&d, "provider", provider_source());
+    let bytes = std::fs::read(&provider).unwrap();
+    let shoff = le_u64(&bytes, 0x28);
+
+    // A hundred first interrupts on the header, then bytes: the
+    // header loop fails instead of spinning. Without the budget the
+    // probe reads through and succeeds, so a removed counter fails
+    // here instead of hanging.
+    let header_faults = Cell::new(101);
+    let reader = scripted_probe_reader(
+        &bytes,
+        |offset, _| {
+            if offset == 0 && header_faults.get() > 0 {
+                header_faults.set(header_faults.get() - 1);
+                return Some(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "EINTR",
+                ));
+            }
+            None
+        },
+        0,
+        false,
+    );
+    let (result, _) = read_table_bounds_with(reader, bytes.len() as u64);
+    let error = result.expect_err("101 header interrupts must fail");
+    assert!(error.contains("read failed"), "the pin names it: {error}");
+    assert_eq!(
+        header_faults.get(),
+        0,
+        "the whole storm went through the header loop"
+    );
+
+    // The same storm on the section-table loop, isolated by request
+    // size: header and section-zero reads ask for 64 bytes, the
+    // table loop asks for the whole table.
+    let table_faults = Cell::new(101);
+    let reader = scripted_probe_reader(
+        &bytes,
+        |offset, len| {
+            if offset >= shoff && len > 64 && table_faults.get() > 0 {
+                table_faults.set(table_faults.get() - 1);
+                return Some(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "EINTR",
+                ));
+            }
+            None
+        },
+        0,
+        false,
+    );
+    let (result, _) = read_table_bounds_with(reader, bytes.len() as u64);
+    let error = result.expect_err("101 table interrupts must fail");
+    assert!(error.contains("read failed"), "the pin names it: {error}");
+    assert_eq!(
+        table_faults.get(),
+        0,
+        "the whole storm went through the table loop"
+    );
+}
+
+#[test]
 fn bounds_probe_refuses_an_overflowing_section_table_offset() {
     let d = tmp("elf-probe-overflow");
     let path = d.join("overflow.so");

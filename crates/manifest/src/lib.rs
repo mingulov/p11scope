@@ -7,6 +7,7 @@
 #[cfg(feature = "identify")]
 pub mod elf;
 pub mod identity;
+pub mod io_capped;
 pub mod manifest;
 #[cfg(feature = "identify")]
 pub mod maps;

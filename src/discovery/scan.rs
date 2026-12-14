@@ -34,6 +34,7 @@ use crate::process::{
 };
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use p11scope_manifest::identity::{InspectedObject, open_object};
+use p11scope_manifest::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS;
 use p11scope_manifest::maps::{
     Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved, parse_maps,
 };

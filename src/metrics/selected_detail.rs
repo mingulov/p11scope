@@ -39,7 +39,8 @@
 //! charge drop with the source.
 
 use super::counter_collector::{
-    CounterCollector, CounterDeltas, CounterLimits, CounterObservation, CounterRead, ReadStage,
+    COUNTER_LOSS_CELLS, CounterCollector, CounterDeltas, CounterLimits, CounterObservation,
+    CounterRead, ReadStage, counter_loss_cells,
 };
 use crate::attach::Session;
 use crate::attach::capture::NativeDomainId;
@@ -655,9 +656,11 @@ pub(super) fn accept_before_bracket(
                 return Err(SelectedDetailRefusal::BroadPlanTopology);
             }
         };
-        if bracket_signal_defect(view).is_some() {
+        if bracket_health_defect(view).is_some() {
             // Same-generation unhealthy signals: latch the sticky loss
-            // with the seq untouched.
+            // with the seq untouched. Cumulative kernel loss opens
+            // cleanly: the before read starts the interval, so its
+            // counts are the baseline, never a defect.
             let _ = brackets.collector.observe(Ok(read));
             return Err(SelectedDetailRefusal::BroadPlanTopology);
         }
@@ -713,13 +716,23 @@ pub(super) fn accept_after_bracket(
             return AfterBracketAcceptance::Unavailable;
         }
     };
-    if let Some(reason) = after_bracket_mismatch(&read, mode, generation, broad_plan) {
+    // The before vector is the installed baseline's loss cells; with no
+    // baseline the interval is empty, so the read's own cells compare
+    // cleanly instead of defecting on cumulative counts.
+    let before = brackets
+        .collector
+        .current()
+        .map(|current| counter_loss_cells(&current.view().kernel))
+        .unwrap_or_else(|| counter_loss_cells(&read.view().kernel));
+    if let Some(reason) = after_bracket_mismatch(&read, mode, generation, broad_plan, &before) {
         // Same-generation genuine loss evidence latches the sticky
         // state with the seq untouched; anything else discloses
         // without observing.
         let view = read.view();
         if view.generation == generation
-            && (view.rows.is_err() || bracket_signal_defect(view).is_some())
+            && (view.rows.is_err()
+                || bracket_health_defect(view).is_some()
+                || bracket_loss_mismatch(&before, view).is_some())
         {
             let _ = brackets.collector.observe(Ok(read));
         }
@@ -1070,33 +1083,29 @@ pub(crate) fn verify_reserve_inputs(
 /// the before bracket refuses on any of them. The session path
 /// observes through the collector itself, which rejects these same
 /// reads; this is the shared read-intrinsic half both paths enforce.
-fn bracket_signal_defect(
+/// A saturated or contended producer is no bracket: health fails
+/// the read at reserve and at close alike.
+fn bracket_health_defect(
     view: super::counter_collector::CounterReadView<'_>,
 ) -> Option<&'static str> {
     if view.health.saturated || view.health.contended {
         return Some("health");
     }
-    // Exactly the evidence list the collector's validation rejects on
-    // (counter_collector.rs): any nonzero count fails the read.
-    let kernel = &view.kernel;
-    if [
-        kernel.ring_loss,
-        kernel.start_insert_failures,
-        kernel.unmatched_returns,
-        kernel.rv_update_failures,
-        kernel.cgroup_scope_failures,
-        kernel.semantic_capture_failures,
-        kernel.template_tail_failures,
-        kernel.unregistered_mechanisms,
-        kernel.abi_refusals,
-        kernel.control.owner_poison,
-        kernel.control.owner_admission_failures,
-        kernel.control.identity_unavailable,
-        kernel.control.root_failures,
-    ]
-    .into_iter()
-    .any(|count| count != 0)
-    {
+    None
+}
+
+/// Kernel loss is an interval property, never a cumulative one: the
+/// after read defects only when its loss cells differ from the before
+/// vector. Unchanged cumulative counts — however large — bracket
+/// cleanly, because no loss happened inside the window. The before
+/// vector comes from the bracket collector's installed baseline on
+/// the collecting path, or from the injected [`CloseBracket`] on the
+/// banks-level seam.
+fn bracket_loss_mismatch(
+    before: &[u64; COUNTER_LOSS_CELLS],
+    view: super::counter_collector::CounterReadView<'_>,
+) -> Option<&'static str> {
+    if counter_loss_cells(&view.kernel) != *before {
         return Some("kernel");
     }
     None
@@ -1124,9 +1133,12 @@ fn bracket_rows_match_plan(
 }
 
 /// The shared before-bracket check: the offered read must be an
-/// accepted read of this broad capture (generation, health, kernel
-/// evidence, rows and plan all agree). A failed, foreign or unhealthy
-/// read refuses; reserve never opens on an unbracketed mark.
+/// accepted read of this broad capture (generation, health, rows and
+/// plan all agree). A failed, foreign or unhealthy read refuses;
+/// reserve never opens on an unbracketed mark. Kernel loss cells are
+/// not checked here: the before read opens the interval, so its
+/// cumulative counts are the baseline the after bracket compares
+/// against, never a defect by themselves.
 pub(super) fn verify_before_bracket(
     before_read: &CounterRead,
     facts_generation: NonZeroU64,
@@ -1142,8 +1154,10 @@ pub(super) fn verify_before_bracket(
     let rows = view
         .rows
         .map_err(|_| SelectedDetailRefusal::BroadPlanTopology)?;
-    // A read the collector would reject is no bracket either.
-    if bracket_signal_defect(view).is_some() {
+    // An unhealthy read is no bracket either. Cumulative kernel loss
+    // opens cleanly: no interval elapsed yet, so there is nothing to
+    // compare it against.
+    if bracket_health_defect(view).is_some() {
         return Err(SelectedDetailRefusal::BroadPlanTopology);
     }
     if !bracket_rows_match_plan(rows, broad_plan) {
@@ -1331,20 +1345,29 @@ impl NativeActivationSource for GatedActivationSource {
 /// failed-acquisition boundary: the last accepted seq brackets the
 /// close but must never masquerade as a fresh after-read. The read
 /// stays metrics-private (`CounterRead` is a collector type): only
-/// metrics code builds brackets, from live or injected reads.
+/// metrics code builds brackets, from live or injected reads. `before`
+/// is the before read's loss vector: kernel loss compares the after
+/// read's cells against it, so unchanged cumulative counts match.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CloseBracket<'a> {
     seq_after: u64,
     mode: CounterMode,
     read: Option<&'a CounterRead>,
+    before: [u64; COUNTER_LOSS_CELLS],
 }
 
 impl<'a> CloseBracket<'a> {
-    pub(super) fn new(seq_after: u64, mode: CounterMode, read: Option<&'a CounterRead>) -> Self {
+    pub(super) fn new(
+        seq_after: u64,
+        mode: CounterMode,
+        read: Option<&'a CounterRead>,
+        before: [u64; COUNTER_LOSS_CELLS],
+    ) -> Self {
         Self {
             seq_after,
             mode,
             read,
+            before,
         }
     }
 }
@@ -1539,13 +1562,16 @@ pub(super) fn close_detail_window_on_banks_collecting(
 }
 
 /// The first defect of an offered after read, if any (generation,
-/// mode, failed rows, unhealthy signals, foreign rows), shared by the
-/// banks-level verdict and the session path's acceptance.
+/// mode, failed rows, unhealthy signals, interval loss, foreign
+/// rows), shared by the banks-level verdict and the session path's
+/// acceptance. Kernel loss compares the after read's cells against
+/// the before vector: unchanged cumulative counts match.
 fn after_bracket_mismatch(
     read: &CounterRead,
     mode: CounterMode,
     generation: NonZeroU64,
     broad_plan: &AttachPlan,
+    before: &[u64; COUNTER_LOSS_CELLS],
 ) -> Option<&'static str> {
     let view = read.view();
     if view.generation != generation {
@@ -1558,7 +1584,10 @@ fn after_bracket_mismatch(
         Ok(rows) => rows,
         Err(_) => return Some("read_failed"),
     };
-    if let Some(reason) = bracket_signal_defect(view) {
+    if let Some(reason) = bracket_health_defect(view) {
+        return Some(reason);
+    }
+    if let Some(reason) = bracket_loss_mismatch(before, view) {
         return Some(reason);
     }
     if !bracket_rows_match_plan(rows, broad_plan) {
@@ -1569,7 +1598,7 @@ fn after_bracket_mismatch(
 
 /// The shared after-bracket verdict both close paths report: the
 /// offered read must be fresh for this broad (generation, rows, mode,
-/// health and kernel evidence all agree) for
+/// health and interval loss all agree) for
 /// [`CloseBracketVerdict::Matched`]; no offered read is
 /// [`CloseBracketVerdict::AfterUnavailable`]; anything else names its
 /// first mismatch.
@@ -1581,7 +1610,7 @@ pub(super) fn verify_after_bracket(
     let Some(read) = bracket.read else {
         return CloseBracketVerdict::AfterUnavailable;
     };
-    match after_bracket_mismatch(read, bracket.mode, generation, broad_plan) {
+    match after_bracket_mismatch(read, bracket.mode, generation, broad_plan, &bracket.before) {
         None => CloseBracketVerdict::Matched,
         Some(reason) => CloseBracketVerdict::Mismatched(reason),
     }
@@ -1888,7 +1917,8 @@ mod tests {
 
     /// [`scripted_read`] with explicit producer/kernel signals: the rows
     /// stay valid while the health/kernel evidence varies, so bracket
-    /// twins offer reads the collector would reject for their signals.
+    /// twins offer reads with producer loss or cumulative kernel loss
+    /// signals.
     #[allow(clippy::too_many_arguments)] // Test seam mirroring scripted_read plus the two signal inputs.
     fn scripted_read_with_signals(
         pool: &SemanticResourcePool,
@@ -2823,7 +2853,12 @@ mod tests {
             &counts_for(&scene.plan, 13, 15),
             window_of(60, 70),
         );
-        let bracket = CloseBracket::new(seq, CounterMode::Counts, Some(&bracket_after));
+        let bracket = CloseBracket::new(
+            seq,
+            CounterMode::Counts,
+            Some(&bracket_after),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let charged_before_close = scene.pool.snapshot().charged_bytes;
         let report = close_detail_window_on_banks(
             active,
@@ -3128,7 +3163,12 @@ mod tests {
                 &counts_for(&scene.plan, 11, 12),
                 window_of(40, 50),
             );
-            let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&after));
+            let bracket = CloseBracket::new(
+                SEQ_AFTER,
+                CounterMode::Counts,
+                Some(&after),
+                [0; COUNTER_LOSS_CELLS],
+            );
             let report = close_detail_window_on_banks(
                 window,
                 &scene.banks,
@@ -3414,7 +3454,8 @@ mod tests {
         // seq with NO fresh read. The lineage delivers with the live
         // after-mark, but the bracket is explicitly unavailable — the
         // last accepted read never masquerades as fresh.
-        let unavailable = CloseBracket::new(seq, CounterMode::Counts, None);
+        let unavailable =
+            CloseBracket::new(seq, CounterMode::Counts, None, [0; COUNTER_LOSS_CELLS]);
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,
@@ -3560,7 +3601,12 @@ mod tests {
             &held_returned,
             window_of(20, 30),
         );
-        let bracket = CloseBracket::new(2, CounterMode::Counts, Some(&bracket_after));
+        let bracket = CloseBracket::new(
+            2,
+            CounterMode::Counts,
+            Some(&bracket_after),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             active,
             &scene.banks,
@@ -3706,7 +3752,12 @@ mod tests {
             &shared,
             window_of(40, 50),
         );
-        let bracket = CloseBracket::new(SEQ_BEFORE + 1, CounterMode::Counts, Some(&bracket_after));
+        let bracket = CloseBracket::new(
+            SEQ_BEFORE + 1,
+            CounterMode::Counts,
+            Some(&bracket_after),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,
@@ -3780,7 +3831,8 @@ mod tests {
                 &counts_for(&scene.plan, 11, 12),
                 window_of(40, 50),
             );
-            let bracket = CloseBracket::new(SEQ_AFTER, make_mode, Some(&wrong));
+            let bracket =
+                CloseBracket::new(SEQ_AFTER, make_mode, Some(&wrong), [0; COUNTER_LOSS_CELLS]);
             let report = close_detail_window_on_banks(
                 window,
                 &scene.banks,
@@ -3882,7 +3934,12 @@ mod tests {
             &counts_for(&foreign_plan, 11, 12),
             window_of(40, 50),
         );
-        let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&foreign));
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&foreign),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,
@@ -3929,7 +3986,12 @@ mod tests {
             storage,
         )
         .expect("failed read packs");
-        let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&failed));
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&failed),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,
@@ -4173,7 +4235,12 @@ mod tests {
             &counts_for(&scene.plan, 9, 9),
             window_of(30, 40),
         );
-        let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&after));
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&after),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,
@@ -4335,7 +4402,12 @@ mod tests {
             &counts_for(&scene.plan, 11, 12),
             window_of(40, 50),
         );
-        let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&after));
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&after),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             active,
             &scene.banks,
@@ -4735,7 +4807,12 @@ mod tests {
             &counts_for(&scene.plan, 11, 12),
             window_of(40, 50),
         );
-        let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&after));
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&after),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,
@@ -4757,9 +4834,10 @@ mod tests {
 
     #[test]
     fn selected_detail_before_bracket_refuses_unhealthy_acquisitions() {
-        // A bracketing read the collector would reject — saturated or
-        // contended producer, nonzero kernel loss — must refuse reserve,
-        // never open a window on it.
+        // A bracketing read with a saturated or contended producer must
+        // refuse reserve, never open a window on it. Cumulative kernel
+        // loss opens cleanly: the before read starts the interval, so
+        // its counts are the baseline, never a defect.
         let pool = test_pool();
         let scene = stage_two_providers(pool);
         let convert_a = convert_for(&scene.plan, scene.id_a);
@@ -4772,29 +4850,19 @@ mod tests {
             0xE9E,
         );
         let base = counts_for(&scene.plan, 8, 9);
-        for (label, health, kernel) in [
+        for (label, health) in [
             (
                 "saturated",
                 CounterHealth {
                     saturated: true,
                     contended: false,
                 },
-                KernelEvidence::default(),
             ),
             (
                 "contended",
                 CounterHealth {
                     saturated: false,
                     contended: true,
-                },
-                KernelEvidence::default(),
-            ),
-            (
-                "kernel-loss",
-                CounterHealth::default(),
-                KernelEvidence {
-                    ring_loss: 1,
-                    ..Default::default()
                 },
             ),
         ] {
@@ -4807,7 +4875,7 @@ mod tests {
                 &base,
                 window_of(30, 40),
                 health,
-                kernel,
+                KernelEvidence::default(),
             );
             assert_eq!(
                 reserve_detail_window_on_banks(
@@ -4831,6 +4899,72 @@ mod tests {
                 "case {label}: a refused reserve places nothing"
             );
         }
+        // A bank-faulted read (failed rows) is no bracket either.
+        let custody = DetailWindowCustody::new();
+        let storage =
+            ReadReservation::reserve(4, 0, &scene.pool.reserver()).expect("failed read reserves");
+        let failed = CounterRead::new(
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            CounterMode::Counts,
+            window_of(30, 40),
+            Err(CounterIssue::BankRouting),
+            CounterHealth::default(),
+            KernelEvidence::default(),
+            storage,
+        )
+        .expect("failed read packs");
+        assert_eq!(
+            reserve_detail_window_on_banks(
+                &scene.banks,
+                broad_facts(BROAD_GENERATION, false),
+                &scene.plan,
+                &scene.objects,
+                &proved.request,
+                &proved.bundle,
+                &failed,
+                SEQ_BEFORE,
+                &scene.pool.reserver(),
+                &custody,
+            )
+            .unwrap_err(),
+            SelectedDetailRefusal::BroadPlanTopology,
+            "bank-faulted rows refuse reserve"
+        );
+        assert!(!custody.is_occupied(), "a refused reserve places nothing");
+        // Cumulative kernel loss opens: the before read's counts start
+        // the interval the after bracket compares against.
+        let custody = DetailWindowCustody::new();
+        let read = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            CounterMode::Counts,
+            &base,
+            window_of(30, 40),
+            CounterHealth::default(),
+            KernelEvidence {
+                ring_loss: 7,
+                start_insert_failures: 3,
+                ..Default::default()
+            },
+        );
+        reserve_detail_window_on_banks(
+            &scene.banks,
+            broad_facts(BROAD_GENERATION, false),
+            &scene.plan,
+            &scene.objects,
+            &proved.request,
+            &proved.bundle,
+            &read,
+            SEQ_BEFORE,
+            &scene.pool.reserver(),
+            &custody,
+        )
+        .expect("cumulative kernel loss opens a window");
+        assert!(
+            custody.is_occupied(),
+            "an accepted reserve places its reservation"
+        );
     }
 
     #[test]
@@ -4903,7 +5037,12 @@ mod tests {
                 health,
                 kernel,
             );
-            let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&after));
+            let bracket = CloseBracket::new(
+                SEQ_AFTER,
+                CounterMode::Counts,
+                Some(&after),
+                [0; COUNTER_LOSS_CELLS],
+            );
             let report = close_detail_window_on_banks(
                 window,
                 &scene.banks,
@@ -4923,6 +5062,89 @@ mod tests {
                 "case {label}: the close still delivers its true seqs"
             );
         }
+    }
+
+    #[test]
+    fn selected_detail_after_bracket_matches_unchanged_cumulative_loss() {
+        // Unchanged cumulative counts bracket cleanly: the after read's
+        // loss cells equal the before vector, so no loss happened
+        // inside the window, however large the counts.
+        let pool = test_pool();
+        let scene = stage_two_providers(pool);
+        let convert_a = convert_for(&scene.plan, scene.id_a);
+        let proved = promotion_scene(
+            convert_a.clone(),
+            scene.objects.clone(),
+            scene.id_a,
+            Some(0x80),
+            0xC00,
+            0xE9E,
+        );
+        let custody = DetailWindowCustody::new();
+        let kernel = KernelEvidence {
+            ring_loss: 7,
+            start_insert_failures: 3,
+            ..Default::default()
+        };
+        let before = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 8, 9),
+            window_of(30, 40),
+            CounterHealth::default(),
+            kernel,
+        );
+        reserve_detail_window_on_banks(
+            &scene.banks,
+            broad_facts(BROAD_GENERATION, false),
+            &scene.plan,
+            &scene.objects,
+            &proved.request,
+            &proved.bundle,
+            &before,
+            SEQ_BEFORE,
+            &scene.pool.reserver(),
+            &custody,
+        )
+        .expect("cumulative before opens");
+        let reservation = custody.take_reserved().expect("placed");
+        let window = reservation.bind_generation(DETAIL_GENERATION);
+        let after = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 11, 12),
+            window_of(40, 50),
+            CounterHealth::default(),
+            kernel,
+        );
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&after),
+            counter_loss_cells(&before.view().kernel),
+        );
+        let report = close_detail_window_on_banks(
+            window,
+            &scene.banks,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            &scene.plan,
+            &bracket,
+        )
+        .expect("close delivers its true marks");
+        assert_eq!(
+            report.bracket,
+            CloseBracketVerdict::Matched,
+            "unchanged cumulative loss matches"
+        );
+        assert_eq!(
+            (report.seq_before, report.seq_after),
+            (SEQ_BEFORE, SEQ_AFTER),
+            "the close still delivers its true seqs"
+        );
     }
 
     #[test]
@@ -5022,7 +5244,12 @@ mod tests {
             &counts_for(&scene.plan, 11, 12),
             window_of(40, 50),
         );
-        let bracket = CloseBracket::new(SEQ_AFTER, CounterMode::Counts, Some(&after));
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&after),
+            [0; COUNTER_LOSS_CELLS],
+        );
         let report = close_detail_window_on_banks(
             active,
             &scene.banks,
@@ -5919,6 +6146,306 @@ mod tests {
             render_aggregate_bracket(deltas, CounterMode::Counts, before.seq, after.seq);
         assert_eq!(aggregate["rows"][0]["entered"], serde_json::json!(10));
         assert!(aggregate.get("total").is_none());
+    }
+
+    #[test]
+    fn selected_detail_collecting_close_matches_identical_cumulative_loss() {
+        // Unchanged cumulative loss brackets cleanly on the collecting
+        // path: the before read opens with cumulative counts, the
+        // identical after read compares against the installed
+        // baseline's vector and matches, collecting the same rows.
+        let pool = test_pool();
+        let scene = stage_two_providers(pool);
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
+        let kernel = KernelEvidence {
+            ring_loss: 7,
+            start_insert_failures: 3,
+            ..Default::default()
+        };
+        let r0 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            window_of(10, 20),
+            CounterHealth::default(),
+            kernel,
+        );
+        let before = accept_before_bracket(&mut brackets, Ok(r0), &scene.plan, brgen, &mut seq)
+            .expect("cumulative before accepts");
+        assert_eq!((seq, before.seq), (1, 1));
+        let convert_a = convert_for(&scene.plan, scene.id_a);
+        let proved = promotion_scene(
+            convert_a,
+            scene.objects.clone(),
+            scene.id_a,
+            Some(0x80),
+            0xC00,
+            0xE9E,
+        );
+        let custody = DetailWindowCustody::new();
+        let before_read = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            window_of(10, 20),
+            CounterHealth::default(),
+            kernel,
+        );
+        reserve_detail_window_on_banks(
+            &scene.banks,
+            broad_facts(BROAD_GENERATION, false),
+            &scene.plan,
+            &scene.objects,
+            &proved.request,
+            &proved.bundle,
+            &before_read,
+            seq,
+            &scene.pool.reserver(),
+            &custody,
+        )
+        .expect("cumulative before reserves");
+        let reservation = custody.take_reserved().expect("placed");
+        let window = reservation.bind_generation(DETAIL_GENERATION);
+        let r1 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            window_of(20, 30),
+            CounterHealth::default(),
+            kernel,
+        );
+        let report = close_detail_window_on_banks_collecting(
+            window,
+            &scene.banks,
+            &scene.plan,
+            &mut brackets,
+            &mut seq,
+            Ok(r1),
+            CounterMode::Counts,
+            brgen,
+        )
+        .expect("close delivers its true marks");
+        assert_eq!(report.bracket, CloseBracketVerdict::Matched);
+        assert_eq!((report.seq_before, report.seq_after), (1, 2));
+        assert_eq!(seq, 2);
+        let after = report
+            .after_receipt
+            .expect("a matched close carries its after receipt");
+        assert_eq!(after.seq, 2);
+        let deltas = after
+            .deltas()
+            .expect("the identical interval carries zero deltas");
+        assert_eq!((deltas[0].entered, deltas[0].returned), (0, 0));
+        assert_eq!((deltas[3].entered, deltas[3].returned), (0, 0));
+    }
+
+    #[test]
+    fn selected_detail_collecting_close_discloses_grown_loss_without_receipt() {
+        // Grown loss cells disclose as a kernel mismatch with no
+        // receipt and the seq untouched: the after read's vector
+        // differs from the installed baseline's, so the interval is
+        // unusable — but the close still delivers its true marks.
+        let pool = test_pool();
+        let scene = stage_two_providers(pool);
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
+        let r0 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            window_of(10, 20),
+            CounterHealth::default(),
+            KernelEvidence {
+                ring_loss: 7,
+                start_insert_failures: 3,
+                ..Default::default()
+            },
+        );
+        accept_before_bracket(&mut brackets, Ok(r0), &scene.plan, brgen, &mut seq)
+            .expect("cumulative before accepts");
+        assert_eq!(seq, 1);
+        let convert_a = convert_for(&scene.plan, scene.id_a);
+        let proved = promotion_scene(
+            convert_a,
+            scene.objects.clone(),
+            scene.id_a,
+            Some(0x80),
+            0xC00,
+            0xE9E,
+        );
+        let custody = DetailWindowCustody::new();
+        let before_read = scripted_read(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            window_of(10, 20),
+        );
+        reserve_detail_window_on_banks(
+            &scene.banks,
+            broad_facts(BROAD_GENERATION, false),
+            &scene.plan,
+            &scene.objects,
+            &proved.request,
+            &proved.bundle,
+            &before_read,
+            seq,
+            &scene.pool.reserver(),
+            &custody,
+        )
+        .expect("proved request reserves");
+        let reservation = custody.take_reserved().expect("placed");
+        let window = reservation.bind_generation(DETAIL_GENERATION);
+        let r1 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 110, 110),
+            window_of(20, 30),
+            CounterHealth::default(),
+            KernelEvidence {
+                ring_loss: 7,
+                start_insert_failures: 4,
+                ..Default::default()
+            },
+        );
+        let report = close_detail_window_on_banks_collecting(
+            window,
+            &scene.banks,
+            &scene.plan,
+            &mut brackets,
+            &mut seq,
+            Ok(r1),
+            CounterMode::Counts,
+            brgen,
+        )
+        .expect("close delivers its true marks");
+        assert_eq!(
+            report.bracket,
+            CloseBracketVerdict::Mismatched("kernel"),
+            "grown loss names its mismatch"
+        );
+        assert!(
+            report.after_receipt.is_none(),
+            "a mismatched close carries no receipt"
+        );
+        assert_eq!(
+            (report.seq_before, report.seq_after),
+            (1, 1),
+            "the close still delivers its true seqs"
+        );
+        assert_eq!(seq, 1, "a mismatched after assigns no seq");
+    }
+
+    #[test]
+    fn selected_detail_collecting_close_keeps_exact_deltas_under_unchanged_loss() {
+        // Unchanged cumulative loss keeps the interval exact: the
+        // after read matches against the installed baseline's vector
+        // and the receipt carries the exact row deltas.
+        let pool = test_pool();
+        let scene = stage_two_providers(pool);
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
+        let kernel = KernelEvidence {
+            ring_loss: 7,
+            start_insert_failures: 3,
+            ..Default::default()
+        };
+        let r0 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            window_of(10, 20),
+            CounterHealth::default(),
+            kernel,
+        );
+        accept_before_bracket(&mut brackets, Ok(r0), &scene.plan, brgen, &mut seq)
+            .expect("cumulative before accepts");
+        let convert_a = convert_for(&scene.plan, scene.id_a);
+        let proved = promotion_scene(
+            convert_a,
+            scene.objects.clone(),
+            scene.id_a,
+            Some(0x80),
+            0xC00,
+            0xE9E,
+        );
+        let custody = DetailWindowCustody::new();
+        let before_read = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 100, 100),
+            window_of(10, 20),
+            CounterHealth::default(),
+            kernel,
+        );
+        reserve_detail_window_on_banks(
+            &scene.banks,
+            broad_facts(BROAD_GENERATION, false),
+            &scene.plan,
+            &scene.objects,
+            &proved.request,
+            &proved.bundle,
+            &before_read,
+            seq,
+            &scene.pool.reserver(),
+            &custody,
+        )
+        .expect("cumulative before reserves");
+        let reservation = custody.take_reserved().expect("placed");
+        let window = reservation.bind_generation(DETAIL_GENERATION);
+        let r1 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 110, 110),
+            window_of(20, 30),
+            CounterHealth::default(),
+            kernel,
+        );
+        let report = close_detail_window_on_banks_collecting(
+            window,
+            &scene.banks,
+            &scene.plan,
+            &mut brackets,
+            &mut seq,
+            Ok(r1),
+            CounterMode::Counts,
+            brgen,
+        )
+        .expect("close delivers its true marks");
+        assert_eq!(report.bracket, CloseBracketVerdict::Matched);
+        assert_eq!((report.seq_before, report.seq_after), (1, 2));
+        let after = report
+            .after_receipt
+            .expect("a matched close carries its after receipt");
+        let deltas = after
+            .deltas()
+            .expect("the 100->110 interval carries its deltas");
+        assert_eq!((deltas[0].entered, deltas[0].returned), (10, 10));
+        assert_eq!((deltas[3].entered, deltas[3].returned), (10, 10));
     }
 
     #[test]

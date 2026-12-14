@@ -19,12 +19,22 @@ Three legs run the same pkcs11-check selection against fresh SoftHSM tokens:
 It writes results.jsonl (four cells) and summary.txt, prints details, and
 exits 0 when every qualified row passes, 1 when a qualified check fails,
 2 on harness errors. PINs never appear in outputs.
+
+On a qualified failure it also keeps failure-records.json next to
+results.jsonl (the OUT dir is uploaded) and prints the same typed
+records to stdout: every mismatch and overcount violation in full
+(the one-line details truncate), the judged terminal verdict with
+its want pin, and the full divergent node lists. A pass removes a
+stale failure-records.json, so the file is present exactly when the
+last run failed a qualified row.
 """
 
 import argparse
 import json
 import sys
 from pathlib import Path
+
+FAILURE_RECORDS_FILENAME = "failure-records.json"
 
 PINNED_VERSION = "0.3.1"
 # Suffix of the known oracle-side misattribution node (docs/notes/phase4-oracle.md):
@@ -106,8 +116,12 @@ def unit_map(results):
     return units
 
 
-def compare_results(base_path, other_path, label):
-    """Compare two results.json files; return (ok, detail, info)."""
+def compare_result_parts(base_path, other_path, label):
+    """(problems, info): the full typed identical-results judgment.
+
+    compare_results renders the first problems into its one-line
+    detail; the failure records keep the whole list.
+    """
     base = load_json(base_path, f"{label} base results")
     other = load_json(other_path, f"{label} other results")
     problems = []
@@ -152,11 +166,23 @@ def compare_results(base_path, other_path, label):
         f"child_timeout base={base_summary.get('child_timeout')} "
         f"other={other_summary.get('child_timeout')} (informational)"
     )
-    # Problems first: main() shows only the first 200 chars of this detail,
-    # so the unit tuples (with their return codes) must lead, not trail the
-    # ~150-char info preamble.
-    detail = info if not problems else "; ".join(problems[:5]) + " | " + info
-    return not problems, detail
+    return problems, info
+
+
+def render_compare_detail(problems, info):
+    """One-line detail: problems first, then the info preamble.
+
+    main() shows only the first 200 chars of this detail, so the unit
+    tuples (with their return codes) must lead, not trail the
+    ~150-char info preamble.
+    """
+    return info if not problems else "; ".join(problems[:5]) + " | " + info
+
+
+def compare_results(base_path, other_path, label):
+    """Compare two results.json files; return (ok, detail)."""
+    problems, info = compare_result_parts(base_path, other_path, label)
+    return not problems, render_compare_detail(problems, info)
 
 
 def oracle_counts(report_path):
@@ -379,6 +405,12 @@ def subset_check(oracle, capture, rv_totals):
     return mismatches, call_recall, pair_recall, oracle_calls
 
 
+def mismatch_records(mismatches):
+    """Typed [{function, rv, want, got}] for subset mismatches, in order."""
+    return [{"function": fn, "rv": rv, "want": want, "got": got}
+            for (fn, rv), want, got in mismatches]
+
+
 # Expected terminal verdict per (mode, leg): (completeness,
 # verdict_detail, {gap class: sorted causes}, skipped rows). Smoke is
 # pinned from the pkcs11-check-smoke artifacts of privileged-tests
@@ -465,6 +497,97 @@ VERDICT_DETAIL_VALUES = frozenset({
 })
 
 
+def judged_terminal_records(observed):
+    """Typed terminal records the verdict judged, best-effort on malformed input.
+
+    Returns {"completeness", "verdict_detail", "gap_causes", "skipped",
+    "malformed"}: the shapes terminal_verdict_check compares, with
+    "malformed" naming the first malformed shape (None when the
+    record is verdict-comparable) and the affected slice None. Never
+    raises: a failure still keeps everything the gate saw.
+    """
+    records = {
+        "completeness": None,
+        "verdict_detail": None,
+        "gap_causes": {"observation": None, "attribution": None,
+                       "semantics": None},
+        "skipped": None,
+        "malformed": None,
+    }
+    evidence = observed.get("evidence")
+    if not isinstance(evidence, dict):
+        records["malformed"] = "evidence is not an object"
+        return records
+    records["completeness"] = evidence.get("completeness")
+    records["verdict_detail"] = evidence.get("verdict_detail")
+    classes = evidence.get("gap_classes")
+    if not isinstance(classes, dict):
+        records["malformed"] = "gap_classes is not an object"
+        return records
+    for name in ("observation", "attribution", "semantics"):
+        entry = classes.get(name)
+        if not isinstance(entry, dict) or not isinstance(
+                entry.get("causes"), list):
+            records["malformed"] = (
+                f"gap_classes.{name}.causes is not an array")
+            return records
+        causes = entry["causes"]
+        if any(not isinstance(item, str) for item in causes):
+            records["malformed"] = (
+                f"gap_classes.{name}.causes has a non-string cause")
+            return records
+        records["gap_causes"][name] = sorted(causes)
+    skipped = evidence.get("skipped")
+    if not isinstance(skipped, list):
+        records["malformed"] = "skipped is not an array"
+        return records
+    pairs = []
+    for row in skipped:
+        if not isinstance(row, dict):
+            records["malformed"] = "skipped row is not an object"
+            return records
+        name = row.get("name")
+        reason = row.get("reason")
+        if not isinstance(name, str) or not isinstance(reason, str):
+            records["malformed"] = "skipped row lacks string name/reason"
+            return records
+        pairs.append({"name": name, "reason": reason})
+    records["skipped"] = pairs
+    return records
+
+
+def terminal_want_records(mode, leg):
+    """Pinned terminal want-records, or None when UNVERIFIED.
+
+    Full-mode values are UNVERIFIED (see EXPECTED_TERMINAL_UNVERIFIED),
+    so full legs carry no want pin: the gate never compares them.
+    """
+    if mode in UNVERIFIED_MODES:
+        return None
+    want_complete, want_detail, want_causes, want_skipped = (
+        EXPECTED_TERMINAL[(mode, leg)])
+    return {
+        "completeness": want_complete,
+        "verdict_detail": want_detail,
+        "gap_causes": {
+            name: sorted(want_causes[name])
+            for name in ("observation", "attribution", "semantics")
+        },
+        "skipped": [{"name": name, "reason": reason}
+                    for name, reason in sorted(want_skipped)],
+    }
+
+
+def terminal_records(observed, mode, leg, ok, detail):
+    """Typed {"ok", "detail", "want", "got"} for a judged terminal verdict."""
+    return {
+        "ok": ok,
+        "detail": detail,
+        "want": terminal_want_records(mode, leg),
+        "got": judged_terminal_records(observed),
+    }
+
+
 def terminal_verdict_check(observed, mode, leg):
     """(ok, detail): the leg reads its pinned terminal verdict exactly.
 
@@ -477,38 +600,18 @@ def terminal_verdict_check(observed, mode, leg):
     mode. A drift in either direction (a new loss row or a silently
     healed PARTIAL) fails naming the field, as does an unproven
     exit-rescan row.
+
+    The judged shapes come from judged_terminal_records, the same
+    extraction the failure records keep, so the gate and the kept
+    records cannot skew.
     """
-    evidence = observed.get("evidence")
-    if not isinstance(evidence, dict):
-        return False, "evidence is not an object"
-    got_complete = evidence.get("completeness")
-    got_detail = evidence.get("verdict_detail")
-    classes = evidence.get("gap_classes")
-    if not isinstance(classes, dict):
-        return False, "gap_classes is not an object"
-    got_causes = {}
-    for name in ("observation", "attribution", "semantics"):
-        entry = classes.get(name)
-        if not isinstance(entry, dict) or not isinstance(
-                entry.get("causes"), list):
-            return False, f"gap_classes.{name}.causes is not an array"
-        causes = entry["causes"]
-        if any(not isinstance(item, str) for item in causes):
-            return False, (
-                f"gap_classes.{name}.causes has a non-string cause")
-        got_causes[name] = sorted(causes)
-    skipped = evidence.get("skipped")
-    if not isinstance(skipped, list):
-        return False, "skipped is not an array"
-    pairs = []
-    for row in skipped:
-        if not isinstance(row, dict):
-            return False, "skipped row is not an object"
-        name = row.get("name")
-        reason = row.get("reason")
-        if not isinstance(name, str) or not isinstance(reason, str):
-            return False, "skipped row lacks string name/reason"
-        pairs.append((name, reason))
+    records = judged_terminal_records(observed)
+    if records["malformed"] is not None:
+        return False, records["malformed"]
+    got_complete = records["completeness"]
+    got_detail = records["verdict_detail"]
+    got_causes = records["gap_causes"]
+    pairs = [(row["name"], row["reason"]) for row in records["skipped"]]
     if mode in UNVERIFIED_MODES:
         if got_complete not in COMPLETENESS_VALUES:
             return False, (
@@ -578,6 +681,80 @@ def zero_probe_blindness(observed):
     )
 
 
+def oracle_row_records(row, mode, floor=None):
+    """Typed failure records for one judged oracle row (subset + upper bound)."""
+    records = {
+        "oracle_calls": row["total"],
+        "oracle_pairs": len(row["oracle"]),
+        "traced_tests": row["traced"],
+        "excluded": row["excluded"],
+        "call_recall": row["recall"],
+        "pair_recall": row["pair_recall"],
+        "vacuous": row["mismatches"] is None,
+        "mismatches": mismatch_records(row["mismatches"] or []),
+        "overcount": row["overcount"],
+        "terminal": terminal_records(
+            row["observed"], mode, row["leg"],
+            row["verdict_ok"], row["verdict_detail"]),
+    }
+    if floor is not None:
+        records["floor"] = floor
+        records["slot_exhaustion"] = row["slot_exhaustion"]
+        records["zero_probe"] = row["zero_probe"]
+    return records
+
+
+def write_failure_records(records_path, mode, floor, identical, observer,
+                          manifest, coverage):
+    """Keep and print the typed records behind a qualified failure.
+
+    Passing rows record null; the named expected-failure coverage arm
+    is an accepted outcome and records null too. The printed text and
+    the kept file are one serialization, so they cannot skew.
+    """
+    failed_rows = []
+    records = {
+        "mode": mode,
+        "failed_rows": failed_rows,
+        "identical_results": None,
+        "observer_clean": None,
+        "manifest_exact": None,
+        "default_coverage": None,
+    }
+    if not identical["ok"]:
+        failed_rows.append("pkcs11-check-identical-results")
+        legs = {}
+        for key, label, base_path, other_path in identical["legs"]:
+            problems, info = compare_result_parts(
+                base_path, other_path, label)
+            legs[key] = {"ok": not problems, "problems": problems,
+                         "info": info}
+        records["identical_results"] = {
+            "a_vs_b": legs["a_vs_b"],
+            "a_vs_c": legs["a_vs_c"],
+            "outcomes": identical["outcomes"],
+        }
+    if not observer["ok"]:
+        failed_rows.append("pkcs11-check-observer-clean")
+        records["observer_clean"] = {
+            "exits": observer["exits"],
+            "exits_ok": observer["exits_ok"],
+            "schemas": observer["schemas"],
+            "schema_ok": observer["schema_ok"],
+        }
+    if not manifest["ok"]:
+        failed_rows.append("pkcs11-check-manifest-exact")
+        records["manifest_exact"] = oracle_row_records(manifest, mode)
+    if not coverage["ok"] and not coverage["expected"]:
+        failed_rows.append("pkcs11-check-default-coverage")
+        records["default_coverage"] = oracle_row_records(
+            coverage, mode, floor)
+    text = json.dumps(records, indent=2, sort_keys=True) + "\n"
+    Path(records_path).write_text(text, encoding="utf-8")
+    print(f"failure-records: {records_path}")
+    print(text, end="")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("smoke", "full"), required=True)
@@ -599,8 +776,12 @@ def main(argv):
     parser.add_argument("--out-results", required=True)
     parser.add_argument("--out-summary", required=True)
     args = parser.parse_args(argv)
+    records_path = Path(args.out_results).parent / FAILURE_RECORDS_FILENAME
 
     try:
+        # A stale failure record from a previous run into a reused OUT
+        # must not be mistaken for this run's judgment.
+        records_path.unlink(missing_ok=True)
         # Identical results across a/b/c.
         ok_ab, detail_ab = compare_results(args.results_a, args.results_b, "a-vs-b")
         ok_ac, detail_ac = compare_results(args.results_a, args.results_c, "a-vs-c")
@@ -687,13 +868,13 @@ def main(argv):
         over_b = overcount_check(capture_b, by_name_b)
         verdict_b, verdict_detail_b = terminal_verdict_check(
             observed_b, args.mode, "b")
+        exhausted = slot_exhaustion_evidence(observed_b)
+        zero_probe = zero_probe_blindness(observed_b)
         if mismatches_b is None:
             coverage_ok = False
             coverage_expected = False
             coverage_detail = "oracle logged 0 calls (vacuous)"
         else:
-            exhausted = slot_exhaustion_evidence(observed_b)
-            zero_probe = zero_probe_blindness(observed_b)
             coverage_detail = (
                 f"default call_recall={recall_b:.4f} pair_recall={pair_b:.4f} "
                 f"oracle={total_b} calls ({traced_b} tests, {excluded_b} excluded) "
@@ -773,6 +954,54 @@ def main(argv):
             not identical_ok or not observer_ok or not manifest_ok
             or (not coverage_ok and not coverage_expected)
         )
+        if qualified_fail:
+            write_failure_records(
+                records_path,
+                mode=args.mode, floor=args.floor,
+                identical={
+                    "ok": identical_ok,
+                    "legs": [("a_vs_b", "a-vs-b",
+                              args.results_a, args.results_b),
+                             ("a_vs_c", "a-vs-c",
+                              args.results_a, args.results_c)],
+                    "outcomes": {
+                        "tests": len(outcomes_a),
+                        "only_base_b": only_ab, "only_b": only_ba,
+                        "diff_b": diff_ab,
+                        "only_base_c": only_ac, "only_c": only_ca,
+                        "diff_c": diff_ac,
+                    },
+                },
+                observer={
+                    "ok": observer_ok,
+                    "exits_ok": exits_ok, "schema_ok": schema_ok,
+                    "exits": {"a": args.exit_a, "b": args.exit_b,
+                              "c": args.exit_c},
+                    "schemas": {"b": schema_b, "c": schema_c},
+                },
+                manifest={
+                    "ok": manifest_ok, "leg": "c",
+                    "oracle": oracle_c, "mismatches": mismatches_c,
+                    "recall": recall_c, "pair_recall": pair_c,
+                    "total": total_c, "traced": traced_c,
+                    "excluded": excluded_c, "overcount": over_c,
+                    "verdict_ok": verdict_c,
+                    "verdict_detail": verdict_detail_c,
+                    "observed": observed_c,
+                },
+                coverage={
+                    "ok": coverage_ok,
+                    "expected": coverage_expected, "leg": "b",
+                    "oracle": oracle_b, "mismatches": mismatches_b,
+                    "recall": recall_b, "pair_recall": pair_b,
+                    "total": total_b, "traced": traced_b,
+                    "excluded": excluded_b, "overcount": over_b,
+                    "verdict_ok": verdict_b,
+                    "verdict_detail": verdict_detail_b,
+                    "observed": observed_b,
+                    "slot_exhaustion": exhausted,
+                    "zero_probe": zero_probe,
+                })
         return 1 if qualified_fail else 0
     except SystemExit as error:
         return fail(str(error))

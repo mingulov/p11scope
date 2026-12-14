@@ -947,5 +947,295 @@ class ExactCoverageTests(unittest.TestCase):
         self.assertNotIn("FLOOR=0.", text)
 
 
+class JudgedTerminalRecordsTests(unittest.TestCase):
+    """The verdict gate and the failure records judge one extraction."""
+
+    def test_records_carry_the_judged_shapes(self):
+        evidence = pinned_evidence("smoke", "c")
+        records = _COMPARE.judged_terminal_records({"evidence": evidence})
+        self.assertEqual(records, {
+            "completeness": "PARTIAL",
+            "verdict_detail": "concrete_gap",
+            "gap_causes": {
+                "observation": ["loader_discovery", "pid_descendant_gaps",
+                                "skipped"],
+                "attribution": ["discovery_uncorroborated"],
+                "semantics": [],
+            },
+            "skipped": [{"name": "discovery subject",
+                         "reason": "discovery unavailable"},
+                        {"name": "discovery subject",
+                         "reason": "discovery unavailable"}],
+            "malformed": None,
+        })
+
+    def test_malformed_evidence_yields_partial_records_plus_refusal(self):
+        evidence = pinned_evidence("smoke", "c")
+        evidence["gap_classes"]["semantics"]["causes"] = "not-a-list"
+        records = _COMPARE.judged_terminal_records({"evidence": evidence})
+        self.assertEqual(
+            records["malformed"],
+            "gap_classes.semantics.causes is not an array")
+        self.assertEqual(records["completeness"], "PARTIAL")
+        self.assertIsNone(records["gap_causes"]["semantics"])
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertEqual(detail, records["malformed"])
+
+
+class FailureRecordsTests(unittest.TestCase):
+    """A failed cell keeps and prints the typed records it judged."""
+
+    maxDiff = 6000
+    RV = "0x0000000000000000"
+
+    def write_cell(self, tmp, functions_b, functions_c, evidence_b=None,
+                   evidence_c=None, entries=None):
+        tmp = Path(tmp)
+        write_results(tmp / "results-a.json", base_units())
+        write_results(tmp / "results-b.json", base_units())
+        write_results(tmp / "results-c.json", base_units())
+        if entries is None:
+            entries = [{"fn": "C_GetSlotList", "rv": 0}] * 3
+        for name in ("report-a.jsonl", "report-b.jsonl",
+                     "report-c.jsonl"):
+            record = teardown_trace_record(
+                "testcases/test_slot.py::test_x", entries)
+            (tmp / name).write_text(json.dumps(record) + "\n",
+                                    encoding="utf-8")
+        observed_b = {"schema": "p11scope/observed-profile/v3",
+                      "functions": functions_b,
+                      "evidence": evidence_b or pinned_evidence(
+                          "smoke", "b")}
+        observed_c = {"schema": "p11scope/observed-profile/v3",
+                      "functions": functions_c,
+                      "evidence": evidence_c or pinned_evidence(
+                          "smoke", "c")}
+        (tmp / "observed-b.json").write_text(json.dumps(observed_b),
+                                             encoding="utf-8")
+        (tmp / "observed-c.json").write_text(json.dumps(observed_c),
+                                             encoding="utf-8")
+        return tmp
+
+    def run_compare(self, tmp, mode="smoke"):
+        out_results = tmp / "results.jsonl"
+        result = subprocess.run(
+            [sys.executable, "-I", str(HELPER), "--mode", mode,
+             "--results-a", str(tmp / "results-a.json"),
+             "--report-a", str(tmp / "report-a.jsonl"),
+             "--exit-a", "0", "--wall-a", "1.0",
+             "--results-b", str(tmp / "results-b.json"),
+             "--report-b", str(tmp / "report-b.jsonl"),
+             "--exit-b", "0", "--wall-b", "1.0",
+             "--observed-b", str(tmp / "observed-b.json"),
+             "--results-c", str(tmp / "results-c.json"),
+             "--report-c", str(tmp / "report-c.jsonl"),
+             "--exit-c", "0", "--wall-c", "1.0",
+             "--observed-c", str(tmp / "observed-c.json"),
+             "--floor", "1.0",
+             "--out-results", str(out_results),
+             "--out-summary", str(tmp / "summary.txt")],
+            capture_output=True, text=True, timeout=60)
+        return result
+
+    def kept_records(self, tmp):
+        path = tmp / "failure-records.json"
+        self.assertTrue(path.is_file(), "no failure-records.json kept")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def printed_records(self, result, tmp):
+        lines = result.stdout.splitlines()
+        marker = [line for line in lines
+                  if line.startswith("failure-records: ")]
+        self.assertEqual(len(marker), 1, result.stdout)
+        self.assertIn(str(tmp / "failure-records.json"), marker[0])
+        printed = "\n".join(
+            lines[lines.index(marker[0]) + 1:])
+        return json.loads(printed)
+
+    def test_semantic_cause_drift_keeps_full_typed_records(self):
+        # The 0.8.0 main-push shape: every oracle call exact, but
+        # leg (c) names an extra semantics cause. The kept records
+        # carry the whole judged verdict, want and got.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"].append(
+            "semantic_capture_failures")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            records = self.kept_records(cell)
+        self.assertEqual(
+            records["failed_rows"], ["pkcs11-check-manifest-exact"])
+        self.assertIsNone(records["identical_results"])
+        self.assertIsNone(records["observer_clean"])
+        self.assertIsNone(records["default_coverage"])
+        manifest = records["manifest_exact"]
+        self.assertEqual(
+            (manifest["oracle_calls"], manifest["oracle_pairs"],
+             manifest["traced_tests"], manifest["excluded"]),
+            (3, 1, 1, 0))
+        self.assertEqual(
+            (manifest["call_recall"], manifest["pair_recall"]),
+            (1.0, 1.0))
+        self.assertFalse(manifest["vacuous"])
+        self.assertEqual(manifest["mismatches"], [])
+        self.assertEqual(manifest["overcount"], [])
+        terminal = manifest["terminal"]
+        self.assertFalse(terminal["ok"])
+        self.assertIn("semantic_capture_failures",
+                      terminal["detail"])
+        self.assertEqual(terminal["want"]["gap_causes"]["semantics"],
+                         [])
+        self.assertEqual(terminal["got"]["gap_causes"]["semantics"],
+                         ["semantic_capture_failures"])
+        self.assertEqual(terminal["got"]["skipped"],
+                         terminal["want"]["skipped"])
+        self.assertIsNone(terminal["got"]["malformed"])
+
+    def test_failure_stdout_prints_the_kept_records(self):
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"].append(
+            "semantic_capture_failures")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            kept = self.kept_records(cell)
+            printed = self.printed_records(result, cell)
+        self.assertEqual(printed, kept)
+
+    def test_mismatch_lists_are_complete_not_truncated(self):
+        # Eight oracle pairs, all missing from leg (c): the old
+        # one-line detail printed five. The records name every pair
+        # and every rv-budget row, in print as in file.
+        entries = [{"fn": f"C_F{i}", "rv": i} for i in range(8)]
+        rows_c = [function_row([f"C_F{i}"], 1, {}) for i in range(8)]
+        rows_b = [function_row(
+            [f"C_F{i}"], 1, {f"0x{i:016x}": 1}) for i in range(8)]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c,
+                                   entries=entries)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            records = self.kept_records(cell)
+            printed = self.printed_records(result, cell)
+        self.assertEqual(
+            records["failed_rows"], ["pkcs11-check-manifest-exact"])
+        mismatches = records["manifest_exact"]["mismatches"]
+        self.assertEqual(len(mismatches), 16)
+        names = sorted(item["function"] for item in mismatches
+                       if item["function"] != "*")
+        self.assertEqual(names, [f"C_F{i}" for i in range(8)])
+        budgets = sorted(item["rv"] for item in mismatches
+                         if item["function"] == "*")
+        self.assertEqual(budgets, [f"0x{i:016x}" for i in range(8)])
+        for i in range(8):
+            self.assertIn(f"C_F{i}", result.stdout)
+        self.assertEqual(printed, records)
+
+    def test_identical_row_failure_names_every_divergent_node(self):
+        # Same result sets, but leg (b) reports one when=call
+        # outcome differently: the records carry the full node
+        # lists, not just the counts.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        call = {"$report_type": "TestReport", "when": "call",
+                "nodeid": "testcases/test_slot.py::test_y",
+                "outcome": "passed"}
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows)
+            for name in ("report-a.jsonl", "report-c.jsonl"):
+                with open(cell / name, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(call) + "\n")
+            failed = dict(call, outcome="failed")
+            with open(cell / "report-b.jsonl", "a",
+                      encoding="utf-8") as handle:
+                handle.write(json.dumps(failed) + "\n")
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            records = self.kept_records(cell)
+            printed = self.printed_records(result, cell)
+        self.assertEqual(records["failed_rows"],
+                         ["pkcs11-check-identical-results"])
+        identical = records["identical_results"]
+        self.assertTrue(identical["a_vs_b"]["ok"])
+        self.assertTrue(identical["a_vs_c"]["ok"])
+        outcomes = identical["outcomes"]
+        self.assertEqual(outcomes["diff_b"],
+                         ["testcases/test_slot.py::test_y"])
+        self.assertEqual(outcomes["diff_c"], [])
+        self.assertIn("testcases/test_slot.py::test_y",
+                      result.stdout)
+        self.assertEqual(printed, records)
+        self.assertIsNone(records["manifest_exact"])
+        self.assertIsNone(records["default_coverage"])
+
+    def test_vacuous_oracle_records_stay_typed(self):
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows, entries=[])
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            records = self.kept_records(cell)
+        self.assertEqual(
+            records["failed_rows"],
+            ["pkcs11-check-manifest-exact",
+             "pkcs11-check-default-coverage"])
+        for key in ("manifest_exact", "default_coverage"):
+            row = records[key]
+            self.assertTrue(row["vacuous"])
+            self.assertEqual(row["oracle_calls"], 0)
+            self.assertEqual(row["mismatches"], [])
+            self.assertEqual(row["overcount"], [])
+            self.assertIn("ok", row["terminal"])
+
+    def test_passing_run_keeps_no_failure_records(self):
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            self.assertFalse((cell / "failure-records.json").exists())
+            self.assertNotIn("failure-records:", result.stdout)
+
+    def test_stale_failure_records_are_removed(self):
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows)
+            (cell / "failure-records.json").write_text(
+                "stale", encoding="utf-8")
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            self.assertFalse((cell / "failure-records.json").exists())
+
+    def test_expected_blind_arm_keeps_no_failure_records(self):
+        # The named zero-probe expected-failure is an accepted
+        # outcome, not a failure: no records file.
+        rows_c = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_b = pinned_evidence("smoke", "b")
+        evidence_b["attached_probes"] = 0
+        evidence_b["pid_descendant_gaps"] = 4
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, [], rows_c,
+                                   evidence_b=evidence_b)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            self.assertIn("EXPECTED-FAIL", result.stdout)
+            self.assertFalse((cell / "failure-records.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

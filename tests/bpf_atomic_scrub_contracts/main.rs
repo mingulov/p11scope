@@ -42,6 +42,7 @@ mod c_expr;
 mod c_flow;
 mod c_tables;
 mod c_tokens;
+mod confine;
 mod counted;
 mod counted_bodies;
 mod counted_red;

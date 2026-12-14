@@ -401,6 +401,16 @@ fn read_rs_tree(root: &Path, dir: &str, rel: &str, out: &mut BTreeMap<String, St
     }
 }
 
+/// Every `.rs` file under the BPF source directory (recursive), raw
+/// text, no module resolution or include expansion: the lexical
+/// confinement checker's whole world. Orphan files are included on
+/// purpose (a file outside the tree can become compiled later).
+pub(crate) fn all_bpf_sources(root: &Path) -> BTreeMap<String, String> {
+    let mut files = BTreeMap::new();
+    read_rs_tree(root, BPF_SRC_DIR, "", &mut files);
+    files
+}
+
 /// Read the real tree: every `.rs` file under `crates/ebpf/src`
 /// (recursive) resolved through the module tree, with includes
 /// expanded. Returns `(tree path -> expanded text, problems)`.

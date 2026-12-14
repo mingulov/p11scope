@@ -250,6 +250,8 @@ pub(crate) mod history;
 #[cfg(test)]
 mod key_operation_tests;
 #[cfg(test)]
+mod manifest_getter_failure_records;
+#[cfg(test)]
 mod manifest_getter_privileged_tests;
 #[cfg(test)]
 mod regress071_privileged_tests;

@@ -31,6 +31,7 @@
 //! binary). Prints GETTER_CELL lines.
 
 use crate::fixture_guard::DieWithParent as _;
+use crate::manifest_getter_failure_records::{JudgedCell, check_counts, check_evidence, keep_dir};
 use anyhow::{Context as _, Result, bail, ensure};
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
@@ -457,7 +458,7 @@ fn wait_for_getter_hooks(
     wait_for_getter_hooks_since(observer, object, offsets, &BTreeMap::new(), log)
 }
 
-fn parse_fields(line: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse_fields(line: &str) -> BTreeMap<String, String> {
     line.split_whitespace()
         .filter_map(|field| field.split_once('='))
         .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -549,6 +550,7 @@ fn run_cell_with(
     };
     let report = dir.path().join("profile.json");
     let log = dir.path().join("observer.log");
+    let keep = keep_dir(tag);
     let log_file = std::fs::File::create(&log)?;
     let mut command = Command::new(&observer);
     command
@@ -567,7 +569,7 @@ fn run_cell_with(
     // cell gates on the per-offset lines.
     command.env("P11SCOPE_CAPTURE_DIAGNOSTICS", "1");
     let mut child = command.spawn().context("spawning the observer")?;
-    let result = (|| -> Result<serde_json::Value> {
+    let result = (|| -> Result<(serde_json::Value, String)> {
         wait_for_text(&log, "p11scope: capturing:", &mut child)?;
         // Every hooked getter is probed before the program calls one: a
         // cgroup capture attaches them only after its loader armed.
@@ -630,125 +632,40 @@ fn run_cell_with(
         println!("GETTER_CELL {tag} observer {status}");
         ensure!(status.success(), "profile exited {status}: {}", tail(&log));
         let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&report)?)?;
-        check_counts(tag, &report, &done, &log, |name| {
+        let judged = JudgedCell {
+            tag,
+            report: &report,
+            done: &done,
+            manifest: &manifest,
+            log: &log,
+            keep_dir: &keep,
+        };
+        check_counts(&judged, |name| {
             // The getters are probed from the start; only table calls can
             // fall inside the attach window. A prefetching program called
             // its getters before the capture: none of those is counted.
             let getter = hooked.contains(&name);
             (gated || getter, prefetch && getter)
         })?;
-        Ok(report)
+        Ok((report, done))
     })();
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
         println!("GETTER_CELL {tag} observer log:\n{}", tail(&log));
     }
-    let report = result?;
+    let (report, done) = result?;
     drop(app);
     drop(cgroup);
-    check_evidence(tag, &report, extra_causes, extra_skips)
-}
-
-/// Compares the report's per-function totals with the program's DONE
-/// ledger. `rule(name)` gives `(exact, uncounted)`: an exact name must
-/// match, any other may only fall short; an uncounted name ran before
-/// the capture, so the report must hold none of its calls.
-fn check_counts(
-    tag: &str,
-    report: &serde_json::Value,
-    done: &str,
-    log: &Path,
-    rule: impl Fn(&str) -> (bool, bool),
-) -> Result<()> {
-    let ledger = parse_fields(done);
-    let mut observed: BTreeMap<String, u64> = BTreeMap::new();
-    for row in report["functions"].as_array().context("functions")? {
-        let calls = row["calls"].as_u64().context("calls")?;
-        let names: Vec<&str> = row["names"]
-            .as_array()
-            .context("names")?
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .collect();
-        if calls != 0 {
-            println!("GETTER_CELL {tag} row names={names:?} calls={calls}");
-        }
-        for name in names {
-            *observed.entry(name.to_string()).or_default() += calls;
-        }
-    }
-    for (name, want) in &ledger {
-        let want: u64 = want.parse()?;
-        let got = observed.get(name).copied().unwrap_or(0);
-        let (exact, uncounted) = rule(name);
-        let want = if uncounted { 0 } else { want };
-        ensure!(
-            if exact { got == want } else { got <= want },
-            "{name}: the report counted {got}, the program made {want}; rows {observed:?}; {}",
-            tail(log)
-        );
-    }
-    Ok(())
-}
-
-/// The evidence every getter cell must show: no loss but the always-named
-/// attach window, and no named skip (an unreturned-getter cause would be
-/// one).
-fn check_evidence(
-    tag: &str,
-    report: &serde_json::Value,
-    extra_causes: &[&str],
-    extra_skips: &[&str],
-) -> Result<()> {
-    let evidence = &report["evidence"];
-    println!(
-        "GETTER_CELL {tag} completeness={} verdict_detail={} gap_classes={} skipped={}",
-        evidence["completeness"],
-        evidence["verdict_detail"],
-        evidence["gap_classes"],
-        evidence["skipped"]
-    );
-    // The only observation cause is the attach window: a table a getter
-    // returns attaches after the return, and calls made before that may
-    // be missing. It is named in every getter-only capture (the observer
-    // cannot know the program waited, nor that the scan already held the
-    // table); no other loss, real or phantom, is reported beyond the
-    // cell's own named `extra_causes`/`extra_skips`. Attribution stays
-    // withheld (tables reached through a getter-only manifest carry no
-    // layout proof).
-    let mut causes: Vec<&str> = evidence["gap_classes"]["observation"]["causes"]
-        .as_array()
-        .context("observation causes")?
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .collect();
-    causes.sort_unstable();
-    let mut want: Vec<&str> = ["unprotected_live_windows"]
-        .into_iter()
-        .chain(extra_causes.iter().copied())
-        .collect();
-    want.sort_unstable();
-    ensure!(
-        causes == want && evidence["unprotected_live_windows"] == 1,
-        "observation causes are not exactly {want:?}: {}",
-        evidence["gap_classes"]
-    );
-    let mut skips: Vec<&str> = evidence["skipped"]
-        .as_array()
-        .context("skipped")?
-        .iter()
-        .filter_map(|skip| skip["reason"].as_str())
-        .collect();
-    skips.sort_unstable();
-    let mut want_skips = extra_skips.to_vec();
-    want_skips.sort_unstable();
-    ensure!(
-        skips == want_skips,
-        "named skips are not exactly {want_skips:?}: {}",
-        evidence["skipped"]
-    );
-    Ok(())
+    let judged = JudgedCell {
+        tag,
+        report: &report,
+        done: &done,
+        manifest: &manifest,
+        log: &log,
+        keep_dir: &keep,
+    };
+    check_evidence(&judged, extra_causes, extra_skips)
 }
 
 #[test]
@@ -952,6 +869,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
     let pid: u32 = loader_line.get("pid").context("loader pid")?.parse()?;
     let report = dir.path().join("profile.json");
     let log = dir.path().join("observer.log");
+    let keep = keep_dir(tag);
     let log_file = std::fs::File::create(&log)?;
     let mut child = Command::new(&observer)
         .arg("profile")
@@ -966,7 +884,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
         .die_with_parent()
         .spawn()
         .context("spawning the observer")?;
-    let result = (|| -> Result<serde_json::Value> {
+    let result = (|| -> Result<(serde_json::Value, String)> {
         wait_for_text(&log, "p11scope: capturing:", &mut child)?;
         let maps = std::fs::read_to_string(format!("/proc/{pid}/maps"))?;
         ensure!(
@@ -1019,22 +937,38 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
         println!("GETTER_CELL {tag} observer {status}");
         ensure!(status.success(), "profile exited {status}: {}", tail(&log));
         let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&report)?)?;
-        check_counts(tag, &report, &done, &log, |_| (true, false))?;
-        Ok(report)
+        let judged = JudgedCell {
+            tag,
+            report: &report,
+            done: &done,
+            manifest: &manifest,
+            log: &log,
+            keep_dir: &keep,
+        };
+        check_counts(&judged, |_| (true, false))?;
+        Ok((report, done))
     })();
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
         println!("GETTER_CELL {tag} observer log:\n{}", tail(&log));
     }
-    let report = result?;
+    let (report, done) = result?;
     drop(app);
     // Named, not lost: a dlopen in a running process has no pause to prove
     // it ran before the library's constructor (`loader_discovery`). The
     // getter hooks attach before the program calls a getter, so its
     // interface selection is observed; the ended process retires its
     // probes with no physical gap.
-    check_evidence(tag, &report, &["loader_discovery"], &[])
+    let judged = JudgedCell {
+        tag,
+        report: &report,
+        done: &done,
+        manifest: &manifest,
+        log: &log,
+        keep_dir: &keep,
+    };
+    check_evidence(&judged, &["loader_discovery"], &[])
 }
 
 #[test]
@@ -1054,6 +988,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_in_a_run_child() -> Result<(
     let getter_offsets = manifest_getter_offsets(&manifest)?;
     let report = dir.path().join("run.json");
     let log = dir.path().join("observer.log");
+    let keep = keep_dir(tag);
     let log_file = std::fs::File::create(&log)?;
     let mut child = Command::new(&observer)
         .arg("run")
@@ -1087,7 +1022,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_in_a_run_child() -> Result<(
         stdin.flush()?;
         Ok(())
     };
-    let result = (|| -> Result<serde_json::Value> {
+    let result = (|| -> Result<(serde_json::Value, String)> {
         let loader_line = parse_fields(&lines.expect("LOADER ")?);
         let pid: u32 = loader_line.get("pid").context("loader pid")?.parse()?;
         let maps = std::fs::read_to_string(format!("/proc/{pid}/maps"))?;
@@ -1139,15 +1074,32 @@ fn privileged_getter_manifest_counts_a_later_dlopen_in_a_run_child() -> Result<(
         println!("GETTER_CELL {tag} observer {status}");
         ensure!(status.success(), "run exited {status}: {}", tail(&log));
         let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&report)?)?;
-        check_counts(tag, &report, &done, &log, |_| (true, false))?;
-        Ok(report)
+        let judged = JudgedCell {
+            tag,
+            report: &report,
+            done: &done,
+            manifest: &manifest,
+            log: &log,
+            keep_dir: &keep,
+        };
+        check_counts(&judged, |_| (true, false))?;
+        Ok((report, done))
     })();
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
         println!("GETTER_CELL {tag} observer log:\n{}", tail(&log));
     }
-    check_evidence(tag, &result?, &[], &[])
+    let (report, done) = result?;
+    let judged = JudgedCell {
+        tag,
+        report: &report,
+        done: &done,
+        manifest: &manifest,
+        log: &log,
+        keep_dir: &keep,
+    };
+    check_evidence(&judged, &[], &[])
 }
 
 #[test]

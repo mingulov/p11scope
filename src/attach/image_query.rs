@@ -760,16 +760,15 @@ fn read_parsed_maps_with(
     let bytes = proc
         .read_maps(deadline, max_bytes)
         .map_err(|_| ImageQueryRefusal::Custody)?;
-    // A live process always maps something, so an empty listing is a
-    // corrupt read, never a witness: refuse exactly like the absence
-    // path's empty-listing refusal. The 0-byte read has no trailing
-    // newline and refuses here; a blank listing that parses to no
-    // entries refuses below.
-    if bytes.last() != Some(&b'\n') {
+    if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
         return Err(ImageQueryRefusal::Stream);
     }
     let entries =
         p11scope_manifest::maps::parse_maps(&bytes).map_err(|_| ImageQueryRefusal::Stream)?;
+    // A live process always maps something, so a listing that parses
+    // to no entries — the 0-byte read or a blank listing — is a
+    // corrupt read, never a witness: refuse exactly like the absence
+    // path's empty-listing refusal.
     if entries.is_empty() {
         return Err(ImageQueryRefusal::Stream);
     }

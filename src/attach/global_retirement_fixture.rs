@@ -21,7 +21,12 @@ pub(crate) struct GlobalSession {
 }
 
 impl GlobalSession {
-    pub(crate) fn attach(&mut self, targets: &[RetainedStaticTarget], clocks: &[u64], fail_entry: bool) {
+    pub(crate) fn attach(
+        &mut self,
+        targets: &[RetainedStaticTarget],
+        clocks: &[u64],
+        fail_entry: bool,
+    ) {
         let slots: Vec<_> = targets.iter().map(|target| target.slot.clone()).collect();
         let paths = targets
             .iter()

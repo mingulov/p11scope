@@ -1,8 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
-use super::*;
 use super::fixture::GlobalSession;
+use super::*;
 use crate::attach::pid_continuity::{NativeAttempt, tests::fixture};
 use crate::attach::{
     CapturePolicy, current_static_sides_from, extract_selected_links, prune_linkless_retained,

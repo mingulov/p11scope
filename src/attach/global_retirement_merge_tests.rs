@@ -1,8 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
-use super::*;
 use super::fixture::GlobalSession;
+use super::*;
 use crate::attach::pid_continuity::tests::fixture;
 use crate::attach::{extract_selected_links, prune_linkless_retained};
 use crate::discovery::identity::provider_metadata_read_test;
@@ -44,10 +44,9 @@ fn merge_unproven_name_table_filesystem_counts_gap_without_wedging() {
     let _nonunique = uniqueness_override::set(Some(false));
     let revival_a = revive(&target, 7, 9);
     let revival_b = revive(&sibling, 1, 3);
-    session.retirements.select(
-        &[revival_a.slot.clone(), revival_b.slot.clone()],
-        &pins_b,
-    );
+    session
+        .retirements
+        .select(&[revival_a.slot.clone(), revival_b.slot.clone()], &pins_b);
     assert_eq!(session.retirements.summary().episodes, 1);
     assert!(session.retirements.summary().open);
     session.attach(&[revival_a], &[60, 70, 80], false);
@@ -73,10 +72,9 @@ fn merge_unproven_name_table_filesystem_counts_gap_without_wedging() {
     // counted gap with unknown extent, and the episode still closes.
     let comeback_a = revive(&target, 9, 11);
     let comeback_b = revive(&sibling, 1, 3);
-    session.retirements.select(
-        &[comeback_a.slot.clone(), comeback_b.slot.clone()],
-        &pins_b,
-    );
+    session
+        .retirements
+        .select(&[comeback_a.slot.clone(), comeback_b.slot.clone()], &pins_b);
     assert_eq!(session.retirements.points.len(), 2);
     session.attach(&[comeback_a], &[110, 120, 130], false);
     session.attach(&[comeback_b], &[140, 150, 180], false);
@@ -267,10 +265,9 @@ fn merge_same_description_retire_ignores_uniqueness_verdict() {
     let mut revival_a = target.clone();
     revival_a.slot.index = 7;
     revival_a.slot.descriptor_index = 9;
-    session.retirements.select(
-        &[revival_a.slot.clone(), sibling.slot.clone()],
-        &pins,
-    );
+    session
+        .retirements
+        .select(&[revival_a.slot.clone(), sibling.slot.clone()], &pins);
     assert_eq!(session.retirements.summary().episodes, 1);
     assert!(session.retirements.summary().open);
     session.attach(&[revival_a], &[60, 70, 80], false);
@@ -301,10 +298,9 @@ fn merge_same_description_retire_ignores_uniqueness_verdict() {
     let mut comeback_a = target.clone();
     comeback_a.slot.index = 9;
     comeback_a.slot.descriptor_index = 11;
-    session.retirements.select(
-        &[comeback_a.slot.clone(), sibling.slot.clone()],
-        &pins,
-    );
+    session
+        .retirements
+        .select(&[comeback_a.slot.clone(), sibling.slot.clone()], &pins);
     assert_eq!(
         session.retirements.summary(),
         PhysicalGapSummary {
@@ -344,10 +340,9 @@ fn merge_completed_keeper_clears_completion_and_keeps_authority() {
         false,
     );
     session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
-    session.retirements.select(
-        &[target.slot.clone(), sibling.slot.clone()],
-        &pins,
-    );
+    session
+        .retirements
+        .select(&[target.slot.clone(), sibling.slot.clone()], &pins);
     session.attach(&[target], &[60, 70, 100], false);
     assert!(session.retirements.summary().open);
     let pair = session.retirements.points.get(&0).expect("point").pair;
@@ -419,7 +414,9 @@ fn merge_changed_descriptions_are_refused_despite_stored_agreement() {
         .target
         .clone();
     second.slot.index = 5;
-    session.retirements.publish_selection(vec![(0, first), (1, second)]);
+    session
+        .retirements
+        .publish_selection(vec![(0, first), (1, second)]);
     assert_eq!(
         session.retirements.summary(),
         PhysicalGapSummary {
@@ -430,10 +427,22 @@ fn merge_changed_descriptions_are_refused_despite_stored_agreement() {
         }
     );
     assert!(
-        session.retirements.points.get(&0).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&0)
+            .expect("point")
+            .selected
+            .is_none()
     );
     assert!(
-        session.retirements.points.get(&1).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&1)
+            .expect("point")
+            .selected
+            .is_none()
     );
 }
 

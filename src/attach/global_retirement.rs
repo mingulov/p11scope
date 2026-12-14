@@ -4,9 +4,9 @@
 
 use super::pid_continuity::{AttachRound, PhysicalGapSummary, RegistrationId, current_pair};
 use super::{RegisteredLink, RetainedStaticTarget, StaticEndpoint, current_static_sides_from};
-use crate::discovery::identity::{PinnedContentKey, PinnedObjects, file_inodes_are_unique};
 #[cfg(test)]
 use crate::discovery::identity::provider_metadata_read_test;
+use crate::discovery::identity::{PinnedContentKey, PinnedObjects, file_inodes_are_unique};
 use crate::plan::Slot;
 use aya::programs::uprobe::UProbeScope;
 use std::collections::{BTreeMap, BTreeSet};

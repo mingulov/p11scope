@@ -2325,6 +2325,53 @@ fn raw_scan_fast_path_reads_tables_not_files() {
     );
 }
 
+#[test]
+fn raw_scan_metadata_only_skips_the_exports_proof_on_the_fast_path() {
+    // A 20 MiB file with disagreeing views and no names wanted: the
+    // metadata-only answer still moves the tables (kilobytes), never
+    // the file — the exports proof is vacuous, so requiring it would
+    // decline into a 20 MiB contiguous read.
+    let d = tmp("elf-raw-scan-metadata-disagree");
+    let provider = cc_so(&d, "provider", provider_source());
+    let original = std::fs::read(&provider).unwrap();
+    let dynamic = section_index(&original, elf::SHT_DYNAMIC).expect("fixture has a dynamic");
+    let (_, dyn_off, dyn_len, _, _) = section_entry(&original, dynamic);
+    let mut patched = original.clone();
+    let mut retargeted = false;
+    let mut at = dyn_off as usize;
+    while at + 16 <= dyn_off as usize + dyn_len as usize {
+        let tag = i64::from_le_bytes(patched[at..at + 8].try_into().unwrap());
+        if tag == 0 {
+            break;
+        }
+        if tag == 6 {
+            patched[at + 8..at + 16].copy_from_slice(&0u64.to_le_bytes());
+            retargeted = true;
+            break;
+        }
+        at += 16;
+    }
+    assert!(retargeted, "the fixture links a DT_SYMTAB");
+    patched.extend_from_slice(&vec![0u8; 20 * 1024 * 1024]);
+    let path = d.join("disagree-padded.so");
+    std::fs::write(&path, &patched).unwrap();
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let mut moved = 0u64;
+    let seen =
+        read_raw_scan_facts_bounded_with_reader(&file, &[], u64::MAX, |file, buf, offset| {
+            let read = file.read_at(buf, offset)?;
+            moved = moved.saturating_add(read as u64);
+            Ok(read)
+        })
+        .unwrap();
+    assert!(seen.exports.is_empty(), "no names wanted, none found");
+    assert!(
+        moved < 1024 * 1024,
+        "moved {moved} of {}: metadata moves tables, not the file",
+        patched.len()
+    );
+}
+
 fn many_exports_source(count: usize) -> String {
     (0..count)
         .map(|i| format!("void fix4_export_{i:05}(void){{}}\n"))

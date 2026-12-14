@@ -496,3 +496,131 @@ fn resolution_uses_only_the_forms_both_views_agree_on() {
         &["wanted"]
     ));
 }
+
+#[test]
+fn unterminated_dynamic_arrays_prove_nothing() {
+    // No DT_NULL terminator: the tag parser refuses, so both the
+    // extent agreement and the resolution proof doubt even with
+    // agreeing spans.
+    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let dynamic = dyn64(&[
+        (elf::DT_SYMTAB, 0x401_000),
+        (elf::DT_STRTAB, 0x402_000),
+        (elf::DT_STRSZ, 8),
+        (elf::DT_SYMENT, 24),
+        (elf::DT_HASH, 0x403_000),
+    ]);
+    assert!(parse_dynamic_tags(&dynamic, true).is_none());
+    let dynsym = vec![0u8; 48];
+    let dynstr = b"\0x\0\0\0\0\0\0".to_vec();
+    let views = SymbolViews {
+        loads: &loads,
+        spans: SymbolViewSpans {
+            dynsym: (0x1000, 48),
+            strtab: (0x2000, 8),
+            hash: Some((0x3000, 20)),
+            gnu_hash: None,
+        },
+        dynamic: dynamic.as_slice(),
+        class64: true,
+        dynsym: dynsym.as_slice(),
+        dynstr: dynstr.as_slice(),
+    };
+    let read_at = |_: u64, _: usize| None;
+    assert!(!found_names_resolve(&views, &read_at, &["x"]));
+    assert!(!dynamic_symbol_views_agree(
+        &loads,
+        SymbolViewSpans {
+            dynsym: (0x1000, 48),
+            strtab: (0x2000, 8),
+            hash: Some((0x3000, 20)),
+            gnu_hash: None,
+        },
+        &dynamic,
+        true,
+        &read_at,
+    ));
+}
+
+#[test]
+fn string_sizes_past_the_section_span_doubt() {
+    // DT_STRSZ runs past the section string span while every other
+    // view agrees and the GNU table resolves "wanted": both the
+    // extent agreement and the resolution proof still doubt.
+    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let dynamic = dyn64(&[
+        (elf::DT_SYMTAB, 0x401_000),
+        (elf::DT_STRTAB, 0x402_000),
+        (elf::DT_STRSZ, 108),
+        (elf::DT_SYMENT, 24),
+        (elf::DT_GNU_HASH, 0x404_000),
+        (0, 0),
+    ]);
+    let spans = || SymbolViewSpans {
+        dynsym: (0x1000, 48),
+        strtab: (0x2000, 8),
+        hash: None,
+        gnu_hash: Some((0x4000, 32)),
+    };
+    let dynstr = b"\0wanted\0".to_vec();
+    let mut entry = vec![0u8; 24];
+    entry[0..4].copy_from_slice(&1u32.to_le_bytes());
+    entry[4] = 0x12;
+    entry[6..8].copy_from_slice(&1u16.to_le_bytes());
+    entry[8..16].copy_from_slice(&0x1000u64.to_le_bytes());
+    let mut dynsym = vec![0u8; 24];
+    dynsym.extend_from_slice(&entry);
+    let hash = gnu_hash(b"wanted");
+    let mut gnu = vec![0u8; 16];
+    gnu[0..4].copy_from_slice(&1u32.to_le_bytes());
+    gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
+    gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
+    gnu[12..16].copy_from_slice(&5u32.to_le_bytes());
+    let bloom = (1u64 << (u64::from(hash) & 63)) | (1u64 << (u64::from(hash >> 5) & 63));
+    gnu.extend_from_slice(&bloom.to_le_bytes());
+    gnu.extend_from_slice(&1u32.to_le_bytes());
+    gnu.extend_from_slice(&((hash & !1) | 1).to_le_bytes());
+    let read_at = |off: u64, len: usize| {
+        let base = off.checked_sub(0x4000)?;
+        gnu.get(base as usize..base as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    assert!(!dynamic_symbol_views_agree(
+        &loads,
+        spans(),
+        &dynamic,
+        true,
+        &read_at
+    ));
+    let views = SymbolViews {
+        loads: &loads,
+        spans: spans(),
+        dynamic: dynamic.as_slice(),
+        class64: true,
+        dynsym: dynsym.as_slice(),
+        dynstr: dynstr.as_slice(),
+    };
+    assert!(!found_names_resolve(&views, &read_at, &["wanted"]));
+    // Control: the same fixture with the size inside the span
+    // agrees and resolves, so only the size trips the doubts.
+    let fitting = dyn64(&[
+        (elf::DT_SYMTAB, 0x401_000),
+        (elf::DT_STRTAB, 0x402_000),
+        (elf::DT_STRSZ, 8),
+        (elf::DT_SYMENT, 24),
+        (elf::DT_GNU_HASH, 0x404_000),
+        (0, 0),
+    ]);
+    assert!(dynamic_symbol_views_agree(
+        &loads,
+        spans(),
+        &fitting,
+        true,
+        &read_at
+    ));
+    let views = SymbolViews {
+        dynamic: fitting.as_slice(),
+        ..views
+    };
+    assert!(found_names_resolve(&views, &read_at, &["wanted"]));
+}

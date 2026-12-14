@@ -26,6 +26,12 @@ const NATIVE_PRODUCER_NAME: &str = "native_producer_tests";
 pub const ROOT_PROOF_TEST_CHILD: &str = "src/semantics_objects/journal/root_proof_tests.rs";
 const ROOT_PROOF_MODULE: &str = "#[cfg(all(test, p11scope_journal_roots))]\nmod root_proof_tests;";
 const ROOT_PROOF_NAME: &str = "root_proof_tests";
+pub const JOINT_D4_BIRTHS_REACH_TEST_CHILD: &str =
+    "src/inventory/semantics/joint/d4_births_reach_tests.rs";
+const JOINT_D4_BIRTHS_REACH_PARENT: &str = "src/inventory/semantics/joint.rs";
+const JOINT_D4_BIRTHS_REACH_MODULE: &str =
+    "#[cfg(test)]\n#[path = \"joint/d4_births_reach_tests.rs\"]\nmod d4_births_reach;";
+const JOINT_D4_BIRTHS_REACH_NAME: &str = "d4_births_reach";
 
 /// The only native fixture inclusion is a unique direct top-level test item.
 /// Comments/literals cannot supply it, and no preceding attribute may redirect it.
@@ -68,6 +74,45 @@ pub fn root_proof_test_child_references_are_canonical(path: &str, source: &str) 
         root_proof_test_child_is_isolated(source)
     } else {
         !source.contains(ROOT_PROOF_NAME)
+    }
+}
+
+pub fn joint_d4_births_reach_test_child_is_isolated(source: &str) -> bool {
+    // The declaration carries a #[path] string literal, so the code-only
+    // mask blanks part of it: match the masked template in masked code
+    // (rejecting comment/literal decoys), then pin the raw spelling
+    // (exact path) at that same span.
+    let code = code_only(source);
+    let masked = code_only(JOINT_D4_BIRTHS_REACH_MODULE);
+    let mut matches = source
+        .match_indices(JOINT_D4_BIRTHS_REACH_MODULE)
+        .map(|(start, _)| start)
+        .filter(|start| code[*start..].starts_with(&masked));
+    let Some(start) = matches.next() else {
+        return false;
+    };
+    let preceding = &code[..start];
+    let boundary = preceding
+        .iter()
+        .rev()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .copied();
+    let end = start + JOINT_D4_BIRTHS_REACH_MODULE.len();
+    matches.next().is_none()
+        && balanced(preceding, b'{', b'}')
+        && balanced(preceding, b'(', b')')
+        && balanced(preceding, b'[', b']')
+        && matches!(boundary, None | Some(b';' | b'}'))
+        && !source[..start].contains(JOINT_D4_BIRTHS_REACH_NAME)
+        && !source[end..].contains(JOINT_D4_BIRTHS_REACH_NAME)
+}
+
+/// Applied to every src file, including the parent and the private child.
+pub fn joint_d4_births_reach_test_child_references_are_canonical(path: &str, source: &str) -> bool {
+    if path == JOINT_D4_BIRTHS_REACH_PARENT {
+        joint_d4_births_reach_test_child_is_isolated(source)
+    } else {
+        !source.contains(JOINT_D4_BIRTHS_REACH_NAME)
     }
 }
 
@@ -822,6 +867,85 @@ mod tests {
             NATIVE_PRODUCER_TEST_CHILD,
             &child
         ));
+    }
+
+    #[test]
+    fn joint_d4_births_reach_child_has_exact_real_test_ancestry() {
+        assert_eq!(
+            JOINT_D4_BIRTHS_REACH_TEST_CHILD,
+            "src/inventory/semantics/joint/d4_births_reach_tests.rs"
+        );
+        let parent = std::fs::read_to_string(JOINT_D4_BIRTHS_REACH_PARENT).unwrap();
+        assert!(joint_d4_births_reach_test_child_is_isolated(&parent));
+        assert!(joint_d4_births_reach_test_child_references_are_canonical(
+            JOINT_D4_BIRTHS_REACH_PARENT,
+            &parent
+        ));
+        let child = std::fs::read_to_string(JOINT_D4_BIRTHS_REACH_TEST_CHILD).unwrap();
+        assert!(uses_private_record_fields(
+            JOINT_D4_BIRTHS_REACH_TEST_CHILD,
+            &child,
+            NO_FACADE
+        ));
+        assert!(joint_d4_births_reach_test_child_references_are_canonical(
+            JOINT_D4_BIRTHS_REACH_TEST_CHILD,
+            &child
+        ));
+        for (case, changed) in [
+            (
+                "missing gate",
+                parent.replace("#[cfg(test)]\n#[path", "#[path"),
+            ),
+            (
+                "production gate",
+                parent.replace("cfg(test)", "cfg(not(test))"),
+            ),
+            (
+                "wrong path",
+                parent.replace(
+                    "joint/d4_births_reach_tests.rs",
+                    "joint/d4_births_reach_other.rs",
+                ),
+            ),
+            (
+                "duplicate declaration",
+                format!("{parent}\n{JOINT_D4_BIRTHS_REACH_MODULE}"),
+            ),
+            (
+                "nested declaration",
+                format!("fn wrapper() {{\n{JOINT_D4_BIRTHS_REACH_MODULE}\n}}"),
+            ),
+            (
+                "second reference",
+                format!("{parent}\nmod d4_births_reach {{}}"),
+            ),
+        ] {
+            assert!(
+                !joint_d4_births_reach_test_child_is_isolated(&changed),
+                "{case}"
+            );
+            assert!(
+                !joint_d4_births_reach_test_child_references_are_canonical(
+                    JOINT_D4_BIRTHS_REACH_PARENT,
+                    &changed
+                ),
+                "{case}"
+            );
+        }
+        for path in [
+            "src/lib.rs",
+            "src/inventory/semantics/joint.rs",
+            "src/inventory/semantics/joint/other.rs",
+            JOINT_D4_BIRTHS_REACH_TEST_CHILD,
+        ] {
+            assert!(
+                !joint_d4_births_reach_test_child_references_are_canonical(
+                    path,
+                    "include!(\"d4_births_reach_tests.rs\");"
+                ),
+                "{path}"
+            );
+        }
     }
 
     #[test]

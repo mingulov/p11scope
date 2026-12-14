@@ -36576,6 +36576,8 @@ const SUCCESSOR_REPLAY_TEST_CHILD: &str =
     "src/semantic_capture/tests/custody_chain_tests/owner_admission/successor_replay.rs";
 const NATIVE_PRODUCER_TEST_CHILD: &str = transport_boundaries::NATIVE_PRODUCER_TEST_CHILD;
 const ROOT_PROOF_TEST_CHILD: &str = transport_boundaries::ROOT_PROOF_TEST_CHILD;
+const JOINT_D4_BIRTHS_REACH_TEST_CHILD: &str =
+    transport_boundaries::JOINT_D4_BIRTHS_REACH_TEST_CHILD;
 
 fn semantic_capture_private_test_child_references_are_canonical(path: &str, source: &str) -> bool {
     // The newly external root has a common basename. Resolve literal path
@@ -36934,6 +36936,13 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         ),
         "the root proof fixture requires its unique direct test AND proof inclusion"
     );
+    assert!(
+        transport_boundaries::joint_d4_births_reach_test_child_is_isolated(
+            // Keep block-indented: single-arg overflow would split the helper call.
+            &fs::read_to_string("src/inventory/semantics/joint.rs").expect("read joint facade")
+        ),
+        "the joint d4 births-reach fixture requires its unique cfg(test) inclusion"
+    );
     let allowed = [
         "src/attach/instance.rs",
         "src/attach/instance_tests.rs",
@@ -36950,6 +36959,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         SUCCESSOR_REPLAY_TEST_CHILD,
         NATIVE_PRODUCER_TEST_CHILD,
         ROOT_PROOF_TEST_CHILD,
+        JOINT_D4_BIRTHS_REACH_TEST_CHILD,
         // Test-only assertions that the public projection omits private fields.
         "src/s1_tests.rs",
     ];
@@ -36966,6 +36976,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         SUCCESSOR_REPLAY_TEST_CHILD,
         NATIVE_PRODUCER_TEST_CHILD,
         ROOT_PROOF_TEST_CHILD,
+        JOINT_D4_BIRTHS_REACH_TEST_CHILD,
     ] {
         assert!(
             !refuses(path, "record.entry_ip"),
@@ -36985,6 +36996,9 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         "src/semantics_objects/journal/native_producer_tests/other.rs",
         "src/semantics_objects/journal/root_proof_tests_helpers.rs",
         "src/semantics_objects/journal/root_proof_tests/other.rs",
+        "src/inventory/semantics/joint.rs",
+        "src/inventory/semantics/joint/machine.rs",
+        "src/inventory/semantics/joint/other.rs",
     ] {
         for source in [
             "record.continuity",
@@ -37081,6 +37095,14 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
                     &source,
                 ),
                 "{} references the root proof outside its canonical test/proof inclusion",
+                path.display(),
+            );
+            assert!(
+                transport_boundaries::joint_d4_births_reach_test_child_references_are_canonical(
+                    &path.to_string_lossy(),
+                    &source,
+                ),
+                "{} references the joint d4 fixture outside its canonical test inclusion",
                 path.display(),
             );
             if transport_boundaries::uses_private_record_fields(

@@ -29,7 +29,7 @@ HEADER = (
     "# pkcs11-check-full jobs in .github/workflows/privileged-tests.yml. Every requirement",
     "# carries the sha256 of each published artifact (all wheels plus the sdist),",
     "# so any runner Python resolves the same bytes. Generated 2026-12-05 from the",
-    "# working 0.3.2 closure via the PyPI JSON API; to regenerate on a version bump,",
+    "# working 0.3.5 closure via the PyPI JSON API; to regenerate on a version bump,",
     "# install the new version into a scratch venv, smoke-test the cell, then run",
     "# scripts/ci/gen-pkcs11-check-requirements.py against that venv and review the diff.",
 )

@@ -189,7 +189,7 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/plan/refusal_kinds.rs:305` `capacity_lowered_count` | lowered count reader | PORTED (`records::refusal::capacity_lowered_count`) |
 | `src/plan/refusal_kinds.rs:35` `CLOSURE_ARRAY_NOTE_DETAILED` | detailed closure note | PORTED (`records::refusal::CLOSURE_ARRAY_NOTE_DETAILED`) |
 | `src/plan/refusal_kinds.rs:42` `CLOSURE_ARRAY_NOTE_WHOLE` | whole closure note | PORTED (`records::refusal::CLOSURE_ARRAY_NOTE_WHOLE`) |
-| `src/discovery/scan.rs:649` `Skipped` | untyped skip record, gains kind | PORTED (`records::skip::SkipKind`) |
+| `src/discovery/scan.rs:650` `Skipped` | untyped skip record, gains kind | PORTED (`records::skip::SkipKind`) |
 | `src/discovery/scan/decode.rs:62` `REPLACED_PROVIDER_REASON` | replaced provider sentence | PORTED (`records::skip::REPLACED_PROVIDER_REASON`) |
 | `src/discovery/scan/acquire.rs:30` `MAPS_CEILING_REASON` | maps byte ceiling | PORTED (`records::skip::MAPS_CEILING_REASON`) |
 | `src/discovery/scan/acquire.rs:33` `MAPS_ENTRY_CEILING_REASON` | maps entry ceiling | PORTED (`records::skip::MAPS_ENTRY_CEILING_REASON`) |
@@ -209,17 +209,17 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/discovery/scan/decode.rs:33` `NO_TABLE_FOUND_MARKER` | no-table marker | PORTED (`records::skip::NO_TABLE_FOUND_MARKER`) |
 | `src/discovery/scan/decode.rs:53` `HINT_NOT_MAPPED_REASON` | hint absent | PORTED (`records::skip::HINT_NOT_MAPPED_REASON`) |
 | `src/discovery/scan/decode.rs:55` `NO_ABSOLUTE_PATHNAME_REASON` | maps pathname gap | PORTED (`records::skip::NO_ABSOLUTE_PATHNAME_REASON`) |
-| `src/discovery/scan/bracket.rs:533` `INITIAL_MAPS_UNAVAILABLE_REASON` | initial bracket refusal | PORTED (`records::skip::INITIAL_MAPS_UNAVAILABLE_REASON`) |
-| `src/discovery/scan/bracket.rs:530` `FINAL_MAPS_UNAVAILABLE_REASON` | final bracket refusal | PORTED (`records::skip::FINAL_MAPS_UNAVAILABLE_REASON`) |
-| `src/discovery/scan/bracket.rs:536` `SCAN_GENERATION_CHANGED_REASON` | generation refusal | PORTED (`records::skip::SCAN_GENERATION_CHANGED_REASON`) |
-| `src/discovery/scan/bracket.rs:541` `ScanStopKind` | stop kind, 4 variants | PORTED (`records::skip::ScanStopKind`) |
-| `src/discovery/scan/bracket.rs:615` `scan_stop_kind` | stop provenance owner | PORTED (`records::skip::scan_stop_kind`) |
-| `src/discovery/scan/bracket.rs:636` `is_work_ceiling_stop` | work-ceiling test | PORTED (`records::skip::is_work_ceiling_stop`) |
-| `src/discovery/scan/budget.rs:1433` `is_capture_budget_stop_reason` | typed budget latch | PORTED (`records::skip::is_capture_budget_stop_reason`) |
-| `src/discovery/scan/budget.rs:1421` `names_capture_budget_stop` | budget stop names | PORTED (`records::skip::names_capture_budget_stop`) |
+| `src/discovery/scan/bracket.rs:534` `INITIAL_MAPS_UNAVAILABLE_REASON` | initial bracket refusal | PORTED (`records::skip::INITIAL_MAPS_UNAVAILABLE_REASON`) |
+| `src/discovery/scan/bracket.rs:531` `FINAL_MAPS_UNAVAILABLE_REASON` | final bracket refusal | PORTED (`records::skip::FINAL_MAPS_UNAVAILABLE_REASON`) |
+| `src/discovery/scan/bracket.rs:537` `SCAN_GENERATION_CHANGED_REASON` | generation refusal | PORTED (`records::skip::SCAN_GENERATION_CHANGED_REASON`) |
+| `src/discovery/scan/bracket.rs:542` `ScanStopKind` | stop kind, 4 variants | PORTED (`records::skip::ScanStopKind`) |
+| `src/discovery/scan/bracket.rs:616` `scan_stop_kind` | stop provenance owner | PORTED (`records::skip::scan_stop_kind`) |
+| `src/discovery/scan/bracket.rs:637` `is_work_ceiling_stop` | work-ceiling test | PORTED (`records::skip::is_work_ceiling_stop`) |
+| `src/discovery/scan/budget.rs:1434` `is_capture_budget_stop_reason` | typed budget latch | PORTED (`records::skip::is_capture_budget_stop_reason`) |
+| `src/discovery/scan/budget.rs:1422` `names_capture_budget_stop` | budget stop names | PORTED (`records::skip::names_capture_budget_stop`) |
 | `src/discovery/scan/decode.rs:39` `no_table_found_reason` | no-table producer | PORTED (`records::skip::no_table_found_reason`) |
-| `src/discovery/scan/bracket.rs:566` `mount_table_read_reason` | mount read producer | PORTED (`records::skip::mount_table_read_reason`) |
-| `src/discovery/scan/bracket.rs:571` `parse_mount_table_read_reason` | mount read parser | PORTED (`records::skip::parse_mount_table_read_reason`) |
+| `src/discovery/scan/bracket.rs:567` `mount_table_read_reason` | mount read producer | PORTED (`records::skip::mount_table_read_reason`) |
+| `src/discovery/scan/bracket.rs:572` `parse_mount_table_read_reason` | mount read parser | PORTED (`records::skip::parse_mount_table_read_reason`) |
 | `src/render/verdict.rs:548` `capture_skipped_out` | capture projection | PORTED (`records::skip::project_skip`) |
 | `src/render/verdict.rs:88` `NULL_POINTER_REASON` | null entry reason | PORTED (`records::skip::NULL_POINTER_REASON`) |
 | `src/render/discovery.rs:1281` `COVERAGE_RETIRED_SUBJECT` | retired coverage subject | PORTED (`records::skip::COVERAGE_RETIRED_SUBJECT`) |

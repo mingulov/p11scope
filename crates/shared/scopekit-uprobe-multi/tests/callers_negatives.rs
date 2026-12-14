@@ -474,6 +474,16 @@ fn mirror_without_ported_fails() {
 }
 
 #[test]
+fn mirrored_row_with_unresolved_copy_fails() {
+    // Byte-identity holds (files untouched); only the row metadata lies.
+    let mut fx = Fx::base("copy-unresolved");
+    fx.mirrors[0] = "[[mirrors]]\nold_file = \"crates/bpf-multi/src/lib.rs\"\nitem = \"C\"\ncopy_file = \"src/lib.rs\"\ncopy_item = \"NO_SUCH_COPY\"\nstate = \"mirrored\"\n"
+        .to_string();
+    let (_, verdict) = fx.run();
+    assert_single_code(&verdict, "copy-unresolved");
+}
+
+#[test]
 fn drift_in_copy_fails() {
     let mut fx = Fx::base("verbatim-copy");
     fx.copy = fx

@@ -480,6 +480,19 @@ class RunEventTests(unittest.TestCase):
                     "p11scope::alpha$zzz": ["ignored"]}
         self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], BINARIES), [])
 
+    def test_unattributable_ignored_events_pass(self):
+        binaries = {("p11scope", "dupe"): [("p11scope", "lib"),
+                                           ("p11scope::dupe", "test")]}
+        rows = {("p11scope", "shared"): True,
+                ("p11scope::dupe", "shared"): True}
+        # Two owners claim the path, but the event claims no execution.
+        outcomes = {"p11scope::dupe$shared": ["ignored"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], binaries), [])
+        # No owner claims the path (nextest reports ignored tests
+        # beyond the slice): still no execution, still green.
+        outcomes = {"p11scope::dupe$stray": ["ignored"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], binaries), [])
+
     def test_aliased_execution_is_named_twice(self):
         binaries = {("p11scope", "dupe"): [("p11scope", "lib")],
                     ("p11scope", "other"): [("p11scope", "lib")]}

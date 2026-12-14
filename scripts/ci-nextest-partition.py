@@ -688,7 +688,10 @@ def verify_run(partition_rows, outcomes, suite_failed, event_problems, binaries)
     row must show exactly one ok event. Ignored rows may show ignored
     events or nothing at all, never an execution; anything else (an
     unlisted row, a missing execution, a failed suite) fails naming it.
-    Per binary as well: every binary with a runnable row must own at
+    An ignored-only event that attributes to no listed row is skipped:
+    nextest reports ignored tests beyond the slice, and an ignored
+    event claims no execution. Per binary as well: every binary with
+    a runnable row must own at
     least one attributed event, so a binary whose events all vanish
     fails naming the binary instead of hiding behind its rows. An
     all-ignored binary may own nothing: its listing is its presence
@@ -717,6 +720,8 @@ def verify_run(partition_rows, outcomes, suite_failed, event_problems, binaries)
             owners = [binary_id for binary_id, _kind in candidates
                       if path in by_binary.get(binary_id, {})]
             if len(owners) != 1:
+                if all(state == "ignored" for state in states):
+                    continue
                 problems.append(f"event attributes ambiguously: {raw[:100]}")
                 continue
             binary_id = owners[0]

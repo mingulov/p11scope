@@ -2283,6 +2283,39 @@ class CounterEqualityTests(unittest.TestCase):
         self.assertTrue(
             detail.startswith("aliased-counter-ambiguous"), detail)
 
+    def test_calls_only_alias_row_fails_typed(self):
+        # Fix3 F1: each counted shape independently forces ambiguity.
+        # Positive calls with empty rv breakdown (the
+        # return-breakdown-unavailable shape) and no in-flight is
+        # still counted aliased evidence. No pkcs11-check key names
+        # C_X/C_Y, so the typed gate (not an arithmetic mismatch) is
+        # what fails: dropping the `calls` clause would pass this.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3}),
+                function_row(["C_X", "C_Y"], 4, {}, aliased=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            detail.startswith("aliased-counter-ambiguous"), detail)
+
+    def test_in_flight_only_alias_row_fails_typed(self):
+        # Fix3 F1: a crashed call on an aliased target is exactly a
+        # counted row with calls=0, empty rv_counts and positive
+        # in_flight. No pkcs11-check key names C_X/C_Y, so dropping
+        # the `in_flight` clause would pass this.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3}),
+                function_row(["C_X", "C_Y"], 0, {}, in_flight=2,
+                             aliased=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            detail.startswith("aliased-counter-ambiguous"), detail)
+
     def test_two_ambiguous_rows_are_both_named(self):
         counters = call_counters_doc(
             {self.MOD: {"test": {"C_A": (5, {0: 5}),
@@ -2350,17 +2383,24 @@ class CounterEqualityTests(unittest.TestCase):
                 self.check(tmp, counters, rows)
 
     def test_multiname_forwarding_row_is_skipped_not_ambiguous(self):
-        # Precedence: the forwarding skip governs all forwarding rows
-        # (schema-literal, unconditional); the alias rule governs
-        # logical (provider) rows only.
+        # Precedence (controller ruling, fix3 brief item 2):
+        # forwarding-layer rows stay skipped for exact equality (they
+        # forward to the target that is counted), even when aliased;
+        # aliased fail-closed applies to provider rows. Both
+        # alias-shape arms (multi-name unflagged, explicit flag) take
+        # the skip: PASS with no ambiguity marker.
         counters = call_counters_doc(
             {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
-        rows = [function_row(["C_A"], 5, {self.RV0: 5}),
-                function_row(["C_A", "C_B"], 7, {self.RV0: 7},
-                             forwarding_layer=True)]
-        with tempfile.TemporaryDirectory() as tmp:
-            ok, detail = self.check(tmp, counters, rows)
-        self.assertTrue(ok, detail)
+        for flagged in (False, True):
+            with self.subTest(flagged=flagged):
+                rows = [function_row(["C_A"], 5, {self.RV0: 5}),
+                        function_row(["C_A", "C_B"], 7, {self.RV0: 7},
+                                     aliased=flagged,
+                                     forwarding_layer=True)]
+                with tempfile.TemporaryDirectory() as tmp:
+                    ok, detail = self.check(tmp, counters, rows)
+                self.assertTrue(ok, detail)
+                self.assertNotIn("aliased-counter-ambiguous", detail)
 
     def test_retirement_duplicate_rows_sum(self):
         # One target attached twice gets two same-name cells counting

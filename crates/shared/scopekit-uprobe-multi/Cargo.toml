@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "scopekit-uprobe-multi"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mingulov/p11scope"
+description = "uprobe_multi link creation plus bounded poison-offset isolation for p11scope (build-beside port of p11scope-bpf-multi; no callers yet)"
+publish = false
+
+[lib]
+name = "scopekit_uprobe_multi"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# Temporary live-differential exception (PLAN 2.8 rule 3): the differential
+# tests call the old crate directly. Ends at the owner swap, when the
+# differentials become recorded corpora.
+p11scope-bpf-multi = { version = "0.0.0", path = "../../bpf-multi" }

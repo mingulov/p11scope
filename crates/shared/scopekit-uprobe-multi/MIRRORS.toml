@@ -1,0 +1,307 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#
+# Mirror contract of scopekit-uprobe-multi (PLAN 3.5): one row per old item
+# the crate replaces. The port is a verbatim copy of `crates/bpf-multi`
+# under the new name, so there are no deliberate differences (no `deltas`).
+#
+# Every row is `live = true`: the differential tests (`tests/differential_*`)
+# run the old crate fresh on every invocation through the single-crate
+# `examples/oracle_dump` child process (the temporary dev-dependency; one
+# binary cannot link both crates because both export the `#[no_mangle]`
+# probe target) and compare each outcome line with the port on the same
+# inputs, so a behaviour change to any old item turns those tests red.
+# The mirror check pins each old item's presence; the live differentials
+# pin its behaviour. Rows flip to `switched` at the owner swap, when the
+# dev-dependency ends and the differentials become recorded corpora.
+
+schema = 1
+crate = "scopekit-uprobe-multi"
+
+# UAPI numbers.
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_LINK_CREATE"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_PROG_LOAD"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_PROG_TYPE_KPROBE"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_TRACE_UPROBE_MULTI"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_F_UPROBE_MULTI_RETURN"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "multi_link_flags"
+live = true
+state = "mirrored"
+
+# Link-create attrs and the raw bpf() wrapper.
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "LinkAttr"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "bpf"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "zeroed"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "ProgAttr"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "SCRATCH_INSNS"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "SCRATCH_PROG_NAME"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "prog_load_scratch_multi"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "link_create_uprobe_multi"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "link_create_uretprobe_multi"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "link_create_multi"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "attach_group"
+live = true
+state = "mirrored"
+
+# Error classifiers.
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "is_permission_err"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "is_exhaustion_err"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "is_unsupported_kernel_errno"
+live = true
+state = "mirrored"
+
+# Halt and refusal types.
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "GroupHalt"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "GroupHalt::fmt"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "GroupHalt::source"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BisectHalt"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BisectHalt::fmt"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "RefusedSite"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "split_error"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "TryAttach"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "bisect_attach"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "bisect_attach_counted"
+live = true
+state = "mirrored"
+
+# Pid-filter probe machinery.
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_MAP_CREATE"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_MAP_LOOKUP_ELEM"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "BPF_MAP_TYPE_ARRAY"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "MapCreateAttr"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "MapElemAttr"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "insn"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "counting_insns"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "p11scope_multi_pid_filter_probe_target"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "split_maps_line"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "own_function_offset"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "PidFilterHits"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "PidFilterHits::proves_pid_scope"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "probe_pid_filter_hits"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "probe_pid_filter_with"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "cloexec_pipe"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "read_handshake"
+live = true
+state = "mirrored"
+
+# The copied unit tests.
+[[mirrors]]
+old_file = "crates/bpf-multi/src/lib.rs"
+item = "tests"
+live = true
+state = "mirrored"

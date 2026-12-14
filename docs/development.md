@@ -46,7 +46,11 @@ works directly; the QEMU lane below stays x86-64. Cross-building for
 aarch64 from an x86-64 host needs no extra environment: `build.rs`
 derives `bpf_target_arch`/`AYA_BPF_TARGET_ARCH` from the observer
 target triple. Release artifacts remain x86_64-only for now; see
-[ARM64 eBPF support](notes/2026-12-14-arm64-ebpf-support.md).
+[ARM64 eBPF support](notes/2026-12-14-arm64-ebpf-support.md). Hosted
+CI runs the `arm64-smoke` job in `privileged-tests.yml` on an
+`ubuntu-24.04-arm` runner: the full build/check/clippy gate, the
+affected crates' unprivileged tests, the host BPF load/verifier check
+and privileged identity-iter smoke cells.
 
 The release Rust version is defined by `.release-rust-version` (currently
 1.99.1). CI and shell/Python selectors read that file; `mise.toml` and host

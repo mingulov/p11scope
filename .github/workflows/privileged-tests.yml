@@ -2587,3 +2587,193 @@ jobs:
           path: ${{ github.workspace }}/pkcs11-check-providers-full-${{ matrix.provider }}-out/
           if-no-files-found: warn
           retention-days: 30
+  # Native aarch64 lane (owner 2026-12-14): the build binds
+  # bpf_target_arch="aarch64" through build.rs, so this job proves the
+  # ARM64 BPF objects compile for their target, the affected crates'
+  # unprivileged tests pass natively, every BPF program loads under the
+  # host verifier (the bpf-load-host shape from bpf-kernels.yml), and
+  # three privileged identity-iter cells pass as root through the
+  # curated runner. It is a full-tier job, not a quick gate: like the
+  # other privileged jobs it runs on branch pushes (test/** included)
+  # and pull requests and skips on schedule, where only release-build
+  # plus the FULL pkcs11-check jobs run. gcc-multilib is absent here:
+  # it does not exist on arm64 and the ia32 lane is x86-host-only.
+  arm64-smoke:
+    runs-on: ubuntu-24.04-arm
+    if: github.event_name != 'schedule'
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc jq libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-arm64-smoke-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
+      - name: Prove the default build environment
+        shell: bash
+        run: |
+          if env | grep -E '^(P11SCOPE_SMALL_|P11SCOPE_JOURNAL=|P11SCOPE_JOURNAL_PROOF=|P11SCOPE_BIRTH_MARKER=|RUSTFLAGS=|CARGO_ENCODED_RUSTFLAGS=)'; then
+            echo "refusing: size-override or flavor environment is set" >&2
+            exit 1
+          fi
+          echo "default features, no size overrides"
+      - name: Format, check and clippy
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(cat .release-rust-version)
+          cargo +"$toolchain" fmt --all -- --check
+          cargo +"$toolchain" check --locked --offline --workspace --all-targets
+          cargo +"$toolchain" clippy --locked --offline --workspace --all-targets -- -D warnings
+      - name: Build the observer, discover helper and lib-test executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(cat .release-rust-version)
+          cargo +"$toolchain" build --locked --offline -p p11scope -p p11scope-discover
+          test -x target/debug/p11scope
+          cargo +"$toolchain" test --locked --offline --lib --no-run --message-format=json >"$RUNNER_TEMP/lib-build.jsonl"
+          lib=$(jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .target.name == "p11scope" and (.target.kind | any(. == "lib"))) | .executable' "$RUNNER_TEMP/lib-build.jsonl" | grep -v '^null$' | tail -1)
+          test -x "$lib"
+          mkdir -p "$RUNNER_TEMP/arm64"
+          cp -p "$lib" "$RUNNER_TEMP/arm64/lib-tests"
+      - name: Run the affected crates' unprivileged tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(cat .release-rust-version)
+          cargo +"$toolchain" test --locked --offline -p p11scope-manifest --features identify
+          cargo +"$toolchain" test --locked --offline -p p11scope-ebpf-common --lib
+          cargo +"$toolchain" test --locked --offline -p p11scope-discover --lib
+          cargo +"$toolchain" test --locked --offline -p p11scope-discover --test cli --test fixture_provider --test lazy_dependency --test provenance --test selection_recovery --test sibling_dependency --test stub_pool_first_mint --test version_matrix
+          # The main-lib filters carry a nonzero-selection floor each:
+          # a filter that stopped matching would otherwise exit 0
+          # having run nothing.
+          for spec in "attach::identity_iter 60" "uretprobe_hazard 40"; do
+            set -- $spec
+            listed=$(cargo +"$toolchain" test --locked --offline -p p11scope --lib -- "$1" --list | grep -c ': test$' || true)
+            echo "$1: $listed listed (floor $2)"
+            test "$listed" -ge "$2"
+          done
+          cargo +"$toolchain" test --locked --offline -p p11scope --lib -- attach::identity_iter uretprobe_hazard
+      - name: Load every BPF program on the host kernel
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -I scripts/measure-verifier-headroom.py build "$RUNNER_TEMP/probe"
+          test -f "$RUNNER_TEMP/probe/verifier-stats-probe.so"
+          mkdir -p "$RUNNER_TEMP/arm64-load"
+          OUT="$RUNNER_TEMP/arm64-load"
+          OBSERVER="$GITHUB_WORKSPACE/target/debug/p11scope"
+          PROBE="$RUNNER_TEMP/probe/verifier-stats-probe.so"
+          # The redirects happen inside the root shell: sudo closes file
+          # descriptors past stderr, so an outer 9> file would never reach
+          # the probe. `env` sets the variables after sudo's own strip.
+          rc=0
+          sudo bash -c 'LD_PRELOAD="$3" P11SCOPE_VERIFIER_STATS_FD=9 "$0" doctor -v 9>"$1" >"$2" 2>&1' \
+            "$OBSERVER" "$OUT/probe-host.jsonl" "$OUT/doctor-host.txt" "$PROBE" || rc=$?
+          echo "doctor rc=$rc"
+          for f in "$OUT/probe-host.jsonl" "$OUT/doctor-host.txt"; do
+            if [ -e "$f" ]; then
+              sudo chown "$(id -un):$(id -gn)" "$f"
+            fi
+          done
+          grep 'host program preflight' "$OUT/doctor-host.txt" | head -1 || echo "no host program preflight line"
+          # The witness leg: /bin/true is a universal identified ELF for
+          # --prearm-module (any identified file pins; the load gate
+          # scores BPF loads, never verdicts), so no provider install.
+          wrc=0
+          sudo bash -c 'LD_PRELOAD="$3" P11SCOPE_VERIFIER_STATS_FD=9 "$0" profile --cgroup /sys/fs/cgroup --prearm-module /bin/true --attach-backend multi --duration 5s 9>"$1" >"$2" 2>&1' \
+            "$OBSERVER" "$OUT/witness-probe-host.jsonl" "$OUT/witness-host.txt" "$PROBE" || wrc=$?
+          echo "witness rc=$wrc"
+          for f in "$OUT/witness-probe-host.jsonl" "$OUT/witness-host.txt"; do
+            if [ -e "$f" ]; then
+              sudo chown "$(id -un):$(id -gn)" "$f"
+            fi
+          done
+          SHA=$(sha256sum "$OBSERVER" | cut -d' ' -f1)
+          # Never `host-$(uname -r)`: the report's budget lookup keys
+          # the host leg as `host`. The real release is recorded in
+          # the table for attribution.
+          python3 -I scripts/bpf-load-report.py --kernel host \
+            --observer-sha256 "$SHA" "$OUT/probe-host.jsonl" 2>&1 | tee "$OUT/table-host.txt"
+          test -s "$OUT/table-host.txt"
+          echo "# host-release: $(uname -r)" >>"$OUT/table-host.txt"
+          python3 -I scripts/bpf-load-report.py --object prearm-witness --kernel host \
+            --observer-sha256 "$SHA" "$OUT/witness-probe-host.jsonl" 2>&1 | tee "$OUT/table-witness-host.txt"
+          test -s "$OUT/table-witness-host.txt"
+          echo "# host-release: $(uname -r)" >>"$OUT/table-witness-host.txt"
+          test "$rc" -eq 0
+          test "$wrc" -eq 0
+      - name: Run the privileged identity-iter smoke cells as root
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          chmod +x "$RUNNER_TEMP/arm64/lib-tests"
+          sudo -n true
+          uname -a
+          out="$RUNNER_TEMP/arm64-privileged"
+          mkdir -m 700 "$out"
+          rc=0
+          sudo -n scripts/run-privileged-lib-tests.sh "$RUNNER_TEMP/arm64/lib-tests" "$out/run" --exact-selectors \
+            attach::identity_iter::tests::anchor_maps_validate_real_handles \
+            attach::identity_iter::tests::functional_probe_proves_hardlink_match_and_copy_none \
+            attach::identity_iter::tests::wronly_anchor_fds_refuse_reads_with_eperm || rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          cat "$out/run/results.txt"
+          echo "runner rc=$rc"
+          if grep -E '^(FAIL|SKIP) ' "$out/run/results.txt"; then
+            echo "arm64 smoke cells failed or skipped" >&2
+            exit 1
+          fi
+          test "$rc" -eq 0
+          # The doctor gate cell is not a curated cell (non-ignored), so
+          # the runner cannot list it; run it once as root here, where
+          # its load-and-release success path is real.
+          sudo -n env TMPDIR="$TMPDIR" "$RUNNER_TEMP/arm64/lib-tests" \
+            doctor::tests::no_bpf_program_link_or_map_survives_a_doctor_probe \
+            --exact --nocapture --test-threads=1 2>&1 | tee "$out/doctor-gate.log"
+          grep -q 'test result: ok. 1 passed' "$out/doctor-gate.log"
+      - name: Upload the arm64 load and smoke results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: arm64-smoke
+          path: |
+            ${{ runner.temp }}/arm64-load/table-host.txt
+            ${{ runner.temp }}/arm64-load/table-witness-host.txt
+            ${{ runner.temp }}/arm64-load/doctor-host.txt
+            ${{ runner.temp }}/arm64-privileged/run/results.txt
+            ${{ runner.temp }}/arm64-privileged/doctor-gate.log
+          if-no-files-found: warn
+          retention-days: 7

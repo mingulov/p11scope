@@ -439,6 +439,23 @@ pub(crate) fn check_chain_call(method: &str, receiver: &Expr, args: &[&Expr]) ->
     }
 }
 
+/// True when an expression is a copy-out value: a copy-out chain,
+/// or `unwrap_or_default` (no arguments) over one. The bound value
+/// is owned data, never a pointer.
+pub(crate) fn is_copy_out_value(expr: &Expr) -> bool {
+    if is_copy_out_chain(expr) {
+        return true;
+    }
+    match super::counted_tables::bare(expr) {
+        Expr::MethodCall(call) => {
+            call.method == "unwrap_or_default"
+                && call.args.is_empty()
+                && is_copy_out_chain(&call.receiver)
+        }
+        _ => false,
+    }
+}
+
 /// True when an expression is a copy-out chain: `.map(copy)` over a
 /// `get_ptr` result (one level; deeper combinators refuse).
 pub(crate) fn is_copy_out_chain(expr: &Expr) -> bool {

@@ -122,9 +122,13 @@ pub(crate) fn assert_no_hidden_rust_items(items: &[Item], file: &str) {
             | Item::TraitAlias(_)
             | Item::Use(_)
             | Item::ExternCrate(_)
-            | Item::ForeignMod(_)
-            | Item::Macro(_)
-            | Item::Verbatim(_) => {}
+            | Item::ForeignMod(_) => {}
+            // A top-level macro invocation is only
+            // certainly inert when it is a compile guard.
+            Item::Macro(item) if last_segment(&item.mac.path) == "compile_error" => {}
+            // A top-level macro definition is a template
+            // the walker cannot expand, and verbatim is
+            // unparsed: both refuse (none exist today).
             _ => panic!("{file}: unhandled item kind hides possible bodies"),
         }
     }
@@ -143,6 +147,17 @@ impl<'ast> Visit<'ast> for Census {
             *self.counts.entry(method).or_insert(0) += 1;
         }
         syn::visit::visit_expr_method_call(self, node);
+    }
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        // UFCS spelling (`HashMap::get_ptr_mut(..)`): the last
+        // segment decides, so a UFCS lookup drifts the census too.
+        if let syn::Expr::Path(path) = super::counted_tables::bare(&node.func)
+            && let Some(last) = path.path.segments.last()
+            && TAINT_SOURCES.contains(&last.ident.to_string().as_str())
+        {
+            *self.counts.entry(last.ident.to_string()).or_insert(0) += 1;
+        }
+        syn::visit::visit_expr_call(self, node);
     }
     fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
         if matches!(node.mutability, syn::StaticMutability::Mut(_)) {
@@ -181,6 +196,22 @@ impl<'ast> Visit<'ast> for SinkCensus {
 }
 
 /// Scan one Rust source text. `file` is the short name used in records.
+/// Iterate return-taint to stability, at most `bound` passes.
+/// Returns false when the bound exhausts without convergence (the
+/// caller records the violation): with monotone insert-only maps
+/// `fns + 1` passes always suffice, so exhaustion is a checker
+/// bug, never a slow tree.
+pub(crate) fn run_return_fixpoint(ctx: &mut Ctx, bound: usize) -> bool {
+    for _ in 0..bound {
+        let before = ctx.return_tainted.clone();
+        ctx.analyze_all();
+        if ctx.return_tainted == before {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn scan_rust_source(file: &str, text: &str, allow: &mut Allowlist) -> RustScan {
     let parsed: File = match syn::parse_file(text) {
         Ok(file) => file,
@@ -206,6 +237,7 @@ pub fn scan_rust_source(file: &str, text: &str, allow: &mut Allowlist) -> RustSc
         fns: HashMap::new(),
         closures: HashMap::new(),
         return_tainted: HashMap::new(),
+        closures_return: HashMap::new(),
         analyzing: HashSet::new(),
         record: false,
         sites: BTreeSet::new(),
@@ -219,12 +251,18 @@ pub fn scan_rust_source(file: &str, text: &str, allow: &mut Allowlist) -> RustSc
         ctx.collect_closures(body);
     }
     // Return-taint fixpoint (dry runs), then one recording pass.
-    for _ in 0..5 {
-        let before = ctx.return_tainted.clone();
-        ctx.analyze_all();
-        if ctx.return_tainted == before {
-            break;
-        }
+    // The map grows monotonically (entries only flip false->true),
+    // so `fns + 1` passes always converge; anything else is a
+    // checker bug and refuses rather than silently under-tainting.
+    let fixpoint_bound = ctx.fns.len() + 1;
+    if !run_return_fixpoint(&mut ctx, fixpoint_bound) {
+        ctx.violations.push(Violation {
+            file: file.to_string(),
+            line: 0,
+            function: String::new(),
+            shape: "return_taint_fixpoint".to_string(),
+            detail: "return-taint fixpoint did not converge".to_string(),
+        });
     }
     ctx.record = true;
     ctx.analyze_all();

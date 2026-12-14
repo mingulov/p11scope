@@ -10,8 +10,14 @@ use syn::{Block, Expr, ExprMethodCall, Pat, Type};
 use super::allow::Allowlist;
 use super::{Site, Violation};
 
-/// Map lookup methods that produce a mutable map-value pointer.
-pub(crate) const TAINT_SOURCES: &[&str] = &["get_ptr_mut", "get_mut"];
+/// Map lookup methods that produce a map-value pointer: taint
+/// sources. `get_ptr` yields a read-only pointer: tainted like the
+/// rest, with the copy-out combinators (the shared
+/// [`crate::mention::check_chain_call`]) as its only transparent
+/// forms. `get_mut` never appears on the BPF map types (pinned at
+/// zero by the census) but stays listed so a future alias cannot
+/// dodge the source rule by renaming.
+pub(crate) const TAINT_SOURCES: &[&str] = &["get_ptr_mut", "get_ptr", "get_mut"];
 /// Shared atomic counter path: local sinks (still edge-analyzed).
 pub(crate) const LOCAL_SINKS: &[&str] = &["counter_add", "counter_max"];
 /// Shared atomic path used directly: allowed intrinsics by final segment.
@@ -69,7 +75,58 @@ pub(crate) const FLOW_PATHS: &[&str] = &[];
 
 /// Pinned census of map-mutable-accessor call sites, by method. A new
 /// lookup site changes the count and forces a review of the new flow.
-pub(crate) const ACCESSOR_CENSUS: &[(&str, usize)] = &[("get_ptr_mut", 17), ("get_mut", 0)];
+pub(crate) const ACCESSOR_CENSUS: &[(&str, usize)] =
+    &[("get_ptr_mut", 17), ("get_ptr", 6), ("get_mut", 0)];
+
+/// Pinned in-body macro definitions as
+/// `(file, function, name, tokens)`: a macro template is code the
+/// walker cannot expand, so only these reviewed templates pass —
+/// their expansions write through untainted captures with literal
+/// arguments, and any tainted ident passed at an invocation still
+/// refuses at the invocation site. A new or edited macro
+/// definition refuses until it is reviewed onto this table. The
+/// comment above each row is the reviewed safety reason.
+pub(crate) const MACRO_DEF_ALLOWLIST: &[(&str, &str, &str, &str)] = &[
+    // Stores literal zero through `tail`, an exclusively owned
+    // reservation pointer; the single call site passes integer
+    // literals, which are offset operands only, never a store target.
+    (
+        "journal_roots.rs",
+        "initialize_end",
+        "zero",
+        "($ ($ word : expr) ,+ $ (,) ?) => { $ (tail . add ($ word) . write_volatile (0) ;) + } ;",
+    ),
+    // Literal-offset byte copier: reads a stack snapshot, writes an
+    // owned stack key; no map value appears in the captured set.
+    (
+        "main.rs",
+        "capture_async_target",
+        "copy_name_byte",
+        "($ offset : literal) => { if $ offset < len { let byte = unsafe { core :: ptr :: read_volatile (name . add ($ offset)) } ; unsafe { core :: ptr :: write_volatile (key . bytes . as_mut_ptr () . add ($ offset) , byte) ; } } } ;",
+    ),
+];
+
+/// Check an in-body macro definition against the pin. Returns the
+/// refusal detail (which quotes the observed definition for the
+/// reviewer) or `None` when pinned.
+pub(crate) fn check_macro_def(file: &str, func: &str, item: &syn::ItemMacro) -> Option<String> {
+    let name = item
+        .ident
+        .as_ref()
+        .map(|ident| ident.to_string())
+        .unwrap_or_default();
+    let tokens = item.mac.tokens.to_string();
+    let pinned = MACRO_DEF_ALLOWLIST
+        .iter()
+        .any(|(row_file, row_func, row_name, row_tokens)| {
+            *row_file == file && *row_func == func && *row_name == name && *row_tokens == tokens
+        });
+    (!pinned).then(|| {
+        format!(
+            "in-body macro def not on the allowlist: observed ({file}, {func}, {name}, {tokens:?})"
+        )
+    })
+}
 
 /// Pinned census of shared-sink call sites, by (file, function,
 /// callee). Site rows are set-based, so deleting one of several
@@ -142,6 +199,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) fns: HashMap<String, FnInfo<'a>>,
     pub(crate) closures: HashMap<String, (Vec<String>, &'a Expr)>,
     pub(crate) return_tainted: HashMap<String, bool>,
+    pub(crate) closures_return: HashMap<String, bool>,
     pub(crate) analyzing: HashSet<String>,
     pub(crate) record: bool,
     pub(crate) sites: BTreeSet<Site>,
@@ -246,6 +304,17 @@ impl<'ast> Visit<'ast> for SourceProbe {
             self.found = true;
         }
         syn::visit::visit_expr_method_call(self, node);
+    }
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        // UFCS spelling (`HashMap::get_ptr_mut(..)`): the last
+        // segment decides, whatever path leads to it.
+        if let Expr::Path(path) = super::counted_tables::bare(&node.func)
+            && let Some(last) = path.path.segments.last()
+            && TAINT_SOURCES.contains(&last.ident.to_string().as_str())
+        {
+            self.found = true;
+        }
+        syn::visit::visit_expr_call(self, node);
     }
 }
 
@@ -461,30 +530,17 @@ pub(crate) fn is_match_unwrap_pat(pat: &Pat) -> bool {
     matches!(pat, Pat::Path(path) if last_segment(&path.path) == "None")
 }
 
-/// True when the root of a member chain is an explicit
-/// dereference: `(*stats).field` reads map memory, while
-/// `value.field` on a tainted struct value may project an opaque
-/// pointer field and never counts as a pure read.
-fn deref_rooted(mut expr: &Expr) -> bool {
-    loop {
-        match strip_parens(expr) {
-            Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => return true,
-            Expr::Field(field) => expr = &field.base,
-            _ => return false,
-        }
-    }
-}
-
 /// A binding initializer that only READS through tainted
-/// pointers: a dereference, a member of an explicit dereference,
-/// or a single-expression block of the same. The bound value is
-/// data, which is clean; turning data back into a pointer still
-/// refuses at the cast. References (`&*cell`) form aliases and
-/// never count as reads.
+/// pointers: a dereference, or a single-expression block of the
+/// same. The bound value is data, which is clean; turning data
+/// back into a pointer still refuses at the cast. Field
+/// projections never count: a field of a map row can itself be a
+/// pointer (or become one), so `(*row).field` bindings stay
+/// tainted. References (`&*cell`) form aliases and never count as
+/// reads.
 pub(crate) fn is_pure_read_init(init: &Expr) -> bool {
     match strip_parens(init) {
         Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => true,
-        Expr::Field(field) => deref_rooted(&field.base),
         Expr::Unsafe(block) => is_single_read_tail(&block.block),
         Expr::Block(block) => is_single_read_tail(&block.block),
         // Data-returning paths (fixed tables, not inference): the

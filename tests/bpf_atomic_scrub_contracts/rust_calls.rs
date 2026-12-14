@@ -39,6 +39,7 @@ impl<'a> Ctx<'a> {
                 }
             }
             self.walk_block(body, &name, &mut inner);
+            self.record_tail_return(&name, body, &inner);
             self.analyzing.remove(callee);
         } else if self.closures.contains_key(callee) {
             let (params, body) = {
@@ -52,6 +53,9 @@ impl<'a> Ctx<'a> {
                 }
             }
             self.walk_expr(body, caller, &mut inner);
+            if self.closure_tail_tainted(body, &inner) {
+                self.closures_return.insert(callee.to_string(), true);
+            }
         } else if callee.contains("::") {
             self.violate(
                 caller,
@@ -197,6 +201,19 @@ impl<'a> Ctx<'a> {
                 self.walk_expr(arg, function, tainted);
             }
             return;
+        }
+        // Transparent chain combinators (copy-out `map`, existence
+        // and fallibility predicates, copy-chain defaulting): the
+        // shared check verifies the exact shape, so the closure is
+        // proven a pure deref-copy and needs no walk — only the
+        // receiver still walks. Anything else falls through to the
+        // tables and the refusal below.
+        {
+            let args: Vec<&Expr> = call.args.iter().collect();
+            if super::mention::check_chain_call(&method, &call.receiver, &args).is_none() {
+                self.walk_expr(&call.receiver, function, tainted);
+                return;
+            }
         }
         if READ_METHODS.contains(&method.as_str()) {
             return;

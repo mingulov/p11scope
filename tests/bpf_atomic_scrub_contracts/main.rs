@@ -51,6 +51,7 @@ mod mention_collect;
 mod red;
 mod rust_calls;
 mod rust_scan;
+mod rust_seam;
 mod rust_tables;
 mod rust_walk;
 mod scope;

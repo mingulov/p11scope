@@ -443,7 +443,7 @@ fn walk_init_paths(expr: &Expr, file: &str, violations: &mut Vec<String>) {
 }
 
 /// Short kind name of an item for refusal messages.
-fn item_kind(item: &Item) -> &'static str {
+pub(crate) fn item_kind(item: &Item) -> &'static str {
     match item {
         Item::Fn(_) => "fn",
         Item::Impl(_) => "impl",

@@ -13,9 +13,10 @@ use super::{Site, Violation};
 use super::rust_calls::is_compound_assign;
 use super::rust_tables::{
     ATOMIC_INTRINSICS, BENIGN_MACROS, Ctx, PROPAGATE_METHODS, PTR_METHODS, READ_METHODS,
-    READ_PATHS, WRITE_PATHS, collect_value_tails, contains_source, contains_tainted_macro,
-    is_match_unwrap_pat, is_pure_read_init, is_source_pattern, is_unwrap_pattern, last_segment,
-    mentions_tainted, path_text, pattern_idents, strip_parens, tokens_mention_tainted,
+    READ_PATHS, WRITE_PATHS, check_macro_def, collect_value_tails, contains_source,
+    contains_tainted_macro, is_match_unwrap_pat, is_pure_read_init, is_source_pattern,
+    is_unwrap_pattern, last_segment, mentions_tainted, path_text, pattern_idents, strip_parens,
+    tokens_mention_tainted,
 };
 
 impl<'a> Ctx<'a> {
@@ -90,6 +91,9 @@ impl<'a> Ctx<'a> {
                     if path.path.segments.len() == 1 {
                         let name = path.path.segments[0].ident.to_string();
                         if self.return_tainted.get(&name).copied().unwrap_or(false) {
+                            return true;
+                        }
+                        if self.closures_return.get(&name).copied().unwrap_or(false) {
                             return true;
                         }
                     } else {
@@ -226,6 +230,18 @@ impl<'a> Ctx<'a> {
             return;
         }
         if is_pure_read_init(init) {
+            for name in bound {
+                tainted.remove(&name);
+            }
+            return;
+        }
+        // Copy-out values (`.map(|row| unsafe { *row })` over
+        // `get_ptr`, plus `unwrap_or_default` over one) produce
+        // owned data: the binding is clean. The shape check is
+        // exact — a non-copy closure, a `get_ptr_mut` base or a
+        // deeper chain falls through to the source rule below and
+        // stays tainted.
+        if super::mention::is_copy_out_value(init) {
             for name in bound {
                 tainted.remove(&name);
             }
@@ -458,10 +474,69 @@ impl<'a> Ctx<'a> {
                 }
             }
             Expr::RawAddr(raw) => self.walk_expr(&raw.expr, function, tainted),
-            _ => {}
+            Expr::Paren(paren) => self.walk_expr(&paren.expr, function, tainted),
+            Expr::Group(group) => self.walk_expr(&group.expr, function, tainted),
+            Expr::Path(_) | Expr::Lit(_) | Expr::Continue(_) => {}
+            // Anything else (`async`/`try` blocks, `yield`,
+            // verbatim, future syntax) refuses: the walker cannot
+            // see inside, so it must not pretend it did.
+            other => self.violate(
+                function,
+                self.line_of(other),
+                "unknown_expr",
+                format!("unwalked expression {}", expr_kind(other)),
+            ),
         }
     }
+}
 
+/// Short variant name of an expression for refusal messages.
+fn expr_kind(expr: &Expr) -> &'static str {
+    match expr {
+        Expr::Array(_) => "array",
+        Expr::Assign(_) => "assign",
+        Expr::Async(_) => "async-block",
+        Expr::Await(_) => "await",
+        Expr::Binary(_) => "binary",
+        Expr::Block(_) => "block",
+        Expr::Break(_) => "break",
+        Expr::Call(_) => "call",
+        Expr::Cast(_) => "cast",
+        Expr::Closure(_) => "closure",
+        Expr::Const(_) => "const-block",
+        Expr::Continue(_) => "continue",
+        Expr::Field(_) => "field",
+        Expr::ForLoop(_) => "for",
+        Expr::Group(_) => "group",
+        Expr::If(_) => "if",
+        Expr::Index(_) => "index",
+        Expr::Let(_) => "let",
+        Expr::Lit(_) => "lit",
+        Expr::Loop(_) => "loop",
+        Expr::Macro(_) => "macro",
+        Expr::Match(_) => "match",
+        Expr::MethodCall(_) => "method-call",
+        Expr::Paren(_) => "paren",
+        Expr::Path(_) => "path",
+        Expr::Range(_) => "range",
+        Expr::RawAddr(_) => "raw-addr",
+        Expr::Reference(_) => "reference",
+        Expr::Repeat(_) => "repeat",
+        Expr::Return(_) => "return",
+        Expr::Struct(_) => "struct",
+        Expr::Try(_) => "try",
+        Expr::TryBlock(_) => "try-block",
+        Expr::Tuple(_) => "tuple",
+        Expr::Unary(_) => "unary",
+        Expr::Unsafe(_) => "unsafe-block",
+        Expr::Verbatim(_) => "verbatim",
+        Expr::While(_) => "while",
+        Expr::Yield(_) => "yield",
+        _ => "unknown",
+    }
+}
+
+impl<'a> Ctx<'a> {
     pub(crate) fn walk_stmt(&mut self, stmt: &Stmt, function: &str, tainted: &mut HashSet<String>) {
         match stmt {
             Stmt::Local(local) => self.walk_local(local, function, tainted),
@@ -533,10 +608,57 @@ impl<'a> Ctx<'a> {
     }
 
     pub(crate) fn walk_item(&mut self, item: &Item, parent: &str) {
-        if let Item::Fn(func) = item {
-            let name = format!("{parent}::{}", func.sig.ident);
-            let mut tainted = HashSet::new();
-            self.walk_block(&func.block, &name, &mut tainted);
+        match item {
+            Item::Fn(func) => {
+                let name = format!("{parent}::{}", func.sig.ident);
+                let mut tainted = HashSet::new();
+                self.walk_block(&func.block, &name, &mut tainted);
+            }
+            // An in-body import hides no code (production has three
+            // type imports). An in-body macro definition must match
+            // the pin: its template is code the walker cannot
+            // expand. Every other in-body item refuses: an
+            // `impl`/`mod`/`trait`/const could carry a store the
+            // walker never visits.
+            Item::Use(_) => {}
+            Item::Macro(item) => {
+                if let Some(detail) = check_macro_def(self.file, parent, item) {
+                    self.violate(parent, self.line_of(item), "macro_def", detail);
+                }
+            }
+            _ => self.violate(
+                parent,
+                self.line_of(item),
+                "in_body_item",
+                format!("in-body {} is not walked", super::counted::item_kind(item)),
+            ),
+        }
+    }
+
+    /// Record a function-body tail expression that carries taint: a
+    /// value returned without `return` propagates like one.
+    pub(crate) fn record_tail_return(
+        &mut self,
+        name: &str,
+        body: &Block,
+        tainted: &HashSet<String>,
+    ) {
+        if let Some(Stmt::Expr(tail, None)) = body.stmts.last()
+            && self.taint_visible(tail, tainted)
+        {
+            self.return_tainted.insert(name.to_string(), true);
+        }
+    }
+
+    /// True when a let-bound closure body returns taint: a block
+    /// tail or the bare body expression.
+    pub(crate) fn closure_tail_tainted(&self, body: &Expr, tainted: &HashSet<String>) -> bool {
+        match strip_parens(body) {
+            Expr::Block(block) => match block.block.stmts.last() {
+                Some(Stmt::Expr(tail, None)) => self.taint_visible(tail, tainted),
+                _ => false,
+            },
+            other => self.taint_visible(other, tainted),
         }
     }
 
@@ -557,6 +679,7 @@ impl<'a> Ctx<'a> {
         for (name, body) in &snapshot {
             let mut tainted = HashSet::new();
             self.walk_block(body, name, &mut tainted);
+            self.record_tail_return(name, body, &tainted);
         }
     }
 

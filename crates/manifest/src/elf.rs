@@ -2276,8 +2276,8 @@ fn gnu_hash_symbol_count(
         if bytes.len() < nbuckets as usize * 4 {
             return None;
         }
-        for slot in bytes.chunks_exact(4) {
-            start = start.max(u32::from_le_bytes(slot.try_into().unwrap()) as u64);
+        for slot in bytes.as_chunks::<4>().0 {
+            start = start.max(u32::from_le_bytes(*slot) as u64);
         }
     }
     let mut index = start;

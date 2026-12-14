@@ -1,6 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/metrics/counter_projection.rs
 //! Loss-render tests: lower bounds, START-only freshness, fault evidence.
 
 use super::*;

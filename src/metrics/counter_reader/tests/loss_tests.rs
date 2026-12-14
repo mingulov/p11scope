@@ -1,6 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/metrics/counter_reader.rs
 //! Per-item loss tests: fault table, health matrix, RV-pool live cells.
 
 use super::*;

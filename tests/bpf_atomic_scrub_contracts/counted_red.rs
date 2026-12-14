@@ -365,6 +365,48 @@ fn red_nested_mod_refused() {
 }
 
 #[test]
+fn red_get_ptr_mut_on_counted_refused() {
+    // In-place value writes need `get_ptr_mut` on the counted
+    // map itself: only `get_ptr` reads pass, everything else on
+    // a counted receiver refuses.
+    let bad = census_violations("fn rogue() { INFO_START.get_ptr_mut(&key); }");
+    assert_eq!(bad.len(), 1, "one refusal: {bad:#?}");
+    assert!(
+        bad[0].contains("unallowlisted map method INFO_START.get_ptr_mut"),
+        "says what: {bad:#?}"
+    );
+}
+
+#[test]
+fn red_const_fnptr_refused() {
+    // A top-level const initializer can smuggle a raw helper
+    // path as a function value: initializer paths are walked.
+    let bad = census_violations("const F: fn() = helpers::bpf_map_update_elem;");
+    assert_eq!(bad.len(), 1, "one refusal: {bad:#?}");
+    assert!(
+        bad[0].contains("raw helper bpf_map_update_elem"),
+        "says what: {bad:#?}"
+    );
+}
+
+#[test]
+fn red_const_alias_mention_visible() {
+    // A counted map borrowed into another static's initializer
+    // records as an `item` mention: table drift refuses.
+    let files = BTreeMap::from([(
+        "mutant.rs".to_string(),
+        "const P: &u8 = &INFO_START;".to_string(),
+    )]);
+    let mentions = super::mention_collect::collect_mentions(&files, &HashSet::new());
+    assert!(
+        mentions
+            .iter()
+            .any(|m| m.ident == "INFO_START" && m.role == "item"),
+        "const-alias mention invisible: {mentions:#?}"
+    );
+}
+
+#[test]
 fn red_fn_pointer_mention_visible() {
     // A counted map taken as a function value (`let f =
     // INFO_START.insert;`) is still a mention the collector

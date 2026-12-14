@@ -641,10 +641,33 @@ fn rust_source_combinator_refused() {
 fn rust_call_result_binding_allowed() {
     // Allowlist: binding a call result propagates taint (no
     // refusal); the tracked name still reaches the sink cleanly.
-    let (count, rendered) = scan_rust_snippet(
+    // Non-vacuity is split: the sink site below proves the call
+    // edge was analyzed (not skipped), while
+    // rust_tail_return_propagates_is_red and
+    // rust_explicit_return_propagates_is_red prove the taint
+    // actually propagates (both fail if it does not).
+    let mut allow = Allowlist::empty();
+    let scan = super::rust_scan::scan_rust_source(
+        "red.rs",
         "fn id(x: *mut u64) -> *mut u64 {\n    x\n}\nfn f(map: &Map, key: &Key) {\n    let cell = map.get_ptr_mut(key)?;\n    let y = id(cell);\n    counter_add(y, 1);\n}\n",
+        &mut allow,
     );
-    assert!(count == 0, "call-result binding refused: {rendered:?}");
+    let rendered: Vec<String> = scan
+        .violations
+        .iter()
+        .map(super::Violation::display)
+        .collect();
+    assert!(
+        scan.violations.is_empty(),
+        "call-result binding refused: {rendered:?}"
+    );
+    assert!(
+        scan.sites
+            .iter()
+            .any(|site| site.function == "f" && site.via == "sink:counter_add"),
+        "call edge not analyzed: {:?}",
+        scan.sites.iter().collect::<Vec<_>>()
+    );
 }
 
 #[test]

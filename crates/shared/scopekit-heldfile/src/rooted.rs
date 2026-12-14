@@ -489,7 +489,7 @@ mod tests {
         std::fs::write(dir.join("sub").join("nested.txt"), b"nested").unwrap();
         let root = std::fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+            .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
             .open(&dir)
             .unwrap();
         (dir, root)

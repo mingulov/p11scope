@@ -6,7 +6,7 @@
 //! (depending on the app from a shared crate would also be circular).
 //! Instead this file checks the port against a recorded corpus: every
 //! row quotes the in-tree reason string with its source
-//! (`src/process/view_filesystem.rs` at base `85a4fb307`) plus the typed
+//! (`src/process/view_filesystem.rs` at base `66ca0b36a`) plus the typed
 //! expectation, and every success is additionally verified against
 //! kernel ground truth (bytes from `std::fs::read`, identities from
 //! `fstat`). The syscall shape is the same `openat2` confinement, so
@@ -56,7 +56,7 @@ fn root_tree(name: &str) -> RootTree {
     std::os::unix::fs::symlink("sub", root.join("dirlink")).unwrap();
     let handle = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
         .open(&root)
         .unwrap();
     RootTree { lane, root, handle }
@@ -245,7 +245,7 @@ fn rooted_pin_refuses_magic_links_inside_the_root() {
     let held = std::fs::File::open(&target).unwrap();
     let root = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
         .open("/")
         .unwrap();
     let magic = format!("/proc/self/fd/{}", held.as_raw_fd());

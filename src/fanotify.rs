@@ -2724,6 +2724,28 @@ impl DrainCtx<'_> {
     }
 
     fn process_event(&mut self, event: ParsedFanotifyEvent, window: SendWindow) -> bool {
+        self.process_event_inner(event, window, None)
+    }
+
+    /// Test seam: `proved_hook` runs after the proof, before the
+    /// positive generation bracket — the deterministic mid-proof race
+    /// a live writer wins only by timing.
+    #[cfg(test)]
+    fn process_event_with_proved_hook(
+        &mut self,
+        event: ParsedFanotifyEvent,
+        window: SendWindow,
+        proved_hook: &mut dyn FnMut(&std::fs::File),
+    ) -> bool {
+        self.process_event_inner(event, window, Some(proved_hook))
+    }
+
+    fn process_event_inner(
+        &mut self,
+        event: ParsedFanotifyEvent,
+        window: SendWindow,
+        proved_hook: Option<&mut dyn FnMut(&std::fs::File)>,
+    ) -> bool {
         self.stats.events = self.stats.events.saturating_add(1);
         // Take ownership of the pidfd first: every path below closes.
         // SAFETY: the kernel sent an owned pidfd; negatives are not fds.
@@ -2791,6 +2813,9 @@ impl DrainCtx<'_> {
             Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
             None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
         });
+        if let Some(mut hook) = proved_hook {
+            hook(&file);
+        }
         let (loader_exe, loader_unknown_reason) = match proved {
             Ok(Some(loader)) => loader,
             Ok(None) => {
@@ -2819,6 +2844,18 @@ impl DrainCtx<'_> {
                 return true;
             }
         };
+        // The positive generation bracket: the negative arm rechecks
+        // in `mark_ignored_for` and the doubt arm parks only settled
+        // generations — a positive proved from bytes the file no
+        // longer holds sends and caches nothing, and retries on the
+        // next open like a transient stall.
+        let settled = file_generation(&file)
+            .map(|fresh| generation_unchanged(generation, fresh))
+            .unwrap_or(false);
+        if !settled {
+            self.stats.unreadable = self.stats.unreadable.saturating_add(1);
+            return true;
+        }
         self.stats.proved = self.stats.proved.saturating_add(1);
         // Provider-positive: tally this first run and send Load ahead
         // of the candidate so the staged note counts it.
@@ -4503,6 +4540,117 @@ mod tests {
             "one settled doubt files exactly one gap"
         );
         assert_eq!(ctx.stats.doubted, 1);
+    }
+
+    /// A positive proved from bytes the file no longer holds sends
+    /// and caches nothing: the hook rewrites the provider between its
+    /// proof and the generation bracket, so no Load, no Candidate,
+    /// and no cached decision — the next open re-proves the new bytes.
+    #[test]
+    fn learn_moved_positive_sends_and_caches_nothing() {
+        use std::os::unix::io::IntoRawFd as _;
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("vendor.c");
+        let so = dir.path().join("libvendor.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success(),
+            "the fixture provider must compile"
+        );
+        let mut live = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let metadata_pid = live.id();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<super::LearnMsg>(16);
+        let state = std::sync::Arc::new(super::LearnShutdownState::default());
+        let null = std::fs::File::open("/dev/null").unwrap();
+        let mut ctx = super::DrainCtx {
+            group: std::os::unix::io::AsRawFd::as_raw_fd(&null),
+            tx: &tx,
+            state: &state,
+            self_pid: std::process::id(),
+            fionread_unit: super::FANOTIFY_META_LEN,
+            fionread_exact: true,
+            cache: super::LearnCache::new(),
+            stats: super::DrainStats::default(),
+            ignore_marks: 0,
+            marked_this_period: std::collections::HashSet::new(),
+        };
+        let event_for = |path: &std::path::Path| {
+            let file = std::fs::File::open(path).unwrap();
+            super::ParsedFanotifyEvent {
+                fd: file.into_raw_fd(),
+                pid: metadata_pid as i32,
+                pidfd: None,
+                overflow: false,
+                total_len: 32,
+            }
+        };
+        // Control: the provider that sits still sends Load plus
+        // Candidate and caches the positive.
+        let still = dir.path().join("libstill.so");
+        std::fs::copy(&so, &still).unwrap();
+        let entry_still = super::file_generation(&std::fs::File::open(&still).unwrap()).unwrap();
+        assert!(
+            ctx.process_event(event_for(&still), super::SendWindow::Live),
+            "the still provider sends"
+        );
+        assert!(
+            matches!(rx.try_recv(), Ok(super::LearnMsg::Load { .. })),
+            "the tally load arrives first"
+        );
+        assert!(
+            matches!(rx.try_recv(), Ok(super::LearnMsg::Candidate(_))),
+            "the candidate arrives second"
+        );
+        assert_eq!(
+            ctx.cache.decided_provider(entry_still),
+            Some(true),
+            "the still positive is cached"
+        );
+        // The race: the hook rewrites the provider between its proof
+        // and the bracket — a longer non-ELF, so the length alone
+        // proves the race, no timing involved.
+        let entry = super::file_generation(&std::fs::File::open(&so).unwrap()).unwrap();
+        let raced = std::cell::Cell::new(false);
+        let mut hook = |_file: &std::fs::File| {
+            raced.set(true);
+            std::fs::write(
+                &so,
+                b"rewritten mid-proof: no longer a provider, and longer",
+            )
+            .unwrap();
+        };
+        assert!(
+            ctx.process_event_with_proved_hook(event_for(&so), super::SendWindow::Live, &mut hook),
+            "a raced positive still drains"
+        );
+        live.kill().unwrap();
+        live.wait().unwrap();
+        assert!(raced.get(), "the race landed between proof and bracket");
+        assert!(
+            rx.try_recv().is_err(),
+            "no Load, no Candidate, no gap for torn bytes"
+        );
+        assert!(
+            ctx.cache.needs_check(entry),
+            "a raced positive is never cached"
+        );
+        assert_eq!(ctx.stats.unreadable, 1);
     }
 
     /// Kernel-handed fds get CLOEXEC explicitly, not by propagation.

@@ -8,8 +8,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::counted::{OccKind, census_file, sweep_main};
+use super::counted::{census_file, sweep_main};
 use super::counted_bodies::{verify_live_pop, verify_reserve_discovery, verify_stash_info_counted};
+use super::counted_tables::OccKind;
 
 /// Census violations for a snippet with no helper context.
 fn census_violations(snippet: &str) -> Vec<String> {

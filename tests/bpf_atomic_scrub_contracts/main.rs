@@ -45,11 +45,15 @@ mod c_tokens;
 mod counted;
 mod counted_bodies;
 mod counted_red;
+mod counted_tables;
+mod mention;
+mod mention_collect;
 mod red;
 mod rust_calls;
 mod rust_scan;
 mod rust_tables;
 mod rust_walk;
+mod scope;
 mod start_checks;
 mod start_records;
 mod start_wiring;
@@ -105,32 +109,6 @@ const RUST_BPF_FILES: &[&str] = &[
     "crates/ebpf/src/journal_roots.rs",
     "crates/ebpf/src/main.rs",
 ];
-
-#[test]
-fn rust_bpf_files_are_complete() {
-    let root = repo_root();
-    let dir = root.join("crates/ebpf/src");
-    let mut actual: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|err| panic!("read crates/ebpf/src: {err}"))
-        .map(|entry| {
-            entry
-                .unwrap_or_else(|err| panic!("dir entry: {err}"))
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .filter(|name| name.ends_with(".rs"))
-        .collect();
-    actual.sort();
-    let expected: Vec<String> = RUST_BPF_FILES
-        .iter()
-        .map(|path| path.rsplit('/').next().unwrap_or(path).to_string())
-        .collect();
-    assert_eq!(
-        actual, expected,
-        "scan scope drift: register new BPF sources or remove dead ones"
-    );
-}
 
 /// Native units under the atomicity policy, exactly. Roles: LINKED units
 /// join shipped objects; STANDALONE_PROD units ship alone; STANDALONE_TEST

@@ -1,0 +1,417 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! BPF file-set scope: the compiler-visible module tree plus every
+//! `include!`, checked complete. Every checker in this target walks
+//! the files this module resolves, so a source file the tree cannot
+//! see (a subdirectory file, an unlisted module, an `include!`
+//! target) fails here instead of hiding code from the gates.
+//!
+//! Rules (fail closed):
+//! - the tree starts at `crates/ebpf/src/main.rs` and follows every
+//!   file-module declaration recursively (`#[path]` honored,
+//!   `#[cfg]` ignored so every flavor is scanned). A missing module
+//!   file, or a `name.rs`/`name/mod.rs` ambiguity (rustc E0583), is a
+//!   problem. Inline modules carry no file.
+//! - every `include!("...")` target is read, expanded in place and
+//!   scanned with the including scope; a missing target or an
+//!   include cycle is a problem. `include_str!`/`include_bytes!`
+//!   pull data, never code, and need no expansion (their literal
+//!   carries no idents for any rule to see).
+//! - every `.rs` file under `crates/ebpf/src` (recursive) must be a
+//!   tree file or an include target; anything else is an orphan
+//!   problem. There is no per-form exemption: a new file is either
+//!   wired into the tree or the gate goes red.
+//!
+//! The walkers take an injected file map (`relpath -> text`) so the
+//! RED controls run the exact production code over synthetic trees.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use super::{RUST_BPF_FILES, repo_root};
+
+pub(crate) const BPF_SRC_DIR: &str = "crates/ebpf/src";
+pub(crate) const BPF_ROOT: &str = "crates/ebpf/src/main.rs";
+
+/// The resolved file set plus every fail-closed problem found.
+pub(crate) struct TreeOutcome {
+    /// Tree files in sorted order (root first by path).
+    pub(crate) tree: Vec<String>,
+    /// `(including file, target)` include edges resolved.
+    pub(crate) includes: Vec<(String, String)>,
+    /// Missing/ambiguous/cyclic problems; empty means clean.
+    pub(crate) problems: Vec<String>,
+}
+
+/// The `#[path = "..."]` override on a module declaration, if any.
+fn mod_path_override(item: &syn::ItemMod) -> Option<String> {
+    for attr in &item.attrs {
+        if !attr.path().is_ident("path") {
+            continue;
+        }
+        if let Ok(lit) = attr.parse_args::<syn::LitStr>() {
+            return Some(lit.value());
+        }
+    }
+    None
+}
+
+/// Directory part of a `/`-joined relpath (`a/b/c.rs` -> `a/b`).
+fn dir_of(path: &str) -> &str {
+    path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("")
+}
+
+/// Join a directory relpath and a `/`-separated target, resolving
+/// `.` and `..` lexically (no filesystem access).
+fn join_rel(dir: &str, target: &str) -> String {
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// Collect `(line, target)` for every `include!("...")` in a token
+/// stream, recursing into groups. The `!` distinguishes the macro
+/// from a call; a qualified `std::include!` matches on its last
+/// segment. `include_str!`/`include_bytes!` are data and skipped.
+/// A malformed `include!` records an empty target (a problem).
+fn find_includes(tokens: &[proc_macro2::TokenTree], out: &mut Vec<(usize, String)>) {
+    use proc_macro2::{Delimiter, TokenTree};
+    let mut index = 0;
+    while index < tokens.len() {
+        match &tokens[index] {
+            TokenTree::Ident(ident) if ident == "include" => {
+                let bang = matches!(&tokens.get(index + 1), Some(TokenTree::Punct(mark)) if mark.as_char() == '!');
+                if let (true, Some(TokenTree::Group(group))) = (bang, tokens.get(index + 2))
+                    && group.delimiter() == Delimiter::Parenthesis
+                {
+                    let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+                    if let [TokenTree::Literal(lit)] = inner.as_slice()
+                        && let Ok(target) = syn::parse_str::<syn::LitStr>(&lit.to_string())
+                    {
+                        out.push((ident.span().start().line, target.value()));
+                    } else {
+                        out.push((ident.span().start().line, String::new()));
+                    }
+                    index += 2;
+                }
+            }
+            TokenTree::Group(group) => {
+                let nested: Vec<TokenTree> = group.stream().into_iter().collect();
+                find_includes(&nested, out);
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+}
+
+/// Resolve the module tree over `files` starting at `root`.
+pub(crate) fn collect_module_tree(files: &BTreeMap<String, String>, root: &str) -> TreeOutcome {
+    let mut outcome = TreeOutcome {
+        tree: Vec::new(),
+        includes: Vec::new(),
+        problems: Vec::new(),
+    };
+    let mut seen = BTreeSet::new();
+    let mut queue = vec![root.to_string()];
+    while let Some(path) = queue.pop() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(text) = files.get(&path) else {
+            outcome
+                .problems
+                .push(format!("{path}: module file is missing"));
+            continue;
+        };
+        outcome.tree.push(path.clone());
+        let parsed: syn::File = match syn::parse_str(text) {
+            Ok(file) => file,
+            Err(err) => {
+                outcome.problems.push(format!("{path}: parse error: {err}"));
+                continue;
+            }
+        };
+        let dir = dir_of(&path);
+        for item in &parsed.items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            if module.content.is_some() {
+                continue;
+            }
+            let name = module.ident.to_string();
+            if let Some(path_attr) = mod_path_override(module) {
+                let target = join_rel(dir, &path_attr);
+                if !files.contains_key(&target) {
+                    outcome.problems.push(format!(
+                        "{path}: #[path] module {name} target is missing: {target}"
+                    ));
+                } else {
+                    queue.push(target);
+                }
+                continue;
+            }
+            let flat = format!("{dir}/{name}.rs");
+            let nested = format!("{dir}/{name}/mod.rs");
+            match (files.contains_key(&flat), files.contains_key(&nested)) {
+                (true, true) => outcome.problems.push(format!(
+                    "{path}: module {name} is ambiguous ({flat} and {nested}, rustc E0583)"
+                )),
+                (true, false) => queue.push(flat),
+                (false, true) => queue.push(nested),
+                (false, false) => outcome.problems.push(format!(
+                    "{path}: module {name} has no file ({flat} or {nested})"
+                )),
+            }
+        }
+        let stream: proc_macro2::TokenStream = match text.parse() {
+            Ok(stream) => stream,
+            Err(err) => {
+                outcome.problems.push(format!("{path}: lex error: {err}"));
+                continue;
+            }
+        };
+        let tokens: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
+        let mut edges = Vec::new();
+        find_includes(&tokens, &mut edges);
+        for (line, target) in edges {
+            if target.is_empty() {
+                outcome.problems.push(format!(
+                    "{path}:{line}: include! without a single string literal"
+                ));
+                continue;
+            }
+            let resolved = join_rel(dir, &target);
+            if !files.contains_key(&resolved) {
+                outcome.problems.push(format!(
+                    "{path}:{line}: include! target is missing: {resolved}"
+                ));
+                continue;
+            }
+            outcome.includes.push((path.clone(), resolved.clone()));
+            queue.push(resolved);
+        }
+    }
+    outcome.tree.sort();
+    outcome.includes.sort();
+    outcome.includes.dedup();
+    outcome.problems.sort();
+    outcome.problems.dedup();
+    outcome
+}
+
+/// Expand one token level, splicing `include!("...")` targets
+/// recursively. Groups rebuild with expanded contents, so includes
+/// nested in bodies and modules expand exactly where the compiler
+/// sees them. `stack` is the inclusion chain (cycle detection).
+fn expand_level(
+    tokens: &[proc_macro2::TokenTree],
+    dir: &str,
+    files: &BTreeMap<String, String>,
+    stack: &mut Vec<String>,
+    problems: &mut Vec<String>,
+    out: &mut proc_macro2::TokenStream,
+) {
+    use proc_macro2::{Delimiter, TokenTree};
+    let mut index = 0;
+    while index < tokens.len() {
+        let is_include = matches!(&tokens[index], TokenTree::Ident(ident) if ident == "include")
+            && matches!(&tokens.get(index + 1), Some(TokenTree::Punct(mark)) if mark.as_char() == '!')
+            && matches!(&tokens.get(index + 2), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis);
+        if !is_include {
+            match &tokens[index] {
+                TokenTree::Group(group) => {
+                    let nested: Vec<TokenTree> = group.stream().into_iter().collect();
+                    let mut rebuilt = proc_macro2::TokenStream::new();
+                    expand_level(&nested, dir, files, stack, problems, &mut rebuilt);
+                    let mut combined = proc_macro2::Group::new(group.delimiter(), rebuilt);
+                    combined.set_span(group.span());
+                    out.extend(std::iter::once(TokenTree::Group(combined)));
+                }
+                other => out.extend(std::iter::once(other.clone())),
+            }
+            index += 1;
+            continue;
+        }
+        let TokenTree::Group(group) = &tokens[index + 2] else {
+            out.extend(std::iter::once(tokens[index].clone()));
+            index += 1;
+            continue;
+        };
+        let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+        let target = match inner.as_slice() {
+            [TokenTree::Literal(lit)] => {
+                syn::parse_str::<syn::LitStr>(&lit.to_string()).map(|s| s.value())
+            }
+            _ => Err(syn::Error::new_spanned(group, "expected a string")),
+        };
+        let target = match target {
+            Ok(target) => target,
+            Err(_) => {
+                problems.push("include! without a single string literal".to_string());
+                out.extend(tokens[index..=index + 2].iter().cloned());
+                index += 3;
+                continue;
+            }
+        };
+        let resolved = join_rel(dir, &target);
+        if stack.contains(&resolved) {
+            problems.push(format!("include cycle through {resolved}"));
+            out.extend(tokens[index..=index + 2].iter().cloned());
+            index += 3;
+            continue;
+        }
+        let Some(body) = files.get(&resolved) else {
+            problems.push(format!("include! target is missing: {resolved}"));
+            out.extend(tokens[index..=index + 2].iter().cloned());
+            index += 3;
+            continue;
+        };
+        let child_dir = dir_of(&resolved).to_string();
+        let body_stream: proc_macro2::TokenStream = match body.parse() {
+            Ok(stream) => stream,
+            Err(err) => {
+                problems.push(format!("lex error in include {target}: {err}"));
+                out.extend(tokens[index..=index + 2].iter().cloned());
+                index += 3;
+                continue;
+            }
+        };
+        stack.push(resolved);
+        let nested: Vec<TokenTree> = body_stream.into_iter().collect();
+        expand_level(&nested, &child_dir, files, stack, problems, out);
+        stack.pop();
+        index += 3;
+    }
+}
+
+/// Expand every `include!("...")` in `text` in place. `dir` is the
+/// including file's directory; `stack` starts with the including
+/// file itself.
+pub(crate) fn expand_includes(
+    text: &str,
+    dir: &str,
+    files: &BTreeMap<String, String>,
+    stack: &mut Vec<String>,
+    problems: &mut Vec<String>,
+) -> String {
+    let stream: proc_macro2::TokenStream = match text.parse() {
+        Ok(stream) => stream,
+        Err(err) => {
+            problems.push(format!("lex error while expanding includes: {err}"));
+            return text.to_string();
+        }
+    };
+    let tokens: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
+    let mut edges = Vec::new();
+    find_includes(&tokens, &mut edges);
+    if edges.is_empty() {
+        // Identity: no includes, no reserialization, so spans and
+        // line numbers downstream are the source's own.
+        return text.to_string();
+    }
+    let mut out = proc_macro2::TokenStream::new();
+    expand_level(&tokens, dir, files, stack, problems, &mut out);
+    out.to_string()
+}
+
+/// Recursively read every `.rs` file under `dir` (joined to
+/// `root`), keyed by `/`-joined path under `dir`.
+fn read_rs_tree(root: &Path, dir: &str, rel: &str, out: &mut BTreeMap<String, String>) {
+    let full = root.join(dir).join(rel);
+    let entries =
+        std::fs::read_dir(&full).unwrap_or_else(|err| panic!("read {}: {err}", full.display()));
+    let mut names: Vec<String> = Vec::new();
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|err| panic!("dir entry: {err}"));
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    for name in names {
+        let child = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        if full.join(&name).is_dir() {
+            read_rs_tree(root, dir, &child, out);
+        } else if name.ends_with(".rs") {
+            let key = format!("{dir}/{child}");
+            let text = std::fs::read_to_string(root.join(&key))
+                .unwrap_or_else(|err| panic!("read {key}: {err}"));
+            out.insert(key, text);
+        }
+    }
+}
+
+/// Read the real tree: every `.rs` file under `crates/ebpf/src`
+/// (recursive) resolved through the module tree, with includes
+/// expanded. Returns `(tree path -> expanded text, problems)`.
+/// Orphan files (in the directory but reachable neither as tree
+/// files nor as include targets) are problems.
+pub(crate) fn scope_files(root: &Path) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut files = BTreeMap::new();
+    read_rs_tree(root, BPF_SRC_DIR, "", &mut files);
+    let outcome = collect_module_tree(&files, BPF_ROOT);
+    let mut problems = outcome.problems;
+    let mut known: BTreeSet<String> = outcome.tree.iter().cloned().collect();
+    known.extend(outcome.includes.iter().map(|(_, target)| target.clone()));
+    let mut orphans: Vec<String> = files
+        .keys()
+        .filter(|path| !known.contains(*path))
+        .cloned()
+        .collect();
+    orphans.sort();
+    for orphan in orphans {
+        problems.push(format!(
+            "{orphan}: not in the module tree or any include! (orphan source)"
+        ));
+    }
+    let mut expanded = BTreeMap::new();
+    for path in &outcome.tree {
+        let text = files.get(path).cloned().unwrap_or_default();
+        let mut stack = vec![path.clone()];
+        let text = expand_includes(&text, dir_of(path), &files, &mut stack, &mut problems);
+        expanded.insert(path.clone(), text);
+    }
+    problems.sort();
+    problems.dedup();
+    (expanded, problems)
+}
+
+/// The module tree resolves cleanly (no missing/ambiguous/cyclic
+/// modules or includes, no orphans) and covers exactly the pinned
+/// scan scope: a new, moved or removed BPF source fails here.
+#[test]
+fn rust_bpf_files_are_complete() {
+    let root = repo_root();
+    let (files, problems) = scope_files(&root);
+    assert!(
+        problems.is_empty(),
+        "BPF file-set problems:\n  {}",
+        problems.join("\n  ")
+    );
+    let mut actual: Vec<String> = files.keys().cloned().collect();
+    actual.sort();
+    let mut expected: Vec<String> = RUST_BPF_FILES.iter().map(|path| path.to_string()).collect();
+    expected.sort();
+    assert_eq!(
+        actual, expected,
+        "scan scope drift: register new BPF sources or remove dead ones"
+    );
+    // Every scope file parses: a scope the checkers cannot parse is
+    // a scope they cannot see.
+    for (path, text) in &files {
+        syn::parse_str::<syn::File>(text)
+            .unwrap_or_else(|err| panic!("parse scope file {path}: {err}"));
+    }
+}

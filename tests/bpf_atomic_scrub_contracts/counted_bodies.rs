@@ -10,7 +10,7 @@
 
 use syn::{Block, Expr, Stmt};
 
-use super::counted::{bare, call_name, path_text};
+use super::counted_tables::{bare, call_name, path_text};
 
 // ---------------------------------------------------------------------------
 // Exact body pins: bespoke structural verifiers.

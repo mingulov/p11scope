@@ -35,24 +35,29 @@
 //! `tests/bpf_start_maps.toml` cover the scrub property separately.
 
 use std::collections::{BTreeMap, HashSet};
+use syn::visit::Visit;
 use syn::{Block, Expr, Item, Stmt};
 
 use super::counted_bodies::{
     verify_exit_retire_counted, verify_info_reserve_counted, verify_live_pop,
     verify_reserve_discovery, verify_scrub_info_exit, verify_stash_info_counted,
 };
+use super::counted_tables::{
+    ALLOWLIST, OccKind, arg_shape, bare, call_name, expected_census, ident_of, member_text,
+    path_text,
+};
+use super::mention::{
+    BPF_HELPER_ALLOWLIST, CHAIN_ALLOWLIST, COUNTED_MAPS, MAP_METHOD_ALLOWLIST, MUTATING_METHODS,
+};
 use super::{read_source, repo_root};
 
 const INFO_RS: &str = "crates/ebpf/src/inventory_info.rs";
 const MAIN_RS: &str = "crates/ebpf/src/main.rs";
 
-/// The counted maps: the only map idents the construction covers.
-const COUNTED_MAPS: [&str; 4] = ["INFO_START", "INFO_LIVE", "INFO", "DISCOVERY"];
-
 /// The counted helpers as (short file, function). Raw mutating ops
 /// may appear inside these bodies (pinned exactly) and nowhere else
 /// except the allowlist below.
-const COUNTED_HELPERS: [(&str, &str); 4] = [
+pub(crate) const COUNTED_HELPERS: [(&str, &str); 4] = [
     ("inventory_info.rs", "stash_info_counted"),
     ("inventory_info.rs", "exit_retire_counted"),
     ("inventory_info.rs", "info_reserve_counted"),
@@ -75,173 +80,13 @@ const LIFECYCLE_CALLS: [&str; 7] = [
 /// Bump calls censused per function with their literal counter.
 const BUMP_CALLS: [&str; 3] = ["bump_info_evidence", "bump_produced", "bump_usage_evidence"];
 
-/// Mutating map methods. `get`/`get_ptr` are reads; `submit` and
-/// `discard` cannot fail; evidence bumps go through the atomic
-/// sink (covered by the atomicity checker, not here).
-const RAW_METHODS: [&str; 3] = ["insert", "remove", "reserve"];
-
-/// The raw BPF helpers the method forms lower to. A direct call or
-/// function-pointer mention in the counted files would bypass the
-/// construction, so it is refused anywhere in scope.
-const RAW_HELPERS: [&str; 3] = [
-    "bpf_map_update_elem",
-    "bpf_map_delete_elem",
-    "bpf_ringbuf_reserve",
-];
-
-/// One censused occurrence, in source order.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum OccKind {
-    /// A lifecycle-helper call by callee name.
-    Call(String),
-    /// A bump call with its literal counter path.
-    Bump(String),
-    /// An allowlisted raw op: map ident plus method.
-    Raw { map: String, op: String },
-}
-
-/// A raw-op allowlist entry: the function plus the exact argument
-/// shapes. Arguments print as `&name`, `name`, `*name`, `0`-style
-/// literals or `member` paths; anything else refuses.
-struct AllowEntry {
-    func: &'static str,
-    map: &'static str,
-    method: &'static str,
-    args: &'static [&'static str],
-    reason: &'static str,
-}
-
-/// The raw-op allowlist. Each entry is a raw mutating op the
-/// construction deliberately leaves uncounted; the census pins how
-/// many times each occurs.
-const ALLOWLIST: [AllowEntry; 5] = [
-    AllowEntry {
-        func: "live_pop",
-        map: "INFO_LIVE",
-        method: "remove",
-        args: &["&key"],
-        reason: "just-read key, sole writer, preallocated map: cannot fail",
-    },
-    AllowEntry {
-        func: "live_pop",
-        map: "INFO_LIVE",
-        method: "insert",
-        args: &["&key", "&set", "0"],
-        reason: "just-read key, sole writer, preallocated map: cannot fail",
-    },
-    AllowEntry {
-        func: "scrub_info_exit",
-        map: "INFO_LIVE",
-        method: "remove",
-        args: &["&key"],
-        reason: "retires the just-read set row: cannot fail",
-    },
-    AllowEntry {
-        func: "stash_info_entry",
-        map: "INFO_START",
-        method: "remove",
-        args: &["&key"],
-        reason: "stale-row delete on the refused path: absent is normal, present cannot fail",
-    },
-    AllowEntry {
-        func: "p11_info_return",
-        map: "INFO_START",
-        method: "remove",
-        args: &["&key"],
-        reason: "every return deletes its row: absent is normal, present cannot fail",
-    },
-];
-
-/// Strip paren/group wrappers.
-pub(crate) fn bare(mut expr: &Expr) -> &Expr {
-    loop {
-        match expr {
-            Expr::Paren(paren) => expr = &paren.expr,
-            Expr::Group(group) => expr = &group.expr,
-            _ => return expr,
-        }
-    }
-}
-
-/// A plain path as `a :: b :: c`, or `None` when it carries generic
-/// arguments (bump counters and map idents never do).
-pub(crate) fn path_text(path: &syn::Path) -> Option<String> {
-    let mut parts = Vec::new();
-    for segment in &path.segments {
-        if !matches!(segment.arguments, syn::PathArguments::None) {
-            return None;
-        }
-        parts.push(segment.ident.to_string());
-    }
-    Some(parts.join(" :: "))
-}
-
-/// A bare ident, or `None`.
-fn ident_of(expr: &Expr) -> Option<String> {
-    match bare(expr) {
-        Expr::Path(path) if path.path.segments.len() == 1 => {
-            path.path.segments.first().map(|s| s.ident.to_string())
-        }
-        _ => None,
-    }
-}
-
-/// An argument shape: `&name`, `name`, `*name`, an integer literal
-/// or a dotted member path. `None` refuses (fail closed).
-fn arg_shape(expr: &Expr) -> Option<String> {
-    match bare(expr) {
-        Expr::Reference(reference) => ident_of(&reference.expr).map(|name| format!("&{name}")),
-        Expr::Path(_) => ident_of(expr),
-        Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => {
-            ident_of(&unary.expr).map(|name| format!("*{name}"))
-        }
-        Expr::Lit(lit) => match &lit.lit {
-            syn::Lit::Int(int) => Some(int.base10_digits().to_string()),
-            _ => None,
-        },
-        Expr::Field(field) => {
-            let mut parts = vec![member_text(&field.member)?];
-            let mut base = field.base.as_ref();
-            loop {
-                match bare(base) {
-                    Expr::Field(inner) => {
-                        parts.push(member_text(&inner.member)?);
-                        base = inner.base.as_ref();
-                    }
-                    Expr::Path(_) => {
-                        parts.push(ident_of(base)?);
-                        break;
-                    }
-                    _ => return None,
-                }
-            }
-            parts.reverse();
-            Some(parts.join("."))
-        }
-        _ => None,
-    }
-}
-
-/// A member access name: named or tuple index.
-fn member_text(member: &syn::Member) -> Option<String> {
-    match member {
-        syn::Member::Named(ident) => Some(ident.to_string()),
-        syn::Member::Unnamed(index) => Some(index.index.to_string()),
-    }
-}
-
-/// Last path segment of a call func, if it is a plain path.
-pub(crate) fn call_name(func: &Expr) -> Option<String> {
-    match bare(func) {
-        Expr::Path(path) => path
-            .path
-            .segments
-            .last()
-            .map(|segment| segment.ident.to_string()),
-        _ => None,
-    }
-}
-
+/// Mutating map methods and raw helpers live in the mention
+/// module: [`MUTATING_METHODS`] refuses outside helpers and the
+/// allowlist, [`BPF_HELPER_ALLOWLIST`] is the fail-closed helper
+/// allowlist. `submit` and `discard` take a reservation, never a
+/// map ident, so no spelling of them can reach this rule; evidence
+/// bumps go through the atomic sink (covered by the atomicity
+/// checker, not here).
 struct CensusWalk {
     func: String,
     in_helper: bool,
@@ -272,14 +117,39 @@ impl CensusWalk {
         match item {
             Item::Fn(func) => {
                 self.violations.push(format!(
-                    "{}: nested item {} in counted scope",
+                    "{}: nested item fn {} in counted scope",
                     self.func, func.sig.ident
                 ));
+            }
+            Item::Use(item) => {
+                // An in-body import cannot hide code, but a helper
+                // alias would hide the helper's name at call sites.
+                if let Some(helper) = super::mention::check_use_tree(&item.tree) {
+                    self.violations.push(format!(
+                        "{}: use of raw helper {helper} in counted scope (not on the helper allowlist)",
+                        self.func
+                    ));
+                }
             }
             Item::Macro(_) | Item::Verbatim(_) => self
                 .violations
                 .push(format!("{}: macro in counted scope", self.func)),
-            _ => {}
+            Item::Impl(_)
+            | Item::Mod(_)
+            | Item::Trait(_)
+            | Item::Const(_)
+            | Item::Static(_)
+            | Item::Type(_)
+            | Item::Struct(_)
+            | Item::Enum(_)
+            | Item::Union(_)
+            | Item::ExternCrate(_)
+            | Item::ForeignMod(_)
+            | _ => self.violations.push(format!(
+                "{}: nested item {} in counted scope",
+                self.func,
+                item_kind(item)
+            )),
         }
     }
 
@@ -287,15 +157,58 @@ impl CensusWalk {
         match expr {
             Expr::MethodCall(call) => {
                 let method = call.method.to_string();
-                if RAW_METHODS.contains(&method.as_str()) {
-                    let map = ident_of(&call.receiver).unwrap_or_default();
+                if MUTATING_METHODS.contains(&method.as_str()) {
+                    let direct = ident_of(&call.receiver);
+                    let root = super::mention::chain_root(&call.receiver);
+                    let map = direct.clone().or(root).unwrap_or_default();
+                    // The allowlist matches the canonical spelling
+                    // only (parens strip, `&MAP` does not): a
+                    // reworded receiver refuses even when the
+                    // (function, map, method, args) row would match.
+                    let canonical = direct
+                        .as_deref()
+                        .is_some_and(|name| COUNTED_MAPS.contains(&name));
                     self.occs.push(OccKind::Raw {
                         map: map.clone(),
                         op: method.clone(),
                     });
-                    if !self.in_helper && !self.allowlisted(&map, &method, &call.args) {
+                    if !self.in_helper
+                        && !(canonical && self.allowlisted(&map, &method, &call.args))
+                    {
                         self.violations.push(format!(
                             "{}: raw {map}.{method} outside helpers and allowlist",
+                            self.func
+                        ));
+                    }
+                } else if let Some(map) =
+                    ident_of(&call.receiver).filter(|name| COUNTED_MAPS.contains(&name.as_str()))
+                {
+                    // A method directly on a counted map: only the
+                    // read allowlist passes (`get_ptr`); `insert`
+                    // et al are handled above, everything else
+                    // (`get_ptr_mut`, `set`, `query`, ...) refuses.
+                    if !MAP_METHOD_ALLOWLIST
+                        .iter()
+                        .any(|(allowed, _)| *allowed == method)
+                    {
+                        self.violations.push(format!(
+                            "{}: unallowlisted map method {map}.{method}",
+                            self.func
+                        ));
+                    }
+                } else if let Some(root) = super::mention::chain_root(&call.receiver)
+                    .filter(|name| COUNTED_MAPS.contains(&name.as_str()))
+                {
+                    // A combinator on a counted-rooted chain: only
+                    // the chain allowlist passes, with its shape
+                    // checks (copy-out closure, arities).
+                    let args: Vec<&Expr> = call.args.iter().collect();
+                    if !self.in_helper
+                        && let Some(problem) =
+                            super::mention::check_chain_call(&method, &call.receiver, &args)
+                    {
+                        self.violations.push(format!(
+                            "{}: unallowlisted chain .{method}() on {root}: {problem}",
                             self.func
                         ));
                     }
@@ -317,10 +230,103 @@ impl CensusWalk {
                         self.vbump(&call.args);
                     }
                 }
+                // Any counted ident in the arguments routes by
+                // callee: mutating UFCS refuses (the method spelling
+                // is canonical and never allowlisted as UFCS),
+                // `get_ptr` reads pass, chain combinators take the
+                // chain checks, and anything else is a cross-file
+                // handoff and refuses. A `bpf_*` callee is owned by
+                // the path rule instead (one refusal per channel).
+                let helper_callee = call_name(&call.func)
+                    .as_deref()
+                    .filter(|name| name.starts_with("bpf_"))
+                    .map(str::to_string);
+                // An allowlisted helper stays allowlisted only for
+                // map-free arguments: a counted ident smuggled into
+                // `bpf_probe_read_user_buf` hands map memory to a
+                // helper the allowlist never reviewed for it.
+                if let Some(helper) = &helper_callee
+                    && BPF_HELPER_ALLOWLIST
+                        .iter()
+                        .any(|(allowed, _)| *allowed == helper)
+                    && let Some(ident) = call.args.iter().find_map(super::mention::arg_mentions_map)
+                    && !self.in_helper
+                {
+                    self.violations.push(format!(
+                        "{}: counted map {ident} passed to {helper} outside helpers",
+                        self.func
+                    ));
+                }
+                if let Some(ident) = call.args.iter().find_map(super::mention::arg_mentions_map)
+                    && !self.in_helper
+                    && helper_callee.is_none()
+                {
+                    let callee = call_name(&call.func);
+                    match callee.as_deref() {
+                        Some(op) if MUTATING_METHODS.contains(&op) => {
+                            self.occs.push(OccKind::Raw {
+                                map: ident.clone(),
+                                op: op.to_string(),
+                            });
+                            self.violations.push(format!(
+                                "{}: raw {ident}.{op} outside helpers and allowlist (UFCS spelling)",
+                                self.func
+                            ));
+                        }
+                        Some(op)
+                            if MAP_METHOD_ALLOWLIST
+                                .iter()
+                                .any(|(allowed, _)| *allowed == op) => {}
+                        Some(chain)
+                            if CHAIN_ALLOWLIST.iter().any(|(allowed, _)| *allowed == chain) =>
+                        {
+                            let mut args = call.args.iter();
+                            let receiver = args.next();
+                            let rest: Vec<&Expr> = args.collect();
+                            let problem = match receiver {
+                                Some(receiver) => {
+                                    super::mention::check_chain_call(chain, receiver, &rest)
+                                }
+                                None => Some("missing receiver".to_string()),
+                            };
+                            if let Some(problem) = problem {
+                                self.violations.push(format!(
+                                    "{}: unallowlisted chain .{chain}() on {ident}: {problem}",
+                                    self.func
+                                ));
+                            }
+                        }
+                        _ => {
+                            self.violations.push(format!(
+                                "{}: counted map {ident} handed to {} outside helpers",
+                                self.func,
+                                callee.as_deref().unwrap_or("<expr>")
+                            ));
+                        }
+                    }
+                }
                 self.voce(&call.func);
                 for arg in &call.args {
                     self.voce(arg);
                 }
+            }
+            Expr::Field(field) => {
+                // A member of a counted map: maps expose no fields,
+                // so this is a bound method value (`MAP.insert`) and
+                // refuses — the call through it would be invisible.
+                if let Expr::Path(path) = bare(&field.base)
+                    && path.path.segments.len() == 1
+                    && let Some(map) = COUNTED_MAPS
+                        .iter()
+                        .find(|name| path.path.segments[0].ident == **name)
+                {
+                    self.violations.push(format!(
+                        "{}: bound counted-map member {map}.{} in counted scope",
+                        self.func,
+                        member_text(&field.member).unwrap_or_else(|| "?".to_string())
+                    ));
+                }
+                self.voce(&field.base);
             }
             Expr::Macro(_) | Expr::Verbatim(_) => self
                 .violations
@@ -376,8 +382,12 @@ impl<'ast> syn::visit::Visit<'ast> for VoiceVisitor<'_> {
     fn visit_expr(&mut self, node: &'ast Expr) {
         match node {
             // Classified nodes recurse through the census walker so
-            // their occurrences record in source order.
-            Expr::MethodCall(_) | Expr::Call(_) | Expr::Macro(_) => self.0.voce(node),
+            // their occurrences record in source order. `Field`
+            // routes too: a bound method value nested in a
+            // struct/array/tuple must still meet the Field rule.
+            Expr::MethodCall(_) | Expr::Call(_) | Expr::Macro(_) | Expr::Field(_) => {
+                self.0.voce(node)
+            }
             _ => syn::visit::visit_expr(self, node),
         }
     }
@@ -390,40 +400,67 @@ impl<'ast> syn::visit::Visit<'ast> for VoiceVisitor<'_> {
             .push(format!("{}: macro in counted scope", self.0.func));
     }
     fn visit_path(&mut self, node: &'ast syn::Path) {
-        if let Some(last) = node.segments.last()
-            && RAW_HELPERS.contains(&last.ident.to_string().as_str())
+        if let Some(helper) = super::mention::bpf_helper_name(node)
+            && !BPF_HELPER_ALLOWLIST
+                .iter()
+                .any(|(allowed, _)| *allowed == helper)
         {
             self.0.violations.push(format!(
-                "{}: raw helper {} in counted scope",
-                self.0.func, last.ident
+                "{}: raw helper {helper} in counted scope (not on the helper allowlist)",
+                self.0.func
             ));
         }
         syn::visit::visit_path(self, node);
     }
 }
 
-/// A `use` that names a raw helper (including an alias) would let a
-/// later call dodge the path rule, so it refuses too.
-fn raw_helper_in_use(tree: &syn::UseTree) -> Option<String> {
-    match tree {
-        syn::UseTree::Path(path) => {
-            let text = path.ident.to_string();
-            if RAW_HELPERS.contains(&text.as_str()) {
-                Some(text)
-            } else {
-                raw_helper_in_use(&path.tree)
+/// Walk a `const`/`static` initializer for raw helper paths (a
+/// function-pointer alias cannot call, but it can name).
+fn walk_init_paths(expr: &Expr, file: &str, violations: &mut Vec<String>) {
+    struct InitWalk<'v> {
+        violations: &'v mut Vec<String>,
+        file: String,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for InitWalk<'_> {
+        fn visit_path(&mut self, node: &'ast syn::Path) {
+            if let Some(helper) = super::mention::bpf_helper_name(node)
+                && !super::mention::BPF_HELPER_ALLOWLIST
+                    .iter()
+                    .any(|(allowed, _)| *allowed == helper)
+            {
+                self.violations.push(format!(
+                    "{}: raw helper {helper} in counted scope (not on the helper allowlist)",
+                    self.file
+                ));
             }
         }
-        syn::UseTree::Name(name) => {
-            let text = name.ident.to_string();
-            RAW_HELPERS.contains(&text.as_str()).then_some(text)
-        }
-        syn::UseTree::Rename(rename) => {
-            let text = rename.ident.to_string();
-            RAW_HELPERS.contains(&text.as_str()).then_some(text)
-        }
-        syn::UseTree::Glob(_) => None,
-        syn::UseTree::Group(group) => group.items.iter().find_map(raw_helper_in_use),
+    }
+    let mut walk = InitWalk {
+        violations,
+        file: file.to_string(),
+    };
+    walk.visit_expr(expr);
+}
+
+/// Short kind name of an item for refusal messages.
+fn item_kind(item: &Item) -> &'static str {
+    match item {
+        Item::Fn(_) => "fn",
+        Item::Impl(_) => "impl",
+        Item::Mod(_) => "mod",
+        Item::Trait(_) => "trait",
+        Item::Const(_) => "const",
+        Item::Static(_) => "static",
+        Item::Type(_) => "type",
+        Item::Struct(_) => "struct",
+        Item::Enum(_) => "enum",
+        Item::Union(_) => "union",
+        Item::Use(_) => "use",
+        Item::ExternCrate(_) => "extern-crate",
+        Item::ForeignMod(_) => "foreign-mod",
+        Item::Macro(_) => "macro",
+        Item::Verbatim(_) => "verbatim",
+        _ => "unknown",
     }
 }
 
@@ -526,19 +563,28 @@ pub(crate) fn census_file(
                     }
                 }
                 Item::Use(use_) => {
-                    if let Some(name) = raw_helper_in_use(&use_.tree) {
-                        violations
-                            .push(format!("{file}: use of raw helper {name} in counted scope"));
+                    if let Some(name) = super::mention::check_use_tree(&use_.tree) {
+                        violations.push(format!(
+                            "{file}: use of raw helper {name} in counted scope (not on the helper allowlist)"
+                        ));
                     }
                 }
-                Item::Static(_)
-                | Item::Const(_)
-                | Item::Type(_)
-                | Item::Struct(_)
-                | Item::Enum(_)
-                | Item::Union(_)
-                | Item::ExternCrate(_)
-                | Item::ForeignMod(_) => {}
+                Item::Static(item) => {
+                    // Initializers are const, but a function-pointer
+                    // alias (`= helpers::bpf_x;`) would name a raw
+                    // helper right here.
+                    walk_init_paths(&item.expr, file, violations);
+                }
+                Item::Const(item) => {
+                    walk_init_paths(&item.expr, file, violations);
+                }
+                Item::Type(_) | Item::Struct(_) | Item::Enum(_) | Item::Union(_) => {}
+                Item::ExternCrate(_) => {
+                    violations.push(format!("{file}: extern crate in counted scope"));
+                }
+                Item::ForeignMod(_) => {
+                    violations.push(format!("{file}: extern block in counted scope"));
+                }
                 _ => violations.push(format!("{file}: unhandled item in counted scope")),
             }
         }
@@ -561,83 +607,6 @@ pub(crate) fn census_file(
 // ---------------------------------------------------------------------------
 // Expected occurrence census.
 // ---------------------------------------------------------------------------
-
-/// The pinned per-function occurrence census of
-/// `crates/ebpf/src/inventory_info.rs`, in source order per
-/// function, with no dedupe: deleting one of three identical
-/// deletes changes `p11_info_return`'s sequence. Every non-helper
-/// function appears, including empty ones, so a new function or a
-/// smuggled call fails here. The three counted helpers are pinned
-/// by their body verifiers instead and never appear.
-fn expected_census() -> BTreeMap<String, Vec<OccKind>> {
-    use OccKind::{Bump, Call, Raw};
-    let raw = |map: &str, op: &str| Raw {
-        map: map.to_string(),
-        op: op.to_string(),
-    };
-    BTreeMap::from([
-        ("bump_info_evidence".to_string(), vec![]),
-        ("live_key".to_string(), vec![]),
-        (
-            "live_pop".to_string(),
-            vec![raw("INFO_LIVE", "remove"), raw("INFO_LIVE", "insert")],
-        ),
-        (
-            "scrub_info_exit".to_string(),
-            vec![
-                Call("exit_retire_counted".to_string()),
-                raw("INFO_LIVE", "remove"),
-            ],
-        ),
-        ("read_bytes".to_string(), vec![]),
-        (
-            "p11_info_entry_lp64".to_string(),
-            vec![Call("info_entry".to_string())],
-        ),
-        (
-            "p11_info_entry_ia32".to_string(),
-            vec![Call("info_entry".to_string())],
-        ),
-        (
-            "info_entry".to_string(),
-            vec![Call("stash_info_entry".to_string())],
-        ),
-        (
-            "stash_info_entry".to_string(),
-            vec![
-                raw("INFO_START", "remove"),
-                Call("stash_info_counted".to_string()),
-            ],
-        ),
-        (
-            "p11_info_return".to_string(),
-            vec![
-                Bump("p11scope_ebpf_common :: USAGE_EVIDENCE_INVALID_CONFIG".to_string()),
-                Bump("p11scope_ebpf_common :: USAGE_EVIDENCE_INVALID_COOKIE".to_string()),
-                raw("INFO_START", "remove"),
-                Call("live_pop".to_string()),
-                raw("INFO_START", "remove"),
-                Call("live_pop".to_string()),
-                raw("INFO_START", "remove"),
-                Call("live_pop".to_string()),
-                Bump("INFO_EVIDENCE_UNMATCHED_RETURNS".to_string()),
-                Bump("INFO_EVIDENCE_STASH_MISMATCHES".to_string()),
-                Bump("INFO_EVIDENCE_STASH_MISMATCHES".to_string()),
-                Call("emit_info_record".to_string()),
-                Call("emit_info_record".to_string()),
-                Bump("INFO_EVIDENCE_STASH_MISMATCHES".to_string()),
-            ],
-        ),
-        (
-            "emit_info_record".to_string(),
-            vec![
-                Call("info_reserve_counted".to_string()),
-                Bump("INFO_EVIDENCE_STASH_MISMATCHES".to_string()),
-                Bump("PRODUCED_INFO".to_string()),
-            ],
-        ),
-    ])
-}
 
 fn info_helpers() -> HashSet<String> {
     COUNTED_HELPERS
@@ -841,6 +810,23 @@ fn counted_main_sweep_clean() {
     let reserve = reserve.expect("reserve_discovery extracted");
     let bad = verify_reserve_discovery(&reserve);
     assert!(bad.is_empty(), "reserve_discovery pin: {bad:#?}");
+    // The reserve body also walks the op rules: the pin proves
+    // exactness, the walk proves no smuggled spelling (UFCS,
+    // handoff, unallowlisted helper or method) hides inside.
+    let mut walk = CensusWalk {
+        func: "reserve_discovery".to_string(),
+        in_helper: true,
+        occs: Vec::new(),
+        violations: Vec::new(),
+    };
+    for stmt in &reserve.block.stmts {
+        walk.voces(stmt);
+    }
+    assert!(
+        walk.violations.is_empty(),
+        "reserve_discovery walk: {:#?}",
+        walk.violations
+    );
 }
 
 /// Every allowlist entry carries its reason and is exercised by

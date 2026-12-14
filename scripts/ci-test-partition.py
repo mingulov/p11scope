@@ -410,7 +410,9 @@ def list_lib_tests(command, env, runner, metadata):
     list, so the N lib chunks together run every lib test exactly once.
     """
     status, output = runner(
-        narrowed(command, ["--lib"]) + ["--", "--list", "--format", "terse"], env)
+        narrowed(command, ["--lib"]) + ["--", "--list", "--format", "terse"], env,
+        capture_stderr=True,
+    )
     if status != 0:
         raise PartitionError(f"listing lib tests failed with status {status}")
     poolable = rest_lib_targets(metadata)
@@ -1683,6 +1685,7 @@ def self_test():
     assert one.commands[0][0] == narrowed(gate, ["--test", "zeta"])
     assert one.commands[0][2] is True
     assert one.commands[1][0] == narrowed(gate, ["--lib"]) + ["--", "--list", "--format", "terse"]
+    assert one.commands[1][2] is True, "the lib list needs stderr for its Running headers"
     assert one.commands[2][0] == narrowed(gate, ["-p", "p11scope", "--lib"]) + \
         ["--", "--exact", "l::one", "l::two"]
     two = _FakeRestShard(

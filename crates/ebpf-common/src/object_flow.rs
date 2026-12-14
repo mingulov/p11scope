@@ -32,11 +32,12 @@ use crate::object_capture::{
 };
 use crate::object_policy::ScalarDeriveMechanism;
 use crate::object_wire::{
-    object_result_arg7_address, ObjectAttributeListWire, ObjectCallWire, ObjectDescriptorWire,
-    ObjectStart, OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE,
-    OBJECT_ACTION_FIND, OBJECT_ACTION_GET, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE,
-    OBJECT_ATTR_LIST_UNINSPECTED, OBJECT_DERIVE_UNAVAILABLE, OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE,
-    OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64,
+    descriptor_takes_arg7_result, object_result_arg7_address, ObjectAttributeListWire,
+    ObjectCallWire, ObjectDescriptorWire, ObjectStart, OBJECT_ACTION_DECAPSULATE,
+    OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE, OBJECT_ACTION_FIND, OBJECT_ACTION_GET,
+    OBJECT_ACTION_MAX, OBJECT_ACTION_NONE, OBJECT_ATTR_LIST_UNINSPECTED, OBJECT_DERIVE_UNAVAILABLE,
+    OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE, OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32,
+    OBJECT_LAYOUT_LP64,
 };
 use crate::{
     target_word_end, CallStart, Event, ImageIdentity, InstanceContinuity, LinuxLayout, ARG_NONE,
@@ -560,12 +561,14 @@ pub const KEM_CAPTURE_WIRED: bool = !cfg!(feature = "stub-object-attributes");
 /// read for slot 1 (always absent).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
+#[allow(unexpected_cfgs)]
 pub fn adapter_kem_entry(
     side: Option<&mut ObjectStart>,
     descriptor: u32,
     row: Option<&ObjectDescriptorWire>,
     layout: LinuxLayout,
     stack_pointer: u64,
+    arg7_register: Option<u64>,
     kem_wired: bool,
     output_non_null: bool,
     null_cancel: bool,
@@ -642,12 +645,39 @@ pub fn adapter_kem_entry(
         side.phase = 2;
         return true;
     }
-    // The arg-7 stack address must compute before any target read;
-    // a wrapping address abandons loudly like pair/unwrap.
-    let Some(arg7) = object_result_arg7_address(row, stack_pointer, layout) else {
-        return false;
+    // The arg-7 result must resolve before any target read; a wrapping
+    // stack address abandons loudly like pair/unwrap. On aarch64 the
+    // value arrives in `x7` (`arg7_register`) and no stack cell holds
+    // it; a missing register value there retains nothing (the
+    // read-failure shape below) rather than reading stack memory.
+    #[cfg(bpf_target_arch = "aarch64")]
+    let _ = &reader;
+    #[cfg(bpf_target_arch = "aarch64")]
+    let _ = stack_pointer;
+    #[cfg(bpf_target_arch = "aarch64")]
+    let cell = match arg7_register {
+        Some(value) => {
+            if !descriptor_takes_arg7_result(row) {
+                return false;
+            }
+            Ok(value)
+        }
+        None => Err(()),
     };
-    let Ok(cell) = reader.read_word(arg7, layout) else {
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    let cell = match arg7_register {
+        Some(value) => {
+            if !descriptor_takes_arg7_result(row) {
+                return false;
+            }
+            Ok(value)
+        }
+        None => match object_result_arg7_address(row, stack_pointer, layout) {
+            Some(address) => reader.read_word(address, layout),
+            None => return false,
+        },
+    };
+    let Ok(cell) = cell else {
         side.result_ptrs = [0, 0];
         side.phase = 2;
         return true;
@@ -2168,6 +2198,7 @@ mod tests {
                 row,
                 layout,
                 stack_pointer,
+                None,
                 kem_wired,
                 output_non_null,
                 null_cancel,

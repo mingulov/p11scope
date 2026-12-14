@@ -5,6 +5,8 @@
 targets = [
   { triple = "x86_64-unknown-linux-gnu" },
   { triple = "x86_64-unknown-linux-musl" },
+  { triple = "aarch64-unknown-linux-gnu" },
+  { triple = "aarch64-unknown-linux-musl" },
   { triple = "bpfel-unknown-none" },
 ]
 all-features = true

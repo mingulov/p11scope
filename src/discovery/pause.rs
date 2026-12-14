@@ -11062,6 +11062,7 @@ mod tests {
     fn wrapper_softhsm_lib() -> &'static str {
         const CANDIDATES: &[&str] = &[
             "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+            "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
             "/usr/lib/softhsm/libsofthsm2.so",
             "/usr/lib64/pkcs11/libsofthsm2.so",
         ];

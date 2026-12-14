@@ -4111,8 +4111,9 @@ int main(int argc, char **argv) {
     }
 
     /// Real `pidfd_open` denial through a kernel seccomp filter. The filter
-    /// checks the native x86-64 syscall ABI, so the regression is x86-64 only.
-    #[cfg(target_arch = "x86_64")]
+    /// checks the native syscall ABI, so the regression runs on x86-64
+    /// and aarch64.
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     mod pidfd_denial {
         use super::*;
 
@@ -4150,11 +4151,14 @@ int main(int argc, char **argv) {
         }
 
         /// Makes `pidfd_open` fail with `errno` for the calling thread and the
-        /// threads it creates. Every other native syscall is allowed. A non-x86-64
-        /// audit arch such as i386 kills the process; x32 shares the x86-64 audit
-        /// arch and is not distinguished, which this helper never uses.
+        /// threads it creates. Every other native syscall is allowed. A foreign
+        /// audit arch kills the process; x32 shares the x86-64 audit arch and
+        /// is not distinguished, which this helper never uses.
         fn deny_pidfd_open(errno: i32) -> io::Result<()> {
-            const AUDIT_ARCH_X86_64: u32 = 0xc000_003e;
+            #[cfg(target_arch = "x86_64")]
+            const AUDIT_ARCH_NATIVE: u32 = 0xc000_003e;
+            #[cfg(target_arch = "aarch64")]
+            const AUDIT_ARCH_NATIVE: u32 = 0xc000_00b7;
             // `struct seccomp_data` field offsets.
             const NR: u32 = 0;
             const ARCH: u32 = 4;
@@ -4177,7 +4181,7 @@ int main(int argc, char **argv) {
             // Jump offsets are relative to the next instruction.
             let mut filter = [
                 stmt(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, ARCH),
-                jump(AUDIT_ARCH_X86_64, 1, 0),
+                jump(AUDIT_ARCH_NATIVE, 1, 0),
                 stmt(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_KILL_PROCESS),
                 stmt(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, NR),
                 jump(libc::SYS_pidfd_open as u32, 0, 1),

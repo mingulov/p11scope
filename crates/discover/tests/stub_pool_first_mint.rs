@@ -18,6 +18,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
 static DISCOVER_LOCK: Mutex<()> = Mutex::new(());
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 struct RestoreEnv {
     previous: Option<std::ffi::OsString>,
 }
@@ -45,7 +51,7 @@ fn build_fixture() -> (PathBuf, PathBuf) {
     let provider = dir.join("stub_pool_provider.so");
     let log = dir.join("mints.log");
     let ok = Command::new("gcc")
-        .arg(format!("-m{}", usize::BITS))
+        .args(width_flag())
         .args(["-shared", "-fPIC", "-O1", "-o"])
         .arg(&provider)
         .arg(&src)

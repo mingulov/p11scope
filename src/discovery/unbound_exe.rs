@@ -150,7 +150,10 @@ fn maps_identity_of_open_file(file: &std::fs::File) -> Option<(u64, u64)> {
     if !meta.is_file() || meta.len() == 0 {
         return None;
     }
-    let page = 4096usize;
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        .ok()
+        .filter(|page| *page > 0)
+        .unwrap_or(4096);
     // SAFETY: length is nonzero, the fd is open, the offset is 0;
     // the mapping is never accessed, only looked up in our own maps.
     let addr = unsafe {
@@ -1752,6 +1755,7 @@ malformed line without fields
             .expect("a pkcs11-tool binary must be installed for the cell");
         const SOFTHSM_CANDIDATES: &[&str] = &[
             "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+            "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
             "/usr/lib/softhsm/libsofthsm2.so",
             "/usr/lib64/pkcs11/libsofthsm2.so",
         ];

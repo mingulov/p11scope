@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 /// Fedora /usr/lib64 layout the controller's live cells use).
 const SOFTHSM_CANDIDATES: &[&str] = &[
     "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+    "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
     "/usr/lib/softhsm/libsofthsm2.so",
     "/usr/lib64/pkcs11/libsofthsm2.so",
 ];

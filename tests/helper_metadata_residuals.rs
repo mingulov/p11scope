@@ -8,6 +8,12 @@ use p11scope_manifest::manifest::*;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 fn provider(name: &str, defines: &[&str]) -> PathBuf {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("metadata-{name}-{}", std::process::id()));
@@ -15,7 +21,7 @@ fn provider(name: &str, defines: &[&str]) -> PathBuf {
     let path = directory.join("provider.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .arg("-DMETA_RECLAIM_GUARDS=1")
             .args(["-shared", "-fPIC", "-o"])
             .arg(&path)

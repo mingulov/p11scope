@@ -215,7 +215,9 @@ fn main() {
 
 fn main_result() -> Result<()> {
     if std::env::consts::ARCH != "x86_64" {
-        bail!("ABI routing qualification requires an x86_64 observer host");
+        bail!(
+            "ABI routing qualification requires an x86_64 observer host (the ia32 routing lane exists only there)"
+        );
     }
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } != 0 {

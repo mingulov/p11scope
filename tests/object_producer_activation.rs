@@ -1245,6 +1245,7 @@ fn object_kem_policy_and_flavor_zero_new_reads() {
                 Some(&row),
                 LinuxLayout::Lp64,
                 0x1000,
+                None,
                 gate,
                 output_non_null,
                 false,

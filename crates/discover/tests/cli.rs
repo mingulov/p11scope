@@ -3,6 +3,12 @@
 use std::path::Path;
 use std::process::Command;
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 const BIN: &str = env!("CARGO_BIN_EXE_p11scope-discover");
 const SOFTHSM: &str = "/usr/lib/softhsm/libsofthsm2.so";
 
@@ -168,7 +174,7 @@ fn constructor_sees_no_planted_fd_or_loader_env() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/fd_env_canary.c");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&provider)
             .arg(&src)
@@ -178,7 +184,7 @@ fn constructor_sees_no_planted_fd_or_loader_env() {
     );
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-DDEPENDENCY", "-o"])
             .arg(&dependency)
             .arg(&src)
@@ -366,7 +372,7 @@ fn build_isolation_probe(dir: &Path) -> std::path::PathBuf {
     let provider = dir.join("isolation-probe.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&backend)
             .arg(source.join("isolation_backend.c"))
@@ -376,7 +382,7 @@ fn build_isolation_probe(dir: &Path) -> std::path::PathBuf {
     );
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&provider)
             .arg(source.join("isolation_probe.c"))
@@ -404,7 +410,7 @@ fn build_isolation_needy(dir: &Path) -> std::path::PathBuf {
     let provider = dir.join("isolation-needy.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&provider)
             .arg(source.join("isolation_needy.c"))
@@ -420,7 +426,7 @@ fn build_isolation_select_needy(dir: &Path) -> std::path::PathBuf {
     let provider = dir.join("isolation-select-needy.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&provider)
             .arg(source.join("isolation_select_needy.c"))
@@ -730,7 +736,7 @@ fn isolation_loader_failure_names_the_profile() {
     let vanishing = dir.join("libvanishing.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&vanishing)
             .arg(source.join("isolation_backend.c"))
@@ -741,7 +747,7 @@ fn isolation_loader_failure_names_the_profile() {
     let provider = dir.join("isolation-broken.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&provider)
             .arg(source.join("isolation_probe.c"))

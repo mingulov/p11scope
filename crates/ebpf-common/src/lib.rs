@@ -173,6 +173,20 @@ pub fn target_stack_arg_address(stack_pointer: u64, index: u8, layout: LinuxLayo
     Some(address)
 }
 
+/// Address of an AAPCS64 stack argument. Arguments 0-7 pass in `x0`-`x7`;
+/// stack arguments start at index 8, at `sp + (index - 8) * 8`. LP64
+/// only: aarch64 builds admit no ILP32 lane, so no layout input exists.
+#[inline(always)]
+pub fn aarch64_stack_arg_address(stack_pointer: u64, index: u8) -> Option<u64> {
+    if index < 8 {
+        return None;
+    }
+    let offset = u64::from(index - 8).checked_mul(8)?;
+    let address = stack_pointer.checked_add(offset)?;
+    target_word_end(address, LinuxLayout::Lp64)?;
+    Some(address)
+}
+
 /// Attach slots. One slot per unique {object, file_offset} target, not
 /// per function name — aliased names share a slot by construction.
 /// The wide build is the release profile: an explicit, finite Detailed
@@ -2370,6 +2384,19 @@ mod tests {
             None
         );
         assert_eq!(target_stack_arg_address(0x1000, 5, LinuxLayout::Lp64), None);
+
+        // AAPCS64: registers through index 7, stack from index 8 at sp+0.
+        assert_eq!(aarch64_stack_arg_address(0x1000, 0), None);
+        assert_eq!(aarch64_stack_arg_address(0x1000, 7), None);
+        assert_eq!(aarch64_stack_arg_address(0x1000, 8), Some(0x1000));
+        assert_eq!(aarch64_stack_arg_address(0x1000, 9), Some(0x1008));
+        assert_eq!(aarch64_stack_arg_address(0x1000, 255), Some(0x17b8));
+        assert_eq!(
+            aarch64_stack_arg_address(u64::MAX - 7, 8),
+            Some(u64::MAX - 7)
+        );
+        assert_eq!(aarch64_stack_arg_address(u64::MAX - 6, 8), None);
+        assert_eq!(aarch64_stack_arg_address(u64::MAX, 9), None);
     }
 
     #[test]

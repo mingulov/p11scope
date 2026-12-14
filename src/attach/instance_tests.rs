@@ -42,6 +42,7 @@ fn softhsm() -> &'static str {
     FOUND.get_or_init(|| {
         const CANDIDATES: &[&str] = &[
             "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+            "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
             "/usr/lib/softhsm/libsofthsm2.so",
             "/usr/lib64/pkcs11/libsofthsm2.so",
         ];
@@ -5291,8 +5292,9 @@ fn spawn_plain_with_pid(pid: u32) -> Result<ReusedProc> {
         // `sched_process_exec` tracepoint fires only after the whole binary
         // and interpreter load returns, so a readback keyed on the image
         // alone can see the spawn's unstamped row. Wait until the process
-        // is blocked in its own sleep syscall (`clock_nanosleep` 230, or
-        // `nanosleep` 35): it has returned to user space, after the hook.
+        // is blocked in its own sleep syscall (`clock_nanosleep`, or
+        // `nanosleep`; numbers differ per architecture): it has
+        // returned to user space, after the hook.
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
@@ -5300,7 +5302,12 @@ fn spawn_plain_with_pid(pid: u32) -> Result<ReusedProc> {
                 .unwrap_or_default();
             let syscall =
                 std::fs::read_to_string(format!("/proc/{pid}/syscall")).unwrap_or_default();
+            #[cfg(target_arch = "x86_64")]
             let sleeping = matches!(syscall.split_whitespace().next(), Some("230" | "35"));
+            #[cfg(target_arch = "aarch64")]
+            let sleeping = matches!(syscall.split_whitespace().next(), Some("115" | "101"));
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            let sleeping = false;
             if exe.contains("sleep") && sleeping {
                 break;
             }

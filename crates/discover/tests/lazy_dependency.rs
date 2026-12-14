@@ -6,6 +6,12 @@ use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 #[test]
 fn absolute_provider_path_preserves_origin_and_records_the_executable_closure() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -17,7 +23,7 @@ fn absolute_provider_path_preserves_origin_and_records_the_executable_closure() 
 
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-Wl,-soname,lazy-backend.so", "-o"])
             .arg(&backend)
             .arg(source.join("lazy_backend.c"))
@@ -27,7 +33,7 @@ fn absolute_provider_path_preserves_origin_and_records_the_executable_closure() 
     );
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&wrapper)
             .arg(source.join("lazy_wrapper.c"))

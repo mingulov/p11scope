@@ -27,6 +27,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 fn softhsm_path() -> PathBuf {
     for candidate in [
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
     ] {
         let path = PathBuf::from(candidate);

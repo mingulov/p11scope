@@ -38,8 +38,9 @@ fn bank_observed(ctx: &ProbeContext) -> (u64, u64) {
     let ip = if helper_ip != 0 {
         helper_ip
     } else {
-        // Linux x86-64 uprobe pt_regs contains the adjusted runtime IP.
-        unsafe { (*ctx.regs).rip as u64 }
+        // The uprobe pt_regs IP holds the adjusted runtime IP
+        // (`rip` on x86-64, `pc` on aarch64).
+        regs_instruction_pointer(ctx)
     };
     (cookie, ip)
 }

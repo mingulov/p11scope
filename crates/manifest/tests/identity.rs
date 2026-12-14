@@ -102,9 +102,13 @@ fn inspection_retains_the_classified_object_abi() {
     let file = open_object(&so).unwrap();
     assert_eq!(inspect_file(&file).unwrap().abi, ElfAbi::Lp64);
 
-    let ilp32 = cc_shared(&d, "ilp32.so", &["-m32"]);
-    let file = open_object(&ilp32).unwrap();
-    assert_eq!(inspect_file(&file).unwrap().abi, ElfAbi::Ilp32);
+    // The ia32 fixture needs a 32-bit x86 compiler (x86_64 hosts only).
+    #[cfg(target_arch = "x86_64")]
+    {
+        let ilp32 = cc_shared(&d, "ilp32.so", &["-m32"]);
+        let file = open_object(&ilp32).unwrap();
+        assert_eq!(inspect_file(&file).unwrap().abi, ElfAbi::Ilp32);
+    }
 }
 
 #[test]

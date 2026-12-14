@@ -26,10 +26,11 @@ use anyhow::{Context, Result, anyhow};
 use aya::Ebpf;
 use aya::programs::{ProbeKind, UProbe};
 
-/// x86-64 `__NR_uretprobe`. The syscall exists only on kernels that use the
+/// `__NR_uretprobe`: 335 on x86-64 and in the asm-generic table
+/// (aarch64). The syscall exists only on kernels that use the
 /// trampoline; on older ones this number is unallocated, the filter below
 /// never matches, and the probe correctly reports `Clean`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const NR_URETPROBE: u32 = 335;
 
 /// The self-probe's program: the cheapest-to-verify `uretprobe` program in
@@ -53,7 +54,7 @@ const NR_URETPROBE: u32 = 335;
 /// this program but rejects `p11_return` now yields a clean probe verdict
 /// followed by the session's detailed per-program load refusal, instead of
 /// a probe-`Unknown` refusal.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const SELF_PROBE_PROGRAM: &str = "interface_list_return";
 
 /// What this kernel does with the uretprobe syscall when the target is filtered.
@@ -759,14 +760,14 @@ pub(crate) fn not_permitted_message(why: &str, facts: PrivilegeFacts, binary: &s
     }
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn probe_kernel_inner() -> Result<KernelVerdict> {
     Ok(KernelVerdict::Unknown(
-        "the self-probe knows the uretprobe syscall number for x86-64 only".to_string(),
+        "the self-probe knows the uretprobe syscall number for x86-64 and aarch64 only".to_string(),
     ))
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn probe_kernel_inner() -> Result<KernelVerdict> {
     // The self-probe attaches, so it holds the embedded-flavor gate itself
     // (one cached read) instead of trusting every caller to check first; a
@@ -853,7 +854,7 @@ fn probe_kernel_inner() -> Result<KernelVerdict> {
     verdict
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn probe_parent(
     ebpf: &mut Ebpf,
     child: u32,
@@ -906,7 +907,7 @@ fn probe_parent(
 }
 
 /// The child releases on EOF, so the write end is closed rather than written.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn pipe_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: `fds` is a two-element array, which is what `pipe2` writes.
@@ -971,7 +972,7 @@ fn own_text_file_offset(address: u64) -> Result<u64> {
 /// A denylist of one is the whole filter: the child must keep working normally
 /// right up to the return being probed, and an allowlist would risk killing it
 /// for an unrelated syscall and reporting that as this defect.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 unsafe fn arm_deny_uretprobe() -> std::result::Result<(), ()> {
     const BPF_LD: u16 = 0x00;
     const BPF_W: u16 = 0x00;
@@ -983,7 +984,10 @@ unsafe fn arm_deny_uretprobe() -> std::result::Result<(), ()> {
     // `struct seccomp_data` field offsets.
     const NR: u32 = 0;
     const ARCH: u32 = 4;
-    const AUDIT_ARCH_X86_64: u32 = 0xc000_003e;
+    #[cfg(target_arch = "x86_64")]
+    const AUDIT_ARCH_NATIVE: u32 = 0xc000_003e;
+    #[cfg(target_arch = "aarch64")]
+    const AUDIT_ARCH_NATIVE: u32 = 0xc000_00b7;
     const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
     const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
     const SECCOMP_SET_MODE_FILTER: libc::c_ulong = 1;
@@ -998,8 +1002,8 @@ unsafe fn arm_deny_uretprobe() -> std::result::Result<(), ()> {
     // Jump targets are relative to the *next* instruction.
     let mut filter = [
         stmt(BPF_LD | BPF_W | BPF_ABS, ARCH),
-        // A foreign personality cannot be running our x86-64 trampoline.
-        jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 0, 2),
+        // A foreign personality cannot be running this architecture's trampoline.
+        jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_NATIVE, 0, 2),
         stmt(BPF_LD | BPF_W | BPF_ABS, NR),
         jump(BPF_JMP | BPF_JEQ | BPF_K, NR_URETPROBE, 1, 0),
         stmt(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
@@ -1332,7 +1336,7 @@ mod tests {
             require(
                 body(
                     probe_source,
-                    "#[cfg(target_arch = \"x86_64\")]\nfn probe_kernel_inner()",
+                    "#[cfg(any(target_arch = \"x86_64\", target_arch = \"aarch64\"))]\nfn probe_kernel_inner()",
                     "\n}\n",
                 )?,
                 &[
@@ -1463,7 +1467,7 @@ mod tests {
         let source = include_str!("uretprobe_hazard.rs");
         for (signature, role) in [
             (
-                "#[cfg(target_arch = \"x86_64\")]\nfn probe_kernel_inner()",
+                "#[cfg(any(target_arch = \"x86_64\", target_arch = \"aarch64\"))]\nfn probe_kernel_inner()",
                 "load site",
             ),
             ("fn probe_parent(", "attach site"),
@@ -1507,7 +1511,7 @@ mod tests {
             }
             let load = body(
                 source,
-                "#[cfg(target_arch = \"x86_64\")]\nfn probe_kernel_inner()",
+                "#[cfg(any(target_arch = \"x86_64\", target_arch = \"aarch64\"))]\nfn probe_kernel_inner()",
             )?;
             if !load.contains("load_multi()") {
                 return Err("self-probe load lacks load_multi()".to_string());
@@ -1562,7 +1566,7 @@ mod tests {
     /// privilege. The negative controls keep the check honest: a present
     /// entry program must not match, and a bogus name must be absent.
     #[test]
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn the_self_probe_program_is_a_return_probe_in_the_object() {
         let object = aya_obj::Object::parse(crate::EBPF_OBJECT).expect("embedded object parses");
         let program = object
@@ -1595,7 +1599,7 @@ mod tests {
     /// before any load — which is also what makes this twin pass
     /// unprivileged. Fails while the gate lives only at call sites.
     #[test]
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn the_self_probe_refuses_a_flavor_mismatch_before_loading() {
         let planted = crate::attach::EmbeddedFlavor {
             stubbed: !cfg!(feature = "stub-object-attributes"),
@@ -1619,7 +1623,7 @@ mod tests {
     /// past it, so whatever the probe reports (a verdict, or a downstream
     /// load failure without privilege) never names a flavor mismatch.
     #[test]
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn the_self_probe_passes_the_gate_when_flavors_agree() {
         let planted = crate::attach::EmbeddedFlavor {
             stubbed: cfg!(feature = "stub-object-attributes"),

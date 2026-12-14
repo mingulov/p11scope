@@ -594,7 +594,7 @@ impl InstalledAnchorPass<'_, '_> {
             generation: binding.generation,
             arena_base: binding.arena_base,
             arena_len: binding.arena_len,
-            slots: (binding.arena_len / crate::attach::identity_iter::ANCHOR_STRIDE) as u32,
+            slots: (binding.arena_len / crate::attach::identity_iter::anchor_stride()) as u32,
             observer_tgid: std::process::id(),
             target_tgid,
             target_tid,
@@ -1297,7 +1297,7 @@ impl SegmentProof for KernelPassProof<'_, '_, '_> {
                 .expect("owned installation has a binding");
             (
                 binding.generation,
-                (binding.arena_len / crate::attach::identity_iter::ANCHOR_STRIDE) as u32,
+                (binding.arena_len / crate::attach::identity_iter::anchor_stride()) as u32,
             )
         };
         let max_bytes = maps
@@ -1911,7 +1911,7 @@ impl<'p> AnchorPass<'p> {
             &Expect {
                 generation,
                 slots: self.arena.as_ref().map_or(0, |arena| {
-                    (arena.len() / crate::attach::identity_iter::ANCHOR_STRIDE) as u32
+                    (arena.len() / crate::attach::identity_iter::anchor_stride()) as u32
                 }),
                 // Anchor records carry slots, not tgids, so the parser
                 // never consults the scope for this run.
@@ -2469,7 +2469,7 @@ impl IdentitySession {
         let Some(arena) = pass.arena.as_ref() else {
             return Err("identity anchor arena is unavailable");
         };
-        let slots = (arena.len() / crate::attach::identity_iter::ANCHOR_STRIDE) as u32;
+        let slots = (arena.len() / crate::attach::identity_iter::anchor_stride()) as u32;
         let config = arena.config(
             generation,
             slots,

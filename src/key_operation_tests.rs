@@ -14239,6 +14239,7 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
                 row,
                 layout,
                 sp,
+                None,
                 kem_wired,
                 output_non_null,
                 false,
@@ -15632,6 +15633,7 @@ fn ledger_prerequisites() -> Vec<String> {
     let module = [
         "/usr/lib/softhsm/libsofthsm2.so",
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
     ]
     .into_iter()
@@ -15692,6 +15694,7 @@ fn run_rsa_ledger() -> Vec<serde_json::Value> {
     let module = [
         "/usr/lib/softhsm/libsofthsm2.so",
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
     ]
     .into_iter()
@@ -15818,6 +15821,7 @@ fn run_size_probe() -> Vec<(u64, u64)> {
     let module = [
         "/usr/lib/softhsm/libsofthsm2.so",
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
     ]
     .into_iter()

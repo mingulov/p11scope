@@ -174,8 +174,17 @@ int p11_anchor_vma(struct p11_iter_task_vma *ctx)
      * quotient lands outside the valid-slot namespace (validated configs
      * keep it under 1024; this is defense in depth for the rest). */
     {
-        u64 q = off / P11_IDENT_ANCHOR_STRIDE;
-        if (end - start != P11_IDENT_PAGE || off % P11_IDENT_ANCHOR_STRIDE != 0 ||
+        /* Stride/page derive from the installed config: the
+         * reservation is exactly `slots` stride-spaced pages
+         * (userspace validates the shape), so a zero slot count, an
+         * indivisible length, or a non-power-of-two page is a corrupt
+         * config and every VMA is BAD_SHAPE. */
+        u64 stride = slots ? len / slots : 0;
+        u64 page = stride / 2;
+        u64 bad_stride = !slots || (len % slots) != 0 || page < 4096 ||
+                         (page & (page - 1)) != 0 || stride != 2 * page;
+        u64 q = bad_stride ? 0 : off / stride;
+        if (bad_stride || end - start != page || off % stride != 0 ||
             q >= slots || end > base + len) {
             u32 diag = q > 0xFFFFFFFFUL ? 0xFFFFFFFFU : (u32)q;
             emit(ctx, P11_IDENT_KIND_ANCHOR, diag, 0, 0, P11_IDENT_ANCHOR_BAD_SHAPE,

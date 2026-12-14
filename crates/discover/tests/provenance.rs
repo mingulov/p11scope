@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 const BIN: &str = env!("CARGO_BIN_EXE_p11scope-discover");
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
@@ -91,7 +97,7 @@ impl Drop for Fixture {
 fn compile(source: &Path, output: &Path, mode: Option<u8>) {
     let mut command = Command::new("gcc");
     command
-        .arg(format!("-m{}", usize::BITS))
+        .args(width_flag())
         .args(["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o"])
         .arg(output)
         .arg(source)

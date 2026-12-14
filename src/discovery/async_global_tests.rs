@@ -3539,6 +3539,7 @@ fn cgroup_refresh_listed_dead_pid_departs_without_a_window() {
 fn b1_softhsm_path() -> std::path::PathBuf {
     for candidate in [
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
     ] {
         let path = std::path::PathBuf::from(candidate);

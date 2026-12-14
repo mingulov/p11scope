@@ -1710,7 +1710,7 @@ impl Engine {
         }
         match (header[4], little_u16(&header[18..20])) {
             (1, 3) => Ok(LinuxLayout::Ilp32),
-            (2, 62) => Ok(LinuxLayout::Lp64),
+            (2, 62 | 183) => Ok(LinuxLayout::Lp64),
             _ => Err(ExactReadRefusal::Unreadable),
         }
     }

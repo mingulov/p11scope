@@ -3757,6 +3757,7 @@ fn k1_no_route_collect_row(
 fn k1_no_route_provider_path() -> Result<String, String> {
     for candidate in [
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
     ] {

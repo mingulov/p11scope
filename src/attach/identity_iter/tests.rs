@@ -1041,7 +1041,9 @@ fn oracle_accepts(bytes: &[u8], expect: &Expect) -> bool {
                 if !matches!(expect.run, RunKind::Target) {
                     return false;
                 }
-                if start >= end || start & (PAGE_GRANULE - 1) != 0 || end & (PAGE_GRANULE - 1) != 0
+                if start >= end
+                    || start & (page_granule() - 1) != 0
+                    || end & (page_granule() - 1) != 0
                 {
                     return false;
                 }
@@ -1759,7 +1761,10 @@ fn uapi_layouts_match_f6() {
     assert_eq!(offset_of!(MapInfoPrefix, max_entries), 16);
     assert_eq!(offset_of!(MapInfoPrefix, map_flags), 20);
     // The syscall number comes from libc, not a hardcoded copy.
+    #[cfg(target_arch = "x86_64")]
     assert_eq!(libc::SYS_bpf as u32, 321);
+    #[cfg(target_arch = "aarch64")]
+    assert_eq!(libc::SYS_bpf as u32, 280);
 }
 
 /// The Rust ABI constants must equal the `#define`s in
@@ -1812,8 +1817,10 @@ fn c_header_records_match() {
     );
     assert_eq!(dec("P11_IDENT_ANCHOR_CONFLICT"), u64::from(ANCHOR_CONFLICT));
     assert_eq!(dec("P11_IDENT_ANCHOR_SLOTS"), u64::from(ANCHOR_SLOTS));
-    assert_eq!(dec("P11_IDENT_ANCHOR_STRIDE"), ANCHOR_STRIDE);
-    assert_eq!(dec("P11_IDENT_PAGE"), PAGE_GRANULE);
+    // Stride/page derive from the installed config on the BPF side
+    // (16 KiB/64 KiB-page kernels), so the header must not pin them.
+    assert!(!header.contains("#define P11_IDENT_ANCHOR_STRIDE"));
+    assert!(!header.contains("#define P11_IDENT_PAGE"));
     assert_eq!(dec("P11_IDENT_SCOPE_WORDS"), SCOPE_WORDS as u64);
     assert_eq!(dec("P11_IDENT_F_WRONLY"), 16);
     assert_eq!(dec("P11_IDENT_F_MMAPABLE"), 1024);
@@ -4373,7 +4380,7 @@ fn anchor_handle_exposes_exact_write_api() {
 #[test]
 fn pointer_guard_constant_is_exact() {
     assert_eq!(POINTER_GUARD, 1u64 << 56);
-    assert_eq!(PAGE_GRANULE, 4096);
+    assert!(page_granule() >= 4096 && page_granule().is_power_of_two());
 }
 
 /// Selector encoding: a pidfd numbered 0 must be rejected, never
@@ -4692,7 +4699,7 @@ fn validate_arena_config_rejects_nonsense() {
     let good = IdentityConfig {
         generation: 7,
         arena_base: 0x7f00_0000_0000,
-        arena_len: 4 * ANCHOR_STRIDE,
+        arena_len: 4 * anchor_stride(),
         slots: 4,
         observer_tgid: 4242,
         target_tgid: 0,
@@ -4702,7 +4709,7 @@ fn validate_arena_config_rejects_nonsense() {
     // Full capacity is fine.
     let full = IdentityConfig {
         slots: ANCHOR_SLOTS,
-        arena_len: u64::from(ANCHOR_SLOTS) * ANCHOR_STRIDE,
+        arena_len: u64::from(ANCHOR_SLOTS) * anchor_stride(),
         ..good
     };
     assert_eq!(validate_arena_config(&full), Ok(()));
@@ -4722,7 +4729,7 @@ fn validate_arena_config_rejects_nonsense() {
         Err(ArenaConfigError::TooManySlots)
     );
     let bad_len = IdentityConfig {
-        arena_len: u64::from(ANCHOR_SLOTS) * ANCHOR_STRIDE + 1,
+        arena_len: u64::from(ANCHOR_SLOTS) * anchor_stride() + 1,
         ..good
     };
     assert_eq!(
@@ -4732,7 +4739,7 @@ fn validate_arena_config_rejects_nonsense() {
     // The finding's trigger shape: an arena big enough for the slot
     // quotient to exceed u32.
     let huge = IdentityConfig {
-        arena_len: (u64::from(u32::MAX) + 2) * ANCHOR_STRIDE,
+        arena_len: (u64::from(u32::MAX) + 2) * anchor_stride(),
         ..good
     };
     assert_eq!(
@@ -4779,7 +4786,7 @@ fn validate_arena_config_rejects_nonsense() {
     );
     // A single page cannot hold a stride-spaced slot either.
     let short = IdentityConfig {
-        arena_len: PAGE_GRANULE,
+        arena_len: page_granule(),
         slots: 1,
         ..good
     };
@@ -4789,7 +4796,7 @@ fn validate_arena_config_rejects_nonsense() {
     );
     // Three strides cannot hold four slots.
     let narrow = IdentityConfig {
-        arena_len: 3 * ANCHOR_STRIDE,
+        arena_len: 3 * anchor_stride(),
         slots: 4,
         ..good
     };
@@ -4800,7 +4807,7 @@ fn validate_arena_config_rejects_nonsense() {
     // A larger-than-needed reservation stays coherent: extra strides
     // simply never install (their quotients miss the slot range).
     let roomy = IdentityConfig {
-        arena_len: 5 * ANCHOR_STRIDE,
+        arena_len: 5 * anchor_stride(),
         slots: 4,
         ..good
     };
@@ -5388,9 +5395,9 @@ fn anchor_arena_maps_and_releases_slots() {
     let content: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
     std::fs::write(&file, &content).expect("write anchor file");
     let arena = AnchorArena::reserve(4).expect("reserve 4 slots");
-    assert_eq!(arena.base() & (PAGE_GRANULE - 1), 0, "page-aligned base");
-    assert_eq!(arena.len(), 4 * ANCHOR_STRIDE);
-    assert_eq!(arena.slot_page(1), Some(arena.base() + ANCHOR_STRIDE));
+    assert_eq!(arena.base() & (page_granule() - 1), 0, "page-aligned base");
+    assert_eq!(arena.len(), 4 * anchor_stride());
+    assert_eq!(arena.slot_page(1), Some(arena.base() + anchor_stride()));
     assert_eq!(arena.slot_page(4), None);
     let opened = std::fs::File::open(&file).expect("open anchor file");
     arena.map_slot(1, opened.as_fd()).expect("map slot 1");
@@ -5495,7 +5502,7 @@ fn probe_child_maps_probe_files_executable() {
     assert_eq!(child.addrs().len(), 3, "one address per mapping");
     let mut seen = std::collections::BTreeSet::new();
     for addr in child.addrs() {
-        assert_eq!(addr & (PAGE_GRANULE - 1), 0, "page-aligned mapping");
+        assert_eq!(addr & (page_granule() - 1), 0, "page-aligned mapping");
         assert!(seen.insert(addr), "distinct mappings");
     }
     let maps =

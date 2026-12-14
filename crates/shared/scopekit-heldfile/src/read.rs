@@ -113,6 +113,16 @@ pub fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, crate::HeldErr
 /// reader failure refuses with `Read` (`read failed: …`); partial chunks
 /// are kept and the loop continues. Non-regular descriptors refuse with
 /// `NotRegular` before any read.
+///
+/// # Panics
+///
+/// If `reader` reports more bytes than offered (`read > bytes.len()`),
+/// which [`Read::read`](std::io::Read::read) never does: the core indexes
+/// the offered range directly, exactly as the in-tree core, so an
+/// over-returning reader panics instead of hashing phantom bytes.
+/// Callers must honor the `Read` contract (`read <= bytes.len()`). (A
+/// clamp here would diverge from the in-tree behavior; if upstream ever
+/// clamps to a typed refusal, this port follows with a delta row.)
 pub fn read_object_bytes_with(
     file: &std::fs::File,
     mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
@@ -165,6 +175,9 @@ mod tests {
             "scopekit-heldfile-read-{}-{name}",
             std::process::id()
         ));
+        // Fresh start: a stale same-name dir (pid reuse, previous
+        // run) must never poison fixtures or block on a stale FIFO.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -286,6 +299,14 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(error.reason(), "short read: 100 of 4096 bytes");
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range for slice")]
+    fn reader_overreturn_panics_like_in_tree() {
+        let bytes = vec![0x11u8; 100];
+        let file = fixture("overreturn", &bytes);
+        let _ = read_object_bytes_with(&file, |_, bytes, _| Ok(bytes.len() + 1));
     }
 
     #[test]

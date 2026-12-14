@@ -52,7 +52,7 @@ pub use hash::hex;
 pub use open::{OpenError, OpenKind, open_object, open_regular};
 pub use read::{READ_CHUNK_BYTES, ReadError, ReadKind, read_object_bytes, read_object_bytes_with};
 pub use rooted::{
-    RootedOpenError, RootedOpenKind, TRANSIENT_PROBE_RETRIES, fallback_allowed,
+    NamespaceId, RootedOpenError, RootedOpenKind, TRANSIENT_PROBE_RETRIES, fallback_allowed,
     host_fallback_allowed, is_resolution_errno, is_transient_probe_error, open_host_regular,
     open_rooted, path_needs_absolute_no_traversal, pin_rooted_regular, reopen_pinned_regular,
     retry_transient_open,

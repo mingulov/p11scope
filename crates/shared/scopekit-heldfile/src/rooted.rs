@@ -25,8 +25,8 @@
 //! path's retained root or a fresh `O_PATH` open of `/proc/<pid>/root`),
 //! the `open_mapped` orchestration, the `MappedOpenError` gap-suffix
 //! rule that renderers parse back, and the root/namespace identity reads
-//! (they arrive here as plain `(device, inode)` pairs, which the later
-//! identity lane may retype). [`RootedOpenError::root_handle`] is the one
+//! (namespaces arrive as [`NamespaceId`], which the later identity lane
+//! may retype). [`RootedOpenError::root_handle`] is the one
 //! narrow constructor the app's root-fd opener needs at the switchover,
 //! shaped exactly like the in-tree root-handle failure.
 
@@ -173,17 +173,22 @@ pub fn is_resolution_errno(errno: i32) -> bool {
     )
 }
 
+/// A mount-namespace identity as `(device, inode)`: the fields of the
+/// in-tree mount-namespace id, kept distinct from root identities so a
+/// transposed argument does not compile. The later identity lane may
+/// retype this as its mount-namespace id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamespaceId(pub u64, pub u64);
+
 /// Whether the observer may retry a mapping open in its own root: only
 /// a chroot-like view qualifies — the target root differs from the
 /// observer's, but both share one mount namespace, so the target's
-/// mount table resolves a host fd. Namespaces arrive as
-/// `(device, inode)` pairs, the fields of the in-tree mount-namespace
-/// id.
+/// mount table resolves a host fd.
 pub fn host_fallback_allowed(
     target_root: (u64, u64),
     observer_root: (u64, u64),
-    target_mount_ns: (u64, u64),
-    observer_mount_ns: (u64, u64),
+    target_mount_ns: NamespaceId,
+    observer_mount_ns: NamespaceId,
 ) -> bool {
     target_root != observer_root && target_mount_ns == observer_mount_ns
 }
@@ -198,8 +203,8 @@ pub fn fallback_allowed(
     failure: &RootedOpenError,
     target_root: Option<(u64, u64)>,
     observer_root: Option<(u64, u64)>,
-    target_mount_ns: (u64, u64),
-    observer_mount_ns: Option<(u64, u64)>,
+    target_mount_ns: NamespaceId,
+    observer_mount_ns: Option<NamespaceId>,
 ) -> bool {
     failure.resolution_errno.is_some_and(is_resolution_errno)
         && match (target_root, observer_root, observer_mount_ns) {
@@ -469,6 +474,9 @@ mod tests {
             "scopekit-heldfile-rooted-{}-{name}",
             std::process::id()
         ));
+        // Fresh start: a stale same-name dir (pid reuse, previous
+        // run) must never poison fixtures or block on a stale FIFO.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -568,9 +576,21 @@ mod tests {
         assert_eq!(error.errno(), Some(libc::ENOENT));
     }
 
+    fn assert_not_regular(error: &crate::HeldError, what: &str) {
+        let HeldError::Rooted(error) = error else {
+            panic!("rooted kind for {what}: {error:?}");
+        };
+        assert_eq!(error.kind(), RootedOpenKind::NotRegular);
+        assert_eq!(error.reason(), "target-root object is not a regular file");
+        assert_eq!(error.resolution_errno(), None);
+        assert_eq!(error.errno(), None);
+    }
+
+    /// Split from the directory case below: a flipped type check hangs
+    /// on the FIFO reopen, so the directory twin carries the fast kill.
     #[test]
-    fn open_rooted_refuses_non_regular_inodes() {
-        let (dir, root) = fixture_root("non-regular");
+    fn open_rooted_refuses_fifo_without_readable_open_side_effects() {
+        let (dir, root) = fixture_root("non-regular-fifo");
         let fifo = dir.join("pipe");
         assert_eq!(
             unsafe {
@@ -583,15 +603,32 @@ mod tests {
             },
             0
         );
-        for (name, path) in [("fifo", "/pipe"), ("directory", "/sub")] {
-            let error = open_rooted(&root, Path::new(path)).unwrap_err();
-            let HeldError::Rooted(error) = &error else {
-                panic!("rooted kind for {name}: {error:?}");
-            };
-            assert_eq!(error.kind(), RootedOpenKind::NotRegular);
-            assert_eq!(error.reason(), "target-root object is not a regular file");
-            assert_eq!(error.resolution_errno(), None);
-        }
+        let error = open_rooted(&root, Path::new("/pipe")).unwrap_err();
+        assert_not_regular(&error, "fifo");
+    }
+
+    #[test]
+    fn open_rooted_refuses_directory() {
+        let (_dir, root) = fixture_root("non-regular-dir");
+        let error = open_rooted(&root, Path::new("/sub")).unwrap_err();
+        assert_not_regular(&error, "directory");
+    }
+
+    #[test]
+    fn rooted_pin_is_cloexec() {
+        use std::os::fd::AsRawFd as _;
+
+        // The raw openat2 pin has no std wrapper adding CLOEXEC for it:
+        // the flag must be there explicitly.
+        let (_dir, root) = fixture_root("pin-flags");
+        let pinned = pin_rooted_regular(&root, Path::new("/regular.txt")).unwrap();
+        let flags = unsafe { libc::fcntl(pinned.as_raw_fd(), libc::F_GETFD) };
+        assert_ne!(flags, -1);
+        assert_ne!(
+            flags & libc::FD_CLOEXEC,
+            0,
+            "the pin must stay close-on-exec"
+        );
     }
 
     #[test]
@@ -684,9 +721,22 @@ mod tests {
         }
     }
 
+    fn assert_host_not_regular(error: &crate::HeldError, what: &str) {
+        let HeldError::Rooted(error) = error else {
+            panic!("rooted kind for host {what}: {error:?}");
+        };
+        assert_eq!(error.kind(), RootedOpenKind::NotRegular);
+        assert_eq!(error.reason(), "not a regular file");
+        assert_eq!(error.resolution_errno(), None);
+        assert_eq!(error.errno(), None);
+    }
+
+    /// Split from the directory case below (see the rooted twins): the
+    /// FIFO twin hangs if the type check is flipped; the directory twin
+    /// carries the fast kill.
     #[test]
-    fn open_host_regular_refuses_non_regular_inodes() {
-        let dir = lane_tempdir("host-non-regular");
+    fn open_host_regular_refuses_fifo() {
+        let dir = lane_tempdir("host-non-regular-fifo");
         let fifo = dir.join("pipe");
         assert_eq!(
             unsafe {
@@ -699,16 +749,15 @@ mod tests {
             },
             0
         );
-        for (name, path) in [("fifo", fifo), ("directory", dir)] {
-            let error = open_host_regular(&path).unwrap_err();
-            let HeldError::Rooted(error) = &error else {
-                panic!("rooted kind for host {name}: {error:?}");
-            };
-            assert_eq!(error.kind(), RootedOpenKind::NotRegular);
-            assert_eq!(error.reason(), "not a regular file");
-            assert_eq!(error.resolution_errno(), None);
-            assert_eq!(error.errno(), None);
-        }
+        let error = open_host_regular(&fifo).unwrap_err();
+        assert_host_not_regular(&error, "fifo");
+    }
+
+    #[test]
+    fn open_host_regular_refuses_directory() {
+        let dir = lane_tempdir("host-non-regular-dir");
+        let error = open_host_regular(&dir).unwrap_err();
+        assert_host_not_regular(&error, "directory");
     }
 
     #[test]
@@ -759,8 +808,8 @@ mod tests {
     fn host_fallback_gate_needs_a_foreign_root_in_a_shared_namespace() {
         let home = (1u64, 2u64);
         let away = (3u64, 4u64);
-        let ns_a = (5u64, 6u64);
-        let ns_b = (7u64, 8u64);
+        let ns_a = NamespaceId(5, 6);
+        let ns_b = NamespaceId(7, 8);
         assert!(host_fallback_allowed(away, home, ns_a, ns_a));
         assert!(!host_fallback_allowed(home, home, ns_a, ns_a));
         assert!(!host_fallback_allowed(away, home, ns_a, ns_b));
@@ -794,8 +843,8 @@ mod tests {
     fn fallback_allowed_needs_a_resolution_failure_in_a_gated_view() {
         let home = (1u64, 2u64);
         let away = (3u64, 4u64);
-        let ns_a = (5u64, 6u64);
-        let ns_b = (7u64, 8u64);
+        let ns_a = NamespaceId(5, 6);
+        let ns_b = NamespaceId(7, 8);
         let (resolution, refused, denied) = gated_fallback_fixture();
         assert!(fallback_allowed(
             &resolution,

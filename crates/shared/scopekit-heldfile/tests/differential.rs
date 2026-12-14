@@ -21,6 +21,9 @@ fn lane_tempdir(name: &str) -> PathBuf {
         "scopekit-heldfile-differential-{}-{name}",
         std::process::id()
     ));
+    // Fresh start: a stale same-name dir (pid reuse, previous
+    // run) must never poison fixtures or block on a stale FIFO.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -430,11 +433,11 @@ fn read_corpus(dir: &Path) -> Vec<(&'static str, PathBuf)> {
 
 /// Recorded in-tree parse outcomes for the fixed non-ELF corpus under
 /// read-succeeding scripts: (corpus, script, exact in-tree `Err` string).
-/// Produced by `record_in_tree_parse_outcomes` (below) from the in-tree
-/// code; the differential asserts the live in-tree code still produces
-/// them, so the record cannot drift silently. Host ELF inputs
-/// (`bin-sh`, `self-exe`) are checked live instead: their bytes vary by
-/// host, but both sides must agree Ok with equal digests.
+/// `recorded_parse_outcomes_match_live_in_tree_code` (below) rebuilds
+/// them from the live in-tree code every run and asserts equality, so
+/// the record cannot drift silently. Host ELF inputs (`bin-sh`,
+/// `self-exe`) are checked live instead: their bytes vary by host, but
+/// both sides must agree Ok with equal digests.
 const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
     (
         "empty",
@@ -443,12 +446,12 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
     ),
     (
         "empty",
-        "one-byte",
+        "zero-always",
         "not parseable as an ELF object: Could not read file magic",
     ),
     (
         "empty",
-        "zero-always",
+        "one-byte",
         "not parseable as an ELF object: Could not read file magic",
     ),
     (
@@ -528,14 +531,16 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Regenerates [`IN_TREE_PARSE_RECORDS`]: run
-/// `cargo test -p scopekit-heldfile --test differential record_ -- --ignored --nocapture`
-/// and paste the printed rows. Deterministic: fixed bytes, fixed scripts.
+/// Regeneration check for [`IN_TREE_PARSE_RECORDS`]: rebuilds every
+/// row from the live in-tree code and asserts exact equality, so the
+/// record cannot drift silently. Set `SCOPEKIT_HELDFILE_RECORD=1` to
+/// print fresh rows for pasting after an intentional in-tree change.
+/// A plain always-run test: the repo forbids new ignored sites.
 #[test]
-#[ignore]
-fn record_in_tree_parse_outcomes() {
+fn recorded_parse_outcomes_match_live_in_tree_code() {
     let dir = lane_tempdir("read-record");
     let corpus = read_corpus(&dir);
+    let mut fresh: Vec<(String, String, String)> = Vec::new();
     for (name, path) in &corpus {
         if matches!(name, &"bin-sh" | &"self-exe") {
             continue;
@@ -556,11 +561,23 @@ fn record_in_tree_parse_outcomes() {
                 run_script(kind, file, bytes, offset, &covered)
             });
             match outcome {
-                Ok(_) => println!("RECORD ({name}, {script_name}): Ok (unexpected ELF?)"),
-                Err(reason) => println!("    (\"{name}\", \"{script_name}\", \"{reason}\"),"),
+                Ok(_) => {
+                    panic!("recorded parse input {name}/{script_name} unexpectedly inspects Ok")
+                }
+                Err(reason) => {
+                    if std::env::var("SCOPEKIT_HELDFILE_RECORD").is_ok() {
+                        println!("    (\"{name}\", \"{script_name}\", \"{reason}\"),");
+                    }
+                    fresh.push((name.to_string(), script_name.to_string(), reason));
+                }
             }
         }
     }
+    let recorded: Vec<(String, String, String)> = IN_TREE_PARSE_RECORDS
+        .iter()
+        .map(|(name, script, reason)| (name.to_string(), script.to_string(), reason.to_string()))
+        .collect();
+    assert_eq!(fresh, recorded);
 }
 
 fn new_kind(error: &held::HeldError) -> held::ReadKind {
@@ -694,6 +711,43 @@ fn differential_read_core_matches_in_tree_through_inspect() {
         elf_ok > 0,
         "the corpus must prove the digest path on at least one real ELF"
     );
+}
+
+#[test]
+fn differential_overreturn_panics_identically_on_both_sides() {
+    // Parity of the failure mode itself: both cores index the offered
+    // range directly, so an over-returning reader panics identically on
+    // both sides — same call, same message.
+    let dir = lane_tempdir("overreturn-differential");
+    let path = write_fixture(&dir, "over.bin", &pattern(4096, 42));
+    let file = held::open_object(&path).unwrap();
+    let old = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        intree::inspect_file_with_reader(&file, |_, bytes, _| Ok(bytes.len() + 1))
+    }));
+    let new = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        held::read_object_bytes_with(&file, |_, bytes, _| Ok(bytes.len() + 1))
+    }));
+    let old_message = panic_message(old);
+    let new_message = panic_message(new);
+    assert!(
+        old_message.contains("out of range for slice"),
+        "in-tree: {old_message}"
+    );
+    assert_eq!(new_message, old_message, "identical panic");
+}
+
+fn panic_message<T>(outcome: std::thread::Result<T>) -> String {
+    let panic = match outcome {
+        Ok(_) => panic!("expected an over-return panic"),
+        Err(panic) => panic,
+    };
+    if let Some(text) = panic.downcast_ref::<String>() {
+        return text.clone();
+    }
+    if let Some(text) = panic.downcast_ref::<&str>() {
+        return text.to_string();
+    }
+    String::new()
 }
 
 #[test]

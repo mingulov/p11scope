@@ -23,6 +23,9 @@ fn lane_tempdir(name: &str) -> PathBuf {
         "scopekit-heldfile-rooted-{}-{name}",
         std::process::id()
     ));
+    // Fresh start: a stale same-name dir (pid reuse, previous
+    // run) must never poison fixtures or block on a stale FIFO.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -37,12 +40,15 @@ struct RootTree {
 /// root, and host markers whose bytes must never come back.
 fn root_tree(name: &str) -> RootTree {
     let lane = lane_tempdir(name);
-    std::fs::write(lane.join("OUTSIDE.txt"), b"HOST BYTES - MUST NEVER LEAK").unwrap();
+    let outside = lane.join("OUTSIDE.txt");
+    std::fs::write(&outside, b"HOST BYTES - MUST NEVER LEAK").unwrap();
     let root = lane.join("root");
     std::fs::create_dir_all(root.join("sub")).unwrap();
     std::fs::write(root.join("regular.txt"), b"rooted bytes").unwrap();
     std::fs::write(root.join("sub").join("nested.txt"), b"nested").unwrap();
-    std::os::unix::fs::symlink("/OUTSIDE.txt", root.join("abslink")).unwrap();
+    // Absolute link to a host file that really exists: confinement must
+    // refuse it (missing inside the root), never leak its bytes.
+    std::os::unix::fs::symlink(&outside, root.join("abslink")).unwrap();
     std::os::unix::fs::symlink("../OUTSIDE.txt", root.join("dotslink")).unwrap();
     std::os::unix::fs::symlink("reloop-b", root.join("reloop-a")).unwrap();
     std::os::unix::fs::symlink("reloop-a", root.join("reloop-b")).unwrap();
@@ -207,24 +213,53 @@ fn recorded_host_reasons_match_in_tree_verbatim() {
 fn absolute_symlink_resolves_inside_the_root_never_the_host() {
     let tree = root_tree("abslink");
     // The link target exists on the host but not in the root: under
-    // RESOLVE_IN_ROOT the absolute target is root-relative, so the open
-    // misses inside the root instead of leaking host bytes.
+    // RESOLVE_IN_ROOT the absolute target resolves inside the root, so
+    // the open misses there instead of leaking host bytes.
     let error = rooted(held::open_rooted(&tree.handle, Path::new("/abslink")).unwrap_err());
     assert_eq!(error.kind(), held::RootedOpenKind::Resolve);
     assert_eq!(error.resolution_errno(), Some(libc::ENOENT));
-    // And when the root-relative target exists, root bytes win over the
-    // same-named host file.
-    std::fs::write(tree.root.join("OUTSIDE.txt"), b"ROOT BYTES").unwrap();
+    // Chroot semantics: the FULL absolute path resolves under the root,
+    // so shadowing that same absolute path inside the root serves root
+    // bytes while the host file keeps its own.
+    let outside = tree.lane.join("OUTSIDE.txt");
+    let inner = tree.root.join(outside.strip_prefix("/").unwrap());
+    std::fs::create_dir_all(inner.parent().unwrap()).unwrap();
+    std::fs::write(&inner, b"ROOT BYTES").unwrap();
     let file = held::open_rooted(&tree.handle, Path::new("/abslink")).unwrap();
     assert_eq!(read_via(&file), "ROOT BYTES");
+    assert_eq!(std::fs::read(&inner).unwrap(), b"ROOT BYTES");
     assert_eq!(
-        std::fs::read(tree.root.join("OUTSIDE.txt")).unwrap(),
-        b"ROOT BYTES"
-    );
-    assert_eq!(
-        std::fs::read(tree.lane.join("OUTSIDE.txt")).unwrap(),
+        std::fs::read(&outside).unwrap(),
         b"HOST BYTES - MUST NEVER LEAK"
     );
+}
+
+#[test]
+fn rooted_pin_refuses_magic_links_inside_the_root() {
+    // A magic link under a held host root: RESOLVE_NO_MAGICLINKS must
+    // refuse with ELOOP instead of following it. Dropping the flag
+    // opens the target (see M65), so IN_ROOT alone does not save this.
+    let dir = lane_tempdir("magic-root");
+    let target = dir.join("target.txt");
+    std::fs::write(&target, b"reachable").unwrap();
+    let held = std::fs::File::open(&target).unwrap();
+    let root = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open("/")
+        .unwrap();
+    let magic = format!("/proc/self/fd/{}", held.as_raw_fd());
+    let error = rooted(held::pin_rooted_regular(&root, Path::new(&magic)).unwrap_err());
+    assert_eq!(error.kind(), held::RootedOpenKind::Resolve);
+    assert_eq!(
+        error.reason(),
+        format!(
+            "opening object within retained target root: {}",
+            std::io::Error::from_raw_os_error(libc::ELOOP)
+        )
+    );
+    assert_eq!(error.resolution_errno(), Some(libc::ELOOP));
+    assert_eq!(error.errno(), Some(libc::ELOOP));
 }
 
 #[test]
@@ -300,6 +335,17 @@ fn rooted_fifo_is_rejected_without_a_readable_open() {
         matches!(read, Err(ref error) if error.kind() == std::io::ErrorKind::WouldBlock),
         "O_PATH rejection must not invoke a readable FIFO open: {read:?}"
     );
+    // Positive control: a real nonblocking open fires the watch, proving
+    // the negative result above comes from the absence of opens.
+    let probe = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo)
+        .unwrap();
+    drop(probe);
+    let mut events = [0u8; 512];
+    let read = std::io::Read::read(&mut watcher, &mut events).unwrap();
+    assert!(read > 0, "the watch must fire on a real open");
 }
 
 /// A live fd the `/proc/self/fd` reopen deterministically refuses: a

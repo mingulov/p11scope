@@ -159,6 +159,9 @@ mod tests {
             "scopekit-heldfile-open-{}-{name}",
             std::process::id()
         ));
+        // Fresh start: a stale same-name dir (pid reuse, previous
+        // run) must never poison fixtures or block on a stale FIFO.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

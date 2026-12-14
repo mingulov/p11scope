@@ -2624,6 +2624,67 @@ mod tests {
         }
     }
 
+    /// Health and loss never corrupt the acquired rows: every
+    /// health/loss combination acquires `Ok` rows, and only the health
+    /// arms latch — a counted loss installs a baseline whatever the
+    /// health flags say.
+    #[test]
+    fn counter_health_loss_matrix_keeps_rows_through_acquire() {
+        let healths = [
+            CounterHealth::default(),
+            CounterHealth {
+                saturated: true,
+                contended: false,
+            },
+            CounterHealth {
+                saturated: false,
+                contended: true,
+            },
+        ];
+        let kernels = [
+            KernelEvidence::default(),
+            KernelEvidence {
+                start_insert_failures: 1,
+                ..KernelEvidence::default()
+            },
+            KernelEvidence {
+                rv_update_failures: 1,
+                ..KernelEvidence::default()
+            },
+        ];
+        for health in healths {
+            for kernel in &kernels {
+                let pool = test_pool();
+                let mut collector = CounterCollector::new(LIMITS, pool.reserver());
+                let mut source = Scripted::sample(CounterMode::Counts, false);
+                source.health = health;
+                source.kernel = *kernel;
+                let read = acquire(
+                    &source,
+                    NonZeroU64::new(7).unwrap(),
+                    &plan(),
+                    LIMITS,
+                    &pool.reserver(),
+                )
+                .unwrap();
+                assert!(
+                    read.view().rows.is_ok(),
+                    "health {health:?} with kernel {kernel:?} must acquire rows"
+                );
+                let expected = if health.saturated {
+                    CounterObservation::Unavailable(CounterIssue::ProducerSaturated)
+                } else if health.contended {
+                    CounterObservation::Unavailable(CounterIssue::Contended)
+                } else {
+                    // A counted loss installs a baseline; the loss value
+                    // plays no part in the outcome.
+                    CounterObservation::Initial
+                };
+                assert_eq!(collector.observe(Ok(read)), expected);
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires an explicitly granted native map-only BPF lane; no attach/program load"]
     fn counter_reader_requires_exact_maps_and_health() {
@@ -2823,6 +2884,81 @@ mod tests {
                 CounterObservation::Initial,
                 "native control/evidence failure {failure} installs a baseline"
             );
+        }
+    }
+
+    /// The native twin of the health/loss matrix: the same 9
+    /// combinations through real BPF maps. Health and loss cells set
+    /// in the kernel maps never corrupt the acquired rows; only the
+    /// health arms latch.
+    #[test]
+    #[ignore = "requires an explicitly granted native map-only BPF lane; no attach/program load"]
+    fn counter_native_health_loss_matrix_keeps_rows_through_acquire() {
+        let mut maps = native_maps(CounterMode::Counts);
+        let set_health =
+            |maps: &mut std::collections::BTreeMap<&'static str, Map>, index: u32, failed: bool| {
+                PerCpuArray::<_, u64>::try_from(maps.get_mut("COUNTER_HEALTH").unwrap())
+                    .unwrap()
+                    .set(index, native_pair_values([u64::from(failed), 0], 0), 0)
+                    .unwrap();
+            };
+        let set_evidence =
+            |maps: &mut std::collections::BTreeMap<&'static str, Map>, cell: u32, count: u64| {
+                PerCpuArray::<_, u64>::try_from(maps.get_mut("EVIDENCE").unwrap())
+                    .unwrap()
+                    .set(cell, native_values(count, 0), 0)
+                    .unwrap();
+            };
+        for (name, health, issue) in [
+            ("clean", None, None),
+            (
+                "saturated",
+                Some(0u32),
+                Some(CounterIssue::ProducerSaturated),
+            ),
+            ("contended", Some(1u32), Some(CounterIssue::Contended)),
+        ] {
+            for (kernel, cell) in [
+                ("clean", None),
+                ("start", Some(EVIDENCE_START_INSERT_FAILURES)),
+                ("rv", Some(EVIDENCE_RV_UPDATE_FAILURES)),
+            ] {
+                if let Some(index) = health {
+                    set_health(&mut maps, index, true);
+                }
+                if let Some(cell) = cell {
+                    set_evidence(&mut maps, cell, 1);
+                }
+                let pool = test_pool();
+                let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts).unwrap();
+                let read = acquire(
+                    &source,
+                    NonZeroU64::new(7).unwrap(),
+                    &plan(),
+                    LIMITS,
+                    &pool.reserver(),
+                )
+                .unwrap();
+                assert!(
+                    read.view().rows.is_ok(),
+                    "native {name}/{kernel} must acquire rows"
+                );
+                let expected = match issue {
+                    Some(issue) => CounterObservation::Unavailable(issue),
+                    None => CounterObservation::Initial,
+                };
+                assert_eq!(
+                    CounterCollector::new(LIMITS, pool.reserver()).observe(Ok(read)),
+                    expected,
+                    "native {name}/{kernel}"
+                );
+                if let Some(index) = health {
+                    set_health(&mut maps, index, false);
+                }
+                if let Some(cell) = cell {
+                    set_evidence(&mut maps, cell, 0);
+                }
+            }
         }
     }
 
@@ -4094,7 +4230,10 @@ mod tests {
         let last_stats = first.stats.remove(&1).unwrap();
         first.stats.insert(2, last_stats);
         first.rvs.push((key(2, 0x1_0000_0204), [1, 0]));
+        // The kernel always sets the RV bit together with its loss cell;
+        // no test models one without the other.
         first.fault_bits = BANK_RV_FAULT;
+        first.kernel.rv_update_failures = 1;
         first.published = Some(snapshot);
         let limits = CounterLimits {
             rows: 3,
@@ -4131,6 +4270,7 @@ mod tests {
         second.stats.insert(2, last_stats);
         second.rvs.push((key(2, 0x1_0000_0204), [2, 0]));
         second.fault_bits = BANK_RV_FAULT;
+        second.kernel.rv_update_failures = 1;
         second.published = Some(snapshot2);
         assert!(second.rv_exhausted().unwrap());
         let read2 = acquire(&second, generation, &history, limits, &pool.reserver()).unwrap();
@@ -4167,6 +4307,7 @@ mod tests {
         let last_stats = source.stats.remove(&1).unwrap();
         source.stats.insert(2, last_stats);
         source.fault_bits = BANK_RV_FAULT;
+        source.kernel.rv_update_failures = 1;
         source.published = Some(snapshot);
         let read = acquire(&source, generation, &history, limits, &pool.reserver()).unwrap();
         assert!(

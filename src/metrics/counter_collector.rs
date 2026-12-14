@@ -1624,6 +1624,76 @@ mod tests {
         }
     }
 
+    /// Every loss cell rides its read with exact deltas: a clean
+    /// baseline followed by a loss-carrying same-generation read
+    /// advances, the deltas match the row differences exactly, and the
+    /// loss cell stays set on the accepted read. All 13 cells, one by one.
+    #[test]
+    fn counter_collector_advances_every_loss_cell_with_exact_deltas() {
+        let failures: [(fn(&mut KernelEvidence), usize); COUNTER_LOSS_CELLS] = [
+            (|k| k.ring_loss = 1, 0),
+            (|k| k.start_insert_failures = 1, 1),
+            (|k| k.unmatched_returns = 1, 2),
+            (|k| k.rv_update_failures = 1, 3),
+            (|k| k.cgroup_scope_failures = 1, 4),
+            (|k| k.semantic_capture_failures = 1, 5),
+            (|k| k.template_tail_failures = 1, 6),
+            (|k| k.unregistered_mechanisms = 1, 7),
+            (|k| k.abi_refusals = 1, 8),
+            (|k| k.control.owner_poison = 1, 9),
+            (|k| k.control.owner_admission_failures = 1, 10),
+            (|k| k.control.identity_unavailable = 1, 11),
+            (|k| k.control.root_failures = 1, 12),
+        ];
+        let first = slot(3, 1, 0x80);
+        for (fail, index) in failures {
+            let baseline = read(7, vec![latency(&first, [1, 1, 0, 2, 2, 1], &[(0, 1)])]);
+            let mut loss = read(7, vec![latency(&first, [4, 3, 1, 9, 5, 1], &[(0, 3)])]);
+            fail(&mut loss.kernel);
+            let mut collector = new_collector(LIMITS);
+            assert_eq!(collector.observe(Ok(baseline)), CounterObservation::Initial);
+            match collector.observe(Ok(loss)) {
+                CounterObservation::Advanced { deltas, .. } => {
+                    assert_eq!(deltas.len(), 1, "loss cell {index}");
+                    assert_eq!(
+                        (
+                            deltas[0].entered,
+                            deltas[0].returned,
+                            deltas[0].errors,
+                            deltas[0].total_ns,
+                            deltas[0].max_ns
+                        ),
+                        // max_ns is the cumulative maximum, never an
+                        // interval delta.
+                        (3, 2, 1, 7, 5),
+                        "loss cell {index} keeps exact count deltas"
+                    );
+                    assert_eq!(
+                        deltas[0].rv_counts.get(&0),
+                        Some(&2),
+                        "loss cell {index} keeps exact RV deltas"
+                    );
+                }
+                other => {
+                    panic!("loss cell {index} must advance with exact deltas: {other:?}")
+                }
+            }
+            let cells = counter_loss_cells(
+                &collector
+                    .current()
+                    .expect("loss installs an accepted read")
+                    .view()
+                    .kernel,
+            );
+            assert_eq!(cells[index], 1, "loss cell {index} rides the read");
+            assert_eq!(
+                cells.into_iter().sum::<u64>(),
+                1,
+                "only loss cell {index} is set"
+            );
+        }
+    }
+
     #[test]
     fn counter_read_window_does_not_assert_cross_map_atomicity() {
         // Rejecting returned>entered, RV/STATS skew or a bad clock would turn

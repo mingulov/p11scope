@@ -101,10 +101,13 @@ pub(crate) fn sysv_hash_symbol_count(
 /// per entry; past [`MAX_HASH_CHAIN_SYMBOLS`] words read the extent
 /// is unproven, and past that many buckets the table is unreadable.
 /// An empty chain region (the section ends where the chain would
-/// start) counts exactly `symoffset`: the linker sized the section,
-/// so no chain words means no symbols past the head — and the
-/// loader, reading the same bytes, agrees. A chain that runs past
-/// the section end instead is truncated, never a count.
+/// start) counts exactly `symoffset`, but only when every bucket is
+/// zero: a headed chain has no word inside the section, and the
+/// loader reads that word past the section end, so a nonzero bucket
+/// whose chain word is missing is truncated, never empty. A nonzero
+/// bucket below `symoffset` is malformed on its face (no chain word
+/// exists for it) and doubts too. A chain that runs past the
+/// section end is truncated, never a count.
 pub(crate) fn gnu_hash_symbol_count(
     hash_off: u64,
     hash_end: u64,
@@ -134,13 +137,23 @@ pub(crate) fn gnu_hash_symbol_count(
         return None;
     }
     let mut start = symoffset as u64;
+    let mut any_nonzero = false;
     if nbuckets > 0 {
         let bytes = read_at(buckets_off, nbuckets as usize * 4)?;
         if bytes.len() < nbuckets as usize * 4 {
             return None;
         }
         for slot in bytes.as_chunks::<4>().0 {
-            start = start.max(u32::from_le_bytes(*slot) as u64);
+            let bucket = u32::from_le_bytes(*slot);
+            if bucket != 0 {
+                // Chain indices start at `symoffset`: a headed
+                // bucket below it has no chain word anywhere.
+                if (bucket as u64) < symoffset as u64 {
+                    return None;
+                }
+                any_nonzero = true;
+            }
+            start = start.max(bucket as u64);
         }
     }
     let mut index = start;
@@ -153,10 +166,12 @@ pub(crate) fn gnu_hash_symbol_count(
         let at = chain_off.checked_add(from_base.checked_mul(4)?)?;
         if at.checked_add(4)? > hash_end {
             // The section ends here: an untouched chain region is
-            // empty (nothing past the head), a touched one is cut —
+            // empty only when no bucket heads a chain (nothing past
+            // the head); a headed chain whose word is missing reads
+            // past the section end in the loader, so it is cut —
             // and a highest bucket past the head with no chain word
             // is a truncation, never an empty table.
-            return if index == symoffset as u64 {
+            return if index == symoffset as u64 && !any_nonzero {
                 Some(index)
             } else {
                 None

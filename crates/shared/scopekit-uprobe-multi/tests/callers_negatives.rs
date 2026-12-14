@@ -93,6 +93,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static SCRATCH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Base directory for the permission-probe fixtures: disk-backed and
+/// world-traversable, so the `nobody` child can reach its fixture after
+/// the privilege drop. Never `/tmp` (shared scratch): `/var/tmp` is a
+/// disk-backed sticky directory and the unique fixture names are removed
+/// on drop. Never the 0700 lane TMPDIR either: `nobody` cannot traverse
+/// it, and chmodding our own subdirectory would not help because the
+/// 0700 parent denies the traversal.
+fn permission_probe_base() -> PathBuf {
+    PathBuf::from("/var/tmp")
+}
+
 /// Self-cleaning scratch dir under the system temp dir.
 struct Scratch {
     root: PathBuf,
@@ -103,10 +114,8 @@ impl Scratch {
         Self::new_in(&std::env::temp_dir(), tag)
     }
 
-    /// Scratch dir under an explicit base. The permission probes use
-    /// `/tmp`: after dropping to `nobody` the child must still traverse
-    /// to its fixture, which a 0700 lane TMPDIR would deny. Unique
-    /// names, removed on drop.
+    /// Scratch dir under an explicit base. Unique names, removed on
+    /// drop.
     fn new_in(base: &std::path::Path, tag: &str) -> Self {
         let id = SCRATCH_COUNTER.fetch_add(1, Ordering::SeqCst);
         let root = base.join(format!(
@@ -184,8 +193,11 @@ impl Fx {
         Self::with_scratch(Scratch::new(tag))
     }
 
-    fn base_in(scratch_base: &std::path::Path, tag: &str) -> Self {
-        Self::with_scratch(Scratch::new_in(scratch_base, tag))
+    /// Fixture for the permission probes: the base is hard-wired to
+    /// [`permission_probe_base`], so no call site can pass `/tmp` (or
+    /// any other base) by hand.
+    fn base_permission(tag: &str) -> Self {
+        Self::with_scratch(Scratch::new_in(&permission_probe_base(), tag))
     }
 
     fn with_scratch(scratch: Scratch) -> Self {
@@ -520,11 +532,28 @@ fn staged_bytes_mismatch_panics() {
 }
 
 #[test]
+fn permission_probe_base_avoids_tmp() {
+    // Regression pin for the /tmp hard-coding: reverting the helper to
+    // `/tmp` fails here (component-wise: `/var/tmp` never starts with
+    // `/tmp`). Traversal itself is exercised by the three permission
+    // probes below, which run the checker as `nobody` under this base.
+    let base = permission_probe_base();
+    assert!(
+        !base.starts_with("/tmp"),
+        "permission fixtures must not use /tmp: {base:?}"
+    );
+    assert!(
+        base.starts_with("/var/tmp"),
+        "permission fixtures stay on disk-backed /var/tmp: {base:?}"
+    );
+}
+
+#[test]
 fn unreadable_file_fails() {
     // Permission bits are unenforced for root, so root runs the
     // checker as `nobody` via setpriv: no skip path either way.
     use std::os::unix::fs::PermissionsExt as _;
-    let mut fx = Fx::base_in(std::path::Path::new("/tmp"), "unreadable");
+    let mut fx = Fx::base_permission("unreadable");
     fx.extra
         .push(("src/dark.rs".to_string(), "fn dark() {}\n".to_string()));
     fx.write_all();
@@ -837,7 +866,7 @@ fn unreadable_directory_fails() {
     use std::os::unix::fs::PermissionsExt as _;
     // Devin's repro: an unrowed hit below a mode-000 directory must
     // refuse typed, never vanish from a green inventory.
-    let mut fx = Fx::base_in(std::path::Path::new("/tmp"), "unreadable-dir");
+    let mut fx = Fx::base_permission("unreadable-dir");
     fx.extra.push((
         "src/darkdir/hidden.rs".to_string(),
         "use p11scope_bpf_multi::HiddenInDir;\n".to_string(),
@@ -938,7 +967,7 @@ fn emit_records_refuses_unreadable_dir() {
     // yields typed refusal records and a nonzero exit, never a
     // partial universe with exit 0.
     use std::os::unix::fs::PermissionsExt as _;
-    let mut fx = Fx::base_in(std::path::Path::new("/tmp"), "emit-refuse");
+    let mut fx = Fx::base_permission("emit-refuse");
     fx.extra.push((
         "src/darkdir/hidden.rs".to_string(),
         "use p11scope_bpf_multi::HiddenInDir;\n".to_string(),

@@ -6,6 +6,7 @@
 
 #[cfg(feature = "identify")]
 pub mod elf;
+pub(crate) mod elf_tables;
 pub mod identity;
 pub mod io_capped;
 pub mod manifest;

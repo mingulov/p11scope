@@ -15,6 +15,7 @@ Run: python3 -I tests/python/test_ci_nextest_partition.py -v
 
 import io
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -655,12 +656,13 @@ class RunShardLayoutTests(unittest.TestCase):
             run_with_fake_root(fake_run, preexisting=["target/debug/old"])
         self.assertIn("refusing to extract", str(raised.exception))
 
-    def test_archive_layout_accepts_target_rooted_members(self):
+    def test_archive_layout_accepts_workspace_rooted_members(self):
         with tempfile.TemporaryDirectory() as temporary:
             probe = str(Path(temporary) / "probe.tar")
             write_probe_tar(probe, ["target/debug/p11scope",
                                     "target/debug/deps/p11scope-abc",
-                                    "target/nextest/binaries-metadata.json"])
+                                    "target/nextest/binaries-metadata.json",
+                                    "third-party/src/probe-tree/probe.rs"])
             self.assertIsNone(NEXT["assert_archive_layout"](probe))
 
     def test_archive_layout_refuses_escapes_and_empty_archives(self):
@@ -669,11 +671,69 @@ class RunShardLayoutTests(unittest.TestCase):
             write_probe_tar(probe, ["target/debug/p11scope", "other/x"])
             with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
                 NEXT["assert_archive_layout"](probe)
-            self.assertIn("escapes target/", str(raised.exception))
+            self.assertIn("escapes its roots", str(raised.exception))
             empty = str(Path(temporary) / "empty.tar")
             write_probe_tar(empty, [])
             with self.assertRaises(NEXT["NextestPartitionError"]):
                 NEXT["assert_archive_layout"](empty)
+
+    def test_supplement_appends_build_outputs_and_sources(self):
+        glb = NEXT["supplement_archive"].__globals__
+        real_root = glb["ROOT"]
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "ws"
+                out = root / "target" / "debug" / "build" / "p11scope-abc" / "out"
+                (out / "journal-v1").mkdir(parents=True)
+                (out / "journal-v1" / "probe-elf").write_bytes(b"elf")
+                (out / "top-level.txt").write_bytes(b"top")
+                src = root / "third-party" / "src" / "probe-tree"
+                src.mkdir(parents=True)
+                (src / "probe.rs").write_bytes(b"rs")
+                base = str(Path(temporary) / "base.tar")
+                write_probe_tar(base, ["target/debug/probe-bin"])
+                archive = str(Path(temporary) / "rest.tar.zst")
+                subprocess.run(["zstd", "-q", "-f", base, "-o", archive],
+                               check=True, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE)
+                glb["ROOT"] = root
+                NEXT["supplement_archive"](archive)
+                listed = subprocess.run(
+                    ["tar", "--list", "--zstd", "-f", archive],
+                    check=True, stdout=subprocess.PIPE, text=True).stdout
+                for member in ("target/debug/probe-bin",
+                               "target/debug/build/p11scope-abc/out/journal-v1/probe-elf",
+                               "target/debug/build/p11scope-abc/out/top-level.txt",
+                               "third-party/src/probe-tree/probe.rs"):
+                    self.assertIn(member, listed)
+        finally:
+            glb["ROOT"] = real_root
+
+    def test_supplement_refuses_missing_trees(self):
+        glb = NEXT["supplement_archive"].__globals__
+        real_root = glb["ROOT"]
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "ws"
+                root.mkdir()
+                glb["ROOT"] = root
+                with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                    NEXT["supplement_archive"]("rest.tar.zst")
+                self.assertIn("no build output dirs", str(raised.exception))
+                out = root / "target" / "debug" / "build" / "p11scope-abc" / "out"
+                out.mkdir(parents=True)
+                with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                    NEXT["supplement_archive"]("rest.tar.zst")
+                self.assertIn("prepared sources missing", str(raised.exception))
+        finally:
+            glb["ROOT"] = real_root
+
+    def test_supplement_refuses_without_helpers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with mock.patch.dict(os.environ, {"PATH": temporary}):
+                with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                    NEXT["supplement_archive"]("rest.tar.zst")
+                self.assertIn("no tar on PATH", str(raised.exception))
 
 
 class CliTests(unittest.TestCase):

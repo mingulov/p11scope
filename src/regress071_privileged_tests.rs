@@ -129,11 +129,7 @@ fn cc_build(source: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
-    use sha2::{Digest as _, Sha256};
-    let bytes = std::fs::read(path)?;
-    Ok(p11scope_manifest::identity::hex(&Sha256::digest(&bytes)))
-}
+
 
 /// Owned workload directory: compiled fixture binaries, one private
 /// provider copy (bytes-identical to the system provider, distinguished
@@ -3312,3 +3308,5 @@ fn shortlived_stream_failure_evidence_keeps_witness_past_module_flood() {
     );
     assert_eq!(kept[1]["subject"], serde_json::Value::from("module-noise"));
 }
+mod hash;
+use self::hash::sha256_file;

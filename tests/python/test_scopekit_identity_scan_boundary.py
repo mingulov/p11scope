@@ -1052,27 +1052,33 @@ class ScanBoundaryTests(unittest.TestCase):
         self.assertEqual(len(refusals), 1)
         # Any star in any use tree refuses (order-independent:
         # spelling is never parsed, so declaration order cannot
-        # matter); the allowlist flag skips the item silently.
-        for tree in (
-            "use libc as hidden;\nuse hidden::*;\n",
-            "use hidden::*;\nuse libc as hidden;\n",
-            "use libc as hidden;\nuse hidden::{*};\n",
-            "use hidden::{self, *};\n",
-            "use outer::*;\n",
-            "use outer::{*};\n",
-            "use outer::{*, other};\n",
-            "use outer::{inner::{*}};\n",
-            "use outer::{inner::*};\n",
-            "use libc::*;\n",
-            "use libc::{*};\n",
-            "use libc::unix::*;\n",
+        # matter); an allowlisted file skips only its exact pinned
+        # texts, and any other star refuses as stale.
+        for tree, star_item in (
+            ("use libc as hidden;\nuse hidden::*;\n", "use hidden::*"),
+            ("use hidden::*;\nuse libc as hidden;\n", "use hidden::*"),
+            ("use libc as hidden;\nuse hidden::{*};\n", "use hidden::{*}"),
+            ("use hidden::{self, *};\n", "use hidden::{self, *}"),
+            ("use outer::*;\n", "use outer::*"),
+            ("use outer::{*};\n", "use outer::{*}"),
+            ("use outer::{*, other};\n", "use outer::{*, other}"),
+            ("use outer::{inner::{*}};\n", "use outer::{inner::{*}}"),
+            ("use outer::{inner::*};\n", "use outer::{inner::*}"),
+            ("use libc::*;\n", "use libc::*"),
+            ("use libc::{*};\n", "use libc::{*}"),
+            ("use libc::unix::*;\n", "use libc::unix::*"),
         ):
             with self.subTest(tree=tree.split("\n")[0]):
                 refusals = refused(tree)
                 self.assertEqual(len(refusals), 1)
                 self.assertEqual(refusals[0][1], "unresolved glob import")
                 self.assertEqual(bound(tree), {})
-                self.assertEqual(refused(tree, allow_globs=True), [])
+                stale = refused(tree, allowed_star_items=())
+                self.assertEqual(len(stale), 1)
+                self.assertEqual(stale[0][1], "stale glob allowlist")
+                self.assertEqual(
+                    refused(tree, allowed_star_items=(star_item,)), []
+                )
         # Import backstop records: libc-rooted conversion imports
         # record import-<name>; module-relative or unknown targets
         # record suspect-<name>; anything else records nothing.
@@ -2206,6 +2212,47 @@ class ScanBoundaryTests(unittest.TestCase):
         )
         assert_glob_refusal(self, self.cc, code, 1)
 
+    def test_unicode_ident_glob_refuses(self):
+        # Devin 2 finding 1: a valid Rust identifier holding U+0301
+        # (combining mark) must not suppress the star refusal. The
+        # rule is lexical (`*` in the item), so no identifier
+        # tokenization is involved at all.
+        cafe = "cafe\u0301"  # U+0301 combining acute, explicit escape
+        self.assertEqual([hex(ord(c)) for c in cafe if ord(c) > 127], ["0x301"])
+        code = (
+            f"mod {cafe} {{\n"
+            "    pub fn major(dev: u64) -> u32 {\n"
+            "        dev as u32\n"
+            "    }\n"
+            "}\n"
+            "mod consumer {\n"
+            f"    use crate::{cafe}::*;\n"
+            "    pub fn run() {\n"
+            "        let decode = major;\n"
+            "        let _word = u64::from(decode(8));\n"
+            "    }\n"
+            "}\n"
+            "fn main() {\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 7)
+
+    def test_dollar_crate_glob_refuses(self):
+        # savant 2 finding 1: `$crate` is live import vocabulary
+        # inside macro_rules; its `$` must not suppress the star
+        # refusal either (same lexical rule, no tokenizer).
+        code = (
+            "macro_rules! m {\n"
+            "    () => {\n"
+            "        use $crate::things::*;\n"
+            "    };\n"
+            "}\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 3)
+
     def test_prose_use_with_star_stays_silent(self):
         # Healthy twin: prose starting with `use` inside a
         # misread raw string (the live
@@ -2233,8 +2280,8 @@ class ScanBoundaryTests(unittest.TestCase):
                 self.assertEqual(rc, 0, out + err)
 
     def test_allowlisted_glob_skips(self):
-        # An allowlisted file's glob is skipped: no refusal, no
-        # bindings. The entry is test-local (added and removed
+        # An allowlisted file's PINNED glob is skipped: no refusal,
+        # no bindings. The entry is test-local (added and removed
         # around the run).
         rel = "crates/shared/scopekit-procfs/src/maps.rs"
         code = (
@@ -2243,7 +2290,10 @@ class ScanBoundaryTests(unittest.TestCase):
             "    dev\n"
             "}\n"
         )
-        self.cc.GLOB_ALLOWLIST[rel] = "NOBARE: test-only entry"
+        self.cc.GLOB_ALLOWLIST[rel] = (
+            "NOBARE: test-only entry",
+            ("use outer::*",),
+        )
         try:
             with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
                 root = fixture_root(
@@ -2266,7 +2316,10 @@ class ScanBoundaryTests(unittest.TestCase):
             "    u64::from(decode(dev))\n"
             "}\n"
         )
-        self.cc.GLOB_ALLOWLIST[rel] = "NOBARE: test-only entry"
+        self.cc.GLOB_ALLOWLIST[rel] = (
+            "NOBARE: test-only entry",
+            ("use outer::*",),
+        )
         try:
             with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
                 root = fixture_root(
@@ -2279,16 +2332,155 @@ class ScanBoundaryTests(unittest.TestCase):
         finally:
             del self.cc.GLOB_ALLOWLIST[rel]
 
+    def test_allowlisted_unpinned_glob_refuses(self):
+        # Devin 2 finding 2: a NEW glob in an allowlisted file is
+        # not covered by the vetted pins — `pub use libc::*;` holds
+        # no bare conversion token, so only the pin check refuses.
+        rel = "crates/shared/scopekit-procfs/src/maps.rs"
+        code = (
+            "use outer::*;\n"
+            "pub use libc::*;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        self.cc.GLOB_ALLOWLIST[rel] = (
+            "NOBARE: test-only entry",
+            ("use outer::*",),
+        )
+        try:
+            with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
+                root = fixture_root(
+                    Path(work),
+                    ("scopekit-procfs", "src/maps.rs", code),
+                )
+                rc, out, err = run_checker(self.cc, root)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn("stale glob allowlist", err)
+                self.assertIn("src/maps.rs:2:", err)
+        finally:
+            del self.cc.GLOB_ALLOWLIST[rel]
+
+    def test_allowlist_pin_is_exact_text(self):
+        # Pins are exact vetted use-statement text: the same glob
+        # with different spacing is a different text and refuses.
+        rel = "crates/shared/scopekit-procfs/src/maps.rs"
+        code = (
+            "use  outer::*;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        self.cc.GLOB_ALLOWLIST[rel] = (
+            "NOBARE: test-only entry",
+            ("use outer::*",),
+        )
+        try:
+            with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
+                root = fixture_root(
+                    Path(work),
+                    ("scopekit-procfs", "src/maps.rs", code),
+                )
+                rc, out, err = run_checker(self.cc, root)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn("stale glob allowlist", err)
+        finally:
+            del self.cc.GLOB_ALLOWLIST[rel]
+
+    def test_allowlisted_mixed_tree_refuses(self):
+        # savant 2 finding 4: a star tree naming a conversion
+        # (`use outer::{major, *}`) refuses even when allowlisted
+        # and pinned — the explicit import's backstop record must
+        # never be skipped away.
+        rel = "crates/shared/scopekit-procfs/src/maps.rs"
+        code = (
+            "use outer::{major, *};\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        self.cc.GLOB_ALLOWLIST[rel] = (
+            "NOBARE: test-only entry",
+            ("use outer::{major, *}",),
+        )
+        try:
+            with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
+                root = fixture_root(
+                    Path(work),
+                    ("scopekit-procfs", "src/maps.rs", code),
+                )
+                rc, out, err = run_checker(self.cc, root)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn("unresolved conversion import", err)
+        finally:
+            del self.cc.GLOB_ALLOWLIST[rel]
+
+    def test_bare_token_range_end_counts(self):
+        # savant 2 finding 2: `..major` (range end/pattern) is a
+        # bare conversion value, not a `.major` field read.
+        bare = self.cc._bare_conversion_token
+        self.assertIsNotNone(bare("let r = 0..major;\n"))
+        self.assertIsNotNone(bare("let r = 0..=major;\n"))
+        self.assertIsNone(bare("let x = value.major;\n"))
+
+    def test_bare_token_spaced_qualified_excluded(self):
+        # ember 2 finding 2: whitespace between `::` and the name
+        # does not make a qualified occurrence bare.
+        bare = self.cc._bare_conversion_token
+        self.assertIsNone(bare("    u64::from(libc :: major(dev))\n"))
+        self.assertIsNone(bare("    u64::from(libc  ::  major(dev))\n"))
+        self.assertIsNotNone(bare("    let decode = major;\n"))
+
+    def test_misplaced_site_row_is_red(self):
+        # savant 2 finding 3: a site row naming a file/line without
+        # the item reds ("no live record") — the committed RED
+        # self-check for item-anchored rows.
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        callers = (
+            "# Inventory with a misplaced row.\n"
+            "## Site inventory\n"
+            "\n"
+            "| site | symbol | kind | target | disposition | notes |\n"
+            "|---|---|---|---|---|---|\n"
+            "| `crates/shared/scopekit-procfs/src/maps.rs:9` | `f` | `exact:from_kdev` | `-` | NOT reason | |\n"
+            "\n"
+            "## Test blankets\n"
+            "\n"
+            "| glob | disposition | notes |\n"
+            "|---|---|---|\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-row-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            (root / "crates/shared/scopekit-identity/CALLERS.md").write_text(callers)
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("no live record", err)
+
     def test_glob_allowlist_hygiene(self):
-        # The allowlist is sorted data with machine-readable reason
-        # prefixes (NOBARE premises are re-verified at scan time).
+        # The allowlist is sorted data: machine-readable reason
+        # prefixes (NOBARE premises are re-verified at scan time)
+        # plus the exact pinned star-item texts (any unpinned star
+        # refuses as stale).
         allow = self.cc.GLOB_ALLOWLIST
         self.assertGreater(len(allow), 0)
         keys = list(allow)
         self.assertEqual(keys, sorted(keys))
-        for rel, reason in allow.items():
+        for rel, entry in allow.items():
+            reason, pins = entry
             self.assertRegex(reason, r"^(NOBARE|VETTED): .+")
             self.assertNotIn("\n", reason)
+            self.assertIsInstance(pins, tuple)
+            self.assertGreater(len(pins), 0)
+            for pin in pins:
+                self.assertTrue(pin.startswith("use "))
+                self.assertIn("*", pin)
 
 
 if __name__ == "__main__":

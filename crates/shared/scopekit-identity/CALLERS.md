@@ -100,14 +100,19 @@ spellings. Deliberately outside, with their owners:
   conversion name records on its own line as `exact:import-<name>`
   (`exact:suspect-<name>` for module-relative or unknown
   targets), the backstop for re-exports and value escapes no
-  call shape names. Any `*` inside any use tree is a typed
-  refusal (`unresolved glob import`) unless the file is on
-  GLOB_ALLOWLIST (in `scripts/check-callers.py`) with a one-line
-  reason: NOBARE entries hold no bare conversion token and are
-  re-verified at every scan (a violation refuses as a stale
-  allowlist); VETTED entries were vetted by hand, and the vetting
-  — not the checker — covers whatever the skipped glob binds.
-  Any code-position raw identifier spelling a tracked conversion
+  call shape names. The star rule is lexical: any `*` in
+  use-tree text with no quote character is a typed refusal
+  (`unresolved glob import`) — no tokenizer, so Unicode and
+  `$crate` spellings refuse like any other — unless the file is
+  on GLOB_ALLOWLIST (in `scripts/check-callers.py`) with a
+  one-line reason plus the exact vetted use-statement texts as
+  pins: any unpinned star refuses as a stale allowlist, and a
+  star tree naming a conversion refuses absolutely, even pinned.
+  NOBARE entries hold no bare conversion token and are
+  re-verified at every scan (a violation refuses as stale);
+  VETTED entries were vetted by hand, and the vetting — not the
+  checker — covers whatever a skipped glob binds. Any
+  code-position raw identifier spelling a tracked conversion
   name refuses. Canonical `libc::name` paths match as token
   sequences (whitespace/comments around `::` are insignificant; a
   `::` break across one line break still resolves). A

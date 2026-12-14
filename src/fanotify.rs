@@ -314,10 +314,13 @@ pub(crate) fn prove_with_loader(
         &crate::discovery::scan::standard_function_names(),
     )
     .map_err(|error| format!("identify failed: {error}"))?;
-    if exports_entry_point(&bounded.inspected.exports) {
-        return Ok(Some(loader));
-    }
+    // Authority gates both verdicts: a section-walk positive over
+    // disagreeing views is a decoy, not a provider — doubt it like a
+    // negative, never trust it before the agreement bit.
     if bounded.exports_authoritative {
+        if exports_entry_point(&bounded.inspected.exports) {
+            return Ok(Some(loader));
+        }
         return Ok(None);
     }
     Err(format!(
@@ -4088,6 +4091,139 @@ mod tests {
         assert!(
             super::elf_may_export_entry_points(&file).unwrap(),
             "decoy tags without DT_NULL doubt, never clear"
+        );
+    }
+
+    /// A section-only decoy positive doubts: the section walk finds a
+    /// defined `C_GetFunctionList` the loader cannot resolve (its
+    /// dynamic view still holds the weak undefined reference), so the
+    /// views disagree and authority gates the positive. The loader
+    /// agrees: the file loads, the unrelated export resolves, the
+    /// entry point stays absent.
+    #[test]
+    fn learn_proof_doubts_a_section_only_decoy_positive() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("sectiondecoy.c");
+        let so = dir.path().join("libsectiondecoy.so");
+        std::fs::write(
+            &c,
+            "__attribute__((weak)) unsigned long C_GetFunctionList(void **out);\n\
+             void *held;\n\
+             unsigned long unrelated_export(void){ held = (void *)C_GetFunctionList; return 7; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-O0", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&so).unwrap();
+        let shoff = u64::from_le_bytes(bytes[0x28..0x30].try_into().unwrap()) as usize;
+        let shentsize = u16::from_le_bytes(bytes[0x3A..0x3C].try_into().unwrap()) as usize;
+        let shnum = u16::from_le_bytes(bytes[0x3C..0x3E].try_into().unwrap()) as usize;
+        let sh_at = |i: usize| shoff + i * shentsize;
+        let sh_type = |i: usize| {
+            let at = sh_at(i);
+            u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap())
+        };
+        let sh_span = |i: usize| {
+            let at = sh_at(i);
+            (
+                u64::from_le_bytes(bytes[at + 24..at + 32].try_into().unwrap()) as usize,
+                u64::from_le_bytes(bytes[at + 32..at + 40].try_into().unwrap()) as usize,
+            )
+        };
+        let sh_link = |i: usize| {
+            let at = sh_at(i);
+            u32::from_le_bytes(bytes[at + 40..at + 44].try_into().unwrap()) as usize
+        };
+        let dynsym_i = (0..shnum)
+            .find(|i| sh_type(*i) == 11)
+            .expect("a dynamic symbol section");
+        let str_i = sh_link(dynsym_i);
+        let (sym_off, sym_size) = sh_span(dynsym_i);
+        let (str_off, str_size) = sh_span(str_i);
+        let entry_name = |n: usize| {
+            let name_off = u32::from_le_bytes(
+                bytes[sym_off + n * 24..sym_off + n * 24 + 4]
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
+            let start = str_off + name_off;
+            let end = bytes[start..str_off + str_size]
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap()
+                + start;
+            &bytes[start..end]
+        };
+        let entries = sym_size / 24;
+        let target = (0..entries)
+            .find(|n| entry_name(*n) == b"C_GetFunctionList")
+            .expect("the weak undefined entry");
+        let donor = (0..entries)
+            .find(|n| entry_name(*n) == b"unrelated_export")
+            .expect("the unrelated definition");
+        let donor_at = sym_off + donor * 24;
+        let donor_ndx = bytes[donor_at + 6..donor_at + 8].to_vec();
+        let donor_val = bytes[donor_at + 8..donor_at + 16].to_vec();
+        // Decoy copies at end of file: the target entry becomes a
+        // defined global aliasing the donor, and both section headers
+        // move to the copies. The dynamic segment still names the
+        // original tables.
+        let mut decoyed = bytes.clone();
+        let sym_copy = decoyed.len();
+        decoyed.extend_from_slice(&bytes[sym_off..sym_off + sym_size]);
+        let str_copy = decoyed.len();
+        decoyed.extend_from_slice(&bytes[str_off..str_off + str_size]);
+        let target_at = sym_copy + target * 24;
+        decoyed[target_at + 4] = 0x12;
+        decoyed[target_at + 6..target_at + 8].copy_from_slice(&donor_ndx);
+        decoyed[target_at + 8..target_at + 16].copy_from_slice(&donor_val);
+        let at = sh_at(dynsym_i);
+        decoyed[at + 24..at + 32].copy_from_slice(&(sym_copy as u64).to_le_bytes());
+        let at = sh_at(str_i);
+        decoyed[at + 24..at + 32].copy_from_slice(&(str_copy as u64).to_le_bytes());
+        let path = dir.path().join("libsectiondecoy.so");
+        std::fs::write(&path, &decoyed).unwrap();
+        let present = |path: &std::path::Path, symbol: &str| {
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let name = std::ffi::CString::new(symbol).unwrap();
+            // SAFETY: a private fixture path, `RTLD_NOW` resolution,
+            // closed before return; only the symbol's presence is read.
+            unsafe {
+                let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+                assert!(!handle.is_null(), "the fixture loads");
+                let found = !libc::dlsym(handle, name.as_ptr()).is_null();
+                libc::dlclose(handle);
+                found
+            }
+        };
+        assert!(present(&path, "unrelated_export"), "the donor resolves");
+        assert!(
+            !present(&path, "C_GetFunctionList"),
+            "the loader cannot resolve the decoy"
+        );
+        // Section-view control, read straight from the bytes: the
+        // repointed table defines the entry point.
+        let at = sh_at(dynsym_i);
+        let moved = u64::from_le_bytes(decoyed[at + 24..at + 32].try_into().unwrap()) as usize;
+        let ndx = u16::from_le_bytes(
+            decoyed[moved + target * 24 + 6..moved + target * 24 + 8]
+                .try_into()
+                .unwrap(),
+        );
+        assert_ne!(ndx, 0, "the section view defines the entry point");
+        let file = std::fs::File::open(&path).unwrap();
+        let proved = super::prove_with_loader(&file, || (None, None));
+        assert!(
+            proved.is_err(),
+            "a section-only decoy positive doubts, got {proved:?}"
         );
     }
 

@@ -955,9 +955,6 @@ pub(super) fn cache_admits(
         .is_some_and(|bytes| bytes <= byte_limit)
 }
 
-/// Drop one carried entry this pass did not touch, preferring one the
-/// previous pass also did not touch, and return its accounted bytes.
-
 /// One file-fact map's insertion accounting: the shared byte counter and
 /// this map's ceilings. `retain` keeps the counter exact across an
 /// eviction by subtracting the reclaimed entry's accounted bytes.

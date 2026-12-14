@@ -1503,9 +1503,6 @@ fn needed_libraries_refuses_a_non_elf_file() {
 
 // ---- ELF table caps (B1): bound the tables, never the file ----------
 
-/// The gate's named reasons, byte-exact: every entry point refuses an
-/// over-cap table with the same string, so identical files fold.
-
 /// Target safety: `function_starts` proves exported and internal
 /// functions (via `.dynsym`/`.symtab` and `.eh_frame_hdr`) and never a
 /// mid-function offset. The stripped twin keeps the internal function

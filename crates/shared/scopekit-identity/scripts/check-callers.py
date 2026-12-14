@@ -11,8 +11,12 @@ and a blanket that covers nothing (or a production line hiding under
 one) fails.
 
 Hit universe: lines matching PATTERNS in `*.rs` under `src/`, `crates/`
-(minus `crates/shared/`, this crate's own code) and `tests/`, after
-blanking strings, chars and comments. One record per (line, pattern).
+(including every sibling `crates/shared/<crate>`, minus only this
+crate's own directory) and `tests/`, after blanking strings, chars
+and comments. One record per (line, pattern). Sibling-crate hits are
+records like any other: when a sibling with conversions joins, the
+integrator rows it (OUT/reconcile) at join instead of the checker
+going blind.
 `Device {` literals, `.major`/`.minor` reads, maps/mountinfo text
 splitting and hex/decimal parses are NOT conversions and are outside
 this universe by design (see CALLERS.md "Boundary"); the file/parser
@@ -307,7 +311,15 @@ def enclosing_fn(blanked_lines, depths, line):
 
 
 def iter_rs_files(root):
+    """(files, shared_crates): `.rs` files under src/crates/tests plus
+    the sibling shared crates actually encountered (derived from the
+    walk, never a hand list). Only this crate (`LANE_DIR`) is excluded
+    from self-inventory; every sibling `crates/shared/<crate>` tree is
+    scanned, so a duplicate conversion owner there is a record, never
+    a blind spot."""
     out = []
+    shared = set()
+    prefix = "crates/shared/"
     for top in ("src", "crates", "tests"):
         base = os.path.join(root, top)
         # followlinks: fixture roots symlink unchanged subtrees.
@@ -316,11 +328,15 @@ def iter_rs_files(root):
                 if not name.endswith(".rs"):
                     continue
                 rel = os.path.relpath(os.path.join(dirpath, name), root)
-                if rel.startswith("crates/shared/"):
+                if rel == LANE_DIR or rel.startswith(LANE_DIR + "/"):
                     continue
+                if rel.startswith(prefix):
+                    rest = rel[len(prefix):]
+                    if "/" in rest:
+                        shared.add(rest.split("/", 1)[0])
                 out.append(rel)
     out.sort()
-    return out
+    return out, sorted(shared)
 
 
 def scan_file(root, rel):
@@ -859,7 +875,8 @@ def main(argv):
         root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
     problems = []
     records = {}  # (rel, line, kind) -> (symbol, is_test)
-    for rel in iter_rs_files(root):
+    files, shared_crates = iter_rs_files(root)
+    for rel in files:
         for line, symbol, kind, is_test in scan_file(root, rel):
             records[(rel, line, kind)] = (symbol, is_test)
     if args.emit_records:
@@ -924,6 +941,11 @@ def main(argv):
         problems.append(f"uncovered test record: {rel}:{line} ({kind})")
     problems.extend(check_mirrors(root, site_rows))
     problems.extend(check_fragments(root))
+    # Sibling shared crates actually scanned (derived from the walk;
+    # this crate itself is the only exclusion). A sibling conversion
+    # is a record above, never a blind spot. Printed on both paths so
+    # a failure still shows the scanned set.
+    print(f"shared crates scanned: {', '.join(shared_crates) if shared_crates else '(none)'}")
     if problems:
         print(f"{len(problems)} problem(s):", file=sys.stderr)
         for problem in sorted(problems):

@@ -36,6 +36,12 @@ spellings. Deliberately outside, with their owners:
   `(dev, ino)` comparisons: modules `file` and `exe`.
 - `mountinfo` device resolution and `MountIdentity`: module `mount`
   (the `fanotify.rs:1654` stat decode below is still served here).
+- Sibling `crates/shared/<crate>` trees ARE scanned (only this
+  crate's own directory is excluded from self-inventory); a
+  duplicate conversion there is a record, never a blind spot. This
+  tree has no siblings yet, so no such rows exist; when one joins
+  with conversion hits, the integrator rows it (OUT with a
+  step-0-reconcile reason) at join, and the checker reds until then.
 - `src/discovery/kernel_identity.rs`: carries `dev` fields but holds
   no device encoding (plan 2.10 named it; nothing to port).
 

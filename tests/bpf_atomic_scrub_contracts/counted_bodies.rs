@@ -93,7 +93,11 @@ impl Pin {
 }
 
 /// `let` shape of a statement: (pattern, initializer, else-branch).
-type LetShape<'a> = (&'a syn::Pat, &'a Expr, &'a Option<(syn::token::Else, Box<Expr>)>);
+type LetShape<'a> = (
+    &'a syn::Pat,
+    &'a Expr,
+    &'a Option<(syn::token::Else, Box<Expr>)>,
+);
 
 fn as_let(stmt: &Stmt) -> Option<LetShape<'_>> {
     match stmt {
@@ -106,7 +110,11 @@ fn as_let(stmt: &Stmt) -> Option<LetShape<'_>> {
 }
 
 /// `if` shape of a statement: (condition, then-block, else-branch).
-type IfShape<'a> = (&'a Expr, &'a Block, &'a Option<(syn::token::Else, Box<Expr>)>);
+type IfShape<'a> = (
+    &'a Expr,
+    &'a Block,
+    &'a Option<(syn::token::Else, Box<Expr>)>,
+);
 
 fn as_if(stmt: &Stmt) -> Option<IfShape<'_>> {
     match stmt {

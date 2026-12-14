@@ -71,11 +71,48 @@ pub(crate) const FLOW_PATHS: &[&str] = &[];
 /// lookup site changes the count and forces a review of the new flow.
 pub(crate) const ACCESSOR_CENSUS: &[(&str, usize)] = &[("get_ptr_mut", 17), ("get_mut", 0)];
 
+/// Pinned census of shared-sink call sites, by (file, function,
+/// callee). Site rows are set-based, so deleting one of several
+/// sink calls in a function would not drift the table; this census
+/// counts occurrences, so every added or removed sink call forces
+/// a review. Callee matches the gate's sink rule exactly: a bare
+/// `counter_add`/`counter_max` call, or a call whose final segment
+/// is an atomic intrinsic.
+pub(crate) const SINK_CALL_CENSUS: &[(&str, &str, &str, usize)] = &[
+    ("inventory.rs", "bump_usage_evidence", "counter_add", 1),
+    ("inventory.rs", "mark_usage", "core::intrinsics::atomic_cxchg", 1),
+    (
+        "inventory_callers.rs",
+        "BpfCallerEntryIo::count_entry",
+        "core::intrinsics::atomic_xadd",
+        1,
+    ),
+    ("inventory_callers.rs", "bump_evidence", "counter_add", 1),
+    ("inventory_info.rs", "bump_info_evidence", "counter_add", 1),
+    ("main.rs", "account_return", "counter_add", 4),
+    ("main.rs", "account_return", "counter_max", 1),
+    ("main.rs", "bump_discovery_counter", "counter_add", 1),
+    ("main.rs", "bump_evidence", "counter_add", 1),
+    ("main.rs", "bump_produced", "counter_add", 1),
+    ("main.rs", "counter_add", "core::intrinsics::atomic_cxchg", 1),
+    ("main.rs", "counter_add", "core::intrinsics::atomic_xadd", 1),
+    ("main.rs", "counter_max", "core::intrinsics::atomic_cxchg", 1),
+    (
+        "main.rs",
+        "finish_discovery_record",
+        "core::intrinsics::atomic_cxchg",
+        1,
+    ),
+    ("main.rs", "p11_entry_impl", "counter_add", 1),
+    ("main.rs", "rv_count_add", "counter_add", 2),
+];
+
 pub struct RustScan {
     pub sites: BTreeSet<Site>,
     pub violations: Vec<Violation>,
     pub accessor_counts: BTreeMap<String, usize>,
     pub static_muts: Vec<String>,
+    pub sink_counts: BTreeMap<(String, String), usize>,
 }
 
 pub(crate) struct FnInfo<'a> {

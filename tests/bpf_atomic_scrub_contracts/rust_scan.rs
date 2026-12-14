@@ -14,8 +14,8 @@ use super::{
 };
 
 use super::rust_tables::{
-    ACCESSOR_CENSUS, Ctx, FnInfo, RustScan, TAINT_SOURCES, path_text, pattern_idents,
-    strip_type_parens,
+    ACCESSOR_CENSUS, ATOMIC_INTRINSICS, Ctx, FnInfo, LOCAL_SINKS, RustScan, SINK_CALL_CENSUS,
+    TAINT_SOURCES, last_segment, path_text, pattern_idents, strip_parens, strip_type_parens,
 };
 
 pub(crate) fn fn_params(sig: &syn::Signature) -> Vec<String> {
@@ -152,6 +152,37 @@ impl<'ast> Visit<'ast> for Census {
     }
 }
 
+/// Occurrence census of shared-sink calls per function. Nested
+/// functions count under `parent::inner`, matching the walker's
+/// naming; closures count under their enclosing function.
+pub(crate) struct SinkCensus {
+    current: String,
+    counts: BTreeMap<(String, String), usize>,
+}
+
+impl<'ast> Visit<'ast> for SinkCensus {
+    fn visit_item_fn(&mut self, node: &'ast ItemFn) {
+        let outer = std::mem::take(&mut self.current);
+        self.current = format!("{outer}::{}", node.sig.ident);
+        syn::visit::visit_item_fn(self, node);
+        self.current = outer;
+    }
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(path) = strip_parens(&node.func) {
+            let full = path_text(&path.path);
+            let sink = path.path.segments.len() == 1 && LOCAL_SINKS.contains(&full.as_str())
+                || ATOMIC_INTRINSICS.contains(&last_segment(&path.path).as_str());
+            if sink {
+                *self
+                    .counts
+                    .entry((self.current.clone(), full))
+                    .or_insert(0) += 1;
+            }
+        }
+        syn::visit::visit_expr_call(self, node);
+    }
+}
+
 /// Scan one Rust source text. `file` is the short name used in records.
 pub fn scan_rust_source(file: &str, text: &str, allow: &mut Allowlist) -> RustScan {
     let parsed: File = match syn::parse_file(text) {
@@ -168,6 +199,7 @@ pub fn scan_rust_source(file: &str, text: &str, allow: &mut Allowlist) -> RustSc
                 }],
                 accessor_counts: BTreeMap::new(),
                 static_muts: Vec::new(),
+                sink_counts: BTreeMap::new(),
             };
         }
     };
@@ -204,6 +236,20 @@ pub fn scan_rust_source(file: &str, text: &str, allow: &mut Allowlist) -> RustSc
         static_muts: Vec::new(),
     };
     census.visit_file(&parsed);
+    let mut sinks = SinkCensus {
+        current: String::new(),
+        counts: BTreeMap::new(),
+    };
+    let mut bodies: Vec<(String, &Block)> = ctx
+        .fns
+        .values()
+        .map(|info| (info.name.clone(), info.body))
+        .collect();
+    bodies.sort_by(|left, right| left.0.cmp(&right.0));
+    for (name, body) in bodies {
+        sinks.current = name;
+        sinks.visit_block(body);
+    }
     let mut violations = ctx.violations;
     violations.sort_by_key(|a| a.display());
     violations.dedup_by(|a, b| a.display() == b.display());
@@ -212,6 +258,7 @@ pub fn scan_rust_source(file: &str, text: &str, allow: &mut Allowlist) -> RustSc
         violations,
         accessor_counts: census.counts,
         static_muts: census.static_muts,
+        sink_counts: sinks.counts,
     }
 }
 
@@ -223,6 +270,7 @@ pub(crate) fn rust_map_values_have_no_unclassified_mutation() {
     let mut violations = Vec::new();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut static_muts = Vec::new();
+    let mut sinks: BTreeMap<(String, String, String), usize> = BTreeMap::new();
     for rel in RUST_BPF_FILES {
         let text = read_source(&root, rel);
         let short = rel.rsplit('/').next().unwrap_or(rel);
@@ -231,6 +279,11 @@ pub(crate) fn rust_map_values_have_no_unclassified_mutation() {
         violations.extend(scan.violations);
         for (method, count) in scan.accessor_counts {
             *counts.entry(method).or_insert(0) += count;
+        }
+        for ((function, callee), count) in scan.sink_counts {
+            *sinks
+                .entry((short.to_string(), function, callee))
+                .or_insert(0) += count;
         }
         static_muts.extend(
             scan.static_muts
@@ -245,6 +298,7 @@ pub(crate) fn rust_map_values_have_no_unclassified_mutation() {
             "accessor census drift for .{method}(): review the new lookup flow"
         );
     }
+    assert_sink_census(&sinks);
     assert!(
         static_muts.is_empty(),
         "unexpected `static mut` items (unowned mutation):\n  {}",
@@ -253,4 +307,33 @@ pub(crate) fn rust_map_values_have_no_unclassified_mutation() {
     assert_no_violations(&violations, "rust");
     let rust_sites: BTreeSet<Site> = sites.into_iter().collect();
     assert_sites_and_allowlist(rust_sites, &allow, "rust");
+}
+
+/// Assert the observed sink-call census equals the pinned table
+/// exactly, rendering drifted rows with their counts.
+fn assert_sink_census(observed: &BTreeMap<(String, String, String), usize>) {
+    let mut expected: BTreeMap<(String, String, String), usize> = BTreeMap::new();
+    for (file, function, callee, count) in SINK_CALL_CENSUS {
+        let prior = expected.insert(
+            (file.to_string(), function.to_string(), callee.to_string()),
+            *count,
+        );
+        assert!(prior.is_none(), "duplicate sink census row for {file}:{function} {callee}");
+    }
+    let mut keys: BTreeSet<(String, String, String)> = BTreeSet::new();
+    keys.extend(expected.keys().cloned());
+    keys.extend(observed.keys().cloned());
+    let mut drift = Vec::new();
+    for key in &keys {
+        let want = expected.get(key).copied().unwrap_or(0);
+        let got = observed.get(key).copied().unwrap_or(0);
+        if want != got {
+            drift.push(format!("{}:{} {}: table {want}, code {got}", key.0, key.1, key.2));
+        }
+    }
+    assert!(
+        drift.is_empty(),
+        "sink-call census drift (review each row):\n  {}",
+        drift.join("\n  ")
+    );
 }

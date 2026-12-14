@@ -894,16 +894,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// setup seed even though its first bound row is ordinary: the R071C
     /// sm1 overcount (+1). A minted successor's setup witness can drop
     /// pre-mint (refused: no binding for the new exec yet, while the
-    /// counter updates flow); the setup call itself still happened — a
-    /// fresh image must fetch its table — on the live setup endpoint, so
-    /// the pair's absolute opens with the seed. The timing proofs are the
-    /// same as [`Self::seeded_first_sight`], plus a setup endpoint live
-    /// before the spawn (a setup missed before its endpoint attached is
-    /// not in the absolute); only the witness-order requirement is
-    /// lifted, and only for post-exec incarnations on plans that name
-    /// setup endpoints. First-image pairs keep the row proof (an
-    /// ordinary first entry there is genuinely seedless), and
-    /// setup-less plans never base a seed.
+    /// counter updates flow). The seed is then inferred, on one stated
+    /// assumption: a fresh image fetches its function table first, so
+    /// it made exactly one setup call before any ordinary call. A
+    /// successor that reaches the provider without the hooked getter
+    /// (direct symbol or `dlsym`) made no such call and its pair
+    /// undercounts by one; see the operator limitations. The inference
+    /// is scoped to the pair's own object: counts are per object, so
+    /// only a setup endpoint on `row.object` live before the spawn
+    /// could have put the seed inside this pair's absolute — another
+    /// object's setup call never is. The timing proofs are the
+    /// same as [`Self::seeded_first_sight`]; only the witness-order
+    /// requirement is lifted, and only for post-exec incarnations on
+    /// plans that name setup endpoints. First-image pairs keep the
+    /// row proof (an ordinary first entry there is genuinely
+    /// seedless), and setup-less plans never base a seed.
     pub(super) fn unwitnessed_successor_seed(&self, row: &WitnessRow, caller: CallerId) -> bool {
         if self.setup_endpoints.is_empty() {
             return false;
@@ -918,10 +923,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return false;
         };
         let setup_live = self.setup_endpoints.iter().any(|endpoint| {
-            self.capture
-                .as_ref()
-                .and_then(|capture| capture.attached_ticks.get(endpoint))
-                .is_some_and(|live| *live < started)
+            self.attach_set
+                .endpoint(*endpoint)
+                .is_some_and(|candidate| candidate.object == row.object)
+                && self
+                    .capture
+                    .as_ref()
+                    .and_then(|capture| capture.attached_ticks.get(endpoint))
+                    .is_some_and(|live| *live < started)
         });
         if !setup_live {
             return false;

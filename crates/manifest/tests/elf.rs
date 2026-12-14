@@ -34,8 +34,13 @@ fn cc_exe_width(dir: &Path, name: &str, source: &str, bits: u8) -> PathBuf {
     let c = dir.join(format!("{name}.c"));
     let exe = dir.join(name);
     std::fs::write(&c, source).unwrap();
-    let ok = Command::new("gcc")
-        .arg(format!("-m{bits}"))
+    let mut cmd = Command::new("gcc");
+    // Only the 32-bit lane needs an explicit width flag; the native
+    // 64-bit build needs none (and aarch64 gcc rejects `-m64`).
+    if bits == 32 {
+        cmd.arg("-m32");
+    }
+    let ok = cmd
         .args(["-rdynamic", "-o"])
         .arg(&exe)
         .arg(&c)
@@ -317,46 +322,72 @@ fn conventional_lp64_and_ilp32_are_classified_and_mismatches_refused() {
         ElfAbi::Lp64
     );
 
-    let ilp32 = d.join("ilp32.so");
-    let status = Command::new("gcc")
-        .args(["-m32", "-shared", "-fPIC", "-o"])
-        .arg(&ilp32)
-        .arg("-x")
-        .arg("c")
-        .arg("-")
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .and_then(|mut child| {
-            use std::io::Write as _;
-            child
-                .stdin
-                .as_mut()
-                .unwrap()
-                .write_all(b"int hook(void) { return 0; }\n")?;
-            child.wait()
-        })
-        .unwrap();
+    // Synthetic aarch64 header: classification is structural, so the
+    // native object with e_machine patched to EM_AARCH64 must classify
+    // as LP64 on any host.
+    let aarch64 = d.join("aarch64.so");
+    let mut bytes = std::fs::read(&lp64).unwrap();
+    bytes[18..20].copy_from_slice(&elf::EM_AARCH64.to_le_bytes());
+    std::fs::write(&aarch64, bytes).unwrap();
+    let file = p11scope_manifest::identity::open_object(&aarch64).unwrap();
+    assert_eq!(ElfSnapshot::read(&file).unwrap().abi(), ElfAbi::Lp64);
+
+    let path = d.join("elf64-i386");
+    let mut bytes = std::fs::read(&lp64).unwrap();
+    bytes[4] = 2;
+    bytes[18..20].copy_from_slice(&elf::EM_386.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
     assert!(
-        status.success(),
-        "the W7 test environment requires gcc -m32"
-    );
-    let file = p11scope_manifest::identity::open_object(&ilp32).unwrap();
-    assert_eq!(ElfSnapshot::read(&file).unwrap().abi(), ElfAbi::Ilp32);
-    assert_eq!(
-        ElfSnapshot::read_with_reader(&file, |file, bytes, offset| { file.read_at(bytes, offset) })
-            .unwrap()
-            .abi(),
-        ElfAbi::Ilp32
+        ElfSnapshot::read(&file).is_err(),
+        "elf64-i386 must be refused"
     );
 
-    for (name, class, machine) in [("x32", 1, elf::EM_X86_64), ("elf64-i386", 2, elf::EM_386)] {
-        let path = d.join(name);
-        let mut bytes = std::fs::read(if class == 1 { &ilp32 } else { &lp64 }).unwrap();
-        bytes[4] = class;
-        bytes[18..20].copy_from_slice(&machine.to_le_bytes());
-        std::fs::write(&path, bytes).unwrap();
-        let file = p11scope_manifest::identity::open_object(&path).unwrap();
-        assert!(ElfSnapshot::read(&file).is_err(), "{name} must be refused");
+    // The ia32 lane needs a 32-bit x86 compiler, which only x86_64
+    // hosts provide; on other hosts it simply does not compile in.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let ilp32 = d.join("ilp32.so");
+        let status = Command::new("gcc")
+            .args(["-m32", "-shared", "-fPIC", "-o"])
+            .arg(&ilp32)
+            .arg("-x")
+            .arg("c")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                use std::io::Write as _;
+                child
+                    .stdin
+                    .as_mut()
+                    .unwrap()
+                    .write_all(b"int hook(void) { return 0; }\n")?;
+                child.wait()
+            })
+            .unwrap();
+        assert!(
+            status.success(),
+            "the W7 test environment requires gcc -m32"
+        );
+        let file = p11scope_manifest::identity::open_object(&ilp32).unwrap();
+        assert_eq!(ElfSnapshot::read(&file).unwrap().abi(), ElfAbi::Ilp32);
+        assert_eq!(
+            ElfSnapshot::read_with_reader(&file, |file, bytes, offset| {
+                file.read_at(bytes, offset)
+            })
+            .unwrap()
+            .abi(),
+            ElfAbi::Ilp32
+        );
+
+        let x32 = d.join("x32");
+        let mut bytes = std::fs::read(&ilp32).unwrap();
+        bytes[4] = 1;
+        bytes[18..20].copy_from_slice(&elf::EM_X86_64.to_le_bytes());
+        std::fs::write(&x32, bytes).unwrap();
+        let file = p11scope_manifest::identity::open_object(&x32).unwrap();
+        assert!(ElfSnapshot::read(&file).is_err(), "x32 must be refused");
     }
 
     let path = d.join("big-endian");
@@ -371,6 +402,9 @@ fn conventional_lp64_and_ilp32_are_classified_and_mismatches_refused() {
 fn virtual_symbol_accepts_bss_but_requires_complete_load_memory_span() {
     let d = tmp("elf-bss-symbol");
     for (bits, abi) in [(32, ElfAbi::Ilp32), (64, ElfAbi::Lp64)] {
+        if bits == 32 && !cfg!(target_arch = "x86_64") {
+            continue;
+        }
         let exe = cc_exe_width(
             &d,
             &format!("bss-state-{bits}"),
@@ -443,6 +477,7 @@ fn virtual_symbol_accepts_bss_but_requires_complete_load_memory_span() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn ilp32_interpreter_rejects_malformed_paths_and_program_headers() {
     let d = tmp("elf32-interpreter-refusals");
@@ -502,31 +537,35 @@ fn non_elf_and_foreign_class_are_refused_with_a_named_reason() {
     let error = exports_matching(&file, REGISTRY).unwrap_err();
     assert!(error.contains("ELF"), "{error}");
 
-    // Conventional ia32 is an admitted W7 target and must use the same export path.
-    let ok = Command::new("gcc")
-        .args(["-m32", "-shared", "-fPIC", "-o"])
-        .arg(d.join("m32.so"))
-        .arg("-x")
-        .arg("c")
-        .arg("-")
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .and_then(|mut c| {
-            use std::io::Write as _;
-            c.stdin
-                .as_mut()
-                .unwrap()
-                .write_all(b"unsigned long C_GetFunctionList(void**p){(void)p;return 0;}\n")?;
-            c.wait()
-        })
-        .map(|s| s.success())
-        .unwrap_or(false);
-    assert!(ok, "the W7 test environment requires gcc -m32");
-    let file = p11scope_manifest::identity::open_object(&d.join("m32.so")).unwrap();
-    assert_eq!(
-        exports_matching(&file, REGISTRY).unwrap()[0].0,
-        "C_GetFunctionList"
-    );
+    // Conventional ia32 is an admitted W7 target and must use the same
+    // export path. Only x86_64 hosts can build the fixture.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let ok = Command::new("gcc")
+            .args(["-m32", "-shared", "-fPIC", "-o"])
+            .arg(d.join("m32.so"))
+            .arg("-x")
+            .arg("c")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write as _;
+                c.stdin
+                    .as_mut()
+                    .unwrap()
+                    .write_all(b"unsigned long C_GetFunctionList(void**p){(void)p;return 0;}\n")?;
+                c.wait()
+            })
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "the W7 test environment requires gcc -m32");
+        let file = p11scope_manifest::identity::open_object(&d.join("m32.so")).unwrap();
+        assert_eq!(
+            exports_matching(&file, REGISTRY).unwrap()[0].0,
+            "C_GetFunctionList"
+        );
+    }
 }
 
 // --- A5: demand-paged export facts (mmap + the existing object parser) ---
@@ -645,6 +684,7 @@ fn export_facts_match_snapshot_on_provider_and_system_objects() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn export_facts_match_snapshot_on_ilp32_provider() {
     let d = tmp("elf-export-facts-ilp32");
@@ -1101,6 +1141,9 @@ fn raw_scan_metadata_ranges_preserve_data_tables_for_both_abis() {
 
     let dir = tmp("elf-raw-anchor-sections");
     for bits in [32u8, 64] {
+        if bits == 32 && !cfg!(target_arch = "x86_64") {
+            continue;
+        }
         let source = dir.join(format!("raw-metadata-{bits}.c"));
         std::fs::write(
             &source,
@@ -1116,10 +1159,12 @@ int main(void) { return puts("metadata fixture"); }
         let path = dir.join(format!("raw-metadata-{bits}"));
         // Explicit lazy binding retains a separate actual .got.plt on both
         // ABIs; this host otherwise merges it into .got under full RELRO.
+        let mut gcc = Command::new("gcc");
+        if bits == 32 {
+            gcc.arg("-m32");
+        }
         assert!(
-            Command::new("gcc")
-                .arg(format!("-m{bits}"))
-                .args(["-rdynamic", "-Wl,-z,lazy", "-o"])
+            gcc.args(["-rdynamic", "-Wl,-z,lazy", "-o"])
                 .arg(&path)
                 .arg(&source)
                 .status()
@@ -1947,15 +1992,17 @@ fn corrupt_headers_keep_their_legacy_refusals() {
         error.contains("little-endian") && !error.contains("table is"),
         "legacy refusal stands: {error}"
     );
-    // Foreign machine with small tables: the ABI refusal stands.
-    let arm = d.join("arm.so");
+    // Unsupported machine (RISC-V, 243) with small tables: the ABI
+    // refusal stands. AArch64 (183) is admitted as LP64 since the
+    // ARM64 support change, so it no longer serves as the foreign case.
+    let arm = d.join("foreign.so");
     let mut header = [0u8; 64];
     header[0..4].copy_from_slice(b"\x7fELF");
     header[4] = 2;
     header[5] = 1;
     header[6] = 1;
     header[16..18].copy_from_slice(&2u16.to_le_bytes());
-    header[18..20].copy_from_slice(&183u16.to_le_bytes());
+    header[18..20].copy_from_slice(&243u16.to_le_bytes());
     header[20..24].copy_from_slice(&1u32.to_le_bytes());
     header[52..54].copy_from_slice(&64u16.to_le_bytes());
     header[54..56].copy_from_slice(&56u16.to_le_bytes());
@@ -1963,7 +2010,7 @@ fn corrupt_headers_keep_their_legacy_refusals() {
     let file = std::fs::File::open(&arm).unwrap();
     let error = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err();
     assert!(
-        error.contains("conventional x86") && !error.contains("table is"),
+        error.contains("conventional Linux") && !error.contains("table is"),
         "legacy refusal stands: {error}"
     );
 }

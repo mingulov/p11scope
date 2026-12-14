@@ -6422,6 +6422,7 @@ fn d4_clone_without_files_mapping_helper() {
 /// and refuse physically different B despite its identical Btrfs maps key.
 /// Zombie leaders, active capture and native calls remain separate gates;
 /// the current zombie refusal does not satisfy that selected D4 population.
+#[cfg(target_arch = "x86_64")]
 #[test]
 #[ignore = "root x86-64 LP64 Btrfs disk TMPDIR, literal private-files clone and eligible BTF/task_vma identity; actual backend parity"]
 fn privileged_d4_btrfs_clone_without_files_backend_parity() {
@@ -7658,6 +7659,7 @@ fn d4_zombie_single_survivor_mapping_helper() {
 /// today's zombie/leader-only refusals do not satisfy the selected population.
 /// Both real backends are attempted and the owned helper is normally reaped
 /// BEFORE those assertions, even when either backend panics internally.
+#[cfg(target_arch = "x86_64")]
 #[test]
 #[ignore = "root x86-64 LP64 Btrfs disk TMPDIR and eligible BTF/task_vma; required zombie-leader positive baseline"]
 fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {

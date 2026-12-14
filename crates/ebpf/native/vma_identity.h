@@ -30,9 +30,10 @@ typedef unsigned char u8;
 
 /* One slot per anchored object (§3.2); examined objects join up to their cap. */
 #define P11_IDENT_ANCHOR_SLOTS 1024
-/* Slot arena stride: an anchor page plus its guard page (§3.3). */
-#define P11_IDENT_ANCHOR_STRIDE 8192UL
-#define P11_IDENT_PAGE 4096UL
+/* Slot arena stride/page are not constants: the BPF side derives
+ * them from the installed config (`arena_len / slots`, half the
+ * stride) so 16 KiB/64 KiB-page kernels work. Userspace validates
+ * the shape before installing; see `validate_arena_config`. */
 /* `scope_bitmap` words: 65,536 `u64`s cover `PID_MAX_LIMIT` (2^22). */
 #define P11_IDENT_SCOPE_WORDS 65536
 

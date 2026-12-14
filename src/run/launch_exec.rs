@@ -186,8 +186,8 @@ pub(super) fn is_script_launch(launch_file: &File) -> bool {
     launch_file.read_at(&mut magic, 0).is_ok() && magic == *b"#!"
 }
 
-/// Whether `launch_file` plausibly starts a conventional x86 ELF: magic,
-/// 32/64-bit class, little-endian, i386/x86-64 machine — the structural
+/// Whether `launch_file` plausibly starts a conventional Linux ELF: magic,
+/// 32/64-bit class, little-endian, i386/x86-64/aarch64 machine — the structural
 /// gate without the table walk, read from the first 20 bytes. Used only
 /// past the launch snapshot cap, where a whole read is refused: the
 /// kernel decides the rest at exec.
@@ -202,7 +202,7 @@ pub(super) fn is_elf_launch(launch_file: &File) -> bool {
     header.starts_with(b"\x7fELF")
         && (class == 1 || class == 2)
         && header[5] == 1
-        && (machine == 3 || machine == 62)
+        && (machine == 3 || machine == 62 || machine == 183)
 }
 
 /// The launch-file checks: a regular executable file, and either ELF

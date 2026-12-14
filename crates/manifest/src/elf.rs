@@ -747,12 +747,12 @@ pub fn classified_object(data: &[u8]) -> Result<(object::File<'_>, ElfAbi), Stri
         return Err("not a little-endian ELF object".into());
     }
     let abi = match (object.is_64(), object.architecture()) {
-        (true, Architecture::X86_64) => ElfAbi::Lp64,
+        (true, Architecture::X86_64 | Architecture::Aarch64) => ElfAbi::Lp64,
         (false, Architecture::I386) => ElfAbi::Ilp32,
         _ => {
             return Err(format!(
-                "not a conventional x86 Linux ELF object (class {}, architecture {:?}); \
-                 x32, class/machine mismatches and foreign architectures are refused",
+                "not a conventional Linux ELF object (class {}, architecture {:?}); \
+                 x32, class/machine mismatches and unsupported architectures are refused",
                 if object.is_64() { 64 } else { 32 },
                 object.architecture()
             ));
@@ -1398,11 +1398,7 @@ fn eh_frame_hdr_starts(object: &object::File<'_>, section_address: u64, data: &[
     if table_enc & 0x80 != 0 {
         return starts;
     }
-    let address_size = match object.architecture() {
-        Architecture::X86_64 => 8,
-        Architecture::I386 => 4,
-        _ => return starts,
-    };
+    let address_size = if object.is_64() { 8 } else { 4 };
     let mut pos = 4usize;
     // The frame pointer itself is not a function start; skip it.
     let Some(next) = eh_pe_skip(data, pos, eh_frame_ptr_enc, address_size) else {

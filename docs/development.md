@@ -35,6 +35,19 @@ mise install
 mise exec -- cargo +1.99.1 install bpf-linker --version 0.10.4 --locked
 ```
 
+## ARM64 (aarch64) hosts
+
+Native builds work on aarch64 Linux hosts with the same toolchains
+(1.99.1 stable, nightly-2026-05-20 for the BPF target, clang-18,
+bpf-linker 0.10.4 built from source). Differences from the x86-64
+lane: `gcc-multilib` does not exist there and is not needed (the ia32
+lane is x86-host-only); `mise` is optional, `./scripts/cargo.sh`
+works directly; the QEMU lane below stays x86-64. Cross-building for
+aarch64 from an x86-64 host needs no extra environment: `build.rs`
+derives `bpf_target_arch`/`AYA_BPF_TARGET_ARCH` from the observer
+target triple. Release artifacts remain x86_64-only for now; see
+[ARM64 eBPF support](notes/2026-12-14-arm64-ebpf-support.md).
+
 The release Rust version is defined by `.release-rust-version` (currently
 1.99.1). CI and shell/Python selectors read that file; `mise.toml` and host
 manifest floors are kept in sync with it, so a future bump starts there. The

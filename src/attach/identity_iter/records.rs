@@ -3,6 +3,7 @@
 //! split-from: src/attach/identity_iter.rs
 
 use super::*;
+use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------
 // Record ABI (§5). Mirrors `vma_identity.h`; `c_header_records_match` pins it.
@@ -37,13 +38,27 @@ pub const ANCHOR_CONFLICT: u32 = 4;
 /// Anchor slots in the kernel maps.
 pub const ANCHOR_SLOTS: u32 = 1024;
 /// Slot arena stride in bytes: an anchor page plus its guard page (§3.3).
-pub const ANCHOR_STRIDE: u64 = 8192;
+pub fn anchor_stride() -> u64 {
+    2 * page_granule()
+}
 /// Words in the scope bitmap; covers `PID_MAX_LIMIT` (2^22).
 pub const SCOPE_WORDS: usize = 65_536;
 /// I6 kernel-pointer guard: no record address field may reach 2^56.
 pub const POINTER_GUARD: u64 = 1 << 56;
-/// Page granularity every VMA range must honor.
-pub const PAGE_GRANULE: u64 = 4096;
+/// Page granularity every VMA range must honor: the running kernel's
+/// page size, queried once. The initialized value is fork-safe to
+/// read (the probe child reuses the parent's initialization). A
+/// failed query falls back to 4 KiB, the historical granule.
+pub fn page_granule() -> u64 {
+    static PAGE: OnceLock<u64> = OnceLock::new();
+    *PAGE.get_or_init(|| {
+        let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        u64::try_from(size)
+            .ok()
+            .filter(|size| *size >= 4096 && size.is_power_of_two())
+            .unwrap_or(4096)
+    })
+}
 
 // ---------------------------------------------------------------------------
 // `config[0]` and the scope bitmap.
@@ -144,7 +159,7 @@ pub enum ArenaConfigError {
     EmptyArena,
     /// The arena length is not page-aligned, so it cannot map whole pages.
     LenMisaligned,
-    /// The arena is shorter than `slots * ANCHOR_STRIDE`: at least one
+    /// The arena is shorter than `slots * anchor_stride()`: at least one
     /// slot's page would lie outside the reservation.
     ArenaTooShort,
 }
@@ -157,15 +172,15 @@ pub enum ArenaConfigError {
 /// silently install nothing or mis-filter. W3-2 calls this on every pass
 /// setup. The reservation model: `slots` stride-spaced pages starting at
 /// a page-aligned `arena_base`, so the length must be page-aligned and
-/// cover at least `slots * ANCHOR_STRIDE` bytes.
+/// cover at least `slots * anchor_stride()` bytes.
 pub fn validate_arena_config(config: &IdentityConfig) -> Result<(), ArenaConfigError> {
     if config.slots > ANCHOR_SLOTS {
         return Err(ArenaConfigError::TooManySlots);
     }
-    if config.arena_len > u64::from(ANCHOR_SLOTS) * ANCHOR_STRIDE {
+    if config.arena_len > u64::from(ANCHOR_SLOTS) * anchor_stride() {
         return Err(ArenaConfigError::ArenaTooLong);
     }
-    if config.arena_base & (PAGE_GRANULE - 1) != 0 {
+    if config.arena_base & (page_granule() - 1) != 0 {
         return Err(ArenaConfigError::BaseMisaligned);
     }
     if config.arena_base.checked_add(config.arena_len).is_none() {
@@ -174,10 +189,10 @@ pub fn validate_arena_config(config: &IdentityConfig) -> Result<(), ArenaConfigE
     if config.slots > 0 && config.arena_len == 0 {
         return Err(ArenaConfigError::EmptyArena);
     }
-    if config.arena_len & (PAGE_GRANULE - 1) != 0 {
+    if config.arena_len & (page_granule() - 1) != 0 {
         return Err(ArenaConfigError::LenMisaligned);
     }
-    if config.arena_len < u64::from(config.slots) * ANCHOR_STRIDE {
+    if config.arena_len < u64::from(config.slots) * anchor_stride() {
         return Err(ArenaConfigError::ArenaTooShort);
     }
     Ok(())
@@ -406,7 +421,7 @@ pub fn parse(bytes: &[u8], expect: &Expect) -> Result<Run, Invalid> {
                 if start >= end {
                     return Err(Invalid::RangeOrder);
                 }
-                if start & (PAGE_GRANULE - 1) != 0 || end & (PAGE_GRANULE - 1) != 0 {
+                if start & (page_granule() - 1) != 0 || end & (page_granule() - 1) != 0 {
                     return Err(Invalid::RangeAlign);
                 }
                 if start >= POINTER_GUARD || end >= POINTER_GUARD {

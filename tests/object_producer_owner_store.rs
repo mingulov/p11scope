@@ -1518,6 +1518,7 @@ fn object_kem_native_entry_to_emission_connected() {
                 Some(&row),
                 leg.layout,
                 leg.stack_pointer,
+                None,
                 leg.kem_wired,
                 leg.output_non_null,
                 false,

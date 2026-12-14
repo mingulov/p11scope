@@ -991,6 +991,21 @@ fn build_variant_with_proof(
     if loader_gate {
         append_flag("--cfg=p11scope_loader_gate");
     }
+    // The BPF register layout follows the observer target architecture,
+    // not the build host: aya's bindings derive `bpf_target_arch` from
+    // `HOST` by default, which binds x86 layouts under an aarch64 kernel
+    // when cross-building. Name the target explicitly for every BPF
+    // crate (a dependency's cfg does not reach p11scope's own crates).
+    append_flag("--check-cfg=cfg(bpf_target_arch, values(\"x86_64\", \"aarch64\"))");
+    let bpf_host_arch: Option<&'static str> =
+        match env::var("CARGO_CFG_TARGET_ARCH").ok().as_deref() {
+            Some("x86_64") => Some("x86_64"),
+            Some("aarch64") => Some("aarch64"),
+            _ => None,
+        };
+    if let Some(arch) = bpf_host_arch {
+        append_flag(&format!("--cfg=bpf_target_arch=\"{arch}\""));
+    }
     // Native task storage and typed tracepoint require BTF/CO-RE in every build.
     for flag in [
         "-C",
@@ -1213,6 +1228,9 @@ fn build_variant_with_proof(
         }
     );
     cmd.env("CARGO_ENCODED_RUSTFLAGS", flags);
+    if let Some(arch) = bpf_host_arch {
+        cmd.env("AYA_BPF_TARGET_ARCH", arch);
+    }
     // Coverage instrumentation is host-only, and it arrives on three
     // channels: plain RUSTFLAGS, the encoded var above, and (for
     // cargo-llvm-cov) a RUSTC_WRAPPER that injects flags per rustc

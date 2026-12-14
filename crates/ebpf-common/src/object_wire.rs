@@ -659,6 +659,19 @@ pub fn validate_start_marker(
     }
 }
 
+/// Whether a descriptor's result retention reads argument 7: the
+/// pair/unwrap/encapsulate/decapsulate rows naming 7 in `result_args`.
+/// Shared by the SysV stack-address helper below and the AAPCS64
+/// register path, where arg 7 is `x7` rather than a stack cell.
+#[inline(always)]
+pub fn descriptor_takes_arg7_result(descriptor: &ObjectDescriptorWire) -> bool {
+    let named_seven = descriptor.action == OBJECT_ACTION_PAIR
+        || descriptor.action == OBJECT_ACTION_UNWRAP
+        || descriptor.action == OBJECT_ACTION_ENCAPSULATE
+        || descriptor.action == OBJECT_ACTION_DECAPSULATE;
+    named_seven && descriptor.result_args.contains(&7)
+}
+
 /// Address of the named object-result argument 7 for pair-private,
 /// unwrap and T0 KEM descriptors only: LP64 SP+16, ia32 SP+32, with the
 /// complete word span checked. Any other descriptor, a wrapping address or
@@ -675,11 +688,7 @@ pub fn object_result_arg7_address(
     stack_pointer: u64,
     layout: LinuxLayout,
 ) -> Option<u64> {
-    let named_seven = descriptor.action == OBJECT_ACTION_PAIR
-        || descriptor.action == OBJECT_ACTION_UNWRAP
-        || descriptor.action == OBJECT_ACTION_ENCAPSULATE
-        || descriptor.action == OBJECT_ACTION_DECAPSULATE;
-    if !named_seven || !descriptor.result_args.contains(&7) {
+    if !descriptor_takes_arg7_result(descriptor) {
         return None;
     }
     match layout {

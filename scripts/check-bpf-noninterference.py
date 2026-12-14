@@ -230,12 +230,19 @@ def logical_source_alias(source: Path, logical: Path):
         logical.unlink()
 
 
+HOST_TRIPLES = {
+    "x86_64": "x86_64-unknown-linux-gnu",
+    "aarch64": "aarch64-unknown-linux-gnu",
+}
+
+
 def validate_host_metadata(metadata: str, release: str, commit: str) -> None:
+    host = HOST_TRIPLES.get(platform.machine(), "unknown-host")
     for prefix, expected in (("release: ", release), ("commit-hash: ", commit),
-                             ("host: ", "x86_64-unknown-linux-gnu")):
+                             ("host: ", host)):
         values = [line[len(prefix):] for line in metadata.splitlines() if line.startswith(prefix)]
         if values != [expected]:
-            raise CheckError(f"host compiler metadata must identify rustc {release} ({commit}) on Linux x86-64")
+            raise CheckError(f"host compiler metadata must identify rustc {release} ({commit}) on Linux x86-64 or aarch64")
 
 
 def validate_snapshot_compiler(pin: str, guard: str, compiler: tuple[str, str]) -> None:
@@ -1035,8 +1042,8 @@ def main() -> int:
     parser.add_argument("--candidate-offline-payload", type=Path)
     options = parser.parse_args()
     try:
-        if platform.system() != "Linux" or platform.machine() != "x86_64":
-            raise CheckError("the reviewed recipe requires Linux x86-64")
+        if platform.system() != "Linux" or platform.machine() not in HOST_TRIPLES:
+            raise CheckError("the reviewed recipe requires Linux x86-64 or aarch64")
         validate_path(dict(os.environ))
         if (options.baseline_offline_payload is None) != (options.candidate_offline_payload is None):
             raise CheckError("both baseline and candidate offline payload paths are required")

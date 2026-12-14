@@ -5,6 +5,12 @@ use p11scope_discover::manifest::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 fn build(name: &str, defines: &[&str]) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("version-matrix");
     std::fs::create_dir_all(&dir).unwrap();
@@ -12,7 +18,7 @@ fn build(name: &str, defines: &[&str]) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/version_matrix.c");
     let mut command = Command::new("gcc");
     command
-        .arg(format!("-m{}", usize::BITS))
+        .args(width_flag())
         .args(["-shared", "-fPIC", "-o"])
         .arg(&output)
         .arg(source);

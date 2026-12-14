@@ -1,16 +1,17 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Capture-wide S1 allocation charges. This is a requested-allocation
-//! envelope on the pinned Rust x86-64 implementation, never an RSS limit.
+//! envelope on the pinned Rust LP64 implementation, never an RSS limit.
 //! One registry owns the pool; reducers retain move-only leases from it.
 
 use std::sync::{Arc, Mutex};
 
 // Compiler host metadata is validated by build.rs; target ABI is a separate
-// guard. Both supported x86-64 Linux libc targets use this alloc layout.
+// guard. Both supported Linux libc targets (x86-64 and aarch64) use this
+// alloc layout.
 #[cfg(not(all(
     target_os = "linux",
-    target_arch = "x86_64",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
     target_pointer_width = "64",
     any(target_env = "gnu", target_env = "musl")
 )))]

@@ -23,6 +23,12 @@ enum FixtureMode {
     InterfaceOnlyOutside,
 }
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 fn build_fixture(mode: FixtureMode) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "fixture-{}",
@@ -45,7 +51,7 @@ fn build_fixture(mode: FixtureMode) -> PathBuf {
     }
     let mut helper_cmd = Command::new("gcc");
     helper_cmd
-        .arg(format!("-m{}", usize::BITS))
+        .args(width_flag())
         .args(["-shared", "-fPIC", "-Wl,-soname,helper.so", "-o"])
         .arg(&helper)
         .arg(src.join("helper.c"));
@@ -59,7 +65,7 @@ fn build_fixture(mode: FixtureMode) -> PathBuf {
     assert!(ok, "gcc helper.so failed");
     let mut provider_cmd = Command::new("gcc");
     provider_cmd
-        .arg(format!("-m{}", usize::BITS))
+        .args(width_flag())
         .args(["-shared", "-fPIC", "-o"])
         .arg(&provider)
         .arg(src.join("provider.c"))

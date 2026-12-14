@@ -8,6 +8,12 @@ use std::sync::Mutex;
 
 static DISCOVER_LOCK: Mutex<()> = Mutex::new(());
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 fn soname(tag: &str) -> String {
     format!("sibdep-{tag}-{}.so", std::process::id())
 }
@@ -32,7 +38,7 @@ fn build_dep_as(dir: &Path, file_name: &str, soname: &str) -> PathBuf {
     let dep = dir.join(file_name);
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC"])
             .arg(format!("-Wl,-soname,{soname}"))
             .arg("-o")
@@ -54,7 +60,7 @@ fn build_mid(dir: &Path, lib_dir: &Path, soname: &str, leaf_soname: &str) -> Pat
     let mid = dir.join(soname);
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC"])
             .arg(format!("-Wl,-soname,{soname}"))
             .arg("-o")
@@ -80,7 +86,7 @@ fn build_provider(dir: &Path, lib_dir: &Path, soname: &str) -> PathBuf {
     let provider = dir.join("provider.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&provider)
             .arg(src.join("provider.c"))
@@ -106,7 +112,7 @@ fn build_provider_forcing_libc(dir: &Path, lib_dir: &Path, soname: &str) -> Path
     let provider = dir.join("provider.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&provider)
             .arg(src.join("provider.c"))

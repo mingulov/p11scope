@@ -27,6 +27,12 @@ pub(super) fn acquire_manifest(provider: &Path) -> Manifest {
     serde_json::from_slice(&std::fs::read(manifest_path).unwrap()).unwrap()
 }
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 struct Fixture {
     directory: tempfile::TempDir,
     path: PathBuf,
@@ -38,7 +44,7 @@ impl Fixture {
         let path = directory.path().join("provider.so");
         let mut compiler = Command::new("gcc");
         compiler
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&path)
             .arg(
@@ -56,7 +62,7 @@ impl Fixture {
             .unwrap();
             assert!(
                 Command::new("gcc")
-                    .arg(format!("-m{}", usize::BITS))
+                    .args(width_flag())
                     .args(["-shared", "-fPIC", "-Wl,-soname,backend.so", "-o"])
                     .arg(&backend)
                     .arg(&source)
@@ -448,7 +454,7 @@ fn two_selected_providers_share_one_dependency_slot_without_sole_owner_s1() {
     let path = fixture.directory.path().join("second-provider.so");
     assert!(
         Command::new("gcc")
-            .arg(format!("-m{}", usize::BITS))
+            .args(width_flag())
             .args(["-shared", "-fPIC", "-DSELECT_BAD=3", "-o"])
             .arg(&path)
             .arg(

@@ -484,8 +484,8 @@ pub fn ensure_kernel_identity_btf() -> Result<Vec<u8>, KernelDeny> {
 // ---------------------------------------------------------------------------
 
 /// A slot arena: a `PROT_NONE` anonymous reservation of `slots *
-/// ANCHOR_STRIDE` bytes (8 MiB of address space at full cap, no RSS).
-/// Slot `i` is the page at `base + i * ANCHOR_STRIDE`, mapped
+/// anchor_stride()` bytes (8 MiB of address space at full cap, no RSS).
+/// Slot `i` is the page at `base + i * anchor_stride()`, mapped
 /// `MAP_FIXED` `PROT_READ` from the held fd; its neighbours stay
 /// anonymous `PROT_NONE`, so the anchor VMA can never merge and
 /// `vm_start` identifies the slot exactly. `Drop` unmaps the reservation.
@@ -501,7 +501,7 @@ impl AnchorArena {
         if slots == 0 || slots > ANCHOR_SLOTS {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
-        let len = u64::from(slots) * ANCHOR_STRIDE;
+        let len = u64::from(slots) * anchor_stride();
         // SAFETY: anonymous reservation (`MAP_NORESERVE`, no fd); `len >
         // 0` and page-aligned by construction.
         let base = unsafe {
@@ -528,9 +528,9 @@ impl AnchorArena {
         self.base
     }
 
-    /// Reservation length in bytes (`slots * ANCHOR_STRIDE`).
+    /// Reservation length in bytes (`slots * anchor_stride()`).
     pub fn len(&self) -> u64 {
-        u64::from(self.slots) * ANCHOR_STRIDE
+        u64::from(self.slots) * anchor_stride()
     }
 
     /// Whether the arena holds no slots. Always false: `reserve` rejects
@@ -544,7 +544,7 @@ impl AnchorArena {
         if slot >= self.slots {
             return None;
         }
-        Some(self.base + u64::from(slot) * ANCHOR_STRIDE)
+        Some(self.base + u64::from(slot) * anchor_stride())
     }
 
     /// Map one page `PROT_READ` (never `PROT_EXEC`) at slot `slot` from
@@ -561,7 +561,7 @@ impl AnchorArena {
         let at = unsafe {
             libc::mmap(
                 page as *mut libc::c_void,
-                PAGE_GRANULE as usize,
+                page_granule() as usize,
                 libc::PROT_READ,
                 libc::MAP_PRIVATE | libc::MAP_FIXED,
                 file.as_raw_fd(),
@@ -585,7 +585,7 @@ impl AnchorArena {
         let at = unsafe {
             libc::mmap(
                 page as *mut libc::c_void,
-                PAGE_GRANULE as usize,
+                page_granule() as usize,
                 libc::PROT_NONE,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED | libc::MAP_NORESERVE,
                 -1,

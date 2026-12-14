@@ -263,7 +263,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                 }
                 let at = libc::mmap(
                     std::ptr::null_mut(),
-                    PAGE_GRANULE as usize,
+                    page_granule() as usize,
                     libc::PROT_READ | libc::PROT_EXEC,
                     libc::MAP_PRIVATE,
                     fd,

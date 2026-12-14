@@ -12,6 +12,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+/// Native-width flag for gcc: only the 32-bit lane passes `-m32`;
+/// the native 64-bit build needs no flag (aarch64 gcc rejects `-m64`).
+fn width_flag() -> Option<String> {
+    (usize::BITS == 32).then(|| format!("-m{}", usize::BITS))
+}
+
 fn observe(defines: &[&str]) -> Manifest {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "selection-recovery-{}-{}",
@@ -22,7 +28,7 @@ fn observe(defines: &[&str]) -> Manifest {
     let provider = directory.join("provider.so");
     let mut compiler = Command::new("gcc");
     compiler
-        .arg(format!("-m{}", usize::BITS))
+        .args(width_flag())
         .args(["-shared", "-fPIC", "-o"])
         .arg(&provider)
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/selection_recovery.c"))
@@ -37,7 +43,7 @@ fn observe(defines: &[&str]) -> Manifest {
         .unwrap();
         assert!(
             Command::new("gcc")
-                .arg(format!("-m{}", usize::BITS))
+                .args(width_flag())
                 .args(["-shared", "-fPIC", "-Wl,-soname,backend.so", "-o"])
                 .arg(&backend)
                 .arg(&source)

@@ -31,6 +31,7 @@ fn bin() -> String {
 fn softhsm_path() -> String {
     for candidate in [
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
     ] {
         if std::path::Path::new(candidate).is_file() {

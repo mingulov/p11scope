@@ -2600,4 +2600,7 @@ impl MemberProbe for OsMemberProbe<'_> {
 
 #[cfg(test)]
 #[path = "sweep_attribution_tests.rs"]
+// The x86-64-only privileged D4 cells above leave their raw-clone
+// and zombie fixtures unused on other architectures.
+#[allow(dead_code)]
 mod tests;

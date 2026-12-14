@@ -409,6 +409,7 @@ ELF_ABIS = {
     # (EI_CLASS, e_machine): (name, r_debug.r_state offset)
     (1, 3): ("linux-ilp32", 12),  # ELF32, EM_386
     (2, 62): ("linux-lp64", 24),  # ELF64, EM_X86_64
+    (2, 183): ("linux-lp64", 24),  # ELF64, EM_AARCH64
 }
 
 

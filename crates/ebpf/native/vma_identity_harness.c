@@ -312,11 +312,16 @@ static int host_failures;
  * side effects, so the remap replay must CONFLICT (never a second OK)
  * and install nothing.
  */
+/* The harness drives the BPF logic directly: stride/page are its
+ * choice, installed through the config exactly as userspace does. */
+#define HARNESS_PAGE 4096UL
+#define HARNESS_STRIDE (2 * HARNESS_PAGE)
+
 static void scenario_replay_remap_conflict(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     const u64 y = 0xFFFF888000002000ULL;
     const struct p11_anchor_entry *found;
@@ -363,8 +368,8 @@ static void scenario_replay_remap_conflict(void)
 static void scenario_between_pass_change(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     const u64 y = 0xFFFF888000002000ULL;
     const struct p11_anchor_entry *found;

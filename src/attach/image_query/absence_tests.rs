@@ -757,8 +757,14 @@ fn a_raising_main_query_retries_the_absence_seal() {
         exec_id: 0,
     };
     for (case, raised) in [
-        ("first", VecDeque::from([true, false, false, false, false, false])),
-        ("second", VecDeque::from([false, true, false, false, false, false])),
+        (
+            "first",
+            VecDeque::from([true, false, false, false, false, false]),
+        ),
+        (
+            "second",
+            VecDeque::from([false, true, false, false, false, false]),
+        ),
     ] {
         let mut source = absence_script();
         source.script.images = VecDeque::from(vec![image; 6]);
@@ -767,7 +773,10 @@ fn a_raising_main_query_retries_the_absence_seal() {
             prove_absence_with(&mut source, domain(), 3, 4).is_ok(),
             "{case} raised query seals after retry"
         );
-        assert_eq!(source.script.audits, 5, "{case}: the raised attempt is retried");
+        assert_eq!(
+            source.script.audits, 5,
+            "{case}: the raised attempt is retried"
+        );
     }
 }
 

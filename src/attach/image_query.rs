@@ -908,10 +908,7 @@ fn completed_query_refusal(
     if done.failed != 0 {
         return Err(trip_refusal_for(Some(done), control));
     }
-    if done.emitted != pins as u64
-        || done.visits < pins as u64 + 1
-        || done.visits > VISIT_LIMIT
-    {
+    if done.emitted != pins as u64 || done.visits < pins as u64 + 1 || done.visits > VISIT_LIMIT {
         return Err(ImageQueryRefusal::Stream);
     }
     Ok(())
@@ -1924,8 +1921,7 @@ mod wiring_tests {
             [(false, false), (true, false), (false, true), (true, true)]
         {
             let mut script = Script::new();
-            let (batch, raised) =
-                run(&mut script, Ok(pre_raised), Ok(7), Ok(post_raised)).unwrap();
+            let (batch, raised) = run(&mut script, Ok(pre_raised), Ok(7), Ok(post_raised)).unwrap();
             assert_eq!(batch, 7);
             assert_eq!(
                 raised,
@@ -1977,7 +1973,10 @@ mod wiring_tests {
             exec_id: 9,
         };
         let one = || batch(domain, BTreeMap::from([(5, image)]));
-        assert_eq!(live_query_image(one(), true, Some(domain)), Ok((image, true)));
+        assert_eq!(
+            live_query_image(one(), true, Some(domain)),
+            Ok((image, true))
+        );
         assert_eq!(
             live_query_image(one(), false, Some(domain)),
             Ok((image, false))

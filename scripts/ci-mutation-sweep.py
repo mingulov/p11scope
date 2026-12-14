@@ -1,229 +1,279 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Mutation sweep over the shard count model and the nextest ledger.
+"""Implementation-mutation sweep over the shard count and ledger guards.
 
-Each row of the class table below is one fault the verifiers must
-catch (MUST-KILL) or accept (MUST-PASS). The sweep applies every
-mutant to a known-good base, runs the real verifier
-(`verify_summary`, `compare_ledger`, `verify_run`), and reports the
-verbatim `killed N/M` line. Exit 0 only when every MUST-KILL is
-killed and every MUST-PASS passes, so hosted CI can run this file
-directly.
+For every guard below, the sweep copies the two verifier scripts plus
+their suites into a temporary tree (same relative layout, so the
+suites' runpy imports resolve), applies exactly one anchored code
+mutation disabling that guard, syntax-checks the mutant, and runs the
+guard's suite class. The mutant is killed only when the run fails AND
+the table's named killing test is among the failures; a mutant the
+suite still passes, or one killed by a different test, fails the
+sweep. Anchors are exact source text asserted unique: a guard that
+moves without updating its anchor errors loudly instead of silently
+passing, and the file:line column is informational (anchors rule).
 
-Class table (C = count model, L = ledger, R = run verifier):
+Site table (V = count model in scripts/ci-test-partition.py,
+L/R = ledger/run verifier in scripts/ci-nextest-partition.py):
 
-| class | fault | killer | verdict |
-| C1 | a selected test never runs (running < assigned) | running check | MUST-KILL |
-| C2 | filtered undercounted (unselected ignoreds dropped) | filtered check | MUST-KILL |
-| C4 | an extra test runs (running > assigned) | running check | MUST-KILL |
-| L1 | one archive row dropped | libtest-only row | MUST-KILL |
-| L2 | one archive row added | nextest-only row | MUST-KILL |
-| L3 | an ignored flag flips | flag diff | MUST-KILL |
-| L4 | a binary loses every archive row | binary cut (+ rows) | MUST-KILL |
-| L5 | an indexed binary drops from both listings | index check | MUST-KILL |
-| L6 | the sharded target enters the archive | sharded-target check | MUST-KILL |
-| R1 | one runnable event vanishes | never-executed row | MUST-KILL |
-| R2 | a binary's every event vanishes | binary cut (+ rows) | MUST-KILL |
-| R3 | an unlisted test executes | never-listed row | MUST-KILL |
-| R4 | an ok flips to failed | terminal outcomes | MUST-KILL |
-| R7 | one test reports twice (double terminal) | terminal outcomes | MUST-KILL |
-| R8 | two raw names attribute to one row | executed-twice | MUST-KILL |
-| P1 | oracle: selected ignored reports ignored | (accept) | MUST-PASS |
-| P2 | oracle: unselected ignoreds stay filtered | (accept) | MUST-PASS |
-| P3 | an ignored event is absent | (accept) | MUST-PASS |
-| P4 | an all-ignored binary owns no events | (accept) | MUST-PASS |
-| P5 | an exact run verifies | (accept) | MUST-PASS |
+| site | guard | mutant | killing test |
+| V1 :287 | missing running/result lines raise | if False | test_missing_summary_refuses |
+| V2 :291 | running != assigned raises | if False | test_missing_test_refuses |
+| V3 :294 | terminal sum != assigned raises | if False | test_terminal_sum_mismatch_refuses |
+| V4 :299 | filtered != listed - assigned raises | if False | test_short_filtered_refuses |
+| L1 :457 | libtest-only rows reported | append -> pass | test_missing_rows_are_named |
+| L2 :461 | nextest-only rows reported | append -> pass | test_missing_rows_are_named |
+| L3 :466 | ignored-flag flips reported | if False | test_an_ignored_flag_flip_is_named |
+| L4 :474 | sharded target in archive reported | if False | test_the_sharded_target_is_refused |
+| L5 :483 | binary lost every test reported | append -> pass | test_a_binary_losing_every_test_is_named |
+| L6 :487 | binary outside selection reported | append -> pass | test_a_binary_outside_the_selection_is_named |
+| L7 :495 | stale empty-bin entry reported | if False | test_the_empty_bin_allowlist_excuses_and_goes_stale |
+| L8 :499 | indexed binary missing via libtest | if False | test_an_indexed_binary_missing_from_both_is_named |
+| L9 :502 | indexed binary missing in archive | if False | test_an_indexed_binary_missing_from_both_is_named |
+| R1 :585 | event-file problems carried over | list -> [] | test_event_problems_fail_the_run |
+| R2 :586 | suite failure reported | if False | test_a_failed_suite_is_named |
+| R3 :594 | unqualified event name reported | append -> pass | test_an_event_name_without_binary_is_named |
+| R4 :599 | outside-selection event reported | append -> pass | test_an_unknown_binary_is_named |
+| R5 :607 | ambiguous attribution reported | if False | test_ambiguous_attribution_is_named |
+| R6 :614 | unlisted execution reported | append -> pass | test_an_unlisted_execution_is_named |
+| R7 :612 | unlisted all-ignored events pass through | if False | test_an_unlisted_ignored_event_passes |
+| R8 :616 | double attribution reported | if False | test_aliased_execution_is_named_twice |
+| R9 :621 | missing runnable execution reported | if False | test_a_missing_execution_is_named |
+| R10 :625 | eventless runnable binary reported | if False | test_a_binary_losing_every_event_is_named |
+| R11 :630 | executed ignored row reported | if False | test_an_ignored_row_with_execution_is_named |
+| R12 :632 | non-ok terminal reported | elif False | test_a_failed_outcome_is_named |
 
-Not swept, by design (model boundaries, each pinned elsewhere):
-
-| class | fault | why not swept |
-| C3 | a matched ignored misreports as passed | counts-only model: totals agree, identities are libtest's own --exact match (spec boundary) |
-| C5 | an ignored name dropped from the pool | spec-level pool membership: F1's ride-the-pool rule, pinned by test_pool_chunks_carry_ignored_names |
-| L7 | an unindexed binary in both listings | unreachable: parse_libtest_lists refuses unknown sections before the ledger runs |
+R7's killer is a positive test: the mutant breaks the passthrough,
+so a passing run must fail. All other killers are negative tests
+that fail when their guard stops firing.
 
 Run: python3 -I scripts/ci-mutation-sweep.py
 """
 
-import runpy
+import ast
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
-PART = runpy.run_path(str(ROOT / "scripts/ci-test-partition.py"))
-NEXT = runpy.run_path(str(ROOT / "scripts/ci-nextest-partition.py"))
 
-# Verbatim `rustc --test` outputs (runnable a1/a2, ignored b1/b2):
-# `--exact a1 a2 b1` and `--exact a1`. Pinned independently here so
-# the sweep does not share fixtures with the suites it double-checks.
-ORACLE_SELECTED_IGNORED = (
-    "     Running unittests src/lib.rs (target/debug/deps/oracle-1a2b3c4d5e6f7890)\n"
-    "\n"
-    "running 3 tests\n"
-    "test b1 ... ignored\n"
-    "test a1 ... ok\n"
-    "test a2 ... ok\n"
-    "\n"
-    "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; "
-    "1 filtered out; finished in 0.00s\n"
-    "\n"
-)
-ORACLE_UNSELECTED_IGNORED = (
-    "\n"
-    "running 1 test\n"
-    "test a1 ... ok\n"
-    "\n"
-    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
-    "3 filtered out; finished in 0.00s\n"
-    "\n"
-)
-ORACLE_MISSING = (
-    "\n"
-    "running 1 test\n"
-    "test a1 ... ok\n"
-    "\n"
-    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
-    "3 filtered out; finished in 0.00s\n"
-    "\n"
-)
+PARTITION_SCRIPT = "scripts/ci-test-partition.py"
+NEXTEST_SCRIPT = "scripts/ci-nextest-partition.py"
+PARTITION_SUITE = "tests/python/test_ci_test_partition.py"
+NEXTEST_SUITE = "tests/python/test_ci_nextest_partition.py"
 
-BASE_ROWS = {("p11scope", "a::one"): False,
-             ("p11scope::alpha", "b::one"): False,
-             ("p11scope::alpha", "b::two"): True}
-BASE_INDEX = {("p11scope", "src/lib.rs"): ("p11scope", "lib", "p11scope"),
-              ("alpha", "tests/alpha.rs"): ("p11scope", "test", "alpha")}
-BASE_BINARIES = {("p11scope", "p11scope"): [("p11scope", "lib")],
-                 ("p11scope", "alpha"): [("p11scope::alpha", "test")]}
-BASE_OUTCOMES = {"p11scope::p11scope$a::one": ["ok"],
-                 "p11scope::alpha$b::one": ["ok"]}
+# (site, script, anchor, replacement, suite, class, killing test, guard)
+MUTANTS = [
+    ("V1", PARTITION_SCRIPT,
+     "    if not running or not results:\n",
+     "    if False:  # MUTANT V1\n",
+     PARTITION_SUITE, "VerifySummaryOracleTests",
+     "test_missing_summary_refuses", "missing summary raises"),
+    ("V2", PARTITION_SCRIPT,
+     "    if running[0] != assigned:\n",
+     "    if False:  # MUTANT V2\n",
+     PARTITION_SUITE, "VerifySummaryOracleTests",
+     "test_missing_test_refuses", "running == assigned"),
+    ("V3", PARTITION_SCRIPT,
+     "    if passed + failed + ignored + measured != assigned:\n",
+     "    if False:  # MUTANT V3\n",
+     PARTITION_SUITE, "VerifySummaryOracleTests",
+     "test_terminal_sum_mismatch_refuses", "terminal sum == assigned"),
+    ("V4", PARTITION_SCRIPT,
+     "    if filtered != listed - assigned:\n",
+     "    if False:  # MUTANT V4\n",
+     PARTITION_SUITE, "VerifySummaryOracleTests",
+     "test_short_filtered_refuses", "filtered == listed - assigned"),
+    ("L1", NEXTEST_SCRIPT,
+     '        problems.append(f"libtest-only row: {binary_id} {name}")\n',
+     "        pass  # MUTANT L1\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_missing_rows_are_named", "libtest-only rows reported"),
+    ("L2", NEXTEST_SCRIPT,
+     '        problems.append(f"nextest-only row: {binary_id} {name}")\n',
+     "        pass  # MUTANT L2\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_missing_rows_are_named", "nextest-only rows reported"),
+    ("L3", NEXTEST_SCRIPT,
+     "        if libtest[key] != nextest[key]:\n",
+     "        if False:  # MUTANT L3\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_an_ignored_flag_flip_is_named", "flag flips reported"),
+    ("L4", NEXTEST_SCRIPT,
+     '        if "artifact_contracts" in binary_id:\n',
+     "        if False:  # MUTANT L4\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_the_sharded_target_is_refused", "sharded target reported"),
+    ("L5", NEXTEST_SCRIPT,
+     "        problems.append(\n"
+     '            f"binary lost every test: {binary_id} "\n'
+     '            f"({libtest_bins[binary_id]} libtest rows, none in the archive)")\n',
+     "        pass  # MUTANT L5\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_a_binary_losing_every_test_is_named", "binary loss reported"),
+    ("L6", NEXTEST_SCRIPT,
+     "        problems.append(\n"
+     '            f"binary outside the rest selection: {binary_id} "\n'
+     '            f"({nextest_bins[binary_id]} archive rows, none from libtest)")\n',
+     "        pass  # MUTANT L6\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_a_binary_outside_the_selection_is_named", "outside binary reported"),
+    ("L7", NEXTEST_SCRIPT,
+     "                if binary_id in libtest_bins or binary_id in nextest_bins:\n",
+     "                if False:  # MUTANT L7\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_the_empty_bin_allowlist_excuses_and_goes_stale",
+     "stale allowlist reported"),
+    ("L8", NEXTEST_SCRIPT,
+     "            if binary_id not in libtest_bins:\n",
+     "            if False:  # MUTANT L8\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_an_indexed_binary_missing_from_both_is_named",
+     "indexed binary listed via libtest"),
+    ("L9", NEXTEST_SCRIPT,
+     "            if binary_id not in nextest_bins:\n",
+     "            if False:  # MUTANT L9\n",
+     NEXTEST_SUITE, "LedgerTests",
+     "test_an_indexed_binary_missing_from_both_is_named",
+     "indexed binary held in archive"),
+    ("R1", NEXTEST_SCRIPT,
+     '    problems = [f"events file: {problem}" for problem in event_problems]\n',
+     "    problems = []  # MUTANT R1\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_event_problems_fail_the_run", "event problems carried over"),
+    ("R2", NEXTEST_SCRIPT,
+     "    if suite_failed:\n",
+     "    if False:  # MUTANT R2\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_a_failed_suite_is_named", "suite failure reported"),
+    ("R3", NEXTEST_SCRIPT,
+     "            problems.append(f\"event name does not qualify its binary: "
+     '{raw[:100]}")\n',
+     "            pass  # MUTANT R3\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_an_event_name_without_binary_is_named", "unqualified name reported"),
+    ("R4", NEXTEST_SCRIPT,
+     "            problems.append(f\"event for a test outside the rest selection: "
+     '{raw[:100]}")\n',
+     "            pass  # MUTANT R4\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_an_unknown_binary_is_named", "outside event reported"),
+    ("R5", NEXTEST_SCRIPT,
+     "            if len(owners) != 1:\n",
+     "            if False:  # MUTANT R5\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_ambiguous_attribution_is_named", "ambiguity reported"),
+    ("R6", NEXTEST_SCRIPT,
+     "            problems.append(f\"executed but never listed: {binary_id} {path}\")\n",
+     "            pass  # MUTANT R6\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_an_unlisted_execution_is_named", "unlisted execution reported"),
+    ("R7", NEXTEST_SCRIPT,
+     "            if all(state == \"ignored\" for state in states):\n",
+     "            if False:  # MUTANT R7\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_an_unlisted_ignored_event_passes", "ignored passthrough kept"),
+    ("R8", NEXTEST_SCRIPT,
+     "        if (binary_id, path) in seen:\n",
+     "        if False:  # MUTANT R8\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_aliased_execution_is_named_twice", "double attribution reported"),
+    ("R9", NEXTEST_SCRIPT,
+     "        if not partition_rows[key]:\n",
+     "        if False:  # MUTANT R9\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_a_missing_execution_is_named", "missing execution reported"),
+    ("R10", NEXTEST_SCRIPT,
+     "        if any(not ignored for ignored in by_binary[binary_id].values()):\n",
+     "        if False:  # MUTANT R10\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_a_binary_losing_every_event_is_named", "eventless binary reported"),
+    ("R11", NEXTEST_SCRIPT,
+     '            if any(state != "ignored" for state in states):\n',
+     "            if False:  # MUTANT R11\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_an_ignored_row_with_execution_is_named", "executed ignored reported"),
+    ("R12", NEXTEST_SCRIPT,
+     '        elif states != ["ok"]:\n',
+     "        elif False:  # MUTANT R12\n",
+     NEXTEST_SUITE, "RunEventTests",
+     "test_a_failed_outcome_is_named", "non-ok terminal reported"),
+]
 
 
-def raises(probe):
-    try:
-        probe()
-    except PART["PartitionError"]:
-        return True
-    return False
+def build_tree():
+    """A temp tree with the verifier scripts plus their suites."""
+    tree = Path(tempfile.mkdtemp(prefix="ci-mutation-sweep-"))
+    for rel in (PARTITION_SCRIPT, NEXTEST_SCRIPT, PARTITION_SUITE, NEXTEST_SUITE):
+        target = tree / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, target)
+    return tree
 
 
-def count_cases():
-    verify = PART["verify_summary"]
-    cases = []
-    cases.append(("C1", True, lambda: raises(
-        lambda: verify(ORACLE_MISSING, 2, 4))))
-    short = ORACLE_UNSELECTED_IGNORED.replace("3 filtered out", "1 filtered out")
-    cases.append(("C2", True, lambda: raises(
-        lambda: verify(short, 1, 4))))
-    extra = ORACLE_UNSELECTED_IGNORED.replace(
-        "running 1 test", "running 2 tests").replace(
-        "1 passed", "2 passed").replace("3 filtered out", "2 filtered out")
-    cases.append(("C4", True, lambda: raises(
-        lambda: verify(extra, 1, 4))))
-    cases.append(("P1", False, lambda: raises(
-        lambda: verify(ORACLE_SELECTED_IGNORED, 3, 4))))
-    cases.append(("P2", False, lambda: raises(
-        lambda: verify(ORACLE_UNSELECTED_IGNORED, 1, 4))))
-    return cases
-
-
-def ledger_cases():
-    compare = NEXT["compare_ledger"]
-    cases = []
-    dropped = dict(BASE_ROWS)
-    del dropped[("p11scope::alpha", "b::one")]
-    cases.append(("L1", True, lambda: bool(
-        compare(dict(BASE_ROWS), dropped))))
-    added = dict(BASE_ROWS)
-    added[("p11scope::alpha", "b::nine")] = False
-    cases.append(("L2", True, lambda: bool(
-        compare(dict(BASE_ROWS), added))))
-    flipped = dict(BASE_ROWS)
-    flipped[("p11scope::alpha", "b::two")] = False
-    cases.append(("L3", True, lambda: bool(
-        compare(dict(BASE_ROWS), flipped))))
-    binary_gone = {key: value for key, value in BASE_ROWS.items()
-                   if key[0] != "p11scope::alpha"}
-    cases.append(("L4", True, lambda: any(
-        "binary lost every test" in problem for problem in
-        compare(dict(BASE_ROWS), binary_gone))))
-    cases.append(("L5", True, lambda: any(
-        "in the archive" in problem for problem in
-        compare(dict(binary_gone), dict(binary_gone), dict(BASE_INDEX)))))
-    sharded = dict(BASE_ROWS)
-    sharded[("p11scope::artifact_contracts", "x")] = False
-    cases.append(("L6", True, lambda: any(
-        "sharded target" in problem for problem in
-        compare(dict(BASE_ROWS), sharded))))
-    return cases
-
-
-def run_cases():
-    verify = NEXT["verify_run"]
-    binaries = {key: list(value) for key, value in BASE_BINARIES.items()}
-    cases = []
-    one_gone = dict(BASE_OUTCOMES)
-    del one_gone["p11scope::alpha$b::one"]
-    cases.append(("R1", True, lambda: bool(
-        verify(dict(BASE_ROWS), one_gone, False, [], binaries))))
-    lib_gone = {"p11scope::alpha$b::one": ["ok"]}
-    cases.append(("R2", True, lambda: any(
-        "executed none" in problem for problem in
-        verify(dict(BASE_ROWS), lib_gone, False, [], binaries))))
-    unlisted = dict(BASE_OUTCOMES)
-    unlisted["p11scope::alpha$zzz"] = ["ok"]
-    cases.append(("R3", True, lambda: bool(
-        verify(dict(BASE_ROWS), unlisted, False, [], binaries))))
-    failed = dict(BASE_OUTCOMES)
-    failed["p11scope::alpha$b::one"] = ["failed"]
-    cases.append(("R4", True, lambda: bool(
-        verify(dict(BASE_ROWS), failed, False, [], binaries))))
-    double = dict(BASE_OUTCOMES)
-    double["p11scope::alpha$b::one"] = ["ok", "ok"]
-    cases.append(("R7", True, lambda: bool(
-        verify(dict(BASE_ROWS), double, False, [], binaries))))
-    aliased = {("p11scope", "dupe"): [("p11scope", "lib")],
-               ("p11scope", "other"): [("p11scope", "lib")]}
-    rows = {("p11scope", "a::one"): False}
-    events = {"p11scope::dupe$a::one": ["ok"], "p11scope::other$a::one": ["ok"]}
-    cases.append(("R8", True, lambda: any(
-        "executed twice" in problem for problem in
-        verify(rows, events, False, [], aliased))))
-    cases.append(("P3", False, lambda: bool(
-        verify(dict(BASE_ROWS), dict(BASE_OUTCOMES), False, [], binaries))))
-    ignored_only = {("p11scope", "a::one"): False,
-                    ("p11scope::alpha", "b::one"): True,
-                    ("p11scope::alpha", "b::two"): True}
-    lib_only = {"p11scope::p11scope$a::one": ["ok"]}
-    cases.append(("P4", False, lambda: bool(
-        verify(ignored_only, lib_only, False, [], binaries))))
-    exact = dict(BASE_OUTCOMES)
-    exact["p11scope::alpha$b::two"] = ["ignored"]
-    cases.append(("P5", False, lambda: bool(
-        verify(dict(BASE_ROWS), exact, False, [], binaries))))
-    return cases
+def run_class(tree, suite, classname):
+    """(returncode, output) running one suite class in the tree."""
+    completed = subprocess.run(
+        [sys.executable, "-I", str(tree / suite), classname],
+        cwd=tree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace",
+    )
+    return completed.returncode, completed.stdout
 
 
 def main():
-    killable = []
-    passable = []
-    for case in count_cases() + ledger_cases() + run_cases():
-        name, must_kill, probe = case
+    tree = build_tree()
+    try:
+        return sweep(tree)
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
+
+
+def sweep(tree):
+    baseline = [
+        (PARTITION_SUITE, "VerifySummaryOracleTests"),
+        (NEXTEST_SUITE, "LedgerTests"),
+        (NEXTEST_SUITE, "RunEventTests"),
+    ]
+    for suite, classname in baseline:
+        status, output = run_class(tree, suite, classname)
+        if status != 0:
+            print(f"baseline {classname} is red on unmutated code:\n{output}",
+                  flush=True)
+            return 1
+        print(f"baseline {classname}: green", flush=True)
+    killed = 0
+    for site, script, anchor, replacement, suite, classname, killer, guard in MUTANTS:
+        path = tree / script
+        text = path.read_text(encoding="utf-8")
+        if text.count(anchor) != 1:
+            print(f"{site} {script}: anchor not unique "
+                  f"({text.count(anchor)} hits) for {guard}: ERROR", flush=True)
+            return 1
+        path.write_text(text.replace(anchor, replacement, 1), encoding="utf-8")
         try:
-            refused = probe()
-        except (PART["PartitionError"], NEXT["NextestPartitionError"]) as error:
-            refused, detail = True, f" raised {error}"
+            ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError as error:
+            print(f"{site} {script}: mutant breaks syntax ({error}): ERROR",
+                  flush=True)
+            return 1
+        status, output = run_class(tree, suite, classname)
+        fired = f"{killer} (" in output or f": {killer}\n" in output
+        if status != 0 and fired:
+            print(f"{site} {guard}: killed by {killer} ok", flush=True)
+            killed += 1
+        elif status != 0:
+            print(f"{site} {guard}: red but {killer} did not fire: SURVIVED",
+                  flush=True)
         else:
-            detail = ""
-        ok = refused == must_kill
-        want = "MUST-KILL" if must_kill else "MUST-PASS"
-        got = "killed" if refused else "passed"
-        print(f"{name} {want}: {got}{detail} {'ok' if ok else 'UNEXPECTED'}",
-              flush=True)
-        (killable if must_kill else passable).append(ok)
-    killed = sum(1 for ok in killable if ok)
-    print(f"killed {killed}/{len(killable)}", flush=True)
-    return 0 if killed == len(killable) and all(passable) else 1
+            print(f"{site} {guard}: suite green: SURVIVED", flush=True)
+        shutil.copyfile(ROOT / script, path)
+    print(f"killed {killed}/{len(MUTANTS)}", flush=True)
+    return 0 if killed == len(MUTANTS) else 1
 
 
 if __name__ == "__main__":

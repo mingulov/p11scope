@@ -527,7 +527,8 @@ fn learn_live_ignore_mark_counts_once_and_rechecks_the_race() {
     // Healthy twin: a fresh negative is marked once and cached.
     let file = std::fs::File::open(&path).unwrap();
     let generation = super::file_generation(&file).unwrap();
-    ctx.note_negative(generation, &file);
+    let outcome = ctx.mark_ignored_for(generation, &file);
+    ctx.note_negative(generation, outcome, super::SendWindow::Live);
     assert_eq!(ctx.ignore_marks, 1, "the first mark counts once");
     assert!(
         !ctx.cache.needs_check(generation),
@@ -553,12 +554,17 @@ fn learn_live_ignore_mark_counts_once_and_rechecks_the_race() {
     let file2 = std::fs::File::open(&path2).unwrap();
     let stale = super::file_generation(&file2).unwrap();
     std::fs::write(&path2, b"not elf either, but longer now").unwrap();
-    ctx.note_negative(stale, &file2);
+    let outcome = ctx.mark_ignored_for(stale, &file2);
+    ctx.note_negative(stale, outcome, super::SendWindow::Live);
     assert!(
         ctx.cache.needs_check(stale),
         "a raced file is never cached negative"
     );
     assert_eq!(ctx.ignore_marks, 1, "a raced mark is removed, not counted");
+    assert_eq!(
+        ctx.stats.unreadable, 1,
+        "the raced negative strikes toward the torn-read gap"
+    );
     let fresh = super::file_generation(&file2).unwrap();
     assert_ne!(
         (fresh.2, fresh.3, fresh.4),

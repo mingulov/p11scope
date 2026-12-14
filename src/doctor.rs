@@ -1641,12 +1641,13 @@ fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
             ) {
                 return Err("executable identity mismatch");
             }
-            // Found exports are sound positives from real bytes.
-            // `read_export_facts` proves small files whole and large
-            // files from ranged tables in bounded passes, so `Ok` is
-            // always a complete proof: empty skips a non-provider,
-            // non-empty counts one. Only `Err` is unreadable (doubt) —
-            // a large provider is never refused for its size.
+            // Found exports are hash-resolved positives, and a miss
+            // cleared only over agreeing views. `read_export_facts`
+            // proves small files whole and large files from ranged
+            // tables in bounded passes, so `Ok` is always a complete
+            // proof: empty skips a non-provider, non-empty counts one.
+            // Only `Err` is unreadable (doubt) — a large provider is
+            // never refused for its size.
             let (_, exports, _) = p11scope_manifest::elf::read_export_facts(&file, &wanted)
                 .map_err(|_| "executable identity unreadable")?;
             if !exports.is_empty() {

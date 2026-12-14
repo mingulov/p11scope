@@ -387,9 +387,10 @@ pub fn inspect_file_with_reader_exporting(
 /// the inspected proof plus whether its exports answer is
 /// authoritative. Files past the retention are proven from their
 /// leading prefix with an unavailable identity (a prefix digest is
-/// not the file's identity); found exports stay sound positives
-/// from real bytes, but a miss under `exports_authoritative == false`
-/// is unproven, never a negative. The authoritative flag folds the
+/// not the file's identity); under `exports_authoritative == true`
+/// a miss is certain and every found export resolves through a
+/// present hash form, while under `false` both are unproven, never
+/// a negative or a positive. The authoritative flag folds the
 /// exports witness fault in: a faulted walk is partial even over
 /// whole bytes.
 #[cfg(feature = "identify")]
@@ -616,9 +617,9 @@ pub fn inspect_file_with_reader_bounded(
             // them. Past the retention the parser may simply be
             // missing tables, so the scattered pass gets its chance:
             // when it examines the file its verdict and gap replace
-            // the prefix refusal (found exports are sound positives
-            // that a refusal must not drop); only when both refuse
-            // do both reasons join the refusal.
+            // the prefix refusal (the scattered verdict carries its
+            // own exports; a refusal must not drop them); only when
+            // both refuse do both reasons join the refusal.
             if complete {
                 return Err(prefix_reason);
             }

@@ -836,3 +836,77 @@ fn learn_oversized_mount_table_owes_uncovered() {
         "the parsed prefix marks, the unseen remainder owes exactly the table gap"
     );
 }
+/// A negative whose ignore mark races a rewrite strikes like every
+/// other unsettled path: two `Changed` outcomes retry silently, the
+/// third files the churn's one torn-read gap, and the generation is
+/// never cached decided. Settled outcomes (`Marked`, `Refused`)
+/// still cache the negative with no strike.
+#[test]
+fn learn_negative_mark_race_strikes_then_files_its_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let churn = dir.path().join("churn");
+    std::fs::write(&churn, b"negative fixture").unwrap();
+    let (tx, rx) = std::sync::mpsc::sync_channel::<super::LearnMsg>(16);
+    let state = std::sync::Arc::new(super::LearnShutdownState::default());
+    let null = std::fs::File::open("/dev/null").unwrap();
+    let mut ctx = super::DrainCtx {
+        group: std::os::unix::io::AsRawFd::as_raw_fd(&null),
+        tx: &tx,
+        state: &state,
+        self_pid: std::process::id(),
+        fionread_unit: super::FANOTIFY_META_LEN,
+        fionread_exact: true,
+        cache: super::LearnCache::new(),
+        stats: super::DrainStats::default(),
+        ignore_marks: 0,
+        marked_this_period: std::collections::HashSet::new(),
+    };
+    let generation = super::file_generation(&std::fs::File::open(&churn).unwrap()).unwrap();
+    for strike in 1..=3u64 {
+        ctx.note_negative(
+            generation,
+            super::IgnoreMarkOutcome::Changed,
+            super::SendWindow::Live,
+        );
+        assert_eq!(
+            ctx.stats.unreadable, strike,
+            "every raced negative strikes"
+        );
+        assert!(
+            ctx.cache.needs_check(generation),
+            "a raced negative is never cached"
+        );
+    }
+    assert!(
+        matches!(
+            rx.try_recv(),
+            Ok(super::LearnMsg::ProofGap { reason })
+                if reason == p11scope_manifest::identity::ProofGapReason::Refused
+        ),
+        "the third strike files the torn-read gap"
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "the churn files its gap exactly once"
+    );
+    // Controls: settled outcomes cache the negative and strike nothing.
+    let settled = dir.path().join("settled");
+    std::fs::write(&settled, b"settled fixture").unwrap();
+    let generation = super::file_generation(&std::fs::File::open(&settled).unwrap()).unwrap();
+    ctx.note_negative(
+        generation,
+        super::IgnoreMarkOutcome::Marked,
+        super::SendWindow::Live,
+    );
+    ctx.note_negative(
+        generation,
+        super::IgnoreMarkOutcome::Refused,
+        super::SendWindow::Live,
+    );
+    assert_eq!(
+        ctx.cache.decided_provider(generation),
+        Some(false),
+        "settled negatives cache the miss"
+    );
+    assert_eq!(ctx.stats.unreadable, 3, "settled negatives strike nothing");
+}

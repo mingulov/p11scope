@@ -2645,13 +2645,19 @@ impl DrainCtx<'_> {
     /// Records a certain negative: cached in user space, and filtered
     /// in the kernel while the ignore-mark budget lasts. A file that
     /// moved under its proof is neither cached nor left marked: its
-    /// next open re-proves the new content.
-    fn note_negative(&mut self, generation: FileGeneration, file: &std::fs::File) {
-        match self.mark_ignored_for(generation, file) {
+    /// next open re-proves the new content, and the churn strikes
+    /// toward the torn-read gap like every other unsettled path.
+    fn note_negative(
+        &mut self,
+        generation: FileGeneration,
+        outcome: IgnoreMarkOutcome,
+        window: SendWindow,
+    ) {
+        match outcome {
             IgnoreMarkOutcome::Marked | IgnoreMarkOutcome::Refused => {
                 self.cache.note_decided(generation, false);
             }
-            IgnoreMarkOutcome::Changed => {}
+            IgnoreMarkOutcome::Changed => self.note_unsettled(generation, window),
         }
     }
 
@@ -2866,7 +2872,8 @@ impl DrainCtx<'_> {
         let (loader_exe, loader_unknown_reason) = match proved {
             Ok(Some(loader)) => loader,
             Ok(None) => {
-                self.note_negative(generation, &file);
+                let outcome = self.mark_ignored_for(generation, &file);
+                self.note_negative(generation, outcome, window);
                 return true;
             }
             Err(reason) => {

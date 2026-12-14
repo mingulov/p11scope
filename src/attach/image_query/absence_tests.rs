@@ -748,6 +748,21 @@ fn absence_seal_refuses_move_and_replace_during_confirmation_live_maps() {
     assert_eq!(source.confirms, 2, "old candidate plus moved mapping");
 }
 
+/// A main-bracket query raised: the attempt stops at its closing
+/// audit and the whole seal reruns with a fresh enumeration.
+#[test]
+fn a_raising_main_query_retries_the_absence_seal() {
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let mut source = absence_script();
+    source.script.images = VecDeque::from(vec![image; 6]);
+    source.script.query_raised = VecDeque::from([false, true, false, false, false, false]);
+    assert!(prove_absence_with(&mut source, domain(), 3, 4).is_ok());
+    assert_eq!(source.script.audits, 5, "the raised attempt is retried");
+}
+
 /// N14's verify query raised: the verified epochs predate the raise,
 /// so the whole attempt reruns with a fresh enumeration instead of
 /// sealing the pre-raise fault value.

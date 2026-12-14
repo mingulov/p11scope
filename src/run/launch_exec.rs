@@ -199,10 +199,14 @@ pub(super) fn is_elf_launch(launch_file: &File) -> bool {
     }
     let class = header[4];
     let machine = u16::from_le_bytes([header[18], header[19]]);
+    // EXPERIMENTAL aarch64: EM_AARCH64 is accepted by the aarch64 build only.
+    let machine_ok = machine == 3
+        || machine == 62
+        || (cfg!(target_arch = "aarch64") && machine == 183);
     header.starts_with(b"\x7fELF")
         && (class == 1 || class == 2)
         && header[5] == 1
-        && (machine == 3 || machine == 62)
+        && machine_ok
 }
 
 /// The launch-file checks: a regular executable file, and either ELF

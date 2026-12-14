@@ -1711,6 +1711,10 @@ impl Engine {
         match (header[4], little_u16(&header[18..20])) {
             (1, 3) => Ok(LinuxLayout::Ilp32),
             (2, 62) => Ok(LinuxLayout::Lp64),
+            // EXPERIMENTAL aarch64: EM_AARCH64 is the native LP64 layout. The
+            // x86-64 build keeps refusing it so its behaviour is unchanged.
+            #[cfg(target_arch = "aarch64")]
+            (2, 183) => Ok(LinuxLayout::Lp64),
             _ => Err(ExactReadRefusal::Unreadable),
         }
     }

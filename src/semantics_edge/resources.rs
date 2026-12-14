@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex};
 
 // Compiler host metadata is validated by build.rs; target ABI is a separate
 // guard. Both supported x86-64 Linux libc targets use this alloc layout.
+// EXPERIMENTAL aarch64: the assert block below is verified by the compiler on
+// the aarch64 host; this port is not a released/qualified target yet.
 #[cfg(not(all(
     target_os = "linux",
-    target_arch = "x86_64",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
     target_pointer_width = "64",
     any(target_env = "gnu", target_env = "musl")
 )))]

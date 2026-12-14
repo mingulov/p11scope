@@ -1530,21 +1530,35 @@ pub(super) fn read_bounded_interpreter(
 ) -> std::result::Result<(Option<PathBuf>, ElfAbi), String> {
     let mut ident = [0u8; 16];
     read_exact_at(file, &mut ident, 0)?;
-    let (abi, header_bytes, program_bytes, machine) = match ident[4] {
-        1 => (ElfAbi::Ilp32, 52, 32, 3),
-        2 => (ElfAbi::Lp64, 64, 56, 62),
+    let (abi, header_bytes, program_bytes) = match ident[4] {
+        1 => (ElfAbi::Ilp32, 52, 32),
+        2 => (ElfAbi::Lp64, 64, 56),
         _ => return Err("retained executable has an unsupported ELF class".into()),
     };
     let mut header = vec![0u8; header_bytes];
     read_exact_at(file, &mut header, 0)?;
+    let machine = little_u16(&header[18..20]);
+    let machine_ok = match (abi, machine) {
+        (ElfAbi::Ilp32, 3) => true,
+        (ElfAbi::Lp64, 62) => true,
+        // EXPERIMENTAL aarch64: EM_AARCH64 is LP64. The x86-64 build keeps
+        // refusing it so its behaviour is unchanged.
+        #[cfg(target_arch = "aarch64")]
+        (ElfAbi::Lp64, 183) => true,
+        _ => false,
+    };
     if &header[..4] != b"\x7fELF"
         || header[5] != 1
         || header[6] != 1
         || !matches!(little_u16(&header[16..18]), 2 | 3)
-        || little_u16(&header[18..20]) != machine
+        || !machine_ok
         || little_u32(&header[20..24]) != 1
     {
-        return Err("retained executable is not a supported conventional x86 ELF".into());
+        return Err(if cfg!(target_arch = "aarch64") {
+            "retained executable is not a supported conventional x86-64/AArch64 ELF".into()
+        } else {
+            "retained executable is not a supported conventional x86 ELF".into()
+        });
     }
     let (table_offset, ehsize_at, phentsize_at, phnum_at) = match abi {
         ElfAbi::Lp64 => (little_u64(&header[32..40]), 52, 54, 56),

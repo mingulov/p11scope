@@ -749,6 +749,10 @@ pub fn classified_object(data: &[u8]) -> Result<(object::File<'_>, ElfAbi), Stri
     let abi = match (object.is_64(), object.architecture()) {
         (true, Architecture::X86_64) => ElfAbi::Lp64,
         (false, Architecture::I386) => ElfAbi::Ilp32,
+        // EXPERIMENTAL aarch64: AArch64 Linux is LP64, the only layout the
+        // aarch64 build observes. x86-64 builds keep refusing it.
+        #[cfg(target_arch = "aarch64")]
+        (true, Architecture::Aarch64) => ElfAbi::Lp64,
         _ => {
             return Err(format!(
                 "not a conventional x86 Linux ELF object (class {}, architecture {:?}); \
@@ -1401,6 +1405,9 @@ fn eh_frame_hdr_starts(object: &object::File<'_>, section_address: u64, data: &[
     let address_size = match object.architecture() {
         Architecture::X86_64 => 8,
         Architecture::I386 => 4,
+        // EXPERIMENTAL aarch64: pointers in .eh_frame_hdr are 8 bytes.
+        #[cfg(target_arch = "aarch64")]
+        Architecture::Aarch64 => 8,
         _ => return starts,
     };
     let mut pos = 4usize;

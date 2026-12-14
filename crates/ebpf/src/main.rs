@@ -576,14 +576,31 @@ fn bump_evidence(index: u32) {
     }
 }
 
+// EXPERIMENTAL aarch64: AArch64 Linux has no code-segment selector, so the
+// native LP64 layout is declared instead of read. AArch32 compat is out of
+// scope and is never attached by this build. The x86-64 path is unchanged.
+#[cfg(bpf_target_arch = "x86_64")]
 #[inline(always)]
 fn probe_layout(ctx: &ProbeContext) -> Option<LinuxLayout> {
     target_layout_from_cs(unsafe { (*ctx.regs).cs as u64 })
 }
 
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn probe_layout(_ctx: &ProbeContext) -> Option<LinuxLayout> {
+    Some(LinuxLayout::Lp64)
+}
+
+#[cfg(bpf_target_arch = "x86_64")]
 #[inline(always)]
 fn ret_probe_layout(ctx: &RetProbeContext) -> Option<LinuxLayout> {
     target_layout_from_cs(unsafe { (*ctx.regs).cs as u64 })
+}
+
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn ret_probe_layout(_ctx: &RetProbeContext) -> Option<LinuxLayout> {
+    Some(LinuxLayout::Lp64)
 }
 
 #[inline(always)]
@@ -1966,8 +1983,13 @@ fn loader_runtime_ip(ctx: &ProbeContext) -> u64 {
     if helper_ip != 0 {
         helper_ip
     } else {
-        // Linux x86-64 uprobe pt_regs contains the adjusted runtime IP.
-        unsafe { (*ctx.regs).rip as u64 }
+        // Linux uprobe pt_regs contains the adjusted runtime IP: x86-64
+        // keeps `rip`, aarch64 uses `pc`.
+        #[cfg(bpf_target_arch = "x86_64")]
+        let ip = unsafe { (*ctx.regs).rip as u64 };
+        #[cfg(bpf_target_arch = "aarch64")]
+        let ip = unsafe { (*ctx.regs).pc as u64 };
+        ip
     }
 }
 
@@ -2872,16 +2894,36 @@ fn walk_template_impl<const IS_ILP32: bool>(
     0
 }
 
+// EXPERIMENTAL aarch64: `sp` replaces `rsp`; the arg-7 stack slot has no
+// aarch64 analogue (the eighth argument is in x7), so the object result
+// path below deliberately passes a sentinel that makes the address read
+// fail conservatively instead of inventing a pointer.
+#[inline(always)]
+fn entry_stack_pointer(ctx: &ProbeContext) -> u64 {
+    #[cfg(bpf_target_arch = "x86_64")]
+    {
+        unsafe { (*ctx.regs).rsp as u64 }
+    }
+    #[cfg(bpf_target_arch = "aarch64")]
+    {
+        let _ = ctx;
+        0
+    }
+}
+
 // Always inlined: a 16-byte `Result` return must never cross a BPF
 // subprogram boundary (the 7.4 verifier rejects the caller-stack
 // out-pointer in R2). The `subprog_return_shape` test enforces this.
 #[inline(always)]
 fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()> {
+    #[cfg(bpf_target_arch = "x86_64")]
     if layout == LinuxLayout::Ilp32 {
         let rsp = unsafe { (*ctx.regs).rsp as u64 };
         let value = p11_read_ia32_arg(rsp, index as u32);
         return (value <= u32::MAX as u64).then_some(value).ok_or(());
     }
+    #[cfg(bpf_target_arch = "aarch64")]
+    let _ = layout;
     match index {
         // Keep every register index a compile-time constant. A dynamic
         // `ctx.arg(index)` becomes variable pointer arithmetic on pt_regs,
@@ -2892,11 +2934,18 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
         3 => ctx.arg::<u64>(3).ok_or(()),
         4 => ctx.arg::<u64>(4).ok_or(()),
         5 => ctx.arg::<u64>(5).ok_or(()),
+        // x86-64 SysV passes argument 7 on the stack at entry SP+8.
+        #[cfg(bpf_target_arch = "x86_64")]
         6 => {
             let rsp = unsafe { (*ctx.regs).rsp as u64 };
             let address = target_stack_arg_address(rsp, index, layout).ok_or(())?;
             read_word(address, layout)
         }
+        // EXPERIMENTAL aarch64: arguments 7 and 8 are x6 and x7.
+        #[cfg(bpf_target_arch = "aarch64")]
+        6 => ctx.arg::<u64>(6).ok_or(()),
+        #[cfg(bpf_target_arch = "aarch64")]
+        7 => ctx.arg::<u64>(7).ok_or(()),
         _ => Err(()),
     }
 }
@@ -3953,7 +4002,11 @@ fn record_aggregate_start(key: &StartKey) {
 #[cfg(not(feature = "inventory-only"))]
 #[inline(always)]
 fn entry_ip(ctx: &ProbeContext, layout: LinuxLayout) -> u64 {
-    normalize_target_word(unsafe { (*ctx.regs).rip as u64 }, layout)
+    #[cfg(bpf_target_arch = "x86_64")]
+    let ip = unsafe { (*ctx.regs).rip as u64 };
+    #[cfg(bpf_target_arch = "aarch64")]
+    let ip = unsafe { (*ctx.regs).pc as u64 };
+    normalize_target_word(ip, layout)
 }
 
 #[cfg(not(feature = "inventory-only"))]

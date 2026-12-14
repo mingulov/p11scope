@@ -493,12 +493,31 @@ def self_test():
                 "canary: live inclusion %s (%s:%d) classified test=%s"
                 " want %s" % (what, rel, ln, got_test, want_test))
     # A seed-directory file stays test even when a production file also
-    # declares it (seeds are exempt from production inclusion winning).
-    seed_files = {"src/prod.rs": [], "tests/dual.rs": []}
-    seed_decls = {"src/prod.rs": [("tests/dual.rs", False, True)]}
-    if "tests/dual.rs" not in _close_test_files(
-            seed_files, seed_decls, {"tests/dual.rs"}):
+    # declares it (seeds are exempt from production inclusion winning),
+    # and its own included child inherits test context through it.
+    seed_files = {"src/prod.rs": [], "tests/dual.rs": [],
+                  "tests/dual_child.rs": []}
+    seed_decls = {"src/prod.rs": [("tests/dual.rs", False, True)],
+                  "tests/dual.rs": [("tests/dual_child.rs", False, True)]}
+    seed_closed = _close_test_files(
+        seed_files, seed_decls, {"tests/dual.rs"})
+    if "tests/dual.rs" not in seed_closed \
+            or "tests/dual_child.rs" not in seed_closed:
         failures.append("canary: seed exemption from prod inclusion lost")
+    # Fixed-edge decision (exact records): a #[test] line above a mod
+    # declaration never makes it fixed; an exact #[cfg(test)] line or
+    # sitting inside a proven region does.
+    for fake_lines, idx, fake_regions, want_fixed in [
+            (["#[test]", "mod thing;"], 1, [], False),
+            (["#[cfg(test)]", "mod thing;"], 1, [], True),
+            (["mod thing;"], 0, [(1, 3)], True),
+            (["mod thing;"], 0, [], False)]:
+        got_fixed = _fixed_edge(
+            fake_lines, _strip_lines(fake_lines), idx, fake_regions)
+        if got_fixed != want_fixed:
+            failures.append(
+                "canary: fixed edge for %r classified %s want %s"
+                % (fake_lines, got_fixed, want_fixed))
     # Synthetic depth-2 inclusion graph, child keyed before its parent:
     # the closure must be order-independent, reach depth 2+, and let a
     # production inclusion win over a test inclusion of the same file.
@@ -865,6 +884,14 @@ def _is_test_gated(lines, stripped, idx, allow_test_attr=False):
     return _gate_kind(lines, stripped, idx, allow_test_attr) is not None
 
 
+def _fixed_edge(lines, stripped, idx, file_regions):
+    """A mod declaration at `idx` is a fixed test edge only via an
+    exact #[cfg(test)] line above it (#[test] never counts for a
+    declaration) or by sitting inside a proven local test region."""
+    return _is_test_gated(lines, stripped, idx, False) \
+        or _in_regions(file_regions, idx + 1)
+
+
 def _path_attr_value(lines, stripped, idx):
     """The #[path = "..."] value above 0-indexed `idx`, or None. Only
     a stripped line starting #[path counts, so path text inside a
@@ -1016,8 +1043,7 @@ def _compute_test_context():
                     next((c for c in cands if c in all_lines), cands[0]))
             if tgt not in all_lines:
                 continue
-            fixed = _is_test_gated(lines, stripped, idx, False) \
-                or _in_regions(regions[rel], idx + 1)
+            fixed = _fixed_edge(lines, stripped, idx, regions[rel])
             out.append((tgt, fixed, not fixed))
         return out
 

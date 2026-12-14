@@ -69,11 +69,18 @@ Each machine-block row carries one token:
 - `test-only` (T): test code not calling ported API (fixtures, asserts,
   census, strings); no action.
 - `donor-def`: ported donor implementation (manifest identity, viewfs
-  opens/gate/retry, process retry items). Outside the donor file
-  itself the scanner requires the row's enclosing item to be a ported
-  donor item (see `PORTED_DONOR_ITEMS` in `tests/scan_safe_open.py`);
-  staying mechanisms (fd_path, filesystem_at, target-root helpers)
-  carry their real-owner token instead.
+  opens/gate/retry, process retry items). In every donor file —
+  including the mixed manifest donor, modelled per item — the scanner
+  requires the row's enclosing item to be a ported donor item (see
+  `PORTED_DONOR_ITEMS` in `tests/scan_safe_open.py`); an unresolvable
+  enclosing item refuses. Staying mechanisms (fd_path, filesystem_at,
+  target-root helpers, `identify`, the `inspect_file*` composition,
+  self-mapping helpers) carry their real-owner token instead.
+  Production-only tokens (`port-caller`, `different-shape`, `adopt`,
+  `donor-def`) in test context and test-only tokens (`test-caller`,
+  `test-only`, `donor-test`, `test-name`) in production context are
+  likewise red: dispositions are anchored by enclosing item, never by
+  line text alone.
 - `donor-test`: the donors' own tests.
 - `procfs`: `/proc` opening/reading staying for the procfs lane
   (census, maps/mem/exe/mountinfo, task dirs, retained opens, metered
@@ -94,7 +101,8 @@ Each machine-block row carries one token:
 - `discovery`: discovery-tier stays (retained witnesses, unbound exe
   probe, member-stop fallback, same-root/prearm path building).
 - `orchestration-stays`: `open_mapped`/`open_mapped_fallback` bodies
-  (adopt heldfile mechanisms internally at the switchover).
+  and the target-root identity/display helpers (adopt heldfile
+  mechanisms internally at the switchover).
 - `local-scan-fn`: scan's own `open_object_with_map_files_fallback`
   (never the manifest fn).
 - `receipt-fixture`: generated-evidence corpus strings (incl. the local
@@ -206,7 +214,7 @@ crates/manifest/src/identity.rs:1426 [comment]
 crates/manifest/src/identity.rs:1430 [donor-test]
 crates/manifest/src/identity.rs:1433 [donor-test]
 crates/manifest/src/identity.rs:1481 [donor-test]
-crates/manifest/src/identity.rs:166 [donor-def]
+crates/manifest/src/identity.rs:166 [identity]
 crates/manifest/src/identity.rs:230 [donor-def]
 crates/manifest/src/identity.rs:231 [donor-def]
 crates/manifest/src/identity.rs:237 [donor-def]
@@ -216,14 +224,14 @@ crates/manifest/src/identity.rs:246 [donor-def]
 crates/manifest/src/identity.rs:251 [donor-def]
 crates/manifest/src/identity.rs:259 [donor-def]
 crates/manifest/src/identity.rs:260 [donor-def]
-crates/manifest/src/identity.rs:267 [donor-def]
-crates/manifest/src/identity.rs:268 [donor-def]
-crates/manifest/src/identity.rs:273 [donor-def]
-crates/manifest/src/identity.rs:277 [donor-def]
-crates/manifest/src/identity.rs:283 [donor-def]
-crates/manifest/src/identity.rs:297 [donor-def]
-crates/manifest/src/identity.rs:301 [donor-def]
-crates/manifest/src/identity.rs:308 [donor-def]
+crates/manifest/src/identity.rs:267 [different-shape]
+crates/manifest/src/identity.rs:268 [different-shape]
+crates/manifest/src/identity.rs:273 [different-shape]
+crates/manifest/src/identity.rs:277 [different-shape]
+crates/manifest/src/identity.rs:283 [different-shape]
+crates/manifest/src/identity.rs:297 [different-shape]
+crates/manifest/src/identity.rs:301 [different-shape]
+crates/manifest/src/identity.rs:308 [different-shape]
 crates/manifest/src/identity.rs:349 [donor-def]
 crates/manifest/src/identity.rs:351 [donor-def]
 crates/manifest/src/identity.rs:359 [donor-def]
@@ -231,16 +239,16 @@ crates/manifest/src/identity.rs:408 [donor-def]
 crates/manifest/src/identity.rs:449 [donor-def]
 crates/manifest/src/identity.rs:465 [donor-def]
 crates/manifest/src/identity.rs:468 [donor-def]
-crates/manifest/src/identity.rs:500 [donor-def]
-crates/manifest/src/identity.rs:521 [donor-def]
-crates/manifest/src/identity.rs:576 [donor-def]
-crates/manifest/src/identity.rs:625 [donor-def]
-crates/manifest/src/identity.rs:637 [donor-def]
-crates/manifest/src/identity.rs:695 [donor-def]
-crates/manifest/src/identity.rs:72 [donor-def]
-crates/manifest/src/identity.rs:73 [donor-def]
-crates/manifest/src/identity.rs:738 [donor-def]
-crates/manifest/src/identity.rs:761 [donor-def]
+crates/manifest/src/identity.rs:500 [identity]
+crates/manifest/src/identity.rs:521 [identity]
+crates/manifest/src/identity.rs:576 [identity]
+crates/manifest/src/identity.rs:625 [identity]
+crates/manifest/src/identity.rs:637 [identity]
+crates/manifest/src/identity.rs:695 [identity]
+crates/manifest/src/identity.rs:72 [different-shape]
+crates/manifest/src/identity.rs:73 [different-shape]
+crates/manifest/src/identity.rs:738 [identity]
+crates/manifest/src/identity.rs:761 [identity]
 crates/manifest/src/identity.rs:845 [donor-test]
 crates/manifest/src/identity.rs:846 [donor-test]
 crates/manifest/src/identity.rs:850 [donor-test]
@@ -452,8 +460,8 @@ src/discovery/identity.rs:15519 [test-only]
 src/discovery/identity.rs:1852 [test-caller]
 src/discovery/identity.rs:1902 [test-only]
 src/discovery/identity.rs:1906 [test-only]
-src/discovery/identity.rs:19888 [different-shape]
-src/discovery/identity.rs:19944 [different-shape]
+src/discovery/identity.rs:19888 [test-caller]
+src/discovery/identity.rs:19944 [test-caller]
 src/discovery/identity.rs:19952 [test-caller]
 src/discovery/identity.rs:20051 [test-only]
 src/discovery/identity.rs:20571 [test-only]
@@ -541,7 +549,7 @@ src/discovery/identity/file_proofs_open.rs:30 [port-caller]
 src/discovery/identity/file_proofs_open.rs:46 [no-change]
 src/discovery/identity/manifest_pin.rs:169 [port-caller]
 src/discovery/identity/manifest_pin.rs:98 [string-ref]
-src/discovery/identity/manifest_pin_read.rs:141 [test-caller]
+src/discovery/identity/manifest_pin_read.rs:141 [different-shape]
 src/discovery/identity/manifest_pin_read.rs:309 [different-shape]
 src/discovery/identity/pins_views.rs:52 [attach-path]
 src/discovery/identity/prearm_pin.rs:285 [discovery]
@@ -551,7 +559,7 @@ src/discovery/identity/scanned_bind.rs:198 [comment]
 src/discovery/identity/scanned_bind.rs:523 [port-caller]
 src/discovery/identity/scanned_bind_modules.rs:768 [port-caller]
 src/discovery/identity/scanned_bind_modules.rs:776 [no-change]
-src/discovery/identity/scanned_bind_modules.rs:882 [test-caller]
+src/discovery/identity/scanned_bind_modules.rs:882 [different-shape]
 src/discovery/inventory_coordinator.rs:14369 [test-only]
 src/discovery/inventory_coordinator.rs:14457 [test-only]
 src/discovery/inventory_coordinator.rs:14499 [test-only]
@@ -647,12 +655,14 @@ src/discovery/sweep_attribution_tests.rs:4359 [test-caller]
 src/discovery/sweep_attribution_tests.rs:4655 [test-caller]
 src/discovery/sweep_attribution_tests.rs:4930 [test-caller]
 src/discovery/sweep_attribution_tests.rs:5573 [test-caller]
+src/discovery/sweep_attribution_tests.rs:6136 [test-only]
 src/discovery/sweep_attribution_tests.rs:6554 [test-caller]
 src/discovery/sweep_attribution_tests.rs:7010 [test-only]
 src/discovery/sweep_attribution_tests.rs:7013 [test-only]
 src/discovery/sweep_attribution_tests.rs:7049 [test-only]
 src/discovery/sweep_attribution_tests.rs:7081 [test-only]
 src/discovery/sweep_attribution_tests.rs:7138 [test-only]
+src/discovery/sweep_attribution_tests.rs:7486 [test-only]
 src/discovery/sweep_attribution_tests.rs:7718 [test-caller]
 src/discovery/unbound_exe.rs:506 [comment]
 src/discovery/unbound_exe.rs:98 [discovery]
@@ -910,6 +920,11 @@ src/process/view_filesystem.rs:1197 [comment]
 src/process/view_filesystem.rs:1217 [donor-def]
 src/process/view_filesystem.rs:1218 [comment]
 src/process/view_filesystem.rs:1225 [donor-def]
+src/process/view_filesystem.rs:1247 [test-caller]
+src/process/view_filesystem.rs:1248 [test-caller]
+src/process/view_filesystem.rs:1249 [test-caller]
+src/process/view_filesystem.rs:1250 [test-caller]
+src/process/view_filesystem.rs:1255 [test-caller]
 src/process/view_filesystem.rs:1293 [donor-test]
 src/process/view_filesystem.rs:1302 [donor-test]
 src/process/view_filesystem.rs:1309 [donor-test]
@@ -958,8 +973,10 @@ src/process/view_filesystem.rs:464 [identity]
 src/process/view_filesystem.rs:473 [identity]
 src/process/view_filesystem.rs:474 [identity]
 src/process/view_filesystem.rs:478 [identity]
+src/process/view_filesystem.rs:547 [donor-def]
 src/process/view_filesystem.rs:562 [donor-def]
 src/process/view_filesystem.rs:569 [donor-def]
+src/process/view_filesystem.rs:572 [donor-def]
 src/process/view_filesystem.rs:596 [donor-def]
 src/process/view_filesystem.rs:605 [donor-def]
 src/process/view_filesystem.rs:719 [donor-def]
@@ -1382,17 +1399,18 @@ the error type change. Production sites:
 Every other scanned line carries its disposition inline in the block
 above; the token legend defines each. Highlights:
 
-- Test callers (`test-caller`, 259 rows): every test use of ported API
-  rewires with it at the switchover; `test-only` rows (229) need no
+- Test callers (`test-caller`, 264 rows): every test use of ported API
+  rewires with it at the switchover; `test-only` rows (231) need no
   change. `donor-test` rows (141) are the donors' own suites.
 - `no-change` rows (11) call staying app fns (`open_mapped*`,
   `open_rooted*`) whose signatures survive the switchover.
-- `orchestration-stays` rows (12) are the `open_mapped` bodies that
-  adopt heldfile mechanisms internally.
+- `orchestration-stays` rows (12) are the `open_mapped` bodies and the
+  target-root identity/display helpers that adopt heldfile mechanisms
+  internally.
 - `local-scan-fn` rows (2) are scan's own fallback helper (never the
-  manifest fn). The same-name process-tracker `identify` (e.g.
-  `src/process.rs:931`) is out of family by design (not scanned).
-- Stay-out lanes own their rows: `procfs` (24), `identity` (11),
+  manifest fn). The same-name process-tracker `identify` (defined at
+  `src/process.rs:256`) is out of family by design (not scanned).
+- Stay-out lanes own their rows: `procfs` (24), `identity` (20),
   `output` (29), `scope-cgroup` (12), `fanotify` (10),
   `hostenv` (15), `attach`/`attach-path` (11), `fd-custody` (4),
   `discovery` (5), `discover-sandbox` (7).

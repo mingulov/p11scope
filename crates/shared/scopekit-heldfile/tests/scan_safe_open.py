@@ -12,10 +12,12 @@ the TOKENS set below).
 
 Family = ported-function uses+defs (open_object/open_regular +
 _errno twins, inspect_file*, ProbeBudget, OpenObjectError,
-read_object_bytes*, hex (qualified, defined, or bare donor-local
-calls), the rooted/mapped/host entry family, fallback gate,
-transient retry, manifest identify) plus raw patterns
-(openat2/SYS_openat2, openat, raw libc::open, RESOLVE_*,
+read_object_bytes*, hex (qualified — including `super::`/`crate::`/
+`self::` spellings — defined, or bare donor-local calls), the
+rooted/mapped/host entry family, fallback gate (both
+`fallback_allowed` and `host_fallback_allowed`), transient retry,
+manifest identify) plus raw patterns
+(openat2/SYS_openat2, openat/SYS_openat, raw libc::open, RESOLVE_*,
 O_NOFOLLOW, O_PATH, /proc/self/fd census + fd/ reopen + fdinfo uses,
 /proc/<...>/root path construction, fd_path held-dirfd reopens).
 Backquoted spans are prose mentions, not uses, and are stripped before
@@ -27,11 +29,23 @@ Fail-closed rules (a green run proves each, a miss is red):
   must be detected by the patterns above on every run (`--self-test`
   or any check run); a pattern that stops matching its shape fails
   loud instead of silently shrinking the inventory.
-- `donor-def` rows outside the donor file itself
-  (`crates/manifest/src/identity.rs`) must sit inside a ported item:
-  the enclosing item (by brace span) must be listed in
-  PORTED_DONOR_ITEMS. A donor-def row naming a staying item (fd_path,
-  filesystem_at, target-root helpers) is red.
+- `donor-def` rows in every donor file — including the mixed
+  manifest donor `crates/manifest/src/identity.rs`, modelled per
+  item — must sit inside a ported item: the enclosing item (by
+  brace span) must be listed in PORTED_DONOR_ITEMS for that file.
+  A donor-def row naming a staying item (fd_path, filesystem_at,
+  target-root helpers, `identify`, the inspect composition,
+  self-mapping helpers) is red, and so is a row whose enclosing
+  item cannot be resolved at all (unresolved is a refusal, never
+  an acceptance).
+- Production-only disposition tokens (`port-caller`,
+  `different-shape`, `adopt`, `donor-def`) must not sit in test
+  context, and test-only tokens (`test-caller`, `test-only`,
+  `donor-test`, `test-name`) must not sit in production context,
+  where context is derived from the enclosing item (test modules,
+  `#[test]`/`#[cfg(test)]` items, test files and files included
+  only through test modules). A disposition swapped between a
+  production and a test site with identical line text is red.
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
@@ -71,7 +85,7 @@ PATTERNS = [
     ("ProbeBudget", re.compile(r"\bProbeBudget\b|\bUnboundedProbeBudget\b"), None),
     ("OpenObjectError", re.compile(r"\bOpenObjectError\b"), None),
     ("read_object_bytes", re.compile(r"\bread_object_bytes(_with)?\b"), None),
-    ("hex", re.compile(r"identity::hex|fn hex\(|(?<![\w:.])hex\s*\("), None),
+    ("hex", re.compile(r"identity::hex|fn hex\(|(?<![\w.])hex\s*\("), None),
     ("rooted_entries", re.compile(
         r"\bopen_rooted_detailed\b|\bopen_rooted_object_detailed\b"
         r"|\bopen_mapped_object\b|\bopen_mapped\b"
@@ -79,7 +93,8 @@ PATTERNS = [
         r"|\bpin_rooted_regular_detailed\b|\bopen_pinned_regular\b"
         r"|\bopen_mapped_fallback\b"), None),
     ("fallback_gate", re.compile(
-        r"\bfallback_allowed\b|\bis_resolution_errno\b"
+        r"\bfallback_allowed\b|\bhost_fallback_allowed\b"
+        r"|\bis_resolution_errno\b"
         r"|\bpath_needs_absolute_no_traversal\b"), None),
     ("transient_retry", re.compile(
         r"\bretry_transient_open\b|\bTRANSIENT_PROBE_RETRIES\b"
@@ -89,7 +104,7 @@ PATTERNS = [
         r"::identity::identify\b|(?<![\w:])identity::identify\b"), None),
     ("identify_bare", re.compile(r"(?<![\w.:])identify\b(?!\x22)"), ["crates/manifest/"]),
     ("openat2", re.compile(r"SYS_openat2|\bopenat2\w*\b"), None),
-    ("openat", re.compile(r"\bopenat\b"), None),
+    ("openat", re.compile(r"\bopenat\b|SYS_openat\b"), None),
     ("raw_open", re.compile(r"\blibc::open\("), None),
     ("fd_path", re.compile(r"\bfd_path\s*\("), None),
     ("RESOLVE", re.compile(r"\bRESOLVE_[A-Z_]+\b"), None),
@@ -156,15 +171,22 @@ CANARY_HITS = [
     ("let b = read_object_bytes(&f)?;", "src/x.rs", "read_object_bytes"),
     ("let b = read_object_bytes_with(&f, r)?;", "src/x.rs", "read_object_bytes"),
     ("let s = identity::hex(&digest);", "src/x.rs", "hex"),
+    ("let s = super::hex(&digest);", "src/x.rs", "hex"),
+    ("let s = crate::hex(&digest);", "src/x.rs", "hex"),
+    ("let s = self::hex(&digest);", "src/x.rs", "hex"),
     ("let s = hex(&digest);", "crates/manifest/src/identity.rs", "hex"),
     ("pub fn hex(bytes: &[u8]) -> String { todo!() }", "src/x.rs", "hex"),
     ("let f = open_rooted_detailed(&v, p)?;", "src/x.rs", "rooted_entries"),
     ("let f = open_rooted_object_detailed(&v, p)?;", "src/x.rs", "rooted_entries"),
     ("let f = open_mapped_object(&v, p)?;", "src/x.rs", "rooted_entries"),
+    ("let f = open_mapped(&v, p)?;", "src/x.rs", "rooted_entries"),
+    ("let f = open_mapped_fallback(&v, p)?;", "src/x.rs", "rooted_entries"),
+    ("let f = open_host_regular(p)?;", "src/x.rs", "rooted_entries"),
     ("let f = open_host_object(p)?;", "src/x.rs", "rooted_entries"),
     ("let f = pin_rooted_regular_detailed(&v, p)?;", "src/x.rs", "rooted_entries"),
     ("let f = open_pinned_regular(&v, p)?;", "src/x.rs", "rooted_entries"),
     ("if fallback_allowed(now) { adopt() }", "src/x.rs", "fallback_gate"),
+    ("if host_fallback_allowed(t, o, a, b) { adopt() }", "src/x.rs", "fallback_gate"),
     ("if is_resolution_errno(e) { adopt() }", "src/x.rs", "fallback_gate"),
     ("if path_needs_absolute_no_traversal(p) { adopt() }", "src/x.rs", "fallback_gate"),
     ("retry_transient_open(64, f)?;", "src/x.rs", "transient_retry"),
@@ -176,6 +198,7 @@ CANARY_HITS = [
     ("let n = libc::SYS_openat2;", "src/x.rs", "openat2"),
     ("let r = openat2(fd, p, &a, 0)?;", "src/x.rs", "openat2"),
     ("let r = libc::openat(fd, p, 0)?;", "src/x.rs", "openat"),
+    ("let n = libc::SYS_openat;", "src/x.rs", "openat"),
     ("let r = libc::open(p, 0)?;", "src/x.rs", "raw_open"),
     ("let p = fd_path(dir.as_fd(), \"root\");", "src/x.rs", "fd_path"),
     ("let m = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;", "src/x.rs", "RESOLVE"),
@@ -206,15 +229,72 @@ def self_test():
         if hits:
             failures.append("canary false hit: %r in %s hits %s" % (line, rel, ",".join(hits)))
     # donor-def rule teeth on the real tree (see below): a staying item
-    # must violate, a ported item must not.
+    # must violate, a ported item must not. Missing anchors are clean
+    # self-test failures, never tracebacks.
+    def find_line(rel_lines, needle, what):
+        for i, l in enumerate(rel_lines, 1):
+            if needle in l:
+                return i
+        failures.append("canary: anchor %r (%s) not found" % (needle, what))
+        return None
+
     viewfs = ROOT / "src/process/view_filesystem.rs"
     lines = viewfs.read_text(encoding="utf-8").splitlines()
-    fd_path_line = next(i for i, l in enumerate(lines, 1) if l.startswith("fn fd_path("))
-    if donor_def_violation("src/process/view_filesystem.rs", fd_path_line, lines) is None:
+    fd_path_line = find_line(lines, "fn fd_path(", "viewfs fd_path")
+    if fd_path_line is not None and donor_def_violation(
+            "src/process/view_filesystem.rs", fd_path_line, lines) is None:
         failures.append("canary: donor-def on fd_path (staying) not caught")
-    host_line = next(i for i, l in enumerate(lines, 1) if "fn open_host_regular(" in l)
-    if donor_def_violation("src/process/view_filesystem.rs", host_line, lines) is not None:
+    host_line = find_line(lines, "fn open_host_regular(", "viewfs open_host_regular")
+    if host_line is not None and donor_def_violation(
+            "src/process/view_filesystem.rs", host_line, lines) is not None:
         failures.append("canary: donor-def on open_host_regular (ported) wrongly caught")
+    # The mixed manifest donor file is modelled per item, not exempt:
+    # a staying item there must violate, ported items must not.
+    id_rel = "crates/manifest/src/identity.rs"
+    id_lines = (ROOT / id_rel).read_text(encoding="utf-8").splitlines()
+    for needle, must_violate, what in [
+            ("pub fn fd_mount_id(", True, "identity fd_mount_id (staying)"),
+            ("pub fn open_object(", False, "identity open_object (ported)"),
+            ("impl ProbeBudget for", False, "identity impl ProbeBudget (ported)")]:
+        ln = find_line(id_lines, needle, what)
+        if ln is not None and (donor_def_violation(id_rel, ln, id_lines) is None) == must_violate:
+            failures.append("canary: donor-def teeth wrong for %s" % what)
+    # Unresolved enclosing item is a refusal, never an acceptance: a
+    # donor-def row inside a non-ported trait must violate.
+    fake = ["trait Probe {", "    fn probe(", "        &self,",
+            "        budget: &mut dyn ProbeBudget,", "    ) -> Option<u32>;", "}"]
+    if donor_def_violation("src/traitfile.rs", 4, fake) is None:
+        failures.append("canary: donor-def in unresolved/staying trait context not caught")
+    fake_unresolved = ["let a = 1;", "let b: &dyn ProbeBudget = x;"]
+    if donor_def_violation("src/x.rs", 2, fake_unresolved) is None:
+        failures.append("canary: donor-def with no enclosing item not refused")
+    # A single-line fn body must not swallow following lines into its span.
+    fake2 = ["fn outer() {", "    fn inner() {}", "    if x {",
+             "        let y = 1;", "    }", "}"]
+    if enclosing_item("src/x.rs", 4, fake2) != "outer":
+        failures.append("canary: single-line fn span swallows following block")
+    # Raw strings and block comments must not corrupt brace spans.
+    fake3 = ["fn staying() {", '    let s = r#"" {{{ "#;', "    /* { { */",
+             "    let x = open_object(p)?;", "}", "fn also_staying() {",
+             "    let y = 1;", "}"]
+    if enclosing_item("src/x.rs", 4, fake3) != "staying" or \
+            enclosing_item("src/x.rs", 7, fake3) != "also_staying":
+        failures.append("canary: raw-string/block-comment braces corrupt item spans")
+    fake3_spans = {n: (s, e) for s, e, n in fn_spans(fake3)}
+    if fake3_spans.get("staying") != (1, 5) or fake3_spans.get("also_staying") != (6, 8):
+        failures.append("canary: raw-string/block-comment braces corrupt fn spans")
+    # Prod/test context teeth (local regions): the production inspect
+    # caller is production, the swapped test caller is test.
+    id_src = ROOT / "src/discovery/identity.rs"
+    id_src_lines = id_src.read_text(encoding="utf-8").splitlines()
+    if not _in_regions(_local_test_regions(
+            "src/discovery/identity.rs", id_src_lines), 19888):
+        failures.append("canary: identity.rs:19888 (in mod tests) not classified test")
+    mpr_lines = (ROOT / "src/discovery/identity/manifest_pin_read.rs").read_text(
+        encoding="utf-8").splitlines()
+    if _in_regions(_local_test_regions(
+            "src/discovery/identity/manifest_pin_read.rs", mpr_lines), 141):
+        failures.append("canary: manifest_pin_read.rs:141 (production) classified test")
     for failure in failures:
         print("SELF-TEST FAIL: %s" % failure)
     if not failures:
@@ -223,12 +303,22 @@ def self_test():
     return not failures
 
 
-# --- donor-def item rule ----------------------------------------------------
-# Outside the donor file itself, a [donor-def] row must sit inside one of
-# these ported items. Anything else is a staying mechanism mislabelled as
-# ported (the inventory feeds the ownership split, so the label is load-
-# bearing). Adding a row demands adding its item here, in review.
+# --- donor-def item rule + prod/test context --------------------------------
+# A [donor-def] row must sit inside one of these ported items for its file.
+# Anything else is a staying mechanism mislabelled as ported (the inventory
+# feeds the ownership split, so the label is load-bearing). The mixed
+# manifest donor is modelled per item like every other donor file: its
+# ported set is only what the crate actually exports (open/read/hex/
+# ProbeBudget core); `identify`, the `inspect_file*` composition and the
+# self-mapping helpers stay with their real owners. Adding a row demands
+# adding its item here, in review.
 PORTED_DONOR_ITEMS = {
+    "crates/manifest/src/identity.rs": {
+        "OpenObjectError", "open_object", "open_object_errno",
+        "open_regular", "open_regular_errno", "read_object_bytes",
+        "read_object_bytes_with", "hex", "ProbeBudget",
+        "UnboundedProbeBudget",
+    },
     "src/process/view_filesystem.rs": {
         "open_rooted_detailed", "open_rooted_object_detailed",
         "pin_rooted_regular_detailed", "open_pinned_regular",
@@ -239,7 +329,10 @@ PORTED_DONOR_ITEMS = {
     },
     "src/process.rs": {"is_transient_probe_error", "TRANSIENT_PROBE_RETRIES"},
 }
-DONOR_DEF_FREE_FILES = {"crates/manifest/src/identity.rs"}
+
+# Disposition tokens restricted to one context (CALLERS.md legend marks):
+PROD_ONLY_TOKENS = {"port-caller", "different-shape", "adopt", "donor-def"}
+TEST_ONLY_TOKENS = {"test-caller", "test-only", "donor-test", "test-name"}
 
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 TOP_ITEM_RE = re.compile(
@@ -247,96 +340,345 @@ TOP_ITEM_RE = re.compile(
 )
 
 
-def _strip_strings(line):
-    out = []
-    i = 0
+def _strip_lines(lines):
+    """Blank strings (incl. raw), char literals, line and (nested) block
+    comments, carrying state across lines so braces inside them never
+    corrupt item spans. Lifetimes pass through."""
+    out_lines = []
     in_str = False
-    while i < len(line):
-        c = line[i]
-        if in_str:
-            if c == "\\":
-                i += 1
-            elif c == '"':
-                in_str = False
-                out.append('"')
-            i += 1
-            continue
-        if c == '"':
-            in_str = True
-            out.append('"')
-        elif c == "/" and i + 1 < len(line) and line[i + 1] == "/":
-            break
-        elif c == "'":
-            # char literal or lifetime: drop a simple 'x' / '\x' span
-            j = i + 1
-            if j < len(line) and line[j] == "\\":
-                j += 2
-                while j < len(line) and line[j] != "'":
-                    j += 1
-            elif j + 1 < len(line) and line[j + 1] == "'":
-                j += 2
-            else:
-                out.append(c)
+    raw_hashes = None  # None, or number of '#' terminating a raw string
+    block_depth = 0
+    for line in lines:
+        out = []
+        i = 0
+        while i < len(line):
+            c = line[i]
+            if block_depth:
+                if c == "/" and i + 1 < len(line) and line[i + 1] == "*":
+                    block_depth += 1
+                    i += 2
+                    continue
+                if c == "*" and i + 1 < len(line) and line[i + 1] == "/":
+                    block_depth -= 1
+                    i += 2
+                    continue
                 i += 1
                 continue
-            i = j + 1
-            out.append("''")
-            continue
-        else:
-            out.append(c)
-        i += 1
-    return "".join(out)
+            if raw_hashes is not None:
+                if c == '"' and line[i + 1:i + 1 + raw_hashes] == "#" * raw_hashes:
+                    i += 1 + raw_hashes
+                    raw_hashes = None
+                else:
+                    i += 1
+                continue
+            if in_str:
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == '"':
+                    in_str = False
+                i += 1
+                continue
+            # raw / byte-raw string opener?
+            raw_at = None
+            if c == "r" or (c == "b" and i + 1 < len(line) and line[i + 1] == "r"):
+                j = i + (2 if c == "b" else 1)
+                k = j
+                while k < len(line) and line[k] == "#":
+                    k += 1
+                if k < len(line) and line[k] == '"' and (
+                        i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+                    raw_at = k - j
+            if raw_at is not None:
+                raw_hashes = raw_at
+                i += (2 if c == "b" else 1) + raw_at + 1
+                out.append('""')
+                continue
+            if c == '"':
+                in_str = True
+                out.append('"')
+            elif c == "/" and i + 1 < len(line) and line[i + 1] == "/":
+                break
+            elif c == "/" and i + 1 < len(line) and line[i + 1] == "*":
+                block_depth = 1
+                i += 2
+                continue
+            elif c == "'":
+                # char literal or lifetime: drop a simple 'x' / '\x' span
+                j = i + 1
+                if j < len(line) and line[j] == "\\":
+                    j += 2
+                    while j < len(line) and line[j] != "'":
+                        j += 1
+                elif j + 1 < len(line) and line[j + 1] == "'":
+                    j += 2
+                else:
+                    out.append(c)
+                    i += 1
+                    continue
+                i = j + 1
+                out.append("''")
+                continue
+            else:
+                out.append(c)
+            i += 1
+        out_lines.append("".join(out))
+    return out_lines
 
 
-def fn_spans(lines):
-    """(start, end, name) per fn, by brace matching on string-stripped code."""
-    stripped = [_strip_strings(l) for l in lines]
+def _depths(stripped):
     depth = [0]
     for code in stripped:
         depth.append(depth[-1] + code.count("{") - code.count("}"))
+    return depth
+
+
+def _span_from(stripped, depth, start):
+    """(start_line, end_line) 1-indexed brace span opening at/after the
+    0-indexed `start` line; a `;` first (declaration) gives a single line.
+    The end is the first line whose closing depth returns to the opening
+    line's base depth, so a balanced single-line body ends on its own line
+    instead of swallowing following blocks."""
+    brace = None
+    for j in range(start, min(start + 12, len(stripped))):
+        seg = stripped[j]
+        b = seg.find("{")
+        s = seg.find(";")
+        if b != -1 and (s == -1 or b < s):
+            brace = j
+            break
+        if s != -1:
+            return (start + 1, start + 1)
+    if brace is None:
+        return (start + 1, start + 1)
+    base = depth[brace]
+    e = brace
+    while e < len(stripped) and depth[e + 1] != base:
+        e += 1
+    return (start + 1, e + 1)
+
+
+MOD_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)")
+IMPL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?unsafe\s+impl\b|^\s*(?:pub(?:\([^)]*\))?\s+)?impl\b")
+
+
+def _impl_name(code):
+    """Item name for an impl header line: the implemented trait for
+    `impl Trait for Type`, the type for an inherent impl."""
+    s = code.strip()
+    if s.startswith("pub"):
+        s = s[3:].strip()
+        if s.startswith("("):
+            s = s[s.find(")") + 1:].strip()
+    if s.startswith("unsafe"):
+        s = s[6:].strip()
+    if not s.startswith("impl"):
+        return None
+    s = s[4:].strip()
+    if s.startswith("<"):  # skip impl generics
+        depth = 0
+        for k, ch in enumerate(s):
+            if ch == "<":
+                depth += 1
+            elif ch == ">":
+                depth -= 1
+                if depth == 0:
+                    s = s[k + 1:].strip()
+                    break
+    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)", s)
+    if not m:
+        return None
+    return m.group(1).split("::")[-1]
+
+
+def item_spans(lines):
+    """(start, end, name, prio) per item (fn/mod/type/impl), by brace
+    matching on stripped code. Lower prio wins ties (fn over container)."""
+    stripped = _strip_lines(lines)
+    depth = _depths(stripped)
     spans = []
     for idx, code in enumerate(stripped):
         for m in FN_RE.finditer(code):
-            # find the body's opening brace (or ';' for a declaration)
-            brace_line = None
-            for j in range(idx, len(stripped)):
-                seg = stripped[j]
-                b = seg.find("{")
-                s = seg.find(";")
-                if b != -1 and (s == -1 or b < s):
-                    brace_line = j
-                    break
-                if s != -1:
-                    break
-            if brace_line is None:
-                spans.append((idx + 1, idx + 1, m.group(1)))
-                continue
-            base = depth[brace_line]
-            end = brace_line + 1
-            while end < len(stripped) and depth[end + 1] > base:
-                end += 1
-            spans.append((idx + 1, end, m.group(1)))
+            s, e = _span_from(stripped, depth, idx)
+            spans.append((s, e, m.group(1), 0))
+        m = MOD_RE.match(code)
+        if m:
+            s, e = _span_from(stripped, depth, idx)
+            spans.append((s, e, m.group(1), 2))
+        m = TOP_ITEM_RE.match(code)
+        if m:
+            s, e = _span_from(stripped, depth, idx)
+            spans.append((s, e, m.group(1), 1))
+        if IMPL_RE.search(code):
+            name = _impl_name(code)
+            if name:
+                s, e = _span_from(stripped, depth, idx)
+                spans.append((s, e, name, 1))
     return spans
 
 
+def fn_spans(lines):
+    """(start, end, name) per fn (kept for the test-region detector)."""
+    return [(s, e, n) for s, e, n, p in item_spans(lines) if p == 0]
+
+
 def enclosing_item(rel, lineno, lines):
-    top = TOP_ITEM_RE.match(lines[lineno - 1])
-    candidates = [s for s in fn_spans(lines) if s[0] <= lineno <= s[1]]
+    candidates = [s for s in item_spans(lines) if s[0] <= lineno <= s[1]]
     if candidates:
         # innermost span wins (same-name twins: the narrowest span)
-        return min(candidates, key=lambda s: s[1] - s[0])[2]
+        return min(candidates, key=lambda s: (s[1] - s[0], s[3]))[2]
+    top = TOP_ITEM_RE.match(lines[lineno - 1]) if 1 <= lineno <= len(lines) else None
     return top.group(1) if top else None
 
 
 def donor_def_violation(rel, lineno, lines):
-    """None iff a [donor-def] row at rel:lineno names a ported item."""
-    if rel in DONOR_DEF_FREE_FILES:
-        return None
-    allowed = PORTED_DONOR_ITEMS.get(rel)
+    """None iff a [donor-def] row at rel:lineno names a ported item for
+    its file. Otherwise the offending item name, or '<unresolved>' when
+    no enclosing item could be resolved — a refusal, never acceptance."""
+    allowed = PORTED_DONOR_ITEMS.get(rel, set())
     item = enclosing_item(rel, lineno, lines)
-    if allowed is not None and item in allowed:
+    if item is not None and item in allowed:
         return None
-    return item
+    return item if item is not None else "<unresolved>"
+
+
+# --- prod/test context --------------------------------------------------------
+CFG_TEST_RE = re.compile(r"#\[cfg\([^\]]*\btest\b[^\]]*\)")
+MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+
+
+def _in_regions(regions, lineno):
+    return any(s <= lineno <= e for s, e in regions)
+
+
+def _attr_above(lines, idx, span=6):
+    """Attribute/doc/blank lines directly above 0-indexed line `idx`."""
+    out = []
+    j = idx - 1
+    while j >= 0 and idx - j <= span:
+        s = lines[j].strip()
+        if s.startswith("#[") or s.startswith("///") or s == "":
+            out.append(lines[j])
+            j -= 1
+        else:
+            break
+    return "\n".join(out)
+
+
+def _local_test_regions(rel, lines):
+    """Test regions provable from this file alone: `mod tests` /
+    `#[cfg(test)]` modules, `#[test]`/`#[cfg(test)]` fns, and other
+    `#[cfg(test)]` items (struct/impl/...)."""
+    stripped = _strip_lines(lines)
+    depth = _depths(stripped)
+    regions = []
+    for idx, code in enumerate(stripped):
+        m = re.search(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code)
+        if m and (m.group(1) == "tests" or CFG_TEST_RE.search(_attr_above(lines, idx))):
+            regions.append(_span_from(stripped, depth, idx))
+    for (s, e, _name) in fn_spans(lines):
+        above = _attr_above(lines, s - 1)
+        if "#[test]" in above or CFG_TEST_RE.search(above):
+            regions.append((s, e))
+    for idx, code in enumerate(stripped):
+        if re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?"
+                    r"(?:unsafe\s+)?(struct|impl|enum|trait|union)\b", code):
+            if CFG_TEST_RE.search(_attr_above(lines, idx)):
+                regions.append(_span_from(stripped, depth, idx))
+    return regions
+
+
+def _path_is_test_seed(rel):
+    parts = rel.split("/")
+    return (rel.startswith("tests/") or "tests" in parts
+            or parts[-1] == "tests.rs" or parts[-1].endswith("_tests.rs"))
+
+
+_TEST_CONTEXT = None  # (test_files, regions_by_rel), computed once
+
+
+def _compute_test_context():
+    global _TEST_CONTEXT
+    if _TEST_CONTEXT is not None:
+        return _TEST_CONTEXT
+    all_lines = {}
+    for rel, _path in iter_files():
+        try:
+            all_lines[rel] = file_lines(rel)
+        except (OSError, UnicodeError):
+            all_lines[rel] = []
+    regions = {r: _local_test_regions(r, ls) for r, ls in all_lines.items()}
+
+    def mod_targets(rel):
+        lines = all_lines[rel]
+        stripped = _strip_lines(lines)
+        out = []
+        for idx, code in enumerate(stripped):
+            m = MOD_DECL_RE.match(code)
+            if not m:
+                continue
+            above = _attr_above(lines, idx, span=4)
+            pm = PATH_ATTR_RE.search(above)
+            parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+            if pm:
+                tgt = posix_norm(parent + "/" + pm.group(1)) if parent else pm.group(1)
+            else:
+                stem = rel.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                subs = [] if stem in ("mod", "lib", "main") else [stem]
+                cands = [(parent + "/" + m.group(1) + ".rs") if parent else m.group(1) + ".rs",
+                         (parent + "/" + m.group(1) + "/mod.rs") if parent else m.group(1) + "/mod.rs"]
+                for sub in subs:
+                    base = (parent + "/" + sub) if parent else sub
+                    cands += [base + "/" + m.group(1) + ".rs",
+                              base + "/" + m.group(1) + "/mod.rs"]
+                tgt = next((c for c in cands if c in all_lines), cands[0])
+                tgt = posix_norm(tgt)
+            if tgt not in all_lines:
+                continue
+            is_test = bool(CFG_TEST_RE.search(above)) or _path_is_test_seed(rel) \
+                or rel in test_files or _in_regions(regions[rel], idx + 1)
+            out.append((tgt, is_test))
+        return out
+
+    test_files = {r for r in all_lines if _path_is_test_seed(r)}
+    prod_included = set()
+    changed = True
+    while changed:
+        changed = False
+        for rel in list(all_lines):
+            for tgt, is_test in mod_targets(rel):
+                if is_test:
+                    if tgt not in test_files and tgt not in prod_included:
+                        test_files.add(tgt)
+                        changed = True
+                elif tgt not in prod_included:
+                    prod_included.add(tgt)
+                    changed = True
+                    if tgt in test_files and not _path_is_test_seed(tgt):
+                        test_files.discard(tgt)
+    _TEST_CONTEXT = (test_files, regions)
+    return _TEST_CONTEXT
+
+
+def posix_norm(p):
+    parts = []
+    for seg in p.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+        else:
+            parts.append(seg)
+    return "/".join(parts)
+
+
+def is_test_context(rel, lineno, lines):
+    test_files, regions = _compute_test_context()
+    if rel in test_files:
+        return True
+    return _in_regions(regions.get(rel) or _local_test_regions(rel, lines), lineno)
 
 
 _FILE_LINES = {}
@@ -438,6 +780,26 @@ def main(argv):
         code = 1
         print("DONOR-DEF rows outside ported items (%d):" % len(donor_bad))
         for row in donor_bad:
+            print("  %s" % row)
+    context_bad = []
+    for row, tok in listed:
+        if tok not in PROD_ONLY_TOKENS and tok not in TEST_ONLY_TOKENS:
+            continue
+        rel, lineno_s = row.rsplit(":", 1)
+        lineno = int(lineno_s)
+        in_test = is_test_context(rel, lineno, file_lines(rel))
+        if tok in PROD_ONLY_TOKENS and in_test:
+            context_bad.append(
+                "%s [%s] production-only token in test context (enclosing item %r)"
+                % (row, tok, enclosing_item(rel, lineno, file_lines(rel))))
+        elif tok in TEST_ONLY_TOKENS and not in_test:
+            context_bad.append(
+                "%s [%s] test-only token in production context (enclosing item %r)"
+                % (row, tok, enclosing_item(rel, lineno, file_lines(rel))))
+    if context_bad:
+        code = 1
+        print("PROD/TEST disposition rows (%d):" % len(context_bad))
+        for row in context_bad:
             print("  %s" % row)
     if code == 0:
         print("MATCH: CALLERS.md lists exactly the scanned set")

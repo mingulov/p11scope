@@ -56,6 +56,18 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [[crate]]
+name = "scopekit-credit"
+path = "crates/shared/scopekit-credit"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
+name = "scopekit-procfs"
+path = "crates/shared/scopekit-procfs"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
 name = "p11scope-regroup"
 path = "crates/devtools/regroup"
 license = "GPL-3.0-or-later"

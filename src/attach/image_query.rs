@@ -526,17 +526,19 @@ impl super::Session {
         if !self.policy.wants_instance_hooks() {
             return Err(ImageQueryRefusal::Policy);
         }
-        check_deadline(window.deadline())?;
-        let pre = self.audit_image_continuity_raised()?;
-        let result = self
-            .image_query
-            .as_mut()
-            .ok_or(ImageQueryRefusal::Coverage)?
-            .query(&mut self.ebpf, pins, window);
-        let post = self.audit_image_continuity_raised()?;
-        check_deadline(window.deadline())?;
-        let batch = result?;
-        Ok((batch, query_raised_union(pre, post)))
+        bracketed_query(
+            &mut *self,
+            |session| session.audit_image_continuity_raised(),
+            |session| {
+                session
+                    .image_query
+                    .as_mut()
+                    .ok_or(ImageQueryRefusal::Coverage)?
+                    .query(&mut session.ebpf, pins, window)
+            },
+            |session| session.audit_image_continuity_raised(),
+            |_| check_deadline(window.deadline()),
+        )
     }
 
     /// Acquire one watched file through retained proc custody and complete
@@ -622,8 +624,50 @@ impl super::Session {
 
 /// A bracket query's internal audits bracket the native lookup: a
 /// raise on either side invalidates reads outside the query.
-fn query_raised_union(pre: bool, post: bool) -> bool {
+pub(super) fn query_raised_union(pre: bool, post: bool) -> bool {
     pre || post
+}
+
+/// The bracket protocol behind [`Session::query_images_raised`],
+/// over injectable steps so the wiring itself is unit-testable:
+/// budget, pre-audit, query, post-audit, budget. A pre-audit or
+/// budget refusal runs nothing further; the post-audit runs even
+/// when the query refused (and its own refusal wins); the raised
+/// flag is the union of both audits.
+fn bracketed_query<T, Batch>(
+    session: &mut T,
+    pre: impl FnOnce(&mut T) -> Result<bool, ImageQueryRefusal>,
+    run: impl FnOnce(&mut T) -> Result<Batch, ImageQueryRefusal>,
+    post: impl FnOnce(&mut T) -> Result<bool, ImageQueryRefusal>,
+    budget: impl Fn(&mut T) -> Result<(), ImageQueryRefusal>,
+) -> Result<(Batch, bool), ImageQueryRefusal> {
+    budget(session)?;
+    let pre_raised = pre(session)?;
+    let result = run(session);
+    let post_raised = post(session)?;
+    budget(session)?;
+    let batch = result?;
+    Ok((batch, query_raised_union(pre_raised, post_raised)))
+}
+
+/// The live scan source's query extraction: the batch must be the
+/// session's own domain, its first image is the scanned pin's, and
+/// the query's raised flag reaches the bracket unchanged.
+fn live_query_image(
+    batch: ImageQueryBatch,
+    raised: bool,
+    domain: Option<NativeDomainId>,
+) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
+    if Some(batch.domain()) != domain {
+        return Err(ImageQueryRefusal::Stream);
+    }
+    let image = batch
+        .images
+        .values()
+        .next()
+        .copied()
+        .ok_or(ImageQueryRefusal::Unknown)?;
+    Ok((image, raised))
 }
 
 struct LiveImageScan<'a, F> {
@@ -653,16 +697,7 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
     }
     fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
         let (batch, raised) = self.session.query_images_raised(&[self.pin], self.window)?;
-        if Some(batch.domain()) != self.session.native_domain() {
-            return Err(ImageQueryRefusal::Stream);
-        }
-        let image = batch
-            .images
-            .values()
-            .next()
-            .copied()
-            .ok_or(ImageQueryRefusal::Unknown)?;
-        Ok((image, raised))
+        live_query_image(batch, raised, self.session.native_domain())
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
         self.budget()?;
@@ -1860,7 +1895,7 @@ mod wiring_tests {
         use ImageQueryRefusal::{Custody, Deadline, Stream};
         type Batch = u32;
         fn run(
-            script: &Script,
+            script: &mut Script,
             pre: Result<bool, ImageQueryRefusal>,
             query: Result<Batch, ImageQueryRefusal>,
             post: Result<bool, ImageQueryRefusal>,
@@ -1888,9 +1923,9 @@ mod wiring_tests {
         for (pre_raised, post_raised) in
             [(false, false), (true, false), (false, true), (true, true)]
         {
-            let script = Script::new();
+            let mut script = Script::new();
             let (batch, raised) =
-                run(&script, Ok(pre_raised), Ok(7), Ok(post_raised)).unwrap();
+                run(&mut script, Ok(pre_raised), Ok(7), Ok(post_raised)).unwrap();
             assert_eq!(batch, 7);
             assert_eq!(
                 raised,
@@ -1904,24 +1939,24 @@ mod wiring_tests {
             );
         }
         // Pre-audit refusal: nothing else runs.
-        let script = Script::new();
+        let mut script = Script::new();
         assert_eq!(
-            run(&script, Err(Stream), Ok(7), Ok(false)).err(),
+            run(&mut script, Err(Stream), Ok(7), Ok(false)).err(),
             Some(Stream)
         );
         assert_eq!(script.order(), ["budget", "pre"]);
         // Query refusal: the post-audit still runs, then the
         // query's refusal propagates.
-        let script = Script::new();
+        let mut script = Script::new();
         assert_eq!(
-            run(&script, Ok(false), Err(Deadline), Ok(true)).err(),
+            run(&mut script, Ok(false), Err(Deadline), Ok(true)).err(),
             Some(Deadline)
         );
-        assert_eq!(script.order(), ["budget", "pre", "run", "post"]);
+        assert_eq!(script.order(), ["budget", "pre", "run", "post", "budget"]);
         // Post-audit refusal wins over the query's refusal.
-        let script = Script::new();
+        let mut script = Script::new();
         assert_eq!(
-            run(&script, Ok(false), Err(Deadline), Err(Custody)).err(),
+            run(&mut script, Ok(false), Err(Deadline), Err(Custody)).err(),
             Some(Custody)
         );
         assert_eq!(script.order(), ["budget", "pre", "run", "post"]);

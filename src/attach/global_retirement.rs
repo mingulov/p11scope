@@ -149,10 +149,10 @@ fn physical_identity(left: &PointEvidence, right: &PointEvidence) -> PhysicalIde
     }
     // One open description proves the file on any filesystem: inode
     // uniqueness is only needed to relate two descriptions.
-    if let (Some(left_lease), Some(right_lease)) = (left.lease.as_ref(), right.lease.as_ref()) {
-        if Arc::ptr_eq(left_lease, right_lease) {
-            return PhysicalIdentity::Same;
-        }
+    if let (Some(left_lease), Some(right_lease)) = (left.lease.as_ref(), right.lease.as_ref())
+        && Arc::ptr_eq(left_lease, right_lease)
+    {
+        return PhysicalIdentity::Same;
     }
     if left.content != right.content {
         return PhysicalIdentity::Different;

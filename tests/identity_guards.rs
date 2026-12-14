@@ -653,45 +653,207 @@ fn learner_gate_check_rejects_gate_outside_learner() {
 /// word from a rendered pair with no comparison and no filesystem
 /// claim; the comparison and the gate stay in `key_is_identity` until
 /// the `file` module owns the bridge at the switch.
+///
+/// The pin is per entry (file, function, line), compared as an exact
+/// multiset: a moved, removed, or duplicated site reds, as does any
+/// redistribution of hits between entries. A bare total count would
+/// accept the bridge losing its call while the encoder gains a
+/// second one, so the count assert is gone on purpose.
+struct AllowedMakedevSite {
+    file: &'static str,
+    func: &'static str,
+    line: usize,
+    reason: &'static str,
+}
+
+const ALLOWED_MAKEDEV_SITES: &[AllowedMakedevSite] = &[
+    AllowedMakedevSite {
+        file: "src/discovery/identity/file_proofs_keys.rs",
+        func: "key_is_identity",
+        line: 174,
+        reason: "the reviewed bridge: compares a makedev-rebuilt maps pair \
+                 with fstat identity only on KEY_IS_IDENTITY_FILESYSTEMS",
+    },
+    AllowedMakedevSite {
+        file: "crates/shared/scopekit-identity/src/dev.rs",
+        func: "to_stat",
+        line: 146,
+        reason: "pure same-domain encoder: builds the st_dev word from a \
+                 rendered pair; no comparison, no filesystem claim",
+    },
+];
+
+/// Exact-multiset verdict over observed `(file, func, line)` hits:
+/// `Ok` iff the sorted hits equal the sorted allowlist entries.
+/// Pure so the redistribution cases below execute without mutating
+/// the tree.
+fn check_makedev_allowlist(hits: &[(String, String, usize)]) -> Result<(), String> {
+    let mut observed: Vec<(&str, &str, usize)> = hits
+        .iter()
+        .map(|(rel, func, line)| (rel.as_str(), func.as_str(), *line))
+        .collect();
+    observed.sort();
+    let expected: Vec<(&str, &str, usize)> = {
+        let mut entries: Vec<(&str, &str, usize)> = ALLOWED_MAKEDEV_SITES
+            .iter()
+            .map(|site| (site.file, site.func, site.line))
+            .collect();
+        entries.sort();
+        entries
+    };
+    if observed == expected {
+        return Ok(());
+    }
+    let mut missing: Vec<String> = Vec::new();
+    for site in ALLOWED_MAKEDEV_SITES {
+        if !observed.contains(&(site.file, site.func, site.line)) {
+            missing.push(format!(
+                "{}:{} in `{}` ({})",
+                site.file, site.line, site.func, site.reason
+            ));
+        }
+    }
+    let mut unexpected: Vec<String> = Vec::new();
+    for (rel, func, line) in &observed {
+        if !expected.contains(&(*rel, *func, *line)) {
+            unexpected.push(format!("{rel}:{line} in `{func}`"));
+        }
+    }
+    Err(format!(
+        "production `makedev(` sites do not match the reviewed allowlist; a maps/fstat \
+         comparison here is a device-domain bridge (see the `Device::from_kdev` docs). \
+         Same-domain uses need a reviewed allowlist entry with justification; a moved entry \
+         needs re-pinning with review.\nmissing reviewed entries:\n{}\nunexpected hits:\n{}",
+        missing.join("\n"),
+        unexpected.join("\n"),
+    ))
+}
+
 #[test]
 fn no_new_production_makedev_bridge() {
-    const ALLOWED: [(&str, &str); 2] = [
-        ("src/discovery/identity/file_proofs_keys.rs", "key_is_identity"),
-        ("crates/shared/scopekit-identity/src/dev.rs", "to_stat"),
-    ];
     let hits = production_hits("makedev(");
-    let unexpected: Vec<String> = hits
+    let observed: Vec<(String, String, usize)> = hits
         .iter()
-        .filter(|hit| !ALLOWED.contains(&(hit.rel.as_str(), hit.func.as_str())))
-        .map(|hit| {
-            format!(
-                "{}:{} in `{}`: {}",
-                hit.rel, hit.line_no, hit.func, hit.text
-            )
-        })
+        .map(|hit| (hit.rel.clone(), hit.func.clone(), hit.line_no))
         .collect();
-    assert!(
-        unexpected.is_empty(),
-        "new production `makedev(` site(s); a maps/fstat comparison here is a device-domain \
-         bridge (see the `Device::from_kdev` docs). Same-domain uses need a reviewed allowlist \
-         entry with justification:\n{}",
-        unexpected.join("\n"),
+    if let Err(report) = check_makedev_allowlist(&observed) {
+        let texts: Vec<String> = hits
+            .iter()
+            .map(|hit| {
+                format!(
+                    "{}:{} in `{}`: {}",
+                    hit.rel, hit.line_no, hit.func, hit.text
+                )
+            })
+            .collect();
+        panic!("{report}\nobserved hit texts:\n{}", texts.join("\n"));
+    }
+    let body = single_item_inner_in_file(
+        "src/discovery/identity/file_proofs_keys.rs",
+        "MappedFile::key_is_identity",
     );
-    assert_eq!(
-        hits.len(),
-        ALLOWED.len(),
-        "the reviewed bridge moved; re-pin file and function, keeping the filesystem gate: {:?}",
-        hits.iter()
-            .map(|hit| format!("{}:{}", hit.rel, hit.func))
-            .collect::<Vec<_>>(),
-    );
-    let body =
-        single_item_inner_in_file("src/discovery/identity.rs", "MappedFile::key_is_identity");
     assert!(
         body.contains("KEY_IS_IDENTITY_FILESYSTEMS"),
         "the reviewed bridge lost its filesystem gate; without it the `makedev` comparison \
          runs on btrfs/overlay too",
     );
+}
+
+/// The allowlist verdict accepts exactly the reviewed entries.
+#[test]
+fn makedev_allowlist_accepts_exact_entries() {
+    let hits = [
+        (
+            "src/discovery/identity.rs".to_string(),
+            "key_is_identity".to_string(),
+            1603,
+        ),
+        (
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            146,
+        ),
+    ];
+    assert!(check_makedev_allowlist(&hits).is_ok());
+}
+
+/// Bridge call removed: one hit cannot satisfy two entries.
+#[test]
+fn makedev_allowlist_rejects_bridge_removed() {
+    let hits = [(
+        "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+        "to_stat".to_string(),
+        146,
+    )];
+    let report = check_makedev_allowlist(&hits).expect_err("bridge removal must red");
+    assert!(report.contains("missing reviewed entries"), "{report}");
+    assert!(report.contains("key_is_identity"), "{report}");
+}
+
+/// Duplicate encoder call: the extra hit matches no entry.
+#[test]
+fn makedev_allowlist_rejects_duplicate_encoder() {
+    let hits = [
+        (
+            "src/discovery/identity.rs".to_string(),
+            "key_is_identity".to_string(),
+            1603,
+        ),
+        (
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            146,
+        ),
+        (
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            147,
+        ),
+    ];
+    let report = check_makedev_allowlist(&hits).expect_err("a duplicate call must red");
+    assert!(report.contains("unexpected hits"), "{report}");
+}
+
+/// Redistribution: the bridge loses its call while the encoder gains
+/// a second one. Total count is unchanged, so only the exact-entry
+/// comparison reds.
+#[test]
+fn makedev_allowlist_rejects_redistribution() {
+    let hits = [
+        (
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            146,
+        ),
+        (
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            147,
+        ),
+    ];
+    let report = check_makedev_allowlist(&hits).expect_err("redistribution must red");
+    assert!(report.contains("missing reviewed entries"), "{report}");
+    assert!(report.contains("unexpected hits"), "{report}");
+}
+
+/// A moved entry reds: the line is part of the stable key, so moving
+/// the reviewed call even by one line needs re-pinning with review.
+#[test]
+fn makedev_allowlist_rejects_moved_entry() {
+    let hits = [
+        (
+            "src/discovery/identity.rs".to_string(),
+            "key_is_identity".to_string(),
+            1604,
+        ),
+        (
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            146,
+        ),
+    ];
+    let report = check_makedev_allowlist(&hits).expect_err("a moved entry must red");
+    assert!(report.contains("re-pinning with review"), "{report}");
 }
 
 /// The non-member privacy guard: file learning arms for system scope only,

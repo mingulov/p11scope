@@ -847,6 +847,58 @@ fn global_retirement_publish_refuses_twin_group_for_different_offsets() {
 }
 
 #[test]
+fn global_retirement_publish_refuses_crafted_twins_for_different_offsets() {
+    let (_dir, _pins, target) = fixture();
+    let mut session = GlobalSession::default();
+    session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
+    session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
+    // Craft a same-file, different-offset ledger entry without retiring, so
+    // the publish-time identity proof is the only guard under test.
+    let (target0, pair) = {
+        let point = session.retirements.points.get(&0).expect("retired point");
+        (point.target.clone(), point.pair)
+    };
+    let mut other_offset = target0.clone();
+    other_offset.slot.index = 1;
+    other_offset.slot.file_offset += 8;
+    session.retirements.points.insert(
+        1,
+        RetiredPoint {
+            target: other_offset,
+            pair,
+            started_ns: Some(40),
+            selected: None,
+        },
+    );
+    let mut first = target0.clone();
+    first.slot.index = 5;
+    let mut second = session
+        .retirements
+        .points
+        .get(&1)
+        .expect("point")
+        .target
+        .clone();
+    second.slot.index = 5;
+    session.retirements.publish_selection(vec![(0, first), (1, second)]);
+    assert_eq!(
+        session.retirements.summary(),
+        PhysicalGapSummary {
+            episodes: 0,
+            max_gap_ns: None,
+            open: false,
+            unknown: true,
+        }
+    );
+    assert!(
+        session.retirements.points.get(&0).expect("point").selected.is_none()
+    );
+    assert!(
+        session.retirements.points.get(&1).expect("point").selected.is_none()
+    );
+}
+
+#[test]
 fn global_retirement_session_twin_merge_keeps_unknown_start_honest() {
     let (_dir, pins, target) = fixture();
     let mut session = GlobalSession::default();

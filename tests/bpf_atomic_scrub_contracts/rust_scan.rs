@@ -173,10 +173,7 @@ impl<'ast> Visit<'ast> for SinkCensus {
             let sink = path.path.segments.len() == 1 && LOCAL_SINKS.contains(&full.as_str())
                 || ATOMIC_INTRINSICS.contains(&last_segment(&path.path).as_str());
             if sink {
-                *self
-                    .counts
-                    .entry((self.current.clone(), full))
-                    .or_insert(0) += 1;
+                *self.counts.entry((self.current.clone(), full)).or_insert(0) += 1;
             }
         }
         syn::visit::visit_expr_call(self, node);
@@ -318,7 +315,10 @@ fn assert_sink_census(observed: &BTreeMap<(String, String, String), usize>) {
             (file.to_string(), function.to_string(), callee.to_string()),
             *count,
         );
-        assert!(prior.is_none(), "duplicate sink census row for {file}:{function} {callee}");
+        assert!(
+            prior.is_none(),
+            "duplicate sink census row for {file}:{function} {callee}"
+        );
     }
     let mut keys: BTreeSet<(String, String, String)> = BTreeSet::new();
     keys.extend(expected.keys().cloned());
@@ -328,7 +328,10 @@ fn assert_sink_census(observed: &BTreeMap<(String, String, String), usize>) {
         let want = expected.get(key).copied().unwrap_or(0);
         let got = observed.get(key).copied().unwrap_or(0);
         if want != got {
-            drift.push(format!("{}:{} {}: table {want}, code {got}", key.0, key.1, key.2));
+            drift.push(format!(
+                "{}:{} {}: table {want}, code {got}",
+                key.0, key.1, key.2
+            ));
         }
     }
     assert!(

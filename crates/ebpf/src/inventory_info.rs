@@ -160,10 +160,10 @@ fn live_pop(pid_tgid: u64, endpoint: u32) {
         return;
     };
     set.pop_top_if(endpoint);
-    // Unchecked (op census pin): the row was just read above, so the
-    // delete names an existing key and the insert updates it; the
-    // owner thread is the sole writer of its rows on a preallocated
-    // map, so neither can fail.
+    // Counted-construction allowlist: the row was just read above,
+    // so the delete names an existing key and the insert updates
+    // it; the owner thread is the sole writer of its rows on a
+    // preallocated map, so neither can fail.
     if set.is_empty() {
         let _ = INFO_LIVE.remove(&key);
     } else {
@@ -192,7 +192,7 @@ pub(super) fn scrub_info_exit(pid_tgid: u64) {
             exit_retire_counted(pid_tgid, *slot);
         }
     }
-    // Unchecked (op census pin): the row was just read above; the
+    // Counted-construction allowlist: the row was just read above;
     // exiting owner is the dead sole writer.
     let _ = INFO_LIVE.remove(&key);
 }
@@ -300,8 +300,8 @@ fn stash_info_entry(ctx: &ProbeContext, endpoint: u32, kind: u8, layout: LinuxLa
         _pad: 0,
     };
     if !adapter_info_entry(&mut row, kind, layout, &mut fetch) {
-        // Unchecked (op census pin): deletes any stale row; absent
-        // is normal, and a present row's delete cannot fail.
+        // Counted-construction allowlist: deletes any stale row;
+        // absent is normal, and a present row's delete cannot fail.
         let _ = INFO_START.remove(&key);
         return;
     }
@@ -366,8 +366,8 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
     if !in_scope {
         // Out-of-scope returns never stashed (the entry refuses
         // them): delete any row silently and count nothing, so the
-        // unmatched diagnostic counts only eligible calls. Unchecked
-        // (op census pin): absent is normal.
+        // unmatched diagnostic counts only eligible calls (counted-
+        // construction allowlist: absent is normal).
         let _ = INFO_START.remove(&key);
         live_pop(pid_tgid, endpoint);
         return 0;
@@ -379,15 +379,16 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
     // nothing — no saved-pointer read, no unmatched count.
     let live_kind = INFO_KIND.get(endpoint).copied().unwrap_or(0) as u8;
     if !info_kind_valid(live_kind) {
-        // Unchecked (op census pin): absent is normal (the entry
-        // stashed nothing under a revoked kind).
+        // Counted-construction allowlist: absent is normal (the
+        // entry stashed nothing under a revoked kind).
         let _ = INFO_START.remove(&key);
         live_pop(pid_tgid, endpoint);
         return 0;
     }
     let stash = INFO_START.get_ptr(&key).map(|row| unsafe { *row });
-    // Unchecked (op census pin): absent is normal (an unmatched
-    // return counts below); a present row's delete cannot fail.
+    // Counted-construction allowlist: absent is normal (an
+    // unmatched return counts below); a present row's delete
+    // cannot fail.
     let _ = INFO_START.remove(&key);
     live_pop(pid_tgid, endpoint);
     let Some(stash) = stash else {

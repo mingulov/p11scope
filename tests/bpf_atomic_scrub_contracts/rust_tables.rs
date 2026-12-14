@@ -80,7 +80,12 @@ pub(crate) const ACCESSOR_CENSUS: &[(&str, usize)] = &[("get_ptr_mut", 17), ("ge
 /// is an atomic intrinsic.
 pub(crate) const SINK_CALL_CENSUS: &[(&str, &str, &str, usize)] = &[
     ("inventory.rs", "bump_usage_evidence", "counter_add", 1),
-    ("inventory.rs", "mark_usage", "core::intrinsics::atomic_cxchg", 1),
+    (
+        "inventory.rs",
+        "mark_usage",
+        "core::intrinsics::atomic_cxchg",
+        1,
+    ),
     (
         "inventory_callers.rs",
         "BpfCallerEntryIo::count_entry",
@@ -94,9 +99,19 @@ pub(crate) const SINK_CALL_CENSUS: &[(&str, &str, &str, usize)] = &[
     ("main.rs", "bump_discovery_counter", "counter_add", 1),
     ("main.rs", "bump_evidence", "counter_add", 1),
     ("main.rs", "bump_produced", "counter_add", 1),
-    ("main.rs", "counter_add", "core::intrinsics::atomic_cxchg", 1),
+    (
+        "main.rs",
+        "counter_add",
+        "core::intrinsics::atomic_cxchg",
+        1,
+    ),
     ("main.rs", "counter_add", "core::intrinsics::atomic_xadd", 1),
-    ("main.rs", "counter_max", "core::intrinsics::atomic_cxchg", 1),
+    (
+        "main.rs",
+        "counter_max",
+        "core::intrinsics::atomic_cxchg",
+        1,
+    ),
     (
         "main.rs",
         "finish_discovery_record",

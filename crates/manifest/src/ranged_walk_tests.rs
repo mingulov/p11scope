@@ -511,6 +511,62 @@ fn ranged_export_walk_floods_past_the_per_name_bound() {
 }
 
 #[test]
+fn ranged_export_walk_separates_ifunc_from_definitions() {
+    // One FUNC twin (info 0x12) and one IFUNC twin (info 0x1a) of "x":
+    // both count as exports, but only the FUNC offset may witness.
+    let mut dynsym = Vec::new();
+    for (info, value) in [(0x12u8, 0x1000u64), (0x1a, 0x2000)] {
+        dynsym.extend_from_slice(&1u32.to_le_bytes());
+        dynsym.push(info);
+        dynsym.push(0);
+        dynsym.extend_from_slice(&1u16.to_le_bytes());
+        dynsym.extend_from_slice(&value.to_le_bytes());
+        dynsym.extend_from_slice(&0u64.to_le_bytes());
+    }
+    let ranged = RangedElf {
+        class64: true,
+        abi: ElfAbi::Lp64,
+        loads: vec![RangedLoad {
+            vaddr: 0,
+            offset: 0,
+            filesz: 0x10000,
+            memsz: 0x10000,
+            flags: 5,
+        }],
+        sections: Vec::new(),
+        dynamic_bytes: Vec::new(),
+        has_dynamic_segment: false,
+        dynamic_table: RangedTable::Absent,
+        dynsym,
+        dynsym_span: (0, 0),
+        dynsym_table: RangedTable::Complete,
+        dynstr: b"\0x\0".to_vec(),
+        dynstr_span: (0, 0),
+        dynstr_table: RangedTable::Complete,
+        symtab: Vec::new(),
+        symtab_table: RangedTable::Absent,
+        symtab_strtab: Vec::new(),
+        symtab_strtab_table: RangedTable::Absent,
+        interp: Vec::new(),
+        executable_ranges: Vec::new(),
+        shstrtab: Vec::new(),
+        shstrtab_table: RangedTable::Absent,
+        ehdr_len: 64,
+        phoff: 64,
+        phdr_bytes: 0,
+        phnum: 0,
+        file_len: 0,
+    };
+    let walk = ranged_export_walk(&ranged, &["x"]);
+    assert_eq!(walk.exports.len(), 2, "FUNC and IFUNC both count");
+    assert_eq!(
+        walk.definition_exports,
+        [("x".to_string(), 0x1000)],
+        "only the FUNC twin witnesses: the IFUNC offset is its resolver"
+    );
+}
+
+#[test]
 fn whitelist_classifier_admits_only_plain_entry_points() {
     use WhitelistClass::{Absent, Count, PresentUncovered};
     // (info, other, shndx, value) -> class.

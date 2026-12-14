@@ -33,11 +33,12 @@ pub(super) struct Entry {
     pub(super) sha256: String,
     pub(super) build_id: Option<String>,
     pub(super) abi: ElfAbi,
-    /// The object's own `.dynsym` definitions of standard PKCS#11 function
-    /// names, `(name, file offset)`, read from the bytes that were hashed
-    /// and kept only at executable offsets. Export linkage's witness
-    /// (`scan::export_agreement`); file-derived, so every entry for one
-    /// digest carries the same list.
+    /// The object's own `.dynsym` `STT_FUNC` definitions of standard
+    /// PKCS#11 names, `(name, file offset)`, from the hashed bytes at
+    /// executable offsets only: export linkage's witness
+    /// (`scan::export_agreement`). IFUNC names are absent — their
+    /// offset names the resolver — so every entry for one digest
+    /// carries the same list.
     pub(super) exports: Arc<[(String, u64)]>,
     /// File offsets of proven function entries (every `STT_FUNC`
     /// definition plus every `.eh_frame_hdr` FDE start resolving
@@ -167,9 +168,11 @@ impl ProvedEntry {
                 // function-start proof below. Scan evidence keeps its
                 // full visibility (snapshot exports stay ungated) and
                 // pre-arm keeps its own proved/non-executable split;
-                // only the pin's proof lists are executable-gated.
+                // only the pin's proof lists are executable-gated. The
+                // witness list holds FUNC definitions only: an IFUNC
+                // offset names its resolver and never corroborates.
                 exports: inspected
-                    .exports
+                    .definition_exports
                     .iter()
                     .filter(|(_, offset)| inspected.contains_executable_offset(*offset))
                     .cloned()
@@ -500,8 +503,8 @@ pub struct ReconciledModule {
     /// standard-layout core's forward exemption admits only forwards
     /// the binder actually proved.
     pub forward_verified: Vec<Vec<bool>>,
-    /// The module object's own standard-name `.dynsym` definitions, from its
-    /// pinned inspection: the export-linkage witness for its tables.
+    /// The module object's own standard-name `STT_FUNC` definitions, from
+    /// its pinned inspection: the export-linkage witness for its tables.
     pub exports: Arc<[(String, u64)]>,
     /// A 3.x interface getter name appears among the module object's
     /// dynamic symbols in any symbol type, including non-definitions

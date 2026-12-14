@@ -120,6 +120,11 @@ pub struct InspectedObject {
     /// already hashed, so it costs no I/O. Empty when nothing was
     /// asked for.
     pub exports: Vec<(String, u64)>,
+    /// The `STT_FUNC` definitions among [`Self::exports`]: the only
+    /// offsets that may witness a function table. An `STT_GNU_IFUNC`
+    /// entry counts in `exports` (ruling D presence) but its offset
+    /// names its resolver, never the function.
+    pub definition_exports: Vec<(String, u64)>,
     /// A 3.x interface getter name (`C_GetInterface`/`C_GetInterfaceList`)
     /// appears among the image's dynamic symbols in any symbol type —
     /// including shapes the export whitelist excludes from `exports`
@@ -389,6 +394,7 @@ pub fn inspect_file_with_reader_exporting(
         executable_ranges,
         abi,
         exports: walk.exports,
+        definition_exports: walk.definition_exports,
         getter_present: walk.getter_present,
         witness_fault: walk.witness_fault,
         function_starts,
@@ -668,6 +674,7 @@ pub fn inspect_file_with_reader_bounded(
                     executable_ranges,
                     abi,
                     exports: walk.exports,
+                    definition_exports: walk.definition_exports,
                     getter_present: walk.getter_present,
                     witness_fault: walk.witness_fault,
                     function_starts: function_starts_in_object(&object)?,
@@ -801,6 +808,7 @@ pub(crate) fn inspect_scattered_with_reader_budget(
             executable_ranges: ranged.executable_ranges,
             abi: ranged.abi,
             exports: walk.exports,
+            definition_exports: walk.definition_exports,
             getter_present: walk.getter_present,
             witness_fault: walk.witness_fault,
             function_starts: Vec::new(),

@@ -1369,6 +1369,16 @@ fn ifunc_getter_counts_as_export_with_presence_bit() {
         ["C_GetInterface", "C_Initialize"],
         "whitelist exports: the IFUNC getter counts alongside definitions"
     );
+    let definition_names: Vec<&str> = facts
+        .definition_exports
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        definition_names,
+        ["C_Initialize"],
+        "only FUNC definitions witness: the IFUNC offset is its resolver"
+    );
     assert!(
         facts.getter_present,
         "the presence bit sees the getter whatever its symbol type"
@@ -1387,6 +1397,17 @@ fn ifunc_getter_counts_as_export_with_presence_bit() {
             .iter()
             .any(|(name, _)| name == "C_GetInterface"),
         "the pinned inspection lists the IFUNC getter"
+    );
+    assert!(
+        inspected
+            .definition_exports
+            .iter()
+            .any(|(name, _)| name == "C_Initialize")
+            && !inspected
+                .definition_exports
+                .iter()
+                .any(|(name, _)| name == "C_GetInterface"),
+        "the pinned witness excludes the IFUNC resolver offset"
     );
     assert!(
         inspected.getter_present,

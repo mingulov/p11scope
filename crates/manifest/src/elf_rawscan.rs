@@ -344,6 +344,7 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names_budget(
     Ok(RawScanElfFacts {
         abi,
         exports: walk.exports,
+        definition_exports: walk.definition_exports,
         getter_present: walk.getter_present,
         witness_fault: walk.witness_fault,
         excluded_anchor_ranges: ranges,
@@ -481,6 +482,7 @@ pub(crate) fn raw_scan_facts_from_ranged(
     Ok(RawScanElfFacts {
         abi: ranged.abi,
         exports: walk.exports,
+        definition_exports: walk.definition_exports,
         getter_present: walk.getter_present,
         witness_fault: walk.witness_fault,
         excluded_anchor_ranges: ranges,

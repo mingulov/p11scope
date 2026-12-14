@@ -10,6 +10,19 @@ use super::super::scan_pass::{
     SCAN_IN_PROGRESS_SUBJECT, decode_cursor_bytes, scan_in_progress_reason,
 };
 use super::*;
+
+/// Synthetic export facts for cache-accounting fixtures: no getter, no
+/// witness fault, no definitions beyond what the caller lists.
+fn elf_export_facts(abi: ElfAbi, exports: Vec<(String, u64)>) -> ElfExportFacts {
+    ElfExportFacts {
+        abi,
+        exports,
+        definition_exports: Vec::new(),
+        getter_present: false,
+        witness_fault: false,
+        excluded_anchor_ranges: Vec::new(),
+    }
+}
 /// The scheduling latch match is exact membership, never a substring
 /// search: every budget-stop constant matches, while a composed
 /// reason (a pin-wait detail prefixed with a module pathname, a
@@ -13231,13 +13244,7 @@ fn inventory_runtime_interface_and_cache_bounds_are_independent_and_exact() {
     assert!(budget.note_inspected_file(key(1), inspected.clone()));
     assert!(!budget.note_inspected_file(key(2), inspected));
 
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_elf_export_facts(key(1), facts.clone()));
     assert!(!budget.note_elf_export_facts(key(2), facts));
     assert_eq!(budget.retained_counts().runtime_tables, 1);
@@ -13270,13 +13277,7 @@ fn capture_file_caches_refuse_past_entry_ceilings() {
         pin,
         fd_dev,
     };
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_inspected_file(key(0), inspected.clone()));
     assert!(budget.note_elf_export_facts(key(0), facts.clone()));
     for i in 1..4 * CAPTURE_INSPECTION_CACHE_ENTRIES {
@@ -13315,13 +13316,7 @@ fn capture_file_caches_refuse_past_byte_ceiling() {
     let exports: Vec<(String, u64)> = (0..20_000u64)
         .map(|i| (format!("exported_symbol_{i:06}"), i))
         .collect();
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports,
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, exports);
     for i in 0..200 {
         budget.note_elf_export_facts(key(i), facts.clone());
     }
@@ -13398,13 +13393,7 @@ fn btrfs_equal_pin_twins_never_share_an_inspection() {
         pin,
         fd_dev: 97,
     };
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_inspected_file(twin_a, inspected));
     assert!(budget.note_elf_export_facts(twin_a, facts));
     assert_eq!(
@@ -13441,13 +13430,7 @@ fn same_file_inspection_is_reused_from_cache() {
         pin: pin_of(&file).unwrap(),
         fd_dev: file.metadata().unwrap().dev(),
     };
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_inspected_file(key, inspected.clone()));
     assert!(budget.note_elf_export_facts(key, facts.clone()));
     assert_eq!(budget.inspected_file(&key), Some(inspected));
@@ -13466,13 +13449,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
         pin: pin_of(&file).unwrap(),
         fd_dev: file.metadata().unwrap().dev(),
     };
-    let exact = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let exact = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let exact_bytes = export_cache_bytes(&key, &exact);
     let window = InventoryWindowLimits::new(1024, 32, 4, 512, 4).unwrap();
     let retained = InventoryRetainedLimits::new(1, 1, 1, 1, 1, exact_bytes).unwrap();
@@ -13484,13 +13461,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
 
     assert!(budget.note_elf_export_facts(key, exact.clone()));
     assert_eq!(budget.retained_counts().bytes, exact_bytes);
-    let one_over = ElfExportFacts {
-        abi: exact.abi,
-        exports: vec![("C_GetFunctionList_".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let one_over = elf_export_facts(exact.abi, vec![("C_GetFunctionList_".into(), 7)]);
     assert_eq!(export_cache_bytes(&key, &one_over), exact_bytes + 1);
     assert!(!budget.note_elf_export_facts(key, one_over));
     assert_eq!(budget.elf_export_facts_for(&key), Some(exact));
@@ -13522,13 +13493,7 @@ fn inventory_loader_cache_bounds_are_separate_and_exact() {
         pin,
         fd_dev,
     };
-    let exports = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let exports = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_elf_export_facts(export_key(1), exports.clone()));
     assert!(!budget.note_elf_export_facts(export_key(2), exports));
 
@@ -14353,13 +14318,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
     let file = File::open("/bin/sh").unwrap();
     let pin = pin_of(&file).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
-    let export_facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let export_facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let loader_facts = LoaderElfFacts {
         abi: ElfAbi::Lp64,
         hook: Ok(None),
@@ -14497,13 +14456,7 @@ fn preopen_facts_carry_across_take_install_with_exact_bytes() {
         3,
         &metadata,
     );
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
     let mut first = CaptureWorkBudget::for_inventory(limits());
     let window = first.begin_window(WindowId::new(1), u64::MAX).unwrap();
@@ -14962,13 +14915,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
         budget.note_preopen_facts(
             seed_key,
             PreopenEntry {
-                facts: ElfExportFacts {
-                    abi: p11scope_manifest::elf::ElfAbi::Lp64,
-                    exports: Vec::new(),
-                    getter_present: false,
-                    witness_fault: false,
-                    excluded_anchor_ranges: Vec::new(),
-                },
+                facts: elf_export_facts(p11scope_manifest::elf::ElfAbi::Lp64, Vec::new()),
                 stored_ns: now_ns,
             },
         ),
@@ -15061,13 +15008,7 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
         budget.note_preopen_facts(
             seed_key,
             PreopenEntry {
-                facts: ElfExportFacts {
-                    abi: p11scope_manifest::elf::ElfAbi::Lp64,
-                    exports: Vec::new(),
-                    getter_present: false,
-                    witness_fault: false,
-                    excluded_anchor_ranges: Vec::new(),
-                },
+                facts: elf_export_facts(p11scope_manifest::elf::ElfAbi::Lp64, Vec::new()),
                 stored_ns: now_ns,
             },
         ),
@@ -15479,13 +15420,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
         3,
         &metadata,
     );
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: Vec::new(),
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, Vec::new());
     let mut budget = CaptureWorkBudget::default();
     let stored_ns = 1_000u64;
     assert!(
@@ -15569,13 +15504,7 @@ fn inventory_carried_cold_entries_are_reclaimed_before_a_live_entry() {
         pin,
         fd_dev: 7,
     };
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
     // The live entry sorts below every other key, so reclamation that
     // ignores the previous pass's use picks it first.
@@ -15620,13 +15549,7 @@ fn inventory_refused_byte_ceiling_insertion_keeps_carried_entries() {
         pin,
         fd_dev: 7,
     };
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let small_bytes = export_cache_bytes(&key(0), &facts);
     let limits = || tight_export_limits(small_bytes * 3);
 
@@ -15684,13 +15607,7 @@ fn inventory_byte_ceiling_evicts_until_the_insertion_fits() {
         pin,
         fd_dev: 7,
     };
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let small_bytes = export_cache_bytes(&key(0), &facts);
     let medium = ElfExportFacts {
         exports: (0..40u64)
@@ -21242,13 +21159,7 @@ fn budgets_without_carried_facts_refuse_without_an_eviction_scan() {
         pin,
         fd_dev: 7,
     };
-    let facts = ElfExportFacts {
-        abi: ElfAbi::Lp64,
-        exports: vec![("C_GetFunctionList".into(), 7)],
-        getter_present: false,
-        witness_fault: false,
-        excluded_anchor_ranges: Vec::new(),
-    };
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
 
     let mut capture = CaptureWorkBudget::default();
     for inode in 0..CAPTURE_EXPORT_CACHE_ENTRIES as u64 {

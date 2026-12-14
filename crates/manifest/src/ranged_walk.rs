@@ -173,6 +173,7 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 /// spans fault up front: found positives stay sound, misses doubt.
 pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::elf::ExportWalk {
     let mut found = Vec::new();
+    let mut definitions = Vec::new();
     let mut uncovered = false;
     let mut getter_present = false;
     let mut duplicate_flood = false;
@@ -209,6 +210,11 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
                         witness_fault = true;
                     } else {
                         found.push((name.to_string(), offset));
+                        // Only a plain FUNC definition may witness a
+                        // table: an IFUNC offset is its resolver.
+                        if symbol.info & 0xf == elf::STT_FUNC {
+                            definitions.push((name.to_string(), offset));
+                        }
                     }
                 } else {
                     witness_fault = true;
@@ -221,6 +227,7 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
     // whitelisted plain case, never outside it.
     crate::elf::ExportWalk {
         exports: found,
+        definition_exports: definitions,
         getter_present,
         witness_fault,
         duplicate_flood,

@@ -22,10 +22,10 @@ pub(crate) fn standard_ordinal(name: &str) -> Option<u16> {
 }
 
 /// The export-linkage witness for one module's tables: the module object's
-/// own `.dynsym` definitions of standard names, `(name, file offset)`.
-/// Definitions only — `is_definition` excludes `STT_GNU_IFUNC`, whose value
-/// is a resolver, not the function — so an IFUNC name is simply absent
-/// from `symbols` (but still sets `getter_present`).
+/// own `.dynsym` `STT_FUNC` definitions of standard names, `(name, offset)`.
+/// Definitions only: an `STT_GNU_IFUNC` value is a resolver, not the
+/// function, so IFUNC names count as exports but are absent from
+/// `symbols` (their presence rides `getter_present` and the facts list).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ObjectExports<'a> {
     /// The object whose `.dynsym` was read. Only an entry that lands in this

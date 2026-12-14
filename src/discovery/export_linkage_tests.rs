@@ -1113,16 +1113,14 @@ fn two_ordinals_on_one_exported_stub_are_one_aliased_row() {
     assert_sole_authorized(&plan);
 }
 
-/// An IFUNC symbol's value is its resolver, never the function. A table
-/// pointing at every resolver lines up with every `st_value` and must still
-/// not be named: IFUNC definitions are not export witnesses.
+/// An IFUNC symbol's value is its resolver, never the function: ruling D
+/// counts the names as exports, but resolver offsets never name a table.
 #[test]
 fn ifunc_resolver_addresses_never_corroborate_a_table() {
     let loaded = Loaded::build(Variant::IfuncResolvers);
-    assert!(
-        loaded.exports_by_offset().is_empty(),
-        "no standard name has a non-IFUNC definition"
-    );
+    let resolver_exports = loaded.exports_by_offset();
+    assert_eq!(resolver_exports.len(), LEGACY_ORDINALS);
+    assert!(resolver_exports.values().all(|names| names.len() == 1));
     let plan = loaded.plan();
 
     assert_eq!(plan.modules[0].tables[0].linkage, "heuristic");

@@ -71,102 +71,90 @@ pub(super) fn read_raw_scan_facts_budgeted(
     wanted: &[&str],
     budget: &mut CaptureWorkBudget,
 ) -> Result<ElfExportFacts, String> {
-    let (abi, exports, excluded_anchor_ranges, work_rest, getter_present, witness_fault) =
-        if budget.retained_mapped_identity(file).is_some() {
-            let snapshot = read_elf_snapshot(file, budget)?;
-            // The snapshot read charged the bytes incrementally; spend
-            // the table entries before the parse and the remainder after.
-            let pre_entries = snapshot.table_bounds().table_entries();
-            if pre_entries > 0 {
-                budget.spend(pre_entries).map_err(str::to_string)?;
-            }
-            let facts = snapshot.raw_scan_facts(wanted)?;
-            (
-                facts.abi,
-                facts.exports,
-                facts.excluded_anchor_ranges,
-                facts.work_units.saturating_sub(pre_entries),
-                facts.getter_present,
-                facts.witness_fault,
-            )
-        } else {
-            // Both policies bound the tables before the parse and debit
-            // the remainder after; no whole-file gate is introduced for
-            // sparse objects.
-            if matches!(budget.policy(), DiscoveryPolicy::Inventory(_))
-                && !budget.pass_owner_ref().has_active_scan()
-            {
-                return Err("read failed: inventory discovery requires an active scan".into());
-            }
-            // The header probe refuses over-cap header tables with the named
-            // gap before any retention, charging only the probe bytes it read.
-            // Spans are only sized there; they refuse here, against the whole
-            // production window the walk would be charged to — never a fixed
-            // per-span cap, and never the remaining bytes (a refusal cached
-            // under a drained window would skip a real file later). The
-            // refusal charges only the probe and caches per object, so a
-            // later object in the same pass still scans.
-            let (gated, probe_bytes) = p11scope_manifest::elf::read_table_bounds(file);
-            let bounds = match gated {
-                Ok(bounds) => bounds,
-                Err(reason) => {
-                    budget.record_io(usize::try_from(probe_bytes).unwrap_or(usize::MAX));
-                    return Err(reason);
-                }
-            };
-            let window_bytes = match budget.policy() {
-                DiscoveryPolicy::Inventory(_) => INVENTORY_WINDOW_IO_BYTES,
-                DiscoveryPolicy::DetailedLegacy => DETAILED_CAPTURE_IO_BYTES,
-            };
-            if let Some(reason) = bounds.span_refusal(window_bytes) {
+    let (facts, work_rest) = if budget.retained_mapped_identity(file).is_some() {
+        let snapshot = read_elf_snapshot(file, budget)?;
+        // The snapshot read charged the bytes incrementally; spend
+        // the table entries before the parse and the remainder after.
+        let pre_entries = snapshot.table_bounds().table_entries();
+        if pre_entries > 0 {
+            budget.spend(pre_entries).map_err(str::to_string)?;
+        }
+        let facts = snapshot.raw_scan_facts(wanted)?;
+        let work_rest = facts.work_units.saturating_sub(pre_entries);
+        (facts, work_rest)
+    } else {
+        // Both policies bound the tables before the parse and debit
+        // the remainder after; no whole-file gate is introduced for
+        // sparse objects.
+        if matches!(budget.policy(), DiscoveryPolicy::Inventory(_))
+            && !budget.pass_owner_ref().has_active_scan()
+        {
+            return Err("read failed: inventory discovery requires an active scan".into());
+        }
+        // The header probe refuses over-cap header tables with the named
+        // gap before any retention, charging only the probe bytes it read.
+        // Spans are only sized there; they refuse here, against the whole
+        // production window the walk would be charged to — never a fixed
+        // per-span cap, and never the remaining bytes (a refusal cached
+        // under a drained window would skip a real file later). The
+        // refusal charges only the probe and caches per object, so a
+        // later object in the same pass still scans.
+        let (gated, probe_bytes) = p11scope_manifest::elf::read_table_bounds(file);
+        let bounds = match gated {
+            Ok(bounds) => bounds,
+            Err(reason) => {
                 budget.record_io(usize::try_from(probe_bytes).unwrap_or(usize::MAX));
                 return Err(reason);
             }
-            let pre_bytes = bounds.table_bytes();
-            if pre_bytes > 0 {
-                debit_window_io(budget, pre_bytes)?;
-            }
-            let pre_entries = bounds.table_entries();
-            if pre_entries > 0 {
-                budget.spend(pre_entries).map_err(str::to_string)?;
-            }
-            // The metered outcome carries the hash proof's spend on
-            // refusal arms too: a proof that already walked a
-            // hostile chain before refusing is charged for the
-            // steps and bytes it moved, never dropped at the `Err`
-            // boundary. Success keeps the facts-based debit below
-            // (the same spend is inside the facts), so each arm
-            // charges exactly once.
-            let (result, hash_bytes, hash_steps) =
-                p11scope_manifest::elf::read_raw_scan_facts_bounded_metered(file, wanted, u64::MAX);
-            let facts = match result {
-                Ok(facts) => facts,
-                Err(reason) => {
-                    debit_window_io(budget, hash_bytes)?;
-                    budget.spend(hash_steps).map_err(str::to_string)?;
-                    return Err(reason);
-                }
-            };
-            debit_window_io(budget, facts.structural_bytes.saturating_sub(pre_bytes))?;
-            (
-                facts.abi,
-                facts.exports,
-                facts.excluded_anchor_ranges,
-                facts.work_units.saturating_sub(pre_entries),
-                facts.getter_present,
-                facts.witness_fault,
-            )
         };
+        let window_bytes = match budget.policy() {
+            DiscoveryPolicy::Inventory(_) => INVENTORY_WINDOW_IO_BYTES,
+            DiscoveryPolicy::DetailedLegacy => DETAILED_CAPTURE_IO_BYTES,
+        };
+        if let Some(reason) = bounds.span_refusal(window_bytes) {
+            budget.record_io(usize::try_from(probe_bytes).unwrap_or(usize::MAX));
+            return Err(reason);
+        }
+        let pre_bytes = bounds.table_bytes();
+        if pre_bytes > 0 {
+            debit_window_io(budget, pre_bytes)?;
+        }
+        let pre_entries = bounds.table_entries();
+        if pre_entries > 0 {
+            budget.spend(pre_entries).map_err(str::to_string)?;
+        }
+        // The metered outcome carries the hash proof's spend on
+        // refusal arms too: a proof that already walked a
+        // hostile chain before refusing is charged for the
+        // steps and bytes it moved, never dropped at the `Err`
+        // boundary. Success keeps the facts-based debit below
+        // (the same spend is inside the facts), so each arm
+        // charges exactly once.
+        let (result, hash_bytes, hash_steps) =
+            p11scope_manifest::elf::read_raw_scan_facts_bounded_metered(file, wanted, u64::MAX);
+        let facts = match result {
+            Ok(facts) => facts,
+            Err(reason) => {
+                debit_window_io(budget, hash_bytes)?;
+                budget.spend(hash_steps).map_err(str::to_string)?;
+                return Err(reason);
+            }
+        };
+        debit_window_io(budget, facts.structural_bytes.saturating_sub(pre_bytes))?;
+        let work_rest = facts.work_units.saturating_sub(pre_entries);
+        (facts, work_rest)
+    };
     budget.spend(work_rest).map_err(str::to_string)?;
     if let Some(reason) = budget.check_deadline_now() {
         return Err(reason.into());
     }
     Ok(ElfExportFacts {
-        abi,
-        exports,
-        getter_present,
-        witness_fault,
-        excluded_anchor_ranges,
+        abi: facts.abi,
+        exports: facts.exports,
+        definition_exports: facts.definition_exports,
+        getter_present: facts.getter_present,
+        witness_fault: facts.witness_fault,
+        excluded_anchor_ranges: facts.excluded_anchor_ranges,
     })
 }
 
@@ -538,12 +526,11 @@ pub(super) fn preopen_consult(
 pub(crate) struct ElfExportFacts {
     pub(crate) abi: ElfAbi,
     pub(crate) exports: Vec<(String, u64)>,
-    /// A 3.x interface getter name appears among the image's dynamic
-    /// symbols in any symbol type, including non-definitions absent from
-    /// `exports` (see `RawScanElfFacts`).
+    /// `STT_FUNC` definitions among `exports`: the only table witnesses.
+    pub(crate) definition_exports: Vec<(String, u64)>,
+    /// A 3.x getter name appears in any symbol type (see `RawScanElfFacts`).
     pub(crate) getter_present: bool,
-    /// Sticky: the exports walk skipped a symbol, so `exports` may be
-    /// incomplete (see `RawScanElfFacts`).
+    /// Sticky: the exports walk skipped a symbol (see `RawScanElfFacts`).
     pub(crate) witness_fault: bool,
     pub(crate) excluded_anchor_ranges: Vec<(u64, u64)>,
 }
@@ -601,11 +588,17 @@ pub(super) fn inspected_cache_bytes(key: &InspectedFileKey, value: &InspectedFil
                 .len()
                 .saturating_mul(std::mem::size_of::<(u64, u64)>()),
         )
-        .saturating_add(value.exports.iter().fold(0usize, |bytes, (name, _)| {
-            bytes
-                .saturating_add(name.len())
-                .saturating_add(std::mem::size_of::<(String, u64)>())
-        }));
+        .saturating_add(
+            value
+                .exports
+                .iter()
+                .chain(value.definition_exports.iter())
+                .fold(0usize, |bytes, (name, _)| {
+                    bytes
+                        .saturating_add(name.len())
+                        .saturating_add(std::mem::size_of::<(String, u64)>())
+                }),
+        );
     u64::try_from(
         std::mem::size_of_val(key)
             .saturating_add(std::mem::size_of_val(value))
@@ -627,6 +620,7 @@ pub(super) fn export_cache_bytes(key: &InspectedFileKey, value: &ElfExportFacts)
     let dynamic = value
         .exports
         .iter()
+        .chain(value.definition_exports.iter())
         .fold(0usize, |bytes, (name, _)| bytes.saturating_add(name.len()));
     u64::try_from(
         std::mem::size_of_val(key)
@@ -635,6 +629,7 @@ pub(super) fn export_cache_bytes(key: &InspectedFileKey, value: &ElfExportFacts)
                 value
                     .exports
                     .len()
+                    .saturating_add(value.definition_exports.len())
                     .saturating_mul(std::mem::size_of::<(String, u64)>()),
             )
             .saturating_add(dynamic)
@@ -655,6 +650,7 @@ pub(super) fn preopen_cache_bytes(key: &PreopenFileKey, value: &PreopenEntry) ->
         .facts
         .exports
         .iter()
+        .chain(value.facts.definition_exports.iter())
         .fold(0usize, |bytes, (name, _)| bytes.saturating_add(name.len()));
     u64::try_from(
         std::mem::size_of_val(key)
@@ -664,6 +660,7 @@ pub(super) fn preopen_cache_bytes(key: &PreopenFileKey, value: &PreopenEntry) ->
                     .facts
                     .exports
                     .len()
+                    .saturating_add(value.facts.definition_exports.len())
                     .saturating_mul(std::mem::size_of::<(String, u64)>()),
             )
             .saturating_add(dynamic)

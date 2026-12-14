@@ -3415,6 +3415,10 @@ mod tests {
                 ("C_Initialize".to_string(), TEXT_OFFSET),
                 ("C_Login".to_string(), DATA_OFFSET),
             ],
+            definition_exports: vec![
+                ("C_Initialize".to_string(), TEXT_OFFSET),
+                ("C_Login".to_string(), DATA_OFFSET),
+            ],
             getter_present: false,
             witness_fault: false,
             function_starts: vec![DATA_OFFSET, TEXT_OFFSET],

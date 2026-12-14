@@ -198,6 +198,10 @@ pub enum ElfAbi {
 pub struct RawScanElfFacts {
     pub abi: ElfAbi,
     pub exports: Vec<(String, u64)>,
+    /// The `STT_FUNC` definitions among `exports`: the only offsets
+    /// that may witness a function table. An `STT_GNU_IFUNC` entry
+    /// counts in `exports` but its offset names its resolver.
+    pub definition_exports: Vec<(String, u64)>,
     /// A 3.x interface getter name (`C_GetInterface`/`C_GetInterfaceList`)
     /// appears among the image's dynamic symbols in any symbol type —
     /// including shapes the export whitelist excludes from `exports`

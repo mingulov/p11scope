@@ -1504,7 +1504,8 @@ pub(super) fn scan_view_examined_mode(
         }
         let ElfExportFacts {
             abi,
-            exports,
+            exports: _,
+            definition_exports,
             getter_present,
             witness_fault,
             excluded_anchor_ranges,
@@ -2015,9 +2016,12 @@ pub(super) fn scan_view_examined_mode(
             if shot.index < frontier_tables.snapshot {
                 continue;
             }
+            // Anchors are table witnesses: only FUNC definitions may
+            // anchor (an IFUNC offset names its resolver, ruling D
+            // notwithstanding); presence rides `hook_exports` above.
             let evidence = ObjectExports {
                 object: key,
-                symbols: &exports,
+                symbols: &definition_exports,
                 getter_present,
                 witness_fault,
             };

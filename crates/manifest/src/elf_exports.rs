@@ -34,6 +34,11 @@ use object::{Architecture, Object as _, ObjectSymbol as _, SymbolKind, elf};
 #[derive(Debug, Default)]
 pub(crate) struct ExportWalk {
     pub(crate) exports: Vec<(String, u64)>,
+    /// The `STT_FUNC` entries among `exports`: the only offsets that
+    /// may witness a function table. An `STT_GNU_IFUNC` entry counts
+    /// in `exports` (its name is present) but its offset names the
+    /// resolver, never the function, so it never corroborates.
+    pub(crate) definition_exports: Vec<(String, u64)>,
     pub(crate) getter_present: bool,
     pub(crate) witness_fault: bool,
     pub(crate) duplicate_flood: bool,
@@ -68,6 +73,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
     let stride = if class64 { 24 } else { 16 };
     let mut raws = raw.chunks_exact(stride).skip(1);
     let mut found = Vec::new();
+    let mut definitions = Vec::new();
     let mut uncovered = false;
     let mut getter_present = false;
     let mut witness_fault = false;
@@ -126,6 +132,11 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
                         witness_fault = true;
                     } else {
                         found.push((name.to_string(), offset));
+                        // Only a plain FUNC definition may witness a
+                        // table: an IFUNC offset is its resolver.
+                        if parsed.info & 0xf == elf::STT_FUNC {
+                            definitions.push((name.to_string(), offset));
+                        }
                     }
                 } else {
                     // A wanted whitelist symbol outside every segment:
@@ -141,6 +152,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
     // whitelisted plain case, never outside it.
     ExportWalk {
         exports: found,
+        definition_exports: definitions,
         getter_present,
         witness_fault,
         duplicate_flood,

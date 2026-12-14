@@ -43,3 +43,7 @@ required-features = ["identify"]
 [[test]]
 name = "flood_consumers"
 required-features = ["identify"]
+
+[[test]]
+name = "overcap"
+required-features = ["identify"]

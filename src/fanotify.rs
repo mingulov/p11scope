@@ -454,13 +454,19 @@ fn elf_may_export_entry_points_with(
             strsz = Some(value);
         }
     }
+    // No terminator inside the bytes read: the loader maps the whole
+    // image and uses entries past the bounded window, so any tags the
+    // window did see may be decoys a later entry overrides — doubt
+    // before interpreting any tag, whether or not both string-table
+    // tags were found.
+    if !saw_null {
+        return Ok(true);
+    }
     let (Some(strtab), Some(strsz)) = (strtab, strsz) else {
-        // A certain negative needs a real DT_NULL inside the bytes
-        // read: the runtime loader does not require the nonzero
-        // p_filesz prefix to include the entries it uses, so a scan
-        // that ended because p_filesz or the entry cap ended first
-        // doubts instead of clearing a loadable provider.
-        return Ok(!saw_null);
+        // A terminated window with no string table is a certain
+        // negative: the loader saw the same whole table and found no
+        // names to resolve.
+        return Ok(false);
     };
     if strsz == 0 || strsz as usize > MAX_STRTAB {
         return Ok(true);
@@ -4006,6 +4012,82 @@ mod tests {
         assert!(
             !super::elf_may_export_entry_points(&file).unwrap(),
             "DT_NULL with no string table is a certain negative"
+        );
+    }
+
+    /// Both string-table tags in a truncated window still doubt when
+    /// no `DT_NULL` was seen: the tags may be decoys a later real
+    /// entry overrides for the loader. The loader agrees the file is
+    /// a provider.
+    #[test]
+    fn learn_prefilter_doubts_decoy_tags_without_a_terminator() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("decoydyn.c");
+        let so = dir.path().join("libdecoydyn.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&so).unwrap();
+        let phoff = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+        let phentsize = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as usize;
+        let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+        let tag_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let dynamic = (0..phnum)
+            .map(|index| phoff + index * phentsize)
+            .find(|at| tag_at(*at) == 2)
+            .expect("the provider links a dynamic segment");
+        // A mapped address for the decoy string table: the first
+        // load segment's base, whose first byte is ELF magic — no
+        // entry name lives there.
+        let load = (0..phnum)
+            .map(|index| phoff + index * phentsize)
+            .find(|at| tag_at(*at) == 1)
+            .expect("the provider links a load segment");
+        let load_vaddr = u64::from_le_bytes(bytes[load + 16..load + 24].try_into().unwrap());
+        let dyn_off = u64::from_le_bytes(bytes[dynamic + 8..dynamic + 16].try_into().unwrap());
+        let resolve = |path: &std::path::Path| {
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let name = std::ffi::CString::new("C_GetFunctionList").unwrap();
+            // SAFETY: a private fixture path, `RTLD_NOW` resolution,
+            // closed before return; only the symbol's presence is read.
+            unsafe {
+                let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+                assert!(!handle.is_null(), "the fixture loads");
+                let symbol = libc::dlsym(handle, name.as_ptr());
+                let found = !symbol.is_null();
+                libc::dlclose(handle);
+                found
+            }
+        };
+        // Decoy both tags into the first two entries and shrink the
+        // window to them: the real entries (and DT_NULL) stay later
+        // in the mapped image, where the loader still uses them.
+        let mut decoyed = bytes.clone();
+        let at = dyn_off as usize;
+        decoyed[at..at + 8].copy_from_slice(&5i64.to_le_bytes());
+        decoyed[at + 8..at + 16].copy_from_slice(&load_vaddr.to_le_bytes());
+        decoyed[at + 16..at + 24].copy_from_slice(&10i64.to_le_bytes());
+        decoyed[at + 24..at + 32].copy_from_slice(&1u64.to_le_bytes());
+        decoyed[dynamic + 32..dynamic + 40].copy_from_slice(&32u64.to_le_bytes());
+        let path = dir.path().join("libdecoyed.so");
+        std::fs::write(&path, &decoyed).unwrap();
+        assert!(resolve(&path), "the loader still resolves past the decoys");
+        let file = std::fs::File::open(&path).unwrap();
+        assert!(
+            super::elf_may_export_entry_points(&file).unwrap(),
+            "decoy tags without DT_NULL doubt, never clear"
         );
     }
 

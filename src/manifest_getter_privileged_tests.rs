@@ -31,7 +31,9 @@
 //! binary). Prints GETTER_CELL lines.
 
 use crate::fixture_guard::DieWithParent as _;
-use crate::manifest_getter_failure_records::{JudgedCell, check_counts, check_evidence, keep_dir};
+use crate::manifest_getter_failure_records::{
+    JudgedCell, check_counts, check_evidence, check_evidence_with_retire, keep_dir,
+};
 use anyhow::{Context as _, Result, bail, ensure};
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
@@ -665,7 +667,14 @@ fn run_cell_with(
         log: &log,
         keep_dir: &keep,
     };
-    check_evidence(&judged, extra_causes, extra_skips)
+    // Only the cgroup cell rebuilds mid-capture (its program exits
+    // while observed), so only it can take the characterized vacuous
+    // retire window; every other cell keeps the pinned oracle.
+    if scope == CellScope::DynamicCgroup {
+        check_evidence_with_retire(&judged, extra_causes, extra_skips)
+    } else {
+        check_evidence(&judged, extra_causes, extra_skips)
+    }
 }
 
 #[test]

@@ -584,6 +584,271 @@ fn check_evidence_malformed_keeps_raw_records() {
     assert_eq!(record["judged"]["evidence"], json!("nope"));
 }
 
+fn retire_shape_fixture() -> serde_json::Map<String, Value> {
+    json!({
+        "completeness": "PARTIAL",
+        "verdict_detail": "concrete_gap",
+        "gap_classes": {
+            "observation": {
+                "causes": ["skipped", "multi_rebuild_gaps", "unprotected_live_windows"],
+                "status": "lossy",
+            },
+            "open_calls": 0,
+        },
+        "unprotected_live_windows": 1,
+        "skipped": [
+            {"name": "discovery subject", "reason": "discovery unavailable"},
+            {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+        ],
+        "coverage_retired_slots": 0,
+    })
+    .as_object()
+    .cloned()
+    .expect("object")
+}
+
+fn retire_shape_full_retire() -> serde_json::Map<String, Value> {
+    let mut evidence = retire_shape_fixture();
+    evidence["gap_classes"]["observation"]["causes"] = json!([
+        "skipped",
+        "coverage_retired_slots",
+        "multi_rebuild_gaps",
+        "unprotected_live_windows",
+    ]);
+    evidence["skipped"] = json!([
+        {"name": "counting coverage", "reason": crate::records::skip::COVERAGE_RETIRED_REASON},
+        {"name": "discovery subject", "reason": "discovery unavailable"},
+        {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+    ]);
+    evidence["coverage_retired_slots"] = json!(2);
+    evidence
+}
+
+const CGROUP_CAUSES: &[&str] = &["skipped", "multi_rebuild_gaps"];
+const CGROUP_SKIPS: &[&str] = &[
+    "discovery unavailable",
+    "static probes detached and exact pairs reattached",
+];
+
+#[test]
+fn retire_shape_pinned() {
+    assert_eq!(
+        retire_shape(&retire_shape_fixture(), CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Pinned
+    );
+}
+
+#[test]
+fn retire_shape_vacuous_retire() {
+    assert_eq!(
+        retire_shape(&retire_shape_full_retire(), CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::VacuousRetire
+    );
+}
+
+#[test]
+fn retire_shape_counter_not_two_is_other() {
+    for counter in [json!(1), json!(3), Value::Null] {
+        let mut evidence = retire_shape_full_retire();
+        if counter.is_null() {
+            evidence.remove("coverage_retired_slots");
+        } else {
+            evidence["coverage_retired_slots"] = counter;
+        }
+        assert_eq!(
+            retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+            RetireShape::Other,
+            "counter must be exactly two, got {}",
+            evidence
+                .get("coverage_retired_slots")
+                .cloned()
+                .unwrap_or(Value::Null)
+        );
+    }
+}
+
+#[test]
+fn retire_shape_open_call_is_other() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["gap_classes"]["open_calls"] = json!(1);
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+    let mut evidence = retire_shape_full_retire();
+    evidence["gap_classes"]
+        .as_object_mut()
+        .expect("classes")
+        .remove("open_calls");
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+}
+
+#[test]
+fn retire_shape_live_windows_not_one_is_other() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["unprotected_live_windows"] = json!(2);
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+}
+
+#[test]
+fn retire_shape_complete_or_other_detail_is_other() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["completeness"] = json!("COMPLETE");
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+    let mut evidence = retire_shape_full_retire();
+    evidence["verdict_detail"] = json!("unverified");
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+}
+
+#[test]
+fn retire_shape_second_drift_is_other() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["gap_classes"]["observation"]["causes"] = json!([
+        "skipped",
+        "coverage_retired_slots",
+        "multi_rebuild_gaps",
+        "semantic_capture_failures",
+        "unprotected_live_windows",
+    ]);
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+    let mut evidence = retire_shape_full_retire();
+    evidence["skipped"] = json!([
+        {"name": "counting coverage", "reason": crate::records::skip::COVERAGE_RETIRED_REASON},
+        {"name": "discovery subject", "reason": "discovery unavailable"},
+        {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+        {"name": "discovery subject", "reason": "discovery unavailable"},
+    ]);
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+}
+
+#[test]
+fn retire_shape_truncated_row_is_other() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["skipped"][0]["reason"] = json!("counting probes were retired mid-capture");
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+}
+
+#[test]
+fn retire_shape_cause_without_row_is_other() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["skipped"] = json!([
+        {"name": "discovery subject", "reason": "discovery unavailable"},
+        {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+    ]);
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+}
+
+#[test]
+fn retire_shape_row_without_cause_is_other() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["gap_classes"]["observation"]["causes"] =
+        json!(["skipped", "multi_rebuild_gaps", "unprotected_live_windows",]);
+    assert_eq!(
+        retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
+        RetireShape::Other
+    );
+}
+
+fn retire_staged(name: &str, evidence: serde_json::Map<String, Value>) -> StagedCell {
+    StagedCell::stage(
+        name,
+        "cgroup",
+        json!({"functions": [], "evidence": Value::Object(evidence)}),
+        "DONE C_Initialize=50",
+    )
+}
+
+#[test]
+fn check_evidence_with_retire_pinned_passes() {
+    let staged = retire_staged("retire-pinned", retire_shape_fixture());
+    check_evidence_with_retire(&staged.judged(), CGROUP_CAUSES, CGROUP_SKIPS).expect("pinned");
+}
+
+#[test]
+fn check_evidence_with_retire_pinned_counter_drift_fails() {
+    let mut evidence = retire_shape_fixture();
+    evidence["coverage_retired_slots"] = json!(2);
+    let staged = retire_staged("retire-pinned-drift", evidence);
+    let error = check_evidence_with_retire(&staged.judged(), CGROUP_CAUSES, CGROUP_SKIPS)
+        .expect_err("pinned shape with a nonzero counter must fail");
+    let message = format!("{error:#}");
+    assert!(message.contains("nonzero retire counter"), "{message}");
+    let record: Value = serde_json::from_str(
+        &std::fs::read_to_string(staged.keep.join("getter-cgroup-failure.json")).expect("kept"),
+    )
+    .expect("json");
+    assert_eq!(record["check"], json!("evidence-retired-counter"));
+    assert_eq!(record["want"], json!(0));
+    assert_eq!(record["got"], json!(2));
+}
+
+#[test]
+fn check_evidence_with_retire_vacuous_retire_passes() {
+    let staged = retire_staged("retire-accept", retire_shape_full_retire());
+    check_evidence_with_retire(&staged.judged(), CGROUP_CAUSES, CGROUP_SKIPS).expect("accept");
+    assert!(
+        !staged.keep.join("getter-cgroup-failure.json").exists(),
+        "an accept keeps no failure records"
+    );
+}
+
+#[test]
+fn check_evidence_with_retire_open_call_fails() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["gap_classes"]["open_calls"] = json!(1);
+    let staged = retire_staged("retire-open", evidence);
+    let error = check_evidence_with_retire(&staged.judged(), CGROUP_CAUSES, CGROUP_SKIPS)
+        .expect_err("a retire with an open call must fail");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("observation causes are not exactly"),
+        "{message}"
+    );
+    let record: Value = serde_json::from_str(
+        &std::fs::read_to_string(staged.keep.join("getter-cgroup-failure.json")).expect("kept"),
+    )
+    .expect("json");
+    assert_eq!(record["check"], json!("evidence-observation-causes"));
+}
+
+#[test]
+fn check_evidence_with_retire_wrong_counter_fails() {
+    let mut evidence = retire_shape_full_retire();
+    evidence["coverage_retired_slots"] = json!(1);
+    let staged = retire_staged("retire-counter", evidence);
+    check_evidence_with_retire(&staged.judged(), CGROUP_CAUSES, CGROUP_SKIPS)
+        .expect_err("a retire with counter 1 must fail");
+    let record: Value = serde_json::from_str(
+        &std::fs::read_to_string(staged.keep.join("getter-cgroup-failure.json")).expect("kept"),
+    )
+    .expect("json");
+    assert_eq!(record["check"], json!("evidence-observation-causes"));
+}
+
 #[test]
 fn report_check_failure_is_best_effort_on_an_unwritable_dir() {
     let scratch = scratch("report-err");

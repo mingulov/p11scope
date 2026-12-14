@@ -277,15 +277,184 @@ pub(crate) fn check_evidence(
 ) -> Result<()> {
     match check_evidence_inner(cell, extra_causes, extra_skips) {
         Ok(()) => Ok(()),
-        Err(mismatch) => {
-            let outcome = report_check_failure(cell, &mismatch);
-            Err(anyhow::anyhow!(
-                "{}; {}",
-                mismatch.message,
-                kept_summary(&outcome)
-            ))
-        }
+        Err(mismatch) => Err(with_kept_records(cell, &mismatch)),
     }
+}
+
+/// The observation cause a lossy coverage retire files (rendered when
+/// `evidence.coverage_retired_slots` is nonzero; see `render.rs`).
+const RETIRED_SLOTS_CAUSE: &str = "coverage_retired_slots";
+/// The fixture's two dynamic counting endpoints: every characterized
+/// vacuous retire opens exactly these two and no other.
+const RETIRED_SLOTS: u64 = 2;
+
+/// Which retire shape the judged evidence carries: the pinned
+/// disclosure set, exactly the characterized vacuous retire window,
+/// or anything else (which fails through the pinned oracle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetireShape {
+    Pinned,
+    VacuousRetire,
+    Other,
+}
+
+/// Sorts the pinned observation causes: the attach-window baseline
+/// plus the cell's named extras.
+fn want_causes<'a>(extra_causes: &[&'a str]) -> Vec<&'a str> {
+    let mut want: Vec<&str> = ["unprotected_live_windows"]
+        .into_iter()
+        .chain(extra_causes.iter().copied())
+        .collect();
+    want.sort_unstable();
+    want
+}
+
+/// Sorts the pinned skip reasons: exactly the cell's named extras.
+fn want_skips<'a>(extra_skips: &[&'a str]) -> Vec<&'a str> {
+    let mut want = extra_skips.to_vec();
+    want.sort_unstable();
+    want
+}
+
+/// Prints the verdict record's completeness line: the completeness,
+/// detail, gap classes and skipped rows the checks below judge.
+fn print_completeness(tag: &str, evidence: &serde_json::Map<String, Value>) {
+    println!(
+        "GETTER_CELL {} completeness={} verdict_detail={} gap_classes={} skipped={}",
+        tag,
+        evidence.get("completeness").cloned().unwrap_or(Value::Null),
+        evidence
+            .get("verdict_detail")
+            .cloned()
+            .unwrap_or(Value::Null),
+        evidence.get("gap_classes").cloned().unwrap_or(Value::Null),
+        evidence.get("skipped").cloned().unwrap_or(Value::Null)
+    );
+}
+
+/// Classifies the judged evidence for the cgroup cell's retire
+/// allowance: `Pinned` when causes and skips match the pin exactly,
+/// `VacuousRetire` when they match the pin plus exactly the
+/// characterized retire window (one counting-coverage row, the
+/// retired-slots cause, counter exactly two, no open calls, one live
+/// window, PARTIAL/concrete_gap), `Other` otherwise. Pure: no
+/// printing, no file writes.
+pub(crate) fn retire_shape(
+    evidence: &serde_json::Map<String, Value>,
+    extra_causes: &[&str],
+    extra_skips: &[&str],
+) -> RetireShape {
+    let mut causes: Vec<&str> = evidence
+        .get("gap_classes")
+        .and_then(|classes| classes.get("observation"))
+        .and_then(|observation| observation.get("causes"))
+        .and_then(Value::as_array)
+        .map(|causes| causes.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    causes.sort_unstable();
+    let mut skips: Vec<&str> = evidence
+        .get("skipped")
+        .and_then(Value::as_array)
+        .map(|skips| {
+            skips
+                .iter()
+                .filter_map(|skip| skip.get("reason").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    skips.sort_unstable();
+    let want = want_causes(extra_causes);
+    let want_skips = want_skips(extra_skips);
+    if causes == want && skips == want_skips {
+        return RetireShape::Pinned;
+    }
+    let mut want_retired = want;
+    want_retired.push(RETIRED_SLOTS_CAUSE);
+    want_retired.sort_unstable();
+    let mut want_retired_skips = want_skips;
+    want_retired_skips.push(crate::records::skip::COVERAGE_RETIRED_REASON);
+    want_retired_skips.sort_unstable();
+    let counter = evidence
+        .get("coverage_retired_slots")
+        .and_then(Value::as_u64);
+    let open = evidence
+        .get("gap_classes")
+        .and_then(|classes| classes.get("open_calls"))
+        .and_then(Value::as_u64);
+    let windows = evidence
+        .get("unprotected_live_windows")
+        .and_then(Value::as_u64);
+    let completeness = evidence.get("completeness").and_then(Value::as_str);
+    let detail = evidence.get("verdict_detail").and_then(Value::as_str);
+    if causes == want_retired
+        && skips == want_retired_skips
+        && counter == Some(RETIRED_SLOTS)
+        && open == Some(0)
+        && windows == Some(1)
+        && completeness == Some("PARTIAL")
+        && detail == Some("concrete_gap")
+    {
+        return RetireShape::VacuousRetire;
+    }
+    RetireShape::Other
+}
+
+/// The cgroup cell's evidence oracle: the pinned disclosure set, plus
+/// exactly the characterized vacuous retire window. The exit-proven
+/// retire usually parks silently (zero mappers at filing); when the
+/// retire files before the exit settles, the product honestly opens
+/// one counting-coverage window over the fixture's two dynamic slots.
+/// Counts already passed exactly with ledger DONE and no open calls,
+/// so the window is vacuous: the accept names it and returns `Ok`.
+/// Anything else delegates to [`check_evidence`], which fails with
+/// kept typed records. Other cells keep the pinned oracle.
+pub(crate) fn check_evidence_with_retire(
+    cell: &JudgedCell,
+    extra_causes: &[&str],
+    extra_skips: &[&str],
+) -> Result<()> {
+    let evidence = match cell.report.get("evidence").and_then(Value::as_object) {
+        Some(evidence) => evidence,
+        None => return check_evidence(cell, extra_causes, extra_skips),
+    };
+    match retire_shape(evidence, extra_causes, extra_skips) {
+        RetireShape::Pinned => {
+            // The row, cause and counter move together (one open
+            // call files all three): the pinned shape requires a
+            // zero retire counter.
+            let counter = evidence
+                .get("coverage_retired_slots")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if counter != json!(0) {
+                let mismatch = Mismatch {
+                    check: "evidence-retired-counter",
+                    want: json!(0),
+                    got: counter,
+                    rules: None,
+                    message: "pinned disclosure set carries a nonzero retire counter".into(),
+                };
+                return Err(with_kept_records(cell, &mismatch));
+            }
+            check_evidence(cell, extra_causes, extra_skips)
+        }
+        RetireShape::VacuousRetire => {
+            print_completeness(cell.tag, evidence);
+            println!(
+                "GETTER_CELL {} ACCEPTED vacuous retire window (2 counting slots retired mid-capture, counts exact, open_calls 0)",
+                cell.tag
+            );
+            Ok(())
+        }
+        RetireShape::Other => check_evidence(cell, extra_causes, extra_skips),
+    }
+}
+
+/// Keeps the typed records behind `mismatch`, prints them, and builds
+/// the failing error.
+fn with_kept_records(cell: &JudgedCell, mismatch: &Mismatch) -> anyhow::Error {
+    let outcome = report_check_failure(cell, mismatch);
+    anyhow::anyhow!("{}; {}", mismatch.message, kept_summary(&outcome))
 }
 
 fn check_evidence_inner(
@@ -298,17 +467,7 @@ fn check_evidence_inner(
         .get("evidence")
         .and_then(Value::as_object)
         .ok_or_else(|| malformed("evidence-malformed", "evidence is not an object".into()))?;
-    println!(
-        "GETTER_CELL {} completeness={} verdict_detail={} gap_classes={} skipped={}",
-        cell.tag,
-        evidence.get("completeness").cloned().unwrap_or(Value::Null),
-        evidence
-            .get("verdict_detail")
-            .cloned()
-            .unwrap_or(Value::Null),
-        evidence.get("gap_classes").cloned().unwrap_or(Value::Null),
-        evidence.get("skipped").cloned().unwrap_or(Value::Null)
-    );
+    print_completeness(cell.tag, evidence);
     // The only observation cause is the attach window: a table a getter
     // returns attaches after the return, and calls made before that may
     // be missing. It is named in every getter-only capture (the observer
@@ -332,11 +491,7 @@ fn check_evidence_inner(
         .filter_map(Value::as_str)
         .collect();
     causes.sort_unstable();
-    let mut want: Vec<&str> = ["unprotected_live_windows"]
-        .into_iter()
-        .chain(extra_causes.iter().copied())
-        .collect();
-    want.sort_unstable();
+    let want = want_causes(extra_causes);
     if causes != want {
         return Err(Mismatch {
             check: "evidence-observation-causes",
@@ -372,8 +527,7 @@ fn check_evidence_inner(
         .filter_map(|skip| skip.get("reason").and_then(Value::as_str))
         .collect();
     skips.sort_unstable();
-    let mut want_skips = extra_skips.to_vec();
-    want_skips.sort_unstable();
+    let want_skips = want_skips(extra_skips);
     if skips != want_skips {
         return Err(Mismatch {
             check: "evidence-skipped",

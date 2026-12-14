@@ -1595,79 +1595,79 @@
       "changed": {
         "p11scope-ebpf": {
           "added": {},
-          "removed": [],
           "deltas": {
             ".debug_abbrev": -11,
             ".debug_line": 32
-          }
+          },
+          "removed": []
         },
         "p11scope-ebpf-inventory": {
           "added": {},
-          "removed": [],
           "deltas": {
-            ".strtab": 166,
-            ".text": 1992,
-            ".rel.text": 160,
-            "uprobe": 3360,
-            ".reluprobe": 480,
-            "uretprobe": 9480,
-            ".reluretprobe": 368,
-            "maps": 112,
-            ".debug_loclists": 10429,
-            ".debug_abbrev": 172,
-            ".debug_info": 22914,
-            ".rel.debug_info": 5984,
-            ".debug_rnglists": 1853,
-            ".debug_str_offsets": 676,
-            ".rel.debug_str_offsets": 2704,
-            ".debug_str": 9897,
-            ".debug_addr": 1984,
-            ".rel.debug_addr": 3968,
             ".BTF": 1132,
-            ".rel.BTF": 64,
             ".BTF.ext": 6736,
-            ".rel.BTF.ext": 6768,
+            ".debug_abbrev": 172,
+            ".debug_addr": 1984,
             ".debug_frame": 96,
-            ".rel.debug_frame": 128,
+            ".debug_info": 22914,
             ".debug_line": 4422,
-            ".rel.debug_line": 176,
             ".debug_line_str": 134,
-            ".symtab": 192
-          }
+            ".debug_loclists": 10429,
+            ".debug_rnglists": 1853,
+            ".debug_str": 9897,
+            ".debug_str_offsets": 676,
+            ".rel.BTF": 64,
+            ".rel.BTF.ext": 6768,
+            ".rel.debug_addr": 3968,
+            ".rel.debug_frame": 128,
+            ".rel.debug_info": 5984,
+            ".rel.debug_line": 176,
+            ".rel.debug_str_offsets": 2704,
+            ".rel.text": 160,
+            ".reluprobe": 480,
+            ".reluretprobe": 368,
+            ".strtab": 166,
+            ".symtab": 192,
+            ".text": 1992,
+            "maps": 112,
+            "uprobe": 3360,
+            "uretprobe": 9480
+          },
+          "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
           "added": {},
-          "removed": [],
           "deltas": {
-            ".strtab": 166,
-            ".text": 1992,
-            ".rel.text": 160,
-            "uprobe": 5792,
-            ".reluprobe": 768,
-            "uretprobe": 10456,
-            ".reluretprobe": 400,
-            "maps": 112,
-            ".debug_loclists": 13324,
-            ".debug_abbrev": 132,
-            ".debug_info": 27338,
-            ".rel.debug_info": 7168,
-            ".debug_rnglists": 2526,
-            ".debug_str_offsets": 628,
-            ".rel.debug_str_offsets": 2512,
-            ".debug_str": 9683,
-            ".debug_addr": 2480,
-            ".rel.debug_addr": 4960,
             ".BTF": 1132,
-            ".rel.BTF": 64,
             ".BTF.ext": 8336,
-            ".rel.BTF.ext": 8368,
+            ".debug_abbrev": 132,
+            ".debug_addr": 2480,
             ".debug_frame": 96,
-            ".rel.debug_frame": 128,
+            ".debug_info": 27338,
             ".debug_line": 5754,
-            ".rel.debug_line": 176,
             ".debug_line_str": 134,
-            ".symtab": 192
-          }
+            ".debug_loclists": 13324,
+            ".debug_rnglists": 2526,
+            ".debug_str": 9683,
+            ".debug_str_offsets": 628,
+            ".rel.BTF": 64,
+            ".rel.BTF.ext": 8368,
+            ".rel.debug_addr": 4960,
+            ".rel.debug_frame": 128,
+            ".rel.debug_info": 7168,
+            ".rel.debug_line": 176,
+            ".rel.debug_str_offsets": 2512,
+            ".rel.text": 160,
+            ".reluprobe": 768,
+            ".reluretprobe": 400,
+            ".strtab": 166,
+            ".symtab": 192,
+            ".text": 1992,
+            "maps": 112,
+            "uprobe": 5792,
+            "uretprobe": 10456
+          },
+          "removed": []
         }
       },
       "identical": [],
@@ -1679,6 +1679,7 @@
       "candidate_revision": "v0.8.0 integration batch 6g (measured at 3f92ca391b3b06f3da39db437108ef912c458aba; later integrator commits touch privileged-test pins, test fixtures and docs only, none a BPF input; the record pins the run-independent diff shape; DWARF string sizes confirmed from CI output)",
       "changed": {
         "p11scope-ebpf": {
+          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1176,
@@ -1706,10 +1707,10 @@
             "maps": 56,
             "uprobe": 592
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 6864,
@@ -1740,10 +1741,10 @@
             "uprobe": 3488,
             "uretprobe": 9480
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 8480,
@@ -1774,7 +1775,6 @@
             "uprobe": 5920,
             "uretprobe": 10456
           },
-          "added": {},
           "removed": []
         }
       },
@@ -1787,6 +1787,7 @@
       "candidate_revision": "v0.7.2 c15 candidate (measured in CI run 46478073968 bpf-noninterference at 5ac8b89594253cdfa8157a9bf51d8b7a2c6f912f; the record pins the run-independent diff shape)",
       "changed": {
         "p11scope-ebpf": {
+          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1224,
@@ -1814,10 +1815,10 @@
             "maps": 56,
             "uprobe": 680
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 5968,
@@ -1848,10 +1849,10 @@
             "uprobe": 2288,
             "uretprobe": 9536
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 7456,
@@ -1882,7 +1883,6 @@
             "uprobe": 4592,
             "uretprobe": 10416
           },
-          "added": {},
           "removed": []
         }
       },
@@ -1895,6 +1895,7 @@
       "candidate_revision": "v0.7.3 dependency-advisory repin (measured in CI run 47898912589 bpf-noninterference at 6b1843ea71e61fedb735f74e5a39578da521fe81; the record pins the run-independent diff shape)",
       "changed": {
         "p11scope-ebpf": {
+          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1224,
@@ -1922,10 +1923,10 @@
             "maps": 56,
             "uprobe": 680
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 5968,
@@ -1956,10 +1957,10 @@
             "uprobe": 2288,
             "uretprobe": 9536
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 7456,
@@ -1990,7 +1991,6 @@
             "uprobe": 4592,
             "uretprobe": 10416
           },
-          "added": {},
           "removed": []
         }
       },
@@ -2003,6 +2003,7 @@
       "candidate_revision": "v0.8.1 urgent-BPF-counts lane (BPF inputs measured at dbbc50356b9da73ebe89791ded33689313a72965; the transition was amended record-only into the lane tip; the record pins the run-independent diff shape)",
       "changed": {
         "p11scope-ebpf": {
+          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1240,
@@ -2031,10 +2032,10 @@
             "maps": 56,
             "uprobe": 680
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 5184,
@@ -2065,10 +2066,10 @@
             "uprobe": 1536,
             "uretprobe": 9400
           },
-          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
+          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 6800,
@@ -2100,7 +2101,6 @@
             "uprobe": 3744,
             "uretprobe": 10280
           },
-          "added": {},
           "removed": []
         }
       },
@@ -2343,6 +2343,124 @@
       "identical": [],
       "lane": "urgent BPF counts fix round 1: INFO live-set drain",
       "rationale": "Cumulative v0.6.0-anchored shape of the v0.8.1 urgent-BPF-counts fix-round-1 tip with the live-set drain. Since transition 24 only the INFO scrub design changed, all accounted here: (1) Inventory raw_tp/sched_process_exec and sched_process_exit move +240/+232 to +24/+24: the runtime-bound endpoint-capacity sweep (which cost the verifier ~400k states) is replaced by a const-depth replay of the new per-thread INFO_LIVE live-slot set (maps +140 to +168 for the one new map), retiring the set row. (2) Inventory uretprobe +9400 to +9536 (callers +10280 to +10448): the entry push and return pop calls (outlined subprograms, verified once) shadowing the stash rows. (3) Detailed code sections unchanged (iter/task -8, maps +56, uprobe +680): the info module is inventory-only. BTF/debug/rel growth tracks the new map and routines; both sides built with identical pinned tools, verified by the harness guards. No section added or removed. Measured locally with the repo harness (release 1.99.1 58cf8f9c, nightly-2026-05-20, cargo-installed bpf-linker 0.10.4 as in CI, clang-18)."
+    },
+    {
+      "baseline_revision": "v0.6.0 (105497f45c241b372623c0c23e1c51befda30401)",
+      "candidate_revision": "v0.8.1 urgent-BPF-counts counted-info construction (70812e78508449d0cc1884886830cfcf524d9922; the record pins the run-independent diff shape)",
+      "changed": {
+        "p11scope-ebpf": {
+          "added": {},
+          "deltas": {
+            ".BTF": 345,
+            ".BTF.ext": 1240,
+            ".debug_abbrev": 33,
+            ".debug_addr": 272,
+            ".debug_frame": 24,
+            ".debug_info": 3169,
+            ".debug_line": 989,
+            ".debug_loclists": 1840,
+            ".debug_rnglists": 865,
+            ".debug_str": 1222,
+            ".debug_str_offsets": 164,
+            ".rel.BTF": 32,
+            ".rel.BTF.ext": 1248,
+            ".rel.debug_addr": 544,
+            ".rel.debug_frame": 32,
+            ".rel.debug_info": 1184,
+            ".rel.debug_line": 16,
+            ".rel.debug_str_offsets": 656,
+            ".rel.text": 128,
+            ".reluprobe": 96,
+            ".strtab": 52,
+            ".symtab": 72,
+            ".text": 2176,
+            "iter/task": -8,
+            "maps": 56,
+            "uprobe": 680
+          },
+          "removed": []
+        },
+        "p11scope-ebpf-inventory": {
+          "added": {},
+          "deltas": {
+            ".BTF": 1599,
+            ".BTF.ext": 7056,
+            ".debug_abbrev": 40,
+            ".debug_addr": 1984,
+            ".debug_frame": 144,
+            ".debug_info": 26308,
+            ".debug_line": 4480,
+            ".debug_line_str": 134,
+            ".debug_loclists": 11686,
+            ".debug_rnglists": 2449,
+            ".debug_str": 15865,
+            ".debug_str_offsets": 1056,
+            ".rel.BTF": 96,
+            ".rel.BTF.ext": 7104,
+            ".rel.debug_addr": 3968,
+            ".rel.debug_frame": 192,
+            ".rel.debug_info": 8320,
+            ".rel.debug_line": 176,
+            ".rel.debug_str_offsets": 4224,
+            ".rel.text": 560,
+            ".relraw_tp/sched_process_exec": 16,
+            ".relraw_tp/sched_process_exit": 16,
+            ".reluprobe": 352,
+            ".reluretprobe": 448,
+            ".strtab": 315,
+            ".symtab": 288,
+            ".text": 4696,
+            "maps": 168,
+            "raw_tp/sched_process_exec": 24,
+            "raw_tp/sched_process_exit": 24,
+            "uprobe": 1536,
+            "uretprobe": 9536
+          },
+          "removed": []
+        },
+        "p11scope-ebpf-inventory-callers": {
+          "added": {},
+          "deltas": {
+            ".BTF": 1599,
+            ".BTF.ext": 8672,
+            ".debug_abbrev": 78,
+            ".debug_addr": 2480,
+            ".debug_frame": 144,
+            ".debug_info": 30557,
+            ".debug_line": 5785,
+            ".debug_line_str": 134,
+            ".debug_loclists": 14763,
+            ".debug_rnglists": 3230,
+            ".debug_str": 15632,
+            ".debug_str_offsets": 1004,
+            ".rel.BTF": 96,
+            ".rel.BTF.ext": 8720,
+            ".rel.debug_addr": 4960,
+            ".rel.debug_frame": 192,
+            ".rel.debug_info": 9504,
+            ".rel.debug_line": 176,
+            ".rel.debug_str_offsets": 4016,
+            ".rel.text": 560,
+            ".relraw_tp/sched_process_exec": 16,
+            ".relraw_tp/sched_process_exit": 16,
+            ".reluprobe": 640,
+            ".reluretprobe": 480,
+            ".strtab": 315,
+            ".symtab": 288,
+            ".text": 4760,
+            "iter/task": -8,
+            "maps": 168,
+            "raw_tp/sched_process_exec": 24,
+            "raw_tp/sched_process_exit": 24,
+            "uprobe": 3744,
+            "uretprobe": 10448
+          },
+          "removed": []
+        }
+      },
+      "identical": [],
+      "lane": "urgent BPF counts: counted-info construction",
+      "rationale": "Cumulative v0.6.0-anchored shape of the urgent-BPF-counts counted construction. Since transition 25 the inventory info path moved its in-flight bookkeeping into always-inline counted helpers: the outlined live_push folded into the outlined stash_info_entry, the exit retire and INFO reservation carry their counters and failure arms inside the helpers, and the drain counts abandoned in-flight calls in a sixth INFO_EVIDENCE cell. Inventory raw_tp/sched_process_exec and sched_process_exit stay +24/+24 over v0.6.0 while .text grows to +4696 (the folded subprogram); maps stay +168 and uretprobe +9536 (callers +10448), with symmetric BTF/debug growth. Detailed code sections are unchanged from transition 25 (iter/task -8, maps +56, uprobe +680); its small debug deltas come from the shared comment and constant edits. All three objects differ; no section added or removed. Measured with the repo harness under the pinned release/nightly toolchains and proven by the harness matcher."
     }
   ],
   "version": 1

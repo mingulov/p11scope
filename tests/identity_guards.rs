@@ -789,9 +789,9 @@ fn no_new_production_makedev_bridge() {
 fn makedev_allowlist_accepts_exact_entries() {
     let hits = [
         (
-            "src/discovery/identity.rs".to_string(),
+            "src/discovery/identity/file_proofs_keys.rs".to_string(),
             "key_is_identity".to_string(),
-            1603,
+            174,
             0,
         ),
         (
@@ -824,9 +824,9 @@ fn makedev_allowlist_rejects_bridge_removed() {
 fn makedev_allowlist_rejects_duplicate_encoder() {
     let hits = [
         (
-            "src/discovery/identity.rs".to_string(),
+            "src/discovery/identity/file_proofs_keys.rs".to_string(),
             "key_is_identity".to_string(),
-            1603,
+            174,
             0,
         ),
         (
@@ -853,9 +853,9 @@ fn makedev_allowlist_rejects_duplicate_encoder() {
 fn makedev_allowlist_rejects_same_line_duplicate() {
     let hits = [
         (
-            "src/discovery/identity.rs".to_string(),
+            "src/discovery/identity/file_proofs_keys.rs".to_string(),
             "key_is_identity".to_string(),
-            1603,
+            174,
             0,
         ),
         (
@@ -923,9 +923,9 @@ fn makedev_allowlist_rejects_redistribution() {
 fn makedev_allowlist_rejects_moved_entry() {
     let hits = [
         (
-            "src/discovery/identity.rs".to_string(),
+            "src/discovery/identity/file_proofs_keys.rs".to_string(),
             "key_is_identity".to_string(),
-            1604,
+            175,
             0,
         ),
         (

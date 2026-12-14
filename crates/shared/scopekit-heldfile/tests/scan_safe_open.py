@@ -403,6 +403,16 @@ def self_test():
         (["#[test]", "#[cfg(feature = \"x\")]", "fn gated() {",
           "    let x = 1;", "}"],
          4, False, "#[test]+cfg(feature) stack fn"),
+        (["#[cfg(test"] + [""] * 70 + ["fn gated() {",
+          "    let x = 1;", "}"],
+         73, False, "unterminated cfg fn (far gap)"),
+        (["#[cfg(test)]"] + [""] * 70 + ["fn gated() {",
+          "    let x = 1;", "}"],
+         73, True, "cfg(test) fn past any lookback bound"),
+        (["#[cfg(test!)]", "fn gated() {", "    let x = 1;", "}"],
+         3, False, "malformed cfg fn"),
+        (["#[test] fn one() {}", "fn gated() {", "    let x = 1;", "}"],
+         3, False, "one-line prior item lends no gate"),
     ]
     for fake_lines, body_line, want_test, what in gate_fakes:
         got = _in_regions(_local_test_regions("src/x.rs", fake_lines), body_line)
@@ -837,18 +847,20 @@ def _in_regions(regions, lineno):
     return any(s <= lineno <= e for s, e in regions)
 
 
-def _attr_stack(lines, stripped, idx, span=64):
+def _attr_stack(lines, stripped, idx):
     """(stripped, raw) attribute lines directly above 0-indexed line
     `idx`, closest first. The walk runs on stripped lines (strings
     and comments blanked), so cfg/path text carried inside another
     attribute's string or a trailing comment is never collected;
     blank/comment lines are skipped and the first code line stops
     the walk, so an attribute can never be borrowed from a previous
-    item. Only lines strictly above the item count: a same-line
-    attribute prefix grants nothing."""
+    item. There is no lookback bound: the walk ends at the first
+    code line however far above it sits, matching how outer
+    attributes apply. Only lines strictly above the item count: a
+    same-line attribute prefix grants nothing."""
     out = []
     j = idx - 1
-    while j >= 0 and idx - j <= span:
+    while j >= 0:
         s = stripped[j].strip()
         if s.startswith("#["):
             out.append((s, lines[j].strip()))

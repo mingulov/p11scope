@@ -157,6 +157,15 @@ sys.stdout.write(answer.stdout)
         self.assertNotIn("already passed", summary)
         self.assertEqual(len(calls), 3)
 
+    def test_scheduled_runs_execute_the_check_matrix_without_api(self):
+        # The daily schedule short-circuits the dedupe lookup like any
+        # non-push event: no earlier-run probe, the matrix just runs.
+        result, output, summary, calls = self.dedupe(event="schedule")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, {"run": "true"})
+        self.assertIn("schedule run: the check matrix runs", summary)
+        self.assertEqual(calls, [])
+
     def test_successful_ordinary_checks_still_dedupe_and_api_errors_run_checks(self):
         result, output, summary, _ = self.dedupe(event="push", prior="ordinary")
         self.assertEqual(result.returncode, 0, result.stderr)

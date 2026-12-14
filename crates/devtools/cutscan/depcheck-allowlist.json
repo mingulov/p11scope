@@ -105,6 +105,12 @@
     },
     {
       "site": "src/inventory/cbom/cbom_tests.rs",
+      "kind": "include_str",
+      "detail": "../../../docs/schema/observed-profile-v3.schema.json",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs",
       "kind": "include_bytes",
       "detail": "../../../tests/fixtures/upgrade/v071-inventory-churn.json",
       "reason": "test fixture data asserted by tests"
@@ -137,6 +143,18 @@
       "site": "src/inventory/cbom/cbom_tests.rs",
       "kind": "include_bytes",
       "detail": "../../../tests/fixtures/upgrade/v071-observed-profile-signer.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs",
+      "kind": "include_bytes",
+      "detail": "../../../tests/fixtures/upgrade/v071-observed-profile.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs",
+      "kind": "include_bytes",
+      "detail": "../../../tests/fixtures/upgrade/v072-observed-profile.json",
       "reason": "test fixture data asserted by tests"
     },
     {

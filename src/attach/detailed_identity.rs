@@ -2529,9 +2529,9 @@ impl SampleSource for FixtureSample<'_> {
 }
 
 mod sample_sources;
-use sample_sources::{OsSample, SampleSource};
 #[cfg(test)]
 use sample_sources::ExeStat;
+use sample_sources::{OsSample, SampleSource};
 
 #[cfg(test)]
 mod cgroup_budget_tests;

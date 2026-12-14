@@ -42,6 +42,11 @@ PROFILE = "ci"
 # refuses without this variable (exit 95, no events file to verify).
 LIBTEST_JSON_ENV = "NEXTEST_EXPERIMENTAL_LIBTEST_JSON"
 EXCLUDE_FILTERSET = "not binary(=artifact_contracts)"
+# (package, kind, target) triples the index expects but that hold no
+# tests on either side. Each entry must stay empty: a gained test
+# fails the ledger as stale, forcing the entry's removal. Today only
+# the p11scope bin (src/main.rs carries no unit tests).
+EMPTY_BIN_ALLOWLIST = frozenset({("p11scope", "bin", "p11scope")})
 # nextest list --message-format json documents these suite states; anything
 # else is refused, never silently accepted.
 LISTED_STATES = {"listed"}
@@ -350,12 +355,15 @@ def split_event_name(raw):
 
 
 def ledger_rows_from_libtest(toolchain):
-    """{(binary ID, test): ignored?} from the rest selection, via libtest.
+    """({(binary ID, test): ignored?}, index) from the rest selection.
 
-    Two listings: `--list` (every test) and `--list --ignored` (ignored
-    only); their difference is the runnable set. The selection is the
-    partitioner's own rest_selection(), so the gate definition stays
-    single-sourced. Any nonzero list status fails the ledger.
+    Two libtest listings: `--list` (every test) and `--list --ignored`
+    (ignored only); their difference is the runnable set. The selection
+    is the partitioner's own rest_selection(), so the gate definition
+    stays single-sourced. The returned index is that same gate's
+    expected binary set, which the ledger checks third-side: a binary
+    both listings dropped symmetrically still fails. Any nonzero list
+    status fails the ledger.
     """
     part = partition_module()
     cargo = ["cargo", f"+{toolchain}"]
@@ -379,7 +387,7 @@ def ledger_rows_from_libtest(toolchain):
         if key not in rows:
             raise NextestPartitionError(f"ignored-only lists {key} missing from the full list")
         rows[key] = True
-    return rows
+    return rows, index
 
 
 def ledger_rows_from_nextest(archive):
@@ -409,8 +417,17 @@ def run_archive(archive):
     return 0
 
 
-def compare_ledger(libtest, nextest):
-    """Every difference between the two rest views, as messages."""
+def compare_ledger(libtest, nextest, index=None):
+    """Every difference between the two rest views, as messages.
+
+    Rows first, then the per-binary cut: each side's binary set must
+    match the other's with a nonzero row count, and (when the gate's
+    own binary index is passed) every indexed binary must hold rows
+    on both sides, so a binary both listings dropped symmetrically
+    still fails naming it. A row map cannot hold an empty binary, so
+    absence is the zero case. The empty-bin allowlist excuses the
+    known testless binaries, and goes stale loudly if one gains a row.
+    """
     problems = []
     only_libtest = sorted(set(libtest) - set(nextest))
     only_nextest = sorted(set(nextest) - set(libtest))
@@ -434,23 +451,52 @@ def compare_ledger(libtest, nextest):
         if "artifact_contracts" in binary_id:
             problems.append(f"archive holds the sharded target: {binary_id}")
             break
+    libtest_bins = {}
+    for binary_id, _name in libtest:
+        libtest_bins[binary_id] = libtest_bins.get(binary_id, 0) + 1
+    nextest_bins = {}
+    for binary_id, _name in nextest:
+        nextest_bins[binary_id] = nextest_bins.get(binary_id, 0) + 1
+    for binary_id in sorted(set(libtest_bins) - set(nextest_bins)):
+        problems.append(
+            f"binary lost every test: {binary_id} "
+            f"({libtest_bins[binary_id]} libtest rows, none in the archive)")
+    for binary_id in sorted(set(nextest_bins) - set(libtest_bins)):
+        problems.append(
+            f"binary outside the rest selection: {binary_id} "
+            f"({nextest_bins[binary_id]} archive rows, none from libtest)")
+    if index is not None:
+        for package, kind, target in sorted(set(index.values())):
+            binary_id = expected_binary_id(package, kind, target)
+            if (package, kind, target) in EMPTY_BIN_ALLOWLIST:
+                if binary_id in libtest_bins or binary_id in nextest_bins:
+                    problems.append(
+                        f"stale empty-bin entry: {binary_id} now lists tests")
+                continue
+            if binary_id not in libtest_bins:
+                problems.append(
+                    f"expected binary lists no tests via libtest: {binary_id}")
+            if binary_id not in nextest_bins:
+                problems.append(
+                    f"expected binary holds no tests in the archive: {binary_id}")
     return problems
 
 
 def run_ledger(archive, shards):
     """The archive holds exactly the rest selection, and slices union to it."""
     toolchain = release_toolchain()
-    libtest = ledger_rows_from_libtest(toolchain)
+    libtest, index = ledger_rows_from_libtest(toolchain)
     nextest = ledger_rows_from_nextest(archive)
-    problems = compare_ledger(libtest, nextest)
+    problems = compare_ledger(libtest, nextest, index)
     if problems:
         for problem in problems:
             print(f"ci-nextest-partition: ledger: {problem}", file=sys.stderr)
         raise NextestPartitionError(
             f"the archive does not hold exactly the rest selection "
             f"({len(libtest)} libtest rows, {len(nextest)} nextest rows)")
+    binaries = {binary_id for binary_id, _name in nextest}
     print(f"ci-nextest-partition: ledger: {len(nextest)} rows match on both sides, "
-          f"{sum(nextest.values())} ignored", flush=True)
+          f"{sum(nextest.values())} ignored, {len(binaries)} binaries", flush=True)
     full = set(nextest)
     seen = {}
     for shard in range(1, shards + 1):
@@ -507,6 +553,11 @@ def verify_run(partition_rows, outcomes, suite_failed, event_problems, binaries)
     row must show exactly one ok event. Ignored rows may show ignored
     events or nothing at all, never an execution; anything else (an
     unlisted row, a missing execution, a failed suite) fails naming it.
+    Per binary as well: every binary with a runnable row must own at
+    least one attributed event, so a binary whose events all vanish
+    fails naming the binary instead of hiding behind its rows. An
+    all-ignored binary may own nothing: its listing is its presence
+    proof, and nothing ran to report.
     """
     problems = [f"events file: {problem}" for problem in event_problems]
     if suite_failed:
@@ -546,6 +597,11 @@ def verify_run(partition_rows, outcomes, suite_failed, event_problems, binaries)
     for key in sorted(set(partition_rows) - set(seen)):
         if not partition_rows[key]:
             problems.append(f"listed runnable but never executed: {key[0]} {key[1]}")
+    seen_bins = {binary_id for binary_id, _path in seen}
+    for binary_id in sorted(set(by_binary) - seen_bins):
+        if any(not ignored for ignored in by_binary[binary_id].values()):
+            problems.append(
+                f"binary listed runnable tests but executed none: {binary_id}")
     for (binary_id, path), states in sorted(seen.items()):
         if partition_rows[(binary_id, path)]:
             if any(state != "ignored" for state in states):

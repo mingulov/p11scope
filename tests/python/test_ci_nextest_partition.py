@@ -260,6 +260,64 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(any("artifact_contracts" in problem for problem in problems),
                         problems)
 
+    def test_a_binary_losing_every_test_is_named(self):
+        # The killing twin: delete all of one binary's archive rows.
+        # The row diff would already flag each row; the binary cut
+        # must name the binary that lost everything.
+        libtest = {("p11scope", "a::one"): False,
+                   ("p11scope::alpha", "b::one"): False,
+                   ("p11scope::alpha", "b::two"): True}
+        nextest = {("p11scope", "a::one"): False}
+        problems = NEXT["compare_ledger"](libtest, nextest)
+        binary = [problem for problem in problems
+                  if "binary lost every test" in problem]
+        self.assertEqual(len(binary), 1, problems)
+        self.assertIn("p11scope::alpha", binary[0])
+        self.assertIn("2 libtest rows", binary[0])
+
+    def test_a_binary_outside_the_selection_is_named(self):
+        libtest = {("p11scope", "a::one"): False}
+        nextest = {("p11scope", "a::one"): False,
+                   ("p11scope::alpha", "b::one"): False}
+        problems = NEXT["compare_ledger"](libtest, nextest)
+        binary = [problem for problem in problems
+                  if "binary outside the rest selection" in problem]
+        self.assertEqual(len(binary), 1, problems)
+        self.assertIn("p11scope::alpha", binary[0])
+
+    def test_an_indexed_binary_missing_from_both_is_named(self):
+        # The symmetric killing twin: both listings drop a binary the
+        # gate runs, so the rows agree and only the gate's own index
+        # can catch it.
+        rows = {("p11scope", "a::one"): False}
+        index = {("p11scope", "src/lib.rs"): ("p11scope", "lib", "p11scope"),
+                 ("alpha", "tests/alpha.rs"): ("p11scope", "test", "alpha")}
+        problems = NEXT["compare_ledger"](dict(rows), dict(rows), index)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(any("via libtest" in problem and "p11scope::alpha" in problem
+                            for problem in problems), problems)
+        self.assertTrue(any("in the archive" in problem and "p11scope::alpha" in problem
+                            for problem in problems), problems)
+
+    def test_an_indexed_binary_missing_from_the_archive_is_named(self):
+        libtest = {("p11scope", "a::one"): False,
+                   ("p11scope::alpha", "b::one"): False}
+        nextest = {("p11scope", "a::one"): False}
+        index = {("p11scope", "src/lib.rs"): ("p11scope", "lib", "p11scope"),
+                 ("alpha", "tests/alpha.rs"): ("p11scope", "test", "alpha")}
+        problems = NEXT["compare_ledger"](libtest, nextest, index)
+        self.assertTrue(any("holds no tests in the archive" in problem
+                            and "p11scope::alpha" in problem
+                            for problem in problems), problems)
+
+    def test_the_empty_bin_allowlist_excuses_and_goes_stale(self):
+        index = {("p11scope_bin", "src/main.rs"): ("p11scope", "bin", "p11scope")}
+        self.assertEqual(NEXT["compare_ledger"]({}, {}, index), [])
+        grown = {("p11scope::bin/p11scope", "a::one"): False}
+        problems = NEXT["compare_ledger"](dict(grown), dict(grown), index)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("stale empty-bin entry", problems[0])
+
 
 BINARIES = {
     ("p11scope", "p11scope"): [("p11scope", "lib")],
@@ -363,6 +421,29 @@ class RunEventTests(unittest.TestCase):
         problems = NEXT["verify_run"](rows, outcomes, False, ["line 9: not JSON"], BINARIES)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("line 9", problems[0])
+
+    def test_a_binary_losing_every_event_is_named(self):
+        # The run-side killing twin: every event of one binary
+        # vanishes. Its rows already fail one by one; the binary cut
+        # must name the binary that executed nothing.
+        rows = {("p11scope", "a::one"): False,
+                ("p11scope::alpha", "b::one"): False,
+                ("p11scope::alpha", "b::two"): False}
+        outcomes = {"p11scope::p11scope$a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
+        binary = [problem for problem in problems
+                  if "executed none" in problem]
+        self.assertEqual(len(binary), 1, problems)
+        self.assertIn("p11scope::alpha", binary[0])
+
+    def test_an_all_ignored_binary_may_own_no_events(self):
+        # The positive twin: nothing ran, so nothing reports; the
+        # listing is the presence proof and the run stays green.
+        rows = {("p11scope", "a::one"): False,
+                ("p11scope::alpha", "b::one"): True,
+                ("p11scope::alpha", "b::two"): True}
+        outcomes = {"p11scope::p11scope$a::one": ["ok"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], BINARIES), [])
 
 
 class ConfigTests(unittest.TestCase):

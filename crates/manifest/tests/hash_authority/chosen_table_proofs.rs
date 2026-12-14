@@ -627,6 +627,10 @@ fn gnu_hash_section_past_eof_doubts_scattered() {
         inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
             .unwrap();
     assert!(
+        !bounded.agree,
+        "the extent proof itself doubts a hash span past end of file"
+    );
+    assert!(
         !bounded.exports_authoritative,
         "a hash span past end of file doubts, never an authoritative answer"
     );

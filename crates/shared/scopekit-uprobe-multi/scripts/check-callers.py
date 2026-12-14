@@ -11,7 +11,11 @@ two strict halves:
    cited by exactly one row, and every row cites a real matching line.
    Set equality on `(path, line)`, nonzero. The kind follows from the
    hit line and the disposition follows from the kind, so a
-   misclassified row fails. Sibling shared crates are scanned; only
+   misclassified row fails. A row naming a symbol on a `.rs` line also
+   requires the file to hold that item with the cited line inside its
+   span (doc/attribute block through the closing brace or `;`), so a
+   row naming a file without the item fails. Sibling shared crates are
+   scanned; only
    the lane's own directory (an exact cargo-sourced allowlist entry)
    plus generated trees are excluded.
 2. Ported rows (section 1): each names exactly one sibling `MIRRORS.toml`
@@ -273,6 +277,179 @@ def resolves(lines, name):
     return any(declares(lines, lineno, name) for lineno in range(1, len(lines) + 1))
 
 
+ITEM_DECL_RE = re.compile(
+    r"\s*(pub(\([^)]*\))?\s+)?(unsafe\s+)?(extern\s+\"C\"\s+)?(const\s+)?"
+    r"(fn|struct|enum|union|type|static|const|mod|trait)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+SCOPE_RE = re.compile(r"\s*(pub(\([^)]*\))?\s+)?(unsafe\s+)?(impl|trait)\b")
+SEMICOLON_KINDS = frozenset({"const", "static", "type"})
+
+
+def _item_end(lines, decl_idx, kind):
+    """1-based end line of the item declared at 0-based decl_idx, or None.
+
+    Brace items end at the `}` matching the first `{` at/after the
+    declaration; `const`/`static`/`type` items end at the terminating
+    `;`. A declaration closed by `;` before any `{` (`struct S;`,
+    `fn f();`) spans its declaration line only. None means the
+    terminator never arrives (malformed input). The scan is string-
+    and comment-aware: `//` line comments, nestable `/* */`, `"..."`
+    with escapes, `'...'` char literals (lifetimes skipped), and
+    `r#*"..."*#` raw strings.
+    """
+    text = "\n".join(lines[decl_idx:])
+    semicolon = kind in SEMICOLON_KINDS
+    depth_round = depth_square = depth_brace = 0
+    opened = False
+    line = decl_idx + 1
+    i, n = 0, len(text)
+    block_depth = 0
+    while i < n:
+        char = text[i]
+        if char == "\n":
+            line += 1
+            i += 1
+            continue
+        if block_depth > 0:
+            if text.startswith("/*", i):
+                block_depth += 1
+                i += 2
+            elif text.startswith("*/", i):
+                block_depth -= 1
+                i += 2
+            else:
+                i += 1
+            continue
+        if text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if text.startswith("/*", i):
+            block_depth = 1
+            i += 2
+            continue
+        if char == "r" and re.match(r"r#*\"", text[i:]):
+            hashes = 0
+            j = i + 1
+            while text[j] == "#":
+                hashes += 1
+                j += 1
+            closer = '"' + "#" * hashes
+            end = text.find(closer, j + 1)
+            if end < 0:
+                return None
+            line += text.count("\n", i, end + len(closer))
+            i = end + len(closer)
+            continue
+        if char == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\":
+                    i += 1
+                    if i >= n:
+                        return None
+                if text[i] == "\n":
+                    line += 1
+                i += 1
+            i += 1
+            continue
+        if char == "'":
+            lifetime = re.match(r"'[A-Za-z_][A-Za-z0-9_]*([^'\\]|$)", text[i:])
+            if lifetime is not None:
+                i += 1
+                continue
+            i += 1
+            while i < n and text[i] != "'":
+                if text[i] == "\\":
+                    i += 1
+                    if i >= n:
+                        return None
+                i += 1
+            i += 1
+            continue
+        if char == "(":
+            depth_round += 1
+        elif char == ")":
+            depth_round -= 1
+        elif char == "[":
+            depth_square += 1
+        elif char == "]":
+            depth_square -= 1
+        elif char == "{":
+            depth_brace += 1
+            opened = True
+        elif char == "}":
+            depth_brace -= 1
+            if opened and depth_brace == 0 and not semicolon:
+                return line
+        elif char == ";":
+            if semicolon and depth_round == 0 and depth_square == 0 and depth_brace == 0:
+                return line
+            if not semicolon and not opened and depth_brace == 0:
+                return line
+        i += 1
+    return None
+
+
+def _item_start(lines, decl_idx):
+    """0-based start line: the declaration extended upward over a
+    contiguous doc/attribute block (`///`, `//` but never inner `//!`,
+    `/*`, `*` leaders, single-line `#[...]`). A blank line ends it.
+    Multi-line attributes are not extended (fail-closed: only a cited
+    doc line inside one would miss, and no row cites such a line)."""
+    start = decl_idx
+    while start > 0:
+        prev = lines[start - 1].strip()
+        if (
+            prev.startswith("///")
+            or (prev.startswith("//") and not prev.startswith("//!"))
+            or prev.startswith("/*")
+            or prev.startswith("*")
+            or (prev.startswith("#") and prev.endswith("]"))
+        ):
+            start -= 1
+        else:
+            break
+    return start
+
+
+def _scope_matches(lines, decl_idx, scope):
+    """Whether the nearest enclosing `impl`/`trait` above decl_idx names scope."""
+    opener = next(
+        (lines[j] for j in range(decl_idx - 1, -1, -1) if SCOPE_RE.match(lines[j])),
+        "",
+    )
+    return re.search(rf"\b{re.escape(scope)}\b", opener) is not None
+
+
+def item_spans(lines, name):
+    """1-based (start, end) spans of item `name` in `lines`.
+
+    None when the name is a deep path (more than one `::`): callers
+    refuse those with a typed code. Empty means the file holds no
+    such item. Spans run from the doc/attribute block through the
+    closing brace or `;`; single-line declarations span one line.
+    """
+    if name.count("::") > 1:
+        return None
+    if "::" in name:
+        scope, bare = name.split("::")
+    else:
+        scope, bare = None, name
+    spans = []
+    for idx, text in enumerate(lines):
+        decl = ITEM_DECL_RE.match(text)
+        if decl is None or decl.group(7) != bare:
+            continue
+        if scope is not None and not _scope_matches(lines, idx, scope):
+            continue
+        end = _item_end(lines, idx, decl.group(6))
+        if end is None:
+            continue
+        spans.append((_item_start(lines, idx) + 1, end))
+    return spans
+
+
 def resolve_crate_dir(root, explicit, failures):
     """The lane's own crate directory: explicit `--crate-dir`, else the
     cargo-provided `$CARGO_MANIFEST_DIR`. Returns the resolved directory,
@@ -373,6 +550,7 @@ def check(root, crate_arg):
     # CALLERS.md rows.
     ported = {}
     cited = {}
+    symbols = {}
     seen_markers = set()
     for lineno, raw in enumerate(callers_text.splitlines(), start=1):
         line = raw.strip()
@@ -449,6 +627,7 @@ def check(root, crate_arg):
             failures.append(("caller-notes", f"line {lineno}: notes cell is empty"))
             continue
         cited[site] = kind
+        symbols[site] = symbol[1:-1]
 
     # Ported set equals the mirror set, both ways.
     ported_names = {(old_file, name) for (old_file, name) in ported}
@@ -506,6 +685,43 @@ def check(root, crate_arg):
             failures.append(("ported-is-hit", f"PORTED marker {old_file}:{lineno} is a hit line"))
     if not universe:
         failures.append(("universe-empty", "hit universe is empty"))
+
+    # Caller rows name their enclosing item: a `.rs` row with a real
+    # symbol requires the named file to hold that item with the cited
+    # line inside its span (doc/attribute block through the closing
+    # brace or `;`). `<top>` rows and non-Rust sites keep kind-from-path
+    # as their guard. Rows outside the universe already failed above.
+    file_cache = {}
+    for site in sorted(cited):
+        if site not in universe:
+            continue
+        path, lineno = site
+        if not path.endswith(".rs"):
+            continue
+        symbol = symbols[site]
+        if symbol == "<top>":
+            continue
+        if symbol.count("::") > 1:
+            failures.append(
+                ("symbol-deep-item", f"caller row {path}:{lineno}: nested symbol is not resolved")
+            )
+            continue
+        if path not in file_cache:
+            try:
+                file_cache[path] = (root / path).read_text(encoding="utf-8").splitlines()
+            except OSError:
+                # Unreachable short of TOCTOU (the walk just read it);
+                # route into the absent diagnosis below, no silent pass.
+                file_cache[path] = []
+        spans = item_spans(file_cache[path], symbol)
+        if not spans:
+            failures.append(
+                ("symbol-absent", f"caller row {path}:{lineno}: {path} holds no `{symbol}`")
+            )
+        elif not any(start <= lineno <= end for start, end in spans):
+            failures.append(
+                ("symbol-outside-span", f"caller row {path}:{lineno}: line outside `{symbol}`")
+            )
 
     # Mirror content: every mirrored row names the verbatim copy, whose
     # bytes must equal the old file's (interim whole-file gate until the

@@ -335,10 +335,13 @@ fn positive_pub_use_kind_is_accepted() {
 
 #[test]
 fn positive_block_comment_kind_is_accepted() {
+    // The comment sits inside `user`'s body: a row must name the item
+    // enclosing its line, so a trailing line outside the fn cannot carry
+    // the `user` symbol.
     let mut fx = Fx::base("block-comment");
-    fx.victim = format!("{VICTIM}/* p11scope_bpf_multi */\n");
+    fx.victim = VICTIM.trim_end_matches("}\n").to_string() + "    /* p11scope_bpf_multi */\n}\n";
     fx.caller
-        .push("| `src/victim.rs:7` | `user` | `comment` | PROSE | doc |".to_string());
+        .push("| `src/victim.rs:6` | `user` | `comment` | PROSE | doc |".to_string());
     let (ok, verdict) = fx.run();
     assert!(ok, "block comment accepted: {verdict:?}");
     assert_eq!(verdict.universe, 6);
@@ -377,6 +380,43 @@ fn wrong_kind_fails() {
     fx.caller[1] = "| `src/victim.rs:4` | `user` | `use` | SERVED | calls |".to_string();
     let (_, verdict) = fx.run();
     assert_single_code(&verdict, "kind-mismatch");
+}
+
+#[test]
+fn caller_symbol_absent_fails() {
+    // Right line and kind, but the file holds no such item.
+    let mut fx = Fx::base("symbol-absent");
+    fx.caller[1] = "| `src/victim.rs:4` | `ghost` | `path` | SERVED | calls |".to_string();
+    let (_, verdict) = fx.run();
+    assert_single_code(&verdict, "symbol-absent");
+}
+
+#[test]
+fn caller_symbol_outside_span_fails() {
+    // The swapped-symbols plant: the right line under the wrong item.
+    // `helper` exists in the file, but line 4 sits inside `user`.
+    let mut fx = Fx::base("symbol-outside-span");
+    fx.victim = "use p11scope_bpf_multi::Thing;\n\nfn user() {\n    let _ = p11scope_bpf_multi::other();\n    // p11scope_bpf_multi in a comment\n}\n\nfn helper() {\n    let _ = p11scope_bpf_multi::help();\n}\n"
+        .to_string();
+    fx.caller = vec![
+        "| `src/victim.rs:1` | `<top>` | `use` | SERVED | imports |".to_string(),
+        "| `src/victim.rs:4` | `helper` | `path` | SERVED | swapped |".to_string(),
+        "| `src/victim.rs:5` | `user` | `comment` | PROSE | doc |".to_string(),
+        "| `src/victim.rs:9` | `helper` | `path` | SERVED | calls |".to_string(),
+        "| `Cargo.toml:2` | `<top>` | `manifest` | LIST | member |".to_string(),
+        "| `Cargo.lock:1` | `<top>` | `lock` | LIST | package |".to_string(),
+    ];
+    let (_, verdict) = fx.run();
+    assert_single_code(&verdict, "symbol-outside-span");
+}
+
+#[test]
+fn caller_symbol_deep_item_fails() {
+    // A nested symbol path is refused typed instead of resolved.
+    let mut fx = Fx::base("symbol-deep-item");
+    fx.caller[1] = "| `src/victim.rs:4` | `a::b::c` | `path` | SERVED | calls |".to_string();
+    let (_, verdict) = fx.run();
+    assert_single_code(&verdict, "symbol-deep-item");
 }
 
 #[test]

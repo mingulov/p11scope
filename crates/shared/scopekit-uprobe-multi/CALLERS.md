@@ -20,9 +20,12 @@ allowlist entry resolved from `--crate-dir` or cargo's
 `$CARGO_MANIFEST_DIR`; sibling shared crates are scanned). It checks
 the old-crate pattern `bpf[-_]multi` and asserts:
 
-1. every matching line is cited by exactly one section 2 row, and every
+1. every matching line is cited by exactly one section 2 row, every
    section 2 row cites a real matching line (set equality on
-   `(path, line)`, nonzero);
+   `(path, line)`, nonzero), and every section 2 row naming a symbol on
+   a `.rs` line requires the file to hold that item with the cited line
+   inside its span (preceding doc/attribute block through the closing
+   brace or `;`; `<top>` and non-Rust rows are exempt);
 2. every section 1 PORTED row names exactly one sibling `MIRRORS.toml`
    item, every mirror row has exactly one PORTED row, and each PORTED
    marker sits on its item's declaration line in the old file;
@@ -225,8 +228,9 @@ each PROSE or comment line is reworded.
 
 The swap renames the module path at every SERVED site (46 lines in 10
 code files: the nine attach files of section 2.1 plus
-`src/uretprobe_hazard.rs`), updates the nineteen registry lines of the
-twelve lists in section 2.3, repoints the three SCRIPT rows in two
+`src/uretprobe_hazard.rs`), updates the twenty registry lines (nineteen
+in the twelve lists of section 2.3 plus the old manifest row in section
+2.4), repoints the three SCRIPT rows in two
 files, rewords the fourteen PROSE and comment lines, and deletes
 `crates/bpf-multi/`. The new crate's API is identical to the old
 one, so no call site changes shape; the two `use` lines

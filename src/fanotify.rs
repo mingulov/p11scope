@@ -550,6 +550,12 @@ pub(crate) const LEARN_DOUBT_CAP: usize = 4096;
 /// defensively so the park's memory stays bounded whatever an OS
 /// error string carries.
 pub(crate) const LEARN_DOUBT_REASON_CHARS: usize = 512;
+/// Unsettled proofs per file before the churn files its gap: one or
+/// two mid-proof moves are a transient race (an install landing
+/// mid-capture) that the next open settles silently; three wasted
+/// proofs prove churn worth naming. Filing never seals: retrying
+/// continues, and a later settle still proves.
+pub(crate) const LEARN_UNSETTLED_STRIKES: u8 = 3;
 
 /// Per-generation drain decision: each file generation is proved at most
 /// once. Keys identity only; paths never enter the cache.
@@ -557,6 +563,7 @@ pub(crate) const LEARN_DOUBT_REASON_CHARS: usize = 512;
 pub(crate) struct LearnCache {
     decided: HashMap<FileGeneration, bool>,
     doubted: HashMap<FileGeneration, String>,
+    unstable: HashMap<(u64, u64), u8>,
 }
 
 impl LearnCache {
@@ -575,6 +582,9 @@ impl LearnCache {
     }
 
     pub(crate) fn note_decided(&mut self, generation: FileGeneration, provider: bool) {
+        // A settled verdict ends the churn episode: later moves
+        // strike fresh instead of inheriting stale ones.
+        self.unstable.remove(&(generation.0, generation.1));
         self.decided.insert(generation, provider);
         if self.decided.len() > LEARN_CACHE_CAP {
             self.decided.retain(|_, proved| *proved);
@@ -599,6 +609,7 @@ impl LearnCache {
     /// doubt never clears and never suppresses kernel events: a new
     /// generation still reports and still proves.
     pub(crate) fn note_doubted(&mut self, generation: FileGeneration, reason: &str) {
+        self.unstable.remove(&(generation.0, generation.1));
         let reason: String = reason.chars().take(LEARN_DOUBT_REASON_CHARS).collect();
         self.doubted.insert(generation, reason);
         if self.doubted.len() > LEARN_DOUBT_CAP {
@@ -613,6 +624,24 @@ impl LearnCache {
 
     pub(crate) fn doubted_reason(&self, generation: FileGeneration) -> Option<&str> {
         self.doubted.get(&generation).map(String::as_str)
+    }
+
+    /// Records one unsettled proof for the file: it moved under its
+    /// proof, so no verdict was acted on. Returns whether this
+    /// strike newly reaches [`LEARN_UNSETTLED_STRIKES`] — the caller
+    /// files the churn's one gap then. Strikes saturate instead of
+    /// refiling; a settled verdict clears them (see `note_decided`
+    /// and `note_doubted`). Pressure drops tracking like the doubt
+    /// park: forgetting strikes only delays a gap, never a verdict.
+    pub(crate) fn strike_unstable(&mut self, identity: (u64, u64)) -> bool {
+        let prev = self.unstable.get(&identity).copied().unwrap_or(0);
+        let next = prev.saturating_add(1).min(LEARN_UNSETTLED_STRIKES);
+        self.unstable.insert(identity, next);
+        if self.unstable.len() > LEARN_DOUBT_CAP {
+            self.unstable.clear();
+            self.unstable.insert(identity, next);
+        }
+        next == LEARN_UNSETTLED_STRIKES && prev != LEARN_UNSETTLED_STRIKES
     }
 }
 
@@ -2626,6 +2655,24 @@ impl DrainCtx<'_> {
         }
     }
 
+    /// Records a proof the file moved under: no verdict from torn
+    /// bytes is acted on or cached, and the next open retries. At
+    /// [`LEARN_UNSETTLED_STRIKES`] the churn files its one torn-read
+    /// gap for the episode — a proof that stays unstable surfaces
+    /// instead of retrying silently for the whole capture. The send
+    /// is best-effort like the settled park.
+    fn note_unsettled(&mut self, generation: FileGeneration, window: SendWindow) {
+        self.stats.unreadable = self.stats.unreadable.saturating_add(1);
+        if self.cache.strike_unstable((generation.0, generation.1)) {
+            self.send(
+                LearnMsg::ProofGap {
+                    reason: p11scope_manifest::identity::ProofGapReason::Refused,
+                },
+                window,
+            );
+        }
+    }
+
     /// Places the kernel ignore mark for one proved-negative
     /// generation, at most once per flush period. After marking, the
     /// file's size and ctime are re-checked: a writer between the
@@ -2839,7 +2886,7 @@ impl DrainCtx<'_> {
                     self.stats.doubted = self.stats.doubted.saturating_add(1);
                     self.send(LearnMsg::ProofGap { reason: gap }, window);
                 } else {
-                    self.stats.unreadable = self.stats.unreadable.saturating_add(1);
+                    self.note_unsettled(generation, window);
                 }
                 return true;
             }
@@ -2853,7 +2900,7 @@ impl DrainCtx<'_> {
             .map(|fresh| generation_unchanged(generation, fresh))
             .unwrap_or(false);
         if !settled {
-            self.stats.unreadable = self.stats.unreadable.saturating_add(1);
+            self.note_unsettled(generation, window);
             return true;
         }
         self.stats.proved = self.stats.proved.saturating_add(1);
@@ -4651,6 +4698,130 @@ mod tests {
             "a raced positive is never cached"
         );
         assert_eq!(ctx.stats.unreadable, 1);
+    }
+
+    /// A proof that stays unstable surfaces: the first two mid-proof
+    /// moves retry silently, the third files the churn's one
+    /// torn-read gap, further churn refiles nothing — and a later
+    /// settle still proves, clearing the strikes so a new episode
+    /// counts fresh.
+    #[test]
+    fn learn_unstable_proof_files_its_gap_then_still_proves() {
+        use std::os::unix::io::IntoRawFd as _;
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("churn.c");
+        let so = dir.path().join("libchurn.so");
+        std::fs::write(
+            &c,
+            "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&so)
+                .arg(&c)
+                .status()
+                .unwrap()
+                .success(),
+            "the fixture provider must compile"
+        );
+        let provider = std::fs::read(&so).unwrap();
+        let mut live = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let metadata_pid = live.id();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<super::LearnMsg>(16);
+        let state = std::sync::Arc::new(super::LearnShutdownState::default());
+        let null = std::fs::File::open("/dev/null").unwrap();
+        let mut ctx = super::DrainCtx {
+            group: std::os::unix::io::AsRawFd::as_raw_fd(&null),
+            tx: &tx,
+            state: &state,
+            self_pid: std::process::id(),
+            fionread_unit: super::FANOTIFY_META_LEN,
+            fionread_exact: true,
+            cache: super::LearnCache::new(),
+            stats: super::DrainStats::default(),
+            ignore_marks: 0,
+            marked_this_period: std::collections::HashSet::new(),
+        };
+        let event_for = |path: &std::path::Path| {
+            let file = std::fs::File::open(path).unwrap();
+            super::ParsedFanotifyEvent {
+                fd: file.into_raw_fd(),
+                pid: metadata_pid as i32,
+                pidfd: None,
+                overflow: false,
+                total_len: 32,
+            }
+        };
+        // Every race lands: the hook rewrites with counter-varying
+        // bytes, so each proof's generation differs from its entry.
+        let churns = std::cell::Cell::new(0u32);
+        let mut hook = |_file: &std::fs::File| {
+            let n = churns.get();
+            churns.set(n + 1);
+            std::fs::write(&so, format!("churn-{n}-{:0<w$}", 0, w = n as usize)).unwrap();
+        };
+        let raced_open = |ctx: &mut super::DrainCtx<'_>, hook: &mut dyn FnMut(&std::fs::File)| {
+            // Each race starts from the provider: the proof runs
+            // full-length, then the hook churns under the bracket.
+            std::fs::write(&so, &provider).unwrap();
+            assert!(
+                ctx.process_event_with_proved_hook(event_for(&so), super::SendWindow::Live, hook),
+                "a raced proof still drains"
+            );
+        };
+        for _ in 0..2 {
+            raced_open(&mut ctx, &mut hook);
+            assert!(rx.try_recv().is_err(), "two races retry silently");
+        }
+        assert_eq!(ctx.stats.unreadable, 2);
+        raced_open(&mut ctx, &mut hook);
+        match rx.try_recv().expect("the third strike files") {
+            super::LearnMsg::ProofGap { reason } => assert_eq!(
+                reason,
+                p11scope_manifest::identity::ProofGapReason::Refused,
+                "churn files the torn-read gap"
+            ),
+            _ => panic!("expected the ProofGap message"),
+        }
+        assert!(rx.try_recv().is_err(), "the strike files exactly one gap");
+        raced_open(&mut ctx, &mut hook);
+        assert!(rx.try_recv().is_err(), "further churn refiles nothing");
+        // The file settles: the next open proves, and the strikes
+        // clear, so a fresh episode counts from zero again.
+        std::fs::write(&so, &provider).unwrap();
+        assert!(
+            ctx.process_event(event_for(&so), super::SendWindow::Live),
+            "the settled file proves"
+        );
+        assert!(
+            matches!(rx.try_recv(), Ok(super::LearnMsg::Load { .. })),
+            "the tally load arrives"
+        );
+        assert!(
+            matches!(rx.try_recv(), Ok(super::LearnMsg::Candidate(_))),
+            "the candidate arrives"
+        );
+        for _ in 0..2 {
+            raced_open(&mut ctx, &mut hook);
+            assert!(rx.try_recv().is_err(), "a fresh episode retries silently");
+        }
+        raced_open(&mut ctx, &mut hook);
+        assert!(
+            matches!(rx.try_recv(), Ok(super::LearnMsg::ProofGap { .. })),
+            "the fresh episode files its own gap"
+        );
+        live.kill().unwrap();
+        live.wait().unwrap();
+        assert_eq!(churns.get(), 7, "every race landed");
+        assert_eq!(ctx.stats.unreadable, 7);
     }
 
     /// Kernel-handed fds get CLOEXEC explicitly, not by propagation.

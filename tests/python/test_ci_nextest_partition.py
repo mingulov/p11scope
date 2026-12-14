@@ -708,6 +708,12 @@ class RunShardLayoutTests(unittest.TestCase):
                 (out / "journal-v1").mkdir(parents=True)
                 (out / "journal-v1" / "probe-elf").write_bytes(b"elf")
                 (out / "top-level.txt").write_bytes(b"top")
+                nested = out / "journal-v1" / "nested-target"
+                nested.mkdir()
+                (nested / "CACHEDIR.TAG").write_bytes(b"tag")
+                (nested / "scratch.o").write_bytes(b"scratch")
+                os.link(out / "top-level.txt", out / "hardlinked.txt")
+                os.symlink("top-level.txt", out / "linked.txt")
                 src = root / "third-party" / "src" / "probe-tree"
                 src.mkdir(parents=True)
                 (src / "probe.rs").write_bytes(b"rs")
@@ -725,8 +731,12 @@ class RunShardLayoutTests(unittest.TestCase):
                 for member in ("target/debug/probe-bin",
                                "target/debug/build/p11scope-abc/out/journal-v1/probe-elf",
                                "target/debug/build/p11scope-abc/out/top-level.txt",
+                               "target/debug/build/p11scope-abc/out/hardlinked.txt",
+                               "target/debug/build/p11scope-abc/out/linked.txt",
                                "target/prepared-sources/probe-tree/probe.rs"):
                     self.assertIn(member, listed)
+                self.assertNotIn("nested-target/scratch.o", listed)
+                self.assertNotIn("CACHEDIR.TAG", listed)
         finally:
             glb["ROOT"] = real_root
 

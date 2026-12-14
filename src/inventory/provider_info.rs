@@ -1138,13 +1138,18 @@ mod test_helpers {
     // Spec §17.1 oracles: struct spans and read ranges. These numbers
     // are transcribed from the design, NOT from the implementation
     // consts below — if the implementation drifts, these twins fail.
-    pub(super) const CK_INFO_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 88), (INFO_LAYOUT_ILP32, 76)];
+    pub(super) const CK_INFO_SPAN: [(u8, usize); 2] =
+        [(INFO_LAYOUT_LP64, 88), (INFO_LAYOUT_ILP32, 76)];
     pub(super) const CK_INFO_RANGES_LP64: [(usize, usize); 2] = [(0, 34), (40, 42)];
     pub(super) const CK_INFO_RANGES_ILP32: [(usize, usize); 2] = [(0, 34), (36, 38)];
-    pub(super) const TOKEN_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 208), (INFO_LAYOUT_ILP32, 160)];
-    pub(super) const TOKEN_RANGES_LP64: [(usize, usize); 4] = [(32, 48), (96, 8), (136, 16), (184, 4)];
-    pub(super) const TOKEN_RANGES_ILP32: [(usize, usize); 4] = [(32, 48), (96, 4), (116, 8), (140, 4)];
-    pub(super) const MECH_SPAN: [(u8, usize); 2] = [(INFO_LAYOUT_LP64, 24), (INFO_LAYOUT_ILP32, 12)];
+    pub(super) const TOKEN_SPAN: [(u8, usize); 2] =
+        [(INFO_LAYOUT_LP64, 208), (INFO_LAYOUT_ILP32, 160)];
+    pub(super) const TOKEN_RANGES_LP64: [(usize, usize); 4] =
+        [(32, 48), (96, 8), (136, 16), (184, 4)];
+    pub(super) const TOKEN_RANGES_ILP32: [(usize, usize); 4] =
+        [(32, 48), (96, 4), (116, 8), (140, 4)];
+    pub(super) const MECH_SPAN: [(u8, usize); 2] =
+        [(INFO_LAYOUT_LP64, 24), (INFO_LAYOUT_ILP32, 12)];
 
     pub(super) fn padded(text: &[u8], len: usize) -> Vec<u8> {
         let mut out = vec![b' '; len];

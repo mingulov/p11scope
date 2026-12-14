@@ -413,6 +413,10 @@ def self_test():
          3, False, "malformed cfg fn"),
         (["#[test] fn one() {}", "fn gated() {", "    let x = 1;", "}"],
          3, False, "one-line prior item lends no gate"),
+        (["#[doc(cfg(test))]", "fn gated() {", "    let x = 1;", "}"],
+         3, False, "doc(cfg(test)) fn"),
+        (["#[cfg(test)]", "#[cfg (not(test))]", "fn gated() {",
+          "    let x = 1;", "}"], 4, False, "spaced cfg veto fn"),
     ]
     for fake_lines, body_line, want_test, what in gate_fakes:
         got = _in_regions(_local_test_regions("src/x.rs", fake_lines), body_line)
@@ -428,6 +432,7 @@ def self_test():
             (["#[test]", "fn g() {}"], 1, False, None),
             (["#[cfg(test)]", "#[test]", "fn g() {}"], 2, True, "cfg-test"),
             (["#[doc = \"#[cfg(test)]\"]", "fn g() {}"], 1, True, None),
+            (["#[doc(cfg(test))]", "fn g() {}"], 1, True, None),
             (["#[cfg(test)]", "#[cfg_attr(test, allow(x))]", "fn g() {}"],
              2, True, None)]:
         got_kind = _gate_kind(fake_lines, _strip_lines(fake_lines), idx, allow)
@@ -435,18 +440,34 @@ def self_test():
             failures.append(
                 "canary: gate kind for %r classified %r want %r"
                 % (fake_lines, got_kind, want_kind))
-    # Exact module-candidate order (stem directory before sibling for
-    # file modules; sibling only for mod/lib/main roots).
+    # Exact module candidates (Rust's rule, as in
+    # src/test_support/split_sources/modmap.rs): crate roots (lib /
+    # main / mod / build, plus immediate files in bin/examples/
+    # benches/tests target dirs) resolve children beside the file;
+    # an ordinary file module resolves children only under its stem
+    # directory — there is no sibling fallback.
     for rel, name, want_cands in [
             ("src/attach/inventory/activation.rs", "privileged_tests",
              ("src/attach/inventory/activation/privileged_tests.rs",
-              "src/attach/inventory/activation/privileged_tests/mod.rs",
-              "src/attach/inventory/privileged_tests.rs",
-              "src/attach/inventory/privileged_tests/mod.rs")),
+              "src/attach/inventory/activation/privileged_tests/mod.rs")),
             ("src/lib.rs", "foo", ("src/foo.rs", "src/foo/mod.rs")),
             ("src/foo/mod.rs", "bar",
              ("src/foo/bar.rs", "src/foo/bar/mod.rs")),
-            ("main.rs", "x", ("x.rs", "x/mod.rs"))]:
+            ("src/foo.rs", "bar",
+             ("src/foo/bar.rs", "src/foo/bar/mod.rs")),
+            ("tests/x.rs", "support",
+             ("tests/support.rs", "tests/support/mod.rs")),
+            ("build.rs", "foo", ("foo.rs", "foo/mod.rs")),
+            ("crates/x/build.rs", "foo",
+             ("crates/x/foo.rs", "crates/x/foo/mod.rs")),
+            ("src/bin/tool.rs", "helper",
+             ("src/bin/helper.rs", "src/bin/helper/mod.rs")),
+            ("examples/demo.rs", "helper",
+             ("examples/helper.rs", "examples/helper/mod.rs")),
+            ("main.rs", "x", ("x.rs", "x/mod.rs")),
+            ("crates/x/tests/sub/file.rs", "y",
+             ("crates/x/tests/sub/file/y.rs",
+              "crates/x/tests/sub/file/y/mod.rs"))]:
         if _mod_candidates(rel, name) != want_cands:
             failures.append(
                 "canary: mod candidates for %s mod %s wrong: %r"
@@ -470,17 +491,29 @@ def self_test():
         failures.append(
             "canary: first_use_probe/native.rs (only via cfg(test) module)"
             " not classified test")
-    # Allowlist seeds are Cargo test directories only (a `tests` path
-    # component); a tests.rs / *_tests.rs filename alone proves nothing
-    # — such files are test only through a proven inclusion edge.
+    # Allowlist seeds are package-rooted Cargo integration-test trees
+    # only (a `tests` directory whose parent holds a Cargo.toml
+    # package manifest); any other `tests` component — including
+    # src/**/tests/ module trees — proves nothing, and a tests.rs /
+    # *_tests.rs filename alone proves nothing either. Such files are
+    # test only through a proven inclusion edge.
     for rel, want_seed in [
             ("tests/foo.rs", True), ("crates/x/tests/foo.rs", True),
-            ("src/x/tests/foo.rs", True), ("src/x/tests.rs", False),
-            ("src/x/foo_tests.rs", False), ("src/x.rs", False)]:
+            ("crates/devtools/movecheck/tests/cli.rs", True),
+            ("src/x/tests/foo.rs", False), ("src/x/tests.rs", False),
+            ("src/x/foo_tests.rs", False), ("src/x.rs", False),
+            ("src/semantic_capture/tests/custody_chain_tests/"
+             "semantic_validation.rs", False)]:
         if _path_is_test_seed(rel) != want_seed:
             failures.append(
                 "canary: seed shape %s classified %s want %s"
                 % (rel, _path_is_test_seed(rel), want_seed))
+    # compound-gated is a production-context token: it must sit in
+    # production context (checked in main) and name a proven
+    # compound-gate refusal, never escape the prod/test guard.
+    if "compound-gated" not in PROD_ONLY_TOKENS:
+        failures.append(
+            "canary: compound-gated not in PROD_ONLY_TOKENS")
     # Live inclusion pins: files reached only through exactly-gated
     # #[cfg(test)] module declarations are test context (the decl
     # resolves under the declaring file's stem directory), while a

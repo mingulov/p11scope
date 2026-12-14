@@ -32,7 +32,8 @@ pub use crate::elf_exports::{
 };
 pub(crate) use crate::elf_rawscan::raw_scan_facts_from_bytes_with_names;
 pub use crate::elf_rawscan::{
-    read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_with_reader,
+    read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_metered,
+    read_raw_scan_facts_bounded_with_reader,
 };
 pub use crate::elf_snapshot::classified_object;
 pub(crate) use crate::elf_snapshot::{

@@ -121,6 +121,23 @@ pub(crate) fn parse_dynamic_tags(dynamic: &[u8], class64: bool) -> Option<Dynami
     })
 }
 
+/// Whether `[addr, addr + len)` lies inside one load's file-backed
+/// memory (`vaddr..vaddr + filesz`): the loader reads file bytes
+/// only there — past `filesz` it reads loader zeros, never the
+/// file's words, so a structure crossing the edge is outside the
+/// plain case however valid its section bytes are.
+fn load_contains(loads: &[(u64, u64, u64)], addr: u64, len: u64) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    loads.iter().any(|(vaddr, _, filesz)| {
+        addr >= *vaddr && vaddr.checked_add(*filesz).is_some_and(|limit| end <= limit)
+    })
+}
+
 /// A loader virtual address to its file offset through the `PT_LOAD`
 /// `(vaddr, file_off, filesz)` triples: inside a segment's file
 /// range, else the address names no proven byte.
@@ -187,6 +204,13 @@ pub(crate) fn dynamic_symbol_views_agree(
     if syment.is_some_and(|syment| syment != stride) {
         return false;
     }
+    // Every loader-visible extent the proof reads must lie inside
+    // one load's file-backed memory, not just start there: the
+    // symbol table, the loader's string range, and (below) the
+    // chosen hash span.
+    if !load_contains(loads, symtab, dynsym_span.1) || !load_contains(loads, strtab, strsz) {
+        return false;
+    }
     // The loader reads GNU when its tag is present, else SysV:
     // exactly that table must agree and validate. The unchosen
     // table is never consulted, however valid or broken.
@@ -195,7 +219,7 @@ pub(crate) fn dynamic_symbol_views_agree(
             let (Some(span), Some(hash_off)) = (gnu_span, translate(tag)) else {
                 return false;
             };
-            if hash_off != span.0 {
+            if hash_off != span.0 || !load_contains(loads, tag, span.1) {
                 return false;
             }
             let Some(hash_end) = span.0.checked_add(span.1) else {
@@ -214,7 +238,7 @@ pub(crate) fn dynamic_symbol_views_agree(
             let (Some(span), Some(hash_off)) = (hash_span, translate(tag)) else {
                 return false;
             };
-            if hash_off != span.0 {
+            if hash_off != span.0 || !load_contains(loads, tag, span.1) {
                 return false;
             }
             let Some(hash_end) = span.0.checked_add(span.1) else {
@@ -318,12 +342,17 @@ pub(crate) fn found_names_resolve(
     if tags.syment.is_some_and(|syment| syment != stride) {
         return false;
     }
+    if !load_contains(loads, tags.symtab, dynsym_span.1)
+        || !load_contains(loads, tags.strtab, tags.strsz)
+    {
+        return false;
+    }
     let form_span = |tag: Option<u64>, span: Option<(u64, u64)>| {
         let (Some(addr), Some(span)) = (tag, span) else {
             return None;
         };
         let off = translate(addr)?;
-        if off != span.0 {
+        if off != span.0 || !load_contains(loads, addr, span.1) {
             return None;
         }
         let end = span.0.checked_add(span.1)?;

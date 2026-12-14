@@ -688,3 +688,25 @@ fn budget_exhaustion_is_a_named_gap_scattered() {
 fn dir_join(dir: &Path, name: &str) -> PathBuf {
     dir.join(name)
 }
+
+/// The metered outcome carries the proof's spend on the refusal
+/// arm too: a hostile chain that exhausts the account already
+/// moved its bytes and steps before refusing, and the pass budget
+/// must be able to charge exactly that.
+#[test]
+fn metered_rawscan_charges_hash_work_on_refusal() {
+    let d = tmp("elf-metered-refusal");
+    let path = write_gnu_zero_chain(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let (result, hash_bytes, hash_steps) =
+        read_raw_scan_facts_bounded_metered(&file, &["C_GetFunctionList"], u64::MAX);
+    assert!(result.is_err(), "the hostile chain refuses: {result:?}");
+    assert!(
+        hash_steps >= 1_000_000,
+        "the refused proof's chain steps are returned: {hash_steps}"
+    );
+    assert!(
+        hash_bytes > 1024 * 1024,
+        "the refused proof's chunk reads are returned: {hash_bytes}"
+    );
+}

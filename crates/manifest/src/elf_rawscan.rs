@@ -582,7 +582,47 @@ pub fn read_raw_scan_facts_bounded_with_reader(
     file: &std::fs::File,
     wanted: &[&str],
     max_retained_bytes: u64,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<RawScanElfFacts, String> {
+    read_raw_scan_facts_bounded_with_reader_budget(
+        file,
+        wanted,
+        max_retained_bytes,
+        reader,
+        &mut HashWorkBudget::per_open(),
+    )
+}
+
+/// [`read_raw_scan_facts_bounded`] whose result carries the hash
+/// proof's spend on every outcome: `(result, hash_bytes,
+/// hash_steps)` — the bytes and chain steps the proof moved,
+/// including on refusal and decline arms where no facts return.
+/// Callers charging a pass budget debit these alongside their
+/// pre-parse charge, so a hostile chain that refuses still costs
+/// the pass exactly what it moved (the success-arm facts already
+/// include the same spend; debit it once, on the arm taken).
+pub fn read_raw_scan_facts_bounded_metered(
+    file: &std::fs::File,
+    wanted: &[&str],
+    max_retained_bytes: u64,
+) -> (Result<RawScanElfFacts, String>, u64, u64) {
+    let mut budget = HashWorkBudget::per_open();
+    let result = read_raw_scan_facts_bounded_with_reader_budget(
+        file,
+        wanted,
+        max_retained_bytes,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        &mut budget,
+    );
+    (result, budget.bytes_moved(), budget.steps_spent())
+}
+
+fn read_raw_scan_facts_bounded_with_reader_budget(
+    file: &std::fs::File,
+    wanted: &[&str],
+    max_retained_bytes: u64,
     mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    hash_budget: &mut HashWorkBudget,
 ) -> Result<RawScanElfFacts, String> {
     let len = file
         .metadata()
@@ -615,7 +655,6 @@ pub fn read_raw_scan_facts_bounded_with_reader(
     // per-open hash account covers the ranged attempt and any
     // fallback it declines into — a declined proof's spend is never
     // refunded into a second full allowance.
-    let mut hash_budget = HashWorkBudget::per_open();
     if wanted.is_empty() {
         if let Ok(ranged) =
             crate::ranged::fetch_ranged_elf(file, |file, bytes, offset| reader(file, bytes, offset))
@@ -637,7 +676,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         file,
         |file, bytes, offset| reader(file, bytes, offset),
         wanted,
-        &mut hash_budget,
+        hash_budget,
     ) {
         let authoritative = crate::ranged::ranged_exports_authoritative(
             &proof.ranged,
@@ -655,7 +694,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         retention,
     )? {
         crate::identity::CappedRead::Complete { data, .. } => {
-            raw_scan_facts_from_bytes_with_names_budget(&data, wanted, None, &mut hash_budget)
+            raw_scan_facts_from_bytes_with_names_budget(&data, wanted, None, hash_budget)
         }
         crate::identity::CappedRead::OverCap { prefix } => {
             // Tables past the retention decline — unless every table
@@ -680,7 +719,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
                 &prefix,
                 wanted,
                 Some(&mut names_at),
-                &mut hash_budget,
+                hash_budget,
             )
         }
     }

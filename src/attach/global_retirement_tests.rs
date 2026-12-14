@@ -4,8 +4,8 @@
 use super::*;
 use crate::attach::pid_continuity::{NativeAttempt, PairBook, tests::fixture};
 use crate::attach::{
-    CapturePolicy, attach_targets_observed_with, current_static_sides_from,
-    extract_selected_links, prune_linkless_retained, retain_from_successful,
+    CapturePolicy, attach_targets_observed_with, current_static_sides_from, extract_selected_links,
+    prune_linkless_retained, retain_from_successful,
 };
 use std::collections::VecDeque;
 use std::fs::File;
@@ -570,10 +570,9 @@ fn global_retirement_session_reretire_under_new_index_merges_and_closes_exact_ga
     let mut revival_a = target.clone();
     revival_a.slot.index = 7;
     revival_a.slot.descriptor_index = 9;
-    session.retirements.select(
-        &[revival_a.slot.clone(), sibling.slot.clone()],
-        &pins,
-    );
+    session
+        .retirements
+        .select(&[revival_a.slot.clone(), sibling.slot.clone()], &pins);
     assert_eq!(session.retirements.summary().episodes, 1);
     assert!(session.retirements.summary().open);
     // A attaches cleanly; B fails. The episode stays open with A completed.
@@ -616,10 +615,9 @@ fn global_retirement_session_reretire_under_new_index_merges_and_closes_exact_ga
     let mut comeback_a = target.clone();
     comeback_a.slot.index = 9;
     comeback_a.slot.descriptor_index = 11;
-    session.retirements.select(
-        &[comeback_a.slot.clone(), sibling.slot.clone()],
-        &pins,
-    );
+    session
+        .retirements
+        .select(&[comeback_a.slot.clone(), sibling.slot.clone()], &pins);
     assert_eq!(
         session.retirements.summary(),
         PhysicalGapSummary {
@@ -703,7 +701,12 @@ fn global_retirement_session_select_retained_merges_twin_points_and_closes() {
     };
     // The twin retired earlier under a higher key: the keeper is the
     // earliest start, not the lowest key.
-    session.retirements.points.get_mut(&0).expect("point").started_ns = Some(50);
+    session
+        .retirements
+        .points
+        .get_mut(&0)
+        .expect("point")
+        .started_ns = Some(50);
     let mut twin_target = target0.clone();
     twin_target.slot.index = 7;
     session.retirements.points.insert(
@@ -780,7 +783,9 @@ fn global_retirement_publish_refuses_twin_group_for_different_files() {
         .target
         .clone();
     second.slot.index = 5;
-    session.retirements.publish_selection(vec![(0, first), (1, second)]);
+    session
+        .retirements
+        .publish_selection(vec![(0, first), (1, second)]);
     assert_eq!(
         session.retirements.summary(),
         PhysicalGapSummary {
@@ -791,10 +796,22 @@ fn global_retirement_publish_refuses_twin_group_for_different_files() {
         }
     );
     assert!(
-        session.retirements.points.get(&0).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&0)
+            .expect("point")
+            .selected
+            .is_none()
     );
     assert!(
-        session.retirements.points.get(&1).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&1)
+            .expect("point")
+            .selected
+            .is_none()
     );
 }
 
@@ -828,7 +845,9 @@ fn global_retirement_publish_refuses_twin_group_for_different_offsets() {
         .target
         .clone();
     second.slot.index = 5;
-    session.retirements.publish_selection(vec![(0, first), (1, second)]);
+    session
+        .retirements
+        .publish_selection(vec![(0, first), (1, second)]);
     assert_eq!(
         session.retirements.summary(),
         PhysicalGapSummary {
@@ -839,10 +858,22 @@ fn global_retirement_publish_refuses_twin_group_for_different_offsets() {
         }
     );
     assert!(
-        session.retirements.points.get(&0).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&0)
+            .expect("point")
+            .selected
+            .is_none()
     );
     assert!(
-        session.retirements.points.get(&1).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&1)
+            .expect("point")
+            .selected
+            .is_none()
     );
 }
 
@@ -880,7 +911,9 @@ fn global_retirement_publish_refuses_crafted_twins_for_different_offsets() {
         .target
         .clone();
     second.slot.index = 5;
-    session.retirements.publish_selection(vec![(0, first), (1, second)]);
+    session
+        .retirements
+        .publish_selection(vec![(0, first), (1, second)]);
     assert_eq!(
         session.retirements.summary(),
         PhysicalGapSummary {
@@ -891,10 +924,22 @@ fn global_retirement_publish_refuses_crafted_twins_for_different_offsets() {
         }
     );
     assert!(
-        session.retirements.points.get(&0).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&0)
+            .expect("point")
+            .selected
+            .is_none()
     );
     assert!(
-        session.retirements.points.get(&1).expect("point").selected.is_none()
+        session
+            .retirements
+            .points
+            .get(&1)
+            .expect("point")
+            .selected
+            .is_none()
     );
 }
 
@@ -921,7 +966,12 @@ fn global_retirement_session_twin_merge_keeps_unknown_start_honest() {
             selected: None,
         },
     );
-    session.retirements.points.get_mut(&0).expect("point").started_ns = None;
+    session
+        .retirements
+        .points
+        .get_mut(&0)
+        .expect("point")
+        .started_ns = None;
     let mut comeback = target;
     comeback.slot.index = 9;
     comeback.slot.descriptor_index = 11;

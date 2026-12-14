@@ -4,9 +4,7 @@
 
 use super::pid_continuity::{AttachRound, PhysicalGapSummary, RegistrationId, current_pair};
 use super::{RegisteredLink, RetainedStaticTarget, StaticEndpoint, current_static_sides_from};
-use crate::discovery::identity::{
-    PinnedObjects, RetainedInventoryTarget, file_inodes_are_unique,
-};
+use crate::discovery::identity::{PinnedObjects, RetainedInventoryTarget, file_inodes_are_unique};
 use crate::plan::Slot;
 use aya::programs::uprobe::UProbeScope;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,8 +70,7 @@ fn same_physical_point(left: &RetainedStaticTarget, right: &RetainedStaticTarget
             .as_ref()
             .zip(right.held.as_ref())
             .is_some_and(|(left, right)| {
-                left.content_key() == right.content_key()
-                    && same_held_kernel_file(left, right)
+                left.content_key() == right.content_key() && same_held_kernel_file(left, right)
             })
 }
 
@@ -188,10 +185,7 @@ impl Retirements {
                 .min()
                 .map(|(_, key)| key)
             {
-                let previous = self
-                    .points
-                    .get_mut(&keeper)
-                    .expect("merged retained point");
+                let previous = self.points.get_mut(&keeper).expect("merged retained point");
                 if let Some(selected) = &mut previous.selected {
                     selected.completed_ns = None;
                     selected.completed_pair = None;
@@ -340,9 +334,9 @@ impl Retirements {
                 .target
                 .clone();
             let verified = group.iter().all(|(key, _)| {
-                self.points.get(key).is_some_and(|point| {
-                    same_physical_point(&reference, &point.target)
-                })
+                self.points
+                    .get(key)
+                    .is_some_and(|point| same_physical_point(&reference, &point.target))
             });
             if !verified {
                 continue;

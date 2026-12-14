@@ -1371,6 +1371,11 @@ fn loader_sample_at(exe: &str) -> Option<(bool, bool, bool)> {
     };
     // The flag is irrelevant here: a miss and a doubt both offer no
     // sample, so both collapse to `None` exactly as before.
+    // Prefix-only is safe for this sampler: only the interpreter
+    // (program headers, always inside the prefix) is read from the
+    // target snapshot, while the loader itself (ld.so) is small and
+    // takes the whole arm. A huge target whose prefix will not parse
+    // yields no sample — honest, never a negative.
     let Ok((snapshot, _)) = p11scope_manifest::elf::ElfSnapshot::read_bounded(&file) else {
         return None;
     };
@@ -1509,7 +1514,9 @@ pub(crate) fn self_probe_anchor() -> Result<(PathBuf, u64)> {
             std::fs::File::open(&libc).with_context(|| format!("open {}", libc.display()))?;
         // A found offset is a sound translation from validated
         // headers; a miss under a partial proof is unproven, never
-        // "not exported".
+        // "not exported". Prefix-only is safe here: the target is the
+        // observer's own small libc (whole arm), and the unproven arm
+        // below stays as loud doubt for any larger future shape.
         let (offset, authoritative) =
             p11scope_manifest::elf::symbol_file_offset_bounded(&file, "getpid")
                 .map_err(anyhow::Error::msg)?;
@@ -1634,15 +1641,14 @@ fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
             ) {
                 return Err("executable identity mismatch");
             }
-            // Found exports are sound positives from real bytes; an
-            // empty answer under a partial proof is unreadable (doubt),
-            // while the same under whole bytes skips a non-provider.
-            let (exports, authoritative) =
-                p11scope_manifest::elf::exports_matching_bounded(&file, &wanted)
-                    .map_err(|_| "executable identity unreadable")?;
-            if exports.is_empty() && !authoritative {
-                return Err("executable identity unreadable");
-            }
+            // Found exports are sound positives from real bytes.
+            // `read_export_facts` proves small files whole and large
+            // files from ranged tables in bounded passes, so `Ok` is
+            // always a complete proof: empty skips a non-provider,
+            // non-empty counts one. Only `Err` is unreadable (doubt) —
+            // a large provider is never refused for its size.
+            let (_, exports, _) = p11scope_manifest::elf::read_export_facts(&file, &wanted)
+                .map_err(|_| "executable identity unreadable")?;
             if !exports.is_empty() {
                 providers += 1;
             }
@@ -5336,6 +5342,195 @@ int main(int argc, char **argv) {
         let providers =
             assess_target_readability(child.id()).expect("the proof completes on bounded memory");
         assert!(providers >= 1, "the grown provider counts: {providers}");
+        child.kill().expect("the mapping child dies");
+        child.wait().expect("the mapping child is reaped");
+    }
+
+    /// A sparse provider in the libLLVM shape: headers up front, the
+    /// dynamic segment, section table and symbol/string/hash tables
+    /// past the prefix retention. The loader resolves
+    /// `C_GetFunctionList` from the far tables.
+    fn write_scattered_provider(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+        use p11scope_manifest::elf::MAX_BOUNDED_PROOF_BYTES;
+        use std::os::unix::fs::FileExt as _;
+        const VBASE: u64 = 0x400_000;
+        const CODE_OFF: u64 = 0x1000;
+        const DYN_LEN: u64 = 128;
+        let va = |off: u64| VBASE + off;
+        let dyn_off = MAX_BOUNDED_PROOF_BYTES + 0x1000;
+        let sh_off = MAX_BOUNDED_PROOF_BYTES + 0x2000;
+        let sym_off = MAX_BOUNDED_PROOF_BYTES + 0x3000;
+        let str_off = MAX_BOUNDED_PROOF_BYTES + 0x3100;
+        let hash_off = MAX_BOUNDED_PROOF_BYTES + 0x3200;
+        let file_len = MAX_BOUNDED_PROOF_BYTES + 0x4000;
+        fn put16(bytes: &mut [u8], at: usize, value: u16) {
+            bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put32(bytes: &mut [u8], at: usize, value: u32) {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put64(bytes: &mut [u8], at: usize, value: u64) {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut head = vec![0u8; 64 + 4 * 56];
+        head[..8].copy_from_slice(b"\x7fELF\x02\x01\x01\x00");
+        put16(&mut head, 16, 3);
+        put16(&mut head, 18, 62);
+        put32(&mut head, 20, 1);
+        put64(&mut head, 32, 64);
+        put64(&mut head, 40, sh_off);
+        put16(&mut head, 52, 64);
+        put16(&mut head, 54, 56);
+        put16(&mut head, 56, 4);
+        put16(&mut head, 58, 64);
+        put16(&mut head, 60, 5);
+        put32(&mut head, 64, 1);
+        put32(&mut head, 68, 5);
+        put64(&mut head, 72, 0);
+        put64(&mut head, 80, VBASE);
+        put64(&mut head, 88, VBASE);
+        put64(&mut head, 96, 0x2000);
+        put64(&mut head, 104, 0x2000);
+        put64(&mut head, 112, 0x1000);
+        put32(&mut head, 120, 1);
+        put32(&mut head, 124, 6);
+        put64(&mut head, 128, MAX_BOUNDED_PROOF_BYTES);
+        put64(&mut head, 136, va(MAX_BOUNDED_PROOF_BYTES));
+        put64(&mut head, 144, va(MAX_BOUNDED_PROOF_BYTES));
+        put64(&mut head, 152, file_len - MAX_BOUNDED_PROOF_BYTES);
+        put64(&mut head, 160, file_len - MAX_BOUNDED_PROOF_BYTES);
+        put64(&mut head, 168, 0x1000);
+        put32(&mut head, 176, 2);
+        put32(&mut head, 180, 6);
+        put64(&mut head, 184, dyn_off);
+        put64(&mut head, 192, va(dyn_off));
+        put64(&mut head, 200, va(dyn_off));
+        put64(&mut head, 208, DYN_LEN);
+        put64(&mut head, 216, DYN_LEN);
+        put64(&mut head, 224, 8);
+        put32(&mut head, 232, 0x6474_e551);
+        put32(&mut head, 236, 6);
+        put64(&mut head, 280, 0x10);
+        let strtab = b"\0C_GetFunctionList\0printf\0".to_vec();
+        let mut sections = vec![0u8; 5 * 64];
+        let section =
+            |sections: &mut [u8], index: usize, stype: u32, off: u64, size: u64, link: u32| {
+                let at = index * 64;
+                put32(sections, at + 4, stype);
+                put64(sections, at + 16, va(off));
+                put64(sections, at + 24, off);
+                put64(sections, at + 32, size);
+                put32(sections, at + 40, link);
+            };
+        section(&mut sections, 1, 11, sym_off, 72, 2);
+        put32(&mut sections, 64 + 44, 1);
+        put64(&mut sections, 64 + 56, 24);
+        section(&mut sections, 2, 3, str_off, strtab.len() as u64, 0);
+        section(&mut sections, 3, 5, hash_off, 24, 1);
+        section(&mut sections, 4, 6, dyn_off, DYN_LEN, 2);
+        put64(&mut sections, 4 * 64 + 56, 16);
+        let mut dynamic_bytes = vec![0u8; DYN_LEN as usize];
+        let mut entry = |at: usize, tag: i64, value: u64| {
+            dynamic_bytes[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+            dynamic_bytes[at + 8..at + 16].copy_from_slice(&value.to_le_bytes());
+        };
+        entry(0, 6, va(sym_off));
+        entry(16, 5, va(str_off));
+        entry(32, 10, strtab.len() as u64);
+        entry(48, 4, va(hash_off));
+        entry(64, 11, 24);
+        entry(80, 0, 0);
+        let mut dynsym = vec![0u8; 72];
+        dynsym[24..28].copy_from_slice(&1u32.to_le_bytes());
+        dynsym[28] = 0x12;
+        dynsym[30..32].copy_from_slice(&1u16.to_le_bytes());
+        dynsym[32..40].copy_from_slice(&va(CODE_OFF).to_le_bytes());
+        dynsym[40..48].copy_from_slice(&1u64.to_le_bytes());
+        dynsym[48..52].copy_from_slice(&19u32.to_le_bytes());
+        dynsym[52] = 0x10;
+        let mut hash = vec![0u8; 24];
+        put32(&mut hash, 0, 1);
+        put32(&mut hash, 4, 3);
+        put32(&mut hash, 8, 1);
+        put32(&mut hash, 16, 2);
+        let path = dir.join(name);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        file.set_len(file_len).unwrap();
+        file.write_at(&head, 0).unwrap();
+        file.write_at(&[0xC3], CODE_OFF).unwrap();
+        file.write_at(&dynamic_bytes, dyn_off).unwrap();
+        file.write_at(&sections, sh_off).unwrap();
+        file.write_at(&dynsym, sym_off).unwrap();
+        file.write_at(&strtab, str_off).unwrap();
+        file.write_at(&hash, hash_off).unwrap();
+        path
+    }
+
+    /// A past-retention provider counts: its export tables sit past
+    /// the prefix retention, so prefix-only code refuses it for size
+    /// while the ranged proof resolves the export. Kills the old
+    /// `exports_matching_bounded` call in target readability.
+    #[test]
+    fn target_readability_counts_a_past_retention_provider() {
+        use crate::fixture_guard::DieWithParent as _;
+        use std::io::Read as _;
+
+        let dir = tempfile::tempdir().expect("a fixture directory");
+        let grown = write_scattered_provider(dir.path(), "libscattered.so");
+        let mapper_c = dir.path().join("mapper.c");
+        std::fs::write(
+            &mapper_c,
+            r#"
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    int fd = open(argv[1], O_RDONLY);
+    if (fd < 0) return 1;
+    off_t len = lseek(fd, 0, SEEK_END);
+    void *p = mmap(NULL, (size_t)len, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0);
+    if (p == MAP_FAILED) return 2;
+    if (write(STDOUT_FILENO, "R", 1) != 1) return 3;
+    pause();
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let mapper = dir.path().join("mapper");
+        assert!(
+            std::process::Command::new("gcc")
+                .args(["-O2", "-o"])
+                .arg(&mapper)
+                .arg(&mapper_c)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut child = std::process::Command::new(&mapper)
+            .arg(&grown)
+            .stdout(std::process::Stdio::piped())
+            .die_with_parent()
+            .spawn()
+            .expect("the mapping child spawns");
+        let mut ready = [0u8; 1];
+        child
+            .stdout
+            .as_mut()
+            .expect("the child pipes readiness")
+            .read_exact(&mut ready)
+            .expect("the child maps before the proof runs");
+        assert_eq!(ready, [b'R']);
+
+        let providers = assess_target_readability(child.id())
+            .expect("a provable past-retention provider is never refused for size");
+        assert!(providers >= 1, "the scattered provider counts: {providers}");
         child.kill().expect("the mapping child dies");
         child.wait().expect("the mapping child is reaped");
     }

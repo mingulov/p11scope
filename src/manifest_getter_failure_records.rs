@@ -210,7 +210,7 @@ fn malformed(check: &'static str, message: String) -> Mismatch {
 fn check_counts_inner(
     cell: &JudgedCell,
     rule: impl Fn(&str) -> (bool, bool),
-) -> Result<(), Mismatch> {
+) -> Result<(), Box<Mismatch>> {
     let report = cell.report;
     let ledger = parse_fields(cell.done);
     let mut observed: BTreeMap<String, u64> = BTreeMap::new();
@@ -255,13 +255,13 @@ fn check_counts_inner(
         let got = observed.get(name).copied().unwrap_or(0);
         let (exact, _) = rule(name);
         if exact && got != *count || !exact && got > *count {
-            return Err(Mismatch {
+            return Err(Box::new(Mismatch {
                 check: "counts",
                 want: json!(want),
                 got: json!(observed),
                 rules: Some(json!(rules)),
                 message: format!("{name}: the report counted {got}, the program made {count}"),
-            });
+            }));
         }
     }
     Ok(())
@@ -461,7 +461,7 @@ fn check_evidence_inner(
     cell: &JudgedCell,
     extra_causes: &[&str],
     extra_skips: &[&str],
-) -> Result<(), Mismatch> {
+) -> Result<(), Box<Mismatch>> {
     let report = cell.report;
     let evidence = report
         .get("evidence")
@@ -493,16 +493,16 @@ fn check_evidence_inner(
     causes.sort_unstable();
     let want = want_causes(extra_causes);
     if causes != want {
-        return Err(Mismatch {
+        return Err(Box::new(Mismatch {
             check: "evidence-observation-causes",
             want: json!(want),
             got: json!(causes),
             rules: None,
             message: format!("observation causes are not exactly {want:?}, got {causes:?}"),
-        });
+        }));
     }
     if evidence.get("unprotected_live_windows") != Some(&json!(1)) {
-        return Err(Mismatch {
+        return Err(Box::new(Mismatch {
             check: "evidence-live-windows",
             want: json!(1),
             got: evidence
@@ -517,7 +517,7 @@ fn check_evidence_inner(
                     .cloned()
                     .unwrap_or(Value::Null)
             ),
-        });
+        }));
     }
     let mut skips: Vec<&str> = evidence
         .get("skipped")
@@ -529,13 +529,13 @@ fn check_evidence_inner(
     skips.sort_unstable();
     let want_skips = want_skips(extra_skips);
     if skips != want_skips {
-        return Err(Mismatch {
+        return Err(Box::new(Mismatch {
             check: "evidence-skipped",
             want: json!(want_skips),
             got: json!(skips),
             rules: None,
             message: format!("named skips are not exactly {want_skips:?}, got {skips:?}"),
-        });
+        }));
     }
     Ok(())
 }

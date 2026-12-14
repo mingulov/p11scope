@@ -13,10 +13,14 @@ one) fails.
 Hit universe: lines matching PATTERNS in `*.rs` under `src/`, `crates/`
 (including every sibling `crates/shared/<crate>`, minus only this
 crate's own directory) and `tests/`, after blanking strings, chars
-and comments. One record per (line, pattern). Sibling-crate hits are
-records like any other: when a sibling with conversions joins, the
-integrator rows it (OUT/reconcile) at join instead of the checker
-going blind.
+and comments. One record per (line, pattern). Boundaries are
+component-compared exact paths, never string prefixes: the self
+exclusion matches the exact `crates/shared/scopekit-identity`
+components, and every scanned sibling tree must exactly equal a
+workspace member enumerated from the root Cargo.toml `[workspace]
+members` list. Sibling-crate hits are records like any other: when a
+sibling with conversions joins, the integrator rows it
+(OUT/reconcile) at join instead of the checker going blind.
 `Device {` literals, `.major`/`.minor` reads, maps/mountinfo text
 splitting and hex/decimal parses are NOT conversions and are outside
 this universe by design (see CALLERS.md "Boundary"); the file/parser
@@ -310,11 +314,38 @@ def enclosing_fn(blanked_lines, depths, line):
     return "<top>"
 
 
+SELF_PARTS = tuple(LANE_DIR.split("/"))
+SHARED_PARTS = ("crates", "shared")
+
+
 def is_scanned_path(rel):
     """Whether `rel` is inventoried: everything except this crate's own
-    directory. Sibling `crates/shared/<crate>` trees are scanned, so a
-    duplicate conversion owner there is a record, never a blind spot."""
-    return not (rel == LANE_DIR or rel.startswith(LANE_DIR + "/"))
+    directory. Component-compared, never string-prefix-matched, so a
+    same-prefix sibling (`scopekit-identity2`) can never hide behind a
+    lost trailing slash: only an exact component match excludes."""
+    parts = tuple(rel.split("/"))
+    return parts[: len(SELF_PARTS)] != SELF_PARTS
+
+
+def workspace_shared_members(root):
+    """Exact set of `crates/shared/<name>` workspace member paths from
+    the root Cargo.toml `[workspace] members` list. Component-compared
+    exact entries; glob entries are skipped (the tree uses an explicit
+    list). Missing file or list means no members."""
+    try:
+        with open(os.path.join(root, "Cargo.toml"), "rb") as handle:
+            data = tomllib.load(handle)
+    except Exception:  # noqa: BLE001 - absent/unparseable manifest
+        return set()
+    members = data.get("workspace", {}).get("members", [])
+    out = set()
+    if isinstance(members, list):
+        for entry in members:
+            if not isinstance(entry, str) or "*" in entry:
+                continue
+            if tuple(entry.split("/"))[:2] == SHARED_PARTS:
+                out.add(entry)
+    return out
 
 
 def iter_rs_files(root):
@@ -323,7 +354,6 @@ def iter_rs_files(root):
     walk, never a hand list)."""
     out = []
     shared = set()
-    prefix = "crates/shared/"
     for top in ("src", "crates", "tests"):
         base = os.path.join(root, top)
         # followlinks: fixture roots symlink unchanged subtrees.
@@ -334,10 +364,9 @@ def iter_rs_files(root):
                 rel = os.path.relpath(os.path.join(dirpath, name), root)
                 if not is_scanned_path(rel):
                     continue
-                if rel.startswith(prefix):
-                    rest = rel[len(prefix):]
-                    if "/" in rest:
-                        shared.add(rest.split("/", 1)[0])
+                parts = tuple(rel.split("/"))
+                if parts[:2] == SHARED_PARTS and len(parts) > 3:
+                    shared.add(parts[2])
                 out.append(rel)
     out.sort()
     return out, sorted(shared)
@@ -883,6 +912,17 @@ def main(argv):
     for rel in files:
         for line, symbol, kind, is_test in scan_file(root, rel):
             records[(rel, line, kind)] = (symbol, is_test)
+    # Every scanned sibling tree must be an enumerated workspace
+    # member (exact path match): unlisted code under crates/shared is
+    # either mid-join (finish the members line in the same commit) or
+    # sneaked past the workspace, and both red here.
+    members = workspace_shared_members(root)
+    for crate in shared_crates:
+        if f"crates/shared/{crate}" not in members:
+            problems.append(
+                f"unlisted shared tree: crates/shared/{crate} holds scanned .rs files "
+                f"but is not a workspace member"
+            )
     if args.emit_records:
         for (rel, line, kind) in sorted(records):
             symbol, is_test = records[(rel, line, kind)]

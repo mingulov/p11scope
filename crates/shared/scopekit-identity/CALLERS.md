@@ -42,6 +42,11 @@ spellings. Deliberately outside, with their owners:
   tree has no siblings yet, so no such rows exist; when one joins
   with conversion hits, the integrator rows it (OUT with a
   step-0-reconcile reason) at join, and the checker reds until then.
+  Boundaries are component-compared exact paths, never string
+  prefixes (a same-prefix sibling cannot hide), and every scanned
+  sibling tree must exactly equal a workspace member enumerated from
+  the root `Cargo.toml` members list (an unlisted tree reds as
+  mid-join or sneaked).
 - `src/discovery/kernel_identity.rs`: carries `dev` fields but holds
   no device encoding (plan 2.10 named it; nothing to port).
 

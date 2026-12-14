@@ -8,7 +8,10 @@ sibling `crates/shared/<crate>` crates; only its own crate directory
 is excluded from self-inventory. A duplicate device conversion
 landing in a sibling crate must be a missing-row failure, never a
 blind spot (the pre-fix3 `startswith("crates/shared/")` exclusion
-ignored it with exit 0).
+ignored it with exit 0). Boundaries are component-compared exact
+paths: same-prefix siblings stay visible, and every scanned sibling
+tree must exactly equal a member enumerated from the root Cargo.toml
+`[workspace] members` list.
 """
 import contextlib
 import importlib.util
@@ -44,6 +47,14 @@ MINIMAL_CALLERS = """# Minimal inventory: no rows, so any record is a missing ro
 
 MINIMAL_MIRRORS = 'schema = 1\ncrate = "scopekit-identity"\nmirrors = []\n'
 MINIMAL_FRAGMENTS = 'schema = 1\ncrate = "scopekit-identity"\nfragments = []\n'
+MINIMAL_MANIFEST = """\
+[workspace]
+members = [
+    "crates/shared/scopekit-identity",
+    "crates/shared/scopekit-procfs",
+    "crates/shared/scopekit-identity2",
+]
+"""
 
 
 def checker_module():
@@ -53,8 +64,10 @@ def checker_module():
     return module
 
 
-def fixture_root(base, sibling=None):
-    """Minimal tree: own-crate inventory shell plus one planted file."""
+def fixture_root(base, sibling=None, manifest=MINIMAL_MANIFEST):
+    """Minimal tree: own-crate inventory shell, a workspace manifest
+    enumerating the members, plus one planted file."""
+    (base / "Cargo.toml").write_text(manifest)
     lane = base / "crates/shared/scopekit-identity"
     (lane / "src").mkdir(parents=True)
     (lane / "CALLERS.md").write_text(MINIMAL_CALLERS)
@@ -80,7 +93,9 @@ class ScanBoundaryTests(unittest.TestCase):
         cc = self.cc
         self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity/src/dev.rs"))
         self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity/tests/x.rs"))
+        self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity"))
         self.assertTrue(cc.is_scanned_path("crates/shared/scopekit-procfs/src/maps.rs"))
+        self.assertTrue(cc.is_scanned_path("crates/shared/scopekit-identity2/src/x.rs"))
         self.assertTrue(cc.is_scanned_path("crates/shared/other/src/y.rs"))
         self.assertTrue(cc.is_scanned_path("src/discovery/identity.rs"))
         self.assertTrue(cc.is_scanned_path("crates/manifest/src/maps.rs"))
@@ -111,6 +126,64 @@ class ScanBoundaryTests(unittest.TestCase):
                 rc = self.cc.main(["--root", str(root)])
             self.assertEqual(rc, 0, stdout.getvalue() + stderr.getvalue())
             self.assertIn("shared crates scanned: (none)", stdout.getvalue())
+
+    def test_planted_same_prefix_sibling_is_red(self):
+        # A sibling whose name merely starts with the lane crate name
+        # must still be scanned: component comparison has no trailing
+        # slash to lose, unlike the old string-prefix boundary.
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-identity2", "src/x.rs", DUPLICATE_SNIPPET),
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
+            self.assertIn(
+                "missing row: crates/shared/scopekit-identity2/src/x.rs:2 "
+                "(duplicate_kernel_decode, kdev-decode-arith)",
+                stderr.getvalue(),
+            )
+            self.assertIn("shared crates scanned: scopekit-identity2", stdout.getvalue())
+
+    def test_loose_file_under_shared_is_a_record_not_a_crate(self):
+        # A conversion in a loose .rs file directly under
+        # crates/shared/ is scanned (missing row), but it names no
+        # crate tree, so no unlisted-tree problem may appear. Pins
+        # the len(parts) > 3 crate-name clause.
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(Path(work))
+            loose = root / "crates/shared/loose.rs"
+            loose.write_text(DUPLICATE_SNIPPET)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
+            self.assertIn(
+                "missing row: crates/shared/loose.rs:2 "
+                "(duplicate_kernel_decode, kdev-decode-arith)",
+                stderr.getvalue(),
+            )
+            self.assertNotIn("unlisted shared tree", stderr.getvalue())
+
+    def test_unlisted_shared_tree_is_red(self):
+        # A scanned sibling tree that no workspace member enumerates
+        # (exact path) is either mid-join or sneaked: both red.
+        manifest = (
+            '[workspace]\nmembers = ["crates/shared/scopekit-identity"]\n'
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", DUPLICATE_SNIPPET),
+                manifest=manifest,
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
+            self.assertIn("unlisted shared tree: crates/shared/scopekit-procfs", stderr.getvalue())
 
 
 if __name__ == "__main__":

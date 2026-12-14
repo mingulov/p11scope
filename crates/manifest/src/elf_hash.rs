@@ -397,10 +397,11 @@ pub(crate) fn gnu_hash_resolves(
         return false;
     }
     let bloom_word = if class64 { 8u64 } else { 4u64 };
-    let buckets_off = match hash_off
-        .checked_add(16)
-        .and_then(|off| (bloom_size as u64).checked_mul(bloom_word).and_then(|len| off.checked_add(len)))
-    {
+    let buckets_off = match hash_off.checked_add(16).and_then(|off| {
+        (bloom_size as u64)
+            .checked_mul(bloom_word)
+            .and_then(|len| off.checked_add(len))
+    }) {
         Some(off) => off,
         None => return false,
     };
@@ -434,12 +435,19 @@ pub(crate) fn gnu_hash_resolves(
     let h2 = ((hash >> shift) as u64) & (mask_bits - 1);
     let bloom_at = match ((hash as u64 / bits) % bloom_size as u64)
         .checked_mul(bloom_word)
-        .and_then(|rel| hash_off.checked_add(16).and_then(|base| base.checked_add(rel)))
-    {
+        .and_then(|rel| {
+            hash_off
+                .checked_add(16)
+                .and_then(|base| base.checked_add(rel))
+        }) {
         Some(at) => at,
         None => return false,
     };
-    if bloom_at < hash_off || bloom_at.checked_add(bloom_word).is_none_or(|end| end > hash_end) {
+    if bloom_at < hash_off
+        || bloom_at
+            .checked_add(bloom_word)
+            .is_none_or(|end| end > hash_end)
+    {
         return false;
     }
     let bloom = match hash_at(bloom_at, bloom_word as usize) {
@@ -685,7 +693,7 @@ mod tests {
         assert_eq!(sysv_name_hash(b"aa"), 0x671);
         assert_eq!(sysv_name_hash(b""), 0);
         assert_eq!(gnu_name_hash(b"C_GetFunctionList"), 0xd81b_7fc9);
-        assert_eq!(gnu_name_hash(b"aa"), 0x0597_7727);
+        assert_eq!(gnu_name_hash(b"aa"), 0x0059_7727);
         assert_eq!(gnu_name_hash(b""), 0x1505);
     }
 
@@ -873,8 +881,7 @@ mod tests {
         let (dynsym, dynstr) = three_named_symbols();
         let names = ["aa", "bb", "cc"];
         let hashes: Vec<u32> = names.map(|n| gnu_name_hash(n.as_bytes())).to_vec();
-        let buckets_of: Vec<usize> =
-            hashes.iter().map(|h| (h % 2) as usize).collect();
+        let buckets_of: Vec<usize> = hashes.iter().map(|h| (h % 2) as usize).collect();
         let mut buckets = [0u32; 2];
         for (slot, index) in buckets_of.iter().zip([1u32, 2, 3]) {
             if buckets[*slot] == 0 {
@@ -958,6 +965,54 @@ mod tests {
         assert!(
             !gnu_hash_resolves(0, end - 4, &read_at, &dynsym, &dynstr, true, "cc"),
             "a truncated GNU chain doubts"
+        );
+    }
+
+    #[test]
+    fn gnu_lookup_stops_at_the_end_of_the_bucket_run() {
+        // One bucket heads index 1; index 1 stops its run; index 2 —
+        // past the stop, another run — matches the wanted hash and
+        // name with its bloom bits set: the loader stops at the low
+        // bit, so the proof must miss, never walk into the next run.
+        let mut dynsym = vec![0u8; 24];
+        let dynstr = b"\0other\0wanted\0".to_vec();
+        for name_off in [1u32, 7u32] {
+            let mut entry = vec![0u8; 24];
+            entry[0..4].copy_from_slice(&name_off.to_le_bytes());
+            entry[4] = 0x12;
+            entry[6..8].copy_from_slice(&1u16.to_le_bytes());
+            entry[8..16].copy_from_slice(&0x1000u64.to_le_bytes());
+            dynsym.extend_from_slice(&entry);
+        }
+        let hash_other = gnu_name_hash(b"other");
+        let hash_wanted = gnu_name_hash(b"wanted");
+        let mut bloom = 0u64;
+        for hash in [hash_other, hash_wanted] {
+            bloom |= 1u64 << (u64::from(hash) & 63);
+            bloom |= 1u64 << (u64::from(hash >> 5) & 63);
+        }
+        let mut table = Vec::new();
+        table.extend_from_slice(&1u32.to_le_bytes());
+        table.extend_from_slice(&1u32.to_le_bytes());
+        table.extend_from_slice(&1u32.to_le_bytes());
+        table.extend_from_slice(&5u32.to_le_bytes());
+        table.extend_from_slice(&bloom.to_le_bytes());
+        table.extend_from_slice(&1u32.to_le_bytes());
+        table.extend_from_slice(&((hash_other & !1) | 1).to_le_bytes());
+        table.extend_from_slice(&((hash_wanted & !1) | 1).to_le_bytes());
+        let end = table.len() as u64;
+        let read_at = |off: u64, len: usize| {
+            table
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert!(
+            gnu_hash_resolves(0, end, &read_at, &dynsym, &dynstr, true, "other"),
+            "the run head resolves"
+        );
+        assert!(
+            !gnu_hash_resolves(0, end, &read_at, &dynsym, &dynstr, true, "wanted"),
+            "the walk stops at the run's low bit"
         );
     }
 }

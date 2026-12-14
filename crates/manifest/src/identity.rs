@@ -551,8 +551,7 @@ pub fn inspect_file_with_reader_bounded(
             if walk.duplicate_flood {
                 return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
             }
-            let found: Vec<&str> =
-                walk.exports.iter().map(|(name, _)| name.as_str()).collect();
+            let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
             // Authority is extent plus resolution: the section must
             // cover the runtime extent (a miss is certain), and every
             // found name must resolve through a present hash form (a

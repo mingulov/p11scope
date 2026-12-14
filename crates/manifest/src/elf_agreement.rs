@@ -276,8 +276,7 @@ pub(crate) fn found_names_resolve(
         return false;
     };
     let translate = |addr: u64| translate_load_addr(loads, addr);
-    let (Some(symtab_off), Some(strtab_off)) =
-        (translate(tags.symtab), translate(tags.strtab))
+    let (Some(symtab_off), Some(strtab_off)) = (translate(tags.symtab), translate(tags.strtab))
     else {
         return false;
     };
@@ -472,7 +471,9 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     // defined-symbol walk keeps its own doubt — see
     // `symbol_file_offset_bounded`.)
     if shoff == 0 || shnum == 0 {
-        return Some(PrefixSymbolShape::NoSectionView { has_dynamic_segment });
+        return Some(PrefixSymbolShape::NoSectionView {
+            has_dynamic_segment,
+        });
     }
     if shentsize != layout.shdr {
         return None;
@@ -542,7 +543,9 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     // hash-established runtime extent covered): an empty or
     // truncated section table over a live runtime table doubts.
     let Some((dynsym_span, strtab_span)) = found_dynsym else {
-        return Some(PrefixSymbolShape::NoSectionView { has_dynamic_segment });
+        return Some(PrefixSymbolShape::NoSectionView {
+            has_dynamic_segment,
+        });
     };
     if !has_dynamic_segment {
         return Some(PrefixSymbolShape::NoSectionView {

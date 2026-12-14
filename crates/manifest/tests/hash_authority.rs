@@ -789,12 +789,7 @@ fn scattered_proof_refuses_a_rewrite_during_agreement_reads() {
     use std::cell::Cell;
     use std::os::unix::fs::FileExt as _;
     let d = tmp("elf-hash-pin-bracket");
-    let path = cc_so_with(
-        &d,
-        "provider",
-        &many_source(),
-        &["-Wl,--hash-style=sysv"],
-    );
+    let path = cc_so_with(&d, "provider", &many_source(), &["-Wl,--hash-style=sysv"]);
     let bytes = std::fs::read(&path).unwrap();
     let hash = section_index(&bytes, elf::SHT_HASH).expect("a SysV hash section");
     let (_, hash_off, hash_size, _) = section_entry(&bytes, hash);
@@ -813,9 +808,8 @@ fn scattered_proof_refuses_a_rewrite_during_agreement_reads() {
         }
         file.read_at(buf, offset)
     };
-    let error =
-        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
-            .unwrap_err();
+    let error = inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
+        .unwrap_err();
     assert!(fired.get(), "the rewrite must land during agreement");
     assert!(
         error.contains("file changed during read"),
@@ -830,12 +824,7 @@ fn scattered_proof_refuses_a_truncation_during_agreement_reads() {
     use std::cell::Cell;
     use std::os::unix::fs::FileExt as _;
     let d = tmp("elf-hash-pin-bracket-truncate");
-    let path = cc_so_with(
-        &d,
-        "provider",
-        &many_source(),
-        &["-Wl,--hash-style=sysv"],
-    );
+    let path = cc_so_with(&d, "provider", &many_source(), &["-Wl,--hash-style=sysv"]);
     let bytes = std::fs::read(&path).unwrap();
     let hash = section_index(&bytes, elf::SHT_HASH).expect("a SysV hash section");
     let (_, hash_off, hash_size, _) = section_entry(&bytes, hash);
@@ -851,9 +840,8 @@ fn scattered_proof_refuses_a_truncation_during_agreement_reads() {
         }
         file.read_at(buf, offset)
     };
-    let error =
-        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
-            .unwrap_err();
+    let error = inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
+        .unwrap_err();
     assert!(fired.get(), "the truncation must land during agreement");
     assert!(
         error.contains("file changed during read"),

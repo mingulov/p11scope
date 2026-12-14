@@ -766,9 +766,11 @@ pub(crate) fn fetch_ranged_elf_with_agreement(
     use std::cell::RefCell;
     let pin = RangedPin::open(file)?;
     let reader = RefCell::new(reader);
-    let ranged = fetch_ranged_elf_inner(file, |file, bytes, offset| {
-        reader.borrow_mut()(file, bytes, offset)
-    }, &pin)?;
+    let ranged = fetch_ranged_elf_inner(
+        file,
+        |file, bytes, offset| reader.borrow_mut()(file, bytes, offset),
+        &pin,
+    )?;
     let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
         agreement_probe_at(file, offset, len, &reader)
     };
@@ -804,9 +806,11 @@ pub(crate) fn fetch_ranged_elf_with_proof(
     use std::cell::RefCell;
     let pin = RangedPin::open(file)?;
     let reader = RefCell::new(reader);
-    let ranged = fetch_ranged_elf_inner(file, |file, bytes, offset| {
-        reader.borrow_mut()(file, bytes, offset)
-    }, &pin)?;
+    let ranged = fetch_ranged_elf_inner(
+        file,
+        |file, bytes, offset| reader.borrow_mut()(file, bytes, offset),
+        &pin,
+    )?;
     let walk = if wanted.is_empty() {
         crate::elf::ExportWalk::default()
     } else {

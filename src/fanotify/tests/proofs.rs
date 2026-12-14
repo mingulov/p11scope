@@ -868,10 +868,7 @@ fn learn_negative_mark_race_strikes_then_files_its_gap() {
             super::IgnoreMarkOutcome::Changed,
             super::SendWindow::Live,
         );
-        assert_eq!(
-            ctx.stats.unreadable, strike,
-            "every raced negative strikes"
-        );
+        assert_eq!(ctx.stats.unreadable, strike, "every raced negative strikes");
         assert!(
             ctx.cache.needs_check(generation),
             "a raced negative is never cached"

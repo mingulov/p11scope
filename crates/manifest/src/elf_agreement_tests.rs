@@ -13,6 +13,16 @@ fn dyn64(entries: &[(i64, u64)]) -> Vec<u8> {
     bytes
 }
 
+/// Test-local GNU `dl_new_hash`: it only builds fixture tables,
+/// while the crate resolves independently.
+fn gnu_hash(name: &[u8]) -> u32 {
+    let mut hash = 5381u32;
+    for byte in name {
+        hash = hash.wrapping_mul(33).wrapping_add(u32::from(*byte));
+    }
+    hash
+}
+
 fn dyn32(entries: &[(i64, u64)]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for (tag, value) in entries {
@@ -401,5 +411,88 @@ fn agreement_requires_every_present_hash_form_to_fit() {
         &dynamic,
         true,
         &read_at
+    ));
+}
+
+#[test]
+fn resolution_uses_only_the_forms_both_views_agree_on() {
+    // The SysV section span splits from the dynamic tag's
+    // translated offset, so the SysV form is excluded; the GNU form
+    // agrees and resolves "wanted" — the proof holds on GNU alone.
+    // When both forms split, the same bytes prove nothing; and a
+    // lone agreeing SysV form carries the proof symmetrically.
+    let dynstr = b"\0wanted\0".to_vec();
+    let mut entry = vec![0u8; 24];
+    entry[0..4].copy_from_slice(&1u32.to_le_bytes());
+    entry[4] = 0x12;
+    entry[6..8].copy_from_slice(&1u16.to_le_bytes());
+    entry[8..16].copy_from_slice(&0x1000u64.to_le_bytes());
+    let mut dynsym = vec![0u8; 24];
+    dynsym.extend_from_slice(&entry);
+    let bloom_bit =
+        |hash: u32| (1u64 << (u64::from(hash) & 63)) | (1u64 << (u64::from(hash >> 5) & 63));
+    let mut gnu = vec![0u8; 16];
+    gnu[0..4].copy_from_slice(&1u32.to_le_bytes());
+    gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
+    gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
+    gnu[12..16].copy_from_slice(&5u32.to_le_bytes());
+    gnu.extend_from_slice(&bloom_bit(gnu_hash(b"wanted")).to_le_bytes());
+    gnu.extend_from_slice(&1u32.to_le_bytes());
+    gnu.extend_from_slice(&((gnu_hash(b"wanted") & !1) | 1).to_le_bytes());
+    let mut sysv = vec![0u8; 20];
+    sysv[0..4].copy_from_slice(&1u32.to_le_bytes());
+    sysv[4..8].copy_from_slice(&2u32.to_le_bytes());
+    sysv[8..12].copy_from_slice(&1u32.to_le_bytes());
+    let read_at = |off: u64, len: usize| {
+        let table = if (0x3000..0x4000).contains(&off) {
+            (sysv.as_slice(), off.checked_sub(0x3000)?)
+        } else {
+            (gnu.as_slice(), off.checked_sub(0x4000)?)
+        };
+        table
+            .0
+            .get(table.1 as usize..table.1 as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let dynamic = dyn64(&[
+        (elf::DT_SYMTAB, 0x401_000),
+        (elf::DT_STRTAB, 0x402_000),
+        (elf::DT_STRSZ, dynstr.len() as u64),
+        (elf::DT_SYMENT, 24),
+        (elf::DT_HASH, 0x403_000),
+        (elf::DT_GNU_HASH, 0x404_000),
+        (0, 0),
+    ]);
+    let views = |hash: Option<(u64, u64)>, gnu_hash: Option<(u64, u64)>| SymbolViews {
+        loads: &loads,
+        spans: SymbolViewSpans {
+            dynsym: (0x1000, dynsym.len() as u64),
+            strtab: (0x2000, dynstr.len() as u64),
+            hash,
+            gnu_hash,
+        },
+        dynamic: dynamic.as_slice(),
+        class64: true,
+        dynsym: dynsym.as_slice(),
+        dynstr: dynstr.as_slice(),
+    };
+    let split = Some((0x3999, 16));
+    let sysv_span = Some((0x3000, 20));
+    let gnu_span = Some((0x4000, gnu.len() as u64));
+    assert!(found_names_resolve(
+        &views(split, gnu_span),
+        &read_at,
+        &["wanted"]
+    ));
+    assert!(found_names_resolve(
+        &views(sysv_span, split),
+        &read_at,
+        &["wanted"]
+    ));
+    assert!(!found_names_resolve(
+        &views(split, split),
+        &read_at,
+        &["wanted"]
     ));
 }

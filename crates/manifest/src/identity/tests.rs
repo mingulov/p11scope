@@ -852,7 +852,10 @@ fn maps_key_reader_clamps_an_over_reporting_reader() {
     }
     const LINE: &[u8] = b"0000000000001000-0000000000002000 r--p 00000000 08:01 1234 /x\n";
     let mut budget = UnboundedProbeBudget;
-    let mut lying = OverReport { line: LINE, sent: false };
+    let mut lying = OverReport {
+        line: LINE,
+        sent: false,
+    };
     assert!(
         read_self_maps_key_for_reader(0x1500, &mut budget, &mut lying).is_some(),
         "an over-reported count clamps instead of panicking"

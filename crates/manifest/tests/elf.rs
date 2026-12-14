@@ -861,10 +861,7 @@ fn export_facts_refuse_a_lying_dynstr_size_with_its_named_gap() {
         "unreadable names must skip: {:?}",
         facts.exports
     );
-    assert!(
-        facts.witness_fault,
-        "the skipped names stay flagged"
-    );
+    assert!(facts.witness_fault, "the skipped names stay flagged");
     assert!(
         facts.structural_bytes <= file_len,
         "charge must be bounded by the file: {} of {file_len}",
@@ -2067,6 +2064,73 @@ fn mismatched_dynamic_symtab_doubts() {
     assert!(
         !authoritative,
         "disagreeing section and segment views doubt"
+    );
+}
+
+/// Test-local bucket hashes (System V `elf_hash`, GNU `dl_new_hash`):
+/// they only choose which words to patch, while the crate resolves
+/// independently — a wrong hash here patches dead words and the
+/// assertions below fail.
+fn bucket_hashes(name: &[u8]) -> (u32, u32) {
+    let mut sysv = 0u32;
+    for byte in name {
+        sysv = sysv.wrapping_mul(16).wrapping_add(u32::from(*byte));
+        let high = sysv & 0xf000_0000;
+        sysv ^= high | (high >> 24);
+    }
+    let mut gnu = 5381u32;
+    for byte in name {
+        gnu = gnu.wrapping_mul(33).wrapping_add(u32::from(*byte));
+    }
+    (sysv, gnu)
+}
+
+#[test]
+fn found_but_hash_unresolved_names_are_unproven() {
+    let d = tmp("elf-found-unresolved");
+    let provider = cc_so(&d, "provider", provider_source());
+    let original = std::fs::read(&provider).unwrap();
+    // Control: the intact fixture resolves authoritatively.
+    let file = std::fs::File::open(&provider).unwrap();
+    let (exports, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+    assert_eq!(exports.len(), 1, "the control resolves");
+    assert!(authoritative, "the control is authoritative");
+    // Break every present hash form's lookup path while the section
+    // tables stay intact and agreeing: a zeroed SysV bucket, cleared
+    // GNU bloom bits. The loader cannot resolve the name either;
+    // the pin is the proof's semantics, not the loader's.
+    let (sysv_hash, gnu_hash) = bucket_hashes(b"C_GetFunctionList");
+    let mut patched = original.clone();
+    let mut broke = 0u32;
+    if let Some(index) = section_index(&patched, elf::SHT_HASH) {
+        let (_, off, _, _, _) = section_entry(&patched, index);
+        let at = off as usize;
+        let nbucket = u32::from_le_bytes(patched[at..at + 4].try_into().unwrap()) as usize;
+        let bucket = at + 8 + 4 * (sysv_hash as usize % nbucket);
+        patched[bucket..bucket + 4].copy_from_slice(&0u32.to_le_bytes());
+        broke += 1;
+    }
+    if let Some(index) = section_index(&patched, elf::SHT_GNU_HASH) {
+        let (_, off, _, _, _) = section_entry(&patched, index);
+        let at = off as usize;
+        let words = u32::from_le_bytes(patched[at + 8..at + 12].try_into().unwrap()) as usize;
+        let shift = u32::from_le_bytes(patched[at + 12..at + 16].try_into().unwrap());
+        let word_at = at + 16 + 8 * ((gnu_hash as usize / 64) % words);
+        let mut word = u64::from_le_bytes(patched[word_at..word_at + 8].try_into().unwrap());
+        word &= !(1u64 << (u64::from(gnu_hash) & 63));
+        word &= !(1u64 << (u64::from(gnu_hash >> shift) & 63));
+        patched[word_at..word_at + 8].copy_from_slice(&word.to_le_bytes());
+        broke += 1;
+    }
+    assert!(broke > 0, "the fixture links a hash table");
+    let path = d.join("unresolved.so");
+    std::fs::write(&path, &patched).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let (exports, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+    assert_eq!(exports.len(), 1, "the section walk still finds it");
+    assert!(
+        !authoritative,
+        "a found name no hash form resolves is unproven"
     );
 }
 

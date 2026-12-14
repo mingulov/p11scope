@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! D4: the Births-reachable change tripwire plus a static scan
 //! backstop. The runtime visit-meter twins are the gate of record
 //! for per-pass boundedness; this list does not prove scale (it is

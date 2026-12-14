@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Shared caller-map check library: fence parsing, forward
 //! resolution, reverse coverage, mention/path/count/mirror/oracle
 //! rules. Included by both test targets; behavior-neutral home for

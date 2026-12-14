@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Caller-map negatives: each plants one defect class and asserts the
 //! check in `support/check.rs` REDs it. The round sweep weakens each
 //! rule in turn; these tests are the killers.

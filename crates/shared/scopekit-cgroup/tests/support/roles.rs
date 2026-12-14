@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! MIRRORS role machinery: the `ported` vs `oracle-only` vocabulary,
 //! cross-doc copy consistency, and the mechanical check of each role
 //! against the crate's own `src/`. Split from `support/check.rs` under

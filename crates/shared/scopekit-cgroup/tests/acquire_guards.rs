@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Acquire-engine guard tests: the `SampleScratch` zeroing drop (M15)
 //! and the post-open liveness gate (M35). Both are deterministic: the
 //! scratch test inspects freed probe bytes through a recording

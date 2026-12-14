@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The terminal-owner guard: a syntactic, crate-wide census that fails
 //! when a commit or a hold/abandon primitive can run on a terminal path
 //! without the one terminal owner (`own_terminal_joint_publications`)

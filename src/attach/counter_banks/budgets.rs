@@ -55,7 +55,7 @@ pub(crate) const COUNTER_PRODUCTION_RETAINED_BASE: usize = 128 * 1024 * 1024;
 /// retained custody structs. Preparation enforces this floor and
 /// production sizes its envelope from it, so both sides run one
 /// formula. `None` on shape mismatch or checked overflow.
-pub(crate) fn counter_prepare_retained_floor(
+pub(super) fn counter_prepare_retained_floor(
     parsed: &aya_obj::Object,
     geometry: BankGeometry,
     cpus: usize,

@@ -1,11 +1,12 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! CALLERS.md closure: the committed inventory script must confirm that
-//! every worktree line outside `crates/shared` that names the old crate
-//! has exactly one caller row, that every caller row matches a real hit
-//! line, that the PORTED rows equal the sibling MIRRORS.toml copy rows
-//! with each marker on its item's declaration line, and that the copy
-//! bytes equal the old file's. Decides on the script's machine block.
+//! every worktree line outside this lane's own crate directory that
+//! names the old crate has exactly one caller row, that every caller
+//! row matches a real hit line, that the PORTED rows equal the sibling
+//! MIRRORS.toml copy rows with each marker on its item's declaration
+//! line, and that the copy bytes equal the old file's. Decides on the
+//! script's machine block.
 
 #[path = "support/machine.rs"]
 mod machine;

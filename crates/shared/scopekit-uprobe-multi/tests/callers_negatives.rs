@@ -9,7 +9,85 @@
 #[path = "support/machine.rs"]
 mod machine;
 
-use machine::{Verdict, checker_cmd, run, run_checker};
+use machine::{Verdict, checker_cmd, run, run_checker, script_path};
+use std::process::Command;
+
+/// Staged checker name inside a fixture lane directory (excluded from
+/// the walked universe like the rest of the lane dir).
+const STAGED_SCRIPT: &str = "check-callers-staged.py";
+
+/// Copy the committed checker into the fixture lane and prove the copy
+/// byte-identical: a `nobody` run cannot traverse a 0700 worktree to
+/// the committed path, so it runs the staged bytes instead.
+fn stage_checker(fx: &Fx) -> PathBuf {
+    let committed = std::fs::read(script_path()).expect("read committed script");
+    let staged = fx.lane().join(STAGED_SCRIPT);
+    std::fs::write(&staged, &committed).expect("stage script copy");
+    let back = std::fs::read(&staged).expect("read staged copy");
+    assert_staged_bytes(&committed, &back);
+    staged
+}
+
+fn assert_staged_bytes(expected: &[u8], actual: &[u8]) {
+    assert_eq!(expected, actual, "staged copy is byte-identical");
+}
+
+/// `nobody` ids for the privilege drop, via NSS (portable across the
+/// 99/65534 uid split). Missing `nobody` fails loudly, never silently.
+fn nobody_ids() -> (u32, u32) {
+    let name = std::ffi::CString::new("nobody").expect("CString");
+    // SAFETY: a valid NUL-terminated name; the return is checked.
+    let entry = unsafe { libc::getpwnam(name.as_ptr()) };
+    assert!(!entry.is_null(), "SKIPPED: the nobody user must exist");
+    // SAFETY: the entry is valid; only its id fields are read.
+    let (uid, gid) = unsafe { ((*entry).pw_uid, (*entry).pw_gid) };
+    assert_ne!(uid, 0, "SKIPPED: nobody must be unprivileged");
+    (uid, gid)
+}
+
+/// Base checker command for a permission probe over the staged copy:
+/// run directly when already non-root, else under setpriv as `nobody`
+/// so permission bits are enforced. The caller adds mode args, then
+/// executes. There is no skip path: every outcome either asserts or
+/// fails loudly.
+fn enforcing_cmd(fx: &Fx) -> Command {
+    let staged = stage_checker(fx);
+    // SAFETY: reading the effective uid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        let mut command = Command::new("python3");
+        command
+            .arg("-I")
+            .arg(&staged)
+            .arg(&fx.scratch.root)
+            .arg("--crate-dir")
+            .arg(fx.lane())
+            .env("LC_ALL", "C");
+        return command;
+    }
+    let probe = Command::new("setpriv").arg("--version").output();
+    assert!(
+        probe.is_ok(),
+        "SKIPPED: setpriv unavailable for the nobody run"
+    );
+    let (uid, gid) = nobody_ids();
+    let mut command = Command::new("setpriv");
+    command
+        .args([
+            "--reuid",
+            &uid.to_string(),
+            "--regid",
+            &gid.to_string(),
+            "--clear-groups",
+        ])
+        .arg("python3")
+        .arg("-I")
+        .arg(&staged)
+        .arg(&fx.scratch.root)
+        .arg("--crate-dir")
+        .arg(fx.lane())
+        .env("LC_ALL", "C");
+    command
+}
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -22,8 +100,16 @@ struct Scratch {
 
 impl Scratch {
     fn new(tag: &str) -> Self {
+        Self::new_in(&std::env::temp_dir(), tag)
+    }
+
+    /// Scratch dir under an explicit base. The permission probes use
+    /// `/tmp`: after dropping to `nobody` the child must still traverse
+    /// to its fixture, which a 0700 lane TMPDIR would deny. Unique
+    /// names, removed on drop.
+    fn new_in(base: &std::path::Path, tag: &str) -> Self {
         let id = SCRATCH_COUNTER.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!(
+        let root = base.join(format!(
             "scopekit-uprobe-multi-{tag}-{}-{id}",
             std::process::id()
         ));
@@ -95,8 +181,16 @@ struct Fx {
 
 impl Fx {
     fn base(tag: &str) -> Self {
+        Self::with_scratch(Scratch::new(tag))
+    }
+
+    fn base_in(scratch_base: &std::path::Path, tag: &str) -> Self {
+        Self::with_scratch(Scratch::new_in(scratch_base, tag))
+    }
+
+    fn with_scratch(scratch: Scratch) -> Self {
         Self {
-            scratch: Scratch::new(tag),
+            scratch,
             old: OLD_LIB.to_string(),
             copy: OLD_LIB.to_string(),
             ported: ["C|3", "top|5", "S|9", "S::m|12"]
@@ -196,6 +290,17 @@ impl Fx {
 fn assert_single_code(verdict: &Verdict, code: &str) {
     assert!(!verdict.ok, "must fail: {verdict:?}");
     assert_eq!(Fx::codes(verdict), [code], "exactly one code: {verdict:?}");
+}
+
+/// Run `--emit-records` against a fixture root; return (exit_ok, stdout).
+fn emit_records(root: &std::path::Path, lane: &std::path::Path) -> (bool, String) {
+    let mut command = checker_cmd(root);
+    command.arg("--emit-records").arg("--crate-dir").arg(lane);
+    let output = command.output().expect("emit runs");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).to_string(),
+    )
 }
 
 #[test]
@@ -343,30 +448,24 @@ fn empty_universe_fails() {
     assert_single_code(&verdict, "universe-empty");
 }
 
-/// Permission-bit fixtures are meaningless for root (mode bits are
-/// bypassed), so those tests skip there instead of asserting a lie.
-fn skip_if_root() -> bool {
-    // SAFETY: geteuid takes no arguments and always succeeds.
-    if unsafe { libc::geteuid() } == 0 {
-        eprintln!("skipped as root: permission bits unenforced");
-        return true;
-    }
-    false
+#[test]
+fn staged_bytes_mismatch_panics() {
+    let result = std::panic::catch_unwind(|| assert_staged_bytes(b"a", b"b"));
+    assert!(result.is_err(), "mismatched bytes must panic");
 }
 
 #[test]
 fn unreadable_file_fails() {
+    // Permission bits are unenforced for root, so root runs the
+    // checker as `nobody` via setpriv: no skip path either way.
     use std::os::unix::fs::PermissionsExt as _;
-    if skip_if_root() {
-        return;
-    }
-    let mut fx = Fx::base("unreadable");
+    let mut fx = Fx::base_in(std::path::Path::new("/tmp"), "unreadable");
     fx.extra
         .push(("src/dark.rs".to_string(), "fn dark() {}\n".to_string()));
     fx.write_all();
     let dark = fx.scratch.root.join("src/dark.rs");
     std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
-    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
+    let (ok, verdict) = run(&mut enforcing_cmd(&fx));
     std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
     assert!(!ok, "must fail: {verdict:?}");
     assert_single_code(&verdict, "unreadable-file");
@@ -673,10 +772,7 @@ fn unreadable_directory_fails() {
     use std::os::unix::fs::PermissionsExt as _;
     // Devin's repro: an unrowed hit below a mode-000 directory must
     // refuse typed, never vanish from a green inventory.
-    if skip_if_root() {
-        return;
-    }
-    let mut fx = Fx::base("unreadable-dir");
+    let mut fx = Fx::base_in(std::path::Path::new("/tmp"), "unreadable-dir");
     fx.extra.push((
         "src/darkdir/hidden.rs".to_string(),
         "use p11scope_bpf_multi::HiddenInDir;\n".to_string(),
@@ -684,7 +780,7 @@ fn unreadable_directory_fails() {
     fx.write_all();
     let dark = fx.scratch.root.join("src/darkdir");
     std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
-    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
+    let (ok, verdict) = run(&mut enforcing_cmd(&fx));
     std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
     assert!(!ok, "must fail: {verdict:?}");
     assert_single_code(&verdict, "unreadable-dir");
@@ -748,4 +844,55 @@ fn relative_crate_dir_fails() {
     let (ok, verdict) = run_checker(&fx.scratch.root, &PathBuf::from("crates/shared/x"));
     assert!(!ok, "must fail: {verdict:?}");
     assert_single_code(&verdict, "crate-dir-invalid");
+}
+
+#[test]
+fn emit_records_prints_universe() {
+    let fx = Fx::base("emit-ok");
+    fx.write_all();
+    let (ok, stdout) = emit_records(&fx.scratch.root, &fx.lane());
+    assert!(ok, "emit succeeds:\n{stdout}");
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "Cargo.lock\t1",
+            "Cargo.toml\t2",
+            "src/victim.rs\t1",
+            "src/victim.rs\t4",
+            "src/victim.rs\t5",
+        ],
+        "exact TSV universe, nothing else"
+    );
+}
+
+#[test]
+fn emit_records_refuses_unreadable_dir() {
+    // Same fail-closed guarantee as the check mode: a scan failure
+    // yields typed refusal records and a nonzero exit, never a
+    // partial universe with exit 0.
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut fx = Fx::base_in(std::path::Path::new("/tmp"), "emit-refuse");
+    fx.extra.push((
+        "src/darkdir/hidden.rs".to_string(),
+        "use p11scope_bpf_multi::HiddenInDir;\n".to_string(),
+    ));
+    fx.write_all();
+    let dark = fx.scratch.root.join("src/darkdir");
+    std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+    let mut command = enforcing_cmd(&fx);
+    command.arg("--emit-records");
+    let output = command.output().expect("emit runs");
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert!(!output.status.success(), "emit must refuse:\n{stdout}");
+    assert!(
+        stdout.lines().all(|line| line.starts_with("@@@refusal: ")),
+        "refusals only, no partial records:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("@@@refusal: unreadable-dir "),
+        "names the scan failure:\n{stdout}"
+    );
 }

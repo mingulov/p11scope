@@ -33,8 +33,10 @@ Usage: `python3 -I scripts/check-callers.py [--emit-records] ROOT
 [--crate-dir DIR]` (default ROOT is the worktree that holds this
 script). `--crate-dir` names this lane's own crate directory and
 defaults to `$CARGO_MANIFEST_DIR`; without either the check fails
-closed. `--emit-records` prints the hit universe as TSV and exits 0.
-Deterministic output (stable sorts).
+closed. `--emit-records` prints the hit universe as TSV and exits 0,
+or, when the scan itself fails, prints typed `@@@refusal:` records
+and exits nonzero instead of an incomplete universe. Deterministic
+output (stable sorts).
 """
 
 import os
@@ -554,7 +556,13 @@ def main(argv):
             print(f"check-callers.py: {emit_failures[0][1]}", file=sys.stderr)
             return 1
         crate_rel = crate_dir.relative_to(root).as_posix() + "/"
-        for rel, lineno, _ in iter_files(root, crate_rel, []):
+        scan_failures = []
+        records = list(iter_files(root, crate_rel, scan_failures))
+        if scan_failures:
+            for code, detail in sorted(set(scan_failures)):
+                print(f"{MACHINE_PREFIX}refusal: {code} {sanitize(detail)}")
+            return 1
+        for rel, lineno, _ in records:
             print(f"{rel}\t{lineno}")
         return 0
     failures, n_universe, n_cited, n_ported, n_rows = check(root, crate_arg)

@@ -112,8 +112,9 @@ Each marker sits on its item's declaration line in the old file.
 
 ## 2. Callers (switch list)
 
-Every line outside `crates/shared` that names the old crate. At the
-owner swap each SERVED line is renamed to `scopekit_uprobe_multi`,
+Every line outside this lane's own crate directory that names the
+old crate (sibling shared crates are scanned, never excluded). At
+the owner swap each SERVED line is renamed to `scopekit_uprobe_multi`,
 each LIST row is updated, the SCRIPT invocation is repointed, and
 each PROSE or comment line is reworded.
 

@@ -402,6 +402,28 @@ def ledger_rows_from_nextest(archive):
     return parse_nextest_list(output, f"nextest list {archive}")
 
 
+def assert_archive_layout(archive):
+    """Every archive member sits under target/ (the --extract-to contract).
+
+    The run shards extract at the workspace root, which lands the
+    binaries at their build-time absolute paths only when the members
+    are target/-rooted (target/debug/p11scope, ...). A layout change on
+    the nextest side must fail the build loudly here, never surface as
+    mysterious NotFound failures in the slices.
+    """
+    status, output = run_capture(["tar", "-tf", archive])
+    if status != 0:
+        raise NextestPartitionError(f"cannot list {archive} with tar")
+    members = [line.removeprefix("./") for line in output.splitlines()
+               if line and not line.endswith("/")]
+    if not members:
+        raise NextestPartitionError(f"archive {archive} holds no files")
+    outside = sorted({line.split("/", 1)[0] for line in members} - {"target"})
+    if outside:
+        raise NextestPartitionError(
+            f"archive {archive} escapes target/: {outside[0]}...")
+
+
 def run_archive(archive):
     """Build the workspace and archive the rest binaries (all but artifact_contracts)."""
     toolchain = release_toolchain()
@@ -413,6 +435,7 @@ def run_archive(archive):
     ])
     if status != 0:
         raise NextestPartitionError(f"nextest archive failed with status {status}")
+    assert_archive_layout(archive)
     print(f"ci-nextest-partition: archived rest to {archive}", flush=True)
     return 0
 
@@ -629,14 +652,22 @@ def run_shard(archive, spec, events_path):
     runnable = sum(1 for ignored in partition_rows.values() if not ignored)
     print(f"ci-nextest-partition: slice:{spec}: {len(partition_rows)} tests "
           f"({runnable} runnable)", flush=True)
-    # Extract into the workspace target dir (whose layout the archive
-    # preserves): integration tests spawn binaries and dlopen fixtures
-    # through build-time absolute paths (env!("CARGO_BIN_EXE_*")), which
-    # only resolve when the binaries sit where the build put them. A
-    # default temp-dir extraction breaks every such test with NotFound.
+    # Extract at the workspace root: the archive's members are already
+    # rooted at target/ (target/debug/p11scope, target/debug/deps/...),
+    # so the destination is the PARENT of the target dir, and only the
+    # workspace root lands the binaries where the build put them.
+    # Integration tests spawn binaries and dlopen fixtures through
+    # build-time absolute paths (env!("CARGO_BIN_EXE_*")), which only
+    # resolve at <workspace>/target/... A temp-dir extraction, or an
+    # extraction one level too deep (target/target/...), breaks every
+    # such test with NotFound.
+    target_dir = ROOT / "target"
+    if target_dir.exists() and any(target_dir.iterdir()):
+        raise NextestPartitionError(
+            f"refusing to extract the archive over the existing {target_dir}")
     run_command = [
         "cargo", f"+{toolchain}", "nextest", "run",
-        "--archive-file", archive, "--extract-to", str(ROOT / "target"),
+        "--archive-file", archive, "--extract-to", str(ROOT),
         "--partition", f"slice:{index}/{total}",
         "-P", PROFILE, "--run-ignored", "default", "--no-fail-fast",
         "--message-format", "libtest-json",

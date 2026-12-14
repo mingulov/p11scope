@@ -178,7 +178,7 @@ each PROSE or comment line is reworded.
 | `src/uretprobe_hazard.rs:889` | `probe_parent` | `path` | SERVED | calls attach_group for the self-probe; rename |
 | `crates/shared/scopekit-hostenv/src/fd.rs:48` | `is_handle_exhaustion_error` | `comment` | PROSE | doc names the old crate as a served site; reword the path |
 
-### 2.3 Lists (the eleven)
+### 2.3 Lists (the twelve)
 
 | site | symbol | kind | disposition | notes |
 |------|--------|------|-------------|-------|
@@ -193,6 +193,8 @@ each PROSE or comment line is reworded.
 | `architecture/crates.toml:42` | `<top>` | `list` | LIST | crate registry path row; swap the manifest path |
 | `architecture/crates.toml:60` | `<top>` | `list` | LIST | dependency edge row; repoint to the new crate name |
 | `architecture/size-exceptions.d/b0-bpf-multi-lib.toml:10` | `<top>` | `list` | LIST | size-exception path row; moved with the lib at the swap |
+| `architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml:11` | `<top>` | `list` | LIST | own size-exception reason names the old file; reword at the swap |
+| `architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml:12` | `<top>` | `list` | LIST | own size-exception fix names the old file; reword at the swap |
 | `scripts/dev/enumerate-test-paths.py:26` | `<top>` | `list` | LIST | scope tuple entry; swap the directory |
 | `scripts/dev/regenerate-reader-inventory.py:64` | `<top>` | `list` | LIST | exceptions set entry; swap the file path |
 | `tests/workspace_contracts/checks_size.rs:17` | `SCOPE_DIRS` | `list` | LIST | scope dirs entry; swap the directory |
@@ -223,8 +225,8 @@ each PROSE or comment line is reworded.
 
 The swap renames the module path at every SERVED site (46 lines in 10
 code files: the nine attach files of section 2.1 plus
-`src/uretprobe_hazard.rs`), updates the seventeen registry lines of the
-eleven lists in section 2.3, repoints the three SCRIPT rows in two
+`src/uretprobe_hazard.rs`), updates the nineteen registry lines of the
+twelve lists in section 2.3, repoints the three SCRIPT rows in two
 files, rewords the fourteen PROSE and comment lines, and deletes
 `crates/bpf-multi/`. The new crate's API is identical to the old
 one, so no call site changes shape; the two `use` lines

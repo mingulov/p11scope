@@ -73,6 +73,7 @@ LIST_PATHS = frozenset({
     "scripts/release-notices.py",
     "architecture/crates.toml",
     "architecture/size-exceptions.d/b0-bpf-multi-lib.toml",
+    "architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml",
     "scripts/dev/enumerate-test-paths.py",
     "scripts/dev/regenerate-reader-inventory.py",
     "tests/workspace_contracts/checks_size.rs",

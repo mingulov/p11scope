@@ -49,7 +49,7 @@ use super::counted_tables::{
 use super::mention::{
     BPF_HELPER_ALLOWLIST, CHAIN_ALLOWLIST, COUNTED_MAPS, MAP_METHOD_ALLOWLIST, MUTATING_METHODS,
 };
-use super::{read_source, repo_root};
+use super::repo_root;
 
 const INFO_RS: &str = "crates/ebpf/src/inventory_info.rs";
 const MAIN_RS: &str = "crates/ebpf/src/main.rs";
@@ -766,8 +766,12 @@ fn find_fn<'a>(file: &'a syn::File, name: &str) -> Option<&'a syn::ItemFn> {
 #[test]
 fn counted_census_matches() {
     let root = repo_root();
-    let text = read_source(&root, INFO_RS);
-    let (census, violations) = census_file(&text, "inventory_info.rs", &info_helpers());
+    let files = super::scope::expanded_bpf_sources(&root);
+    let text: &str = files
+        .get(INFO_RS)
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("scope missing {INFO_RS}"));
+    let (census, violations) = census_file(text, "inventory_info.rs", &info_helpers());
     assert!(violations.is_empty(), "lexical violations: {violations:#?}");
     assert_eq!(census, expected_census(), "occurrence census drifted");
 }
@@ -775,9 +779,13 @@ fn counted_census_matches() {
 #[test]
 fn counted_bodies_pinned() {
     let root = repo_root();
-    let text = read_source(&root, INFO_RS);
+    let files = super::scope::expanded_bpf_sources(&root);
+    let text: &str = files
+        .get(INFO_RS)
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("scope missing {INFO_RS}"));
     let file: syn::File =
-        syn::parse_str(&text).unwrap_or_else(|err| panic!("parse inventory_info.rs: {err}"));
+        syn::parse_str(text).unwrap_or_else(|err| panic!("parse inventory_info.rs: {err}"));
     let mut bad = Vec::new();
     for (name, verify) in [
         (
@@ -804,8 +812,12 @@ fn counted_main_sweep_clean() {
         "the main.rs helper row drifted"
     );
     let root = repo_root();
-    let text = read_source(&root, MAIN_RS);
-    let (violations, reserve) = sweep_main(&text);
+    let files = super::scope::expanded_bpf_sources(&root);
+    let text: &str = files
+        .get(MAIN_RS)
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("scope missing {MAIN_RS}"));
+    let (violations, reserve) = sweep_main(text);
     assert!(violations.is_empty(), "main.rs sweep: {violations:#?}");
     let reserve = reserve.expect("reserve_discovery extracted");
     let bad = verify_reserve_discovery(&reserve);
@@ -835,8 +847,12 @@ fn counted_main_sweep_clean() {
 #[test]
 fn counted_allowlist_justified() {
     let root = repo_root();
-    let text = read_source(&root, INFO_RS);
-    let (census, violations) = census_file(&text, "inventory_info.rs", &info_helpers());
+    let files = super::scope::expanded_bpf_sources(&root);
+    let text: &str = files
+        .get(INFO_RS)
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("scope missing {INFO_RS}"));
+    let (census, violations) = census_file(text, "inventory_info.rs", &info_helpers());
     assert!(violations.is_empty(), "lexical violations: {violations:#?}");
     for entry in ALLOWLIST {
         assert!(

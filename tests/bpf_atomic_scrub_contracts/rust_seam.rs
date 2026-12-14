@@ -15,7 +15,7 @@
 
 use syn::visit::Visit;
 
-use super::{read_source, repo_root};
+use super::repo_root;
 
 /// Verify the `count_entry` seam in one file's text. Returns the
 /// problems found (empty means pinned).
@@ -239,7 +239,12 @@ pub(crate) fn verify_count_entry(text: &str) -> Vec<String> {
 #[test]
 fn rust_caller_seam_pinned() {
     let root = repo_root();
-    let text = read_source(&root, "crates/ebpf/src/inventory_callers.rs");
-    let problems = verify_count_entry(&text);
+    let files = super::scope::expanded_bpf_sources(&root);
+    let rel = "crates/ebpf/src/inventory_callers.rs";
+    let text: &str = files
+        .get(rel)
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("scope missing {rel}"));
+    let problems = verify_count_entry(text);
     assert!(problems.is_empty(), "seam drift: {problems:#?}");
 }

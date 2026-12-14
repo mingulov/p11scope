@@ -570,12 +570,7 @@ fn group_mentions(collected: &[Mention]) -> BTreeMap<String, Vec<(String, String
 #[test]
 fn counted_mentions_pinned() {
     let root = super::repo_root();
-    let (files, problems) = super::scope::scope_files(&root);
-    assert!(
-        problems.is_empty(),
-        "scope problems:\n  {}",
-        problems.join("\n  ")
-    );
+    let files = super::scope::expanded_bpf_sources(&root);
     let collected = super::mention_collect::collect_mentions(&files, &counted_helper_set());
     let actual = group_mentions(&collected);
     let expected = expected_mentions();

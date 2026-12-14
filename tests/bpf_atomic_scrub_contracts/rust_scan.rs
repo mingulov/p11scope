@@ -9,8 +9,7 @@ use syn::{Block, ExprMethodCall, File, FnArg, Item, ItemFn, Type};
 
 use super::allow::Allowlist;
 use super::{
-    RUST_BPF_FILES, Site, Violation, assert_no_violations, assert_sites_and_allowlist, read_source,
-    repo_root,
+    RUST_BPF_FILES, Site, Violation, assert_no_violations, assert_sites_and_allowlist, repo_root,
 };
 
 use super::rust_tables::{
@@ -306,10 +305,14 @@ pub(crate) fn rust_map_values_have_no_unclassified_mutation() {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut static_muts = Vec::new();
     let mut sinks: BTreeMap<(String, String, String), usize> = BTreeMap::new();
+    let files = super::scope::expanded_bpf_sources(&root);
     for rel in RUST_BPF_FILES {
-        let text = read_source(&root, rel);
+        let text: &str = files
+            .get(*rel)
+            .map(String::as_str)
+            .unwrap_or_else(|| panic!("scope missing {rel}"));
         let short = rel.rsplit('/').next().unwrap_or(rel);
-        let scan = scan_rust_source(short, &text, &mut allow);
+        let scan = scan_rust_source(short, text, &mut allow);
         sites.extend(scan.sites);
         violations.extend(scan.violations);
         for (method, count) in scan.accessor_counts {

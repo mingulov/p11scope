@@ -38,7 +38,7 @@ use crate::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
 #[cfg(feature = "identify")]
 use crate::maps::ObjectKey;
 #[cfg(feature = "identify")]
-use crate::ranged::{fetch_ranged_elf_with_proof, ranged_exports_authoritative};
+use crate::ranged::ranged_exports_authoritative;
 
 #[cfg(feature = "identify")]
 mod mapping;
@@ -112,17 +112,19 @@ pub struct InspectedObject {
     pub identity: ObjectIdentity,
     pub executable_ranges: Vec<(u64, u64)>,
     pub abi: ElfAbi,
-    /// `.dynsym` definitions of the names the caller asked for, as
-    /// `(name, file offset)` in dynsym order — the same walk and the same
-    /// definition rule (`is_definition`, which excludes `STT_GNU_IFUNC`) as
-    /// [`crate::elf::exports_matching`]. Read from the bytes already hashed,
-    /// so it costs no I/O. Empty when nothing was asked for.
+    /// `.dynsym` exports of the names the caller asked for, as
+    /// `(name, file offset)` in dynsym order — the same walk and the
+    /// export whitelist as [`crate::elf::exports_matching`] (defined
+    /// `STT_FUNC`/`STT_GNU_IFUNC`, global or weak, default or
+    /// protected visibility, nonzero value). Read from the bytes
+    /// already hashed, so it costs no I/O. Empty when nothing was
+    /// asked for.
     pub exports: Vec<(String, u64)>,
     /// A 3.x interface getter name (`C_GetInterface`/`C_GetInterfaceList`)
     /// appears among the image's dynamic symbols in any symbol type —
-    /// including non-definitions (`STT_GNU_IFUNC`, absolute) that
-    /// `is_definition` excludes from `exports`. False when nothing was
-    /// asked for (no walk ran).
+    /// including shapes the export whitelist excludes from `exports`
+    /// (absolute, TLS, hidden). False when nothing was asked for (no
+    /// walk ran).
     pub getter_present: bool,
     /// Sticky: the exports walk skipped a symbol it could not read
     /// (unreadable name) or translate (a wanted definition outside every
@@ -412,11 +414,17 @@ pub struct BoundedInspection {
     /// ranges inside the section spans, the loader-chosen hash
     /// count equal to the section's.
     pub agree: bool,
-    /// Every found export resolved through the loader's hash table
-    /// (vacuous when nothing was found).
+    /// Every found export resolved through the loader's hash table:
+    /// vacuous when nothing was found, and false when names were
+    /// found but the extent proof failed (resolution is skipped
+    /// past a failed agreement) — the same definition on the
+    /// contiguous and scattered arms.
     pub resolved: bool,
     /// A wanted name matched a symbol outside the export whitelist.
     pub uncovered: bool,
+    /// The per-open hash-work account ran out mid-proof: the gap
+    /// names the exhaustion instead of a borrowed disagreement.
+    pub hash_exhausted: bool,
     pub file_len: u64,
     /// The read reached past the retention although the pre-read
     /// length was within it: the file grew during the read, so the
@@ -471,7 +479,10 @@ impl BoundedInspection {
             // with every conjunct true cannot happen) and keeps the
             // historical text as the fallthrough.
             let table_seen = !self.inspected.exports.is_empty() || self.uncovered;
-            if !self.agree && table_seen {
+            if self.hash_exhausted {
+                "whole bytes retained but the hash-work budget was exhausted; exports are unproven"
+                    .to_string()
+            } else if !self.agree && table_seen {
                 "whole bytes retained but the section and dynamic-segment views disagree; exports are unproven"
                     .to_string()
             } else if self.agree && self.uncovered {
@@ -512,6 +523,10 @@ impl BoundedInspection {
         if self.inspected.witness_fault {
             format!(
                 "scattered proof only: the exports witness is incomplete for {file_len} bytes; exports past the fetched ranges are unproven"
+            )
+        } else if self.hash_exhausted {
+            format!(
+                "scattered proof only: the hash-work budget was exhausted for {file_len} bytes; exports are unproven"
             )
         } else if !self.agree {
             format!(
@@ -617,10 +632,14 @@ pub fn inspect_file_with_reader_bounded(
             let mut hash_budget = HashWorkBudget::per_open();
             let agree = exports_proof_within_prefix(&data, &mut hash_budget);
             let uncovered = walk.uncovered;
-            let resolved = agree
-                && !walk.witness_fault
-                && !uncovered
-                && found_exports_resolve_within_prefix(&data, &found, &mut hash_budget);
+            // One `resolved` definition on both arms: vacuous when
+            // nothing was found, else the extent proof must hold
+            // and every found name must resolve — resolution is
+            // skipped outright past a failed agreement, exactly
+            // like the scattered arm.
+            let resolved = found.is_empty()
+                || (agree
+                    && found_exports_resolve_within_prefix(&data, &found, &mut hash_budget));
             let exports_authoritative = agree && !walk.witness_fault && !uncovered && resolved;
             let retained = data.len() as u64;
             let identity = if complete {
@@ -658,6 +677,7 @@ pub fn inspect_file_with_reader_bounded(
                 agree,
                 resolved,
                 uncovered,
+                hash_exhausted: hash_budget.exhausted(),
                 file_len,
                 grew,
                 scattered: false,
@@ -671,8 +691,11 @@ pub fn inspect_file_with_reader_bounded(
             if complete || prefix.exports_authoritative {
                 return Ok(prefix);
             }
+            // The scattered fallback shares the prefix proof's
+            // per-open account: one allowance per open, never two.
+            let shared = HashWorkBudget::resumed(hash_budget.steps_spent(), hash_budget.bytes_moved());
             Ok(finish_with_scattered(
-                file, reader, wanted, file_len, prefix,
+                file, reader, wanted, file_len, prefix, shared,
             ))
         }
         Err(prefix_reason) => {
@@ -723,7 +746,27 @@ pub fn inspect_scattered_with_reader(
     wanted: &[&str],
     file_len: u64,
 ) -> Result<BoundedInspection, String> {
-    let proof = fetch_ranged_elf_with_proof(file, reader, wanted)?;
+    inspect_scattered_with_reader_budget(
+        file,
+        reader,
+        wanted,
+        file_len,
+        &mut HashWorkBudget::per_open(),
+    )
+}
+
+/// [`inspect_scattered_with_reader`] over a caller-owned account
+/// (the prefix proof's resumed spend, so one per-open allowance
+/// covers both arms).
+#[cfg(feature = "identify")]
+pub(crate) fn inspect_scattered_with_reader_budget(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    wanted: &[&str],
+    file_len: u64,
+    budget: &mut HashWorkBudget,
+) -> Result<BoundedInspection, String> {
+    let proof = crate::ranged::fetch_ranged_elf_with_proof_budget(file, reader, wanted, budget)?;
     let crate::ranged::RangedProof {
         ranged,
         walk,
@@ -731,6 +774,7 @@ pub fn inspect_scattered_with_reader(
         resolved,
         hash_bytes: _,
         hash_steps: _,
+        hash_exhausted,
     } = proof;
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
@@ -765,6 +809,7 @@ pub fn inspect_scattered_with_reader(
         agree,
         resolved,
         uncovered,
+        hash_exhausted,
         file_len,
         grew: false,
         scattered: true,
@@ -782,8 +827,10 @@ fn finish_with_scattered(
     wanted: &[&str],
     file_len: u64,
     prefix: BoundedInspection,
+    budget: HashWorkBudget,
 ) -> BoundedInspection {
-    match inspect_scattered_with_reader(file, reader, wanted, file_len) {
+    match inspect_scattered_with_reader_budget(file, reader, wanted, file_len, &mut budget.clone())
+    {
         Ok(scattered) if scattered.exports_authoritative => scattered,
         Ok(scattered) => BoundedInspection {
             scattered_attempt: scattered.partial_reason(),

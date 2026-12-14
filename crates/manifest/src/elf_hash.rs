@@ -25,10 +25,11 @@ pub(crate) const HASH_CHAIN_CHUNK_BYTES: usize = 4096;
 /// halves; exhaustion doubts that file (the walks fail closed) while
 /// the drain continues. The byte/step tallies feed the caller's
 /// pass-budget charge.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct HashWorkBudget {
     steps_left: u64,
     bytes: u64,
+    exhausted: bool,
 }
 
 impl HashWorkBudget {
@@ -37,6 +38,19 @@ impl HashWorkBudget {
         Self {
             steps_left: MAX_HASH_CHAIN_SYMBOLS as u64,
             bytes: 0,
+            exhausted: false,
+        }
+    }
+
+    /// An account resumed at a prior spend (a fallback proof shares
+    /// the per-open allowance with the proof that declined before
+    /// it, never a second full one).
+    pub(crate) fn resumed(steps_spent: u64, bytes: u64) -> Self {
+        let steps_left = (MAX_HASH_CHAIN_SYMBOLS as u64).saturating_sub(steps_spent);
+        Self {
+            exhausted: steps_left == 0 && steps_spent > 0,
+            steps_left,
+            bytes,
         }
     }
 
@@ -46,16 +60,24 @@ impl HashWorkBudget {
         Self {
             steps_left: steps,
             bytes: 0,
+            exhausted: false,
         }
     }
 
     /// Spend one chain-walk step; false exhausts the proof into doubt.
     fn spend_step(&mut self) -> bool {
         if self.steps_left == 0 {
+            self.exhausted = true;
             return false;
         }
         self.steps_left -= 1;
         true
+    }
+
+    /// A step spend was refused: the proof doubted on the exhausted
+    /// account, which the gap reasons name as their own cause.
+    pub(crate) fn exhausted(&self) -> bool {
+        self.exhausted
     }
 
     /// Steps spent so far, for the caller's work charge.

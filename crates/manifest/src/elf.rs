@@ -199,8 +199,8 @@ pub struct RawScanElfFacts {
     pub exports: Vec<(String, u64)>,
     /// A 3.x interface getter name (`C_GetInterface`/`C_GetInterfaceList`)
     /// appears among the image's dynamic symbols in any symbol type —
-    /// including non-definitions (`STT_GNU_IFUNC`, absolute) that
-    /// `is_definition` excludes from `exports`.
+    /// including shapes the export whitelist excludes from `exports`
+    /// (absolute, TLS, hidden).
     pub getter_present: bool,
     /// Sticky: the exports walk skipped a symbol it could not read
     /// (unreadable name) or translate (a wanted definition outside every
@@ -224,4 +224,9 @@ pub struct ElfSnapshot {
     /// retained prefix (ranges past the prefix are honest truncation,
     /// not corruption).
     pub(crate) validated_len: u64,
+    /// The hash-work account the bounded extent proof spent from,
+    /// carried so the resolution half of
+    /// [`crate::elf::exports_matching_bounded`] shares the one
+    /// per-open allowance instead of minting a second.
+    pub(crate) hash_budget: crate::elf_hash::HashWorkBudget,
 }

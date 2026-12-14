@@ -794,6 +794,9 @@ pub(crate) struct RangedProof {
     pub resolved: bool,
     pub hash_bytes: u64,
     pub hash_steps: u64,
+    /// The shared account ran out mid-proof: the gap names the
+    /// exhaustion, not a borrowed disagreement.
+    pub hash_exhausted: bool,
 }
 
 /// Fetch plus the full export proof in one bracket: the ranges, the
@@ -811,6 +814,24 @@ pub(crate) fn fetch_ranged_elf_with_proof(
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
 ) -> Result<RangedProof, String> {
+    fetch_ranged_elf_with_proof_budget(
+        file,
+        reader,
+        wanted,
+        &mut HashWorkBudget::per_open(),
+    )
+}
+
+/// [`fetch_ranged_elf_with_proof`] over a caller-owned account: a
+/// fallback proof shares the per-open allowance (and its spend)
+/// with the proof that declined before it, never a second full
+/// budget. The returned spend is the account's cumulative total.
+pub(crate) fn fetch_ranged_elf_with_proof_budget(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    wanted: &[&str],
+    budget: &mut HashWorkBudget,
+) -> Result<RangedProof, String> {
     use std::cell::RefCell;
     let pin = RangedPin::open(file)?;
     let reader = RefCell::new(reader);
@@ -827,14 +848,13 @@ pub(crate) fn fetch_ranged_elf_with_proof(
     let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
         agreement_probe_at(file, offset, len, &reader)
     };
-    let mut budget = HashWorkBudget::per_open();
-    let agree = ranged_dynamic_agreement(&ranged, &read_at, &mut budget);
+    let agree = ranged_dynamic_agreement(&ranged, &read_at, budget);
     let names: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
     // An empty find holds vacuously (no spend); otherwise a failed
     // agreement skips resolution outright — the extent doubt already
     // decides, so no second parse pays.
     let resolved = names.is_empty()
-        || (agree && ranged_found_exports_resolve(&ranged, &read_at, &names, &mut budget));
+        || (agree && ranged_found_exports_resolve(&ranged, &read_at, &names, budget));
     let _ = pin.check(file)?;
     Ok(RangedProof {
         ranged,
@@ -843,6 +863,7 @@ pub(crate) fn fetch_ranged_elf_with_proof(
         resolved,
         hash_bytes: budget.bytes_moved(),
         hash_steps: budget.steps_spent(),
+        hash_exhausted: budget.exhausted(),
     })
 }
 

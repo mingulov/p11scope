@@ -173,8 +173,7 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 /// spans fault up front: found positives stay sound, misses doubt.
 pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::elf::ExportWalk {
     let mut found = Vec::new();
-    let mut found_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    let mut uncovered_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut uncovered = false;
     let mut getter_present = false;
     let mut duplicate_flood = false;
     let mut witness_fault = ranged.dynsym_table == RangedTable::Truncated
@@ -199,7 +198,7 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
         match classify_dynsym(symbol.info, symbol.other, symbol.shndx, symbol.value) {
             WhitelistClass::Absent => {}
             WhitelistClass::PresentUncovered => {
-                uncovered_names.insert(name);
+                uncovered = true;
             }
             WhitelistClass::Count => {
                 if let Some(offset) = ranged_file_offset(&ranged.loads, symbol.value) {
@@ -210,7 +209,6 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
                         witness_fault = true;
                     } else {
                         found.push((name.to_string(), offset));
-                        found_names.insert(name);
                     }
                 } else {
                     witness_fault = true;
@@ -218,15 +216,15 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
             }
         }
     }
-    // An uncovered present name doubts its miss; a name the walk
-    // also counts is decided by the count, not the twin.
-    uncovered_names.retain(|name| !found_names.contains(name));
+    // Any uncovered occurrence of a wanted name doubts the answer,
+    // even beside a counted twin: authority holds only in the exact
+    // whitelisted plain case, never outside it.
     crate::elf::ExportWalk {
         exports: found,
         getter_present,
         witness_fault,
         duplicate_flood,
-        uncovered: !uncovered_names.is_empty(),
+        uncovered,
     }
 }
 
@@ -351,12 +349,40 @@ fn ranged_symbol_view_inputs(ranged: &RangedElf) -> (Vec<(u64, u64, u64)>, Symbo
 /// hash bytes read at their offsets. The spans are the original
 /// section claims (not the fetched bytes): truncated spans fault
 /// the walk separately, so the agreement compares claims to claims.
+/// The chosen hash section's declared span must lie inside the
+/// file: a section claiming bytes past end of file is outside the
+/// whitelist even when its readable prefix parses and counts agree
+/// (the prefix path admits spans only inside the retained data).
+/// An unparseable dynamic array doubts through the agreement
+/// itself, so it passes here.
+fn chosen_hash_within_file(ranged: &RangedElf, spans: &SymbolViewSpans) -> bool {
+    let Some(tags) =
+        crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64)
+    else {
+        return true;
+    };
+    let span = if tags.gnu_hash.is_some() {
+        spans.gnu_hash
+    } else {
+        spans.hash
+    };
+    match span {
+        Some((off, len)) => off
+            .checked_add(len)
+            .is_some_and(|end| end <= ranged.file_len),
+        None => true,
+    }
+}
+
 pub(crate) fn ranged_dynamic_agreement(
     ranged: &RangedElf,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
     budget: &mut HashWorkBudget,
 ) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
+    if !chosen_hash_within_file(ranged, &spans) {
+        return false;
+    }
     dynamic_symbol_views_agree(
         &loads,
         spans,
@@ -379,6 +405,9 @@ pub(crate) fn ranged_found_exports_resolve(
     budget: &mut HashWorkBudget,
 ) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
+    if !chosen_hash_within_file(ranged, &spans) {
+        return false;
+    }
     let views = SymbolViews {
         loads: &loads,
         spans,
@@ -473,6 +502,25 @@ pub(crate) fn needed_libraries_in_ranged(
     if ranged.dynstr_table != RangedTable::Complete {
         return Err("invalid DT_NEEDED string".to_string());
     }
+    // Strings resolve against the loader's `DT_STRTAB`/`DT_STRSZ`
+    // range, never the whole section strings: agreement already
+    // established the range fits the section, so a name past it is
+    // outside the loader's table and refuses. (Agreement holds
+    // only over a parseable tag set, so the unbounded fallback is
+    // reachable only from a caller asserting agreement directly.)
+    let loader_strings =
+        match crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64) {
+            Some(tags) => {
+                let Ok(strsz) = usize::try_from(tags.strsz) else {
+                    return Err("invalid DT_NEEDED string".to_string());
+                };
+                if strsz > ranged.dynstr.len() {
+                    return Err("invalid DT_NEEDED string".to_string());
+                }
+                &ranged.dynstr[..strsz]
+            }
+            None => &ranged.dynstr,
+        };
     let entry_size = if ranged.class64 { 16usize } else { 8usize };
     if !ranged.dynamic_bytes.len().is_multiple_of(entry_size) {
         return Err("invalid ELF dynamic table".to_string());
@@ -498,6 +546,11 @@ pub(crate) fn needed_libraries_in_ranged(
                 u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64,
             )
         };
+        // The loader stops at the terminator; entries past it
+        // name no dependency.
+        if tag == 0 {
+            break;
+        }
         if tag != elf::DT_NEEDED {
             continue;
         }
@@ -505,8 +558,7 @@ pub(crate) fn needed_libraries_in_ranged(
             return Err(format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"));
         }
         let at = usize::try_from(value).map_err(|_| "invalid DT_NEEDED string".to_string())?;
-        let tail = ranged
-            .dynstr
+        let tail = loader_strings
             .get(at..)
             .ok_or_else(|| "invalid DT_NEEDED string".to_string())?;
         let end = tail

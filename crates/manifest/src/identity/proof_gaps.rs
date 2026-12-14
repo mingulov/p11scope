@@ -49,7 +49,11 @@ pub fn proof_gap_reason(reason: &str) -> ProofGapReason {
 /// witness fault (prefix walk) and the scattered witness fault both
 /// faulted mid-walk; a bare scattered verdict disagrees.
 fn classify_proof_text(inner: &str) -> ProofGapReason {
-    if inner.starts_with("exports witness is incomplete")
+    if inner.contains("hash-work budget was exhausted") {
+        // The account-exhaustion doubt files with the scattered
+        // doubts on both arms, never as a refusal.
+        ProofGapReason::ScatteredDoubt
+    } else if inner.starts_with("exports witness is incomplete")
         || inner.starts_with("scattered proof only: the exports witness is incomplete")
     {
         ProofGapReason::WitnessFault

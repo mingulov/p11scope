@@ -15,7 +15,7 @@ use crate::elf_hash::HashWorkBudget;
 use crate::elf_snapshot::classified_validated_object;
 use crate::elf_tables::{
     elf_header_layout, intersect_raw_metadata_ranges, merge_raw_metadata_ranges,
-    parse_raw_scan_shdrs, raw_scan_facts_from_bytes, raw_scan_spans_within,
+    parse_raw_scan_shdrs, raw_scan_spans_within,
     raw_scan_spans_within_prefix, subtract_raw_zero_fill_projections,
 };
 use crate::io_capped::loop_read_capped_at;
@@ -105,7 +105,7 @@ fn raw_scan_tables_past_retention(file: &std::fs::File, retention: u64) -> bool 
     !raw_scan_spans_within(&shdrs, retention)
 }
 
-/// [`raw_scan_facts_from_bytes`] with the GOT name windows read
+/// `raw_scan_facts_from_bytes` with the GOT name windows read
 /// through `names_at` (file offset, length) instead of sliced from
 /// `data`: the past-retention path, where the name table may lie
 /// past the retained prefix. Same verdicts: each window is nine
@@ -115,6 +115,24 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
     data: &[u8],
     wanted: &[&str],
     names_at: Option<&mut dyn FnMut(u64, usize) -> Option<Vec<u8>>>,
+) -> Result<RawScanElfFacts, String> {
+    raw_scan_facts_from_bytes_with_names_budget(
+        data,
+        wanted,
+        names_at,
+        &mut HashWorkBudget::per_open(),
+    )
+}
+
+/// [`raw_scan_facts_from_bytes_with_names`] over a caller-owned
+/// account: when the ranged fast path declined, its proof spend
+/// already drew on this account, so the fallback shares the one
+/// per-open allowance instead of minting a second.
+pub(crate) fn raw_scan_facts_from_bytes_with_names_budget(
+    data: &[u8],
+    wanted: &[&str],
+    names_at: Option<&mut dyn FnMut(u64, usize) -> Option<Vec<u8>>>,
+    budget: &mut HashWorkBudget,
 ) -> Result<RawScanElfFacts, String> {
     let (object, abi, _) = classified_validated_object(data)?;
     let mut ranges = Vec::new();
@@ -301,16 +319,16 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
     // The hash proof's account, shared by the extent and resolution
     // halves below: its spend joins the charge, exactly like the
     // ranged arm, so the two arms mirror field for field.
-    let mut hash_budget = HashWorkBudget::per_open();
+    let hash_budget = budget;
     if !wanted.is_empty() {
-        if !exports_proof_within_prefix(data, &mut hash_budget) {
+        if !exports_proof_within_prefix(data, hash_budget) {
             return Err(
                 "raw-scan facts unproven: the section and dynamic-segment views disagree; exports are unproven"
                     .to_string(),
             );
         }
         let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-        if !found_exports_resolve_within_prefix(data, &found, &mut hash_budget) {
+        if !found_exports_resolve_within_prefix(data, &found, hash_budget) {
             return Err(
                 "raw-scan facts unproven: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
                     .to_string(),
@@ -340,7 +358,7 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
 
 /// Raw-scan facts from a bracketed ranged proof: the fast path of
 /// [`read_raw_scan_facts_bounded`]. Mirrors
-/// [`raw_scan_facts_from_bytes`] field for field — same anchor
+/// `raw_scan_facts_from_bytes` field for field — same anchor
 /// ranges, exports walk, and charges — over the tables and hash
 /// spend the proof holds. The caller only invokes it when
 /// [`ranged_complete_for_raw_scan`](crate::ranged::ranged_complete_for_raw_scan)
@@ -591,13 +609,35 @@ pub fn read_raw_scan_facts_bounded_with_reader(
     // failure, truncation, mirror doubt, or unproven answer declines
     // into the contiguous read below, so verdicts agree with the
     // whole-file path by construction while only the parsed tables
-    // move. With no names wanted the call asks for metadata only,
-    // so the ranged metadata answers without the exports proof,
-    // exactly like the bytes arm below.
-    if let Ok(proof) = crate::ranged::fetch_ranged_elf_with_proof(
+    // move. With no names wanted the call asks for metadata only:
+    // the ranged fetch answers without running or charging the
+    // exports proof at all, exactly like the bytes arm below. One
+    // per-open hash account covers the ranged attempt and any
+    // fallback it declines into — a declined proof's spend is never
+    // refunded into a second full allowance.
+    let mut hash_budget = HashWorkBudget::per_open();
+    if wanted.is_empty() {
+        if let Ok(ranged) =
+            crate::ranged::fetch_ranged_elf(file, |file, bytes, offset| reader(file, bytes, offset))
+        {
+            if crate::ranged::ranged_complete_for_raw_scan(&ranged) {
+                let proof = crate::ranged::RangedProof {
+                    ranged,
+                    walk: crate::elf::ExportWalk::default(),
+                    agree: true,
+                    resolved: true,
+                    hash_bytes: 0,
+                    hash_steps: 0,
+                    hash_exhausted: false,
+                };
+                return raw_scan_facts_from_ranged(&proof, wanted);
+            }
+        }
+    } else if let Ok(proof) = crate::ranged::fetch_ranged_elf_with_proof_budget(
         file,
         |file, bytes, offset| reader(file, bytes, offset),
         wanted,
+        &mut hash_budget,
     ) {
         let authoritative = crate::ranged::ranged_exports_authoritative(
             &proof.ranged,
@@ -605,9 +645,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
             proof.walk.witness_fault,
             proof.walk.uncovered,
         ) && proof.resolved;
-        if crate::ranged::ranged_complete_for_raw_scan(&proof.ranged)
-            && (wanted.is_empty() || authoritative)
-        {
+        if crate::ranged::ranged_complete_for_raw_scan(&proof.ranged) && authoritative {
             return raw_scan_facts_from_ranged(&proof, wanted);
         }
     }
@@ -617,7 +655,12 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         retention,
     )? {
         crate::identity::CappedRead::Complete { data, .. } => {
-            raw_scan_facts_from_bytes(&data, wanted)
+            raw_scan_facts_from_bytes_with_names_budget(
+                &data,
+                wanted,
+                None,
+                &mut hash_budget,
+            )
         }
         crate::identity::CappedRead::OverCap { prefix } => {
             // Tables past the retention decline — unless every table
@@ -638,7 +681,12 @@ pub fn read_raw_scan_facts_bounded_with_reader(
                 bytes.truncate(done);
                 Some(bytes)
             };
-            raw_scan_facts_from_bytes_with_names(&prefix, wanted, Some(&mut names_at))
+            raw_scan_facts_from_bytes_with_names_budget(
+                &prefix,
+                wanted,
+                Some(&mut names_at),
+                &mut hash_budget,
+            )
         }
     }
 }

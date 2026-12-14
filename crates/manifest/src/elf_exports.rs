@@ -19,7 +19,7 @@ use crate::ranged::{
     ranged_exports_authoritative,
 };
 use object::ObjectSection as _;
-use object::read::elf::SectionHeader as _;
+use object::read::elf::{ProgramHeader as _, SectionHeader as _};
 use object::{Architecture, Object as _, ObjectSymbol as _, SymbolKind, elf};
 
 /// The shared exports walk: names from `wanted` that the image exports in
@@ -68,8 +68,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
     let stride = if class64 { 24 } else { 16 };
     let mut raws = raw.chunks_exact(stride).skip(1);
     let mut found = Vec::new();
-    let mut found_names: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut uncovered_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut uncovered = false;
     let mut getter_present = false;
     let mut witness_fault = false;
     let mut duplicate_flood = false;
@@ -112,7 +111,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
         ) {
             crate::ranged_walk::WhitelistClass::Absent => {}
             crate::ranged_walk::WhitelistClass::PresentUncovered => {
-                uncovered_names.insert(name.to_string());
+                uncovered = true;
             }
             crate::ranged_walk::WhitelistClass::Count => {
                 if let Some(offset) = file_offset(object, symbol.address()) {
@@ -127,7 +126,6 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
                         witness_fault = true;
                     } else {
                         found.push((name.to_string(), offset));
-                        found_names.insert(name.to_string());
                     }
                 } else {
                     // A wanted whitelist symbol outside every segment:
@@ -138,15 +136,15 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
             }
         }
     }
-    // An uncovered present name doubts its miss; a name the walk
-    // also counts is decided by the count, not the twin.
-    uncovered_names.retain(|name| !found_names.contains(name));
+    // Any uncovered occurrence of a wanted name doubts the answer,
+    // even beside a counted twin: authority holds only in the exact
+    // whitelisted plain case, never outside it.
     ExportWalk {
         exports: found,
         getter_present,
         witness_fault,
         duplicate_flood,
-        uncovered: !uncovered_names.is_empty(),
+        uncovered,
     }
 }
 
@@ -471,7 +469,12 @@ fn export_facts_from_bytes(
     Ok((
         abi,
         walk.exports,
-        export_table_bytes(&object, data.len() as u64),
+        // The charge carries the hash proof's moved bytes too, not
+        // just the structural tables: the account's tally joins the
+        // returned charge on the success arm, like the raw-scan arms.
+        export_table_bytes(&object, data.len() as u64)
+            .saturating_add(hash_budget.bytes_moved())
+            .min(data.len() as u64),
     ))
 }
 
@@ -531,6 +534,7 @@ fn export_facts_scattered(
         resolved,
         hash_bytes: _,
         hash_steps: _,
+        hash_exhausted: _,
     } = fetch_ranged_elf_with_proof(
         file,
         |file, bytes, offset| {
@@ -543,20 +547,23 @@ fn export_facts_scattered(
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
+    // Name the first failing conjunct, like the inspection ladder:
+    // an uncovered-only failure names the whitelist, never the
+    // borrowed disagreement text.
+    if walk.witness_fault {
+        return Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
+            .to_string());
+    }
+    if walk.uncovered {
+        return Err("scattered proof only: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+            .to_string());
+    }
     if !ranged_exports_authoritative(&ranged, agree, walk.witness_fault, walk.uncovered) {
-        if walk.witness_fault {
-            return Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
-                .to_string());
-        }
         return Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
             .to_string());
     }
     if !resolved {
         return Err("scattered proof only: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
-            .to_string());
-    }
-    if walk.uncovered {
-        return Err("scattered proof only: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
             .to_string());
     }
     Ok((ranged.abi, walk.exports, moved.get()))
@@ -631,14 +638,11 @@ pub fn exports_matching_bounded(
     let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
     let walk = snapshot.exports_matching_walked(wanted)?;
     let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-    // A second capped proof-call beside the snapshot's own agreement
-    // above: the two cannot share one account across the snapshot
-    // boundary, so each spends from its own per-open allowance.
-    let resolved = found_exports_resolve_within_prefix(
-        &snapshot.data,
-        &found,
-        &mut HashWorkBudget::per_open(),
-    );
+    // Resolution shares the snapshot's per-open account: agreement
+    // and resolution together spend one allowance, exactly like
+    // every other proof path.
+    let mut budget = snapshot.hash_budget.clone();
+    let resolved = found_exports_resolve_within_prefix(&snapshot.data, &found, &mut budget);
     Ok((
         walk.exports,
         authoritative && !walk.witness_fault && !walk.uncovered && resolved,
@@ -685,14 +689,29 @@ fn needed_libraries_scattered(file: &std::fs::File) -> Result<Vec<String>, Strin
 
 fn needed_libraries_from_bytes(data: &[u8]) -> Result<Vec<String>, String> {
     let (object, _, _) = classified_validated_object(data)?;
-    // The walk first: structural bounds (entry floods, over-long
-    // names, runaway totals) refuse with their specific caps before
-    // any view comparison — hostile tables trip those first.
+    // The section walk first: structural bounds (entry floods,
+    // over-long names, runaway totals) refuse with their specific
+    // caps before any view comparison — hostile tables trip those
+    // first.
     let names = needed_libraries_in_object(&object)?;
-    // Then the agreement gate (ruling A, Devin 5): the walk resolves
-    // through the section view, so the section and dynamic-segment
-    // views must agree before the names return — a split view names
-    // a section decoy the loader never reads. Static files agree
+    // The loader reads `PT_DYNAMIC`, never section headers: parse
+    // that view (stopping at `DT_NULL`, strings bounded by
+    // `DT_STRSZ`) and require exact agreement with the section
+    // walk before any name returns — a split array or string view
+    // names a decoy the loader never reads. Without a
+    // `PT_DYNAMIC` segment the loader loads no dependencies, so
+    // the answer is empty whatever the section table claims.
+    let Some(loader_names) = needed_libraries_loader_view(data, &object)? else {
+        return Ok(Vec::new());
+    };
+    if loader_names != names {
+        return Err(
+            "the section and dynamic-segment views disagree; needed libraries are unproven"
+                .to_string(),
+        );
+    }
+    // Then the agreement gate (ruling A, Devin 5): the symbol/hash
+    // views must also agree before names return. Static files agree
     // vacuously and return empty, exactly as before.
     if !exports_proof_within_prefix(data, &mut HashWorkBudget::per_open()) {
         return Err(
@@ -700,7 +719,144 @@ fn needed_libraries_from_bytes(data: &[u8]) -> Result<Vec<String>, String> {
                 .to_string(),
         );
     }
-    Ok(names)
+    Ok(loader_names)
+}
+
+/// `DT_NEEDED` names from the loader's `PT_DYNAMIC` view over
+/// retained `data`: entries stop at the first `DT_NULL` and every
+/// string is bounded by the loader's `DT_STRTAB`/`DT_STRSZ` range.
+/// `None` when no `PT_DYNAMIC` segment exists (the loader needs
+/// nothing). The same flood caps and refusal messages as the
+/// section walk.
+fn needed_libraries_loader_view(
+    data: &[u8],
+    object: &object::File<'_>,
+) -> Result<Option<Vec<String>>, String> {
+    let class64 = matches!(object, object::File::Elf64(_));
+    macro_rules! view {
+        ($elf:expr) => {{
+            let elf = $elf;
+            let endian = elf.endian();
+            let mut loads: Vec<(u64, u64, u64)> = Vec::new();
+            let mut dynamic_range = None;
+            for header in elf.elf_program_headers() {
+                let (offset, filesz) = header.file_range(endian);
+                match header.p_type(endian) {
+                    elf::PT_LOAD => {
+                        let vaddr: u64 = header.p_vaddr(endian).into();
+                        loads.push((vaddr, offset, filesz));
+                    }
+                    elf::PT_DYNAMIC if dynamic_range.is_none() => {
+                        dynamic_range = Some((offset, filesz));
+                    }
+                    _ => {}
+                }
+            }
+            let Some((dyn_off, dyn_filesz)) = dynamic_range else {
+                return Ok(None);
+            };
+            let invalid_table = "invalid ELF dynamic table".to_string();
+            let (Ok(dyn_off), Ok(dyn_filesz)) = (
+                usize::try_from(dyn_off),
+                usize::try_from(dyn_filesz),
+            ) else {
+                return Err(invalid_table);
+            };
+            let Some(dynamic_end) = dyn_off.checked_add(dyn_filesz) else {
+                return Err(invalid_table);
+            };
+            let Some(dynamic) = data.get(dyn_off..dynamic_end) else {
+                return Err(invalid_table);
+            };
+            let Some(tags) = crate::elf_agreement::parse_dynamic_tags(dynamic, class64) else {
+                return Err(
+                    "the section and dynamic-segment views disagree; needed libraries are unproven"
+                        .to_string(),
+                );
+            };
+            let Some(strtab_off) =
+                crate::elf_agreement::translate_load_addr(&loads, tags.strtab)
+            else {
+                return Err("invalid DT_NEEDED string".to_string());
+            };
+            let (Ok(strtab_off), Ok(strsz)) = (
+                usize::try_from(strtab_off),
+                usize::try_from(tags.strsz),
+            ) else {
+                return Err("invalid DT_NEEDED string".to_string());
+            };
+            let Some(strings_end) = strtab_off.checked_add(strsz) else {
+                return Err("invalid DT_NEEDED string".to_string());
+            };
+            let Some(strings) = data.get(strtab_off..strings_end) else {
+                return Err("invalid DT_NEEDED string".to_string());
+            };
+            let entry_size = if class64 { 16usize } else { 8usize };
+            let mut needed = Vec::new();
+            let mut scanned = 0usize;
+            let mut total_name_bytes = 0usize;
+            for chunk in dynamic.chunks_exact(entry_size) {
+                scanned += 1;
+                if scanned > MAX_DYNAMIC_ENTRIES_SCANNED {
+                    return Err(format!(
+                        "ELF dynamic table exceeds {MAX_DYNAMIC_ENTRIES_SCANNED} entries"
+                    ));
+                }
+                let (tag, value) = if class64 {
+                    (
+                        i64::from_le_bytes(chunk[0..8].try_into().unwrap()),
+                        u64::from_le_bytes(chunk[8..16].try_into().unwrap()),
+                    )
+                } else {
+                    (
+                        i32::from_le_bytes(chunk[0..4].try_into().unwrap()) as i64,
+                        u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64,
+                    )
+                };
+                if tag == 0 {
+                    break;
+                }
+                if tag != elf::DT_NEEDED {
+                    continue;
+                }
+                if needed.len() >= MAX_DT_NEEDED_ENTRIES {
+                    return Err(format!(
+                        "DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"
+                    ));
+                }
+                let Ok(at) = usize::try_from(value) else {
+                    return Err("invalid DT_NEEDED string".to_string());
+                };
+                let Some(tail) = strings.get(at..) else {
+                    return Err("invalid DT_NEEDED string".to_string());
+                };
+                let Some(end) = tail.iter().position(|byte| *byte == 0) else {
+                    return Err("invalid DT_NEEDED string".to_string());
+                };
+                let bytes = &tail[..end];
+                if bytes.len() > MAX_DT_NEEDED_NAME_BYTES {
+                    return Err(format!(
+                        "DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes"
+                    ));
+                }
+                total_name_bytes = total_name_bytes.saturating_add(bytes.len());
+                if total_name_bytes > MAX_DT_NEEDED_TOTAL_BYTES {
+                    return Err(format!(
+                        "DT_NEEDED names exceed {MAX_DT_NEEDED_TOTAL_BYTES} bytes total"
+                    ));
+                }
+                let name = std::str::from_utf8(bytes)
+                    .map_err(|_| "DT_NEEDED name is not valid UTF-8".to_string())?;
+                needed.push(name.to_string());
+            }
+            return Ok(Some(needed));
+        }};
+    }
+    match object {
+        object::File::Elf32(object) => view!(object),
+        object::File::Elf64(object) => view!(object),
+        _ => unreachable!("classified ELF"),
+    }
 }
 
 pub(crate) fn needed_libraries_in_object(object: &object::File<'_>) -> Result<Vec<String>, String> {
@@ -724,6 +880,11 @@ pub(crate) fn needed_libraries_in_object(object: &object::File<'_>) -> Result<Ve
                     return Err(format!(
                         "ELF dynamic table exceeds {MAX_DYNAMIC_ENTRIES_SCANNED} entries"
                     ));
+                }
+                // The loader stops at the terminator; entries past
+                // it name no dependency on either view.
+                if entry.tag == 0 {
+                    break;
                 }
                 if entry.tag != elf::DT_NEEDED {
                     continue;

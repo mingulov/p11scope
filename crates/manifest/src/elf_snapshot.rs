@@ -309,6 +309,7 @@ impl ElfSnapshot {
             executable_ranges,
             table_bounds,
             validated_len,
+            hash_budget: HashWorkBudget::per_open(),
         })
     }
 
@@ -333,6 +334,7 @@ impl ElfSnapshot {
             executable_ranges,
             table_bounds,
             validated_len: file_len,
+            hash_budget: HashWorkBudget::per_open(),
         })
     }
 
@@ -378,7 +380,7 @@ impl ElfSnapshot {
         // The capped outcome — not any length — decides whole vs
         // prefix: a file that grew to exactly the retention still
         // proves from its prefix, never as whole bytes.
-        let snapshot = match crate::identity::read_object_bytes_capped(
+        let mut snapshot = match crate::identity::read_object_bytes_capped(
             file,
             |file, bytes, offset| file.read_at(bytes, offset),
             MAX_BOUNDED_PROOF_BYTES,
@@ -386,8 +388,9 @@ impl ElfSnapshot {
             CappedRead::Complete { data, .. } => Self::from_data(data)?,
             CappedRead::OverCap { prefix } => Self::from_prefix(prefix, file_len)?,
         };
-        let authoritative =
-            exports_proof_within_prefix(&snapshot.data, &mut HashWorkBudget::per_open());
+        let mut budget = HashWorkBudget::per_open();
+        let authoritative = exports_proof_within_prefix(&snapshot.data, &mut budget);
+        snapshot.hash_budget = budget;
         Ok((snapshot, authoritative))
     }
 

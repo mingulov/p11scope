@@ -44,6 +44,11 @@ PROFILE = "ci"
 # refuses without this variable (exit 95, no events file to verify).
 LIBTEST_JSON_ENV = "NEXTEST_EXPERIMENTAL_LIBTEST_JSON"
 EXCLUDE_FILTERSET = "not binary(=artifact_contracts)"
+# Test target names whose tests snapshot the workspace tree: they need
+# every concurrent writer quiet, so a slice containing them runs one
+# test at a time. (A max-threads group cannot express "not concurrent
+# with the writers", only "not concurrent with each other".)
+SERIAL_SLICE_BINARIES = frozenset({"receipt_build_subjects"})
 # (package, kind, target) triples the index expects but that hold no
 # tests on either side. Each entry must stay empty: a gained test
 # fails the ledger as stale, forcing the entry's removal. Today only
@@ -722,6 +727,8 @@ def run_shard(archive, spec, events_path):
     if target_dir.exists() and any(target_dir.iterdir()):
         raise NextestPartitionError(
             f"refusing to extract the archive over the existing {target_dir}")
+    serial = any(binary_id.split("::")[-1] in SERIAL_SLICE_BINARIES
+                 for binary_id, _name in partition_rows)
     run_command = [
         "cargo", f"+{toolchain}", "nextest", "run",
         "--archive-file", archive, "--extract-to", str(ROOT),
@@ -729,6 +736,10 @@ def run_shard(archive, spec, events_path):
         "-P", PROFILE, "--run-ignored", "default", "--no-fail-fast",
         "--message-format", "libtest-json",
     ]
+    if serial:
+        run_command += ["--test-threads", "1"]
+        print(f"ci-nextest-partition: slice:{spec}: serial run "
+              f"(workspace snapshotter present)", flush=True)
     print("+ " + " ".join(run_command), flush=True)
     run_env = dict(os.environ, **{LIBTEST_JSON_ENV: "1"})
     try:

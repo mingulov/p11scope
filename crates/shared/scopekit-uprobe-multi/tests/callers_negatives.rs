@@ -436,7 +436,7 @@ fn wrong_impl_scope_fails() {
     fx.ported[3] =
         "| `crates/bpf-multi/src/lib.rs:12` `Other::m` | `scopekit_uprobe_multi::Other::m` | PORTED |"
             .to_string();
-    fx.mirrors[3] = "[[mirrors]]\nold_file = \"crates/bpf-multi/src/lib.rs\"\nitem = \"Other::m\"\ncopy_file = \"src/lib.rs\"\ncopy_item = \"Other::m\"\nstate = \"mirrored\"\n"
+    fx.mirrors[3] = "[[mirrors]]\nold_file = \"crates/bpf-multi/src/lib.rs\"\nitem = \"Other::m\"\ncopy_file = \"src/lib.rs\"\ncopy_item = \"S::m\"\nstate = \"mirrored\"\n"
         .to_string();
     let (_, verdict) = fx.run();
     assert_single_code(&verdict, "marker-scope");
@@ -451,7 +451,7 @@ fn deep_ported_item_fails() {
     fx.ported[3] =
         "| `crates/bpf-multi/src/lib.rs:12` `S::m::deep` | `scopekit_uprobe_multi::S::m::deep` | PORTED |"
             .to_string();
-    fx.mirrors[3] = "[[mirrors]]\nold_file = \"crates/bpf-multi/src/lib.rs\"\nitem = \"S::m::deep\"\ncopy_file = \"src/lib.rs\"\ncopy_item = \"S::m::deep\"\nstate = \"mirrored\"\n"
+    fx.mirrors[3] = "[[mirrors]]\nold_file = \"crates/bpf-multi/src/lib.rs\"\nitem = \"S::m::deep\"\ncopy_file = \"src/lib.rs\"\ncopy_item = \"S::m\"\nstate = \"mirrored\"\n"
         .to_string();
     let (_, verdict) = fx.run();
     assert_single_code(&verdict, "marker-deep-item");

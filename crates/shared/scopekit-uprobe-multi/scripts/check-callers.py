@@ -735,14 +735,18 @@ def check(root, crate_arg):
     for (old_file, name), row in sorted(mirror_items.items()):
         # Mirrored rows name their copied item: byte-identity proves the
         # files match, this proves the row metadata names a real item.
-        # Deep copy paths are unresolvable by construction. Switched and
-        # live rows are covered by the switched-copy check below.
+        # Deep copy paths are unresolvable by construction. Rows with an
+        # unexpected copy file already fail above, unreadable copies fail
+        # at the verbatim gate, and switched/live rows are covered by the
+        # switched-copy check below: all are skipped here.
         if "copy_file" not in row or row["state"] != "mirrored":
+            continue
+        if row["copy_file"] != COPY_FILE:
             continue
         try:
             wanted = (crate_dir / row["copy_file"]).read_text(encoding="utf-8").splitlines()
         except OSError:
-            wanted = []
+            continue
         if not item_spans(wanted, row["copy_item"]):
             failures.append(
                 ("copy-unresolved", f"row {name}: copy holds no `{row['copy_item']}`")

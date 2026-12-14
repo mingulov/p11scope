@@ -344,24 +344,35 @@ pub(crate) fn retire_shape(
     extra_causes: &[&str],
     extra_skips: &[&str],
 ) -> RetireShape {
-    let mut causes: Vec<&str> = evidence
+    // A non-string cause or skip reason is malformed evidence, never
+    // silently dropped: dropping it could classify a drifted report
+    // as the characterized retire window.
+    let mut causes: Vec<&str> = match evidence
         .get("gap_classes")
         .and_then(|classes| classes.get("observation"))
         .and_then(|observation| observation.get("causes"))
         .and_then(Value::as_array)
-        .map(|causes| causes.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+    {
+        Some(causes) => match causes.iter().map(Value::as_str).collect::<Option<Vec<_>>>() {
+            Some(causes) => causes,
+            None => return RetireShape::Other,
+        },
+        None => Vec::new(),
+    };
     causes.sort_unstable();
-    let mut skips: Vec<&str> = evidence
-        .get("skipped")
-        .and_then(Value::as_array)
-        .map(|skips| {
-            skips
+    let mut skips: Vec<&str> = match evidence.get("skipped").and_then(Value::as_array) {
+        Some(skips) => {
+            match skips
                 .iter()
-                .filter_map(|skip| skip.get("reason").and_then(Value::as_str))
-                .collect()
-        })
-        .unwrap_or_default();
+                .map(|skip| skip.get("reason").and_then(Value::as_str))
+                .collect::<Option<Vec<_>>>()
+            {
+                Some(skips) => skips,
+                None => return RetireShape::Other,
+            }
+        }
+        None => Vec::new(),
+    };
     skips.sort_unstable();
     let want = want_causes(extra_causes);
     let want_skips = want_skips(extra_skips);
@@ -476,7 +487,7 @@ fn check_evidence_inner(
     // cell's own named `extra_causes`/`extra_skips`. Attribution stays
     // withheld (tables reached through a getter-only manifest carry no
     // layout proof).
-    let mut causes: Vec<&str> = evidence
+    let causes_array = evidence
         .get("gap_classes")
         .and_then(|classes| classes.get("observation"))
         .and_then(|observation| observation.get("causes"))
@@ -486,10 +497,17 @@ fn check_evidence_inner(
                 "evidence-malformed",
                 "observation causes is not an array".into(),
             )
-        })?
+        })?;
+    let mut causes: Vec<&str> = causes_array
         .iter()
-        .filter_map(Value::as_str)
-        .collect();
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            malformed(
+                "evidence-malformed",
+                "an observation cause is not a string".into(),
+            )
+        })?;
     causes.sort_unstable();
     let want = want_causes(extra_causes);
     if causes != want {
@@ -519,13 +537,20 @@ fn check_evidence_inner(
             ),
         }));
     }
-    let mut skips: Vec<&str> = evidence
+    let skips_array = evidence
         .get("skipped")
         .and_then(Value::as_array)
-        .ok_or_else(|| malformed("evidence-malformed", "skipped is not an array".into()))?
+        .ok_or_else(|| malformed("evidence-malformed", "skipped is not an array".into()))?;
+    let mut skips: Vec<&str> = skips_array
         .iter()
-        .filter_map(|skip| skip.get("reason").and_then(Value::as_str))
-        .collect();
+        .map(|skip| skip.get("reason").and_then(Value::as_str))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            malformed(
+                "evidence-malformed",
+                "a skipped reason is not a string".into(),
+            )
+        })?;
     skips.sort_unstable();
     let want_skips = want_skips(extra_skips);
     if skips != want_skips {

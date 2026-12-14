@@ -729,6 +729,10 @@ fn privileged_getter_manifest_counts_a_dynamic_program_under_cgroup_exactly() ->
     // The program's proven exit leaves the table's cover with zero
     // mappers, so its retire loses nothing and files no R1 row
     // (v0.7.2 retire-window lane, audit H1b: the v0.7.1 expectation).
+    // When the retire files before the exit settles it instead opens
+    // exactly one vacuous counting-coverage window over the two
+    // dynamic slots, which `check_evidence_with_retire` accepts by
+    // name with counts exact.
     run_cell_with(
         "cgroup",
         &["C_GetFunctionList", "C_GetInterface"],

@@ -184,6 +184,21 @@ fn red_original_caller_evidence_rmw() {
             Reason::NoAtomicOp,
         ],
     );
+    // Relabelling the re-pinned access as a declaration does not help.
+    let mut table = repin(&files, &load_table());
+    table
+        .pins
+        .iter_mut()
+        .find(|row| row.map == "CALLER_EVIDENCE" && row.func == "bump_evidence")
+        .expect("bump_evidence pin")
+        .kind = Kind::Decl;
+    let refusals = check(&files, &table);
+    assert_eq!(
+        reasons(&refusals),
+        [Reason::BadDecl],
+        "{}",
+        render(&refusals)
+    );
 }
 
 /// The same bug on every other atomic counter site: one mutant per map
@@ -364,6 +379,22 @@ fn red_statement_moved_to_another_fn() {
 }
 
 #[test]
+fn red_statement_moved_to_another_file() {
+    // Same map, fn name, unit and text, in another file: main.rs also has
+    // a `bump_evidence`. The pin names its file, so the move is refused.
+    let stmt = "    if let Some(value) = CALLER_EVIDENCE.get_ptr_mut(kind.counter_index()) {\n        // Atomic: uprobes are preemptible, so a plain load/store increment\n        // loses a preempting program's increment on this CPU.\n        counter_add(value, 1);\n    }\n";
+    let mut files = mutate("inventory_callers.rs", stmt, "");
+    let key = format!("{SRC_PREFIX}main.rs");
+    let main = files.get_mut(&key).expect("main.rs in scope");
+    let anchor = "fn bump_evidence(index: u32) {\n";
+    assert_eq!(main.matches(anchor).count(), 1);
+    *main = main.replacen(anchor, &format!("{anchor}{stmt}"), 1);
+    let refusals = check(&files, &load_table());
+    assert_eq!(reasons(&refusals), DRIFT, "{}", render(&refusals));
+    assert_eq!(refusals[0].file, "main.rs");
+}
+
+#[test]
 fn red_new_mention() {
     let files = mutate(
         "main.rs",
@@ -430,6 +461,12 @@ fn red_stale_row() {
     row.func = "gone".into();
     table.pins.push(row);
     assert_eq!(reasons(&check(&files, &table)), [Reason::StalePin]);
+    // A map row whose static is gone.
+    let mut table = load_table();
+    let mut map = table.maps[0].clone();
+    map.name = "GONE".into();
+    table.maps.push(map);
+    assert_eq!(reasons(&check(&files, &table)), [Reason::StaleMap]);
 }
 
 #[test]
@@ -561,6 +598,13 @@ fn red_op_shadowed_by_a_second_definition() {
         "fn counter_add(cell: *mut u64, delta: u64) {\n    let _ = (cell, delta);\n}\n\n#[uprobe]\npub fn p11_usage_entry_lp64",
     );
     assert_eq!(reasons(&check(&files, &load_table())), [Reason::OpChanged]);
+    // The same after the pinned definition, in the pinned file.
+    let files = mutate(
+        "main.rs",
+        "#[cfg(all(feature = \"counter-broad\", not(feature = \"counter-counts\")))]\n#[inline(always)]\nfn counter_max(",
+        "fn counter_add(cell: *mut u64, delta: u64) {\n    let _ = (cell, delta);\n}\n\n#[cfg(all(feature = \"counter-broad\", not(feature = \"counter-counts\")))]\n#[inline(always)]\nfn counter_max(",
+    );
+    assert_eq!(reasons(&check(&files, &load_table())), [Reason::OpChanged]);
 }
 
 #[test]
@@ -600,6 +644,21 @@ fn red_unknown_map_and_other_class() {
         "#[map]\nstatic NEW_COUNTS: PerCpuArray<u64> = PerCpuArray::with_max_entries(1, 0);\n\n#[uprobe]\npub fn p11_usage_entry_lp64",
     );
     assert_eq!(reasons(&check(&files, &load_table())), [Reason::UnknownMap]);
+    // Classed `other` with no access at all: the per-CPU type alone refuses.
+    let mut table = load_table();
+    table.maps.push(MapRow {
+        name: "NEW_COUNTS".into(),
+        file: "inventory.rs".into(),
+        class: Class::Other,
+        plain_fields: Vec::new(),
+    });
+    let refusals = check(&files, &table);
+    assert_eq!(
+        reasons(&refusals),
+        [Reason::ClassViolation],
+        "{}",
+        render(&refusals)
+    );
     let files = mutate(
         "inventory.rs",
         "fn mark_usage(endpoint: u32) -> bool {\n",
@@ -642,6 +701,13 @@ fn red_import_rename() {
         "main.rs",
         "use counter_bank_proof::RV_COUNTS;",
         "use counter_bank_proof::RV_COUNTS as RV;",
+    );
+    assert_red(&files, DRIFT, &[Reason::BadImport]);
+    // The local name stays RV_COUNTS but now binds another static.
+    let files = mutate(
+        "main.rs",
+        "use counter_bank_proof::RV_COUNTS;",
+        "use counter_bank_proof::RV_SPARE as RV_COUNTS;",
     );
     assert_red(&files, DRIFT, &[Reason::BadImport]);
 }

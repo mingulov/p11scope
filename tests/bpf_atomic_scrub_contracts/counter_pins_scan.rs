@@ -227,14 +227,11 @@ pub(crate) fn scan_file(
         op_defs: Vec::new(),
         refusals: vec![refusal(Reason::ParseError, file, line, "", "", err)],
     };
-    let tokens: TokenStream = match text.parse() {
-        Ok(tokens) => tokens,
-        Err(err) => return parse_error(err.span().start().line, err.to_string()),
-    };
     let parsed = match syn::parse_file(text) {
         Ok(parsed) => parsed,
         Err(err) => return parse_error(err.span().start().line, err.to_string()),
     };
+    let tokens: TokenStream = text.parse().expect("syn parsed the same text");
     let mut nodes = Nodes::default();
     nodes.visit_file(&parsed);
     let trees: Vec<TokenTree> = tokens.into_iter().collect();

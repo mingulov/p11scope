@@ -399,6 +399,18 @@ fn green_comments_and_strings_are_not_mentions() {
 }
 
 #[test]
+fn green_counted_prefix_is_not_a_mention() {
+    // Exact ident equality: a longer ident with a counted prefix is a
+    // different map/cell, never a mention of the counted one.
+    let text = "fn f() {\n    let _ = INFO_EVIDENCE_INSERT_FAILURES;\n    let _ = INVENTORY_INFO_BYTES;\n    let _ = DISCOVERY_BYTES;\n}\n";
+    let refusals = scan(&[(ROGUE, text)]);
+    assert!(
+        refusals.is_empty(),
+        "prefix is not the ident: {refusals:#?}"
+    );
+}
+
+#[test]
 fn green_allowlisted_file_mentions() {
     let refusals = scan(&[(INFO_RS, "fn f() { let _ = INFO_START; }\n")]);
     assert!(refusals.is_empty(), "allowlisted file: {refusals:#?}");
@@ -458,6 +470,14 @@ fn red_cfg_attr_in_helper_refused() {
         "fn reserve_discovery() {\n    #[cfg_attr(any(), allow(dead_code))]\n    let x = 1;\n}\n";
     let refusals = scan(&[(MAIN_RS, text)]);
     assert_one(&refusals, RULE_CFG, "#[cfg_attr] in reserve_discovery");
+}
+
+#[test]
+fn red_inner_cfg_in_helper_refused() {
+    // Inner attributes (`#![cfg]`) delete the rest of the block too.
+    let text = "fn stash_info_counted() {\n    #![cfg(any())]\n    bump_info_evidence(INFO_EVIDENCE_INSERT_FAILURES);\n}\n";
+    let refusals = scan(&[(INFO_RS, text)]);
+    assert_one(&refusals, RULE_CFG, "#[cfg] in stash_info_counted");
 }
 
 #[test]

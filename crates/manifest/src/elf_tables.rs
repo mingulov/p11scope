@@ -5,12 +5,74 @@
 //! symbol/entry file-offset queries. [`crate::elf`] re-exports the
 //! public surface so callers keep their paths.
 use crate::elf::{
-    ElfHeaderLayout, ElfSnapshot, MAX_PROGRAM_TABLE_BYTES, MAX_SECTION_TABLE_BYTES,
-    RawScanElfFacts, elf_header_layout, file_offset, parse, raw_scan_facts_from_bytes_with_names,
+    ElfSnapshot, MAX_PROGRAM_TABLE_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts, file_offset,
+    parse, raw_scan_facts_from_bytes_with_names,
 };
 use crate::io_capped::loop_read_capped_at;
 use object::Object as _;
 use object::elf;
+
+/// One ELF header's field layout: the header size, the section-table
+/// offset, the program/section entry-size and count offsets, the
+/// section-header size, and section 0's count-carrier offsets. Shared
+/// by the bounds gate and the section-0 locator so the two cannot
+/// drift.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ElfHeaderLayout {
+    pub(crate) ehdr: usize,
+    pub(crate) o_phoff: usize,
+    pub(crate) o_shoff: usize,
+    pub(crate) o_phentsize: usize,
+    pub(crate) o_phnum: usize,
+    pub(crate) o_shentsize: usize,
+    pub(crate) o_shnum: usize,
+    pub(crate) o_shstrndx: usize,
+    pub(crate) phdr: usize,
+    pub(crate) shdr: usize,
+    pub(crate) o_info: usize,
+    pub(crate) o_size: usize,
+    pub(crate) w_size: usize,
+}
+
+const ELF_LAYOUT64: ElfHeaderLayout = ElfHeaderLayout {
+    ehdr: 64,
+    o_phoff: 32,
+    o_shoff: 40,
+    o_phentsize: 54,
+    o_phnum: 56,
+    o_shentsize: 58,
+    o_shnum: 60,
+    o_shstrndx: 62,
+    phdr: 56,
+    shdr: 64,
+    o_info: 44,
+    o_size: 32,
+    w_size: 8,
+};
+
+const ELF_LAYOUT32: ElfHeaderLayout = ElfHeaderLayout {
+    ehdr: 52,
+    o_phoff: 28,
+    o_shoff: 32,
+    o_phentsize: 42,
+    o_phnum: 44,
+    o_shentsize: 46,
+    o_shnum: 48,
+    o_shstrndx: 50,
+    phdr: 32,
+    shdr: 40,
+    o_info: 28,
+    o_size: 20,
+    w_size: 4,
+};
+
+pub(crate) fn elf_header_layout(class: u8) -> Option<ElfHeaderLayout> {
+    match class {
+        1 => Some(ELF_LAYOUT32),
+        2 => Some(ELF_LAYOUT64),
+        _ => None,
+    }
+}
 
 /// Header-table and dynamic-span sizes one ELF parse will walk, read
 /// from the ELF header (plus section 0 for extended counts, plus the
@@ -861,7 +923,7 @@ pub fn entry_file_offset(file: &std::fs::File) -> Result<Option<u64>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elf::raw_scan_facts_from_ranged;
+    use crate::elf_rawscan::raw_scan_facts_from_ranged;
 
     /// The raw-scan mirror proof: at every truncation point of two
     /// real binaries, the ranged mirror either equals the contiguous

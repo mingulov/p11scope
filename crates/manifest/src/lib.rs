@@ -6,8 +6,17 @@
 
 #[cfg(feature = "identify")]
 pub mod elf;
+#[cfg(feature = "identify")]
 pub(crate) mod elf_agreement;
+#[cfg(feature = "identify")]
+pub(crate) mod elf_exports;
+#[cfg(feature = "identify")]
 pub(crate) mod elf_hash;
+#[cfg(feature = "identify")]
+pub(crate) mod elf_rawscan;
+#[cfg(feature = "identify")]
+pub(crate) mod elf_snapshot;
+#[cfg(feature = "identify")]
 pub(crate) mod elf_tables;
 pub mod identity;
 pub mod io_capped;

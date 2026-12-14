@@ -1563,6 +1563,12 @@ class TransientVerdictTests(unittest.TestCase):
                 attempts=6, confirmed=4, partial=1, unavailable=1),
             "partial-zero": records_for(attempts=6, confirmed=5,
                                         partial=0, unavailable=1),
+            # Isolates the partial>=1 clause alone: every other
+            # clause passes (state partial, sum adds up, no
+            # unavailable attempt, accept shape exact).
+            "partial-zero-only": records_for(pause="partial",
+                                             attempts=6, confirmed=6,
+                                             partial=0, unavailable=0),
         }
         for name, records in cases.items():
             with self.subTest(case=name):

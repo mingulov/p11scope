@@ -35618,6 +35618,10 @@ const LICENSE_MANIFESTS: &[(&str, &str)] = &[
     ("crates/ebpf-common/Cargo.toml", "GPL-2.0-or-later"),
     ("crates/ebpf/Cargo.toml", "GPL-2.0-only"),
     ("crates/manifest/Cargo.toml", "GPL-3.0-or-later"),
+    (
+        "crates/shared/scopekit-identity/Cargo.toml",
+        "GPL-3.0-or-later",
+    ),
 ];
 
 fn license_expected_header(path: &str) -> Option<&'static str> {

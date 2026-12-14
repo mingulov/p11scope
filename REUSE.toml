@@ -54,6 +54,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = [
+    "crates/shared/scopekit-identity/tests/fragments/key_is_identity_makedev.txt",
     "scripts/matrix/fork-expected.txt",
     "spike/expected.txt",
     "src/discovery/view_ids/callers.tsv",

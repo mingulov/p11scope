@@ -919,6 +919,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scopekit-identity"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "p11scope-manifest",
+]
+
+[[package]]
 name = "scopekit-procfs"
 version = "0.0.0"
 dependencies = [

@@ -278,6 +278,7 @@ RUN = [
     ("test_s1_throughput_compare.py", []),
     ("test_scan_only_layout_oracle.py", []),
     ("test_schema_json.py", []),
+    ("test_scopekit_identity_scan_boundary.py", []),
     ("test_seccomp_profile.py", []),
     ("test_skip_reason_vocabulary.py", []),
     ("test_splitsources.py", []),

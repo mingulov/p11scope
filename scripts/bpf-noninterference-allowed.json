@@ -1595,79 +1595,79 @@
       "changed": {
         "p11scope-ebpf": {
           "added": {},
+          "removed": [],
           "deltas": {
             ".debug_abbrev": -11,
             ".debug_line": 32
-          },
-          "removed": []
+          }
         },
         "p11scope-ebpf-inventory": {
           "added": {},
+          "removed": [],
           "deltas": {
-            ".BTF": 1132,
-            ".BTF.ext": 6736,
-            ".debug_abbrev": 172,
-            ".debug_addr": 1984,
-            ".debug_frame": 96,
-            ".debug_info": 22914,
-            ".debug_line": 4422,
-            ".debug_line_str": 134,
-            ".debug_loclists": 10429,
-            ".debug_rnglists": 1853,
-            ".debug_str": 9897,
-            ".debug_str_offsets": 676,
-            ".rel.BTF": 64,
-            ".rel.BTF.ext": 6768,
-            ".rel.debug_addr": 3968,
-            ".rel.debug_frame": 128,
-            ".rel.debug_info": 5984,
-            ".rel.debug_line": 176,
-            ".rel.debug_str_offsets": 2704,
-            ".rel.text": 160,
-            ".reluprobe": 480,
-            ".reluretprobe": 368,
             ".strtab": 166,
-            ".symtab": 192,
             ".text": 1992,
-            "maps": 112,
+            ".rel.text": 160,
             "uprobe": 3360,
-            "uretprobe": 9480
-          },
-          "removed": []
+            ".reluprobe": 480,
+            "uretprobe": 9480,
+            ".reluretprobe": 368,
+            "maps": 112,
+            ".debug_loclists": 10429,
+            ".debug_abbrev": 172,
+            ".debug_info": 22914,
+            ".rel.debug_info": 5984,
+            ".debug_rnglists": 1853,
+            ".debug_str_offsets": 676,
+            ".rel.debug_str_offsets": 2704,
+            ".debug_str": 9897,
+            ".debug_addr": 1984,
+            ".rel.debug_addr": 3968,
+            ".BTF": 1132,
+            ".rel.BTF": 64,
+            ".BTF.ext": 6736,
+            ".rel.BTF.ext": 6768,
+            ".debug_frame": 96,
+            ".rel.debug_frame": 128,
+            ".debug_line": 4422,
+            ".rel.debug_line": 176,
+            ".debug_line_str": 134,
+            ".symtab": 192
+          }
         },
         "p11scope-ebpf-inventory-callers": {
           "added": {},
+          "removed": [],
           "deltas": {
-            ".BTF": 1132,
-            ".BTF.ext": 8336,
-            ".debug_abbrev": 132,
-            ".debug_addr": 2480,
-            ".debug_frame": 96,
-            ".debug_info": 27338,
-            ".debug_line": 5754,
-            ".debug_line_str": 134,
-            ".debug_loclists": 13324,
-            ".debug_rnglists": 2526,
-            ".debug_str": 9683,
-            ".debug_str_offsets": 628,
-            ".rel.BTF": 64,
-            ".rel.BTF.ext": 8368,
-            ".rel.debug_addr": 4960,
-            ".rel.debug_frame": 128,
-            ".rel.debug_info": 7168,
-            ".rel.debug_line": 176,
-            ".rel.debug_str_offsets": 2512,
-            ".rel.text": 160,
-            ".reluprobe": 768,
-            ".reluretprobe": 400,
             ".strtab": 166,
-            ".symtab": 192,
             ".text": 1992,
-            "maps": 112,
+            ".rel.text": 160,
             "uprobe": 5792,
-            "uretprobe": 10456
-          },
-          "removed": []
+            ".reluprobe": 768,
+            "uretprobe": 10456,
+            ".reluretprobe": 400,
+            "maps": 112,
+            ".debug_loclists": 13324,
+            ".debug_abbrev": 132,
+            ".debug_info": 27338,
+            ".rel.debug_info": 7168,
+            ".debug_rnglists": 2526,
+            ".debug_str_offsets": 628,
+            ".rel.debug_str_offsets": 2512,
+            ".debug_str": 9683,
+            ".debug_addr": 2480,
+            ".rel.debug_addr": 4960,
+            ".BTF": 1132,
+            ".rel.BTF": 64,
+            ".BTF.ext": 8336,
+            ".rel.BTF.ext": 8368,
+            ".debug_frame": 96,
+            ".rel.debug_frame": 128,
+            ".debug_line": 5754,
+            ".rel.debug_line": 176,
+            ".debug_line_str": 134,
+            ".symtab": 192
+          }
         }
       },
       "identical": [],
@@ -1679,7 +1679,6 @@
       "candidate_revision": "v0.8.0 integration batch 6g (measured at 3f92ca391b3b06f3da39db437108ef912c458aba; later integrator commits touch privileged-test pins, test fixtures and docs only, none a BPF input; the record pins the run-independent diff shape; DWARF string sizes confirmed from CI output)",
       "changed": {
         "p11scope-ebpf": {
-          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1176,
@@ -1707,10 +1706,10 @@
             "maps": 56,
             "uprobe": 592
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 6864,
@@ -1741,10 +1740,10 @@
             "uprobe": 3488,
             "uretprobe": 9480
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 8480,
@@ -1775,6 +1774,7 @@
             "uprobe": 5920,
             "uretprobe": 10456
           },
+          "added": {},
           "removed": []
         }
       },
@@ -1787,7 +1787,6 @@
       "candidate_revision": "v0.7.2 c15 candidate (measured in CI run 46478073968 bpf-noninterference at 5ac8b89594253cdfa8157a9bf51d8b7a2c6f912f; the record pins the run-independent diff shape)",
       "changed": {
         "p11scope-ebpf": {
-          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1224,
@@ -1815,10 +1814,10 @@
             "maps": 56,
             "uprobe": 680
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 5968,
@@ -1849,10 +1848,10 @@
             "uprobe": 2288,
             "uretprobe": 9536
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 7456,
@@ -1883,6 +1882,7 @@
             "uprobe": 4592,
             "uretprobe": 10416
           },
+          "added": {},
           "removed": []
         }
       },
@@ -1895,7 +1895,6 @@
       "candidate_revision": "v0.7.3 dependency-advisory repin (measured in CI run 47898912589 bpf-noninterference at 6b1843ea71e61fedb735f74e5a39578da521fe81; the record pins the run-independent diff shape)",
       "changed": {
         "p11scope-ebpf": {
-          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1224,
@@ -1923,10 +1922,10 @@
             "maps": 56,
             "uprobe": 680
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 5968,
@@ -1957,10 +1956,10 @@
             "uprobe": 2288,
             "uretprobe": 9536
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 7456,
@@ -1991,6 +1990,7 @@
             "uprobe": 4592,
             "uretprobe": 10416
           },
+          "added": {},
           "removed": []
         }
       },
@@ -2003,7 +2003,6 @@
       "candidate_revision": "v0.8.1 urgent-BPF-counts lane (BPF inputs measured at dbbc50356b9da73ebe89791ded33689313a72965; the transition was amended record-only into the lane tip; the record pins the run-independent diff shape)",
       "changed": {
         "p11scope-ebpf": {
-          "added": {},
           "deltas": {
             ".BTF": 345,
             ".BTF.ext": 1240,
@@ -2032,10 +2031,10 @@
             "maps": 56,
             "uprobe": 680
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 5184,
@@ -2066,10 +2065,10 @@
             "uprobe": 1536,
             "uretprobe": 9400
           },
+          "added": {},
           "removed": []
         },
         "p11scope-ebpf-inventory-callers": {
-          "added": {},
           "deltas": {
             ".BTF": 1169,
             ".BTF.ext": 6800,
@@ -2101,6 +2100,7 @@
             "uprobe": 3744,
             "uretprobe": 10280
           },
+          "added": {},
           "removed": []
         }
       },

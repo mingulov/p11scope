@@ -39,6 +39,32 @@ fn red_raw_insert_outside_helper() {
 }
 
 #[test]
+fn red_raw_helper_call_refused() {
+    let bad = census_violations(
+        "fn rogue() { unsafe { helpers::bpf_map_update_elem(&INFO_START, &key, &row, 0); } }",
+    );
+    assert_eq!(bad.len(), 1, "one refusal: {bad:#?}");
+    assert!(
+        bad[0].contains("raw helper bpf_map_update_elem"),
+        "says what: {bad:#?}"
+    );
+}
+
+#[test]
+fn red_raw_helper_use_alias_refused() {
+    // A `use ... as` binding would let the call dodge the path
+    // rule, so the import itself refuses.
+    let bad = census_violations(
+        "use aya_ebpf::helpers::bpf_ringbuf_reserve as reserve_any;\nfn rogue() { let _ = reserve_any; }",
+    );
+    assert_eq!(bad.len(), 1, "one refusal: {bad:#?}");
+    assert!(
+        bad[0].contains("use of raw helper bpf_ringbuf_reserve"),
+        "says what: {bad:#?}"
+    );
+}
+
+#[test]
 fn red_aliased_map_refused() {
     // The allowlist names (function, map, method, args): an alias
     // receiver matches no row, so the op refuses even in the

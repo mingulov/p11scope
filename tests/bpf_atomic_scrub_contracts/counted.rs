@@ -80,6 +80,15 @@ const BUMP_CALLS: [&str; 3] = ["bump_info_evidence", "bump_produced", "bump_usag
 /// sink (covered by the atomicity checker, not here).
 const RAW_METHODS: [&str; 3] = ["insert", "remove", "reserve"];
 
+/// The raw BPF helpers the method forms lower to. A direct call or
+/// function-pointer mention in the counted files would bypass the
+/// construction, so it is refused anywhere in scope.
+const RAW_HELPERS: [&str; 3] = [
+    "bpf_map_update_elem",
+    "bpf_map_delete_elem",
+    "bpf_ringbuf_reserve",
+];
+
 /// One censused occurrence, in source order.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OccKind {
@@ -380,6 +389,42 @@ impl<'ast> syn::visit::Visit<'ast> for VoiceVisitor<'_> {
             .violations
             .push(format!("{}: macro in counted scope", self.0.func));
     }
+    fn visit_path(&mut self, node: &'ast syn::Path) {
+        if let Some(last) = node.segments.last()
+            && RAW_HELPERS.contains(&last.ident.to_string().as_str())
+        {
+            self.0.violations.push(format!(
+                "{}: raw helper {} in counted scope",
+                self.0.func, last.ident
+            ));
+        }
+        syn::visit::visit_path(self, node);
+    }
+}
+
+/// A `use` that names a raw helper (including an alias) would let a
+/// later call dodge the path rule, so it refuses too.
+fn raw_helper_in_use(tree: &syn::UseTree) -> Option<String> {
+    match tree {
+        syn::UseTree::Path(path) => {
+            let text = path.ident.to_string();
+            if RAW_HELPERS.contains(&text.as_str()) {
+                Some(text)
+            } else {
+                raw_helper_in_use(&path.tree)
+            }
+        }
+        syn::UseTree::Name(name) => {
+            let text = name.ident.to_string();
+            RAW_HELPERS.contains(&text.as_str()).then_some(text)
+        }
+        syn::UseTree::Rename(rename) => {
+            let text = rename.ident.to_string();
+            RAW_HELPERS.contains(&text.as_str()).then_some(text)
+        }
+        syn::UseTree::Glob(_) => None,
+        syn::UseTree::Group(group) => group.items.iter().find_map(raw_helper_in_use),
+    }
 }
 
 /// The per-function occurrence census of one file: every `fn`,
@@ -480,9 +525,14 @@ pub(crate) fn census_file(
                         }
                     }
                 }
+                Item::Use(use_) => {
+                    if let Some(name) = raw_helper_in_use(&use_.tree) {
+                        violations
+                            .push(format!("{file}: use of raw helper {name} in counted scope"));
+                    }
+                }
                 Item::Static(_)
                 | Item::Const(_)
-                | Item::Use(_)
                 | Item::Type(_)
                 | Item::Struct(_)
                 | Item::Enum(_)

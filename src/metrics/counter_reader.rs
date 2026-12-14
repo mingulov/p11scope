@@ -502,6 +502,39 @@ struct BankedSource<'a> {
     objects: &'a crate::discovery::identity::PinnedObjects,
 }
 
+/// The single bank-fault policy: which sticky `COUNTER_BANK_FAULT` bits
+/// fail a read. A quarantined or misrouted bank fails outright. On a
+/// healthy route only the route bit or an unknown bit fails: the RV bit
+/// is an RV-table lower bound (reported via `rv_exhausted` while the
+/// endpoint counts stay exact), and the retired start/scope bits are
+/// ignored (the bridges count those losses per item instead of latching
+/// them). Production and scripted sources both call this; no second
+/// policy copy may decide routing.
+pub(super) fn bank_fault_issue(
+    status: crate::attach::counter_banks::BankReadStatus,
+    bits: u64,
+) -> Option<CounterIssue> {
+    use crate::attach::counter_banks::{
+        BANK_ROUTE_FAULT, BANK_RV_FAULT, BANK_SCOPE_FAULT, BANK_START_FAULT, BankReadStatus,
+    };
+    match status {
+        BankReadStatus::Quarantined => Some(CounterIssue::BankQuarantined),
+        BankReadStatus::Routing => Some(CounterIssue::BankRouting),
+        BankReadStatus::Healthy => {
+            // Bit 1 (`BANK_START_FAULT`) is retired like bit 3: the bank
+            // programs never set either — a START refusal or a scope loss
+            // counts per-item evidence instead — so the reader ignores
+            // both like the RV-only bit.
+            let ignored = BANK_RV_FAULT | BANK_START_FAULT | BANK_SCOPE_FAULT;
+            if bits & BANK_ROUTE_FAULT != 0 || bits & !ignored != 0 {
+                Some(CounterIssue::BankRouting)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 impl CounterSource for BankedSource<'_> {
     fn mode(&self) -> CounterMode {
         self.native.mode
@@ -515,9 +548,6 @@ impl CounterSource for BankedSource<'_> {
         Some(self.view.snapshot())
     }
     fn routing(&self) -> Result<Option<CounterIssue>, ReadStage> {
-        use crate::attach::counter_banks::{
-            BANK_ROUTE_FAULT, BANK_RV_FAULT, BANK_SCOPE_FAULT, BANK_START_FAULT, BankReadStatus,
-        };
         let status = self
             .view
             .routing(self.ebpf, self.plan, self.objects)
@@ -527,21 +557,7 @@ impl CounterSource for BankedSource<'_> {
         let values = self.fault.get(&0, 0).map_err(|_| ReadStage::Health)?;
         self.native.cpu_count(values.len(), ReadStage::Health)?;
         let bits = values.iter().fold(0u64, |bits, &value| bits | value);
-        let fatal = BANK_ROUTE_FAULT | BANK_START_FAULT;
-        // Bit 3 (`BANK_SCOPE_FAULT`) is retired: the bank programs never
-        // set it — a scope loss counts an unmatched return instead — so
-        // the reader ignores it like the RV-only bit.
-        let ignored = BANK_RV_FAULT | BANK_SCOPE_FAULT;
-        Ok(match status {
-            BankReadStatus::Quarantined => Some(CounterIssue::BankQuarantined),
-            BankReadStatus::Routing => Some(CounterIssue::BankRouting),
-            BankReadStatus::Healthy if bits & fatal != 0 => Some(CounterIssue::BankRouting),
-            // An RV-only fault keeps endpoint counts exact; the RV table is a
-            // lower bound reported via `rv_exhausted`, and existing keys keep
-            // counting.
-            BankReadStatus::Healthy if bits & !ignored == 0 => None,
-            BankReadStatus::Healthy => Some(CounterIssue::BankRouting),
-        })
+        Ok(bank_fault_issue(status, bits))
     }
     fn rv_exhausted(&self) -> Result<bool, ReadStage> {
         use crate::attach::counter_banks::BANK_RV_FAULT;
@@ -1134,19 +1150,16 @@ mod tests {
             self.published.as_ref()
         }
         fn routing(&self) -> Result<Option<CounterIssue>, ReadStage> {
-            use crate::attach::counter_banks::{
-                BANK_ROUTE_FAULT, BANK_RV_FAULT, BANK_SCOPE_FAULT, BANK_START_FAULT,
-            };
-            if self.fault_bits & (BANK_ROUTE_FAULT | BANK_START_FAULT) != 0 {
-                return Ok(Some(CounterIssue::BankRouting));
+            // The scripted override applies only with zero fault bits; any
+            // nonzero bits run the single production policy, so scripted
+            // and production routing cannot disagree.
+            if self.fault_bits == 0 {
+                return Ok(self.routing);
             }
-            // A nonzero retired scope bit is ignored like the RV-only
-            // bit; zero bits defer to the scripted routing, as before.
-            let ignored = BANK_RV_FAULT | BANK_SCOPE_FAULT;
-            if self.fault_bits != 0 && self.fault_bits & !ignored == 0 {
-                return Ok(None);
-            }
-            Ok(self.routing)
+            Ok(super::bank_fault_issue(
+                crate::attach::counter_banks::BankReadStatus::Healthy,
+                self.fault_bits,
+            ))
         }
         fn rv_exhausted(&self) -> Result<bool, ReadStage> {
             use crate::attach::counter_banks::BANK_RV_FAULT;
@@ -4148,46 +4161,111 @@ mod tests {
     }
 
     #[test]
+    fn bank_fault_issue_matches_the_fault_bit_table() {
+        use crate::attach::counter_banks::{
+            BANK_ROUTE_FAULT, BANK_RV_FAULT, BANK_SCOPE_FAULT, BANK_START_FAULT, BankReadStatus,
+        };
+        // The ABI bit values the table below pins by literal position.
+        assert_eq!(
+            (
+                BANK_ROUTE_FAULT,
+                BANK_START_FAULT,
+                BANK_RV_FAULT,
+                BANK_SCOPE_FAULT
+            ),
+            (1, 2, 4, 8)
+        );
+        // Literal nibble rule: only bit 0 fails on a healthy route; bits
+        // 1-3 are the retired start bit, the RV lower bound and the
+        // retired scope bit. Any higher bit is an ABI mismatch and fails.
+        let healthy = |bits: u64| {
+            if bits & 1 != 0 || bits & !0xF != 0 {
+                Some(CounterIssue::BankRouting)
+            } else {
+                None
+            }
+        };
+        for (name, status) in [
+            ("healthy", BankReadStatus::Healthy),
+            ("routing", BankReadStatus::Routing),
+            ("quarantined", BankReadStatus::Quarantined),
+        ] {
+            for bits in 0..16u64 {
+                let expected = match status {
+                    BankReadStatus::Healthy => healthy(bits),
+                    BankReadStatus::Routing => Some(CounterIssue::BankRouting),
+                    BankReadStatus::Quarantined => Some(CounterIssue::BankQuarantined),
+                };
+                assert_eq!(
+                    super::bank_fault_issue(status, bits),
+                    expected,
+                    "{name} bits {bits:#x}"
+                );
+            }
+            for bits in [1u64 << 4, 1u64 << 63] {
+                let expected = match status {
+                    BankReadStatus::Healthy => Some(CounterIssue::BankRouting),
+                    BankReadStatus::Routing => Some(CounterIssue::BankRouting),
+                    BankReadStatus::Quarantined => Some(CounterIssue::BankQuarantined),
+                };
+                assert_eq!(
+                    super::bank_fault_issue(status, bits),
+                    expected,
+                    "{name} bits {bits:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scripted_routing_delegates_nonzero_bits_to_the_fault_table() {
+        use crate::attach::counter_banks::BANK_START_FAULT;
+        // Same table through the scripted source: every nonzero bit
+        // combination runs the production policy.
+        for bits in 0..16u64 {
+            let mut source = Scripted::sample(CounterMode::Counts, false);
+            source.fault_bits = bits;
+            let expected = if bits & 1 != 0 || bits & !0xF != 0 {
+                Some(CounterIssue::BankRouting)
+            } else {
+                None
+            };
+            assert_eq!(
+                source.routing().unwrap(),
+                expected,
+                "scripted bits {bits:#x}"
+            );
+        }
+        for bits in [1u64 << 4, 1u64 << 63] {
+            let mut source = Scripted::sample(CounterMode::Counts, false);
+            source.fault_bits = bits;
+            assert_eq!(
+                source.routing().unwrap(),
+                Some(CounterIssue::BankRouting),
+                "scripted bits {bits:#x}"
+            );
+        }
+        // The scripted override applies only with zero fault bits: a
+        // nonzero retired bit overrules a scripted routing failure.
+        let mut source = Scripted::sample(CounterMode::Counts, false);
+        source.routing = Some(CounterIssue::BankRouting);
+        assert_eq!(source.routing().unwrap(), Some(CounterIssue::BankRouting));
+        source.fault_bits = BANK_START_FAULT;
+        assert_eq!(
+            source.routing().unwrap(),
+            None,
+            "a retired START bit keeps the rows despite the override"
+        );
+    }
+
+    #[test]
     fn counter_fatal_faults_route_bank_routing_with_rv_bit_only_exhaustion() {
         use crate::attach::counter_banks::{
             BANK_ROUTE_FAULT, BANK_RV_FAULT, BANK_SCOPE_FAULT, BANK_START_FAULT,
         };
-        // Twin of the RV lower-bound cell: each fatal bit (route/start)
-        // fails the read with `BankRouting`, alone and with the RV bit set,
-        // while `rv_exhausted` is true only when the RV bit is set.
-        for (name, fatal) in [("route", BANK_ROUTE_FAULT), ("start", BANK_START_FAULT)] {
-            for rv in [0, BANK_RV_FAULT] {
-                let (_dir, history, snapshot, pool) =
-                    crate::attach::counter_banks::tests::growth_snapshot_fixture(false);
-                assert_eq!(snapshot.original_indices(), [0, 2]);
-                let mut source = Scripted::sample(CounterMode::Counts, false);
-                let last_stats = source.stats.remove(&1).unwrap();
-                source.stats.insert(2, last_stats);
-                source.rvs.push((key(2, 0x1_0000_0204), [1, 0]));
-                source.fault_bits = fatal | rv;
-                source.published = Some(snapshot);
-                let limits = CounterLimits {
-                    rows: 3,
-                    rv_keys: 12,
-                };
-                let generation = NonZeroU64::new(41).unwrap();
-                assert_eq!(
-                    source.rv_exhausted().unwrap(),
-                    rv != 0,
-                    "{name} fatal with rv bit {rv:#x} reports exhaustion only for the RV bit"
-                );
-                let read =
-                    acquire(&source, generation, &history, limits, &pool.reserver()).unwrap();
-                assert!(
-                    matches!(read.view().rows, Err(CounterIssue::BankRouting)),
-                    "{name} fatal with rv bit {rv:#x} must fail routing: {:?}",
-                    read.view().rows.as_ref().map(|rows| rows.len())
-                );
-            }
-        }
-        // The retired scope bit is ignored, alone and with the RV bit
-        // set: the bank programs never set it (a scope loss counts an
-        // unmatched return instead), so the reader keeps the counts.
+        // Twin of the RV lower-bound cell: the route bit fails the read
+        // with `BankRouting`, alone and with the RV bit set, while
+        // `rv_exhausted` is true only when the RV bit is set.
         for rv in [0, BANK_RV_FAULT] {
             let (_dir, history, snapshot, pool) =
                 crate::attach::counter_banks::tests::growth_snapshot_fixture(false);
@@ -4196,29 +4274,63 @@ mod tests {
             let last_stats = source.stats.remove(&1).unwrap();
             source.stats.insert(2, last_stats);
             source.rvs.push((key(2, 0x1_0000_0204), [1, 0]));
-            source.fault_bits = BANK_SCOPE_FAULT | rv;
+            source.fault_bits = BANK_ROUTE_FAULT | rv;
             source.published = Some(snapshot);
-            assert_eq!(
-                source.routing().unwrap(),
-                None,
-                "retired scope bit with rv bit {rv:#x} must not fail routing"
-            );
-            assert_eq!(
-                source.rv_exhausted().unwrap(),
-                rv != 0,
-                "retired scope bit with rv bit {rv:#x} reports exhaustion only for the RV bit"
-            );
             let limits = CounterLimits {
                 rows: 3,
                 rv_keys: 12,
             };
             let generation = NonZeroU64::new(41).unwrap();
+            assert_eq!(
+                source.rv_exhausted().unwrap(),
+                rv != 0,
+                "route fatal with rv bit {rv:#x} reports exhaustion only for the RV bit"
+            );
             let read = acquire(&source, generation, &history, limits, &pool.reserver()).unwrap();
             assert!(
-                read.view().rows.is_ok(),
-                "retired scope bit with rv bit {rv:#x} must keep the rows: {:?}",
+                matches!(read.view().rows, Err(CounterIssue::BankRouting)),
+                "route fatal with rv bit {rv:#x} must fail routing: {:?}",
                 read.view().rows.as_ref().map(|rows| rows.len())
             );
+        }
+        // The retired start/scope bits are ignored, alone and with the RV
+        // bit set: the bank programs never set them (a START refusal or a
+        // scope loss counts per-item evidence instead), so the reader
+        // keeps the counts.
+        for (name, retired) in [("start", BANK_START_FAULT), ("scope", BANK_SCOPE_FAULT)] {
+            for rv in [0, BANK_RV_FAULT] {
+                let (_dir, history, snapshot, pool) =
+                    crate::attach::counter_banks::tests::growth_snapshot_fixture(false);
+                assert_eq!(snapshot.original_indices(), [0, 2]);
+                let mut source = Scripted::sample(CounterMode::Counts, false);
+                let last_stats = source.stats.remove(&1).unwrap();
+                source.stats.insert(2, last_stats);
+                source.rvs.push((key(2, 0x1_0000_0204), [1, 0]));
+                source.fault_bits = retired | rv;
+                source.published = Some(snapshot);
+                assert_eq!(
+                    source.routing().unwrap(),
+                    None,
+                    "retired {name} bit with rv bit {rv:#x} must not fail routing"
+                );
+                assert_eq!(
+                    source.rv_exhausted().unwrap(),
+                    rv != 0,
+                    "retired {name} bit with rv bit {rv:#x} reports exhaustion only for the RV bit"
+                );
+                let limits = CounterLimits {
+                    rows: 3,
+                    rv_keys: 12,
+                };
+                let generation = NonZeroU64::new(41).unwrap();
+                let read =
+                    acquire(&source, generation, &history, limits, &pool.reserver()).unwrap();
+                assert!(
+                    read.view().rows.is_ok(),
+                    "retired {name} bit with rv bit {rv:#x} must keep the rows: {:?}",
+                    read.view().rows.as_ref().map(|rows| rows.len())
+                );
+            }
         }
     }
 

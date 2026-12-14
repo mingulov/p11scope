@@ -11,8 +11,8 @@
 //!   (`src/discovery/member_stop.rs`).
 //! - [`StatDev`]: the userspace `st_dev` word (fstat; the glibc layout,
 //!   the exact inverse of `libc::makedev`). Ports `stat_dev_pair`
-//!   (`src/discovery/identity.rs`) and the `makedev` direction of the
-//!   `key_is_identity` bridge.
+//!   (`src/discovery/identity/file_proofs_identity.rs`) and the `makedev`
+//!   direction of the `key_is_identity` bridge.
 //! - [`MapsDev`]: the rendered `(major, minor)` pair (`/proc/<pid>/maps`
 //!   and mountinfo text). Same value range as the in-tree `Device`
 //!   (`u64` components: `parse_hex` accepts the full range).

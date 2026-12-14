@@ -62,7 +62,7 @@ mod oracle {
         }
     }
 
-    /// Copy of `stat_dev_pair` (`src/discovery/identity.rs:1248`).
+    /// Copy of `stat_dev_pair` (`src/discovery/identity/file_proofs_identity.rs:91`).
     pub fn stat_dev_pair(st_dev: u64) -> Device {
         Device {
             major: u64::from(libc::major(st_dev)),
@@ -77,10 +77,10 @@ mod oracle {
 }
 
 /// The `makedev` direction exactly as `key_is_identity`
-/// (`src/discovery/identity.rs:1597-1603`) computes it: fallible
-/// `u32` narrowing, then `libc::makedev`. The live `libc` operations
-/// are the behavioral oracle; the frozen text of the arms (see the
-/// fragment test below) pins their exact in-tree shape.
+/// (`src/discovery/identity/file_proofs_keys.rs:168-174`) computes it:
+/// fallible `u32` narrowing, then `libc::makedev`. The live `libc`
+/// operations are the behavioral oracle; the frozen text of the arms
+/// (see the fragment test below) pins their exact in-tree shape.
 fn key_bridge_encode(major: u64, minor: u64) -> Option<u64> {
     let (Ok(major), Ok(minor)) = (u32::try_from(major), u32::try_from(minor)) else {
         return None;

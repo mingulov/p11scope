@@ -2205,10 +2205,16 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
     }
 }
 
-/// Symbol count from a SysV hash table: the `nchain` word after
-/// `nbucket`, inside the hash section's end. Pure arithmetic over 8
-/// fetched bytes — no allocation, so no cap: an absurd count simply
-/// outgrows every span and the agreement doubts.
+/// Symbol count from a SysV hash table: the loader resolves through
+/// buckets and chains, so bare `nchain` is not a bound — a file can
+/// lower it while its chains still resolve higher symbols. The count
+/// covers the highest reachable index instead, and only over a proven
+/// structure: the span covers both arrays, every nonzero bucket and
+/// every chain link sits inside `nchain`, and every bucket's walk
+/// ends. Anything invalid, degenerate, truncated or unproven doubts.
+/// Reads stay inside the hash section's end; past
+/// [`MAX_HASH_CHAIN_SYMBOLS`] buckets, links or walk steps the table
+/// is unreadable.
 fn sysv_hash_symbol_count(
     hash_off: u64,
     hash_end: u64,
@@ -2221,7 +2227,64 @@ fn sysv_hash_symbol_count(
     if header.len() < 8 {
         return None;
     }
-    Some(u32::from_le_bytes(header[4..8].try_into().unwrap()) as u64)
+    let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+    let (nbucket, nchain) = (word(0), word(4));
+    // Degenerate tables doubt: with no buckets there is no lookup
+    // (`hash % 0` would fault the loader), with no chain nothing
+    // resolves through.
+    if nbucket == 0 || nchain == 0 {
+        return None;
+    }
+    if nbucket as u64 > MAX_HASH_CHAIN_SYMBOLS as u64
+        || nchain as u64 > MAX_HASH_CHAIN_SYMBOLS as u64
+    {
+        return None;
+    }
+    let arrays_len = (nbucket as u64)
+        .checked_add(nchain as u64)?
+        .checked_mul(4)?;
+    let arrays_off = hash_off.checked_add(8)?;
+    if arrays_off.checked_add(arrays_len)? > hash_end {
+        return None;
+    }
+    let arrays = read_at(arrays_off, arrays_len as usize)?;
+    if arrays.len() < arrays_len as usize {
+        return None;
+    }
+    let (buckets, chains) = arrays.split_at(nbucket as usize * 4);
+    let at =
+        |bytes: &[u8], i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+    // Every link sits inside the chain array: 0 ends a walk, any
+    // other value must index a link. A lowered `nchain` over live
+    // higher chains fails here.
+    for i in 0..nchain as usize {
+        if at(chains, i) >= nchain {
+            return None;
+        }
+    }
+    // Every bucket's walk ends within the step budget and only
+    // visits links; the count covers the highest reachable index.
+    // (A valid table's walks partition the links, so shared or
+    // cyclic walks that outrun the budget are malformed.)
+    let mut reached: u64 = 0;
+    let mut steps: u64 = 0;
+    let mut visited_any = false;
+    for b in 0..nbucket as usize {
+        let mut index = at(buckets, b);
+        if index >= nchain {
+            return None;
+        }
+        while index != 0 {
+            visited_any = true;
+            reached = reached.max(index as u64);
+            steps = steps.checked_add(1)?;
+            if steps > MAX_HASH_CHAIN_SYMBOLS as u64 {
+                return None;
+            }
+            index = at(chains, index as usize);
+        }
+    }
+    Some(if visited_any { reached + 1 } else { 0 })
 }
 
 /// Symbol count from a GNU hash table: each bucket starts one
@@ -2326,8 +2389,10 @@ fn gnu_hash_symbol_count(
 /// `DT_STRSZ` present, both addresses must translate inside a load,
 /// both starts must equal the section starts exactly, the loader's
 /// string range must fit the section strings, the symbol stride must
-/// match the class, and the hash-established runtime extent (SysV
-/// `nchain`, else the GNU chain walk) must fit the section symbols.
+/// match the class, and every present hash table must validate with
+/// its runtime extent (SysV reachable-maximum, GNU highest-bucket
+/// chain end) fitting the section symbols — loaders may resolve
+/// through either table, so one form never bounds the other.
 /// An empty or truncated section table over a live runtime table —
 /// the decoy shape — therefore doubts instead of clearing. No
 /// allocation scales with file content: the entry scan and the chain
@@ -2425,7 +2490,11 @@ pub(crate) fn dynamic_symbol_views_agree(
     if syment.is_some_and(|syment| syment != stride) {
         return false;
     }
-    let count = if let Some(hash) = hash {
+    // Every present hash form must validate and fit: loaders may
+    // resolve through either table, so one small-but-valid form never
+    // bounds the other — the runtime extent is the largest proven one.
+    let mut extent: Option<u64> = None;
+    if let Some(hash) = hash {
         let (Some(span), Some(hash_off)) = (hash_span, translate(hash)) else {
             return false;
         };
@@ -2435,8 +2504,12 @@ pub(crate) fn dynamic_symbol_views_agree(
         let Some(hash_end) = span.0.checked_add(span.1) else {
             return false;
         };
-        sysv_hash_symbol_count(hash_off, hash_end, read_at)
-    } else if let Some(gnu_hash) = gnu_hash {
+        let Some(sysv_count) = sysv_hash_symbol_count(hash_off, hash_end, read_at) else {
+            return false;
+        };
+        extent = Some(sysv_count);
+    }
+    if let Some(gnu_hash) = gnu_hash {
         let (Some(span), Some(hash_off)) = (gnu_span, translate(gnu_hash)) else {
             return false;
         };
@@ -2446,11 +2519,12 @@ pub(crate) fn dynamic_symbol_views_agree(
         let Some(hash_end) = span.0.checked_add(span.1) else {
             return false;
         };
-        gnu_hash_symbol_count(hash_off, hash_end, class64, read_at)
-    } else {
-        return false;
-    };
-    let Some(count) = count else {
+        let Some(gnu_count) = gnu_hash_symbol_count(hash_off, hash_end, class64, read_at) else {
+            return false;
+        };
+        extent = Some(extent.map_or(gnu_count, |proven| proven.max(gnu_count)));
+    }
+    let Some(count) = extent else {
         return false;
     };
     let Some(runtime_end) = symtab_off.checked_add(count.saturating_mul(stride)) else {
@@ -3420,16 +3494,77 @@ mod tests {
     }
 
     #[test]
-    fn sysv_hash_count_is_the_nchain_word() {
+    fn sysv_hash_count_validates_buckets_and_chains() {
+        // nbucket=2, nchain=4, buckets [1, 3], chains all ends: both
+        // walks end, highest reachable index 3, count 4.
+        let table = [
+            2u32.to_le_bytes(),
+            4u32.to_le_bytes(),
+            1u32.to_le_bytes(),
+            3u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+        ]
+        .concat();
         let read_at = |off: u64, len: usize| {
-            let table = [3u32.to_le_bytes(), 7u32.to_le_bytes()].concat();
             table
                 .get(off as usize..off as usize + len)
                 .map(<[u8]>::to_vec)
         };
-        assert_eq!(sysv_hash_symbol_count(0, 8, &read_at), Some(7));
-        assert_eq!(sysv_hash_symbol_count(4, 12, &read_at), None);
+        assert_eq!(sysv_hash_symbol_count(0, 32, &read_at), Some(4));
+        // Short headers and truncated arrays are not counts.
+        assert_eq!(sysv_hash_symbol_count(4, 36, &read_at), None);
         assert_eq!(sysv_hash_symbol_count(0, 4, &read_at), None);
+        assert_eq!(sysv_hash_symbol_count(0, 31, &read_at), None);
+        // The lowered-nchain decoy: nchain patched 4 -> 2 while the
+        // chains still resolve higher symbols. Bare nchain would
+        // bound the runtime at 2; validation refuses the live links.
+        let mut decoy = table.clone();
+        decoy[4..8].copy_from_slice(&2u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            decoy
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(sysv_hash_symbol_count(0, 32, &read_at), None);
+        // An out-of-range chain link doubts even when no bucket
+        // reaches it: every link must sit inside the chain array.
+        let mut wild = table.clone();
+        wild[8 + 8 + 8..8 + 8 + 12].copy_from_slice(&9u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            wild.get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(sysv_hash_symbol_count(0, 32, &read_at), None);
+        // A cyclic chain never ends: the walk outruns its budget.
+        let mut cyclic = table.clone();
+        cyclic[8 + 8 + 4..8 + 8 + 8].copy_from_slice(&3u32.to_le_bytes());
+        cyclic[8 + 8 + 12..8 + 8 + 16].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            cyclic
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(sysv_hash_symbol_count(0, 32, &read_at), None);
+        // Degenerate tables doubt: no buckets, no chain.
+        let mut no_buckets = table.clone();
+        no_buckets[0..4].copy_from_slice(&0u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            no_buckets
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(sysv_hash_symbol_count(0, 32, &read_at), None);
+        let mut no_chain = table.clone();
+        no_chain[4..8].copy_from_slice(&0u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            no_chain
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(sysv_hash_symbol_count(0, 32, &read_at), None);
     }
 
     #[test]
@@ -3511,9 +3646,15 @@ mod tests {
             (elf::DT_SYMENT, 24),
             (0, 0),
         ]);
-        // SysV nchain=8 covers 8 symbols; the section span covers 8+.
+        // SysV nchain=8 with one chain [1 -> ... -> 7]: the walk
+        // ends at index 7, count 8 over a proven structure; the
+        // section span covers 8+.
         let read_at = |off: u64, len: usize| {
-            let table = [1u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
+            let mut table = [1u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
+            table.extend_from_slice(&1u32.to_le_bytes());
+            for link in [0u32, 2, 3, 4, 5, 6, 7, 0] {
+                table.extend_from_slice(&link.to_le_bytes());
+            }
             let base = off.checked_sub(0x3000)?;
             table
                 .get(base as usize..base as usize + len)
@@ -3524,7 +3665,7 @@ mod tests {
             SymbolViewSpans {
                 dynsym: (0x1000, 0x200),
                 strtab: (0x2000, 0x300),
-                hash: Some((0x3000, 8)),
+                hash: Some((0x3000, 44)),
                 gnu_hash: None,
             },
             &dynamic,
@@ -3679,7 +3820,18 @@ mod tests {
             (elf::DT_SYMENT, 16),
             (0, 0),
         ]);
-        let table = [1u32.to_le_bytes(), 4u32.to_le_bytes()].concat();
+        // One bucket, chains [1 -> 2 -> 3]: the walk ends at index
+        // 3, count 4 over a proven structure.
+        let table = [
+            1u32.to_le_bytes(),
+            4u32.to_le_bytes(),
+            1u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+            2u32.to_le_bytes(),
+            3u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+        ]
+        .concat();
         let read_at = |off: u64, len: usize| {
             let base = off.checked_sub(0x3000)?;
             table
@@ -3692,7 +3844,7 @@ mod tests {
             SymbolViewSpans {
                 dynsym: (0x1000, 64),
                 strtab: (0x2000, 0x300),
-                hash: Some((0x3000, 8)),
+                hash: Some((0x3000, 28)),
                 gnu_hash: None,
             },
             &dynamic,
@@ -3790,6 +3942,78 @@ mod tests {
             &dynamic,
             true,
             &read_at,
+        ));
+    }
+
+    #[test]
+    fn agreement_requires_every_present_hash_form_to_fit() {
+        // Loaders may resolve through either table, so a small valid
+        // SysV table never bounds a larger GNU table: the extent is
+        // the largest proven one, and any invalid form doubts.
+        let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+        let dynamic = dyn64(&[
+            (elf::DT_SYMTAB, 0x401_000),
+            (elf::DT_STRTAB, 0x402_000),
+            (elf::DT_STRSZ, 0x300),
+            (elf::DT_HASH, 0x403_000),
+            (elf::DT_GNU_HASH, 0x404_000),
+            (elf::DT_SYMENT, 24),
+            (0, 0),
+        ]);
+        // SysV: one bucket, chains [1 -> 2], count 3.
+        let sysv = [
+            1u32.to_le_bytes(),
+            3u32.to_le_bytes(),
+            1u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+            2u32.to_le_bytes(),
+            0u32.to_le_bytes(),
+        ]
+        .concat();
+        // GNU: two buckets, runs [1, 4) and [4, 6), count 6.
+        let mut gnu = [0u8; 16 + 8 + 8 + 20];
+        gnu[0..4].copy_from_slice(&2u32.to_le_bytes());
+        gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
+        gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
+        gnu[24..28].copy_from_slice(&1u32.to_le_bytes());
+        gnu[28..32].copy_from_slice(&4u32.to_le_bytes());
+        gnu[32..36].copy_from_slice(&0u32.to_le_bytes());
+        gnu[36..40].copy_from_slice(&0u32.to_le_bytes());
+        gnu[40..44].copy_from_slice(&1u32.to_le_bytes());
+        gnu[44..48].copy_from_slice(&0u32.to_le_bytes());
+        gnu[48..52].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            let (table, base) = if off >= 0x4000 {
+                (gnu.as_slice(), off - 0x4000)
+            } else {
+                (sysv.as_slice(), off.checked_sub(0x3000)?)
+            };
+            table
+                .get(base as usize..base as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        let spans = |dynsym_len: u64| SymbolViewSpans {
+            dynsym: (0x1000, dynsym_len),
+            strtab: (0x2000, 0x300),
+            hash: Some((0x3000, 24)),
+            gnu_hash: Some((0x4000, 52)),
+        };
+        // Three symbols fit SysV but not the GNU extent: doubt, where
+        // SysV-alone would agree and clear a miss the GNU table
+        // resolves.
+        assert!(!dynamic_symbol_views_agree(
+            &loads,
+            spans(72),
+            &dynamic,
+            true,
+            &read_at
+        ));
+        assert!(dynamic_symbol_views_agree(
+            &loads,
+            spans(144),
+            &dynamic,
+            true,
+            &read_at
         ));
     }
 

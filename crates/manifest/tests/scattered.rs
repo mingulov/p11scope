@@ -294,6 +294,42 @@ fn scattered_decoy_dynsym_doubts_while_the_loader_exports() {
 }
 
 #[test]
+fn scattered_lowered_nchain_doubts_past_the_retention() {
+    use std::io::{Seek as _, Write as _};
+    let d = tmpdir("scattered-hash-decoy");
+    let path = write_scattered(&d, "libhashdecoy.so", true, 72, false);
+    // Lower nchain 3 -> 1 and truncate the section table to one
+    // entry: bare nchain would bound the runtime at one symbol and
+    // clear the blind walk, while the loader still resolves through
+    // the live chains.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.seek(std::io::SeekFrom::Start(HASH_OFF + 4)).unwrap();
+    file.write_all(&1u32.to_le_bytes()).unwrap();
+    file.seek(std::io::SeekFrom::Start(SH_OFF + 64 + 32))
+        .unwrap();
+    file.write_all(&24u64.to_le_bytes()).unwrap();
+    drop(file);
+    assert!(still_exports(&path), "the loader still resolves");
+    let file = open_object(&path).unwrap();
+    let bounded = inspect_file_with_reader_bounded(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        WANTED,
+    )
+    .unwrap();
+    assert!(bounded.scattered, "the scattered pass ran");
+    assert!(bounded.inspected.exports.is_empty());
+    assert!(
+        !bounded.exports_authoritative,
+        "a lowered nchain past the retention doubts"
+    );
+}
+
+#[test]
 fn scattered_static_layout_proves_its_negative() {
     let d = tmpdir("scattered-static");
     let path = write_scattered(&d, "libstatic.so", false, 0, false);

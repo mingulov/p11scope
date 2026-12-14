@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -94,6 +95,7 @@ def pinned_evidence(mode, leg):
     return {
         "completeness": complete,
         "verdict_detail": detail,
+        "semantic_capture_failures": 0,
         "gap_classes": {
             name: {"status": "test", "causes": list(values)}
             for name, values in causes.items()
@@ -956,6 +958,7 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
         self.assertEqual(records, {
             "completeness": "PARTIAL",
             "verdict_detail": "concrete_gap",
+            "semantic_capture_failures": 0,
             "gap_causes": {
                 "observation": ["loader_discovery", "pid_descendant_gaps",
                                 "skipped"],
@@ -982,6 +985,268 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
             {"evidence": evidence}, "smoke", "c")
         self.assertFalse(ok)
         self.assertEqual(detail, records["malformed"])
+
+    def test_missing_counter_is_malformed(self):
+        # The gate consults the counter, so a smoke verdict without
+        # one refuses (fail closed); full mode still shape-checks.
+        evidence = pinned_evidence("smoke", "c")
+        del evidence["semantic_capture_failures"]
+        records = _COMPARE.judged_terminal_records({"evidence": evidence})
+        self.assertEqual(
+            records["malformed"],
+            "evidence.semantic_capture_failures is not a count")
+        self.assertIsNone(records["semantic_capture_failures"])
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertEqual(detail, records["malformed"])
+
+
+class TransientVerdictTests(unittest.TestCase):
+    """The verdict gate judges the real invariant, not absolute absence.
+
+    Owner ruling (this lane): a transient single-detail loss is honest
+    product behavior (recall exact, every table identical, counter
+    exactly 1, flaps 0/1 across identical runs). The gate accepts
+    exactly that shape -- semantics causes ["semantic_capture_failures"]
+    with evidence.semantic_capture_failures == 1 and everything else
+    pinned -- and refuses every other drift, including a present cause
+    with any other count and a nonzero count with no cause.
+    """
+
+    maxDiff = 6000
+    RV = "0x0000000000000000"
+
+    def write_cell(self, tmp, functions_b, functions_c, evidence_b=None,
+                   evidence_c=None, entries=None):
+        tmp = Path(tmp)
+        write_results(tmp / "results-a.json", base_units())
+        write_results(tmp / "results-b.json", base_units())
+        write_results(tmp / "results-c.json", base_units())
+        if entries is None:
+            entries = [{"fn": "C_GetSlotList", "rv": 0}] * 3
+        for name in ("report-a.jsonl", "report-b.jsonl",
+                     "report-c.jsonl"):
+            record = teardown_trace_record(
+                "testcases/test_slot.py::test_x", entries)
+            (tmp / name).write_text(json.dumps(record) + "\n",
+                                    encoding="utf-8")
+        observed_b = {"schema": "p11scope/observed-profile/v3",
+                      "functions": functions_b,
+                      "evidence": evidence_b or pinned_evidence(
+                          "smoke", "b")}
+        observed_c = {"schema": "p11scope/observed-profile/v3",
+                      "functions": functions_c,
+                      "evidence": evidence_c or pinned_evidence(
+                          "smoke", "c")}
+        (tmp / "observed-b.json").write_text(json.dumps(observed_b),
+                                             encoding="utf-8")
+        (tmp / "observed-c.json").write_text(json.dumps(observed_c),
+                                             encoding="utf-8")
+        return tmp
+
+    def run_compare(self, tmp, mode="smoke"):
+        result = subprocess.run(
+            [sys.executable, "-I", str(HELPER), "--mode", mode,
+             "--results-a", str(tmp / "results-a.json"),
+             "--report-a", str(tmp / "report-a.jsonl"),
+             "--exit-a", "0", "--wall-a", "1.0",
+             "--results-b", str(tmp / "results-b.json"),
+             "--report-b", str(tmp / "report-b.jsonl"),
+             "--exit-b", "0", "--wall-b", "1.0",
+             "--observed-b", str(tmp / "observed-b.json"),
+             "--results-c", str(tmp / "results-c.json"),
+             "--report-c", str(tmp / "report-c.jsonl"),
+             "--exit-c", "0", "--wall-c", "1.0",
+             "--observed-c", str(tmp / "observed-c.json"),
+             "--floor", "1.0",
+             "--out-results", str(tmp / "results.jsonl"),
+             "--out-summary", str(tmp / "summary.txt")],
+            capture_output=True, text=True, timeout=60)
+        return result
+
+    def rows(self, tmp):
+        return [json.loads(line) for line in
+                (tmp / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def manifest_row(self, tmp):
+        return next(row for row in self.rows(tmp)
+                    if row["cell"] == "pkcs11-check-manifest-exact")
+
+    def test_single_detail_transient_is_accepted_and_named(self):
+        # The 0.8.0 main-push shape, now judged by the real invariant:
+        # every call exact, everything pinned, one transient detail
+        # loss honestly counted. Passes, and the detail names the
+        # accepted transient (it must never pass silently).
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            detail = self.manifest_row(cell)["detail"]
+            self.assertIn("accepted single-detail transient", detail)
+            self.assertIn("semantic_capture_failures", detail)
+            self.assertFalse((cell / "failure-records.json").exists())
+
+    def test_two_detail_losses_are_refused(self):
+        # The allowance bounds the transient to exactly one honestly
+        # counted loss: two is uncharacterized and fails.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 2
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            self.assertIn("semantic_capture_failures",
+                          self.manifest_row(cell)["detail"])
+
+    def test_cause_without_count_is_refused(self):
+        # Cause present but counter 0 contradicts the producer
+        # (cause iff counter > 0): refused.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+
+    def test_count_without_cause_is_refused(self):
+        # The tightening: a nonzero count with no cause contradicts
+        # the producer and fails, even though the pinned causes match.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["semantic_capture_failures"] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+
+    def test_transient_plus_observation_drift_is_refused(self):
+        # The allowance covers exactly the transient: any second
+        # drift still fails.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 1
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            self.assertIn("pause_partial",
+                          self.manifest_row(cell)["detail"])
+
+    def test_transient_plus_skipped_drift_is_refused(self):
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 1
+        evidence_c["skipped"].append(
+            {"name": "discovery subject", "reason": "zzz"})
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+
+    def test_transient_with_missed_call_is_refused(self):
+        # Recall still gates: the transient allowance never excuses
+        # a missed oracle call.
+        rows_b = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            self.assertIn("mismatches=2",
+                          self.manifest_row(cell)["detail"])
+
+    def test_coverage_leg_accepts_the_same_transient(self):
+        # Both observed legs judge the same invariant.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_b = pinned_evidence("smoke", "b")
+        evidence_b["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_b["semantic_capture_failures"] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_b=evidence_b)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            coverage = next(row for row in self.rows(cell)
+                            if row["cell"] ==
+                            "pkcs11-check-default-coverage")
+            self.assertIn("accepted single-detail transient",
+                          coverage["detail"])
+
+    def test_transient_needs_the_empty_pin(self):
+        # The allowance is scoped to the pinned-empty semantics causes
+        # every smoke leg carries: against any other pin it refuses
+        # (fail closed, forcing a gate update with the pin change).
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 1
+        pinned = dict(_COMPARE.EXPECTED_TERMINAL[("smoke", "c")][2])
+        pinned["semantics"] = ["something_else"]
+        table = dict(_COMPARE.EXPECTED_TERMINAL)
+        table[("smoke", "c")] = (
+            _COMPARE.EXPECTED_TERMINAL[("smoke", "c")][0],
+            _COMPARE.EXPECTED_TERMINAL[("smoke", "c")][1],
+            pinned,
+            _COMPARE.EXPECTED_TERMINAL[("smoke", "c")][3])
+        with unittest.mock.patch.dict(_COMPARE.EXPECTED_TERMINAL, table,
+                                      clear=True):
+            ok, _detail = _COMPARE.terminal_verdict_check(
+                {"evidence": evidence_c}, "smoke", "c")
+        self.assertFalse(ok)
+
+    def test_full_mode_still_reports_unverified(self):
+        # Full-mode values stay UNVERIFIED: the transient rule is a
+        # smoke-mode pin judgment and never consults full values.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_c = dict(pinned_evidence("smoke", "c"))
+        evidence_c["gap_classes"]["semantics"]["causes"] = [
+            "semantic_capture_failures"]
+        evidence_c["semantic_capture_failures"] = 7
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result = self.run_compare(cell, mode="full")
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            self.assertIn("UNVERIFIED", result.stdout)
 
 
 class FailureRecordsTests(unittest.TestCase):

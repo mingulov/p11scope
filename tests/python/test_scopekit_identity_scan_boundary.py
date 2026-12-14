@@ -19,7 +19,7 @@ import io
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,8 +66,13 @@ def checker_module():
 
 def fixture_root(base, sibling=None, manifest=MINIMAL_MANIFEST):
     """Minimal tree: own-crate inventory shell, a workspace manifest
-    enumerating the members, plus one planted file."""
+    enumerating the members, a deep innocent non-shared file (so
+    shared-collection mutants diverge in-suite), plus one planted
+    file."""
     (base / "Cargo.toml").write_text(manifest)
+    deep = base / "src/deep/nested/innocent.rs"
+    deep.parent.mkdir(parents=True, exist_ok=True)
+    deep.write_text("pub fn nothing() -> u64 {\n    7\n}\n")
     lane = base / "crates/shared/scopekit-identity"
     (lane / "src").mkdir(parents=True)
     (lane / "CALLERS.md").write_text(MINIMAL_CALLERS)
@@ -241,6 +246,33 @@ class ScanBoundaryTests(unittest.TestCase):
             )
             self.assertNotIn("missing row", stderr.getvalue())
 
+    def test_long_prefix_member_does_not_authorize(self):
+        # Reverse direction: the scanned tree is a string prefix of a
+        # listed member (`crates/shared/scopekit-procfs` scanned while
+        # only `crates/shared/scopekit-procfs-extra` is listed). Must
+        # still red as unlisted. Innocent file so no missing row can
+        # mask the membership verdict.
+        manifest = (
+            '[workspace]\nmembers = ["crates/shared/scopekit-identity", '
+            '"crates/shared/scopekit-procfs-extra"]\n'
+        )
+        innocent = "pub fn nothing() -> u64 {\n    7\n}\n"
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", innocent),
+                manifest=manifest,
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
+            self.assertIn(
+                "unlisted shared tree: crates/shared/scopekit-procfs",
+                stderr.getvalue(),
+            )
+            self.assertNotIn("missing row", stderr.getvalue())
+
     def test_workspace_members_pinned_exactly(self):
         # Direct pin of the enumeration: exact set equality on the
         # fixture manifest, glob entries skipped, absent manifest and
@@ -248,11 +280,11 @@ class ScanBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
             root = fixture_root(Path(work))
             self.assertEqual(
-                self.cc.workspace_shared_members(root),
+                self.cc.workspace_members(root),
                 {
-                    "crates/shared/scopekit-identity",
-                    "crates/shared/scopekit-procfs",
-                    "crates/shared/scopekit-identity2",
+                    PurePosixPath("crates/shared/scopekit-identity"),
+                    PurePosixPath("crates/shared/scopekit-procfs"),
+                    PurePosixPath("crates/shared/scopekit-identity2"),
                 },
             )
         with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
@@ -260,9 +292,40 @@ class ScanBoundaryTests(unittest.TestCase):
             (root / "Cargo.toml").write_text(
                 '[workspace]\nmembers = ["crates/*", "src", 7]\n'
             )
-            self.assertEqual(self.cc.workspace_shared_members(root), set())
+            # Glob and non-string entries skipped; foreign members
+            # enumerate but can never authorize (exact equality).
+            self.assertEqual(
+                self.cc.workspace_members(root), {PurePosixPath("src")}
+            )
         with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
-            self.assertEqual(self.cc.workspace_shared_members(Path(work)), set())
+            self.assertEqual(self.cc.workspace_members(Path(work)), set())
+
+    def test_listed_shared_tree_truth_table(self):
+        # The membership predicate is exact Path equality in both
+        # directions: only the identical path authorizes, in either
+        # prefix direction or absence it refuses.
+        members = {
+            PurePosixPath("crates/shared/scopekit-identity"),
+            PurePosixPath("crates/shared/scopekit-procfs"),
+        }
+        listed = self.cc.is_listed_shared_tree
+        # Exact member authorizes.
+        self.assertTrue(listed("crates/shared/scopekit-procfs", members))
+        # Absent member refuses.
+        self.assertFalse(listed("crates/shared/scopekit-other", members))
+        # Short-direction prefix: the member is a string prefix of the
+        # scanned tree. Refuses.
+        self.assertFalse(
+            listed("crates/shared/scopekit-procfs", {PurePosixPath("crates/shared/scopekit")})
+        )
+        # Long-direction prefix: the scanned tree is a string prefix
+        # of the member. Refuses.
+        self.assertFalse(
+            listed(
+                "crates/shared/scopekit-procfs",
+                {PurePosixPath("crates/shared/scopekit-procfs-extra")},
+            )
+        )
 
 
 if __name__ == "__main__":

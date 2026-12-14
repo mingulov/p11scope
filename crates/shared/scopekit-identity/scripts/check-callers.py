@@ -13,14 +13,15 @@ one) fails.
 Hit universe: lines matching PATTERNS in `*.rs` under `src/`, `crates/`
 (including every sibling `crates/shared/<crate>`, minus only this
 crate's own directory) and `tests/`, after blanking strings, chars
-and comments. One record per (line, pattern). Boundaries are
-component-compared exact paths, never string prefixes: the self
-exclusion matches the exact `crates/shared/scopekit-identity`
-components, and every scanned sibling tree must exactly equal a
-workspace member enumerated from the root Cargo.toml `[workspace]
-members` list. Sibling-crate hits are records like any other: when a
-sibling with conversions joins, the integrator rows it
-(OUT/reconcile) at join instead of the checker going blind.
+and comments. One record per (line, pattern). Boundaries are exact
+`pathlib` Path equality, never string prefixes: the self exclusion
+is Path identity (the path itself or a parent of it), and every
+scanned sibling tree must exactly equal a workspace member
+enumerated from the root Cargo.toml `[workspace] members` list
+(anything else is the typed unlisted-tree refusal).
+Sibling-crate hits are records like any other: when a sibling with
+conversions joins, the integrator rows it (OUT/reconcile) at join
+instead of the checker going blind.
 `Device {` literals, `.major`/`.minor` reads, maps/mountinfo text
 splitting and hex/decimal parses are NOT conversions and are outside
 this universe by design (see CALLERS.md "Boundary"); the file/parser
@@ -59,6 +60,7 @@ import os
 import re
 import sys
 import tomllib
+from pathlib import PurePosixPath
 
 LANE_DIR = "crates/shared/scopekit-identity"
 CALLERS = f"{LANE_DIR}/CALLERS.md"
@@ -314,24 +316,28 @@ def enclosing_fn(blanked_lines, depths, line):
     return "<top>"
 
 
-SELF_PARTS = tuple(LANE_DIR.split("/"))
-SHARED_PARTS = ("crates", "shared")
+SELF_PATH = PurePosixPath(LANE_DIR)
+SHARED_PATH = PurePosixPath("crates/shared")
 
 
 def is_scanned_path(rel):
     """Whether `rel` is inventoried: everything except this crate's own
-    directory. Component-compared, never string-prefix-matched, so a
-    same-prefix sibling (`scopekit-identity2`) can never hide behind a
-    lost trailing slash: only an exact component match excludes."""
-    parts = tuple(rel.split("/"))
-    return parts[: len(SELF_PARTS)] != SELF_PARTS
+    directory. Exact `pathlib` identity (the path itself or a parent
+    of it), never string-prefix matching, so a same-prefix sibling
+    (`scopekit-identity2`) can never hide behind a lost boundary:
+    only exact Path equality excludes."""
+    path = PurePosixPath(rel)
+    return path != SELF_PATH and SELF_PATH not in path.parents
 
 
-def workspace_shared_members(root):
-    """Exact set of `crates/shared/<name>` workspace member paths from
-    the root Cargo.toml `[workspace] members` list. Component-compared
-    exact entries; glob entries are skipped (the tree uses an explicit
-    list). Missing file or list means no members."""
+def workspace_members(root):
+    """Exact set of workspace member paths (`PurePosixPath`) from the
+    root Cargo.toml `[workspace] members` list: the same source cargo
+    itself reads, parsed statically so the checker stays
+    dependency-free. Glob and non-string entries are skipped (the
+    tree uses an explicit list). Missing file or list means no
+    members. No filtering by tree: the membership test below is
+    exact Path equality, so foreign members can never authorize."""
     try:
         with open(os.path.join(root, "Cargo.toml"), "rb") as handle:
             data = tomllib.load(handle)
@@ -343,9 +349,18 @@ def workspace_shared_members(root):
         for entry in members:
             if not isinstance(entry, str) or "*" in entry:
                 continue
-            if tuple(entry.split("/"))[:2] == SHARED_PARTS:
-                out.add(entry)
+            out.add(PurePosixPath(entry))
     return out
+
+
+def is_listed_shared_tree(scanned_dir, members):
+    """Whether scanned shared-crate dir `scanned_dir` exactly equals an
+    enumerated workspace member. Exact `Path` equality in both
+    directions: neither a member that is a string prefix of the
+    scanned tree nor a scanned tree that is a string prefix of a
+    member authorizes. Anything else is refused by the caller with
+    the typed unlisted-tree problem."""
+    return PurePosixPath(scanned_dir) in set(members)
 
 
 def iter_rs_files(root):
@@ -364,9 +379,9 @@ def iter_rs_files(root):
                 rel = os.path.relpath(os.path.join(dirpath, name), root)
                 if not is_scanned_path(rel):
                     continue
-                parts = tuple(rel.split("/"))
-                if parts[:2] == SHARED_PARTS and len(parts) > 3:
-                    shared.add(parts[2])
+                path = PurePosixPath(rel)
+                if SHARED_PATH in path.parents and len(path.parts) > 3:
+                    shared.add(path.parts[2])
                 out.append(rel)
     out.sort()
     return out, sorted(shared)
@@ -913,12 +928,13 @@ def main(argv):
         for line, symbol, kind, is_test in scan_file(root, rel):
             records[(rel, line, kind)] = (symbol, is_test)
     # Every scanned sibling tree must be an enumerated workspace
-    # member (exact path match): unlisted code under crates/shared is
-    # either mid-join (finish the members line in the same commit) or
-    # sneaked past the workspace, and both red here.
-    members = workspace_shared_members(root)
+    # member (exact Path equality): unlisted code under crates/shared
+    # is either mid-join (finish the members line in the same commit)
+    # or sneaked past the workspace, and both red here with the typed
+    # refusal.
+    members = workspace_members(root)
     for crate in shared_crates:
-        if f"crates/shared/{crate}" not in members:
+        if not is_listed_shared_tree(f"crates/shared/{crate}", members):
             problems.append(
                 f"unlisted shared tree: crates/shared/{crate} holds scanned .rs files "
                 f"but is not a workspace member"

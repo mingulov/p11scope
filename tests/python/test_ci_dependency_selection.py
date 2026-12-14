@@ -178,9 +178,9 @@ class FeatureRegressionExecutionTests(unittest.TestCase):
         "inventory::tests::refused_multi_host_precedes_inventory_sinks_and_auto_fallback",
         "inventory::tests::typed_multi_host_refusal_never_becomes_native_auto_scan_success",
         "attach::tests::empty_live_session_requires_host_admission_for_every_backend",
-        "doctor::tests::object_capture_check_matches_build",
-        "doctor::tests::object_capture_check_fails_on_flavor_mismatch",
-        "doctor::tests::object_capture_check_fails_on_unsafe_flavor_mismatch",
+        "doctor::tests::checks::object_capture_check_matches_build",
+        "doctor::tests::checks::object_capture_check_fails_on_flavor_mismatch",
+        "doctor::tests::checks::object_capture_check_fails_on_unsafe_flavor_mismatch",
     )
 
     def run_gate(self, scenario="healthy", failing_features=None):

@@ -1733,7 +1733,7 @@ class IgnoredTestsTests(unittest.TestCase):
         # diff saw the sibling twice. --exact-selectors must match
         # full paths only. Drives the runner's own selected() in both
         # modes, plus the empty-selector and usage wiring.
-        short = "fanotify::tests::learn_live_drain_reports_opened_provider"
+        short = "fanotify::tests::live::learn_live_drain_reports_opened_provider"
         long = short + "_across_mount_ns"
         script = (
             f'source "{RUNNER}" --help >/dev/null 2>&1; '

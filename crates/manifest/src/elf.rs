@@ -10,7 +10,8 @@ use std::ops::Range;
 // Table bounds, spans, and offset queries live in `elf_tables`; the
 // re-exports keep every caller's `elf::` path working.
 pub(crate) use crate::elf_agreement::{
-    SymbolViewSpans, dynamic_symbol_views_agree, exports_proof_within_prefix,
+    SymbolViewSpans, SymbolViews, dynamic_symbol_views_agree, exports_proof_within_prefix,
+    found_exports_resolve_within_prefix, found_names_resolve,
 };
 pub(crate) use crate::elf_tables::{
     ElfHeaderLayout, elf_header_layout, section_table_range, section0_location,

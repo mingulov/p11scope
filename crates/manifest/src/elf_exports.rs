@@ -10,11 +10,12 @@ use crate::elf::{
     DUPLICATE_FLOOD_REFUSAL, ElfAbi, ElfSnapshot, FUNCTION_STARTS_REFUSAL, MAX_BOUNDED_PROOF_BYTES,
     MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES, MAX_DT_NEEDED_TOTAL_BYTES,
     MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EH_FRAME_HDR_FDE_ENTRIES, MAX_EXPORT_DUPLICATES_PER_NAME,
-    MAX_FUNCTION_STARTS,
+    MAX_FUNCTION_STARTS, exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
 use crate::elf_snapshot::{classified_validated_object, executable_file_offset, file_offset};
 use crate::ranged::{
-    fetch_ranged_elf_with_agreement, ranged_export_walk, ranged_exports_authoritative,
+    RangedProof, fetch_ranged_elf_with_agreement, fetch_ranged_elf_with_proof,
+    ranged_exports_authoritative,
 };
 use object::ObjectSection as _;
 use object::read::elf::SectionHeader as _;
@@ -376,6 +377,29 @@ fn export_facts_from_bytes(
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
+    // The whole arm proves like the scattered arm, never less: an
+    // incomplete witness, disagreeing views, or a found export no
+    // hash form resolves refuses with its named gap instead of
+    // clearing as a negative or a false positive.
+    if walk.witness_fault {
+        return Err(
+            "export facts unproven: the exports witness is incomplete; exports are unproven"
+                .to_string(),
+        );
+    }
+    if !exports_proof_within_prefix(data) {
+        return Err(
+            "export facts unproven: the section and dynamic-segment views disagree; exports are unproven"
+                .to_string(),
+        );
+    }
+    let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
+    if !found_exports_resolve_within_prefix(data, &found) {
+        return Err(
+            "export facts unproven: a found export is not loader-resolvable through any present hash form; exports are unproven"
+                .to_string(),
+        );
+    }
     Ok((
         abi,
         walk.exports,
@@ -432,12 +456,20 @@ fn export_facts_scattered(
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
     use std::cell::Cell;
     let moved = Cell::new(0u64);
-    let (ranged, agree) = fetch_ranged_elf_with_agreement(file, |file, bytes, offset| {
-        let read = file.read_at(bytes, offset)?;
-        moved.set(moved.get().saturating_add(read as u64));
-        Ok(read)
-    })?;
-    let walk = ranged_export_walk(&ranged, wanted);
+    let RangedProof {
+        ranged,
+        walk,
+        agree,
+        resolved,
+    } = fetch_ranged_elf_with_proof(
+        file,
+        |file, bytes, offset| {
+            let read = file.read_at(bytes, offset)?;
+            moved.set(moved.get().saturating_add(read as u64));
+            Ok(read)
+        },
+        wanted,
+    )?;
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
@@ -447,6 +479,10 @@ fn export_facts_scattered(
                 .to_string());
         }
         return Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
+            .to_string());
+    }
+    if !resolved {
+        return Err("scattered proof only: a found export is not loader-resolvable through any present hash form; exports are unproven"
             .to_string());
     }
     Ok((ranged.abi, walk.exports, moved.get()))
@@ -502,10 +538,11 @@ pub fn exports_matching(
 
 /// [`exports_matching`] that retains at most [`MAX_BOUNDED_PROOF_BYTES`].
 /// Returns the matches plus whether the answer is authoritative: under
-/// `false` a miss is unproven, never a negative, while found matches
-/// stay sound positives from real bytes. A witness fault in the walk
-/// (unreadable names, dropped definitions) clears the bit exactly as
-/// the inspection API does; a duplicate flood refuses outright.
+/// `false` a miss is unproven, never a negative, and a found match
+/// is unproven until it resolves through a present hash form. A
+/// witness fault in the walk (unreadable names, dropped
+/// definitions) clears the bit exactly as the inspection API does;
+/// a duplicate flood refuses outright.
 /// Never a mapping.
 pub fn exports_matching_bounded(
     file: &std::fs::File,
@@ -513,7 +550,12 @@ pub fn exports_matching_bounded(
 ) -> Result<(Vec<(String, u64)>, bool), String> {
     let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
     let walk = snapshot.exports_matching_walked(wanted)?;
-    Ok((walk.exports, authoritative && !walk.witness_fault))
+    let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
+    let resolved = found_exports_resolve_within_prefix(&snapshot.data, &found);
+    Ok((
+        walk.exports,
+        authoritative && !walk.witness_fault && resolved,
+    ))
 }
 
 /// DT_NEEDED library names of an ELF object, in dynamic-section order.

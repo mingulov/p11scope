@@ -28,16 +28,15 @@ use std::path::Path;
 use crate::elf::{
     DUPLICATE_FLOOD_REFUSAL, ElfAbi, ExportWalk, MAX_BOUNDED_PROOF_BYTES, classified_object,
     classified_validated_object, exports_matching_in_object, exports_proof_within_prefix,
-    function_starts_in_object, read_table_bounds_with, validated_segment_ranges,
+    found_exports_resolve_within_prefix, function_starts_in_object, read_table_bounds_with,
+    validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
 use crate::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
 #[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
 #[cfg(feature = "identify")]
-use crate::ranged::{
-    fetch_ranged_elf_with_agreement, ranged_export_walk, ranged_exports_authoritative,
-};
+use crate::ranged::{fetch_ranged_elf_with_proof, ranged_exports_authoritative};
 
 #[cfg(feature = "identify")]
 mod proof_gaps;
@@ -551,7 +550,16 @@ pub fn inspect_file_with_reader_bounded(
             if walk.duplicate_flood {
                 return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
             }
-            let exports_authoritative = exports_proof_within_prefix(&data) && !walk.witness_fault;
+            let found: Vec<&str> =
+                walk.exports.iter().map(|(name, _)| name.as_str()).collect();
+            // Authority is extent plus resolution: the section must
+            // cover the runtime extent (a miss is certain), and every
+            // found name must resolve through a present hash form (a
+            // positive is loader-resolvable, never a blind-table
+            // false positive).
+            let exports_authoritative = exports_proof_within_prefix(&data)
+                && !walk.witness_fault
+                && found_exports_resolve_within_prefix(&data, &found);
             let retained = data.len() as u64;
             let identity = if complete {
                 let sha256 = hex(&digest.expect("a complete read streams its digest"));
@@ -630,16 +638,19 @@ pub fn inspect_file_with_reader_bounded(
 /// every fetched range is length-capped (program table 64 KiB,
 /// section table 1 MiB, dynamic segment 1 MiB, each symbol/string
 /// span 64 MiB), so an offset never sizes retention, and a
-/// size/timestamp pin brackets the fetch — a file that moves under
-/// it refuses as torn by name instead of mixing generations. The
-/// exports-authority rule mirrors the prefix proof exactly (agreement
-/// with `PT_DYNAMIC` when one is present, else the certain negative);
-/// found exports stay sound positives from real bytes either way.
-/// Identity stays unavailable — ranges prove exports, not the
-/// file's bytes — and function starts report empty (unproven past
-/// the retention, named in the identity note). `file_len` is the
-/// dispatching message length. Read errors refuse; hash-agreement
-/// reads doubt on any failure.
+/// size/timestamp pin brackets the fetch and every hash read the
+/// proof uses — a file that moves under it refuses as torn by name
+/// instead of mixing generations. The
+/// exports-authority rule mirrors the prefix proof exactly: the
+/// section must cover the hash-established runtime extent (a miss
+/// is certain), and every found export must resolve through a
+/// present hash form (a positive is loader-resolvable) — a blind
+/// hash over live section bytes doubts, never an authoritative
+/// positive. Identity stays unavailable — ranges prove exports, not
+/// the file's bytes — and function starts report empty (unproven
+/// past the retention, named in the identity note). `file_len` is
+/// the dispatching message length. Read errors refuse; hash reads
+/// doubt on any failure, inside the same pin bracket.
 #[cfg(feature = "identify")]
 pub fn inspect_scattered_with_reader(
     file: &std::fs::File,
@@ -647,16 +658,21 @@ pub fn inspect_scattered_with_reader(
     wanted: &[&str],
     file_len: u64,
 ) -> Result<BoundedInspection, String> {
-    let (ranged, agree) = fetch_ranged_elf_with_agreement(file, reader)?;
-    let walk = if wanted.is_empty() {
-        ExportWalk::default()
-    } else {
-        ranged_export_walk(&ranged, wanted)
-    };
+    let proof = fetch_ranged_elf_with_proof(file, reader, wanted)?;
+    let crate::ranged::RangedProof {
+        ranged,
+        walk,
+        agree,
+        resolved,
+    } = proof;
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
-    let exports_authoritative = ranged_exports_authoritative(&ranged, agree, walk.witness_fault);
+    // Authority is extent plus resolution, exactly like the prefix
+    // proof: the section must cover the runtime extent, and every
+    // found name must resolve through a present hash form.
+    let exports_authoritative =
+        ranged_exports_authoritative(&ranged, agree, walk.witness_fault) && resolved;
     let note = format!(
         "scattered proof: exports proven from ranged reads past the {MAX_BOUNDED_PROOF_BYTES}-byte retention; identity and function starts unproven"
     );
@@ -1319,6 +1335,9 @@ pub fn read_self_maps_key_for_reader(
             Err(_) => return None,
         };
         interrupted = 0;
+        // A hostile reader may report past the offered slice: clamp
+        // to the bytes actually offered, never panic the slice below.
+        let read = read.min(allowed);
         budget.probe_record_io(read);
         operation_bytes = operation_bytes.saturating_add(read as u64);
         if read == 0 {

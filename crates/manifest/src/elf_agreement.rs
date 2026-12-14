@@ -6,7 +6,9 @@
 //! covered), or an exports miss stays unproven. [`crate::elf`]
 //! re-exports the verdicts so callers keep their paths.
 use crate::elf::MAX_DYNAMIC_ENTRIES_SCANNED;
-use crate::elf_hash::{gnu_hash_symbol_count, sysv_hash_symbol_count};
+use crate::elf_hash::{
+    gnu_hash_resolves, gnu_hash_symbol_count, sysv_hash_resolves, sysv_hash_symbol_count,
+};
 use crate::elf_tables::elf_header_layout;
 use object::elf;
 
@@ -45,21 +47,27 @@ pub(crate) struct SymbolViewSpans {
     pub gnu_hash: Option<(u64, u64)>,
 }
 
-pub(crate) fn dynamic_symbol_views_agree(
-    loads: &[(u64, u64, u64)],
-    spans: SymbolViewSpans,
-    dynamic: &[u8],
-    class64: bool,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-) -> bool {
-    let SymbolViewSpans {
-        dynsym: dynsym_span,
-        strtab: strtab_span,
-        hash: hash_span,
-        gnu_hash: gnu_span,
-    } = spans;
+/// The loader-view tags the agreement and resolution proofs share:
+/// symbol/string table addresses, the string size, the present hash
+/// forms, and the symbol stride. One parser, so the extent proof and
+/// the name-resolution proof can never read different tables.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DynamicTags {
+    pub symtab: u64,
+    pub strtab: u64,
+    pub strsz: u64,
+    pub hash: Option<u64>,
+    pub gnu_hash: Option<u64>,
+    pub syment: Option<u64>,
+}
+
+/// The dynamic array's loader-view tags: the array must terminate in
+/// `DT_NULL` inside the scan cap with `DT_SYMTAB`/`DT_STRTAB`/
+/// `DT_STRSZ` present, else the loader has no symbol view to agree
+/// with. No allocation scales with file content: the entry scan is a
+/// capped count over the fetched bytes.
+pub(crate) fn parse_dynamic_tags(dynamic: &[u8], class64: bool) -> Option<DynamicTags> {
     let entry_size = if class64 { 16usize } else { 8usize };
-    let stride = if class64 { 24u64 } else { 16u64 };
     let mut symtab = None;
     let mut strtab = None;
     let mut strsz = None;
@@ -97,18 +105,58 @@ pub(crate) fn dynamic_symbol_views_agree(
         }
     }
     if !saw_null {
-        return false;
+        return None;
     }
     let (Some(symtab), Some(strtab), Some(strsz)) = (symtab, strtab, strsz) else {
+        return None;
+    };
+    Some(DynamicTags {
+        symtab,
+        strtab,
+        strsz,
+        hash,
+        gnu_hash,
+        syment,
+    })
+}
+
+/// A loader virtual address to its file offset through the `PT_LOAD`
+/// `(vaddr, file_off, filesz)` triples: inside a segment's file
+/// range, else the address names no proven byte.
+pub(crate) fn translate_load_addr(loads: &[(u64, u64, u64)], addr: u64) -> Option<u64> {
+    loads.iter().find_map(|(vaddr, off, filesz)| {
+        addr.checked_sub(*vaddr)
+            .filter(|relative| *relative < *filesz)
+            .and_then(|relative| off.checked_add(relative))
+    })
+}
+
+pub(crate) fn dynamic_symbol_views_agree(
+    loads: &[(u64, u64, u64)],
+    spans: SymbolViewSpans,
+    dynamic: &[u8],
+    class64: bool,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+) -> bool {
+    let SymbolViewSpans {
+        dynsym: dynsym_span,
+        strtab: strtab_span,
+        hash: hash_span,
+        gnu_hash: gnu_span,
+    } = spans;
+    let stride = if class64 { 24u64 } else { 16u64 };
+    let Some(tags) = parse_dynamic_tags(dynamic, class64) else {
         return false;
     };
-    let translate = |addr: u64| {
-        loads.iter().find_map(|(vaddr, off, filesz)| {
-            addr.checked_sub(*vaddr)
-                .filter(|relative| *relative < *filesz)
-                .and_then(|relative| off.checked_add(relative))
-        })
-    };
+    let DynamicTags {
+        symtab,
+        strtab,
+        strsz,
+        hash,
+        gnu_hash,
+        syment,
+    } = tags;
+    let translate = |addr: u64| translate_load_addr(loads, addr);
     let (Some(symtab_off), Some(strtab_off)) = (translate(symtab), translate(strtab)) else {
         return false;
     };
@@ -173,31 +221,136 @@ pub(crate) fn dynamic_symbol_views_agree(
     runtime_end <= section_end
 }
 
-/// Whether an exports answer parsed from `data` (a retained prefix,
-/// or whole bytes) is authoritative: every byte the symbol walks
-/// could touch is inside `data`, and no symbols hide where the
-/// parser cannot see them.
-///
-/// The parse itself proves the first half: `object` reads program
-/// headers, the section table, the symbol tables, and their linked
-/// string tables eagerly, so a successful parse over a prefix means
-/// every exports-relevant byte landed inside it (tables past the
-/// prefix fail the parse instead). The second half is proven by
-/// agreement (see [`dynamic_symbol_views_agree`]): `object` finds
-/// symbols through section headers only, so when a `PT_DYNAMIC`
-/// segment is present the section starts must equal the translated
-/// dynamic addresses exactly and the hash-established runtime extent
-/// must fit the section spans — an empty or truncated section table
-/// over a live runtime table doubts. A file without `SHT_DYNSYM`
-/// that still carries a `PT_DYNAMIC` segment, and corrupt headers,
-/// report false: found exports stay sound positives (real bytes
-/// never fabricate a name), but a miss is unproven, never a
-/// negative. A sectionless file without a dynamic segment reports
-/// true: no dynamic segment means no dynamic exports by
-/// construction, so the empty walk is a certain negative (the
-/// defined-symbol walk answers separately — see
-/// [`symbol_file_offset_bounded`]). No I/O.
-pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
+/// The shared inputs both hash-agreement proofs read: the
+/// loader's triples, the section spans, the dynamic array, and the
+/// proven symbol bytes (a retained slice or the fetched ranges).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SymbolViews<'a> {
+    pub loads: &'a [(u64, u64, u64)],
+    pub spans: SymbolViewSpans,
+    pub dynamic: &'a [u8],
+    pub class64: bool,
+    pub dynsym: &'a [u8],
+    pub dynstr: &'a [u8],
+}
+
+/// Whether every found export name resolves through at least one
+/// present hash form: the positive half of
+/// [`dynamic_symbol_views_agree`]. Agreement proves the section
+/// covers the runtime extent (a miss is a certain negative); this
+/// proves each found name is loader-resolvable (a positive is a
+/// certain positive). A structurally valid but blind hash — zeroed
+/// buckets over a live section table — fits any extent yet resolves
+/// nothing, so extent agreement alone would clear a false positive.
+/// `hash_at` fetches hash bytes by file offset, like the extent
+/// counters. Loaders may resolve through either table, so a name
+/// resolved by any present form counts — and a name no present
+/// form resolves fails the whole proof. Every check fail-doubts,
+/// mirroring the extent proof's loader-view checks, so resolution
+/// can never validate against a decoy table the extent proof
+/// rejected.
+pub(crate) fn found_names_resolve(
+    views: &SymbolViews<'_>,
+    hash_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    names: &[&str],
+) -> bool {
+    if names.is_empty() {
+        return true;
+    }
+    let SymbolViews {
+        loads,
+        spans,
+        dynamic,
+        class64,
+        dynsym,
+        dynstr,
+    } = *views;
+    let SymbolViewSpans {
+        dynsym: dynsym_span,
+        strtab: strtab_span,
+        hash: hash_span,
+        gnu_hash: gnu_span,
+    } = spans;
+    let stride = if class64 { 24u64 } else { 16u64 };
+    let Some(tags) = parse_dynamic_tags(dynamic, class64) else {
+        return false;
+    };
+    let translate = |addr: u64| translate_load_addr(loads, addr);
+    let (Some(symtab_off), Some(strtab_off)) =
+        (translate(tags.symtab), translate(tags.strtab))
+    else {
+        return false;
+    };
+    if symtab_off != dynsym_span.0 || strtab_off != strtab_span.0 {
+        return false;
+    }
+    let Some(strtab_end) = strtab_off.checked_add(tags.strsz) else {
+        return false;
+    };
+    let Some(section_strtab_end) = strtab_span.0.checked_add(strtab_span.1) else {
+        return false;
+    };
+    if strtab_end > section_strtab_end {
+        return false;
+    }
+    if tags.syment.is_some_and(|syment| syment != stride) {
+        return false;
+    }
+    let form_span = |tag: Option<u64>, span: Option<(u64, u64)>| {
+        let (Some(addr), Some(span)) = (tag, span) else {
+            return None;
+        };
+        let off = translate(addr)?;
+        if off != span.0 {
+            return None;
+        }
+        let end = span.0.checked_add(span.1)?;
+        Some((span.0, end))
+    };
+    let sysv = form_span(tags.hash, hash_span);
+    let gnu = form_span(tags.gnu_hash, gnu_span);
+    if sysv.is_none() && gnu.is_none() {
+        return false;
+    }
+    names.iter().all(|name| {
+        sysv.is_some_and(|(off, end)| {
+            sysv_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name)
+        }) || gnu.is_some_and(|(off, end)| {
+            gnu_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name)
+        })
+    })
+}
+
+/// The symbol views a retained prefix (or whole bytes) holds: the
+/// loader's `PT_LOAD` triples, the section spans, the dynamic
+/// array, and the symbol bytes both agreement proofs read. One
+/// parse feeds the extent proof ([`dynamic_symbol_views_agree`])
+/// and the resolution proof ([`found_names_resolve`]), so the two
+/// verdicts can never read different tables.
+#[derive(Debug)]
+pub(crate) enum PrefixSymbolShape<'a> {
+    /// No section table, no dynamic symbol table, or no dynamic
+    /// segment: only the dynamic-segment presence decides (a file
+    /// without one has no dynamic exports by construction).
+    NoSectionView { has_dynamic_segment: bool },
+    /// A full section view over a live dynamic segment.
+    SectionView {
+        loads: Vec<(u64, u64, u64)>,
+        spans: SymbolViewSpans,
+        dynamic: &'a [u8],
+        class64: bool,
+        dynsym: &'a [u8],
+        dynstr: &'a [u8],
+    },
+}
+
+/// The symbol views inside retained `data`, or `None` when the
+/// headers are corrupt: program headers, the section table, the
+/// first dynamic symbol table and its linked strings, and the first
+/// hash table of each kind — every span admitted only inside
+/// `data`. Extended counts come from section 0, mirroring the
+/// bounds gate's rules. No I/O.
+pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> {
     fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<u64> {
         let slice = bytes.get(at..at + N)?;
         let mut padded = [0u8; 8];
@@ -205,40 +358,26 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
         Some(u64::from_le_bytes(padded))
     }
     let class = data.get(4).copied().unwrap_or(0);
-    let Some(layout) = elf_header_layout(class) else {
-        return false;
-    };
+    let layout = elf_header_layout(class)?;
     if data.len() < layout.ehdr {
-        return false;
+        return None;
     }
     // File offsets are class-width (8 bytes on 64-bit, 4 on 32-bit).
     let wide = layout.w_size == 8;
-    let Some(phoff) = (if wide {
+    let phoff = (if wide {
         word::<8>(data, layout.o_phoff)
     } else {
         word::<4>(data, layout.o_phoff)
-    }) else {
-        return false;
-    };
-    let Some(phentsize) = word::<2>(data, layout.o_phentsize) else {
-        return false;
-    };
-    let Some(e_phnum) = word::<2>(data, layout.o_phnum) else {
-        return false;
-    };
-    let Some(shoff) = (if wide {
+    })?;
+    let phentsize = word::<2>(data, layout.o_phentsize)?;
+    let e_phnum = word::<2>(data, layout.o_phnum)?;
+    let shoff = (if wide {
         word::<8>(data, layout.o_shoff)
     } else {
         word::<4>(data, layout.o_shoff)
-    }) else {
-        return false;
-    };
-    let Some(shentsize) = word::<2>(data, layout.o_shentsize) else {
-        return false;
-    };
-    let Some(e_shnum) = word::<2>(data, layout.o_shnum) else {
-        return false;
-    };
+    })?;
+    let shentsize = word::<2>(data, layout.o_shentsize)?;
+    let e_shnum = word::<2>(data, layout.o_shnum)?;
     let phentsize = phentsize as usize;
     let mut phnum = e_phnum as usize;
     let shentsize = shentsize as usize;
@@ -247,25 +386,19 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     // prefix that cannot even name its tables proves nothing).
     if (phnum == 0xffff || shnum == 0) && shoff != 0 {
         if shentsize != layout.shdr {
-            return false;
+            return None;
         }
-        let Some(end) = shoff.checked_add(layout.shdr as u64) else {
-            return false;
-        };
+        let end = shoff.checked_add(layout.shdr as u64)?;
         if end > data.len() as u64 {
-            return false;
+            return None;
         }
         let first_at = shoff as usize;
-        let Some(first) = data.get(first_at..first_at + layout.shdr) else {
-            return false;
-        };
+        let first = data.get(first_at..first_at + layout.shdr)?;
         // Extended counts: the real program count rides section 0's
         // info, the real section count its size (mirrors the bounds
         // gate's extended-count rules).
         if phnum == 0xffff {
-            let Some(real) = word::<4>(first, layout.o_info) else {
-                return false;
-            };
+            let real = word::<4>(first, layout.o_info)?;
             phnum = real as usize;
         }
         if shnum == 0 {
@@ -274,12 +407,8 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
             } else {
                 word::<4>(first, layout.o_size)
             };
-            let Some(size) = size else {
-                return false;
-            };
-            let Ok(size) = usize::try_from(size) else {
-                return false;
-            };
+            let size = size?;
+            let size = usize::try_from(size).ok()?;
             shnum = size;
         }
     }
@@ -287,14 +416,12 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     // requires them, so this only fires on corrupt headers).
     let phdr = layout.phdr;
     if phentsize != 0 && phentsize != phdr {
-        return false;
+        return None;
     }
     let table_len = (phnum as u64).saturating_mul(phdr as u64);
-    let Some(ph_end) = phoff.checked_add(table_len) else {
-        return false;
-    };
+    let ph_end = phoff.checked_add(table_len)?;
     if ph_end > data.len() as u64 {
-        return false;
+        return None;
     }
     // Program field offsets are class-shaped (the 32-bit header
     // orders offset before flags, the 64-bit one after).
@@ -314,19 +441,16 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     let mut has_dynamic_segment = false;
     for index in 0..phnum {
         let at = phoff as usize + index * phdr;
-        let Some(tag) = data
+        let tag = data
             .get(at..at + 4)
-            .map(|tag| u32::from_le_bytes(tag.try_into().unwrap()))
-        else {
-            return false;
-        };
+            .map(|tag| u32::from_le_bytes(tag.try_into().unwrap()))?;
         if tag == elf::PT_LOAD {
             let (Some(offset), Some(vaddr), Some(filesz)) = (
                 phdr_field(at, o_p_offset),
                 phdr_field(at, o_p_vaddr),
                 phdr_field(at, o_p_filesz),
             ) else {
-                return false;
+                return None;
             };
             loads.push((vaddr, offset, filesz));
         } else if tag == elf::PT_DYNAMIC {
@@ -335,7 +459,7 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
                 let (Some(offset), Some(filesz)) =
                     (phdr_field(at, o_p_offset), phdr_field(at, o_p_filesz))
                 else {
-                    return false;
+                    return None;
                 };
                 dynamic_range = Some((offset, filesz));
             }
@@ -348,17 +472,15 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     // defined-symbol walk keeps its own doubt — see
     // `symbol_file_offset_bounded`.)
     if shoff == 0 || shnum == 0 {
-        return !has_dynamic_segment;
+        return Some(PrefixSymbolShape::NoSectionView { has_dynamic_segment });
     }
     if shentsize != layout.shdr {
-        return false;
+        return None;
     }
     let table_len = (shnum as u64).saturating_mul(layout.shdr as u64);
-    let Some(sh_end) = shoff.checked_add(table_len) else {
-        return false;
-    };
+    let sh_end = shoff.checked_add(table_len)?;
     if sh_end > data.len() as u64 {
-        return false;
+        return None;
     }
     let shoff = shoff as usize;
     // Section field offsets follow the class layout (offset just
@@ -385,43 +507,31 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     let mut gnu_span = None;
     for index in 0..shnum {
         let at = shoff + index.saturating_mul(layout.shdr);
-        let Some(entry) = data.get(at..at + layout.shdr) else {
-            return false;
-        };
+        let entry = data.get(at..at + layout.shdr)?;
         let section_type = u32::from_le_bytes(entry[4..8].try_into().unwrap());
         // The hash tables bound the runtime extent check: the first
         // of each kind wins, like the symbol table below.
         if section_type == elf::SHT_HASH && hash_span.is_none() {
-            let Some(span) = section_span(entry) else {
-                return false;
-            };
+            let span = section_span(entry)?;
             hash_span = Some(span);
             continue;
         }
         if section_type == elf::SHT_GNU_HASH && gnu_span.is_none() {
-            let Some(span) = section_span(entry) else {
-                return false;
-            };
+            let span = section_span(entry)?;
             gnu_span = Some(span);
             continue;
         }
         if section_type != elf::SHT_DYNSYM || found_dynsym.is_some() {
             continue;
         }
-        let Some(dynsym_span) = section_span(entry) else {
-            return false;
-        };
+        let dynsym_span = section_span(entry)?;
         let link = u32::from_le_bytes(entry[o_link..o_link + 4].try_into().unwrap()) as usize;
         if link >= shnum {
-            return false;
+            return None;
         }
         let linked = shoff + link.saturating_mul(layout.shdr);
-        let Some(linked) = data.get(linked..linked + layout.shdr) else {
-            return false;
-        };
-        let Some(strtab_span) = section_span(linked) else {
-            return false;
-        };
+        let linked = data.get(linked..linked + layout.shdr)?;
+        let strtab_span = section_span(linked)?;
         found_dynsym = Some((dynsym_span, strtab_span));
     }
     // The first dynamic symbol table and its strings are inside the
@@ -431,43 +541,127 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
     // view (same starts, loader ranges inside the section spans, the
     // hash-established runtime extent covered): an empty or
     // truncated section table over a live runtime table doubts.
-    if let Some((dynsym_span, strtab_span)) = found_dynsym {
-        if !has_dynamic_segment {
-            return true;
-        }
-        let Some((dyn_off, dyn_filesz)) = dynamic_range else {
-            return false;
-        };
-        let Ok(dyn_off) = usize::try_from(dyn_off) else {
-            return false;
-        };
-        let Ok(dyn_filesz) = usize::try_from(dyn_filesz) else {
-            return false;
-        };
-        let Some(dyn_end) = dyn_off.checked_add(dyn_filesz) else {
-            return false;
-        };
-        let Some(dynamic) = data.get(dyn_off..dyn_end) else {
-            return false;
-        };
-        dynamic_symbol_views_agree(
-            &loads,
-            SymbolViewSpans {
-                dynsym: dynsym_span,
-                strtab: strtab_span,
-                hash: hash_span,
-                gnu_hash: gnu_span,
-            },
+    let Some((dynsym_span, strtab_span)) = found_dynsym else {
+        return Some(PrefixSymbolShape::NoSectionView { has_dynamic_segment });
+    };
+    if !has_dynamic_segment {
+        return Some(PrefixSymbolShape::NoSectionView {
+            has_dynamic_segment,
+        });
+    }
+    let (dyn_off, dyn_filesz) = dynamic_range?;
+    let dyn_off = usize::try_from(dyn_off).ok()?;
+    let dyn_filesz = usize::try_from(dyn_filesz).ok()?;
+    let dyn_end = dyn_off.checked_add(dyn_filesz)?;
+    let dynamic = data.get(dyn_off..dyn_end)?;
+    // The spans above were admitted only inside the data, so these
+    // slices cannot fail; the checks keep the shape total anyway.
+    let slice = |span: (u64, u64)| {
+        let off = usize::try_from(span.0).ok()?;
+        let len = usize::try_from(span.1).ok()?;
+        data.get(off..off.checked_add(len)?)
+    };
+    let (Some(dynsym), Some(dynstr)) = (slice(dynsym_span), slice(strtab_span)) else {
+        return None;
+    };
+    Some(PrefixSymbolShape::SectionView {
+        loads,
+        spans: SymbolViewSpans {
+            dynsym: dynsym_span,
+            strtab: strtab_span,
+            hash: hash_span,
+            gnu_hash: gnu_span,
+        },
+        dynamic,
+        class64: wide,
+        dynsym,
+        dynstr,
+    })
+}
+
+/// Whether an exports answer parsed from `data` (a retained prefix,
+/// or whole bytes) is authoritative: every byte the symbol walks
+/// could touch is inside `data`, and no symbols hide where the
+/// parser cannot see them.
+///
+/// The parse itself proves the first half: `object` reads program
+/// headers, the section table, the symbol tables, and their linked
+/// string tables eagerly, so a successful parse over a prefix means
+/// every exports-relevant byte landed inside it (tables past the
+/// prefix fail the parse instead). The second half is proven by
+/// agreement (see [`dynamic_symbol_views_agree`]): `object` finds
+/// symbols through section headers only, so when a `PT_DYNAMIC`
+/// segment is present the section starts must equal the translated
+/// dynamic addresses exactly and the hash-established runtime extent
+/// must fit the section spans — an empty or truncated section table
+/// over a live runtime table doubts. A file without `SHT_DYNSYM`
+/// that still carries a `PT_DYNAMIC` segment, and corrupt headers,
+/// report false. Found exports are positives only with
+/// [`found_exports_resolve_within_prefix`]: real bytes never
+/// fabricate a name, but only a hash-resolved name is a loader
+/// export. A sectionless file without a dynamic segment reports
+/// true: no dynamic segment means no dynamic exports by
+/// construction, so the empty walk is a certain negative (the
+/// defined-symbol walk answers separately — see
+/// [`symbol_file_offset_bounded`]). No I/O.
+pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
+    match prefix_symbol_shape(data) {
+        None => false,
+        Some(PrefixSymbolShape::NoSectionView {
+            has_dynamic_segment,
+        }) => !has_dynamic_segment,
+        Some(PrefixSymbolShape::SectionView {
+            loads,
+            spans,
             dynamic,
-            wide,
-            &|off, len| {
-                let at = usize::try_from(off).ok()?;
-                let end = at.checked_add(len)?;
-                data.get(at..end).map(<[u8]>::to_vec)
-            },
-        )
-    } else {
-        !has_dynamic_segment
+            class64,
+            ..
+        }) => dynamic_symbol_views_agree(&loads, spans, dynamic, class64, &|off, len| {
+            let at = usize::try_from(off).ok()?;
+            let end = at.checked_add(len)?;
+            data.get(at..end).map(<[u8]>::to_vec)
+        }),
+    }
+}
+
+/// Whether every found export in `names` resolves through the hash
+/// tables retained in `data`: the positive half of
+/// [`exports_proof_within_prefix`]. An empty list holds vacuously;
+/// without a section view over a live dynamic segment (or on
+/// corrupt headers) a found name is never loader-resolvable. See
+/// [`found_names_resolve`]. No I/O.
+pub(crate) fn found_exports_resolve_within_prefix(data: &[u8], names: &[&str]) -> bool {
+    if names.is_empty() {
+        return true;
+    }
+    match prefix_symbol_shape(data) {
+        Some(PrefixSymbolShape::SectionView {
+            loads,
+            spans,
+            dynamic,
+            class64,
+            dynsym,
+            dynstr,
+        }) => {
+            let views = SymbolViews {
+                loads: &loads,
+                spans,
+                dynamic,
+                class64,
+                dynsym,
+                dynstr,
+            };
+            found_names_resolve(
+                &views,
+                &|off, len| {
+                    let at = usize::try_from(off).ok()?;
+                    let end = at.checked_add(len)?;
+                    data.get(at..end).map(<[u8]>::to_vec)
+                },
+                names,
+            )
+        }
+        _ => false,
     }
 }
 

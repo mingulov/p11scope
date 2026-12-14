@@ -13,7 +13,7 @@
 use crate::elf::{
     MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES, MAX_DT_NEEDED_TOTAL_BYTES,
     MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans,
-    dynamic_symbol_views_agree,
+    SymbolViews, dynamic_symbol_views_agree, found_names_resolve,
 };
 use crate::ranged::{
     RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
@@ -21,14 +21,14 @@ use crate::ranged::{
 use object::elf;
 
 /// One parsed symbol: name offset, type/binding, section index and value.
-struct RangedSymbol {
-    name_off: u32,
-    info: u8,
-    shndx: u16,
-    value: u64,
+pub(crate) struct RangedSymbol {
+    pub(crate) name_off: u32,
+    pub(crate) info: u8,
+    pub(crate) shndx: u16,
+    pub(crate) value: u64,
 }
 
-fn parse_symbol(entry: &[u8], class64: bool) -> Option<RangedSymbol> {
+pub(crate) fn parse_symbol(entry: &[u8], class64: bool) -> Option<RangedSymbol> {
     if class64 {
         if entry.len() < 24 {
             return None;
@@ -58,7 +58,7 @@ fn parse_symbol(entry: &[u8], class64: bool) -> Option<RangedSymbol> {
 /// local untyped) do not — with an unreadable name counting as a
 /// definition, exactly as the original (the caller faults the name
 /// separately).
-fn ranged_is_definition(symbol: &RangedSymbol, strings: &[u8]) -> bool {
+pub(crate) fn ranged_is_definition(symbol: &RangedSymbol, strings: &[u8]) -> bool {
     if symbol.shndx == elf::SHN_UNDEF
         || (symbol.shndx >= elf::SHN_LORESERVE && symbol.shndx != elf::SHN_XINDEX)
     {
@@ -252,15 +252,10 @@ pub(crate) fn ranged_defined_symbol_virtual_address(
     Ok(found)
 }
 
-/// Section/dynamic agreement over fetched ranges: the same
-/// [`dynamic_symbol_views_agree`] the contiguous path runs, with
-/// hash bytes read at their offsets. The spans are the original
-/// section claims (not the fetched bytes): truncated spans fault
-/// the walk separately, so the agreement compares claims to claims.
-pub(crate) fn ranged_dynamic_agreement(
-    ranged: &RangedElf,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-) -> bool {
+/// The loader triples and section spans the ranged agreement
+/// proofs share: one view feeds the extent proof and the resolution
+/// proof, so the two verdicts can never read different tables.
+fn ranged_symbol_view_inputs(ranged: &RangedElf) -> (Vec<(u64, u64, u64)>, SymbolViewSpans) {
     let loads: Vec<(u64, u64, u64)> = ranged
         .loads
         .iter()
@@ -273,18 +268,56 @@ pub(crate) fn ranged_dynamic_agreement(
             .find(|section| section.section_type == wanted)
             .map(|section| (section.offset, section.size))
     };
-    dynamic_symbol_views_agree(
-        &loads,
+    (
+        loads,
         SymbolViewSpans {
             dynsym: ranged.dynsym_span,
             strtab: ranged.dynstr_span,
             hash: span_of(elf::SHT_HASH),
             gnu_hash: span_of(elf::SHT_GNU_HASH),
         },
+    )
+}
+
+/// Section/dynamic agreement over fetched ranges: the same
+/// [`dynamic_symbol_views_agree`] the contiguous path runs, with
+/// hash bytes read at their offsets. The spans are the original
+/// section claims (not the fetched bytes): truncated spans fault
+/// the walk separately, so the agreement compares claims to claims.
+pub(crate) fn ranged_dynamic_agreement(
+    ranged: &RangedElf,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+) -> bool {
+    let (loads, spans) = ranged_symbol_view_inputs(ranged);
+    dynamic_symbol_views_agree(
+        &loads,
+        spans,
         &ranged.dynamic_bytes,
         ranged.class64,
         read_at,
     )
+}
+
+/// Found-name resolution over fetched ranges: the same
+/// [`found_names_resolve`] the contiguous path runs, with hash
+/// bytes read at their offsets and the fetched symbol bytes for
+/// name compares. Every found export must resolve through a
+/// present hash form, else the positive is unproven.
+pub(crate) fn ranged_found_exports_resolve(
+    ranged: &RangedElf,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    names: &[&str],
+) -> bool {
+    let (loads, spans) = ranged_symbol_view_inputs(ranged);
+    let views = SymbolViews {
+        loads: &loads,
+        spans,
+        dynamic: &ranged.dynamic_bytes,
+        class64: ranged.class64,
+        dynsym: &ranged.dynsym,
+        dynstr: &ranged.dynstr,
+    };
+    found_names_resolve(&views, read_at, names)
 }
 
 /// Whether defined-symbol answers over these ranges are complete:

@@ -31,7 +31,7 @@ use std::os::unix::fs::MetadataExt as _;
 // dispatch lands, so they need no re-export.)
 pub(crate) use crate::ranged_walk::{
     needed_libraries_in_ranged, ranged_dynamic_agreement, ranged_export_walk,
-    ranged_exports_authoritative,
+    ranged_exports_authoritative, ranged_found_exports_resolve,
 };
 
 /// Bound on one fetched symbol/string span (dynamic symbols, dynamic
@@ -266,40 +266,70 @@ fn fetch_span(
 /// instead of mixing generations. Short of a span with a matching
 /// pin is corruption (bytes claimed past EOF), exactly as the
 /// contiguous parse refuses out-of-range tables.
-pub(crate) fn fetch_ranged_elf(
-    file: &std::fs::File,
-    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-) -> Result<RangedElf, String> {
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?;
-    if !metadata.file_type().is_file() {
-        return Err("not a regular file".into());
+/// The size/timestamp pin bracketing one ranged proof: the file's
+/// length plus its modification and change timestamps, taken before
+/// the first read and re-checked after the last read the proof uses
+/// — fetch, agreement and resolution alike. A move under the proof
+/// refuses as torn instead of mixing generations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RangedPin {
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+impl RangedPin {
+    pub(crate) fn open(file: &std::fs::File) -> Result<Self, String> {
+        let metadata = file
+            .metadata()
+            .map_err(|error| format!("metadata failed: {error}"))?;
+        if !metadata.file_type().is_file() {
+            return Err("not a regular file".into());
+        }
+        Ok(RangedPin {
+            len: metadata.len(),
+            mtime: metadata.mtime(),
+            mtime_nsec: metadata.mtime_nsec(),
+            ctime: metadata.ctime(),
+            ctime_nsec: metadata.ctime_nsec(),
+        })
     }
-    let pin = (
-        metadata.len(),
-        metadata.mtime(),
-        metadata.mtime_nsec(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    );
-    let mut read_at = |bytes: &mut [u8], offset: u64| reader(file, bytes, offset);
-    let check_pin = |file: &std::fs::File| -> Result<u64, String> {
+
+    /// Re-check the file against the opening pin: a move refuses as
+    /// torn by name, else the current length (the fetch's corruption
+    /// checks run only under a matching pin).
+    pub(crate) fn check(&self, file: &std::fs::File) -> Result<u64, String> {
         let after = file
             .metadata()
             .map_err(|error| format!("metadata failed: {error}"))?;
-        if (
-            after.len(),
-            after.mtime(),
-            after.mtime_nsec(),
-            after.ctime(),
-            after.ctime_nsec(),
-        ) != pin
+        if after.len() != self.len
+            || after.mtime() != self.mtime
+            || after.mtime_nsec() != self.mtime_nsec
+            || after.ctime() != self.ctime
+            || after.ctime_nsec() != self.ctime_nsec
         {
             return Err("file changed during read; scattered proof unproven".into());
         }
         Ok(after.len())
-    };
+    }
+}
+
+pub(crate) fn fetch_ranged_elf(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<RangedElf, String> {
+    let pin = RangedPin::open(file)?;
+    fetch_ranged_elf_inner(file, reader, &pin)
+}
+
+fn fetch_ranged_elf_inner(
+    file: &std::fs::File,
+    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    pin: &RangedPin,
+) -> Result<RangedElf, String> {
+    let mut read_at = |bytes: &mut [u8], offset: u64| reader(file, bytes, offset);
 
     let (ehdr, _) = fetch_range(&mut read_at, 0, 64, 64)?;
     if ehdr.len() < 64 || ehdr[0..4] != [0x7f, b'E', b'L', b'F'] {
@@ -387,7 +417,7 @@ pub(crate) fn fetch_ranged_elf(
     if !phdrs_complete {
         return Err("program table extends past end of file".into());
     }
-    let file_len = check_pin(file)?;
+    let file_len = pin.check(file)?;
     let mut loads = Vec::new();
     let mut dynamic_range = None;
     let mut interp_ranges = Vec::new();
@@ -564,13 +594,13 @@ pub(crate) fn fetch_ranged_elf(
             if !complete {
                 // The pin below tells a torn read from bytes claimed
                 // past EOF; either way this fetch cannot complete.
-                let _ = check_pin(file)?;
+                let _ = pin.check(file)?;
                 return Err("malformed PT_INTERP file range".into());
             }
             bytes
         }
     };
-    let _ = check_pin(file)?;
+    let _ = pin.check(file)?;
     // Short of a span with a matching pin claimed bytes past EOF —
     // corruption, exactly as the contiguous parse refuses
     // out-of-range tables. Over-cap spans stay truncated (doubt).
@@ -725,21 +755,76 @@ pub(crate) fn ranged_complete_for_raw_scan(ranged: &RangedElf) -> bool {
 /// section and dynamic-segment views agree. The agreement's hash
 /// reads run through the same `reader` at their exact bounded sizes
 /// (headers, bucket/chain arrays, one chain word at a time), looped
-/// over short reads, interrupts retried, any failure doubting.
+/// over short reads, interrupts retried, any failure doubting. The
+/// pin closes after the agreement reads: they are proof input, so a
+/// move under them refuses as torn instead of mixing the fetched
+/// tables with another generation's hashes.
 pub(crate) fn fetch_ranged_elf_with_agreement(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<(RangedElf, bool), String> {
     use std::cell::RefCell;
+    let pin = RangedPin::open(file)?;
     let reader = RefCell::new(reader);
-    let ranged = fetch_ranged_elf(file, |file, bytes, offset| {
+    let ranged = fetch_ranged_elf_inner(file, |file, bytes, offset| {
         reader.borrow_mut()(file, bytes, offset)
-    })?;
+    }, &pin)?;
     let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
         agreement_probe_at(file, offset, len, &reader)
     };
     let agree = ranged_dynamic_agreement(&ranged, &read_at);
+    let _ = pin.check(file)?;
     Ok((ranged, agree))
+}
+
+/// One bracketed ranged export proof: the fetched ranges, the
+/// export walk over them, whether the section and dynamic-segment
+/// views agree, and whether every found name resolves through a
+/// present hash form.
+#[derive(Debug)]
+pub(crate) struct RangedProof {
+    pub ranged: RangedElf,
+    pub walk: crate::elf::ExportWalk,
+    pub agree: bool,
+    pub resolved: bool,
+}
+
+/// Fetch plus the full export proof in one bracket: the ranges, the
+/// export walk, the section/dynamic agreement, and the found-name
+/// resolution. The walk is pure over the fetched bytes; the
+/// agreement and resolution reads run through the same `reader`
+/// before the pin closes, so every read the proof uses sits inside
+/// the bracket. With no names wanted the walk is empty and
+/// resolution holds vacuously, exactly like the inspection API.
+pub(crate) fn fetch_ranged_elf_with_proof(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    wanted: &[&str],
+) -> Result<RangedProof, String> {
+    use std::cell::RefCell;
+    let pin = RangedPin::open(file)?;
+    let reader = RefCell::new(reader);
+    let ranged = fetch_ranged_elf_inner(file, |file, bytes, offset| {
+        reader.borrow_mut()(file, bytes, offset)
+    }, &pin)?;
+    let walk = if wanted.is_empty() {
+        crate::elf::ExportWalk::default()
+    } else {
+        ranged_export_walk(&ranged, wanted)
+    };
+    let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
+        agreement_probe_at(file, offset, len, &reader)
+    };
+    let agree = ranged_dynamic_agreement(&ranged, &read_at);
+    let names: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
+    let resolved = ranged_found_exports_resolve(&ranged, &read_at, &names);
+    let _ = pin.check(file)?;
+    Ok(RangedProof {
+        ranged,
+        walk,
+        agree,
+        resolved,
+    })
 }
 
 /// One agreement hash read: the exact bounded request through the

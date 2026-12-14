@@ -786,10 +786,15 @@ fn bounded_export_facts_map_no_more_than_the_reserved_file_length() {
 }
 
 #[test]
-fn export_facts_tolerate_an_unreadable_dynstr_exactly_like_snapshot() {
+fn export_facts_refuse_an_unreadable_dynstr_the_snapshot_skips() {
     // The dynamic-strings table is read lazily per symbol: a past-EOF offset
-    // (non-overflowing, so the eager range check passes) skips names rather
-    // than refusing the file — whatever the oracle does, sparse must match.
+    // (non-overflowing, so the eager range check passes) skips names in the
+    // walk. The production facts refuse the unproven answer with its named
+    // gap (the section no longer agrees with the loader view, and the
+    // witness is incomplete), exactly like the scattered arm; the snapshot
+    // oracle keeps the unchecked walk, so parity here documents the
+    // intentional divergence (fix3 hash-authority ruling: unproven answers
+    // refuse, never clear).
     let d = tmp("elf-export-facts-dynstr");
     let provider = cc_so(&d, "provider", provider_source());
     let original = std::fs::read(&provider).unwrap();
@@ -801,17 +806,28 @@ fn export_facts_tolerate_an_unreadable_dynstr_exactly_like_snapshot() {
         .copy_from_slice(&(original.len() as u64 + 0x1000).to_le_bytes());
     let path = d.join("dynstr-past-eof.so");
     std::fs::write(&path, &bytes).unwrap();
-    assert_sparse_matches_oracle(&path, REGISTRY);
+    let error = sparse_result(&path, REGISTRY).unwrap_err();
+    assert!(
+        error.contains("unproven"),
+        "a past-EOF dynstr refuses with its named gap: {error}"
+    );
+    let (_, oracle_exports) = oracle_facts(&path, REGISTRY).unwrap();
+    assert!(
+        oracle_exports.is_empty(),
+        "the unchecked walk still skips unreadable names"
+    );
 }
 
 #[test]
-fn export_facts_clamp_a_lying_dynstr_size_to_the_file() {
-    // I-1 regression: the dynstr charge term must not trust the raw `sh_size`
-    // u64. A corrupt file claiming a ~281 TB string table still parses (the
-    // lazy walk skips unreadable names), so without a clamp one 15 KB file
-    // would saturate the whole capture budget. Facts must stay correct —
-    // success with empty exports, exactly like the snapshot oracle — while
-    // the charge stays within the bytes that could physically have moved.
+fn export_facts_refuse_a_lying_dynstr_size_with_its_named_gap() {
+    // I-1 regression, fix3 contract: a corrupt file claiming a ~281 TB
+    // string table has no readable names, so the facts refuse with the
+    // witness gap instead of clearing an empty answer — one 15 KB file
+    // still cannot saturate the capture budget, now by refusing rather
+    // than by charging a cleared answer. The snapshot oracle keeps the
+    // unchecked walk (skips, empty). The charge clamp itself still binds
+    // on the metadata-only path, which answers without the exports proof:
+    // structural bytes stay within the file even for the lying size.
     let d = tmp("elf-export-facts-lying-dynstr");
     let provider = cc_so(&d, "provider", provider_source());
     let original = std::fs::read(&provider).unwrap();
@@ -825,21 +841,34 @@ fn export_facts_clamp_a_lying_dynstr_size_to_the_file() {
     std::fs::write(&path, &bytes).unwrap();
 
     let file_len = std::fs::metadata(&path).unwrap().len();
-    let (abi, exports, charged) = sparse_result(&path, REGISTRY)
-        .unwrap_or_else(|error| panic!("a lying dynstr size must skip names, not refuse: {error}"));
+    let error = sparse_result(&path, REGISTRY).unwrap_err();
     assert!(
-        exports.is_empty(),
-        "unreadable names must skip: {exports:?}"
+        error.contains("unproven"),
+        "a lying dynstr size refuses with its named gap: {error}"
+    );
+    let (_, oracle_exports) = oracle_facts(&path, REGISTRY).unwrap();
+    assert!(
+        oracle_exports.is_empty(),
+        "the unchecked walk still skips unreadable names"
+    );
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let facts = ElfSnapshot::read(&file)
+        .unwrap()
+        .raw_scan_facts(&[])
+        .unwrap();
+    assert!(
+        facts.exports.is_empty(),
+        "unreadable names must skip: {:?}",
+        facts.exports
     );
     assert!(
-        charged <= file_len,
-        "charge must be bounded by the file: {charged} of {file_len}"
+        facts.witness_fault,
+        "the skipped names stay flagged"
     );
-    let (oracle_abi, oracle_exports) = oracle_facts(&path, REGISTRY).unwrap();
-    assert_eq!(
-        (abi, exports),
-        (oracle_abi, oracle_exports),
-        "facts must equal the snapshot oracle"
+    assert!(
+        facts.structural_bytes <= file_len,
+        "charge must be bounded by the file: {} of {file_len}",
+        facts.structural_bytes
     );
 }
 

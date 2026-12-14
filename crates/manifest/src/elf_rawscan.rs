@@ -8,6 +8,7 @@ use std::os::unix::fs::FileExt as _;
 
 use crate::elf::{
     DUPLICATE_FLOOD_REFUSAL, MAX_BOUNDED_PROOF_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts,
+    exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
 use crate::elf_exports::{export_table_bytes, exports_matching_in_object};
 use crate::elf_snapshot::classified_validated_object;
@@ -289,6 +290,28 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
+    // The scan trusts these exports for attribution, so the bytes
+    // arm proves like the inspection API when names are asked:
+    // disagreeing views, or a found export no hash form resolves,
+    // refuses with its named gap instead of clearing. With no names
+    // wanted the call asks for metadata only (the exports answer is
+    // vacuous), so the metadata flows; a witness fault stays a
+    // sticky flag the scan consumes, exactly as before.
+    if !wanted.is_empty() {
+        if !exports_proof_within_prefix(data) {
+            return Err(
+                "raw-scan facts unproven: the section and dynamic-segment views disagree; exports are unproven"
+                    .to_string(),
+            );
+        }
+        let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
+        if !found_exports_resolve_within_prefix(data, &found) {
+            return Err(
+                "raw-scan facts unproven: a found export is not loader-resolvable through any present hash form; exports are unproven"
+                    .to_string(),
+            );
+        }
+    }
     Ok(RawScanElfFacts {
         abi,
         exports: walk.exports,
@@ -550,15 +573,28 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         return Err(decline());
     }
     // Fast path: prove from the fetched tables when the fetch holds
-    // them whole. Any fetch failure, truncation, or mirror doubt
-    // declines into the contiguous read below, so verdicts agree
-    // with the whole-file path by construction while only the
-    // parsed tables move.
-    if let Ok(ranged) =
-        crate::ranged::fetch_ranged_elf(file, |file, bytes, offset| reader(file, bytes, offset))
-        && crate::ranged::ranged_complete_for_raw_scan(&ranged)
-    {
-        return raw_scan_facts_from_ranged(&ranged, wanted);
+    // them whole and the bracketed proof is authoritative. Any fetch
+    // failure, truncation, mirror doubt, or unproven answer declines
+    // into the contiguous read below, so verdicts agree with the
+    // whole-file path by construction while only the parsed tables
+    // move. With no names wanted the call asks for metadata only,
+    // so the ranged metadata answers without the exports proof,
+    // exactly like the bytes arm below.
+    if let Ok(proof) = crate::ranged::fetch_ranged_elf_with_proof(
+        file,
+        |file, bytes, offset| reader(file, bytes, offset),
+        wanted,
+    ) {
+        let authoritative = crate::ranged::ranged_exports_authoritative(
+            &proof.ranged,
+            proof.agree,
+            proof.walk.witness_fault,
+        ) && proof.resolved;
+        if crate::ranged::ranged_complete_for_raw_scan(&proof.ranged)
+            && (wanted.is_empty() || authoritative)
+        {
+            return raw_scan_facts_from_ranged(&proof.ranged, wanted);
+        }
     }
     match crate::identity::read_object_bytes_capped(
         file,

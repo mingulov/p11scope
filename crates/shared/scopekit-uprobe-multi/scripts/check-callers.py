@@ -71,12 +71,26 @@ LIST_PATHS = frozenset({
     "tests/artifact_contracts.rs",
     "tests/release_compiler_contracts.rs",
     "scripts/release-notices.py",
+    "architecture/crates.toml",
+    "architecture/size-exceptions.d/b0-bpf-multi-lib.toml",
+    "scripts/dev/enumerate-test-paths.py",
+    "scripts/dev/regenerate-reader-inventory.py",
+    "tests/workspace_contracts/checks_size.rs",
+    "tests/workspace_contracts/twins_scope.rs",
 })
 PROSE_PATHS = frozenset({
     "scripts/measure-verifier-headroom.py",
     "third-party/README.md",
+    "architecture/reports/curated-clippy-counts.md",
+    "architecture/reports/tail-list.md",
+    "architecture/reports/unused-dependencies-machete.md",
+    "crates/shared/scopekit-hostenv/CALLERS.md",
+    "scripts/dev/split-targets.txt",
 })
-SCRIPT_PATH = "scripts/qualify-release-matrix.sh"
+SCRIPT_PATHS = frozenset({
+    "scripts/qualify-release-matrix.sh",
+    "scripts/ci/split-proof.sh",
+})
 
 SKIP_SEGMENTS = frozenset({".git", "target"})
 # Generated trees never inventoried. The lane's own crate directory is
@@ -202,7 +216,7 @@ def kind_of(path, text):
         return "lock"
     if path in LIST_PATHS:
         return "list"
-    if path == SCRIPT_PATH:
+    if path in SCRIPT_PATHS:
         return "script"
     if path in PROSE_PATHS:
         return "prose"

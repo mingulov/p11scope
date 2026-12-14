@@ -848,6 +848,39 @@ mod tests {
     }
 
     #[test]
+    fn agreement_probe_returns_the_requested_bytes_or_none() {
+        use std::cell::RefCell;
+        let dir = std::env::temp_dir().join("p11scope-probe-exact");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("probe.bin");
+        let bytes: Vec<u8> = (0..812u32).map(|n| (n % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let reader = RefCell::new(|file: &std::fs::File, slot: &mut [u8], offset: u64| {
+            file.read_at(slot, offset)
+        });
+        // A real hash-array read is hundreds of bytes: the probe
+        // honors the exact bounded request, never a silent prefix.
+        assert_eq!(
+            agreement_probe_at(&file, 0, 812, &reader).as_deref(),
+            Some(bytes.as_slice()),
+            "the probe returns the full requested array"
+        );
+        // Short of the request doubts: past-EOF bytes are `None`,
+        // never a truncated prefix the validators could misread.
+        assert!(
+            agreement_probe_at(&file, 0, 813, &reader).is_none(),
+            "a short read doubts instead of truncating"
+        );
+        assert!(
+            agreement_probe_at(&file, 800, 16, &reader).is_none(),
+            "a tail overrun doubts instead of truncating"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn ranged_export_walk_floods_past_the_per_name_bound() {
         fn walk_with_twins(twins: usize) -> crate::elf::ExportWalk {
             let mut dynsym = Vec::new();

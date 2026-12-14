@@ -723,9 +723,9 @@ pub(crate) fn ranged_complete_for_raw_scan(ranged: &RangedElf) -> bool {
 
 /// Fetch plus agreement in one call: the ranges, with whether the
 /// section and dynamic-segment views agree. The agreement's hash
-/// reads run through the same `reader`, clamped to tiny fixed sizes
-/// (the agreement logic asks for 4 to 16 bytes), looped over short
-/// reads, interrupts retried, any failure doubting.
+/// reads run through the same `reader` at their exact bounded sizes
+/// (headers, bucket/chain arrays, one chain word at a time), looped
+/// over short reads, interrupts retried, any failure doubting.
 pub(crate) fn fetch_ranged_elf_with_agreement(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
@@ -742,9 +742,13 @@ pub(crate) fn fetch_ranged_elf_with_agreement(
     Ok((ranged, agree))
 }
 
-/// One agreement hash read: at most 64 bytes through the shared
-/// capped loop, so a hostile reader fails the probe instead of
-/// spinning the agreement. Short reads truncate; any error doubts.
+/// One agreement hash read: the exact bounded request through the
+/// shared capped loop, so a hostile reader fails the probe instead
+/// of spinning the agreement. The size bound comes from the hash
+/// validators' own caps (chain-symbol cap, section-end checks), not
+/// from the probe: real bucket/chain arrays are hundreds of bytes,
+/// and a clamped prefix would doubt valid providers. Short of the
+/// request, or any error, doubts — never a silent prefix.
 pub(crate) fn agreement_probe_at(
     file: &std::fs::File,
     offset: u64,
@@ -753,14 +757,12 @@ pub(crate) fn agreement_probe_at(
         impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     >,
 ) -> Option<Vec<u8>> {
-    let len = len.min(64);
     let mut bytes = vec![0u8; len];
     let (done, error) = loop_read_capped_at(&mut bytes, offset, |slot, at| {
         reader.borrow_mut()(file, slot, at)
     });
-    if error.is_some() {
+    if error.is_some() || done < len {
         return None;
     }
-    bytes.truncate(done);
     Some(bytes)
 }

@@ -830,3 +830,31 @@ fn maps_key_reader_caps_consecutive_interrupts() {
         "a hundred interrupts still read"
     );
 }
+
+#[test]
+fn maps_key_reader_clamps_an_over_reporting_reader() {
+    struct OverReport {
+        line: &'static [u8],
+        sent: bool,
+    }
+    impl std::io::Read for OverReport {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.sent {
+                return Ok(0);
+            }
+            self.sent = true;
+            // Fills honestly, reports past the offer: the count must
+            // clamp to the offered slice, never panic the slice.
+            let count = self.line.len().min(buf.len());
+            buf[..count].copy_from_slice(&self.line[..count]);
+            Ok(buf.len() + 10)
+        }
+    }
+    const LINE: &[u8] = b"0000000000001000-0000000000002000 r--p 00000000 08:01 1234 /x\n";
+    let mut budget = UnboundedProbeBudget;
+    let mut lying = OverReport { line: LINE, sent: false };
+    assert!(
+        read_self_maps_key_for_reader(0x1500, &mut budget, &mut lying).is_some(),
+        "an over-reported count clamps instead of panicking"
+    );
+}

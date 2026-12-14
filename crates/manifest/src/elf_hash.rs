@@ -318,4 +318,42 @@ mod tests {
         // highest bucket's chain word: not a count.
         assert_eq!(gnu_hash_symbol_count(0, 44, true, &read_at), None);
     }
+
+    #[test]
+    fn gnu_hash_count_doubts_a_headed_but_truncated_chain() {
+        // nbuckets=2, symoffset=5, bloom_size=1, both buckets headed
+        // at 5, the section ending at the chain start: the loader
+        // reads the chain word past the section end, so a headed
+        // chain with no word inside the section is truncated, never
+        // the empty-region count.
+        let mut table = [0u8; 16 + 8 + 8];
+        table[0..4].copy_from_slice(&2u32.to_le_bytes());
+        table[4..8].copy_from_slice(&5u32.to_le_bytes());
+        table[8..12].copy_from_slice(&1u32.to_le_bytes());
+        table[24..28].copy_from_slice(&5u32.to_le_bytes());
+        table[28..32].copy_from_slice(&5u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            table
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(gnu_hash_symbol_count(0, 32, true, &read_at), None);
+        // A nonzero bucket below symoffset is malformed on its face:
+        // no chain word exists for it, so the table doubts even with
+        // the later chain present.
+        let mut table = [0u8; 16 + 8 + 8 + 8];
+        table[0..4].copy_from_slice(&2u32.to_le_bytes());
+        table[4..8].copy_from_slice(&5u32.to_le_bytes());
+        table[8..12].copy_from_slice(&1u32.to_le_bytes());
+        table[24..28].copy_from_slice(&1u32.to_le_bytes());
+        table[28..32].copy_from_slice(&5u32.to_le_bytes());
+        table[32..36].copy_from_slice(&0u32.to_le_bytes());
+        table[36..40].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            table
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(gnu_hash_symbol_count(0, 40, true, &read_at), None);
+    }
 }

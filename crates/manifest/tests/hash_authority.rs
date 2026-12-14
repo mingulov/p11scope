@@ -1,8 +1,10 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Hash-authority decoys: malformed hash tables must never bound the
-//! runtime extent behind an authoritative negative.
+//! runtime extent behind an authoritative negative, and valid hash
+//! tables must prove the providers they describe.
 use object::elf;
+use p11scope_manifest::elf::{read_export_facts, read_raw_scan_facts_bounded};
 use p11scope_manifest::identity::{
     inspect_file_with_reader_bounded, inspect_scattered_with_reader,
 };
@@ -372,5 +374,489 @@ fn gnu_first_run_section_doubts_through_the_ranged_proof() {
     assert!(
         !bounded.exports_authoritative,
         "the ranged proof doubts the first-run truncation"
+    );
+}
+
+/// A GNU fixture whose buckets all head at `symoffset` with the
+/// section truncated to the chain start: the empty-chain exception
+/// must not count `symoffset`, because the loader reads the chain
+/// words past the section end and resolves through them. Returns the
+/// decoy path and a high-index export name.
+fn gnu_empty_chain_decoy(dir: &Path) -> (PathBuf, String) {
+    let provider = cc_so_with(dir, "provider", &many_source(), &["-Wl,--hash-style=gnu"]);
+    let original = std::fs::read(&provider).unwrap();
+    let gnu_hash = section_index(&original, elf::SHT_GNU_HASH).expect("a GNU hash section");
+    let (_, gnu_off, _, _) = section_entry(&original, gnu_hash);
+    let base = gnu_off as usize;
+    let nbuckets = le_u32(&original, base);
+    let symoffset = le_u32(&original, base + 4);
+    let bloom_size = le_u32(&original, base + 8);
+    assert!(
+        nbuckets >= 2,
+        "the decoy needs several buckets, found {nbuckets}"
+    );
+    let dynsym = section_index(&original, elf::SHT_DYNSYM).expect("a dynsym section");
+    let (entry, _, sym_size, _) = section_entry(&original, dynsym);
+    let count = sym_size as usize / 24;
+    assert!(
+        count as u32 > symoffset + 1,
+        "the decoy needs hashed symbols past the head"
+    );
+    let buckets_off = base + 16 + bloom_size as usize * 8;
+    let chain_off = buckets_off + nbuckets as usize * 4;
+    let last_name = last_dynsym_name(&original);
+    let mut decoy = original.clone();
+    // Every bucket heads at symoffset, and the chain runs continuous
+    // to the last symbol (low bits cleared but the final word's), so
+    // the loader resolves every name through the headed chain while
+    // the section claims the chain region is empty.
+    for bucket in 0..nbuckets as usize {
+        decoy[buckets_off + bucket * 4..buckets_off + bucket * 4 + 4]
+            .copy_from_slice(&symoffset.to_le_bytes());
+    }
+    for index in symoffset as usize..count {
+        let at = chain_off + (index - symoffset as usize) * 4;
+        let mut word = le_u32(&decoy, at);
+        if index + 1 == count {
+            word |= 1;
+        } else {
+            word &= !1;
+        }
+        decoy[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    // Truncate only the section headers: the bytes stay loadable.
+    let gnu_entry = section_entry(&original, gnu_hash).0;
+    put64(&mut decoy, gnu_entry + 32, (chain_off - base) as u64);
+    put64(&mut decoy, entry + 32, symoffset as u64 * 24);
+    let path = dir.join("decoy-gnu-empty-chain.so");
+    std::fs::write(&path, &decoy).unwrap();
+    assert!(
+        loader_resolves(&path, &last_name),
+        "the loader resolves {last_name} past the truncated sections"
+    );
+    (path, last_name)
+}
+
+/// A headed-but-truncated GNU chain doubts: the loader reads chain
+/// words past the section end, so the section-sized count would clear
+/// a miss the loader resolves.
+#[test]
+fn gnu_headed_truncated_chain_doubts_while_the_loader_resolves() {
+    let d = tmp("elf-hash-gnu-empty-decoy");
+    let (path, last_name) = gnu_empty_chain_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()]).unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "the truncated section walk is blind to {last_name}"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "a headed chain past the section end doubts"
+    );
+}
+
+/// The same decoy through the ranged proof.
+#[test]
+fn gnu_headed_truncated_chain_doubts_through_the_ranged_proof() {
+    let d = tmp("elf-hash-gnu-empty-ranged");
+    let (path, last_name) = gnu_empty_chain_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len)
+            .unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "the ranged walk is blind past the truncation"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the ranged proof doubts the headed truncated chain"
+    );
+}
+
+/// The same decoy through the whole-file export facts: an unproven
+/// miss refuses instead of clearing as an empty answer.
+#[test]
+fn gnu_headed_truncated_chain_refuses_through_read_export_facts() {
+    let d = tmp("elf-hash-gnu-empty-facts");
+    let (path, last_name) = gnu_empty_chain_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = read_export_facts(&file, &[last_name.as_str()]).unwrap_err();
+    assert!(
+        error.contains("unproven"),
+        "the whole path refuses the unproven miss: {error}"
+    );
+}
+
+/// A SysV fixture with every bucket zeroed: structurally terminating
+/// (count 0 fits any section) but blind — the loader resolves
+/// nothing through it while the section walk still finds the names.
+fn blind_sysv_decoy(dir: &Path) -> (PathBuf, String) {
+    let provider = cc_so_with(dir, "provider", &many_source(), &["-Wl,--hash-style=sysv"]);
+    let original = std::fs::read(&provider).unwrap();
+    let hash = section_index(&original, elf::SHT_HASH).expect("a SysV hash section");
+    let (_, hash_off, _, _) = section_entry(&original, hash);
+    let nbucket = le_u32(&original, hash_off as usize);
+    assert!(nbucket > 0, "the decoy needs buckets to blind");
+    let mut decoy = original.clone();
+    for bucket in 0..nbucket as usize {
+        let at = hash_off as usize + 8 + bucket * 4;
+        decoy[at..at + 4].copy_from_slice(&0u32.to_le_bytes());
+    }
+    let path = dir.join("decoy-sysv-blind.so");
+    std::fs::write(&path, &decoy).unwrap();
+    assert!(
+        !loader_resolves(&path, "C_GetFunctionList"),
+        "the loader is blind past the zeroed buckets"
+    );
+    (path, "C_GetFunctionList".to_string())
+}
+
+/// A section-found export the hash cannot resolve is unproven, never
+/// an authoritative positive: the loader cannot resolve it either.
+#[test]
+fn blind_sysv_hash_positive_is_unproven_while_the_loader_misses() {
+    let d = tmp("elf-hash-sysv-blind");
+    let (path, name) = blind_sysv_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &[name.as_str()]).unwrap();
+    assert!(
+        bounded.inspected.exports.iter().any(|(n, _)| n == &name),
+        "the section walk still finds {name}"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "a positive no hash form resolves doubts"
+    );
+}
+
+/// The same decoy through the ranged proof.
+#[test]
+fn blind_sysv_hash_positive_is_unproven_through_the_ranged_proof() {
+    let d = tmp("elf-hash-sysv-blind-ranged");
+    let (path, name) = blind_sysv_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &[name.as_str()], file_len).unwrap();
+    assert!(
+        bounded.inspected.exports.iter().any(|(n, _)| n == &name),
+        "the ranged walk still finds {name}"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the ranged proof doubts the blind positive"
+    );
+}
+
+/// A GNU fixture with every bucket zeroed: the chain region is
+/// intact, but no bucket heads a chain, so the loader resolves
+/// nothing through it.
+fn blind_gnu_decoy(dir: &Path) -> (PathBuf, String) {
+    let provider = cc_so_with(dir, "provider", &many_source(), &["-Wl,--hash-style=gnu"]);
+    let original = std::fs::read(&provider).unwrap();
+    let gnu_hash = section_index(&original, elf::SHT_GNU_HASH).expect("a GNU hash section");
+    let (_, gnu_off, _, _) = section_entry(&original, gnu_hash);
+    let base = gnu_off as usize;
+    let nbuckets = le_u32(&original, base);
+    let bloom_size = le_u32(&original, base + 8);
+    assert!(nbuckets > 0, "the decoy needs buckets to blind");
+    let buckets_off = base + 16 + bloom_size as usize * 8;
+    let mut decoy = original.clone();
+    for bucket in 0..nbuckets as usize {
+        let at = buckets_off + bucket * 4;
+        decoy[at..at + 4].copy_from_slice(&0u32.to_le_bytes());
+    }
+    let path = dir.join("decoy-gnu-blind.so");
+    std::fs::write(&path, &decoy).unwrap();
+    assert!(
+        !loader_resolves(&path, "C_GetFunctionList"),
+        "the loader is blind past the zeroed GNU buckets"
+    );
+    (path, "C_GetFunctionList".to_string())
+}
+
+/// A GNU-blind positive doubts on the contiguous path.
+#[test]
+fn blind_gnu_hash_positive_is_unproven_while_the_loader_misses() {
+    let d = tmp("elf-hash-gnu-blind");
+    let (path, name) = blind_gnu_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &[name.as_str()]).unwrap();
+    assert!(
+        bounded.inspected.exports.iter().any(|(n, _)| n == &name),
+        "the section walk still finds {name}"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "a GNU-blind positive doubts"
+    );
+}
+
+/// A GNU-blind positive doubts on the ranged path.
+#[test]
+fn blind_gnu_hash_positive_is_unproven_through_the_ranged_proof() {
+    let d = tmp("elf-hash-gnu-blind-ranged");
+    let (path, name) = blind_gnu_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &[name.as_str()], file_len).unwrap();
+    assert!(
+        bounded.inspected.exports.iter().any(|(n, _)| n == &name),
+        "the ranged walk still finds {name}"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the ranged proof doubts the GNU-blind positive"
+    );
+}
+
+/// A blind positive refuses through the whole-file export facts.
+#[test]
+fn blind_sysv_hash_positive_refuses_through_read_export_facts() {
+    let d = tmp("elf-hash-sysv-blind-facts");
+    let (path, name) = blind_sysv_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = read_export_facts(&file, &[name.as_str()]).unwrap_err();
+    assert!(
+        error.contains("unproven"),
+        "the whole path refuses the blind positive: {error}"
+    );
+}
+
+/// A blind positive refuses through the raw-scan facts.
+#[test]
+fn blind_sysv_hash_positive_refuses_through_raw_scan_facts() {
+    let d = tmp("elf-hash-sysv-blind-rawscan");
+    let (path, name) = blind_sysv_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = read_raw_scan_facts_bounded(&file, &[name.as_str()], u64::MAX).unwrap_err();
+    assert!(
+        error.contains("unproven"),
+        "the raw-scan path refuses the blind positive: {error}"
+    );
+}
+
+/// A valid provider sparsely extended past the retention: the
+/// scattered proof reads the real hash arrays, so the loader's
+/// provider proves instead of doubting on a truncated probe.
+fn big_provider(dir: &Path, style: &str) -> PathBuf {
+    let provider = cc_so_with(
+        dir,
+        &format!("big-{style}"),
+        &many_source(),
+        &[&format!("-Wl,--hash-style={style}")],
+    );
+    let bytes = std::fs::read(&provider).unwrap();
+    // The control is vacuous unless the arrays exceed the old probe
+    // clamp: real linker tables are hundreds of bytes.
+    let kind = if style == "gnu" {
+        elf::SHT_GNU_HASH
+    } else {
+        elf::SHT_HASH
+    };
+    let hash = section_index(&bytes, kind).expect("a hash section");
+    let (_, hash_off, _, _) = section_entry(&bytes, hash);
+    let base = hash_off as usize;
+    let array_bytes = if style == "gnu" {
+        le_u32(&bytes, base) as usize * 4
+    } else {
+        (le_u32(&bytes, base) + le_u32(&bytes, base + 4)) as usize * 4
+    };
+    assert!(
+        array_bytes > 64,
+        "the {style} fixture must carry arrays past the old 64-byte clamp, found {array_bytes}"
+    );
+    assert!(
+        loader_resolves(&provider, "C_GetFunctionList"),
+        "the fixture provider loads"
+    );
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&provider)
+        .unwrap();
+    file.set_len(129 * 1024 * 1024).unwrap();
+    provider
+}
+
+fn valid_big_provider_proves(style: &str) {
+    let d = tmp(&format!("elf-hash-big-{style}"));
+    let path = big_provider(&d, style);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    assert!(
+        file_len > 128 * 1024 * 1024,
+        "the fixture must sit past the retention"
+    );
+    let (_, exports, _) = read_export_facts(&file, &["C_GetFunctionList"])
+        .expect("the scattered facts prove a valid large provider");
+    assert!(
+        exports.iter().any(|(n, _)| n == "C_GetFunctionList"),
+        "the facts find the entry point"
+    );
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
+            .unwrap();
+    assert!(
+        bounded
+            .inspected
+            .exports
+            .iter()
+            .any(|(n, _)| n == "C_GetFunctionList"),
+        "the ranged walk finds the entry point"
+    );
+    assert!(
+        bounded.exports_authoritative,
+        "a valid large {style} provider proves"
+    );
+}
+
+#[test]
+fn valid_big_sysv_provider_proves_through_the_ranged_proof() {
+    valid_big_provider_proves("sysv");
+}
+
+#[test]
+fn valid_big_gnu_provider_proves_through_the_ranged_proof() {
+    valid_big_provider_proves("gnu");
+}
+
+#[test]
+fn valid_big_both_provider_proves_through_the_ranged_proof() {
+    valid_big_provider_proves("both");
+}
+
+/// Valid small providers prove their found exports on every path:
+/// the resolution proof must never gap a file the loader resolves.
+#[test]
+fn valid_providers_prove_found_exports_on_every_path() {
+    let d = tmp("elf-hash-valid-providers");
+    for style in ["sysv", "gnu", "both"] {
+        let path = cc_so_with(
+            &d,
+            &format!("valid-{style}"),
+            &many_source(),
+            &[&format!("-Wl,--hash-style={style}")],
+        );
+        assert!(
+            loader_resolves(&path, "C_GetFunctionList"),
+            "the {style} fixture provider loads"
+        );
+        let file = std::fs::File::open(&path).unwrap();
+        let file_len = file.metadata().unwrap().len();
+        let bounded =
+            inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"])
+                .unwrap();
+        assert!(
+            bounded
+                .inspected
+                .exports
+                .iter()
+                .any(|(n, _)| n == "C_GetFunctionList"),
+            "the {style} walk finds the entry point"
+        );
+        assert!(
+            bounded.exports_authoritative,
+            "a valid {style} provider proves contiguous"
+        );
+        let bounded =
+            inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
+                .unwrap();
+        assert!(
+            bounded.exports_authoritative,
+            "a valid {style} provider proves ranged"
+        );
+        let (_, exports, _) = read_export_facts(&file, &["C_GetFunctionList"])
+            .unwrap_or_else(|error| panic!("a valid {style} provider proves its facts: {error}"));
+        assert!(
+            exports.iter().any(|(n, _)| n == "C_GetFunctionList"),
+            "the {style} facts find the entry point"
+        );
+    }
+}
+
+/// A file rewritten between the table fetch and the hash-agreement
+/// reads refuses as torn: the pin must bracket the agreement reads
+/// too, not just the fetch.
+#[test]
+fn scattered_proof_refuses_a_rewrite_during_agreement_reads() {
+    use std::cell::Cell;
+    use std::os::unix::fs::FileExt as _;
+    let d = tmp("elf-hash-pin-bracket");
+    let path = cc_so_with(
+        &d,
+        "provider",
+        &many_source(),
+        &["-Wl,--hash-style=sysv"],
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    let hash = section_index(&bytes, elf::SHT_HASH).expect("a SysV hash section");
+    let (_, hash_off, hash_size, _) = section_entry(&bytes, hash);
+    let hash_end = hash_off + hash_size;
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    assert!(bytes.len() > 1001, "the fixture must cover the flip offset");
+    // The fetch never reads hash bytes, so the first read inside the
+    // hash span is an agreement read: rewrite one byte there.
+    let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let fired = Cell::new(false);
+    let mut reader = |file: &std::fs::File, buf: &mut [u8], offset: u64| {
+        if !fired.get() && offset < hash_end && offset + buf.len() as u64 > hash_off {
+            fired.set(true);
+            writer.write_at(&[bytes[1000] ^ 0x01], 1000).unwrap();
+        }
+        file.read_at(buf, offset)
+    };
+    let error =
+        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
+            .unwrap_err();
+    assert!(fired.get(), "the rewrite must land during agreement");
+    assert!(
+        error.contains("file changed during read"),
+        "a move under the proof refuses as torn: {error}"
+    );
+}
+
+/// The inverse: a provider truncated mid-proof refuses as torn
+/// instead of reporting the stale positive.
+#[test]
+fn scattered_proof_refuses_a_truncation_during_agreement_reads() {
+    use std::cell::Cell;
+    use std::os::unix::fs::FileExt as _;
+    let d = tmp("elf-hash-pin-bracket-truncate");
+    let path = cc_so_with(
+        &d,
+        "provider",
+        &many_source(),
+        &["-Wl,--hash-style=sysv"],
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    let hash = section_index(&bytes, elf::SHT_HASH).expect("a SysV hash section");
+    let (_, hash_off, hash_size, _) = section_entry(&bytes, hash);
+    let hash_end = hash_off + hash_size;
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let fired = Cell::new(false);
+    let mut reader = |file: &std::fs::File, buf: &mut [u8], offset: u64| {
+        if !fired.get() && offset < hash_end && offset + buf.len() as u64 > hash_off {
+            fired.set(true);
+            writer.set_len(64).unwrap();
+        }
+        file.read_at(buf, offset)
+    };
+    let error =
+        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
+            .unwrap_err();
+    assert!(fired.get(), "the truncation must land during agreement");
+    assert!(
+        error.contains("file changed during read"),
+        "a truncation under the proof refuses as torn: {error}"
     );
 }

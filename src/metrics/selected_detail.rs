@@ -718,13 +718,23 @@ pub(super) fn accept_after_bracket(
     };
     // The before vector is the installed baseline's loss cells; with no
     // baseline the interval is empty, so the read's own cells compare
-    // cleanly instead of defecting on cumulative counts.
-    let before = brackets
+    // cleanly instead of defecting on cumulative counts. Either side's
+    // unknown flag travels with its cells: unread evidence never
+    // compares equal as zeros.
+    let (before, before_unknown) = brackets
         .collector
         .current()
-        .map(|current| counter_loss_cells(&current.view().kernel))
-        .unwrap_or_else(|| counter_loss_cells(&read.view().kernel));
-    if let Some(reason) = after_bracket_mismatch(&read, mode, generation, broad_plan, &before) {
+        .map(|current| {
+            let kernel = current.view().kernel;
+            (counter_loss_cells(&kernel), kernel.unknown_cells != 0)
+        })
+        .unwrap_or_else(|| {
+            let kernel = read.view().kernel;
+            (counter_loss_cells(&kernel), kernel.unknown_cells != 0)
+        });
+    if let Some(reason) =
+        after_bracket_mismatch(&read, mode, generation, broad_plan, &before, before_unknown)
+    {
         // Same-generation genuine loss evidence latches the sticky
         // state with the seq untouched; anything else discloses
         // without observing.
@@ -732,7 +742,7 @@ pub(super) fn accept_after_bracket(
         if view.generation == generation
             && (view.rows.is_err()
                 || bracket_health_defect(view).is_some()
-                || bracket_loss_mismatch(&before, view).is_some())
+                || bracket_loss_mismatch(&before, before_unknown, view).is_some())
         {
             let _ = brackets.collector.observe(Ok(read));
         }
@@ -1103,8 +1113,15 @@ fn bracket_health_defect(
 /// banks-level seam.
 fn bracket_loss_mismatch(
     before: &[u64; COUNTER_LOSS_CELLS],
+    before_unknown: bool,
     view: super::counter_collector::CounterReadView<'_>,
 ) -> Option<&'static str> {
+    // Two unread-evidence reads must not compare equal as zeros: an
+    // unknown cell on either side of the window mismatches, even when
+    // the counted cells agree.
+    if before_unknown || view.kernel.unknown_cells != 0 {
+        return Some("kernel");
+    }
     if counter_loss_cells(&view.kernel) != *before {
         return Some("kernel");
     }
@@ -1354,6 +1371,7 @@ pub(crate) struct CloseBracket<'a> {
     mode: CounterMode,
     read: Option<&'a CounterRead>,
     before: [u64; COUNTER_LOSS_CELLS],
+    before_unknown: bool,
 }
 
 impl<'a> CloseBracket<'a> {
@@ -1362,12 +1380,14 @@ impl<'a> CloseBracket<'a> {
         mode: CounterMode,
         read: Option<&'a CounterRead>,
         before: [u64; COUNTER_LOSS_CELLS],
+        before_unknown: bool,
     ) -> Self {
         Self {
             seq_after,
             mode,
             read,
             before,
+            before_unknown,
         }
     }
 }
@@ -1572,6 +1592,7 @@ fn after_bracket_mismatch(
     generation: NonZeroU64,
     broad_plan: &AttachPlan,
     before: &[u64; COUNTER_LOSS_CELLS],
+    before_unknown: bool,
 ) -> Option<&'static str> {
     let view = read.view();
     if view.generation != generation {
@@ -1587,7 +1608,7 @@ fn after_bracket_mismatch(
     if let Some(reason) = bracket_health_defect(view) {
         return Some(reason);
     }
-    if let Some(reason) = bracket_loss_mismatch(before, view) {
+    if let Some(reason) = bracket_loss_mismatch(before, before_unknown, view) {
         return Some(reason);
     }
     if !bracket_rows_match_plan(rows, broad_plan) {
@@ -1610,7 +1631,14 @@ pub(super) fn verify_after_bracket(
     let Some(read) = bracket.read else {
         return CloseBracketVerdict::AfterUnavailable;
     };
-    match after_bracket_mismatch(read, bracket.mode, generation, broad_plan, &bracket.before) {
+    match after_bracket_mismatch(
+        read,
+        bracket.mode,
+        generation,
+        broad_plan,
+        &bracket.before,
+        bracket.before_unknown,
+    ) {
         None => CloseBracketVerdict::Matched,
         Some(reason) => CloseBracketVerdict::Mismatched(reason),
     }
@@ -2858,6 +2886,7 @@ mod tests {
             CounterMode::Counts,
             Some(&bracket_after),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let charged_before_close = scene.pool.snapshot().charged_bytes;
         let report = close_detail_window_on_banks(
@@ -3168,6 +3197,7 @@ mod tests {
                 CounterMode::Counts,
                 Some(&after),
                 [0; COUNTER_LOSS_CELLS],
+                false,
             );
             let report = close_detail_window_on_banks(
                 window,
@@ -3454,8 +3484,13 @@ mod tests {
         // seq with NO fresh read. The lineage delivers with the live
         // after-mark, but the bracket is explicitly unavailable — the
         // last accepted read never masquerades as fresh.
-        let unavailable =
-            CloseBracket::new(seq, CounterMode::Counts, None, [0; COUNTER_LOSS_CELLS]);
+        let unavailable = CloseBracket::new(
+            seq,
+            CounterMode::Counts,
+            None,
+            [0; COUNTER_LOSS_CELLS],
+            false,
+        );
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,
@@ -3606,6 +3641,7 @@ mod tests {
             CounterMode::Counts,
             Some(&bracket_after),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             active,
@@ -3757,6 +3793,7 @@ mod tests {
             CounterMode::Counts,
             Some(&bracket_after),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             window,
@@ -3831,8 +3868,13 @@ mod tests {
                 &counts_for(&scene.plan, 11, 12),
                 window_of(40, 50),
             );
-            let bracket =
-                CloseBracket::new(SEQ_AFTER, make_mode, Some(&wrong), [0; COUNTER_LOSS_CELLS]);
+            let bracket = CloseBracket::new(
+                SEQ_AFTER,
+                make_mode,
+                Some(&wrong),
+                [0; COUNTER_LOSS_CELLS],
+                false,
+            );
             let report = close_detail_window_on_banks(
                 window,
                 &scene.banks,
@@ -3939,6 +3981,7 @@ mod tests {
             CounterMode::Counts,
             Some(&foreign),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             window,
@@ -3991,6 +4034,7 @@ mod tests {
             CounterMode::Counts,
             Some(&failed),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             window,
@@ -4240,6 +4284,7 @@ mod tests {
             CounterMode::Counts,
             Some(&after),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             window,
@@ -4407,6 +4452,7 @@ mod tests {
             CounterMode::Counts,
             Some(&after),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             active,
@@ -4812,6 +4858,7 @@ mod tests {
             CounterMode::Counts,
             Some(&after),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             window,
@@ -4994,6 +5041,15 @@ mod tests {
                 },
                 "kernel",
             ),
+            (
+                "unknown-after",
+                CounterHealth::default(),
+                KernelEvidence {
+                    unknown_cells: 1,
+                    ..Default::default()
+                },
+                "kernel",
+            ),
         ] {
             let proved = promotion_scene(
                 convert_a.clone(),
@@ -5042,6 +5098,7 @@ mod tests {
                 CounterMode::Counts,
                 Some(&after),
                 [0; COUNTER_LOSS_CELLS],
+                false,
             );
             let report = close_detail_window_on_banks(
                 window,
@@ -5126,6 +5183,7 @@ mod tests {
             CounterMode::Counts,
             Some(&after),
             counter_loss_cells(&before.view().kernel),
+            false,
         );
         let report = close_detail_window_on_banks(
             window,
@@ -5139,6 +5197,91 @@ mod tests {
             report.bracket,
             CloseBracketVerdict::Matched,
             "unchanged cumulative loss matches"
+        );
+        assert_eq!(
+            (report.seq_before, report.seq_after),
+            (SEQ_BEFORE, SEQ_AFTER),
+            "the close still delivers its true seqs"
+        );
+    }
+
+    #[test]
+    fn selected_detail_after_bracket_unknown_before_mismatches() {
+        // Unread before evidence never compares equal as zeros: the
+        // counted cells agree exactly, but the before side is unknown,
+        // so the close discloses the mismatch and still delivers its
+        // true live marks and seqs.
+        let pool = test_pool();
+        let scene = stage_two_providers(pool);
+        let convert_a = convert_for(&scene.plan, scene.id_a);
+        let proved = promotion_scene(
+            convert_a.clone(),
+            scene.objects.clone(),
+            scene.id_a,
+            Some(0x80),
+            0xC00,
+            0xE9E,
+        );
+        let custody = DetailWindowCustody::new();
+        let kernel = KernelEvidence {
+            ring_loss: 7,
+            start_insert_failures: 3,
+            ..Default::default()
+        };
+        let before = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 8, 9),
+            window_of(30, 40),
+            CounterHealth::default(),
+            kernel,
+        );
+        reserve_detail_window_on_banks(
+            &scene.banks,
+            broad_facts(BROAD_GENERATION, false),
+            &scene.plan,
+            &scene.objects,
+            &proved.request,
+            &proved.bundle,
+            &before,
+            SEQ_BEFORE,
+            &scene.pool.reserver(),
+            &custody,
+        )
+        .expect("cumulative before opens");
+        let reservation = custody.take_reserved().expect("placed");
+        let window = reservation.bind_generation(DETAIL_GENERATION);
+        let after = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 11, 12),
+            window_of(40, 50),
+            CounterHealth::default(),
+            kernel,
+        );
+        let bracket = CloseBracket::new(
+            SEQ_AFTER,
+            CounterMode::Counts,
+            Some(&after),
+            counter_loss_cells(&before.view().kernel),
+            true,
+        );
+        let report = close_detail_window_on_banks(
+            window,
+            &scene.banks,
+            NonZeroU64::new(BROAD_GENERATION).unwrap(),
+            &scene.plan,
+            &bracket,
+        )
+        .expect("close delivers its true marks");
+        assert_eq!(
+            report.bracket,
+            CloseBracketVerdict::Mismatched("kernel"),
+            "unread before evidence mismatches, never Matched"
         );
         assert_eq!(
             (report.seq_before, report.seq_after),
@@ -5249,6 +5392,7 @@ mod tests {
             CounterMode::Counts,
             Some(&after),
             [0; COUNTER_LOSS_CELLS],
+            false,
         );
         let report = close_detail_window_on_banks(
             active,
@@ -5612,6 +5756,108 @@ mod tests {
             AfterBracketAcceptance::Mismatched("mode")
         );
         assert_eq!(seq, 2, "a mismatched acquisition assigns no seq");
+    }
+
+    #[test]
+    fn selected_detail_after_bracket_unknown_evidence_mismatches() {
+        // Unread evidence on either side of the window mismatches,
+        // even when the counted cells agree exactly: two
+        // unread-evidence reads must not compare equal as zeros. The
+        // seq advances only on acceptance.
+        let pool = test_pool();
+        let scene = stage_two_providers(pool);
+        let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
+        let kernel = KernelEvidence {
+            ring_loss: 7,
+            start_insert_failures: 3,
+            ..Default::default()
+        };
+        // Unknown after: the before baseline is exact, the after read
+        // carries the same counts with one unread cell.
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let r0 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 3, 5),
+            window_of(10, 20),
+            CounterHealth::default(),
+            kernel,
+        );
+        accept_before_bracket(&mut brackets, Ok(r0), &scene.plan, brgen, &mut seq)
+            .expect("before accepts");
+        assert_eq!(seq, 1);
+        let r1 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 5, 7),
+            window_of(20, 30),
+            CounterHealth::default(),
+            KernelEvidence {
+                unknown_cells: 1,
+                ..kernel
+            },
+        );
+        assert_eq!(
+            accept_after_bracket(
+                &mut brackets,
+                Ok(r1),
+                &scene.plan,
+                CounterMode::Counts,
+                brgen,
+                &mut seq
+            ),
+            AfterBracketAcceptance::Mismatched("kernel")
+        );
+        assert_eq!(seq, 1, "an unread after read assigns no seq");
+        // Unknown before: the before baseline itself is unread, so a
+        // later exact read with the same counts still mismatches.
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let r0 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 3, 5),
+            window_of(10, 20),
+            CounterHealth::default(),
+            KernelEvidence {
+                unknown_cells: 1,
+                ..kernel
+            },
+        );
+        accept_before_bracket(&mut brackets, Ok(r0), &scene.plan, brgen, &mut seq)
+            .expect("an unread before still accepts");
+        assert_eq!(seq, 1);
+        let r1 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 5, 7),
+            window_of(20, 30),
+            CounterHealth::default(),
+            kernel,
+        );
+        assert_eq!(
+            accept_after_bracket(
+                &mut brackets,
+                Ok(r1),
+                &scene.plan,
+                CounterMode::Counts,
+                brgen,
+                &mut seq
+            ),
+            AfterBracketAcceptance::Mismatched("kernel")
+        );
+        assert_eq!(seq, 1, "an unread before baseline assigns no after seq");
     }
 
     #[test]

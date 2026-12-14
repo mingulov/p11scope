@@ -33,12 +33,12 @@ pub(crate) const MUTATING_METHODS: [&str; 5] =
     ["insert", "remove", "reserve", "reserve_bytes", "output"];
 
 /// Non-mutating map methods allowed on a counted receiver, with
-/// their production use and reason. `get_ptr` reads are tracked by
-/// the taint checker, never stored through. Unobserved safe methods
+/// their production use and reason. `get_ptr` results are only
+/// deref-copied ([`is_copy_out_map`]). Unobserved safe methods
 /// (`query`) stay refused until reviewed in.
 pub(crate) const MAP_METHOD_ALLOWLIST: &[(&str, &str)] = &[(
     "get_ptr",
-    "read-only lookup; the result is taint-tracked and only deref-copied",
+    "read-only lookup; the result is only deref-copied",
 )];
 
 /// Combinators allowed on counted-rooted chains, with reasons.

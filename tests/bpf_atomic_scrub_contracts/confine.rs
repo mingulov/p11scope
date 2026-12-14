@@ -22,10 +22,10 @@
 //! flattened multi-line span let a line comment swallow a following grouped
 //! import mention). Macro bodies are groups, so the walk recurses into them.
 //!
-//! The checker guarantees confinement, not semantics. That the counted
-//! helpers actually count atomically is covered by the behavioural count
-//! pins in [`super::counted`]/[`super::counted_bodies`] and the product
-//! count tests, not by this module's shape rules.
+//! The checker guarantees confinement, not semantics. The counted helpers'
+//! bodies are pinned by [`super::counted`]/[`super::counted_bodies`]; the
+//! evidence counters they bump are pinned atomic by
+//! [`super::counter_pins`].
 
 use std::collections::BTreeMap;
 

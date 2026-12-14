@@ -4,7 +4,8 @@
 //! non-counter-write allowlist, both loaded from
 //! `tests/bpf_atomic_sites.toml`.
 //!
-//! Schema: `[[site]]` entries carry `lang` (`rust`|`c`), `file`, `function`
+//! Schema: `[[site]]` entries carry `lang` (`c` only: the Rust half is
+//! pinned in `tests/bpf_counter_pins.toml`), `file`, `function`
 //! and `via` (`sink:<callee>` for the shared atomic path, `allow:<id>` for
 //! an allowlisted write). `[[allow]]` entries carry `id`, `lang`, `file`,
 //! `function`, `shape` (scanner-derived shape string), `rhs` (expected
@@ -77,7 +78,7 @@ impl Allowlist {
                 .unwrap_or_else(|| panic!("{TABLE_PATH}: site[{index}] is not a table"));
             let entry_lang = get_string(table, "lang", &format!("site[{index}]"));
             assert!(
-                entry_lang == "rust" || entry_lang == "c",
+                entry_lang == "c",
                 "{TABLE_PATH}: site[{index}] bad lang {entry_lang:?}"
             );
             if entry_lang != lang {
@@ -118,10 +119,7 @@ impl Allowlist {
                 "{TABLE_PATH}: allow[{index}] bad role {:?}",
                 entry.role
             );
-            assert!(
-                entry.lang == "rust" || entry.lang == "c",
-                "{TABLE_PATH}: allow[{index}] bad lang"
-            );
+            assert!(entry.lang == "c", "{TABLE_PATH}: allow[{index}] bad lang");
             if entry.lang != lang {
                 continue;
             }
@@ -212,8 +210,7 @@ impl Allowlist {
 
 #[test]
 fn allow_roles_cover_taxonomy() {
-    let mut roles = Allowlist::load_lang("rust").roles();
-    roles.extend(Allowlist::load_lang("c").roles());
+    let roles = Allowlist::load_lang("c").roles();
     let expected: BTreeSet<String> = ALLOW_ROLES.iter().map(|role| role.to_string()).collect();
     assert_eq!(
         roles, expected,

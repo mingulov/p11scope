@@ -1020,13 +1020,10 @@ fn d4_overlay_kernel_attribution_for_pid(
         index.map_files_keys().contains(&key),
         "overlay key must require actual per-range proof"
     );
-    let owner = ReservationOwner::for_examined(
-        SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-        0,
-    );
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
     let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
     custody
-        .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+        .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
         .expect("shared physical reservation owner");
     let pass = AnchorPass::prepare(pins, [(key, object)], custody);
     assert!(pass.fallback.is_empty(), "{:?}", pass.fallback);
@@ -1108,13 +1105,10 @@ fn d4_overlay_kernel_identity_key_for_pid(
         !index.map_files_keys().contains(&key),
         "identity-key branch needs no per-range proof"
     );
-    let owner = ReservationOwner::for_examined(
-        SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-        0,
-    );
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
     let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
     custody
-        .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+        .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
         .expect("shared physical reservation owner");
     let pass = AnchorPass::prepare(pins, [(key, object)], custody);
     assert!(pass.fallback.is_empty(), "{:?}", pass.fallback);
@@ -1198,13 +1192,10 @@ fn d4_overlay_kernel_no_run_for_pid(
         !backing,
         "no-run setup follows the rendering"
     );
-    let owner = ReservationOwner::for_examined(
-        SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-        0,
-    );
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
     let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
     custody
-        .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+        .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
         .expect("shared physical reservation owner");
     let pass = AnchorPass::prepare(pins, [(key, object)], custody);
     assert!(pass.fallback.is_empty(), "{:?}", pass.fallback);
@@ -3833,16 +3824,10 @@ fn k1_witness_round(
         .retain_inventory_target(object)
         .map_err(|error| format!("k1 witness retain watched: {error}"))?;
     let exclusions = KernelAnchorExclusions::from_targets([&watched_target]);
-    let owner = ReservationOwner::for_examined(
-        SegmentPolicy::try_snapshot(0, 0).map_err(|error| format!("k1 witness census: {error}"))?,
-        0,
-    );
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
     let mut custody = ExaminedCustody::new(owner.clone(), BTreeMap::new());
     custody
-        .reconcile(
-            SegmentPolicy::try_snapshot(1, 1)
-                .map_err(|error| format!("k1 witness confirm census: {error}"))?,
-        )
+        .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
         .map_err(|error| format!("k1 witness reconcile: {error}"))?;
     // The sweep driver below reuses this same owner: the segment hook
     // refuses with `FdHeadroom` unless its batch resources share the
@@ -4110,18 +4095,11 @@ fn k1_sweep_witness_fresh_row(
             .retain_inventory_target(object)
             .map_err(|error| format!("k1 only-excluded retain watched: {error}"))?;
         let exclusions = KernelAnchorExclusions::from_targets([&watched_target]);
-        let owner = ReservationOwner::for_examined(
-            SegmentPolicy::try_snapshot(0, 0)
-                .map_err(|error| format!("k1 only-excluded census: {error}"))?,
-            0,
-        );
+        let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
         let sweep_owner = owner.clone();
         let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
         custody
-            .reconcile(
-                SegmentPolicy::try_snapshot(1, 1)
-                    .map_err(|error| format!("k1 only-excluded confirm census: {error}"))?,
-            )
+            .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
             .map_err(|error| format!("k1 only-excluded reconcile: {error}"))?;
         let pass = AnchorPass::prepare_excluding(&pins, [(key, object)], custody, &exclusions);
         if !pass.only_capture_excluded() {
@@ -4372,18 +4350,11 @@ fn k1_sweep_witness_stale_row(
             .retain_inventory_target(object)
             .map_err(|error| format!("k1 only-excluded retain watched: {error}"))?;
         let exclusions = KernelAnchorExclusions::from_targets([&watched_target]);
-        let owner = ReservationOwner::for_examined(
-            SegmentPolicy::try_snapshot(0, 0)
-                .map_err(|error| format!("k1 only-excluded census: {error}"))?,
-            0,
-        );
+        let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
         let sweep_owner = owner.clone();
         let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
         custody
-            .reconcile(
-                SegmentPolicy::try_snapshot(1, 1)
-                    .map_err(|error| format!("k1 only-excluded confirm census: {error}"))?,
-            )
+            .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
             .map_err(|error| format!("k1 only-excluded reconcile: {error}"))?;
         let pass = AnchorPass::prepare_excluding(&pins, [(key, object)], custody, &exclusions);
         if !pass.only_capture_excluded() {

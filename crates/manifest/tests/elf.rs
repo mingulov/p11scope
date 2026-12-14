@@ -2961,10 +2961,14 @@ fn symbol_table_flood_refuses_loudly() {
     drop(file);
 
     let file = std::fs::File::open(&path).unwrap();
+    let error = inspect_file(&file).unwrap_err();
     assert_eq!(
-        inspect_file(&file).unwrap_err(),
-        FUNCTION_STARTS_FLOOD_REFUSAL,
+        error, FUNCTION_STARTS_FLOOD_REFUSAL,
         "a symbol table past the total starts bound refuses instead of keeping a silent prefix"
+    );
+    assert!(
+        p11scope_manifest::elf::is_gate_refusal_reason(&error),
+        "the scan caches the starts refusal: {error}"
     );
 }
 
@@ -4049,8 +4053,11 @@ fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
     let mut bad_magic = original.clone();
     bad_magic[0] = 0;
     mutants.push(("bad-magic", bad_magic));
-    // Sections with no resolvable name table: the contiguous parse
-    // refuses, so the fast path must decline (not walk nameless).
+    // Sections with no resolvable name table: both paths walk
+    // with empty names (the contiguous parse does not refuse), so
+    // this pins oracle equivalence, not the fast path's decline.
+    // The fast path still declines before walking nameless — see
+    // the shstrtab fetch arm — as defense in depth.
     let mut no_shstrndx = original.clone();
     no_shstrndx[62..64].copy_from_slice(&0u16.to_le_bytes());
     mutants.push(("shstrndx-zero", no_shstrndx));

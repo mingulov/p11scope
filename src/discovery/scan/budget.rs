@@ -771,11 +771,12 @@ impl CaptureWorkBudget {
         value
     }
 
-    /// Retains one gate refusal (table-cap or pre-parse format)
-    /// under its file identity. Bounded like the export facts (the
-    /// same entry-limit value, counted separately so facts-map
-    /// fullness can never refuse refusal retention); bytes share the
-    /// one retained cache-bytes ceiling with every other retained map.
+    /// Retains one gate refusal (table-cap, pre-parse format, or
+    /// walked-table flood) under its file identity. Bounded like the
+    /// export facts (the same entry-limit value, counted separately
+    /// so facts-map fullness can never refuse refusal retention);
+    /// bytes share the one retained cache-bytes ceiling with every
+    /// other retained map.
     pub(crate) fn note_table_cap_refusal(&mut self, key: InspectedFileKey, reason: String) -> bool {
         if !self.may_mutate_retained_state() {
             return false;

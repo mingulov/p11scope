@@ -144,9 +144,11 @@ fn export_facts_whole_arm_refuses_duplicate_flood() {
     let (path, twin) = flooded(&d, "whole");
     let wanted = [&*twin];
     let file = open_object(&path).unwrap();
-    assert_eq!(
-        read_export_facts(&file, &wanted).unwrap_err(),
-        DUPLICATE_FLOOD_REFUSAL
+    let error = read_export_facts(&file, &wanted).unwrap_err();
+    assert_eq!(error, DUPLICATE_FLOOD_REFUSAL);
+    assert!(
+        p11scope_manifest::elf::is_gate_refusal_reason(&error),
+        "the scan caches the flood refusal: {error}"
     );
 }
 

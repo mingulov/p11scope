@@ -6898,6 +6898,23 @@ fn table_cap_declines_are_terminal_while_format_and_mapping_failures_retry() {
 }
 
 #[test]
+fn flood_refusals_are_terminal_and_cacheable() {
+    // A walked-table flood is a stable verdict for its pinned file
+    // identity like a table-cap decline: the same bytes refuse the
+    // same way, so no rescan is owed and the refusal caches.
+    for reason in [
+        "duplicate export flood past the per-name bound; exports unproven",
+        "function starts past the bound; starts unproven",
+    ] {
+        assert!(!scan_skip_truncates(reason), "{reason:?} must stay benign");
+        assert!(
+            p11scope_manifest::elf::is_gate_refusal_reason(reason),
+            "{reason:?} must cache"
+        );
+    }
+}
+
+#[test]
 fn every_layout_a_version_word_selects_is_fully_nameable() {
     // decode_candidate names ordinals from the pinned catalog. Pin that every
     // walkable layout a target can select stays inside it, so a dependency

@@ -41,13 +41,13 @@ pub const MAX_SECTION_TABLE_BYTES: u64 = 1024 * 1024;
 /// Bound on `.eh_frame_hdr` FDE entries any unwind walk parses:
 /// 2^20 entries (8 MiB of starts). Real tables are thousands
 /// (1.5 MiB max over 6,356 system ELFs, in libwebkit), so the cap
-/// truncates only crafted floods, fail-closed: fewer starts prove
+/// refuses only crafted floods, fail-closed: fewer starts prove
 /// fewer entries, never a wrong one.
 pub const MAX_EH_FRAME_HDR_FDE_ENTRIES: usize = 1_048_576;
 
 /// Bound on proven function starts any object retains: 2^22 entries
 /// (32 MiB). Real objects are thousands (140,043 symtab entries max
-/// over 6,356 system ELFs, in dockerd), so the cap truncates only
+/// over 6,356 system ELFs, in dockerd), so the cap refuses only
 /// crafted floods, fail-closed like the FDE cap.
 pub const MAX_FUNCTION_STARTS: usize = 4_194_304;
 
@@ -61,9 +61,9 @@ pub const MAX_FUNCTION_STARTS: usize = 4_194_304;
 pub const MAX_EXPORT_DUPLICATES_PER_NAME: usize = 16;
 
 /// Refusal when a walk meets a duplicate flood: corruption or a
-/// hostile table, not an over-cap table (neither the table-cap nor
-/// the format-refusal matcher claims it), so the verdict is loud
-/// and stable, never a silent cut.
+/// hostile table. The flood matcher claims it (see
+/// [`is_flood_refusal_reason`]), so the verdict is loud, cached,
+/// and terminal, never a silent cut and never a re-fetch storm.
 pub(crate) const DUPLICATE_FLOOD_REFUSAL: &str =
     "duplicate export flood past the per-name bound; exports unproven";
 
@@ -247,12 +247,26 @@ pub fn is_format_refusal_reason(reason: &str) -> bool {
         || reason.starts_with("not parseable as an ELF object: ")
 }
 
+/// Whether a refusal reason names a flood in a walked table:
+/// duplicate exports past the per-name bound, or function starts
+/// past the total bound. Corruption or a hostile table, stable per
+/// file identity (the same bytes refuse the same way under the
+/// scan's fixed wanted list), so the scan caches it under the pin
+/// bracket and owes no rescan. The prefix matches cannot drift from
+/// the refusal texts above.
+pub fn is_flood_refusal_reason(reason: &str) -> bool {
+    reason.starts_with("duplicate export flood past the per-name bound")
+        || reason.starts_with("function starts past the bound")
+}
+
 /// Whether a refusal is cacheable per file identity: over-cap tables
-/// (header and dynamic spans) plus the pre-parse format refusals. The
-/// scan caches exactly these under the pin bracket, so the match cannot
-/// drift from the reasons above.
+/// (header and dynamic spans), the pre-parse format refusals, and
+/// the walked-table floods. The scan caches exactly these under the
+/// pin bracket, so the match cannot drift from the reasons above.
 pub fn is_gate_refusal_reason(reason: &str) -> bool {
-    is_table_cap_reason(reason) || is_format_refusal_reason(reason)
+    is_table_cap_reason(reason)
+        || is_format_refusal_reason(reason)
+        || is_flood_refusal_reason(reason)
 }
 
 /// One ELF header's field layout: the header size, the section-table

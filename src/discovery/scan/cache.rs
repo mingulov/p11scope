@@ -1715,10 +1715,11 @@ pub(super) fn provider_facts_for(
             let facts = match read_raw_scan_facts_budgeted(file, wanted, budget) {
                 Ok(facts) => facts,
                 Err(reason) => {
-                    // Cache the gate refusal (table-cap or pre-parse
-                    // format) under the stable pin bracket, like the
-                    // facts below; every other refusal (ceilings,
-                    // deadlines, corrupt bytes) re-reads.
+                    // Cache the gate refusal (table-cap, pre-parse
+                    // format, or walked-table flood) under the stable
+                    // pin bracket, like the facts below; every other
+                    // refusal (ceilings, deadlines, corrupt bytes)
+                    // re-reads.
                     if cacheable
                         && p11scope_manifest::elf::is_gate_refusal_reason(&reason)
                         && check_pin_after_read(pin_of(file), &before).is_ok()

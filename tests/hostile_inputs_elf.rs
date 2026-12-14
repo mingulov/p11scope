@@ -8,9 +8,11 @@
 
 use p11scope_manifest::elf::{
     ElfAbi, ElfSnapshot, classified_object, entry_file_offset, exports_matching, read_export_facts,
-    read_export_facts_bounded, symbol_file_offset,
+    read_export_facts_bounded, read_table_bounds_with, symbol_file_offset,
 };
-use p11scope_manifest::identity::inspect_file_with_reader_exporting;
+use p11scope_manifest::identity::{
+    inspect_file_with_reader_exporting, inspect_scattered_with_reader,
+};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -628,6 +630,57 @@ fn hostile_readers_yield_errors_not_panics() {
     )
     .unwrap_err();
     assert!(error.contains("read failed"), "unexpected error: {error}");
+}
+
+#[test]
+fn over_reporting_readers_are_clamped_never_panics() {
+    use std::os::unix::fs::FileExt as _;
+    let dir = workdir("lying-reader");
+    let seed = build_seed(&dir);
+    let len = seed.len() as u64;
+    // Table bounds: the lying reader fills honestly, then claims a
+    // thousand bytes more than offered. The old unclamped split
+    // panicked here; the clamp agrees with the honest reader.
+    let file = open_of(&dir, &seed);
+    let (honest, honest_moved) =
+        read_table_bounds_with(|bytes, offset| file.read_at(bytes, offset), len);
+    assert!(honest.is_ok(), "the seed has table bounds");
+    let file = open_of(&dir, &seed);
+    let (lying, lying_moved) = read_table_bounds_with(
+        |bytes, offset| {
+            let moved = file.read_at(bytes, offset)?;
+            Ok(moved + 1000)
+        },
+        len,
+    );
+    assert_eq!(lying_moved, honest_moved, "the count sees what moved");
+    assert_eq!(lying, honest, "bounds agree with the honest reader");
+    // The ranged fetch: the same lie through the scattered inspect;
+    // the verdict agrees with the honest reader field for field.
+    let wanted = [ANSWER];
+    let file = open_of(&dir, &seed);
+    let honest = inspect_scattered_with_reader(
+        &file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        &wanted,
+        len,
+    );
+    assert!(honest.is_ok(), "the seed inspects scattered");
+    let file = open_of(&dir, &seed);
+    let lying = inspect_scattered_with_reader(
+        &file,
+        |file, bytes, offset| {
+            let moved = file.read_at(bytes, offset)?;
+            Ok(moved + 1000)
+        },
+        &wanted,
+        len,
+    );
+    assert_eq!(
+        format!("{lying:?}"),
+        format!("{honest:?}"),
+        "the scattered verdict agrees with the honest reader"
+    );
 }
 
 #[test]

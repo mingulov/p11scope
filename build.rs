@@ -1393,6 +1393,13 @@ fn build_identity_object() {
     // receipt below, so the record cannot drift from what ran.
     let source = manifest_dir.join("crates/ebpf/native/vma_identity.c");
     let mut compile_args: Vec<OsString> = cflags.iter().map(OsString::from).collect();
+    // Only an aarch64 observer target derives the arena stride/page
+    // from the installed config at runtime (16 KiB/64 KiB-page
+    // kernels); an x86-64 target keeps the compile-time 8192/4096
+    // constants, so the x86 identity object code is unchanged.
+    if env::var("CARGO_CFG_TARGET_ARCH").ok().as_deref() == Some("aarch64") {
+        compile_args.push(OsString::from("-DP11_IDENT_DERIVE_STRIDE=1"));
+    }
     compile_args.push(file_prefix_map);
     compile_args.push(source.into_os_string());
     compile_args.push(OsString::from("-o"));

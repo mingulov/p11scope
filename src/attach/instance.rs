@@ -1504,12 +1504,16 @@ fn calibrate(ebpf: &mut Ebpf, path: &Path) -> Result<(InstanceFileKey, MappedFil
         0,
     )?;
     let result = (|| -> Result<(InstanceFileKey, MappedFileIdentity)> {
+        // The mapping length and its `/proc/self/map_files` key are
+        // one kernel page, whatever the running kernel's granule is
+        // (16 KiB/64 KiB-page kernels refuse a 4096-byte key).
+        let granule = crate::attach::identity_iter::page_granule();
         // SAFETY: a fresh private read-only mapping of an open regular file;
         // it is unmapped below and never dereferenced.
         let address = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
-                4096,
+                granule as usize,
                 libc::PROT_READ,
                 libc::MAP_PRIVATE,
                 file.as_raw_fd(),
@@ -1524,10 +1528,10 @@ fn calibrate(ebpf: &mut Ebpf, path: &Path) -> Result<(InstanceFileKey, MappedFil
         let identity = map_file_identity(
             Path::new("/proc/self/map_files"),
             address as u64,
-            address as u64 + 4096,
+            address as u64 + granule,
         );
         // SAFETY: exactly the mapping created above.
-        unsafe { libc::munmap(address, 4096) };
+        unsafe { libc::munmap(address, granule as usize) };
         let identity = identity.map_err(anyhow::Error::msg)?;
         let record = calib.get(&0, 0)?;
         ensure!(

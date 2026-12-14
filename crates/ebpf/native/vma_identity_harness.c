@@ -398,8 +398,8 @@ static void scenario_between_pass_change(void)
 static void scenario_same_address_replay(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     const struct p11_anchor_entry *found;
     int replay_at;
@@ -424,8 +424,8 @@ static void scenario_same_address_replay(void)
 static void scenario_fresh_gen_after_conflict(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     const u64 y = 0xFFFF888000002000ULL;
     const struct p11_anchor_entry *found;
@@ -459,8 +459,8 @@ static void scenario_fresh_gen_after_conflict(void)
 static void scenario_straddle_bad_shape(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     host_reset(7, base, 4 * stride, 4, 100);
     host_observe(base + 2 * stride, base + 4 * stride + page, x, 100);
@@ -473,16 +473,21 @@ static void scenario_straddle_bad_shape(void)
                "nothing_installed");
 }
 
+#ifndef P11_IDENT_DERIVE_STRIDE
 /* (e2) A page-sized, aligned, in-slots VMA that still extends past the
  * reservation end isolates the `end > base + len` disjunct: every
  * other guard passes (length is exactly a page, offset is
  * stride-aligned, the slot is installed), so only the containment
- * predicate can reject it. Deleting that disjunct installs slot 1. */
+ * predicate can reject it. Deleting that disjunct installs slot 1.
+ * Constant-geometry only: under the derived geometry an exact
+ * `slots * stride` reservation cannot isolate this disjunct (the
+ * last slot's page always fits), so the derived build covers the
+ * corrupt-config shapes in `scenario_derived_bad_shapes` instead. */
 static void scenario_straddle_contained_length(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     host_reset(7, base, 9000, 4, 100);
     host_observe(base + stride, base + stride + page, x, 100);
@@ -494,14 +499,15 @@ static void scenario_straddle_contained_length(void)
     HOST_CHECK(host_anchors_used() == 0 && host_slots[1] == 0 && host_observed[1] == 0,
                "contained_length_straddle_installs_nothing");
 }
+#endif /* !P11_IDENT_DERIVE_STRIDE */
 
 /* (f) Misaligned / oversized / past-slots / zero-inode shapes fail;
  * anonymous VMAs are silently skipped; nothing installs anywhere. */
 static void scenario_shape_cases(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     int at;
     host_reset(7, base, 4 * stride, 4, 100);
@@ -515,6 +521,10 @@ static void scenario_shape_cases(void)
                    host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE,
                "bad_shape_on_oversized");
     HOST_CHECK(host_anchors_used() == 0, "no_install_on_oversized");
+#ifndef P11_IDENT_DERIVE_STRIDE
+    /* Past-slots diagnostic: only the constant geometry can report
+     * a quotient past the installed slots (the derived geometry
+     * folds an over-long reservation into a larger stride). */
     host_reset(7, base, 16 * stride, 4, 100);
     at = host_observe(base + 10 * stride, base + 10 * stride + page, x, 100);
     host_print_record(at);
@@ -523,6 +533,7 @@ static void scenario_shape_cases(void)
                    host_capture[at].a == 10,
                "bad_shape_past_slots");
     HOST_CHECK(host_anchors_used() == 0, "no_install_past_slots");
+#endif /* !P11_IDENT_DERIVE_STRIDE */
     host_reset(7, base, 4 * stride, 4, 100);
     at = host_observe(base, base + page, 0, 100);
     HOST_CHECK(host_capture_n - at == 1 &&
@@ -540,8 +551,8 @@ static void scenario_shape_cases(void)
 static void scenario_contained_install(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     const struct p11_anchor_entry *found;
     host_reset(7, base, 4 * stride, 4, 100);
@@ -561,8 +572,8 @@ static void scenario_contained_install(void)
 static void scenario_member_run_accepts_exact_survivor(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     int at;
     host_reset(7, base, 2 * stride, 2, 100);
@@ -587,8 +598,8 @@ static void scenario_member_run_accepts_exact_survivor(void)
 static void scenario_member_run_skips_non_targets(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     host_reset(7, base, 2 * stride, 2, 100);
     host_observe(base, base + page, x, 100);
@@ -613,8 +624,8 @@ static void scenario_member_run_skips_non_targets(void)
 static void scenario_zeroed_target_keeps_leader_gate(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     int at;
     host_reset(7, base, 2 * stride, 2, 100);
@@ -643,8 +654,8 @@ static void scenario_zeroed_target_keeps_leader_gate(void)
 static void scenario_observer_tgid_gate_and_wildcard(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     const struct p11_anchor_entry *found;
     /* Wildcard: any tgid installs. */
@@ -672,8 +683,8 @@ static void scenario_observer_tgid_gate_and_wildcard(void)
 static void scenario_nonleader_anchor_installs_nothing(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     host_reset(7, base, 2 * stride, 2, 100);
     host_observe_as(101, 100, base, base + page, x);
@@ -687,8 +698,8 @@ static void scenario_nonleader_anchor_installs_nothing(void)
 static void scenario_target_config_replay_is_stable(void)
 {
     const u64 base = 0x7F0000000000ULL;
-    const u64 stride = P11_IDENT_ANCHOR_STRIDE;
-    const u64 page = P11_IDENT_PAGE;
+    const u64 stride = HARNESS_STRIDE;
+    const u64 page = HARNESS_PAGE;
     const u64 x = 0xFFFF888000001000ULL;
     u64 slots_before[HOST_ANCHOR_MAX];
     u64 observed_before[HOST_ANCHOR_MAX];
@@ -714,6 +725,76 @@ static void scenario_target_config_replay_is_stable(void)
                "maps_unchanged");
 }
 
+#ifdef P11_IDENT_DERIVE_STRIDE
+/* Derived geometry (aarch64 build): stride/page come from the
+ * installed config, so a 16 KiB-page shape (page 8192, stride
+ * 16384) installs at slot quotients of the derived stride, and
+ * every corrupt shape userspace refuses (indivisible length,
+ * zero slots, roomy non-power-of-two page) is BAD_SHAPE with the
+ * zero diagnostic — defense in depth behind `validate_arena_config`. */
+#define DERIVED_PAGE 8192ULL
+#define DERIVED_STRIDE (2 * DERIVED_PAGE)
+
+static void scenario_derived_geometry_install(void)
+{
+    const u64 base = 0x7F0000000000ULL;
+    const u64 x = 0xFFFF888000001000ULL;
+    const struct p11_anchor_entry *found;
+    host_reset(7, base, 2 * DERIVED_STRIDE, 2, 100);
+    host_observe(base, base + DERIVED_PAGE, x, 100);
+    HOST_CHECK(host_capture_n == 1 && host_capture[0].verdict == P11_IDENT_ANCHOR_OK &&
+                   host_capture[0].a == 0,
+               "derived_slot0_installs");
+    host_observe(base + DERIVED_STRIDE, base + DERIVED_STRIDE + DERIVED_PAGE, x, 100);
+    HOST_CHECK(host_capture_n == 2 && host_capture[1].verdict == P11_IDENT_ANCHOR_DUP &&
+                   host_capture[1].a == 1,
+               "derived_slot1_dup");
+    found = host_anchor_find(x);
+    HOST_CHECK(found != (void *)0 && found->slot == 0 && found->gen == 7,
+               "derived_entry_at_slot0");
+}
+
+static void scenario_derived_bad_shapes(void)
+{
+    const u64 base = 0x7F0000000000ULL;
+    const u64 x = 0xFFFF888000001000ULL;
+    int at;
+    /* Indivisible length: stride 2500, page 1250. */
+    host_reset(7, base, 10000, 4, 100);
+    at = host_observe(base, base + 4096, x, 100);
+    HOST_CHECK(host_capture_n - at == 1 &&
+                   host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
+                   host_capture[at].a == 0,
+               "derived_indivisible_bad_shape");
+    HOST_CHECK(host_anchors_used() == 0, "derived_indivisible_installs_nothing");
+    /* Zero slots with a nonzero reservation. */
+    host_reset(7, base, 2 * DERIVED_STRIDE, 0, 100);
+    at = host_observe(base, base + DERIVED_PAGE, x, 100);
+    HOST_CHECK(host_capture_n - at == 1 &&
+                   host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
+                   host_capture[at].a == 0,
+               "derived_zero_slots_bad_shape");
+    HOST_CHECK(host_anchors_used() == 0, "derived_zero_slots_installs_nothing");
+    /* Roomy shape the tightened validator refuses: stride 10240,
+     * page 5120 (not a power of two). */
+    host_reset(7, base, 5 * HARNESS_STRIDE, 4, 100);
+    at = host_observe(base, base + HARNESS_PAGE, x, 100);
+    HOST_CHECK(host_capture_n - at == 1 &&
+                   host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
+                   host_capture[at].a == 0,
+               "derived_roomy_bad_shape");
+    HOST_CHECK(host_anchors_used() == 0, "derived_roomy_installs_nothing");
+    /* Page below the 4096 floor: stride 4096, page 2048. */
+    host_reset(7, base, 2 * HARNESS_PAGE, 2, 100);
+    at = host_observe(base, base + HARNESS_PAGE, x, 100);
+    HOST_CHECK(host_capture_n - at == 1 &&
+                   host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
+                   host_capture[at].a == 0,
+               "derived_small_page_bad_shape");
+    HOST_CHECK(host_anchors_used() == 0, "derived_small_page_installs_nothing");
+}
+#endif /* P11_IDENT_DERIVE_STRIDE */
+
 static const struct {
     const char *name;
     void (*run)(void);
@@ -723,7 +804,12 @@ static const struct {
     {"same-address-replay", scenario_same_address_replay},
     {"fresh-gen-after-conflict", scenario_fresh_gen_after_conflict},
     {"straddle-bad-shape", scenario_straddle_bad_shape},
+#ifndef P11_IDENT_DERIVE_STRIDE
     {"straddle-contained-length", scenario_straddle_contained_length},
+#else
+    {"derived-geometry-install", scenario_derived_geometry_install},
+    {"derived-bad-shapes", scenario_derived_bad_shapes},
+#endif
     {"shape-cases", scenario_shape_cases},
     {"contained-install", scenario_contained_install},
     {"member-run-accepts-exact-survivor", scenario_member_run_accepts_exact_survivor},

@@ -1817,10 +1817,11 @@ fn c_header_records_match() {
     );
     assert_eq!(dec("P11_IDENT_ANCHOR_CONFLICT"), u64::from(ANCHOR_CONFLICT));
     assert_eq!(dec("P11_IDENT_ANCHOR_SLOTS"), u64::from(ANCHOR_SLOTS));
-    // Stride/page derive from the installed config on the BPF side
-    // (16 KiB/64 KiB-page kernels), so the header must not pin them.
-    assert!(!header.contains("#define P11_IDENT_ANCHOR_STRIDE"));
-    assert!(!header.contains("#define P11_IDENT_PAGE"));
+    // The header pins the x86-64 compile-time geometry the x86
+    // identity object folds in; the aarch64 build derives stride/
+    // page from the installed config instead (see vma_identity.h).
+    assert_eq!(dec("P11_IDENT_ANCHOR_STRIDE"), 8192);
+    assert_eq!(dec("P11_IDENT_PAGE"), 4096);
     assert_eq!(dec("P11_IDENT_SCOPE_WORDS"), SCOPE_WORDS as u64);
     assert_eq!(dec("P11_IDENT_F_WRONLY"), 16);
     assert_eq!(dec("P11_IDENT_F_MMAPABLE"), 1024);
@@ -4371,16 +4372,21 @@ fn anchor_handle_exposes_exact_write_api() {
     }
 }
 
-/// The pointer guard is exactly 2^56 and the page granule exactly
-/// 4 KiB: value pins so a guard-coarsening mutation (2^57 admits
-/// contract-forbidden addresses) fails structurally. Behavioral
-/// endpoints (start/end at exactly 2^56, the mid-range case, the
-/// below-guard accept) live in
-/// `pointer_guard_rejects_each_endpoint_at_2pow56`.
+/// The pointer guard is exactly 2^56: a value pin so a
+/// guard-coarsening mutation (2^57 admits contract-forbidden
+/// addresses) fails structurally. Behavioral endpoints
+/// (start/end at exactly 2^56, the mid-range case, the below-guard
+/// accept) live in `pointer_guard_rejects_each_endpoint_at_2pow56`.
+/// The page granule is queried from the running kernel; x86-64
+/// Linux always has 4 KiB pages, so the exact pin is retained
+/// there and the general shape (power of two, at least 4 KiB) is
+/// pinned everywhere.
 #[test]
 fn pointer_guard_constant_is_exact() {
     assert_eq!(POINTER_GUARD, 1u64 << 56);
     assert!(page_granule() >= 4096 && page_granule().is_power_of_two());
+    #[cfg(target_arch = "x86_64")]
+    assert_eq!(page_granule(), 4096);
 }
 
 /// Selector encoding: a pidfd numbered 0 must be rejected, never
@@ -4804,14 +4810,63 @@ fn validate_arena_config_rejects_nonsense() {
         validate_arena_config(&narrow),
         Err(ArenaConfigError::ArenaTooShort)
     );
-    // A larger-than-needed reservation stays coherent: extra strides
-    // simply never install (their quotients miss the slot range).
+    // A larger-than-needed reservation is refused: the derived-
+    // geometry BPF side folds `arena_len / slots` into its stride,
+    // so extra length would widen the stride and mis-attribute
+    // slots (5 strides over 4 slots derives page 5120 on a 4 KiB
+    // kernel; 8 strides over 4 derives a clean but wrong 2x stride).
     let roomy = IdentityConfig {
         arena_len: 5 * anchor_stride(),
         slots: 4,
         ..good
     };
-    assert_eq!(validate_arena_config(&roomy), Ok(()));
+    assert_eq!(
+        validate_arena_config(&roomy),
+        Err(ArenaConfigError::ArenaTooLongForSlots)
+    );
+    let doubled = IdentityConfig {
+        arena_len: 8 * anchor_stride(),
+        slots: 4,
+        ..good
+    };
+    assert_eq!(
+        validate_arena_config(&doubled),
+        Err(ArenaConfigError::ArenaTooLongForSlots)
+    );
+    // The exact-fit shapes above stay valid, and the zero-slot idle
+    // shape installs nothing on either geometry.
+    assert_eq!(validate_arena_config(&idle), Ok(()));
+}
+
+/// Fork-safety pin: the probe child must use a page granule resolved
+/// in the parent before `fork()`, never a first `page_granule()`
+/// call (OnceLock + sysconf) inside the child. Structural: the
+/// pre-fork local appears before the fork and no `page_granule()`
+/// call remains after it inside `spawn_exec_mapping_child`.
+#[test]
+fn probe_child_uses_prefork_granule() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = std::fs::read_to_string(root.join("src/attach/identity_iter/probe.rs"))
+        .expect("read probe source");
+    let start = source
+        .find("pub fn spawn_exec_mapping_child")
+        .expect("spawn fn present");
+    let fork_at = source[start..]
+        .find("libc::fork()")
+        .expect("fork present")
+        + start;
+    let granule_at = source[start..fork_at]
+        .find("let granule = page_granule()")
+        .expect("granule resolved before fork in parent");
+    assert!(granule_at < fork_at - start);
+    let child_region = &source[fork_at..];
+    let child_end = child_region
+        .find("// SAFETY: parent:")
+        .expect("parent resume present");
+    assert!(
+        !child_region[..child_end].contains("page_granule()"),
+        "forked child must not call page_granule() (OnceLock/sysconf)"
+    );
 }
 
 /// The anchor program enforces full VMA containment in the arena, not

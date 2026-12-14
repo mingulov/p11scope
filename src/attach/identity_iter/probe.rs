@@ -234,6 +234,11 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
     // release behavior identical.
     #[cfg(test)]
     let owner = std::process::id();
+    // Resolve the page granule in the parent, before the fork: the
+    // child must never be the first caller of `page_granule()` (its
+    // `OnceLock::get_or_init` + `sysconf` are not async-signal-safe
+    // in a fresh fork image). The child reads only this stack local.
+    let granule = page_granule() as usize;
     let pid = unsafe { libc::fork() };
     if pid < 0 {
         let error = io::Error::last_os_error();
@@ -263,7 +268,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                 }
                 let at = libc::mmap(
                     std::ptr::null_mut(),
-                    page_granule() as usize,
+                    granule,
                     libc::PROT_READ | libc::PROT_EXEC,
                     libc::MAP_PRIVATE,
                     fd,

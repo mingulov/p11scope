@@ -46,12 +46,16 @@ pub const SCOPE_WORDS: usize = 65_536;
 /// I6 kernel-pointer guard: no record address field may reach 2^56.
 pub const POINTER_GUARD: u64 = 1 << 56;
 /// Page granularity every VMA range must honor: the running kernel's
-/// page size, queried once. The initialized value is fork-safe to
-/// read (the probe child reuses the parent's initialization). A
-/// failed query falls back to 4 KiB, the historical granule.
+/// page size, queried once. Callers that fork must call this in the
+/// parent before forking and pass the plain value into the child
+/// (the identity probe does): a first `OnceLock` initialization in
+/// a forked child would run `sysconf` outside the parent's lock
+/// state. A failed query falls back to 4 KiB, the historical granule.
 pub fn page_granule() -> u64 {
     static PAGE: OnceLock<u64> = OnceLock::new();
     *PAGE.get_or_init(|| {
+        // SAFETY: `sysconf` has no pointer preconditions; `_SC_PAGESIZE`
+        // is a valid query name.
         let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         u64::try_from(size)
             .ok()
@@ -162,6 +166,11 @@ pub enum ArenaConfigError {
     /// The arena is shorter than `slots * anchor_stride()`: at least one
     /// slot's page would lie outside the reservation.
     ArenaTooShort,
+    /// The arena is longer than `slots * anchor_stride()` for a nonzero
+    /// slot count: the derived-geometry BPF side would fold the extra
+    /// length into a wider stride and mis-attribute slots, so the
+    /// reservation must be exactly `slots` strides.
+    ArenaTooLongForSlots,
 }
 
 /// Validate an anchor-arena config BEFORE writing it to `config[0]` and
@@ -171,8 +180,12 @@ pub enum ArenaConfigError {
 /// contain; every other rejection is a nonsense config that would
 /// silently install nothing or mis-filter. W3-2 calls this on every pass
 /// setup. The reservation model: `slots` stride-spaced pages starting at
-/// a page-aligned `arena_base`, so the length must be page-aligned and
-/// cover at least `slots * anchor_stride()` bytes.
+/// a page-aligned `arena_base`, so for a nonzero slot count the length
+/// must be exactly `slots * anchor_stride()` bytes: the aarch64 BPF side
+/// derives its stride as `arena_len / slots`, so any extra length would
+/// widen the derived stride and mis-attribute every slot. A zero slot
+/// count installs nothing on either geometry (`q >= slots` always
+/// holds), so its length is unconstrained beyond alignment above.
 pub fn validate_arena_config(config: &IdentityConfig) -> Result<(), ArenaConfigError> {
     if config.slots > ANCHOR_SLOTS {
         return Err(ArenaConfigError::TooManySlots);
@@ -194,6 +207,9 @@ pub fn validate_arena_config(config: &IdentityConfig) -> Result<(), ArenaConfigE
     }
     if config.arena_len < u64::from(config.slots) * anchor_stride() {
         return Err(ArenaConfigError::ArenaTooShort);
+    }
+    if config.slots > 0 && config.arena_len != u64::from(config.slots) * anchor_stride() {
+        return Err(ArenaConfigError::ArenaTooLongForSlots);
     }
     Ok(())
 }

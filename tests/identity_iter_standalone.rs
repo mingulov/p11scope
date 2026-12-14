@@ -695,6 +695,109 @@ fn anchor_host_harness_replay_and_arena_behavior() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// The derived-geometry build of the harness (`-DP11_IDENT_DERIVE_STRIDE`,
+/// the aarch64 identity-object shape): a 16 KiB-page arena installs at
+/// derived-stride quotients, and the corrupt shapes the tightened
+/// userspace validator refuses (indivisible length, zero slots,
+/// roomy non-power-of-two page, sub-4 KiB page) are all BAD_SHAPE
+/// with nothing installed. The constant-geometry scenarios that the
+/// derived build cannot isolate (contained-length straddle,
+/// past-slots diagnostic) are replaced, not dropped silently.
+#[test]
+fn anchor_host_harness_derived_stride_behavior() {
+    let native = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/native");
+    let source = native.join("vma_identity_harness.c");
+    assert!(source.is_file(), "harness source must exist");
+    let work = std::env::temp_dir().join(format!("p11scope-anchor-harness-derived-{}", std::process::id()));
+    std::fs::create_dir_all(&work).expect("harness work dir");
+    let binary = work.join("vma_identity_harness");
+    let cwd = std::env::current_dir().expect("cwd");
+    let compiler = clang_resolve::resolve_executable_in(
+        "clang-18",
+        &std::env::var_os("PATH").unwrap_or_default(),
+        &cwd,
+    )
+    .expect("host harness needs an executable clang-18 on PATH");
+    let compile = std::process::Command::new(&compiler)
+        .args([
+            "-O1",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unknown-attributes",
+            "-DP11_IDENT_DERIVE_STRIDE=1",
+        ])
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("spawn host cc for the harness");
+    assert!(
+        compile.status.success(),
+        "derived harness must compile -Werror-clean: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    for (scenario, asserts) in [
+        (
+            "derived-geometry-install",
+            &[
+                "ASSERT derived_slot0_installs",
+                "ASSERT derived_slot1_dup",
+                "ASSERT derived_entry_at_slot0",
+            ][..],
+        ),
+        (
+            "derived-bad-shapes",
+            &[
+                "ASSERT derived_indivisible_bad_shape",
+                "ASSERT derived_indivisible_installs_nothing",
+                "ASSERT derived_zero_slots_bad_shape",
+                "ASSERT derived_zero_slots_installs_nothing",
+                "ASSERT derived_roomy_bad_shape",
+                "ASSERT derived_roomy_installs_nothing",
+                "ASSERT derived_small_page_bad_shape",
+                "ASSERT derived_small_page_installs_nothing",
+            ][..],
+        ),
+        (
+            "shape-cases",
+            &[
+                "ASSERT bad_shape_on_misaligned",
+                "ASSERT bad_shape_on_oversized",
+                "ASSERT bad_shape_on_zero_inode",
+                "ASSERT anon_silently_skipped",
+                "ASSERT nothing_installed_anywhere",
+            ][..],
+        ),
+        (
+            "contained-install",
+            &["ASSERT ok_on_contained_install", "ASSERT contained_vma_installed"][..],
+        ),
+    ] {
+        let run = std::process::Command::new(&binary)
+            .arg(scenario)
+            .output()
+            .expect("run harness scenario");
+        let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+        assert!(
+            run.status.success(),
+            "derived harness scenario {scenario} must pass:\n{stdout}\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(
+            stdout.contains(&format!("SCENARIO {scenario} PASS")),
+            "scenario {scenario} must print PASS:\n{stdout}"
+        );
+        for needle in asserts {
+            assert!(
+                stdout.contains(needle),
+                "scenario {scenario} must show {needle}:\n{stdout}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 /// Compiler resolution skips non-executable PATH decoys: an earlier
 /// readable-but-not-executable `clang-18` must not win over the real
 /// executable later on PATH (the round-2 provenance finding). Hermetic:

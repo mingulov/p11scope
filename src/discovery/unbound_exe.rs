@@ -150,9 +150,12 @@ fn maps_identity_of_open_file(file: &std::fs::File) -> Option<(u64, u64)> {
     if !meta.is_file() || meta.len() == 0 {
         return None;
     }
+    // SAFETY: `sysconf` has no pointer preconditions; `_SC_PAGESIZE`
+    // is a valid query name. The filter matches the shared
+    // page-granule rule in `identity_iter::records::page_granule`.
     let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
         .ok()
-        .filter(|page| *page > 0)
+        .filter(|page| *page >= 4096 && page.is_power_of_two())
         .unwrap_or(4096);
     // SAFETY: length is nonzero, the fd is open, the offset is 0;
     // the mapping is never accessed, only looked up in our own maps.

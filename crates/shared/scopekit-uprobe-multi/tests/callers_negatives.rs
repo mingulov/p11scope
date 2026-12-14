@@ -9,7 +9,7 @@
 #[path = "support/machine.rs"]
 mod machine;
 
-use machine::{Verdict, run_checker};
+use machine::{Verdict, checker_cmd, run, run_checker};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -173,9 +173,15 @@ impl Fx {
         }
     }
 
+    fn lane(&self) -> PathBuf {
+        self.scratch
+            .root
+            .join("crates/shared/scopekit-uprobe-multi")
+    }
+
     fn run(&self) -> (bool, Verdict) {
         self.write_all();
-        run_checker(&self.scratch.root)
+        run_checker(&self.scratch.root, &self.lane())
     }
 
     fn codes(verdict: &Verdict) -> Vec<&str> {
@@ -337,16 +343,30 @@ fn empty_universe_fails() {
     assert_single_code(&verdict, "universe-empty");
 }
 
+/// Permission-bit fixtures are meaningless for root (mode bits are
+/// bypassed), so those tests skip there instead of asserting a lie.
+fn skip_if_root() -> bool {
+    // SAFETY: geteuid takes no arguments and always succeeds.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped as root: permission bits unenforced");
+        return true;
+    }
+    false
+}
+
 #[test]
 fn unreadable_file_fails() {
     use std::os::unix::fs::PermissionsExt as _;
+    if skip_if_root() {
+        return;
+    }
     let mut fx = Fx::base("unreadable");
     fx.extra
         .push(("src/dark.rs".to_string(), "fn dark() {}\n".to_string()));
     fx.write_all();
     let dark = fx.scratch.root.join("src/dark.rs");
     std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
-    let (ok, verdict) = run_checker(&fx.scratch.root);
+    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
     std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
     assert!(!ok, "must fail: {verdict:?}");
     assert_single_code(&verdict, "unreadable-file");
@@ -359,7 +379,7 @@ fn symlink_fails() {
         .push(("src/plain.rs".to_string(), "fn plain() {}\n".to_string()));
     fx.write_all();
     std::os::unix::fs::symlink("plain.rs", fx.scratch.root.join("src/link.rs")).expect("symlink");
-    let (ok, verdict) = run_checker(&fx.scratch.root);
+    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
     assert!(!ok, "must fail: {verdict:?}");
     assert_single_code(&verdict, "symlink-found");
 }
@@ -415,7 +435,7 @@ fn bad_mirrors_top_fails() {
         .join("crates/shared/scopekit-uprobe-multi/MIRRORS.toml");
     let text = std::fs::read_to_string(&path).expect("read mirrors");
     std::fs::write(&path, text.replace("schema = 1", "schema = 999")).expect("rewrite mirrors");
-    let (ok, verdict) = run_checker(&fx.scratch.root);
+    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
     assert!(!ok, "must fail: {verdict:?}");
     assert_single_code(&verdict, "mirrors-top");
 }
@@ -483,7 +503,7 @@ fn malformed_caller_row(tag: &str, row: &str) -> Verdict {
         .trim_end_matches("    let _ = p11scope_bpf_multi::extra();\n")
         .to_string();
     std::fs::write(fx.scratch.root.join("src/victim.rs"), trimmed).expect("trim victim");
-    let (ok, verdict) = run_checker(&fx.scratch.root);
+    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
     assert!(!ok, "must fail: {verdict:?}");
     verdict
 }
@@ -633,7 +653,7 @@ fn unreadable_copy_fails() {
         .root
         .join("crates/shared/scopekit-uprobe-multi/src/lib.rs");
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
-    let (ok, verdict) = run_checker(&fx.scratch.root);
+    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
     assert!(!ok, "must fail: {verdict:?}");
     assert_single_code(&verdict, "verbatim-unreadable");
@@ -646,4 +666,86 @@ fn control_char_path_fails() {
         .push(("src/bad\nname.rs".to_string(), "fn x() {}\n".to_string()));
     let (_, verdict) = fx.run();
     assert_single_code(&verdict, "bad-path");
+}
+
+#[test]
+fn unreadable_directory_fails() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // Devin's repro: an unrowed hit below a mode-000 directory must
+    // refuse typed, never vanish from a green inventory.
+    if skip_if_root() {
+        return;
+    }
+    let mut fx = Fx::base("unreadable-dir");
+    fx.extra.push((
+        "src/darkdir/hidden.rs".to_string(),
+        "use p11scope_bpf_multi::HiddenInDir;\n".to_string(),
+    ));
+    fx.write_all();
+    let dark = fx.scratch.root.join("src/darkdir");
+    std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+    let (ok, verdict) = run_checker(&fx.scratch.root, &fx.lane());
+    std::fs::set_permissions(&dark, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert!(!ok, "must fail: {verdict:?}");
+    assert_single_code(&verdict, "unreadable-dir");
+}
+
+#[test]
+fn sibling_shared_crate_hit_is_not_excluded() {
+    // Only this lane's own crate directory is allowlisted: an unrowed
+    // hit in a sibling shared crate enters the universe and fails.
+    let mut fx = Fx::base("sibling-hit");
+    fx.extra.push((
+        "crates/shared/scopekit-other/src/lib.rs".to_string(),
+        "use p11scope_bpf_multi::Hidden;\n".to_string(),
+    ));
+    let (_, verdict) = fx.run();
+    assert_single_code(&verdict, "hit-unrowed");
+}
+
+#[test]
+fn missing_crate_dir_fails_closed() {
+    // Neither --crate-dir nor $CARGO_MANIFEST_DIR: no silent default.
+    let fx = Fx::base("no-crate-dir");
+    fx.write_all();
+    let mut command = checker_cmd(&fx.scratch.root);
+    command.env_remove("CARGO_MANIFEST_DIR");
+    let (ok, verdict) = run(&mut command);
+    assert!(!ok, "must fail: {verdict:?}");
+    assert_single_code(&verdict, "crate-dir-unresolved");
+}
+
+#[test]
+fn manifest_env_crate_dir_is_honored() {
+    // The cargo-provided fallback resolves the allowlist; narrowing
+    // still applies (the sibling hit fails, the own dir stays out).
+    let mut fx = Fx::base("env-crate-dir");
+    fx.extra.push((
+        "crates/shared/scopekit-other/src/lib.rs".to_string(),
+        "use p11scope_bpf_multi::Hidden;\n".to_string(),
+    ));
+    fx.write_all();
+    let mut command = checker_cmd(&fx.scratch.root);
+    command.env("CARGO_MANIFEST_DIR", fx.lane());
+    let (ok, verdict) = run(&mut command);
+    assert!(!ok, "must fail: {verdict:?}");
+    assert_single_code(&verdict, "hit-unrowed");
+}
+
+#[test]
+fn escaping_crate_dir_fails() {
+    let fx = Fx::base("crate-dir-outside");
+    fx.write_all();
+    let (ok, verdict) = run_checker(&fx.scratch.root, &PathBuf::from("/etc"));
+    assert!(!ok, "must fail: {verdict:?}");
+    assert_single_code(&verdict, "crate-dir-invalid");
+}
+
+#[test]
+fn relative_crate_dir_fails() {
+    let fx = Fx::base("crate-dir-relative");
+    fx.write_all();
+    let (ok, verdict) = run_checker(&fx.scratch.root, &PathBuf::from("crates/shared/x"));
+    assert!(!ok, "must fail: {verdict:?}");
+    assert_single_code(&verdict, "crate-dir-invalid");
 }

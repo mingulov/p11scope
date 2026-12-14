@@ -12,9 +12,13 @@ inherently HEAD-pinned.
 
 Machine-checked, strict both ways. `scripts/check-callers.py` (run by
 `tests/callers_closure.rs`, with committed negative controls in
-`tests/callers_negatives.rs`) walks the worktree (excluding `.git`,
-`target` build trees, generated `third-party/src`, and `crates/shared`)
-for the old-crate pattern `bpf[-_]multi` and asserts:
+`tests/callers_negatives.rs`) walks the worktree with an explicit
+recursive scan — an unreadable directory or file is a typed refusal,
+never a skip — excluding only `.git`, `target` build trees, generated
+`third-party/src`, and this lane's own crate directory (an exact
+allowlist entry resolved from `--crate-dir` or cargo's
+`$CARGO_MANIFEST_DIR`; sibling shared crates are scanned). It checks
+the old-crate pattern `bpf[-_]multi` and asserts:
 
 1. every matching line is cited by exactly one section 2 row, and every
    section 2 row cites a real matching line (set equality on

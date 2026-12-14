@@ -6,11 +6,14 @@
 The port is a verbatim copy of `crates/bpf-multi`, so the inventory has
 two strict halves:
 
-1. Caller rows (section 2): every worktree line outside `crates/shared`
-   that names the old crate (`bpf[-_]multi`) is cited by exactly one
-   row, and every row cites a real matching line. Set equality on
-   `(path, line)`, nonzero. The kind follows from the hit line and the
-   disposition follows from the kind, so a misclassified row fails.
+1. Caller rows (section 2): every worktree line outside this lane's
+   own crate directory that names the old crate (`bpf[-_]multi`) is
+   cited by exactly one row, and every row cites a real matching line.
+   Set equality on `(path, line)`, nonzero. The kind follows from the
+   hit line and the disposition follows from the kind, so a
+   misclassified row fails. Sibling shared crates are scanned; only
+   the lane's own directory (an exact cargo-sourced allowlist entry)
+   plus generated trees are excluded.
 2. Ported rows (section 1): each names exactly one sibling `MIRRORS.toml`
    item, each mirror row has exactly one PORTED row, and each PORTED
    marker sits on its item's declaration line in the old file. Every
@@ -20,21 +23,26 @@ two strict halves:
    and the copy (strictly stronger than the extractor's token compare:
    even a comment-only drift fails until the copy follows).
 
-Inventory files resolve under ROOT/`crates/shared/scopekit-uprobe-multi/`,
-so fixture trees can drive every check. Every failure carries a stable
-machine code; tests decide on the `@@@` machine block, never on prose.
+Inventory files resolve under the crate directory, so fixture trees
+can drive every check. The tree walk is an explicit recursive scan:
+an unreadable directory or file is a typed refusal, never a skip.
+Every failure carries a stable machine code; tests decide on the
+`@@@` machine block, never on prose.
 
-Usage: `python3 -I scripts/check-callers.py [ROOT]`. `--emit-records`
-prints the hit universe as TSV and exits 0. Deterministic output
-(stable sorts).
+Usage: `python3 -I scripts/check-callers.py [--emit-records] ROOT
+[--crate-dir DIR]` (default ROOT is the worktree that holds this
+script). `--crate-dir` names this lane's own crate directory and
+defaults to `$CARGO_MANIFEST_DIR`; without either the check fails
+closed. `--emit-records` prints the hit universe as TSV and exits 0.
+Deterministic output (stable sorts).
 """
 
+import os
 import re
 import sys
 import tomllib
 from pathlib import Path
 
-LANE_DIR = "crates/shared/scopekit-uprobe-multi"
 OLD_FILE = "crates/bpf-multi/src/lib.rs"
 COPY_FILE = "src/lib.rs"
 PATTERN = re.compile(rb"bpf[-_]multi")
@@ -69,7 +77,10 @@ PROSE_PATHS = frozenset({
 SCRIPT_PATH = "scripts/qualify-release-matrix.sh"
 
 SKIP_SEGMENTS = frozenset({".git", "target"})
-SKIP_PREFIXES = ("crates/shared/", "third-party/src/")
+# Generated trees never inventoried. The lane's own crate directory is
+# excluded separately as an exact, cargo-sourced allowlist entry: every
+# sibling shared crate is scanned normally.
+SKIP_PREFIXES = ("third-party/src/",)
 
 
 def split_row(text):
@@ -111,31 +122,73 @@ def sanitize(detail):
     return detail.replace("\n", "?").replace("\r", "?").replace("\t", "?")
 
 
-def iter_files(root, failures):
-    """Every hit line as (relpath, lineno, text), failing closed."""
+def iter_files(root, crate_rel, failures):
+    """Every hit line as (relpath, lineno, text), failing closed.
+
+    Explicit recursive scan (never `Path.rglob`, which suppresses
+    directory scan errors): an unreadable directory or file is a typed
+    refusal. Only the lane's own crate directory (exact allowlist
+    entry, repo-relative with a trailing slash) plus generated trees
+    are excluded; sibling shared crates are scanned normally.
+    """
+    skip_prefixes = (crate_rel, *SKIP_PREFIXES)
+    allow = crate_rel.rstrip("/")
+
+    def excluded(rel):
+        return (
+            any(part in SKIP_SEGMENTS for part in rel.split("/"))
+            or rel == allow
+            or rel.startswith(skip_prefixes)
+        )
+
+    def unreadable(rel, error):
+        failures.append(("unreadable-file", f"{rel}: {error}"))
+
     hits = []
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root).as_posix()
-        if path.is_symlink():
-            failures.append(("symlink-found", f"not followed: {rel}"))
-            continue
-        if not path.is_file():
-            continue
-        if has_control_chars(rel):
-            failures.append(("bad-path", f"control characters: {sanitize(rel)}"))
-            continue
-        if any(part in SKIP_SEGMENTS for part in rel.split("/")):
-            continue
-        if rel.startswith(SKIP_PREFIXES):
-            continue
+    stack = [root]
+    while stack:
+        directory = stack.pop()
         try:
-            raw = path.read_bytes()
+            with os.scandir(directory) as entries:
+                children = sorted(entries, key=lambda entry: entry.name)
         except OSError as error:
-            failures.append(("unreadable-file", f"{rel}: {error}"))
+            rel = directory.relative_to(root).as_posix()
+            failures.append(("unreadable-dir", f"{rel}: {error}"))
             continue
-        for lineno, line in enumerate(raw.split(b"\n"), start=1):
-            if PATTERN.search(line):
-                hits.append((rel, lineno, line.decode("utf-8", errors="replace")))
+        for entry in children:
+            rel = Path(entry.path).relative_to(root).as_posix()
+            if has_control_chars(rel):
+                failures.append(("bad-path", f"control characters: {sanitize(rel)}"))
+                continue
+            if excluded(rel):
+                continue
+            try:
+                is_link = entry.is_symlink()
+                is_dir = entry.is_dir(follow_symlinks=False) if not is_link else False
+                is_file = (
+                    entry.is_file(follow_symlinks=False)
+                    if not is_link and not is_dir
+                    else False
+                )
+            except OSError as error:
+                unreadable(rel, f"entry stat: {error}")
+                continue
+            if is_link:
+                failures.append(("symlink-found", f"not followed: {rel}"))
+                continue
+            if is_dir:
+                stack.append(Path(entry.path))
+                continue
+            if not is_file:
+                continue
+            try:
+                raw = Path(entry.path).read_bytes()
+            except OSError as error:
+                unreadable(rel, error)
+                continue
+            for lineno, line in enumerate(raw.split(b"\n"), start=1):
+                if PATTERN.search(line):
+                    hits.append((rel, lineno, line.decode("utf-8", errors="replace")))
     return hits
 
 
@@ -196,13 +249,33 @@ def resolves(lines, name):
     return any(declares(lines, lineno, name) for lineno in range(1, len(lines) + 1))
 
 
-def check(root):
+def resolve_crate_dir(root, explicit, failures):
+    """The lane's own crate directory: explicit `--crate-dir`, else the
+    cargo-provided `$CARGO_MANIFEST_DIR`. Returns the resolved directory,
+    or None after recording a failure. The directory must be absolute
+    and inside root.
+    """
+    raw = explicit if explicit is not None else os.environ.get("CARGO_MANIFEST_DIR", "")
+    if not raw:
+        failures.append(("crate-dir-unresolved", "pass --crate-dir or run under cargo test"))
+        return None
+    candidate = Path(raw)
+    if not candidate.is_absolute() or not candidate.resolve().is_relative_to(root):
+        failures.append(("crate-dir-invalid", f"crate dir must be absolute and inside the root: {raw}"))
+        return None
+    return candidate.resolve()
+
+
+def check(root, crate_arg):
     """Run every check; return (failures, universe, cited, ported, rows).
 
     `failures` is a list of (code, detail) with stable machine codes.
     """
     failures = []
-    crate_dir = root / LANE_DIR
+    crate_dir = resolve_crate_dir(root, crate_arg, failures)
+    if crate_dir is None:
+        return failures, 0, 0, 0, 0
+    crate_rel = crate_dir.relative_to(root).as_posix() + "/"
     callers_path = crate_dir / "CALLERS.md"
     mirrors_path = crate_dir / "MIRRORS.toml"
 
@@ -220,8 +293,8 @@ def check(root):
     top_problems = []
     if mirrors_doc.get("schema") != 1:
         top_problems.append("schema must be 1")
-    if mirrors_doc.get("crate") != Path(LANE_DIR).name:
-        top_problems.append(f"crate must be {Path(LANE_DIR).name!r}")
+    if mirrors_doc.get("crate") != crate_dir.name:
+        top_problems.append(f"crate must be {crate_dir.name!r}")
     rows = mirrors_doc.get("mirrors")
     if not isinstance(rows, list):
         top_problems.append("mirrors must be a list of rows")
@@ -390,7 +463,7 @@ def check(root):
 
     # Caller set equals the hit universe, both ways.
     universe = {}
-    for rel, lineno, text in iter_files(root, failures):
+    for rel, lineno, text in iter_files(root, crate_rel, failures):
         universe[(rel, lineno)] = text
     for site in sorted(set(universe) - set(cited)):
         failures.append(("hit-unrowed", f"hit {site[0]}:{site[1]} has no caller row"))
@@ -457,14 +530,34 @@ def check(root):
 
 
 def main(argv):
-    root = Path(argv[1]).resolve() if len(argv) > 1 and argv[1] != "--emit-records" else None
+    args = list(argv[1:])
+    emit = "--emit-records" in args
+    args = [arg for arg in args if arg != "--emit-records"]
+    crate_arg = None
+    if "--crate-dir" in args:
+        at = args.index("--crate-dir")
+        if at + 1 >= len(args):
+            print("usage: check-callers.py [--emit-records] ROOT [--crate-dir DIR]")
+            return 2
+        crate_arg = args[at + 1]
+        del args[at : at + 2]
+    if len(args) > 1:
+        print("usage: check-callers.py [--emit-records] ROOT [--crate-dir DIR]")
+        return 2
+    root = Path(args[0]).resolve() if args else None
     if root is None:
         root = Path(__file__).resolve().parent.parent.parent.parent.parent
-    if "--emit-records" in argv:
-        for rel, lineno, _ in iter_files(root, []):
+    if emit:
+        emit_failures = []
+        crate_dir = resolve_crate_dir(root, crate_arg, emit_failures)
+        if crate_dir is None:
+            print(f"check-callers.py: {emit_failures[0][1]}", file=sys.stderr)
+            return 1
+        crate_rel = crate_dir.relative_to(root).as_posix() + "/"
+        for rel, lineno, _ in iter_files(root, crate_rel, []):
             print(f"{rel}\t{lineno}")
         return 0
-    failures, n_universe, n_cited, n_ported, n_rows = check(root)
+    failures, n_universe, n_cited, n_ported, n_rows = check(root, crate_arg)
     if failures:
         print("FAIL: inventory open")
         for _, detail in failures:

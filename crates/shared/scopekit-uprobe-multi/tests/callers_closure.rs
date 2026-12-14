@@ -20,7 +20,9 @@ fn callers_inventory_closed() {
         .nth(3)
         .expect("crate sits three levels under the repo root")
         .to_path_buf();
-    let (ok, verdict) = machine::run_checker(&root);
+    // The allowlist entry comes from cargo: this package's own manifest
+    // directory. Sibling shared crates are scanned, never excluded.
+    let (ok, verdict) = machine::run_checker(&root, &manifest);
     assert!(ok, "CALLERS.md closure check failed: {verdict:?}");
     assert!(verdict.ok, "machine verdict is ok: {verdict:?}");
     assert!(

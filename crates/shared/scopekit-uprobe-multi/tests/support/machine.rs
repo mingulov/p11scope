@@ -198,15 +198,21 @@ mod tests {
     }
 }
 
-/// Run the committed script against `root`; return (exit_ok, verdict).
-pub fn run_checker(root: &Path) -> (bool, Verdict) {
-    let output = Command::new("python3")
+/// The committed script invoked against `root`; callers add
+/// `--crate-dir` and environment before running it with [`run`].
+pub fn checker_cmd(root: &Path) -> Command {
+    let mut command = Command::new("python3");
+    command
         .arg("-I")
         .arg(script_path())
         .arg(root)
-        .env("LC_ALL", "C")
-        .output()
-        .expect("python3 runs the inventory script");
+        .env("LC_ALL", "C");
+    command
+}
+
+/// Run a configured checker command; return (exit_ok, verdict).
+pub fn run(command: &mut Command) -> (bool, Verdict) {
+    let output = command.output().expect("python3 runs the inventory script");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let verdict = parse_machine(&stdout);
     assert_eq!(
@@ -215,4 +221,11 @@ pub fn run_checker(root: &Path) -> (bool, Verdict) {
         "exit status agrees with the machine verdict:\n{stdout}"
     );
     (verdict.ok, verdict)
+}
+
+/// Run the committed script against `root` with an explicit crate dir.
+pub fn run_checker(root: &Path, lane: &Path) -> (bool, Verdict) {
+    let mut command = checker_cmd(root);
+    command.arg("--crate-dir").arg(lane);
+    run(&mut command)
 }

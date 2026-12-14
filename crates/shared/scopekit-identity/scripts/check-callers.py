@@ -26,6 +26,16 @@ instead of the checker going blind.
 splitting and hex/decimal parses are NOT conversions and are outside
 this universe by design (see CALLERS.md "Boundary"); the file/parser
 inventories own them.
+`libc` conversions are resolved through the file's own imports, not
+by spelling alone: single, grouped, nested and multi-line `use`
+trees, item and module renames, and globs are expanded per file, so
+bare `major(`/`minor(`/`makedev(` calls and module-alias-qualified
+calls are records under their own kinds. Bindings are file-wide
+(deliberate over-approximation: a fn-local import applies to the
+whole file, so a spurious record forces a human-vetted row rather
+than a miss). Any `libc`-rooted import the parser cannot fully
+resolve — and any other `X::major|minor|makedev` qualified call —
+is a typed refusal/record for review, never a silent skip.
 
 Row grammar:
   site rows (6 cells, under `## Site inventory`):
@@ -92,11 +102,22 @@ PATTERNS = [
     ("kdev-encode-cont", re.compile(r"<<\s*20\)\s*$")),
 ]
 ENCODE_CONT_WORDS = re.compile(r"\bmajor\b|\bminor\b")
+LIBC_CONVERSIONS = ("major", "minor", "makedev")
 PATTERN_LABELS = {label for label, _ in PATTERNS}
+# Dynamic per-file libc kinds (import-resolved spellings): bare calls
+# through an import, calls through a tracked module alias, and any
+# other qualified `X::major|minor|makedev` call (vetted per row).
+DYNAMIC_LIBC_KINDS = frozenset(
+    [f"{form}-{name}" for form in ("bare", "alias") for name in LIBC_CONVERSIONS]
+    + [f"suspect-{name}" for name in LIBC_CONVERSIONS]
+)
+CALL_KIND_LABELS = PATTERN_LABELS | DYNAMIC_LIBC_KINDS
 
 ATTR_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)")
 ATTR_TEST = re.compile(r"#\s*\[\s*test\s*[\]\)]")
 FN_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+USE_RE = re.compile(r"\buse\b")
+EXTERN_CRATE_RE = re.compile(r"\bextern\s+crate\b")
 MARKER_RE = re.compile(r"`([^`]+\.rs):(\d+)`")
 DISP_RE = re.compile(r"^(PORTED|SERVED|SHAPE|STAYS|OUT|NOT)\b")
 TEST_FILE_RE = re.compile(r"(^|/)(tests\.rs|[^/]*(_tests|_cells|fixture)[^/]*\.rs$)|(^|/)tests/")
@@ -302,9 +323,6 @@ def in_regions(line, regions):
 
 
 def enclosing_fn(blanked_lines, depths, line):
-    stripped = blanked_lines[line - 1].strip()
-    if stripped.startswith("use "):
-        return "<use>"
     match = FN_RE.match(blanked_lines[line - 1])
     if match:
         return match.group(1)
@@ -387,8 +405,316 @@ def iter_rs_files(root):
     return out, sorted(shared)
 
 
+class _UseParseError(Exception):
+    pass
+
+
+def _tokenize_use_tree(segment):
+    """Tokens of one use item's tree: (kind, text) with kind in ident,
+    colon2, lbrace, rbrace, comma, star, as, other. `r#ident` idents
+    are unprefixed; anything else is `other` and fails the parse."""
+    tokens = []
+    i, n = 0, len(segment)
+    while i < n:
+        c = segment[i]
+        if c.isspace():
+            i += 1
+        elif c == ":" and i + 1 < n and segment[i + 1] == ":":
+            tokens.append(("colon2", "::"))
+            i += 2
+        elif c == "{":
+            tokens.append(("lbrace", "{"))
+            i += 1
+        elif c == "}":
+            tokens.append(("rbrace", "}"))
+            i += 1
+        elif c == ",":
+            tokens.append(("comma", ","))
+            i += 1
+        elif c == "*":
+            tokens.append(("star", "*"))
+            i += 1
+        elif c == "_" or c.isalpha():
+            j = i
+            while j < n and (segment[j].isalnum() or segment[j] == "_"):
+                j += 1
+            word = segment[i:j]
+            if word == "r" and j < n and segment[j] == "#":
+                k = j + 1
+                while k < n and (segment[k].isalnum() or segment[k] == "_"):
+                    k += 1
+                word = segment[j + 1 : k] or word
+                j = k
+            tokens.append(("as", word) if word == "as" else ("ident", word))
+            i = j
+        else:
+            tokens.append(("other", c))
+            i += 1
+    return tokens
+
+
+def _expand_use_tree(tokens):
+    """Expand one tokenized use tree into (items, modules, globs).
+
+    items: [(full_path_tuple, local)] for plain and renamed
+    imports (`as _` binds nothing). modules: [(full_path_tuple, local)]
+    for `self` bindings (the module itself under a name). globs:
+    [base_path_tuple] for `*` imports. Anything else raises
+    `_UseParseError`; the caller refuses libc-rooted failures.
+    """
+    items = []
+    modules = []
+    globs = []
+    pos = [0]
+
+    def peek():
+        return tokens[pos[0]][0] if pos[0] < len(tokens) else None
+
+    def next_token():
+        tok = tokens[pos[0]]
+        pos[0] += 1
+        return tok
+
+    def parse_path():
+        if peek() != "ident":
+            raise _UseParseError("expected path")
+        segs = [next_token()[1]]
+        while peek() == "colon2":
+            ahead = tokens[pos[0] + 1][0] if pos[0] + 1 < len(tokens) else None
+            if ahead != "ident":
+                break  # `::{` / `::*` belong to the caller
+            next_token()
+            segs.append(next_token()[1])
+        return segs
+
+    def parse_branch(base):
+        if peek() == "lbrace":
+            # Root group `{a::b, ...}`: branches are full paths.
+            next_token()
+            parse_group(base)
+            if peek() != "rbrace":
+                raise _UseParseError("expected }")
+            next_token()
+            return
+        path = parse_path()
+        full = tuple(base + path)
+        if peek() == "colon2":
+            next_token()
+            if peek() == "lbrace":
+                next_token()
+                parse_group(list(full))
+                if peek() != "rbrace":
+                    raise _UseParseError("expected }")
+                next_token()
+            elif peek() == "star":
+                next_token()
+                globs.append(full)
+            else:
+                raise _UseParseError("expected { or * after ::")
+        elif peek() == "as":
+            next_token()
+            if peek() != "ident":
+                raise _UseParseError("expected name after as")
+            local = next_token()[1]
+            if local == "_":
+                return  # anonymous import binds nothing
+            if len(full) > 1 and full[-1] == "self":
+                modules.append((full[:-1], local))
+            else:
+                items.append((full, local))
+        else:
+            if len(full) > 1 and full[-1] == "self":
+                modules.append((full[:-1], full[-2]))
+            elif full == ("self",):
+                raise _UseParseError("bare `use self`")
+            else:
+                items.append((full, full[-1]))
+
+    def parse_group(base):
+        if peek() == "rbrace":
+            raise _UseParseError("empty group")
+        while True:
+            parse_branch(base)
+            if peek() == "comma":
+                next_token()
+                if peek() == "rbrace":
+                    return
+                continue
+            if peek() == "rbrace":
+                return
+            raise _UseParseError("expected , or }")
+
+    if peek() == "colon2":
+        next_token()
+    parse_branch([])
+    if pos[0] != len(tokens):
+        raise _UseParseError("trailing tokens")
+    return items, modules, globs
+
+
+def _collect_item(blanked_text, start):
+    """The item text from keyword start through its `;` at brace depth
+    zero; None when the file ends first (malformed)."""
+    depth = 0
+    i, n = start, len(blanked_text)
+    while i < n:
+        c = blanked_text[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif c == ";" and depth == 0:
+            return blanked_text[start:i]
+        i += 1
+    return None
+
+
+def _mentions_libc(text):
+    return re.search(r"\blibc\b", text) is not None
+
+
+def resolve_libc_imports(blanked_text):
+    """(bindings, module_aliases, libc_shadowed, refusals, spans) for one file.
+
+    bindings: local item name -> canonical conversion name for
+    `major`/`minor`/`makedev` imported from `libc` (single, grouped,
+    nested, multi-line; renames; globs under `libc` bind all three).
+    module_aliases: local names bound to the `libc` module itself
+    (`use libc as c`, `use libc::{self as c}`, `extern crate libc as
+    c`). refusals: [(line, text)] for `libc`-rooted trees that do
+    not fully parse, and for any rebinding of the local name `libc`
+    itself (that would silently reroute the canonical spelling).
+    File-wide union by design (see the module docstring): a fn-local
+    import applies to the whole file, over-approximating toward a
+    human-vetted row rather than a miss. Module-relative imports
+    (`self`/`super`/`crate`) of a target name bind conservatively:
+    they may re-export libc and the file alone cannot disprove it.
+    """
+    bindings = {}
+    module_aliases = set()
+    refusals = []
+    shadowed = False
+    spans = []
+
+    def note_refusal(offset, text):
+        line = blanked_text.count("\n", 0, offset) + 1
+        first = text.split("\n", 1)[0].strip()[:120]
+        refusals.append((line, first))
+
+    def bind_item(full, local):
+        if full[0] == "libc" and full[-1] in LIBC_CONVERSIONS:
+            bindings.setdefault(local, full[-1])
+        elif full[0] in ("self", "super", "crate") and full[-1] in LIBC_CONVERSIONS:
+            bindings.setdefault(local, full[-1])
+
+    for match in USE_RE.finditer(blanked_text):
+        if re.match(r"\s*<", blanked_text[match.end() :]):
+            continue  # precise-capture binder (`impl Trait + use<'a>`).
+        item = _collect_item(blanked_text, match.start())
+        if item is None:
+            if _mentions_libc(blanked_text[match.start() :].split("\n", 1)[0]):
+                note_refusal(match.start(), blanked_text[match.start() :])
+            continue
+        spans.append((match.start(), match.start() + len(item)))
+        tree = item[len("use") :]
+        try:
+            items, modules, globs = _expand_use_tree(_tokenize_use_tree(tree))
+        except _UseParseError:
+            if _mentions_libc(tree):
+                note_refusal(match.start(), item)
+            continue
+        for full, local in items:
+            bind_item(full, local)
+            if full == ("libc",) and local != "libc":
+                # `use libc as c`: the whole module renamed.
+                module_aliases.add(local)
+            if local == "libc" and full != ("libc",):
+                shadowed = True
+                note_refusal(match.start(), item + "  // local `libc` rebound")
+        for full, local in modules:
+            if full == ("libc",) and local != "libc":
+                module_aliases.add(local)
+            elif full != ("libc",) and local == "libc":
+                shadowed = True
+                note_refusal(match.start(), item + "  // local `libc` rebound")
+        for base in globs:
+            if base and base[0] == "libc":
+                for name in LIBC_CONVERSIONS:
+                    bindings.setdefault(name, name)
+
+    for match in EXTERN_CRATE_RE.finditer(blanked_text):
+        item = _collect_item(blanked_text, match.start())
+        if item is None:
+            if _mentions_libc(blanked_text[match.start() :]):
+                note_refusal(match.start(), blanked_text[match.start() :])
+            continue
+        spans.append((match.start(), match.start() + len(item)))
+        parsed = re.match(
+            r"\s*extern\s+crate\s+([A-Za-z_][A-Za-z0-9_]*)\s*"
+            r"(?:as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*$",
+            item,
+        )
+        if parsed is None:
+            if _mentions_libc(item):
+                note_refusal(match.start(), item)
+            continue
+        if parsed.group(1) == "libc":
+            if parsed.group(2) and parsed.group(2) != "libc":
+                module_aliases.add(parsed.group(2))
+        elif (parsed.group(2) or "") == "libc":
+            shadowed = True
+            note_refusal(match.start(), item + "  // local `libc` rebound")
+
+    return bindings, module_aliases, shadowed, refusals, spans
+
+
+# No leading-boundary guard here on purpose: every mid-identifier match
+# is bare-shaped (no `::` walk-back) and therefore skipped downstream,
+# while the bare-call rule carries its own boundary. A guard here
+# would be unkillable.
+# No leading-boundary guard here on purpose: every mid-identifier match
+# is bare-shaped (no `::` walk-back) and therefore skipped downstream,
+# while the bare-call rule carries its own boundary. A guard here
+# would be unkillable.
+CALL_NAME_RE = re.compile(r"(major|minor|makedev)\s*\(")
+FN_DEF_SUFFIX_RE = re.compile(r"\bfn\s+$")
+
+
+def _call_occurrences(blank):
+    """`(name, qualifier, rooted)` per conversion call shape on one
+    blanked line. qualifier is the `X` of `X::name(` (walked back
+    over spaces), else the empty string; `rooted` marks `::name(`
+    with no qualifier (crate-root path). No method/definition
+    filtering here: bare-shaped yields are skipped downstream (the
+    bare rule carries its own boundary and definition check), so any
+    filter here would be unkillable.
+    """
+    found = []
+    for match in CALL_NAME_RE.finditer(blank):
+        name = match.group(1)
+        before = blank[: match.start(1)]
+        qualifier, rooted = "", False
+        tail = before.rstrip()
+        if tail.endswith("::"):
+            head = tail[:-2].rstrip()
+            ident = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", head)
+            if ident is None:
+                rooted = True
+            else:
+                qualifier = ident.group(1)
+        found.append((name, qualifier, rooted))
+    return found
+
+
 def scan_file(root, rel):
-    """Records in one file: list of (line, symbol, kind, is_test)."""
+    """(records, import_refusals) for one file.
+
+    records: list of (line, symbol, kind, is_test) from the static
+    patterns plus import-resolved dynamic libc spellings (bare calls
+    through an import, module-alias-qualified calls, and any other
+    qualified `X::major|minor|makedev` call for review).
+    import_refusals: [(line, text)] for unresolvable libc imports.
+    """
     with open(os.path.join(root, rel), encoding="utf-8") as handle:
         text = handle.read()
     raw_lines = text.split("\n")
@@ -398,20 +724,57 @@ def scan_file(root, rel):
     depths = brace_depths(blanked)
     regions = test_regions(raw_lines, blanked, depths)
     whole_test = bool(TEST_FILE_RE.search(rel))
+    joined = "\n".join(blanked)
+    bindings, module_aliases, libc_shadowed, import_refusals, spans = resolve_libc_imports(joined)
+    # Import items are declarations, never conversions: blank them so
+    # no call pattern matches inside one (a same-line `use x; call()`
+    # keeps its call matchable). Symbols and texts still come from
+    # the unscrubbed lines.
+    scrubbed = list(joined)
+    for start, end in spans:
+        for i in range(start, end):
+            if scrubbed[i] != "\n":
+                scrubbed[i] = " "
+    matchable = "".join(scrubbed).split("\n")
     records = []
-    for idx, (raw, blank) in enumerate(zip(raw_lines, blanked), start=1):
+    for idx, (raw, blank) in enumerate(zip(raw_lines, matchable), start=1):
         if not blank.strip():
             continue
+        is_test = whole_test or in_regions(idx, regions)
+        symbol = enclosing_fn(blanked, depths, idx)
         for label, regex in PATTERNS:
+            if libc_shadowed and label in ("libc-major", "libc-minor", "libc-makedev"):
+                continue  # `libc::` no longer means libc here; routed below
             found = regex.search(blank)
             if not found:
                 continue
             if label == "kdev-encode-cont" and not ENCODE_CONT_WORDS.search(blank):
                 continue
-            is_test = whole_test or in_regions(idx, regions)
-            symbol = enclosing_fn(blanked, depths, idx)
             records.append((idx, symbol, label, is_test))
-    return records
+        # Import-resolved libc spellings. One record per (line, kind):
+        # same-line repeats collapse downstream, and the row anchors
+        # the line for the switch.
+        for name, qualifier, rooted in _call_occurrences(blank):
+            if qualifier == "" and not rooted:
+                continue  # bare calls resolve below over bound locals
+            if qualifier == "libc" and not libc_shadowed:
+                continue  # owned by the static qualified patterns
+            if qualifier in module_aliases:
+                records.append((idx, symbol, f"alias-{name}", is_test))
+            else:
+                records.append((idx, symbol, f"suspect-{name}", is_test))
+        if bindings:
+            for local in sorted(bindings):
+                for found in re.finditer(rf"(?<![\w.:]){re.escape(local)}\s*\(", blank):
+                    if FN_DEF_SUFFIX_RE.search(blank[: found.start()]):
+                        continue  # the definition itself, not a call
+                    records.append((idx, symbol, f"bare-{bindings[local]}", is_test))
+                    break
+    refusals = [
+        (line, f"unresolved libc import: {rel}:{line}: {text}")
+        for line, text in import_refusals
+    ]
+    return records, refusals
 
 
 def split_row(text):
@@ -925,8 +1288,11 @@ def main(argv):
     records = {}  # (rel, line, kind) -> (symbol, is_test)
     files, shared_crates = iter_rs_files(root)
     for rel in files:
-        for line, symbol, kind, is_test in scan_file(root, rel):
+        file_records, import_refusals = scan_file(root, rel)
+        for line, symbol, kind, is_test in file_records:
             records[(rel, line, kind)] = (symbol, is_test)
+        for _, refusal in import_refusals:
+            problems.append(refusal)
     # Every scanned sibling tree must be an enumerated workspace
     # member (exact Path equality): unlisted code under crates/shared
     # is either mid-join (finish the members line in the same commit)
@@ -954,7 +1320,7 @@ def main(argv):
     prod_records = {key for key, (_, is_test) in records.items() if not is_test}
     for lineno, rel, line, symbol, kind, target, disp, _ in site_rows:
         label = kind[len("exact:"):] if kind.startswith("exact:") else kind
-        if label not in PATTERN_LABELS:
+        if label not in CALL_KIND_LABELS:
             problems.append(f"line {lineno}: unknown kind {kind}")
             continue
         key = (rel, line, label)

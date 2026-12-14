@@ -82,6 +82,18 @@ spellings. Deliberately outside, with their owners:
   switch the bridge becomes a tiny named function in module `file`
   (a thin wrapper over `MapsDev::to_stat`, gate visibly separate),
   and the fragment row closes because whole-item mirroring takes over.
+- `libc` conversions are found through the file's own imports, not
+  by spelling alone: single, grouped, nested and multi-line `use`
+  trees, item renames (`as`), module renames, and globs are expanded
+  per file. Bare calls record as `exact:bare-<name>`, module-alias
+  calls as `exact:alias-<name>`; any other `X::major|minor|makedev`
+  call records as `exact:suspect-<name>` for review (it may be a
+  re-export). A `libc`-rooted import the parser cannot fully
+  resolve is a typed `unresolved libc import` refusal, never a
+  silent skip. Bindings are file-wide by design (a fn-local import
+  applies file-wide: over-approximation toward a vetted row, never
+  a miss); same-crate-relative imports (`self`/`super`/`crate`) of
+  a target name bind conservatively for the same reason.
 
 ## Site inventory
 

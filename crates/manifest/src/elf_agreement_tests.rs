@@ -45,7 +45,8 @@ fn section_and_dynamic_views_agree_on_matching_tables() {
     ]);
     // SysV nchain=8 with one chain [1 -> ... -> 7]: the walk
     // ends at index 7, count 8 over a proven structure; the
-    // section span covers 8+.
+    // section span holds exactly those 8 (fix4 ruling A: the
+    // section count must agree with the table count).
     let read_at = |off: u64, len: usize| {
         let mut table = [1u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
         table.extend_from_slice(&1u32.to_le_bytes());
@@ -60,7 +61,7 @@ fn section_and_dynamic_views_agree_on_matching_tables() {
     assert!(dynamic_symbol_views_agree(
         &loads,
         SymbolViewSpans {
-            dynsym: (0x1000, 0x200),
+            dynsym: (0x1000, 192),
             strtab: (0x2000, 0x300),
             hash: Some((0x3000, 44)),
             gnu_hash: None,
@@ -249,7 +250,8 @@ fn agreement_covers_32_bit_layouts_and_gnu_hash() {
         &read_at,
     ));
     // GNU-hash-only tables agree through the chain walk: three
-    // 24-byte symbols fit the span.
+    // 24-byte symbols fill the 72-byte span exactly (fix4 ruling A:
+    // the section count must agree with the table count).
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -271,7 +273,7 @@ fn agreement_covers_32_bit_layouts_and_gnu_hash() {
     assert!(dynamic_symbol_views_agree(
         &loads,
         SymbolViewSpans {
-            dynsym: (0x1000, 0x200),
+            dynsym: (0x1000, 72),
             strtab: (0x2000, 0x300),
             hash: None,
             gnu_hash: Some((0x3000, 36)),
@@ -415,12 +417,13 @@ fn agreement_requires_every_present_hash_form_to_fit() {
 }
 
 #[test]
-fn resolution_uses_only_the_forms_both_views_agree_on() {
-    // The SysV section span splits from the dynamic tag's
-    // translated offset, so the SysV form is excluded; the GNU form
-    // agrees and resolves "wanted" — the proof holds on GNU alone.
-    // When both forms split, the same bytes prove nothing; and a
-    // lone agreeing SysV form carries the proof symmetrically.
+fn resolution_uses_only_the_chosen_agreed_table() {
+    // The loader reads GNU when its tag is present (fix4 ruling A):
+    // a split SysV span is ignored while the agreed GNU table
+    // resolves "wanted", but a split GNU span doubts even with a
+    // fully agreeing SysV table beside it — the unchosen table is
+    // never consulted. When both forms split, the same bytes prove
+    // nothing.
     let dynstr = b"\0wanted\0".to_vec();
     let mut entry = vec![0u8; 24];
     entry[0..4].copy_from_slice(&1u32.to_le_bytes());
@@ -485,7 +488,7 @@ fn resolution_uses_only_the_forms_both_views_agree_on() {
         &read_at,
         &["wanted"]
     ));
-    assert!(found_names_resolve(
+    assert!(!found_names_resolve(
         &views(sysv_span, split),
         &read_at,
         &["wanted"]
@@ -623,4 +626,56 @@ fn string_sizes_past_the_section_span_doubt() {
         ..views
     };
     assert!(found_names_resolve(&views, &read_at, &["wanted"]));
+}
+
+#[test]
+fn agreement_requires_the_dynsym_count_to_match_the_table() {
+    // Fix4 ruling A: the section count must AGREE with the chosen
+    // table's count, not merely cover it. SysV count 3 over a
+    // four-symbol section doubts; the three-symbol control agrees.
+    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let dynamic = dyn64(&[
+        (elf::DT_SYMTAB, 0x401_000),
+        (elf::DT_STRTAB, 0x402_000),
+        (elf::DT_STRSZ, 0x300),
+        (elf::DT_HASH, 0x403_000),
+        (elf::DT_SYMENT, 24),
+        (0, 0),
+    ]);
+    // SysV: one bucket, chains [1 -> 2], count 3.
+    let sysv = [
+        1u32.to_le_bytes(),
+        3u32.to_le_bytes(),
+        1u32.to_le_bytes(),
+        0u32.to_le_bytes(),
+        2u32.to_le_bytes(),
+        0u32.to_le_bytes(),
+    ]
+    .concat();
+    let read_at = |off: u64, len: usize| {
+        let base = off.checked_sub(0x3000)?;
+        sysv.as_slice()
+            .get(base as usize..base as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    let spans = |dynsym_len: u64| SymbolViewSpans {
+        dynsym: (0x1000, dynsym_len),
+        strtab: (0x2000, 0x300),
+        hash: Some((0x3000, 24)),
+        gnu_hash: None,
+    };
+    assert!(!dynamic_symbol_views_agree(
+        &loads,
+        spans(96),
+        &dynamic,
+        true,
+        &read_at
+    ));
+    assert!(dynamic_symbol_views_agree(
+        &loads,
+        spans(72),
+        &dynamic,
+        true,
+        &read_at
+    ));
 }

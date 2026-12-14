@@ -131,6 +131,14 @@ pub(crate) fn translate_load_addr(loads: &[(u64, u64, u64)], addr: u64) -> Optio
     })
 }
 
+/// Whether the section view agrees with the loader view on the
+/// symbol tables: symbol/string starts and string size match, the
+/// stride matches, and the ONE hash table the loader reads (GNU
+/// when its tag is present, else SysV) validates with a count that
+/// equals the section's symbol count. Any other shape — no hash
+/// tag, a disagreeing or invalid chosen table, a count that merely
+/// fits — doubts. This deliberately stops modelling the loader:
+/// the unchosen table is never consulted, valid or not.
 pub(crate) fn dynamic_symbol_views_agree(
     loads: &[(u64, u64, u64)],
     spans: SymbolViewSpans,
@@ -175,50 +183,49 @@ pub(crate) fn dynamic_symbol_views_agree(
     if syment.is_some_and(|syment| syment != stride) {
         return false;
     }
-    // Every present hash form must validate and fit: loaders may
-    // resolve through either table, so one small-but-valid form never
-    // bounds the other — the runtime extent is the largest proven one.
-    let mut extent: Option<u64> = None;
-    if let Some(hash) = hash {
-        let (Some(span), Some(hash_off)) = (hash_span, translate(hash)) else {
-            return false;
-        };
-        if hash_off != span.0 {
-            return false;
+    // The loader reads GNU when its tag is present, else SysV:
+    // exactly that table must agree and validate. The unchosen
+    // table is never consulted, however valid or broken.
+    let count: u64 = match (gnu_hash, hash) {
+        (Some(tag), _) => {
+            let (Some(span), Some(hash_off)) = (gnu_span, translate(tag)) else {
+                return false;
+            };
+            if hash_off != span.0 {
+                return false;
+            }
+            let Some(hash_end) = span.0.checked_add(span.1) else {
+                return false;
+            };
+            let Some(count) = gnu_hash_symbol_count(hash_off, hash_end, class64, read_at) else {
+                return false;
+            };
+            count
         }
-        let Some(hash_end) = span.0.checked_add(span.1) else {
-            return false;
-        };
-        let Some(sysv_count) = sysv_hash_symbol_count(hash_off, hash_end, read_at) else {
-            return false;
-        };
-        extent = Some(sysv_count);
-    }
-    if let Some(gnu_hash) = gnu_hash {
-        let (Some(span), Some(hash_off)) = (gnu_span, translate(gnu_hash)) else {
-            return false;
-        };
-        if hash_off != span.0 {
-            return false;
+        (None, Some(tag)) => {
+            let (Some(span), Some(hash_off)) = (hash_span, translate(tag)) else {
+                return false;
+            };
+            if hash_off != span.0 {
+                return false;
+            }
+            let Some(hash_end) = span.0.checked_add(span.1) else {
+                return false;
+            };
+            let Some(count) = sysv_hash_symbol_count(hash_off, hash_end, read_at) else {
+                return false;
+            };
+            count
         }
-        let Some(hash_end) = span.0.checked_add(span.1) else {
-            return false;
-        };
-        let Some(gnu_count) = gnu_hash_symbol_count(hash_off, hash_end, class64, read_at) else {
-            return false;
-        };
-        extent = Some(extent.map_or(gnu_count, |proven| proven.max(gnu_count)));
+        (None, None) => return false,
+    };
+    // The section count must AGREE with the table count, not merely
+    // cover it: trailing entries the table never reaches are
+    // outside the plain case.
+    if dynsym_span.1 % stride != 0 {
+        return false;
     }
-    let Some(count) = extent else {
-        return false;
-    };
-    let Some(runtime_end) = symtab_off.checked_add(count.saturating_mul(stride)) else {
-        return false;
-    };
-    let Some(section_end) = dynsym_span.0.checked_add(dynsym_span.1) else {
-        return false;
-    };
-    runtime_end <= section_end
+    count.saturating_mul(stride) == dynsym_span.1
 }
 
 /// The shared inputs both hash-agreement proofs read: the
@@ -243,12 +250,13 @@ pub(crate) struct SymbolViews<'a> {
 /// buckets over a live section table — fits any extent yet resolves
 /// nothing, so extent agreement alone would clear a false positive.
 /// `hash_at` fetches hash bytes by file offset, like the extent
-/// counters. Loaders may resolve through either table, so a name
-/// resolved by any present form counts — and a name no present
-/// form resolves fails the whole proof. Every check fail-doubts,
-/// mirroring the extent proof's loader-view checks, so resolution
-/// can never validate against a decoy table the extent proof
-/// rejected.
+/// counters. Names resolve through the ONE table the loader reads
+/// (GNU when its tag is present, else SysV): a name the chosen
+/// table resolves counts, and a name it misses fails the whole
+/// proof — the unchosen table is never consulted, however
+/// resolving. Every check fail-doubts, mirroring the extent
+/// proof's loader-view checks, so resolution can never validate
+/// against a decoy table the extent proof rejected.
 pub(crate) fn found_names_resolve(
     views: &SymbolViews<'_>,
     hash_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
@@ -306,18 +314,25 @@ pub(crate) fn found_names_resolve(
         let end = span.0.checked_add(span.1)?;
         Some((span.0, end))
     };
-    let sysv = form_span(tags.hash, hash_span);
-    let gnu = form_span(tags.gnu_hash, gnu_span);
-    if sysv.is_none() && gnu.is_none() {
-        return false;
+    // GNU when its tag is present, else SysV — the loader's choice;
+    // a missing or disagreeing chosen span doubts outright.
+    if tags.gnu_hash.is_some() {
+        let Some((off, end)) = form_span(tags.gnu_hash, gnu_span) else {
+            return false;
+        };
+        names
+            .iter()
+            .all(|name| gnu_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name))
+    } else if tags.hash.is_some() {
+        let Some((off, end)) = form_span(tags.hash, hash_span) else {
+            return false;
+        };
+        names
+            .iter()
+            .all(|name| sysv_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name))
+    } else {
+        false
     }
-    names.iter().all(|name| {
-        sysv.is_some_and(|(off, end)| {
-            sysv_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name)
-        }) || gnu.is_some_and(|(off, end)| {
-            gnu_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name)
-        })
-    })
 }
 
 /// The symbol views a retained prefix (or whole bytes) holds: the

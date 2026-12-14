@@ -1081,3 +1081,113 @@ fn absolute_entry_point_miss_is_unproven() {
         "an uncovered present name doubts, never a miss"
     );
 }
+
+/// A both-hash fixture with the GNU bloom zeroed but every other
+/// table intact: SysV-alone resolves, the loader's chosen (GNU)
+/// table is blind.
+fn gnu_blind_decoy(dir: &Path) -> PathBuf {
+    let provider = cc_so_with(
+        dir,
+        "provider",
+        provider_source(),
+        &["-Wl,--hash-style=both"],
+    );
+    let original = std::fs::read(&provider).unwrap();
+    assert!(
+        section_index(&original, elf::SHT_HASH).is_some(),
+        "the fixture carries SysV"
+    );
+    let gnu_hash = section_index(&original, elf::SHT_GNU_HASH).expect("the fixture carries GNU");
+    let (_, gnu_off, _, _) = section_entry(&original, gnu_hash);
+    let base = gnu_off as usize;
+    let bloom_words = le_u32(&original, base + 8) as usize;
+    assert!(bloom_words > 0, "the decoy needs bloom words");
+    let mut decoy = original.clone();
+    decoy[base + 16..base + 16 + bloom_words * 8].fill(0);
+    let path = dir.join("decoy-gnu-blind.so");
+    std::fs::write(&path, &decoy).unwrap();
+    assert!(
+        !loader_resolves(&path, "C_GetFunctionList"),
+        "the loader is blind with the bloom cleared"
+    );
+    path
+}
+
+/// Devin 3 (fix4 ruling A): the loader reads GNU when present, so a
+/// blind GNU table doubts even with an intact SysV table beside it.
+/// The found name stays visible; only authority is withheld.
+#[test]
+fn both_hash_gnu_blind_doubts_despite_intact_sysv() {
+    let d = tmp("elf-hash-chosen-gnu-blind");
+    let path = gnu_blind_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "the section walk still finds the name"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the chosen (GNU) table is blind: UNPROVEN, never a SysV-backed positive"
+    );
+}
+
+/// The same decoy through the ranged proof.
+#[test]
+fn both_hash_gnu_blind_doubts_through_the_ranged_proof() {
+    let d = tmp("elf-hash-chosen-gnu-blind-ranged");
+    let path = gnu_blind_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
+            .unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "the ranged walk still finds the name"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the ranged proof doubts the blind chosen table too"
+    );
+}
+
+/// The reverse pin for the chosen-table rule: a broken SysV table
+/// beside an intact GNU table (full section) stays authoritative —
+/// the loader never consults SysV when GNU is present.
+#[test]
+fn sysv_broken_gnu_intact_stays_authoritative() {
+    let d = tmp("elf-hash-sysv-broken");
+    let provider = cc_so_with(
+        &d,
+        "provider",
+        provider_source(),
+        &["-Wl,--hash-style=both"],
+    );
+    let original = std::fs::read(&provider).unwrap();
+    let hash = section_index(&original, elf::SHT_HASH).expect("the fixture carries SysV");
+    let (_, hash_off, _, _) = section_entry(&original, hash);
+    let mut decoy = original.clone();
+    decoy[hash_off as usize..hash_off as usize + 4].copy_from_slice(&0u32.to_le_bytes());
+    let path = d.join("decoy-sysv-broken.so");
+    std::fs::write(&path, &decoy).unwrap();
+    assert!(
+        loader_resolves(&path, "C_GetFunctionList"),
+        "the loader resolves through the intact GNU table"
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "the walk still finds the name"
+    );
+    assert!(
+        bounded.exports_authoritative,
+        "the intact chosen (GNU) table carries the proof alone"
+    );
+}

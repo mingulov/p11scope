@@ -515,3 +515,49 @@ fn gnu_lookup_stops_at_the_end_of_the_bucket_run() {
         "the walk stops at the run's low bit"
     );
 }
+
+#[test]
+fn gnu_non_power_of_two_bloom_doubts() {
+    // Devin 4 (fix4 ruling A): bloom_size 3 is not a power of two,
+    // so glibc's mask and the crate's modulo disagree. gnu("aa")/64
+    // is 91592: modulo picks word 2, the mask picks word 0. The
+    // fixture sets the bits only in word 2 with an intact
+    // bucket and chain: modulo-alone would resolve, but the shape
+    // is outside the whitelist, so both the lookup and the count
+    // doubt.
+    let (dynsym, dynstr) = three_named_symbols();
+    let hash = gnu_name_hash(b"aa");
+    assert_ne!(
+        (u64::from(hash) / 64) as usize % 3,
+        (u64::from(hash) / 64) as usize & 2,
+        "the fixture needs modulo and mask to disagree"
+    );
+    let mut table = Vec::new();
+    table.extend_from_slice(&1u32.to_le_bytes());
+    table.extend_from_slice(&1u32.to_le_bytes());
+    table.extend_from_slice(&3u32.to_le_bytes());
+    table.extend_from_slice(&5u32.to_le_bytes());
+    let mut bloom = [0u64; 3];
+    bloom[(u64::from(hash) / 64) as usize % 3] =
+        (1u64 << (u64::from(hash) & 63)) | (1u64 << (u64::from(hash >> 5) & 63));
+    for word in bloom {
+        table.extend_from_slice(&word.to_le_bytes());
+    }
+    table.extend_from_slice(&1u32.to_le_bytes());
+    table.extend_from_slice(&((hash & !1) | 1).to_le_bytes());
+    let end = table.len() as u64;
+    let read_at = |off: u64, len: usize| {
+        table
+            .get(off as usize..off as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    assert!(
+        !gnu_hash_resolves(0, end, &read_at, &dynsym, &dynstr, true, "aa"),
+        "a non-power-of-two bloom doubts the lookup"
+    );
+    assert_eq!(
+        gnu_hash_symbol_count(0, end, true, &read_at),
+        None,
+        "a non-power-of-two bloom doubts the count"
+    );
+}

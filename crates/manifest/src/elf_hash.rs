@@ -125,6 +125,12 @@ pub(crate) fn gnu_hash_symbol_count(
     }
     let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
     let (nbuckets, symoffset, bloom_size) = (word(0), word(4), word(8));
+    // The loader masks the bloom index, so only a nonzero
+    // power-of-two size reads the words the loader reads; any other
+    // size is outside the whitelist.
+    if bloom_size == 0 || !bloom_size.is_power_of_two() {
+        return None;
+    }
     let bloom_word = if class64 { 8u64 } else { 4u64 };
     let buckets_off = hash_off
         .checked_add(16)?
@@ -393,7 +399,7 @@ pub(crate) fn gnu_hash_resolves(
     if nbuckets == 0 || nbuckets as u64 > MAX_HASH_CHAIN_SYMBOLS as u64 {
         return false;
     }
-    if bloom_size == 0 || shift >= 32 {
+    if bloom_size == 0 || !bloom_size.is_power_of_two() || shift >= 32 {
         return false;
     }
     let bloom_word = if class64 { 8u64 } else { 4u64 };
@@ -429,6 +435,9 @@ pub(crate) fn gnu_hash_resolves(
     }
     // The bloom filter: the loader skips the chain walk when either
     // hashed bit is unset, so a set bit is required for resolution.
+    // The word index mods by the size, which equals the loader's
+    // mask exactly on the whitelisted power-of-two sizes (any other
+    // size doubted above).
     let bits = if class64 { 64u64 } else { 32u64 };
     let mask_bits = (bloom_size as u64).saturating_mul(bits);
     let h1 = (hash as u64) & (mask_bits - 1);

@@ -259,8 +259,9 @@ class LedgerTests(unittest.TestCase):
     def test_the_sharded_target_is_refused(self):
         rows = {("p11scope::artifact_contracts", "x"): False}
         problems = NEXT["compare_ledger"]({}, rows)
-        self.assertTrue(any("artifact_contracts" in problem for problem in problems),
-                        problems)
+        sharded = [problem for problem in problems
+                   if "holds the sharded target" in problem]
+        self.assertEqual(len(sharded), 1, problems)
 
     def test_a_binary_losing_every_test_is_named(self):
         # The killing twin: delete all of one binary's archive rows.
@@ -446,6 +447,61 @@ class RunEventTests(unittest.TestCase):
                 ("p11scope::alpha", "b::two"): True}
         outcomes = {"p11scope::p11scope$a::one": ["ok"]}
         self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], BINARIES), [])
+
+    def test_an_event_name_without_binary_is_named(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"p11scope::p11scope$a::one": ["ok"],
+                    "a::two": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
+        self.assertTrue(any("does not qualify its binary" in problem
+                            for problem in problems), problems)
+
+    def test_ambiguous_attribution_is_named(self):
+        binaries = {("p11scope", "dupe"): [("p11scope", "lib"),
+                                           ("p11scope::dupe", "test")]}
+        rows = {("p11scope", "shared"): False,
+                ("p11scope::dupe", "shared"): False}
+        # Two owners claim the path: attributing to either would hide
+        # the other's execution.
+        outcomes = {"p11scope::dupe$shared": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], binaries)
+        self.assertTrue(any("attributes ambiguously" in problem
+                            for problem in problems), problems)
+        # No owner claims the path: same refusal, no silent attribution.
+        outcomes = {"p11scope::dupe$stray": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], binaries)
+        self.assertTrue(any("attributes ambiguously" in problem
+                            for problem in problems), problems)
+
+    def test_an_unlisted_ignored_event_passes(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"p11scope::p11scope$a::one": ["ok"],
+                    "p11scope::alpha$zzz": ["ignored"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], BINARIES), [])
+
+    def test_aliased_execution_is_named_twice(self):
+        binaries = {("p11scope", "dupe"): [("p11scope", "lib")],
+                    ("p11scope", "other"): [("p11scope", "lib")]}
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"p11scope::dupe$a::one": ["ok"],
+                    "p11scope::other$a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], binaries)
+        self.assertTrue(any("executed twice" in problem for problem in problems),
+                        problems)
+
+    def test_an_ignored_row_with_execution_is_named(self):
+        rows = {("p11scope", "a::one"): True}
+        outcomes = {"p11scope::p11scope$a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
+        self.assertTrue(any("listed ignored but executed" in problem
+                            for problem in problems), problems)
+
+    def test_a_double_terminal_is_named(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"p11scope::p11scope$a::one": ["ok", "ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
+        self.assertTrue(any("terminal outcomes" in problem for problem in problems),
+                        problems)
 
 
 class ConfigTests(unittest.TestCase):

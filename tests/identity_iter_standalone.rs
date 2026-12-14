@@ -708,7 +708,10 @@ fn anchor_host_harness_derived_stride_behavior() {
     let native = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/native");
     let source = native.join("vma_identity_harness.c");
     assert!(source.is_file(), "harness source must exist");
-    let work = std::env::temp_dir().join(format!("p11scope-anchor-harness-derived-{}", std::process::id()));
+    let work = std::env::temp_dir().join(format!(
+        "p11scope-anchor-harness-derived-{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&work).expect("harness work dir");
     let binary = work.join("vma_identity_harness");
     let cwd = std::env::current_dir().expect("cwd");
@@ -771,7 +774,10 @@ fn anchor_host_harness_derived_stride_behavior() {
         ),
         (
             "contained-install",
-            &["ASSERT ok_on_contained_install", "ASSERT contained_vma_installed"][..],
+            &[
+                "ASSERT ok_on_contained_install",
+                "ASSERT contained_vma_installed",
+            ][..],
         ),
     ] {
         let run = std::process::Command::new(&binary)

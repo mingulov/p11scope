@@ -654,7 +654,6 @@ pub fn adapter_kem_entry(
     let _ = &reader;
     #[cfg(bpf_target_arch = "aarch64")]
     let _ = stack_pointer;
-    #[cfg(bpf_target_arch = "aarch64")]
     let cell = match arg7_register {
         Some(value) => {
             if !descriptor_takes_arg7_result(row) {
@@ -662,16 +661,9 @@ pub fn adapter_kem_entry(
             }
             Ok(value)
         }
+        #[cfg(bpf_target_arch = "aarch64")]
         None => Err(()),
-    };
-    #[cfg(not(bpf_target_arch = "aarch64"))]
-    let cell = match arg7_register {
-        Some(value) => {
-            if !descriptor_takes_arg7_result(row) {
-                return false;
-            }
-            Ok(value)
-        }
+        #[cfg(not(bpf_target_arch = "aarch64"))]
         None => match object_result_arg7_address(row, stack_pointer, layout) {
             Some(address) => reader.read_word(address, layout),
             None => return false,
@@ -2102,6 +2094,32 @@ mod tests {
             output_non_null: bool,
             null_cancel: bool,
         ) -> bool {
+            self.run_with_arg7(
+                side,
+                descriptor,
+                row,
+                layout,
+                stack_pointer,
+                None,
+                kem_wired,
+                output_non_null,
+                null_cancel,
+            )
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn run_with_arg7(
+            &mut self,
+            side: Option<&mut ObjectStart>,
+            descriptor: u32,
+            row: Option<&ObjectDescriptorWire>,
+            layout: LinuxLayout,
+            stack_pointer: u64,
+            arg7_register: Option<u64>,
+            kem_wired: bool,
+            output_non_null: bool,
+            null_cancel: bool,
+        ) -> bool {
             let args = &self.args;
             let cell = self.cell;
             let fetches = &mut self.fetches;
@@ -2122,7 +2140,7 @@ mod tests {
                 row,
                 layout,
                 stack_pointer,
-                None,
+                arg7_register,
                 kem_wired,
                 output_non_null,
                 null_cancel,
@@ -2203,6 +2221,56 @@ mod tests {
                 // template header/value, ciphertext or length value.
                 assert_eq!(spy.reads, vec![arg7]);
                 assert_eq!(w, if layout == LinuxLayout::Lp64 { 8 } else { 4 });
+            }
+        }
+    }
+
+    // Mutation caught: the aarch64 register path for the KEM arg-7
+    // result. With `Some(x7)` the adapter must retain the register
+    // value without any target read (the reader here always fails,
+    // so a stray stack read loses the result), for both KEM actions.
+    // This arm is the only aarch64-specific retention logic and is
+    // host-testable because the `Some` match arm is cfg-free.
+    #[test]
+    fn kem_entry_retains_arg7_register_without_target_read() {
+        for encapsulate in [true, false] {
+            let cell = 0x7000u64;
+            let mut spy = KemSpy::new(
+                [
+                    (2, Some(0x1111)),
+                    (3, Some(0x5000)),
+                    (4, Some(2)),
+                    (5, Some(0x8000)),
+                    (6, Some(0x6000)),
+                    (7, None),
+                    (0, None),
+                ],
+                Err(()),
+            );
+            let mut side = ObjectStart::default();
+            let row = kem_row(encapsulate);
+            assert!(spy.run_with_arg7(
+                Some(&mut side),
+                kem_descriptor(encapsulate),
+                Some(&row),
+                LinuxLayout::Lp64,
+                0x1000,
+                Some(cell),
+                true,
+                true,
+                false,
+            ));
+            assert_eq!(side.result_ptrs, [cell, 0]);
+            assert_eq!(side.phase, 2);
+            assert!(
+                spy.reads.is_empty(),
+                "register retention must perform no target read: {:?}",
+                spy.reads
+            );
+            if encapsulate {
+                assert_eq!(spy.fetches, vec![2, 3, 4, 6, 5]);
+            } else {
+                assert_eq!(spy.fetches, vec![2, 3, 4, 5]);
             }
         }
     }

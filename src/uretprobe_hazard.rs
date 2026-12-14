@@ -26,10 +26,18 @@ use anyhow::{Context, Result, anyhow};
 use aya::Ebpf;
 use aya::programs::{ProbeKind, UProbe};
 
-/// `__NR_uretprobe`: 335 on x86-64 and in the asm-generic table
-/// (aarch64). The syscall exists only on kernels that use the
-/// trampoline; on older ones this number is unallocated, the filter below
-/// never matches, and the probe correctly reports `Clean`.
+/// `__NR_uretprobe` is 335 on x86-64 only. There is no uretprobe
+/// syscall on aarch64: asm-generic reserves 295-402 unassigned and
+/// the arm64 return trampoline is breakpoint-based, not a syscall,
+/// so the hazard this probe guards (a seccomp filter intercepting
+/// the trampoline syscall) does not exist there. The filter below
+/// still names 335 on aarch64: the number is unallocated, so it can
+/// never match or kill, and the probe's `Clean` verdict rests on
+/// the absent mechanism, not on intercepting a real syscall. (If a
+/// future arm64 kernel grows a trampoline syscall at another
+/// number, this probe must be revisited.) On x86-64 kernels without
+/// the trampoline the number is likewise unallocated and `Clean`
+/// is correct.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const NR_URETPROBE: u32 = 335;
 
@@ -763,7 +771,7 @@ pub(crate) fn not_permitted_message(why: &str, facts: PrivilegeFacts, binary: &s
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn probe_kernel_inner() -> Result<KernelVerdict> {
     Ok(KernelVerdict::Unknown(
-        "the self-probe knows the uretprobe syscall number for x86-64 and aarch64 only".to_string(),
+        "the self-probe knows the uretprobe mechanism for x86-64 and aarch64 only".to_string(),
     ))
 }
 
@@ -1565,6 +1573,17 @@ mod tests {
     /// an entry probe would miss. Parses the embedded bytes without
     /// privilege. The negative controls keep the check honest: a present
     /// entry program must not match, and a bogus name must be absent.
+    /// The deny filter number is pinned: 335 is the x86-64
+    /// `__NR_uretprobe`; on aarch64 the same value is an intentionally
+    /// unallocated sentinel (asm-generic reserves 295-402) because no
+    /// uretprobe syscall exists there. Changing either claim must
+    /// update this pin and the `NR_URETPROBE` doc together.
+    #[test]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    fn the_uretprobe_deny_number_is_pinned_per_arch() {
+        assert_eq!(NR_URETPROBE, 335);
+    }
+
     #[test]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn the_self_probe_program_is_a_return_probe_in_the_object() {

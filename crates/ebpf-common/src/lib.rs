@@ -171,20 +171,6 @@ pub fn target_stack_arg_address(stack_pointer: u64, index: u8, layout: LinuxLayo
     Some(address)
 }
 
-/// Address of an AAPCS64 stack argument. Arguments 0-7 pass in `x0`-`x7`;
-/// stack arguments start at index 8, at `sp + (index - 8) * 8`. LP64
-/// only: aarch64 builds admit no ILP32 lane, so no layout input exists.
-#[inline(always)]
-pub fn aarch64_stack_arg_address(stack_pointer: u64, index: u8) -> Option<u64> {
-    if index < 8 {
-        return None;
-    }
-    let offset = u64::from(index - 8).checked_mul(8)?;
-    let address = stack_pointer.checked_add(offset)?;
-    target_word_end(address, LinuxLayout::Lp64)?;
-    Some(address)
-}
-
 /// Attach slots. One slot per unique {object, file_offset} target, not
 /// per function name — aliased names share a slot by construction.
 /// The wide build is the release profile: an explicit, finite Detailed
@@ -2379,19 +2365,66 @@ mod tests {
             None
         );
         assert_eq!(target_stack_arg_address(0x1000, 5, LinuxLayout::Lp64), None);
+    }
 
-        // AAPCS64: registers through index 7, stack from index 8 at sp+0.
-        assert_eq!(aarch64_stack_arg_address(0x1000, 0), None);
-        assert_eq!(aarch64_stack_arg_address(0x1000, 7), None);
-        assert_eq!(aarch64_stack_arg_address(0x1000, 8), Some(0x1000));
-        assert_eq!(aarch64_stack_arg_address(0x1000, 9), Some(0x1008));
-        assert_eq!(aarch64_stack_arg_address(0x1000, 255), Some(0x17b8));
-        assert_eq!(
-            aarch64_stack_arg_address(u64::MAX - 7, 8),
-            Some(u64::MAX - 7)
+    /// Structural pin for the BPF crate's per-architecture argument
+    /// mapping (the BPF bin has no host test target, so the mapping
+    /// is pinned at its source seam, like the uretprobe-hazard
+    /// source pins): `arg_u64` keeps explicit cases 0..=6 on both
+    /// architectures (privacy allowlist v1) — registers 0..=5 common,
+    /// arg 6 register on aarch64 / stack on SysV — arg 7 is read only
+    /// by the dedicated `arg7_register_value` retention helper, and
+    /// arguments 8+ refuse (no range arm). A mutant widening any of
+    /// these fails here.
+    #[test]
+    fn bpf_arg_mapping_matches_allowlist_cases() {
+        extern crate std;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(root.join("../ebpf/src/main.rs"))
+            .expect("read BPF main source");
+        let start = source.find("fn arg_u64(").expect("arg_u64 present");
+        let end = source[start..]
+            .find("fn arg7_register_value")
+            .expect("arg7 helper follows arg_u64")
+            + start;
+        let region = &source[start..end];
+        for case in [
+            "0 => ctx.arg::<u64>(0).ok_or(())",
+            "1 => ctx.arg::<u64>(1).ok_or(())",
+            "2 => ctx.arg::<u64>(2).ok_or(())",
+            "3 => ctx.arg::<u64>(3).ok_or(())",
+            "4 => ctx.arg::<u64>(4).ok_or(())",
+            "5 => ctx.arg::<u64>(5).ok_or(())",
+        ] {
+            assert!(
+                region.contains(case),
+                "register case must stay explicit in arg_u64: {case}"
+            );
+        }
+        assert!(
+            region.contains(
+                "#[cfg(bpf_target_arch = \"aarch64\")]\n        6 => ctx.arg::<u64>(6).ok_or(()),"
+            ),
+            "aarch64 arg 6 must be the x6 register case"
         );
-        assert_eq!(aarch64_stack_arg_address(u64::MAX - 6, 8), None);
-        assert_eq!(aarch64_stack_arg_address(u64::MAX, 9), None);
+        assert!(
+            region.contains("#[cfg(not(bpf_target_arch = \"aarch64\"))]"),
+            "SysV arg-6 stack case must stay behind the not-aarch64 cfg"
+        );
+        assert!(
+            !region.contains("ctx.arg::<u64>(7)"),
+            "arg 7 must not become an arg_u64 case (allowlist 0..=6)"
+        );
+        assert!(
+            !region.contains("8..="),
+            "arg 8+ must refuse in arg_u64 (no modeled descriptor)"
+        );
+        let helper = &source[end..];
+        let helper_end = helper.find("\n}\n").expect("helper body ends") + 3;
+        assert!(
+            helper[..helper_end].contains("ctx.arg::<u64>(7)"),
+            "the retention-only helper must read x7"
+        );
     }
 
     #[test]

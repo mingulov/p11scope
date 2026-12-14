@@ -119,9 +119,14 @@ use p11scope_ebpf_common::object_wire::{
     OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE, OBJECT_ACTION_FIND,
     OBJECT_ACTION_IMPORT, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE, OBJECT_GUARD_NONE,
     OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64, ObjectCallWire,
-    ObjectDescriptorWire, ObjectEventRecord, ObjectStart, descriptor_takes_arg7_result,
-    object_result_arg7_address,
+    ObjectDescriptorWire, ObjectEventRecord, ObjectStart,
 };
+// Per-architecture result readers: the SysV stack-cell address helper
+// is x86-only, the arg-7 predicate gates only the aarch64 register arm.
+#[cfg(all(not(feature = "inventory-only"), not(bpf_target_arch = "aarch64")))]
+use p11scope_ebpf_common::object_wire::object_result_arg7_address;
+#[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
+use p11scope_ebpf_common::object_wire::descriptor_takes_arg7_result;
 #[cfg_attr(feature = "inventory-only", allow(unused_imports))]
 use p11scope_ebpf_common::{
     ARG_NONE, CFG_FLAGS, COALESCED_NO_HELPER_RC, CallStart, CallStartSeed, DISCOVERY_BYTES,
@@ -154,10 +159,12 @@ use p11scope_ebpf_common::{
     discovery_version_class, event_type, finite_login_user_type, image_pair_matches,
     interface_continuation_next, interface_continuation_pack, interface_continuation_unpack,
     interface_flags_class, lifecycle, normalize_target_word, read_ia32_arg_with,
-    return_allows_mechanism, semantic_flags, shape, stop_gate_admit_with, target_layout_from_cs,
-    aarch64_stack_arg_address, target_stack_arg_address, target_word_end, valid_config,
-    valid_loader_cookie, WordReader,
+    return_allows_mechanism, semantic_flags, shape, stop_gate_admit_with,
+    target_stack_arg_address, target_word_end, valid_config, valid_loader_cookie, WordReader,
 };
+// The CS-based layout selector exists only on the x86 BPF builds.
+#[cfg(not(bpf_target_arch = "aarch64"))]
+use p11scope_ebpf_common::target_layout_from_cs;
 #[cfg(feature = "unsafe-unvalidated-metadata")]
 use p11scope_ebpf_common::{
     EVIDENCE_TEMPLATE_TAIL_FAILURES, FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA, MAX_ATTRS,
@@ -2939,20 +2946,17 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
         3 => ctx.arg::<u64>(3).ok_or(()),
         4 => ctx.arg::<u64>(4).ok_or(()),
         5 => ctx.arg::<u64>(5).ok_or(()),
-        // AAPCS64 passes args 6-7 in registers too; stack arguments
-        // start at index 8. SysV passes arg 6 on the stack at rsp+8
-        // (the return address sits at rsp+0) and refuses arg 7 here:
-        // its result-pointer readers resolve that slot separately.
+        // AAPCS64 passes arg 6 in a register too. SysV passes arg 6
+        // on the stack at rsp+8 (the return address sits at rsp+0)
+        // and refuses arg 7 here: its result-pointer readers resolve
+        // that slot separately. Arg 7 is never an `arg_u64` case on
+        // either architecture (the privacy allowlist keeps explicit
+        // cases 0..=6; descriptors requesting higher arguments are
+        // rejected before publication): the aarch64 result readers
+        // use `arg7_register_value` instead, and arguments 8+ have
+        // no modeled descriptor, so they refuse here.
         #[cfg(bpf_target_arch = "aarch64")]
         6 => ctx.arg::<u64>(6).ok_or(()),
-        #[cfg(bpf_target_arch = "aarch64")]
-        7 => ctx.arg::<u64>(7).ok_or(()),
-        #[cfg(bpf_target_arch = "aarch64")]
-        8..=u8::MAX => {
-            let sp = regs_stack_pointer(ctx);
-            let address = aarch64_stack_arg_address(sp, index).ok_or(())?;
-            read_word(address, layout)
-        }
         #[cfg(not(bpf_target_arch = "aarch64"))]
         6 => {
             let rsp = regs_stack_pointer(ctx);
@@ -2961,6 +2965,16 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
         }
         _ => Err(()),
     }
+}
+
+/// The AAPCS64 arg-7 register (`x7`), for result retention only.
+/// Deliberately not an `arg_u64` case: arg 7 is a result pointer
+/// resolved by the retention readers (mirroring the SysV stack-cell
+/// readers), never a descriptor-requested fetched argument.
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn arg7_register_value(ctx: &ProbeContext) -> Option<u64> {
+    ctx.arg::<u64>(7).ok()
 }
 
 #[unsafe(no_mangle)]
@@ -3700,7 +3714,7 @@ fn object_entry_kem(
     let row = OBJECT_DESCRIPTORS.get(descriptor);
     let stack_pointer = regs_stack_pointer(ctx);
     #[cfg(bpf_target_arch = "aarch64")]
-    let arg7_register = arg_u64(ctx, 7, layout).ok();
+    let arg7_register = arg7_register_value(ctx);
     #[cfg(not(bpf_target_arch = "aarch64"))]
     let arg7_register = None;
     // Negative query gate from the owned call's validated S1
@@ -3752,7 +3766,7 @@ fn result_arg7_value(
     if !descriptor_takes_arg7_result(row) {
         return None;
     }
-    arg_u64(ctx, 7, layout).ok()
+    arg7_register_value(ctx)
 }
 
 // H7 adapters tail: result-pointer retention for non-Derive families.

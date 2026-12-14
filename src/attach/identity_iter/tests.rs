@@ -4851,10 +4851,7 @@ fn probe_child_uses_prefork_granule() {
     let start = source
         .find("pub fn spawn_exec_mapping_child")
         .expect("spawn fn present");
-    let fork_at = source[start..]
-        .find("libc::fork()")
-        .expect("fork present")
-        + start;
+    let fork_at = source[start..].find("libc::fork()").expect("fork present") + start;
     let granule_at = source[start..fork_at]
         .find("let granule = page_granule()")
         .expect("granule resolved before fork in parent");

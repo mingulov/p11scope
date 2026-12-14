@@ -783,7 +783,6 @@ const RUN_HELP: &str = "usage:
 
 example:
   sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L  # Debian/Ubuntu
-  sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so -L  # Debian/Ubuntu (ARM64)
   sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so -L  # Fedora/RHEL
   sudo p11scope run --pause auto --user alice -- pkcs11-tool --module ... -L
 

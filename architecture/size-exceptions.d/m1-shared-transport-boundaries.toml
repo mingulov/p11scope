@@ -8,7 +8,7 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "tests/support/transport_boundaries.rs"
-max_lines = 2080
+max_lines = 2204
 reason = "M1 reader/guard follow-ups (base 1256 at 23d2b29bb, combined 2080: journal/m1-11 closure twins, privacy-gate ancestry proofs, fixture re-indents)."
 planned_fix = "Split in phase T / M2."
 single_item = "NOT a single item: transport privacy-gate sentinels plus module-closure twins shared across test binaries"

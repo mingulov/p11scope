@@ -99,8 +99,10 @@ class ScanBoundaryTests(unittest.TestCase):
         self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity/src/dev.rs"))
         self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity/tests/x.rs"))
         self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity"))
+        self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity/build.rs"))
         self.assertTrue(cc.is_scanned_path("crates/shared/scopekit-procfs/src/maps.rs"))
         self.assertTrue(cc.is_scanned_path("crates/shared/scopekit-identity2/src/x.rs"))
+        self.assertTrue(cc.is_scanned_path("crates/shared/scopekit-identity2/build.rs"))
         self.assertTrue(cc.is_scanned_path("crates/shared/other/src/y.rs"))
         self.assertTrue(cc.is_scanned_path("src/discovery/identity.rs"))
         self.assertTrue(cc.is_scanned_path("crates/manifest/src/maps.rs"))
@@ -183,6 +185,71 @@ class ScanBoundaryTests(unittest.TestCase):
                 stderr.getvalue(),
             )
             self.assertNotIn("unlisted shared tree", stderr.getvalue())
+
+    def test_crate_root_file_names_its_crate(self):
+        # Four-component shape: a file directly in a listed crate
+        # root still derives exactly that crate (green, named).
+        innocent = "pub fn nothing() -> u64 {\n    7\n}\n"
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "build.rs", innocent),
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 0, stdout.getvalue() + stderr.getvalue())
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertIn("shared crates scanned: scopekit-procfs", stdout.getvalue())
+
+    def test_unlisted_crate_root_file_is_red(self):
+        # Same four-component shape, unlisted: exit 1 with the exact
+        # unlisted-tree refusal and no missing-row masking (innocent
+        # file). Kills upward bound mutants (`> 3` -> `> 4`/`>= 5`),
+        # which would drop the root file from the crate set.
+        manifest = (
+            '[workspace]\nmembers = ["crates/shared/scopekit-identity"]\n'
+        )
+        innocent = "pub fn nothing() -> u64 {\n    7\n}\n"
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "build.rs", innocent),
+                manifest=manifest,
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
+            self.assertIn(
+                "unlisted shared tree: crates/shared/scopekit-procfs",
+                stderr.getvalue(),
+            )
+            self.assertNotIn("missing row", stderr.getvalue())
+
+    def test_shared_collection_truth_table(self):
+        # Direct pin of the crate-name derivation over every depth
+        # shape: loose file -> no crate; crate-root file -> its
+        # crate; nested file -> its crate; deep non-shared file -> no
+        # crate; own-crate files never scanned.
+        innocent = "pub fn nothing() -> u64 {\n    7\n}\n"
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(Path(work))
+            (root / "crates/shared/loose.rs").write_text(innocent)
+            (root / "crates/shared/foo/build.rs").parent.mkdir(parents=True)
+            (root / "crates/shared/foo/build.rs").write_text(innocent)
+            (root / "crates/shared/foo/src/lib.rs").parent.mkdir(parents=True)
+            (root / "crates/shared/foo/src/lib.rs").write_text(innocent)
+            files, shared = self.cc.iter_rs_files(root)
+            self.assertEqual(shared, ["foo"])
+            self.assertIn("crates/shared/loose.rs", files)
+            self.assertIn("crates/shared/foo/build.rs", files)
+            self.assertIn("crates/shared/foo/src/lib.rs", files)
+            self.assertIn("src/deep/nested/innocent.rs", files)
+            self.assertFalse(
+                any(f.startswith("crates/shared/scopekit-identity/") for f in files),
+                "own-crate files must never be scanned",
+            )
 
     def test_unlisted_shared_tree_is_red(self):
         # A scanned sibling tree that no workspace member enumerates
@@ -325,6 +392,37 @@ class ScanBoundaryTests(unittest.TestCase):
                 "crates/shared/scopekit-procfs",
                 {PurePosixPath("crates/shared/scopekit-procfs-extra")},
             )
+        )
+
+    def test_real_manifest_stays_in_static_subset(self):
+        # The checker parses `[workspace] members` statically instead
+        # of querying cargo metadata. That is sound only while the
+        # real manifest stays inside the fail-closed subset this
+        # pins: every entry a string, no globs, no `./` or trailing
+        # slash, every entry an existing directory, and enumeration
+        # skipping nothing. If the workspace ever outgrows this
+        # shape, this test reds and forces the cargo-metadata
+        # upgrade conversation instead of silently diverging.
+        import tomllib
+
+        manifest_path = ROOT / "Cargo.toml"
+        with open(manifest_path, "rb") as handle:
+            data = tomllib.load(handle)
+        entries = data["workspace"]["members"]
+        self.assertIsInstance(entries, list)
+        self.assertGreater(len(entries), 0)
+        for entry in entries:
+            self.assertIsInstance(entry, str)
+            self.assertNotIn("*", entry)
+            self.assertFalse(entry.startswith("./"))
+            self.assertFalse(entry.endswith("/"))
+            self.assertTrue(
+                (ROOT / entry).is_dir(), f"member dir missing: {entry}"
+            )
+        self.assertEqual(
+            self.cc.workspace_members(ROOT),
+            {PurePosixPath(entry) for entry in entries},
+            "enumeration must skip nothing on the real manifest",
         )
 
 

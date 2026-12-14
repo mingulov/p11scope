@@ -85,8 +85,8 @@ const BUMP_CALLS: [&str; 3] = ["bump_info_evidence", "bump_produced", "bump_usag
 /// allowlist, [`BPF_HELPER_ALLOWLIST`] is the fail-closed helper
 /// allowlist. `submit` and `discard` take a reservation, never a
 /// map ident, so no spelling of them can reach this rule; evidence
-/// bumps go through the atomic sink (covered by the atomicity
-/// checker, not here).
+/// bumps go through the atomic sink (their semantics are covered by
+/// the product count tests, not by a shape rule here).
 struct CensusWalk {
     func: String,
     in_helper: bool,

@@ -12,6 +12,11 @@ typedef unsigned long long u64;
 #define ARRAY(name, value) typeof(value) *name[]
 #define READ_ONLY_PROG (1U << 7)
 #define BANK_ROUTE_FAULT 1ULL
+/* Bit 1 is retired (reserved): a START admission refusal counts a
+ * per-item start-insert failure, and a START custody removal failure
+ * counts an unmatched return, instead of latching a fault, so this
+ * bit is never set and the reader ignores it. The value stays
+ * reserved. */
 #define BANK_START_FAULT 2ULL
 #define BANK_RV_FAULT 4ULL
 /* Bit 3 is retired (reserved): a scope loss counts an unmatched
@@ -93,6 +98,7 @@ extern unsigned char RV_COUNTS;
  * crates/ebpf-common/src/lib.rs (EVIDENCE_*). The object_journal producer
  * already spells indices literally; these defines keep the two bank
  * bridges and their host harness on one spelling. */
+#define BANK_EVIDENCE_START_INSERT_FAILURES 1U
 #define BANK_EVIDENCE_UNMATCHED_RETURNS 2U
 #define BANK_EVIDENCE_RV_UPDATE_FAILURES 3U
 extern unsigned char EVIDENCE;
@@ -190,7 +196,7 @@ __attribute__((noinline)) u32 p11_bank_enter(u32 slot, u64 pid_tgid)
     increment(&counts->entered);
     struct owner_start_key key = { .pid_tgid = pid_tgid, .slot = slot, .pad = 0 };
     if (p11_owner_start_aggregate(&key, 0) != 1)
-        fault(BANK_START_FAULT);
+        bump_evidence(BANK_EVIDENCE_START_INSERT_FAILURES);
     return 0;
 }
 
@@ -233,7 +239,7 @@ __attribute__((noinline)) u32 p11_bank_complete(u32 slot, u64 pid_tgid,
     /* Retire real custody before any routing poison. No START pointer or
      * CallStart.slot_id is used after removal or as routing authority. */
     if (p11_owner_start_remove(&key, 1)) {
-        fault(BANK_START_FAULT);
+        bump_evidence(BANK_EVIDENCE_UNMATCHED_RETURNS);
         return 0;
     }
     if (!counts || marker) {

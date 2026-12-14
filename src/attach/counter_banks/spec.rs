@@ -14,9 +14,15 @@ pub(in crate::attach) const PROGRAMS: [&str; 2] =
     ["p11_counter_bank_entry", "p11_counter_bank_return"];
 
 /// Sticky `COUNTER_BANK_FAULT` bits, matching the native bank programs.
-/// Route/start faults fail the read; an RV-only fault keeps endpoint
-/// counts exact while the RV table is a lower bound.
+/// Route faults fail the read; an RV-only fault keeps endpoint
+/// counts exact while the RV table is a lower bound. The start bit is
+/// retired like the scope bit below: the bridges count per-item
+/// evidence instead of setting it, and the reader ignores it.
 pub(crate) const BANK_ROUTE_FAULT: u64 = 1;
+/// Retired (reserved) start-fault bit: the bank programs never set it —
+/// a START admission refusal counts a start-insert failure, and a START
+/// custody removal failure counts an unmatched return, instead — and the
+/// reader ignores it. The value stays reserved so the ABI bit keeps its place.
 pub(crate) const BANK_START_FAULT: u64 = 2;
 pub(crate) const BANK_RV_FAULT: u64 = 4;
 /// Retired (reserved) scope-fault bit: the bank programs never set it —

@@ -3194,6 +3194,42 @@ static void bank_timing_unaccounted_scope_loss_counts_unmatched(void)
     assert(evidence_cells[BANK_EVIDENCE_UNMATCHED_RETURNS] == 1);
     assert(!bank_health_cells[0] && !bank_health_cells[1]);
 }
+
+/* A refused START admission (here EEXIST from a live START for the same
+ * call) counts one per-item start-insert failure without faulting the
+ * bank: the call reads as entered, never latched. */
+static void bank_timing_start_admission_refusal_counts_per_item(void)
+{
+    reset(); object_setup();
+    scrub_start_on_delete = 1;
+    bank_publish_route(7, 1, 0, 512);
+    struct owner_start_key key = start_key(7);
+    assert(p11_owner_start_aggregate(&key, 1000) == 1);
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 2000));
+    assert(bank_cell(7)->entered == 1);
+    assert(bank_cell(7)->returned == 0);
+    assert(bank_fault_cell == 0);
+    assert(evidence_cells[BANK_EVIDENCE_START_INSERT_FAILURES] == 1);
+    assert(!bank_health_cells[0] && !bank_health_cells[1]);
+}
+
+/* A START custody removal failure at return counts one unmatched return
+ * without faulting the bank: the call read as entered, never latched. */
+static void bank_timing_start_remove_failure_counts_unmatched(void)
+{
+    reset(); object_setup();
+    scrub_start_on_delete = 1;
+    bank_publish_route(7, 1, 0, 512);
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    fail_start_delete = 1;
+    assert(!p11_bank_complete_timed(7, pid_tgid(), 0, 1, 2500));
+    fail_start_delete = 0;
+    assert(bank_cell(7)->entered == 1);
+    assert(bank_cell(7)->returned == 0);
+    assert(bank_fault_cell == 0);
+    assert(evidence_cells[BANK_EVIDENCE_UNMATCHED_RETURNS] == 1);
+    assert(!bank_health_cells[0] && !bank_health_cells[1]);
+}
 #endif
 #endif
 #ifdef P11SCOPE_INVENTORY_ONLY
@@ -3714,6 +3750,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[1], "bank_timing_rv_insert_race_counts_into_peer_row")) bank_timing_rv_insert_race_counts_into_peer_row();
         else if (!strcmp(argv[1], "bank_timing_rv_insert_failure_reports_loss")) bank_timing_rv_insert_failure_reports_loss();
         else if (!strcmp(argv[1], "bank_timing_unaccounted_scope_loss_counts_unmatched")) bank_timing_unaccounted_scope_loss_counts_unmatched();
+        else if (!strcmp(argv[1], "bank_timing_start_admission_refusal_counts_per_item")) bank_timing_start_admission_refusal_counts_per_item();
+        else if (!strcmp(argv[1], "bank_timing_start_remove_failure_counts_unmatched")) bank_timing_start_remove_failure_counts_unmatched();
 #endif
         else assert(0);
     } else {

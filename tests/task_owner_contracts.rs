@@ -392,6 +392,8 @@ fn production_counter_bank_timing_per_item_loss_outcomes() {
         "bank_timing_rv_insert_race_counts_into_peer_row",
         "bank_timing_rv_insert_failure_reports_loss",
         "bank_timing_unaccounted_scope_loss_counts_unmatched",
+        "bank_timing_start_admission_refusal_counts_per_item",
+        "bank_timing_start_remove_failure_counts_unmatched",
     ] {
         let output = Command::new(&binary).arg(selector).output().unwrap();
         assert!(

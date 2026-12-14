@@ -59,6 +59,14 @@ BANK_PROFILE_MODES = {
     "timestamps-bank-growth-v2": "timestamps",
     "latency-bank-growth-v2": "latency",
 }
+# Kernel evidence cells the bank bridges count per-item losses into. One
+# constant, never a literal length: the nesting lane raises it to 13.
+EVIDENCE_CELLS = 11
+# Evidence indices a bank bridge may bump: 1 start_insert_failures, 2
+# unmatched_returns, 3 rv_update_failures. The nesting lane adds 11
+# (NEST_SUPPRESSED) and 12 (NEST_UNTRACKED) to this set; write() below
+# stays strict and the lane extends the set instead of loosening it.
+BANK_EVIDENCE_WRITE_INDICES = frozenset({1, 2, 3})
 
 
 class BankBtf(MAPS.Btf):
@@ -1733,7 +1741,7 @@ class BankFootprint(MemoryProof):
         if name == "COUNTER_BANK_FAULT" and action == "write":
             if (width != 8 or pointer[2] + offset or pointer[3] + offset
                     or atomic not in (0x40, 0x41) or not value or value[0] != "scalar"
-                    or not 1 <= value[2] <= value[3] <= 15):
+                    or (value[2], value[3]) not in ((1, 1), (4, 4))):
                 raise RuntimeError("bank routing fault is not a finite sticky OR")
         if name in ("COUNTER_BANK_META", "COUNTER_BANK_COMMIT") and action == "write":
             raise RuntimeError("endpoint writes immutable bank metadata")
@@ -1767,8 +1775,8 @@ class BankExecution:
         self.memory, self.regions, self.cells = {}, [], {}
         self.cursor = 0x1000000
         self.bank_names = tuple(f"bank{index}" for index in range(16 if growth else 2))
-        # EVIDENCE stays unpopulated: per-item bumps land in the kernel,
-        # while fault scenarios execute past the empty lookup. Appended
+        # EVIDENCE is populated: per-item bumps execute against these
+        # cells and every scenario asserts the exact vector. Appended
         # last so every existing handle keeps its value.
         names = ("COUNTER_BANK_META", "COUNTER_BANK_COMMIT", "COUNTER_BANKS",
                  "COUNTER_BANK_FAULT", "COUNTER_HEALTH", "RV_COUNTS", *self.bank_names,
@@ -1796,6 +1804,8 @@ class BankExecution:
         self.set("COUNTER_BANK_FAULT", 0, bytes(8))
         for index in (0, 1):
             self.set("COUNTER_HEALTH", index, bytes(8))
+        for index in range(EVIDENCE_CELLS):
+            self.set("EVIDENCE", index, bytes(8))
 
     @staticmethod
     def growth_route(slot, transaction, first, end, **changes):
@@ -1849,6 +1859,10 @@ class BankExecution:
     def health(self, index):
         return self.read(self.cells["COUNTER_HEALTH", index.to_bytes(4, "little")], 8)
 
+    def evidence(self):
+        return tuple(self.read(self.cells["EVIDENCE", index.to_bytes(4, "little")], 8)
+                     for index in range(EVIDENCE_CELLS))
+
     def start(self, slot, marker=0, ts=0):
         key = struct.pack("<QII", 9, slot, 0)
         body = bytearray(288)
@@ -1869,15 +1883,20 @@ class BankExecution:
     def write(self, address, width, value, atomic, key, pc, stack):
         region = self.region(address, width)
         if region:
-            base, _, name, _ = region
+            base, _, name, map_key = region
             if name in (*self.bank_names, "RV_COUNTS") and (width != 8 or atomic != 0xf1):
                 raise RuntimeError("bank execution writes a cumulative cell without u64 CAS")
             if name == "COUNTER_BANK_FAULT" and (width != 8 or atomic not in (0x40, 0x41)
-                                                 or not 1 <= value <= 15):
+                                                 or value not in (1, 4)):
                 raise RuntimeError("bank execution has an invalid sticky routing fault")
             if name == "COUNTER_HEALTH" and (width != 8 or atomic is not None or value != 1):
                 raise RuntimeError("bank execution clears/changes sticky counter health")
-            if name not in (*self.bank_names, "RV_COUNTS", "COUNTER_BANK_FAULT", "COUNTER_HEALTH"):
+            if name == "EVIDENCE" and (
+                    width != 8 or atomic not in (0, 1) or value != 1
+                    or int.from_bytes(map_key, "little") not in BANK_EVIDENCE_WRITE_INDICES):
+                raise RuntimeError("bank execution writes evidence outside +1 atomic add at 1..3")
+            if name not in (*self.bank_names, "RV_COUNTS", "COUNTER_BANK_FAULT", "COUNTER_HEALTH",
+                            "EVIDENCE"):
                 raise RuntimeError("bank execution writes readonly/custody storage directly")
             self.trace.append(("write", key, pc, name, address - base, value))
         elif not stack - 512 <= address <= stack - width:
@@ -2045,6 +2064,17 @@ class BankExecution:
                         self.memory[address + i] = byte
                     if atomic == 0x41:
                         registers[src], origins[src] = before, (key, pc)
+                elif atomic in (0, 1):
+                    before = self.read(address, width)
+                    self.write(address, width, value, atomic, key, pc, stack)
+                    # write() validates the finite operand; ADD accumulates
+                    # onto the cell rather than replacing its history. The
+                    # bridge checks saturation before adding, so no wrap.
+                    added = (before + value) & ((1 << (width * 8)) - 1)
+                    for i, byte in enumerate(added.to_bytes(width, "little")):
+                        self.memory[address + i] = byte
+                    if atomic == 1:
+                        registers[src], origins[src] = before, (key, pc)
                 elif atomic is None:
                     self.write(address, width, value, None, key, pc, stack)
                 else:
@@ -2164,7 +2194,7 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
         return BankExecution(graph, optimized_optional_get=optional_get is not None,
                              optimized_aggregate=optimized_aggregate)
 
-    def check(name, vm, rows, debt, fault=0, rv=None):
+    def check(name, vm, rows, debt, fault=0, rv=None, evidence=None):
         actual_rv = {}
         for (mapped, raw_key), address in vm.cells.items():
             if mapped == "RV_COUNTS":
@@ -2172,8 +2202,10 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
                 if pad:
                     raise RuntimeError("bank RV key has nonzero padding")
                 actual_rv[slot, value] = vm.read(address, 8)
+        expected_evidence = (0,) * EVIDENCE_CELLS if evidence is None else evidence
         if (tuple(vm.row(slot) for slot in (0, 1)) != rows or vm.debt != debt
-                or vm.fault() != fault or len(vm.starts) > debt or actual_rv != (rv or {})):
+                or vm.fault() != fault or len(vm.starts) > debt or actual_rv != (rv or {})
+                or vm.evidence() != expected_evidence):
             raise RuntimeError(f"actual bank scenario violates custody/counts: {name}")
         reports[name] = "accepted"
         executions.append(vm)
@@ -2303,7 +2335,7 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
         return BankExecution(graph, optimized_optional_get=optional_get is not None,
                              optimized_aggregate=optimized_aggregate, growth=True)
 
-    def check(name, vm, rows=None, debt=0, fault=0, rv=None):
+    def check(name, vm, rows=None, debt=0, fault=0, rv=None, evidence=None):
         rows = rows or {}
         actual_rv = {}
         for (mapped, raw_key), address in vm.cells.items():
@@ -2312,9 +2344,11 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
                 if pad:
                     raise RuntimeError("format2 RV key has nonzero padding")
                 actual_rv[slot, value] = vm.read(address, 8)
+        expected_evidence = (0,) * EVIDENCE_CELLS if evidence is None else evidence
         if (any(vm.row(slot) != rows.get(slot, (0, 0, 0)) for slot in vm.bank_storage)
                 or rows.keys() - vm.bank_storage.keys() or vm.debt != debt
-                or vm.fault() != fault or len(vm.starts) > debt or actual_rv != (rv or {})):
+                or vm.fault() != fault or len(vm.starts) > debt or actual_rv != (rv or {})
+                or vm.evidence() != expected_evidence):
             raise RuntimeError(f"actual format2 scenario violates custody/counts: {name}")
         reports[name] = "accepted"
         executions.append(vm)
@@ -2386,7 +2420,8 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
     vm.start(8191)
     vm.failed_retirement = True
     vm.run("p11_bank_complete", (8191, 9, U64_MAX, 1))
-    check("failed_retirement_keeps_debt", vm, debt=1, fault=2)
+    check("failed_retirement_counts_unmatched", vm, debt=1, fault=0,
+          evidence=(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0))
 
     for transaction in (0x100000007, U64_MAX):
         vm = new_vm()
@@ -2440,7 +2475,8 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
     vm.failed_admission = True
     vm.run("p11_bank_enter", (0, 9))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
-    check("admission_failure_is_sticky", vm, {0: (1, 0, 0)}, fault=2)
+    check("admission_failure_counts_per_item", vm, {0: (1, 0, 0)}, fault=0,
+          evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     for rv in (0x100000001, 0x100000001, U64_MAX):
         vm.run("p11_bank_enter", (8191, 9))
@@ -2457,7 +2493,8 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
     vm.failed_rv_insert = True
     vm.run("p11_bank_enter", (512, 9))
     vm.run("p11_bank_complete", (512, 9, 0, 1))
-    check("rv_failure_is_sticky", vm, {512: (1, 1, 0)}, fault=4)
+    check("rv_failure_is_sticky", vm, {512: (1, 1, 0)}, fault=4,
+          evidence=(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     vm.bank_storage[0] = vm.set("bank0", 0, struct.pack("<QQQ", U64_MAX, 0, 0))
     vm.run("p11_bank_enter", (0, 9))
@@ -2498,7 +2535,8 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
         return BankExecution(graph, optimized_optional_get=optional_get is not None,
                              optimized_aggregate=optimized_aggregate, growth=True, mode=mode)
 
-    def check(name, vm, rows=None, timing=None, buckets=None, debt=0, fault=0, rv=None):
+    def check(name, vm, rows=None, timing=None, buckets=None, debt=0, fault=0, rv=None,
+              evidence=None):
         rows, timing, buckets = rows or {}, timing or {}, buckets or {}
         actual_rv = {}
         for (mapped, raw_key), address in vm.cells.items():
@@ -2507,6 +2545,9 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
                 if pad:
                     raise RuntimeError("format2 timing RV key has nonzero padding")
                 actual_rv[slot, value] = vm.read(address, 8)
+        expected_evidence = (0,) * EVIDENCE_CELLS if evidence is None else evidence
+        if vm.evidence() != expected_evidence:
+            raise RuntimeError(f"actual format2 timing scenario violates evidence: {name}")
         for slot in vm.bank_storage:
             if vm.row(slot) != rows.get(slot, (0, 0, 0)):
                 raise RuntimeError(f"actual format2 timing scenario violates custody/counts: {name}")
@@ -2601,7 +2642,8 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     vm.start(8191, ts=1000)
     vm.failed_retirement = True
     vm.run(timed_complete, (8191, 9, U64_MAX, 1, 2000))
-    check("failed_retirement_keeps_debt", vm, debt=1, fault=2)
+    check("failed_retirement_counts_unmatched", vm, debt=1, fault=0,
+          evidence=(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0))
 
     for transaction in (0x100000007, U64_MAX):
         vm = new_vm()
@@ -2658,7 +2700,8 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     vm.failed_admission = True
     vm.run(timed_enter, (0, 9, 1000))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
-    check("admission_failure_is_sticky", vm, {0: (1, 0, 0)}, fault=2)
+    check("admission_failure_counts_per_item", vm, {0: (1, 0, 0)}, fault=0,
+          evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     for rv in (0x100000001, 0x100000001, U64_MAX):
         vm.run(timed_enter, (8191, 9, 1000))
@@ -2678,7 +2721,8 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     vm.run(timed_enter, (512, 9, 1000))
     vm.run(timed_complete, (512, 9, 0, 1, 2000))
     check("rv_failure_is_sticky", vm, {512: (1, 1, 0)}, {512: (1000, 1000)},
-          {(512, melted): 1} if mode == "latency" else {}, fault=4)
+          {(512, melted): 1} if mode == "latency" else {}, fault=4,
+          evidence=(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     vm.run(timed_enter, (0, 9, 2000))
     vm.run(timed_complete, (0, 9, 0, 1, 1000))

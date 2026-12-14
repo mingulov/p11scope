@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Tests for scripts/ci-nextest-partition.py (v0.7.3 CI speed, piece 4).
+
+The ledger (nextest list vs libtest list), the slice-union proof and the
+per-slice run verifier must agree on identical inputs and refuse every
+narrowing shape: a missing row, a flag flip, an unknown binary, a
+malformed document, a skipped suite, an unlisted execution. Each is
+exercised on fixtures so a regression cannot hide behind one green tree.
+The .config/nextest.toml safety core (no retries, no fail-fast) is pinned
+here too: nextest defaults fail-fast to true, which would silently run
+fewer tests than the gate it replaces.
+Run: python3 -I tests/python/test_ci_nextest_partition.py -v
+"""
+
+import json
+import runpy
+import subprocess
+import sys
+import tomllib
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+NEXT = runpy.run_path(str(ROOT / "scripts/ci-nextest-partition.py"))
+
+LIBTEST_LIST = """\
+     Running unittests src/lib.rs (target/debug/deps/p11scope-aaaaaaaaaaaaaaaa)
+a::one: test
+a::two: test
+
+     Running tests/alpha.rs (target/debug/deps/alpha-bbbbbbbbbbbbbbbb)
+b::one: test
+"""
+
+LIBTEST_IGNORED = """\
+     Running unittests src/lib.rs (target/debug/deps/p11scope-aaaaaaaaaaaaaaaa)
+
+     Running tests/alpha.rs (target/debug/deps/alpha-bbbbbbbbbbbbbbbb)
+b::one: test
+"""
+
+FAKE_METADATA = {
+    "workspace_members": ["root"],
+    "packages": [
+        {"id": "root", "name": "p11scope",
+         "targets": [
+             {"name": "p11scope", "kind": ["lib"], "test": True,
+              "src_path": "/fake/src/lib.rs"},
+             {"name": "alpha", "kind": ["test"], "test": True,
+              "src_path": "/fake/tests/alpha.rs"},
+         ],
+         "manifest_path": "/fake/Cargo.toml"},
+    ],
+}
+
+
+def nextest_list_suites(suites):
+    rows = sum(len(suite["testcases"]) for suite in suites.values())
+    return json.dumps({
+        "rust-build-meta": {},
+        "test-count": rows,
+        "rust-suites": suites,
+    })
+
+
+def nextest_suite(binary_id, kind, cases):
+    return {
+        "binary-id": binary_id,
+        "binary-name": binary_id.split("::")[-1],
+        "package-id": "root",
+        "kind": kind,
+        "binary-path": "/fake/x",
+        "build-platform": "target",
+        "cwd": "/fake",
+        "status": "listed",
+        "testcases": {
+            name: {"kind": "test", "ignored": ignored,
+                   "filter-match": "Matches"}
+            for name, ignored in cases
+        },
+    }
+
+
+def libtest_events(*outcomes):
+    lines = ['{"type": "suite", "event": "started", "test_count": 3}']
+    for name, state in outcomes:
+        lines.append(json.dumps({"type": "test", "event": "started", "name": name}))
+        lines.append(json.dumps({"type": "test", "event": state, "name": name}))
+    lines.append('{"type": "suite", "event": "ok", "passed": 3, "failed": 0}')
+    return "\n".join(lines) + "\n"
+
+
+class BinaryIdTests(unittest.TestCase):
+    def test_stable_algorithm_shapes(self):
+        cases = [
+            (("foo-lib", "lib", "foo_lib"), "foo-lib"),
+            (("foo-derive", "proc-macro", "derive"), "foo-derive"),
+            (("foo-lib", "test", "foo_test"), "foo-lib::foo_test"),
+            (("foo-lib", "bin", "foo_bin"), "foo-lib::bin/foo_bin"),
+            (("p11scope", "example", "identity_probe"),
+             "p11scope::example/identity_probe"),
+        ]
+        for args, want in cases:
+            with self.subTest(args=args):
+                self.assertEqual(NEXT["expected_binary_id"](*args), want)
+
+    def test_partition_specs(self):
+        self.assertEqual(NEXT["parse_partition"]("2/4"), (2, 4))
+        for bad in ("0/2", "3/2", "1/0", "a/b", "1", "", "1/2/3"):
+            with self.subTest(spec=bad):
+                with self.assertRaises(NEXT["NextestPartitionError"]):
+                    NEXT["parse_partition"](bad)
+
+
+class LibtestListTests(unittest.TestCase):
+    def test_sections_map_to_binary_ids(self):
+        index = NEXT["rest_binary_index"](FAKE_METADATA)
+        rows = NEXT["parse_libtest_lists"](LIBTEST_LIST, index)
+        self.assertEqual(rows, {
+            ("p11scope", "a::one"): False,
+            ("p11scope", "a::two"): False,
+            ("p11scope::alpha", "b::one"): False,
+        })
+
+    def test_ignored_only_lists_mark_nothing_by_themselves(self):
+        index = NEXT["rest_binary_index"](FAKE_METADATA)
+        rows = NEXT["parse_libtest_lists"](LIBTEST_IGNORED, index)
+        self.assertEqual(rows, {("p11scope::alpha", "b::one"): False})
+
+    def test_an_unexpected_binary_refuses(self):
+        index = NEXT["rest_binary_index"](FAKE_METADATA)
+        output = LIBTEST_LIST + (
+            "     Running tests/stranger.rs "
+            "(target/debug/deps/stranger-cccccccccccccccc)\n"
+            "s::one: test\n"
+        )
+        with self.assertRaises(NEXT["NextestPartitionError"]):
+            NEXT["parse_libtest_lists"](output, index)
+
+    def test_cargo_chatter_inside_a_section_refuses(self):
+        index = NEXT["rest_binary_index"](FAKE_METADATA)
+        output = LIBTEST_LIST.replace("a::two: test\n", "a::two: test\nFinished dev\n")
+        with self.assertRaises(NEXT["NextestPartitionError"]):
+            NEXT["parse_libtest_lists"](output, index)
+
+    def test_a_duplicate_test_refuses(self):
+        index = NEXT["rest_binary_index"](FAKE_METADATA)
+        output = LIBTEST_LIST.replace("a::two: test\n", "a::one: test\n")
+        with self.assertRaises(NEXT["NextestPartitionError"]):
+            NEXT["parse_libtest_lists"](output, index)
+
+    def test_no_sections_refuses(self):
+        index = NEXT["rest_binary_index"](FAKE_METADATA)
+        with self.assertRaises(NEXT["NextestPartitionError"]):
+            NEXT["parse_libtest_lists"]("nothing here\n", index)
+
+
+class NextestListTests(unittest.TestCase):
+    def test_a_valid_document_parses(self):
+        text = nextest_list_suites({
+            "p11scope": nextest_suite(
+                "p11scope", "lib", [("a::one", False), ("a::two", False)]),
+            "p11scope::alpha": nextest_suite(
+                "p11scope::alpha", "test", [("b::one", True)]),
+        })
+        self.assertEqual(NEXT["parse_nextest_list"](text, "probe"), {
+            ("p11scope", "a::one"): False,
+            ("p11scope", "a::two"): False,
+            ("p11scope::alpha", "b::one"): True,
+        })
+
+    def test_malformed_documents_refuse(self):
+        good = {
+            "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),
+        }
+        cases = {
+            "not json": "not json",
+            "not an object": "[]",
+            "no suites": json.dumps({"test-count": 0}),
+            "skipped suite": None,
+            "bad kind": None,
+            "filter mismatch": None,
+            "bench kind": None,
+            "count mismatch": None,
+        }
+        skipped = json.loads(nextest_list_suites(good))
+        skipped["rust-suites"]["p11scope"]["status"] = "skipped"
+        cases["skipped suite"] = json.dumps(skipped)
+        bad_kind = json.loads(nextest_list_suites(good))
+        bad_kind["rust-suites"]["p11scope"]["kind"] = "bench"
+        cases["bad kind"] = json.dumps(bad_kind)
+        mismatch = json.loads(nextest_list_suites(good))
+        mismatch["rust-suites"]["p11scope"]["testcases"]["a::one"]["filter-match"] = {
+            "Mismatch": {"reason": "default-filter"}}
+        cases["filter mismatch"] = json.dumps(mismatch)
+        bench = json.loads(nextest_list_suites(good))
+        bench["rust-suites"]["p11scope"]["testcases"]["a::one"]["kind"] = "bench"
+        cases["bench kind"] = json.dumps(bench)
+        count = json.loads(nextest_list_suites(good))
+        count["test-count"] = 99
+        cases["count mismatch"] = json.dumps(count)
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(NEXT["NextestPartitionError"]):
+                    NEXT["parse_nextest_list"](text, "probe")
+
+
+class LedgerTests(unittest.TestCase):
+    def test_identical_views_have_no_problems(self):
+        rows = {("p11scope", "a::one"): False, ("p11scope::alpha", "b::one"): True}
+        self.assertEqual(NEXT["compare_ledger"](dict(rows), dict(rows)), [])
+
+    def test_missing_rows_are_named(self):
+        libtest = {("p11scope", "a::one"): False, ("p11scope", "a::two"): False}
+        nextest = {("p11scope", "a::one"): False, ("p11scope", "a::three"): False}
+        problems = NEXT["compare_ledger"](libtest, nextest)
+        self.assertTrue(any("a::two" in problem and "libtest-only" in problem
+                            for problem in problems), problems)
+        self.assertTrue(any("a::three" in problem and "nextest-only" in problem
+                            for problem in problems), problems)
+
+    def test_an_ignored_flag_flip_is_named(self):
+        libtest = {("p11scope", "a::one"): False}
+        nextest = {("p11scope", "a::one"): True}
+        problems = NEXT["compare_ledger"](libtest, nextest)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ignored flag differs", problems[0])
+
+    def test_the_sharded_target_is_refused(self):
+        rows = {("p11scope::artifact_contracts", "x"): False}
+        problems = NEXT["compare_ledger"]({}, rows)
+        self.assertTrue(any("artifact_contracts" in problem for problem in problems),
+                        problems)
+
+
+class RunEventTests(unittest.TestCase):
+    def test_terminal_outcomes_collect_per_name(self):
+        outcomes, problems = NEXT["parse_libtest_json_events"](
+            libtest_events(("a::one", "ok"), ("a::two", "failed")))
+        self.assertEqual(problems, [])
+        self.assertEqual(outcomes, {"a::one": ["ok"], "a::two": ["failed"]})
+
+    def test_unknown_events_are_problems(self):
+        outcomes, problems = NEXT["parse_libtest_json_events"](
+            '{"type": "test", "event": "timeout", "name": "a::one"}\n'
+            'not json\n'
+            '{"type": "suite", "event": "exploded"}\n')
+        self.assertEqual(len(problems), 3, problems)
+        self.assertEqual(outcomes, {})
+
+    def test_an_exact_run_verifies(self):
+        rows = {("p11scope", "a::one"): False, ("p11scope::alpha", "b::one"): True}
+        outcomes = {"a::one": ["ok"], "b::one": ["ignored"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, []), [])
+
+    def test_ignored_events_may_be_absent(self):
+        rows = {("p11scope", "a::one"): False, ("p11scope::alpha", "b::one"): True}
+        outcomes = {"a::one": ["ok"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, []), [])
+
+    def test_a_missing_execution_is_named(self):
+        rows = {("p11scope", "a::one"): False, ("p11scope", "a::two"): False}
+        outcomes = {"a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("a::two", problems[0])
+
+    def test_an_unlisted_execution_is_named(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"a::one": ["ok"], "zzz": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("zzz", problems[0])
+
+    def test_a_failed_outcome_is_named(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"a::one": ["failed"]}
+        problems = NEXT["verify_run"](rows, outcomes, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("a::one", problems[0])
+
+    def test_an_unexpected_ignored_event_is_named(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"a::one": ["ignored"]}
+        problems = NEXT["verify_run"](rows, outcomes, [])
+        self.assertTrue(problems, "a runnable test reported ignored must fail")
+
+    def test_event_problems_fail_the_run(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, ["line 9: not JSON"])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("line 9", problems[0])
+
+
+class ConfigTests(unittest.TestCase):
+    def test_the_safety_core_is_pinned(self):
+        config = tomllib.loads((ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+        for profile in ("default", "ci"):
+            with self.subTest(profile=profile):
+                settings = config["profile"][profile]
+                if profile == "ci":
+                    settings = config["profile"][settings["inherits"]]
+                self.assertEqual(settings["retries"], 0)
+                self.assertEqual(settings["fail-fast"], False)
+                self.assertEqual(settings["test-threads"], "num-cpus")
+                self.assertEqual(settings["slow-timeout"], "60s")
+
+    def test_no_termination_or_default_filter_creeps_in(self):
+        text = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
+        for banned in ("terminate-after", "default-filter", "default_filter"):
+            self.assertNotIn(banned, text)
+
+
+class CliTests(unittest.TestCase):
+    def test_usage_errors_exit_2(self):
+        for argv in ([], ["bogus"], ["ledger", "--archive", "a"],
+                    ["run", "--archive", "a", "--partition", "1/2"],
+                    ["ledger", "--archive", "a", "--shards", "4", "--archive", "b"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(NEXT["main"](list(argv)), 2)
+
+    def test_zero_shards_is_a_refusal(self):
+        self.assertEqual(NEXT["main"](["ledger", "--archive", "a", "--shards", "0"]), 1)
+
+
+class RestWeightsTests(unittest.TestCase):
+    def test_weights_name_real_test_targets(self):
+        weights = json.loads((ROOT / "scripts/ci-rest-weights.json").read_text(encoding="utf-8"))
+        self.assertEqual(weights["target"], "rest")
+        toolchain = (ROOT / ".release-rust-version").read_text(encoding="utf-8").strip()
+        metadata = json.loads(subprocess.run(
+            ["cargo", f"+{toolchain}", "metadata", "--no-deps", "--offline",
+             "--format-version", "1"],
+            cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True,
+        ).stdout)
+        members = set(metadata["workspace_members"])
+        targets = set()
+        for package in metadata["packages"]:
+            if package["id"] not in members:
+                continue
+            for target in package["targets"]:
+                if target["kind"] == ["test"] and target.get("test", True):
+                    targets.add(target["name"])
+        self.assertTrue(set(weights["seconds"]) <= targets,
+                        "rest weights name targets outside the workspace")
+
+
+if __name__ == "__main__":
+    unittest.main()

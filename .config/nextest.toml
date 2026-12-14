@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Repository nextest configuration (v0.7.3 CI speed, piece 4).
+#
+# The hosted `tests` gate runs the `rest` partition through cargo-nextest:
+# the build job archives once (`nextest archive`), the run jobs execute
+# slices of that archive (`nextest run --partition slice:K/N`). These
+# profiles keep that gate exactly as strict as the `cargo test
+# --no-fail-fast` gate it replaces:
+# - `retries = 0`: a failing test fails the shard. No retry loops.
+# - `fail-fast = false`: every selected test runs even after a failure.
+#   (nextest defaults fail-fast to true; inheriting that default would
+#   silently run fewer tests than the gate it replaces.)
+# - `test-threads = "num-cpus"`: the libtest default parallelism.
+# - `slow-timeout = "60s"` with no termination: a slow test is reported
+#   slow and keeps running, exactly the nextest default, pinned so a
+#   future default change cannot start killing long tests.
+# The `ci` profile is what the hosted jobs select (`-P ci`); `default`
+# carries the same safety core so a forgotten `-P` cannot weaken a run.
+[profile.default]
+retries = 0
+fail-fast = false
+test-threads = "num-cpus"
+slow-timeout = "60s"
+
+[profile.ci]
+inherits = "default"

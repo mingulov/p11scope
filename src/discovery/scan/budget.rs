@@ -473,7 +473,6 @@ impl CaptureWorkBudget {
     }
 
     #[cfg(test)]
-    #[cfg(test)]
     pub(crate) fn deadline_for_test(&self) -> Option<u64> {
         self.pass.deadline_for_test()
     }

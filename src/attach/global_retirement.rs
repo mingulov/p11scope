@@ -25,6 +25,9 @@ struct RetiredPoint {
     pair: Option<(RegistrationId, RegistrationId)>,
     started_ns: Option<u64>,
     selected: Option<Selection>,
+    /// Sticky: this point absorbed a twin whose identity was unprovable
+    /// (not proven different). Its episode counts without an exact gap.
+    unproven_merge: bool,
 }
 
 struct Selection {
@@ -84,10 +87,49 @@ fn same_held_kernel_file(left: &RetainedInventoryTarget, right: &RetainedInvento
         (Ok(left_meta), Ok(right_meta)) => {
             left_meta.dev() == right_meta.dev()
                 && left_meta.ino() == right_meta.ino()
-                && file_inodes_are_unique(left_file)
-                && file_inodes_are_unique(right_file)
+                && held_inodes_unique(left_file)
+                && held_inodes_unique(right_file)
         }
         _ => false,
+    }
+}
+
+/// Whether identity decisions may treat one held fd's `(st_dev, st_ino)`
+/// as naming one file: the live classifier verdict in production. Tests
+/// fake the verdict (every non-unique class reaches this consumer as one
+/// verdict) through [`uniqueness_override`].
+fn held_inodes_unique(file: &std::fs::File) -> bool {
+    #[cfg(test)]
+    if let Some(verdict) = uniqueness_override::get() {
+        return verdict;
+    }
+    file_inodes_are_unique(file)
+}
+
+#[cfg(test)]
+mod uniqueness_override {
+    use std::cell::Cell;
+
+    thread_local! {
+        static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    pub(super) struct OverrideGuard(Option<bool>);
+
+    impl Drop for OverrideGuard {
+        fn drop(&mut self) {
+            OVERRIDE.with(|slot| slot.set(self.0));
+        }
+    }
+
+    /// Fake the classifier verdict until the guard drops, restoring the
+    /// previous verdict, so parallel tests on reused threads never leak it.
+    pub(super) fn set(verdict: Option<bool>) -> OverrideGuard {
+        OverrideGuard(OVERRIDE.with(|slot| slot.replace(verdict)))
+    }
+
+    pub(super) fn get() -> Option<bool> {
+        OVERRIDE.with(|slot| slot.get())
     }
 }
 
@@ -204,6 +246,7 @@ impl Retirements {
                     pair,
                     started_ns,
                     selected: None,
+                    unproven_merge: false,
                 },
             );
         }
@@ -519,5 +562,13 @@ impl Retirements {
 }
 
 #[cfg(test)]
+#[path = "global_retirement_fixture.rs"]
+pub(crate) mod fixture;
+
+#[cfg(test)]
 #[path = "global_retirement_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "global_retirement_merge_tests.rs"]
+mod merge_tests;

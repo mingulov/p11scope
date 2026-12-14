@@ -2,92 +2,13 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
 use super::*;
-use crate::attach::pid_continuity::{NativeAttempt, PairBook, tests::fixture};
+use super::fixture::GlobalSession;
+use crate::attach::pid_continuity::{NativeAttempt, tests::fixture};
 use crate::attach::{
-    CapturePolicy, attach_targets_observed_with, current_static_sides_from, extract_selected_links,
-    prune_linkless_retained, retain_from_successful,
+    CapturePolicy, current_static_sides_from, extract_selected_links, prune_linkless_retained,
 };
 use std::collections::VecDeque;
 use std::fs::File;
-
-/// The production static-attachment reducer, extraction boundary and held
-/// file proof are real. Only native attachment handles and clocks are scripted.
-#[derive(Default)]
-struct GlobalSession {
-    retirements: Retirements,
-    pairs: PairBook,
-    links: Vec<RegisteredLink>,
-    retained: BTreeMap<u32, RetainedStaticTarget>,
-}
-
-impl GlobalSession {
-    fn attach(&mut self, targets: &[RetainedStaticTarget], clocks: &[u64], fail_entry: bool) {
-        let slots: Vec<_> = targets.iter().map(|target| target.slot.clone()).collect();
-        let paths = targets
-            .iter()
-            .map(|target| (target.slot.index, (target.path.clone(), target.abi)))
-            .collect();
-        let reported_completion = clocks.last().copied();
-        let mut clocks: VecDeque<_> = clocks.iter().copied().collect();
-        let outcome = attach_targets_observed_with(
-            &slots,
-            CapturePolicy::Allowlisted,
-            false,
-            |_| Ok(p11scope_manifest::elf::ElfAbi::Lp64),
-            |program, slot, _point| {
-                NativeAttempt::run(
-                    || clocks.pop_front(),
-                    || {
-                        if fail_entry && program != "p11_return" {
-                            anyhow::bail!("scripted native entry attach failure");
-                        }
-                        self.links.push(RegisteredLink::MultiUProbe {
-                            program,
-                            slots: vec![slot.index],
-                            fds: vec![File::open("/dev/null").unwrap().into()],
-                            registration: self.pairs.register(),
-                        });
-                        Ok(())
-                    },
-                )
-            },
-            |_| reported_completion,
-        )
-        .unwrap();
-        retain_from_successful(&mut self.retained, &slots, &paths, &outcome.successful);
-        for target in targets {
-            if let Some(actual) = self.retained.get_mut(&target.slot.index) {
-                actual.held = target.held.as_ref().map(|held| held.share());
-            }
-        }
-        self.retirements.seal(
-            &outcome.continuity_rounds,
-            &self.links,
-            &current_static_sides_from(&self.links),
-            &self.retained,
-            || clocks.pop_front(),
-        );
-    }
-
-    fn retire(&mut self, scope: UProbeScope, stopped: bool, excluded: BTreeSet<u32>) {
-        let choices = vec![true; self.links.len()];
-        self.retirements.retire_selected(
-            scope,
-            stopped,
-            &self.links,
-            &choices,
-            &excluded,
-            &self.retained,
-            || Some(40),
-        );
-        drop(extract_selected_links(
-            &mut self.links,
-            &mut self.pairs,
-            |_| true,
-        ));
-        prune_linkless_retained(&mut self.retained, &self.links);
-    }
-}
 
 #[test]
 fn global_retirement_session_detach_reselect_records_actual_interval_without_pid_baseline() {
@@ -662,6 +583,7 @@ fn global_retirement_session_select_merges_twin_points_and_keeps_earliest_start(
             pair,
             started_ns: Some(50),
             selected: None,
+            unproven_merge: false,
         },
     );
     let mut comeback = target;
@@ -716,6 +638,7 @@ fn global_retirement_session_select_retained_merges_twin_points_and_closes() {
             pair,
             started_ns: Some(40),
             selected: None,
+            unproven_merge: false,
         },
     );
     // One surviving target proves both twin ledger entries: select once.
@@ -770,6 +693,7 @@ fn global_retirement_publish_refuses_twin_group_for_different_files() {
             pair,
             started_ns: Some(40),
             selected: None,
+            unproven_merge: false,
         },
     );
     // Force both ledger entries onto one slot: the merge must refuse.
@@ -899,6 +823,7 @@ fn global_retirement_publish_refuses_crafted_twins_for_different_offsets() {
             pair,
             started_ns: Some(40),
             selected: None,
+            unproven_merge: false,
         },
     );
     let mut first = target0.clone();
@@ -964,6 +889,7 @@ fn global_retirement_session_twin_merge_keeps_unknown_start_honest() {
             pair,
             started_ns: Some(50),
             selected: None,
+            unproven_merge: false,
         },
     );
     session

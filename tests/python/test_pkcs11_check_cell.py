@@ -2373,6 +2373,46 @@ class CounterEqualityTests(unittest.TestCase):
             ok, detail = self.check(tmp, counters, rows)
         self.assertTrue(ok, detail)
 
+    def test_retirement_duplicates_sum_in_flight(self):
+        # Same-name cells sum in_flight too: 2+3 calls and 1+2
+        # in-flight reconcile 8 pkcs11-check entries (kills the
+        # flying-overwrite mutant; RED demonstrated via M27).
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (8, {0: 5})}}})
+        rows = [function_row(["C_A"], 2, {self.RV0: 2}, in_flight=1),
+                function_row(["C_A"], 3, {self.RV0: 3}, in_flight=2)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+
+    def test_unknown_rows_fail_closed_unilateral(self):
+        # ["unknown"] rows are single-name but group unnamed targets;
+        # pkcs11-check never emits an "unknown" by_fn key, so counted
+        # unknown rows always mismatch unilaterally (fail, never
+        # silently absorbed or fanned out).
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 5, {self.RV0: 5}),
+                function_row(["unknown"], 5, {self.RV0: 5})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertIn("unknown", detail)
+
+    def test_nonboolean_truthy_aliased_fails(self):
+        # The aliased marker is read by truthiness (fail-closed):
+        # a non-boolean truthy marker on a counted row is
+        # alias-shaped, never silently normal.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 5, {self.RV0: 5},
+                             aliased="yes")]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            detail.startswith("aliased-counter-ambiguous"), detail)
+
     def test_missing_in_flight_defaults_zero_failing(self):
         # A row without the in_flight key reads as 0 (file convention,
         # fail-safe direction: undercount can only fail equality).

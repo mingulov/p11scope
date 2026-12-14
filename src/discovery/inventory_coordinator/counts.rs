@@ -613,20 +613,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             ) => {
                 // A re-dropped pair rebases past its exact live base;
                 // any stale fold memory from an earlier fold-and-revive
-                // cycle no longer describes this incarnation. A
-                // successor rebinding past a zero drop (nothing was
-                // attributed pre-drop) additionally bases past its
-                // unwitnessed setup seed: a nonzero drop already
-                // covers the seed (the dropped prefix opens with the
-                // fresh image's first call).
+                // cycle no longer describes this incarnation.
                 self.pair_folded.remove(&key);
-                let seed = if *base == 0 && self.unwitnessed_successor_seed(row, caller) {
-                    1
-                } else {
-                    0
-                };
-                let base = base.saturating_add(seed);
-                (base, base, *base_since, *base_since)
+                self.rebased_pair_base(row, caller, *base, *base_since)
             }
             // A pruned dropped pair keeps its exact base as a tombstone:
             // the revival rebases past it exactly like an unpruned drop.
@@ -642,9 +631,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // first: it bases past exactly that one call, so only
             // counted calls stage.
             None => {
-                let seed = self.seeded_first_sight(row, caller)
-                    || self.unwitnessed_successor_seed(row, caller);
-                let fresh = if seed {
+                let fresh = if self.pair_seed(row, caller) {
                     (1, 1, held_first, held_first)
                 } else {
                     (0, 0, 0, held_first)
@@ -652,17 +639,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.pair_dropped_tombstones
                     .get(&key)
                     .map_or(fresh, |pruned| {
-                        // A revival rebases past the tombstoned base; a
-                        // successor reviving past a zero tombstone
-                        // additionally bases past its unwitnessed setup
-                        // seed (a nonzero tombstone already covers it).
-                        let seed = if pruned.base == 0 {
-                            u64::from(self.unwitnessed_successor_seed(row, caller))
-                        } else {
-                            0
-                        };
-                        let base = pruned.base.saturating_add(seed);
-                        (base, base, pruned.base_since, pruned.base_since)
+                        self.rebased_pair_base(row, caller, pruned.base, pruned.base_since)
                     })
             }
         };

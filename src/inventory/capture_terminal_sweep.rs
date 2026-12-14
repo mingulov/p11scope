@@ -34,9 +34,11 @@ pub(super) fn sweep_terminal_lifecycle<Pin, L, H>(
         sweep_quanta += 1;
         let done = batch.drained() || batch.failure.is_some();
         let head_pending = batch.head_pending;
-        let shape = if batch.failure.is_some() {
-            "failed quantum"
-        } else if batch.record_bound_reached {
+        // A failed quantum breaks the sweep as done, so the stranded gap
+        // below never files for it: its remainder rides the coordinator's
+        // loss interval (`mark_lifecycle_loss` + `failed_quanta`), not this
+        // shape. Only deadline breaks reach the gap.
+        let shape = if batch.record_bound_reached {
             "record bound"
         } else if batch.deadline_reached {
             "quantum deadline"

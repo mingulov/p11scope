@@ -235,10 +235,11 @@ fn caller_map_contract_refuses_missing_extra_and_each_new_metadata_mutation() {
     ] {
         let mut missing = original.clone();
         missing.remove(name);
-        assert!(
-            validate_caller_maps(&missing, caller_budget()).is_err(),
-            "missing {name}"
+        let err = format!(
+            "{}",
+            validate_caller_maps(&missing, caller_budget()).unwrap_err()
         );
+        assert!(err.contains("27-map"), "missing {name}: {err}");
         for field in 0..6 {
             let mut changed = original.clone();
             let (kind, metadata) = changed.get_mut(name).unwrap();

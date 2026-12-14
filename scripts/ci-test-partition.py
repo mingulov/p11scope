@@ -394,6 +394,39 @@ def rest_plan(items, shards, weights):
     return assigned, loads
 
 
+def lib_package_features(metadata):
+    """{manifest: [feature, ...]} the workspace enables on each member.
+
+    From member-to-member dependency edges (normal and dev kinds; build
+    edges do not unify under resolver v2): a per-package lib-chunk run
+    must carry the same features the workspace-wide list resolved, or
+    feature-gated tests vanish from the run universe (the list sees 284
+    ebpf-common tests with `user`, the bare package run 283 without
+    it). External-dependency features come from each package's own
+    manifest in both invocations; a member edge disabling defaults
+    refuses, since that resolution cannot be replicated by flags alone.
+    """
+    members = [package for package in metadata["packages"]
+               if package["id"] in set(metadata["workspace_members"])]
+    manifests = {str(Path(package["manifest_path"]).parent): package["manifest_path"]
+                 for package in members}
+    features = {}
+    for package in members:
+        for dep in package.get("dependencies", []):
+            if dep.get("kind") not in (None, "dev"):
+                continue
+            target = manifests.get(dep.get("path") or "")
+            if target is None:
+                continue
+            if not dep.get("uses_default_features", True):
+                raise PartitionError(
+                    f"cannot replicate default-features=false on {dep['name']} "
+                    f"for the per-package lib runs")
+            for feature in dep.get("features", []):
+                features.setdefault(target, set()).add(feature)
+    return {manifest: sorted(feats) for manifest, feats in features.items()}
+
+
 def rest_lib_targets(metadata):
     """{(stem, src): (manifest, target)} for poolable lib targets.
 
@@ -673,17 +706,23 @@ def run_partition(spec, command, runner=run_capture, metadata=cargo_metadata,
         for key, name in chunk:
             by_lib.setdefault(key, []).append(name)
         packages = rest_lib_targets(meta)
+        package_features = lib_package_features(meta)
         print(f"ci-test-partition: {spec}: {len(chunk)} of {pool} lib tests "
               f"in {len(by_lib)} libs", flush=True)
         # One --exact run per lib (chunked): test names repeat across
         # libs, so a single --lib run would execute unassigned same-named
         # tests. The manifest selects the package (--workspace would fight
-        # a -p selector), and chunks of LIB_EXACT_CHUNK names keep every
+        # a -p selector), each run carries the features the workspace
+        # enables on that package (or feature-gated tests vanish from
+        # its universe), and chunks of LIB_EXACT_CHUNK names keep every
         # invocation's argv small.
         for key in sorted(by_lib):
             manifest, _target = packages[key]
             names = sorted(by_lib[key])
-            base = [arg for arg in narrowed(command, ["--manifest-path", manifest, "--lib"])
+            flags = ["--manifest-path", manifest, "--lib"]
+            if package_features.get(manifest):
+                flags += ["--features", ",".join(package_features[manifest])]
+            base = [arg for arg in narrowed(command, flags)
                     if arg != "--workspace"]
             for start in range(0, len(names), LIB_EXACT_CHUNK):
                 piece = names[start:start + LIB_EXACT_CHUNK]
@@ -1753,6 +1792,44 @@ def self_test():
     assert two.commands[2][0] == \
         [arg for arg in narrowed(gate, ["--manifest-path", "/fake/Cargo.toml", "--lib"])
          if arg != "--workspace"] + ["--", "--exact", "l::three"]
+    featured = _fake_metadata()
+    featured["packages"][1]["targets"].append(
+        {"name": "memberlib", "kind": ["lib"], "test": True,
+         "src_path": "/fake/member/src/lib.rs"})
+    featured["packages"][0]["dependencies"] = [
+        {"name": "member", "path": "/fake/member", "kind": None,
+         "features": ["user"], "uses_default_features": True},
+        {"name": "member", "path": "/fake/member", "kind": "build",
+         "features": ["host"], "uses_default_features": True},
+        {"name": "renamed", "path": "/fake/member", "kind": None,
+         "features": ["extra"], "uses_default_features": True},
+        {"name": "outside", "path": None, "kind": None,
+         "features": ["nope"], "uses_default_features": True},
+    ]
+    assert lib_package_features(featured) == {"/fake/member/Cargo.toml": ["extra", "user"]}
+    featured_lib = {("memberlib", "src/lib.rs"): ["m::one"],
+                    ("p11scope", "src/lib.rs"): ["l::one"]}
+    featured_manifests = {("memberlib", "src/lib.rs"): "/fake/member/Cargo.toml",
+                          ("p11scope", "src/lib.rs"): "/fake/Cargo.toml"}
+    featured_run = _FakeRestShard(
+        [("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0))],
+        featured_lib, featured_manifests)
+    assert run_partition("rest:1/2", gate, runner=featured_run,
+                         metadata=lambda c: featured,
+                         rest_weights=rest_table) == 0
+    lib_run = featured_run.commands[2][0]
+    assert lib_run[lib_run.index("--lib") + 1:lib_run.index("--lib") + 3] == \
+        ["--features", "extra,user"], lib_run
+    hostile = _fake_metadata()
+    hostile["packages"][0]["dependencies"] = [
+        {"name": "member", "path": "/fake/member", "kind": None,
+         "features": [], "uses_default_features": False}]
+    try:
+        lib_package_features(hostile)
+    except PartitionError as error:
+        assert "default-features=false" in str(error), error
+    else:
+        raise AssertionError("a default-features=false edge went unrefused")
     short = _FakeRestShard(
         [
             ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),

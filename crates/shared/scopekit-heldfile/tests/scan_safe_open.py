@@ -316,26 +316,89 @@ def self_test():
         ln = find_line(probe_lines, needle, "probe " + what)
         if ln is not None and _in_regions(probe_regions, ln):
             failures.append("canary: probe.rs %s gated by doc mention" % what)
-    # Synthetic gate shapes: only provably test-implying gates count.
+    # Synthetic gate shapes: the closed allowlist grants test context
+    # ONLY for an attribute line that is exactly #[cfg(test)] (or, for
+    # fns, exactly #[test]) on its own line above the item, with no
+    # other cfg/cfg_attr line in the stack. Every other shape —
+    # compound/comma/negated/vacuous predicates, cfg_attr, cfg mentions
+    # inside other attributes or trailing comments, same-line forms,
+    # path-prefixed test macros, multi-line cfgs — is production.
     gate_fakes = [
         (["#[cfg(not(test))]", "fn gated() {", "    let x = 1;", "}"],
          3, False, "cfg(not(test)) fn"),
         (["#[cfg(any(test, feature = \"x\"))]", "fn gated() {",
           "    let x = 1;", "}"], 3, False, "cfg(any(test, ..)) fn"),
         (["#[cfg(all(test, feature = \"x\"))]", "fn gated() {",
-          "    let x = 1;", "}"], 3, True, "cfg(all(test, ..)) fn"),
+          "    let x = 1;", "}"], 3, False, "cfg(all(test, ..)) fn"),
+        (["#[cfg(feature = \"x\", test)]", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "cfg comma fn"),
+        (["#[cfg(any())]", "fn gated() {", "    let x = 1;", "}"],
+         3, False, "vacuous cfg(any()) fn"),
+        (["#[cfg(test junk)]", "fn gated() {", "    let x = 1;", "}"],
+         3, False, "cfg trailing-junk fn"),
+        (["#[cfg(all(not(test), test))]", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "cfg contradictory-expr fn"),
+        (["#[cfg_attr(test, allow(dead_code))]", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "cfg_attr(test) fn"),
+        (["#[cfg_attr(not(test), allow(dead_code))]", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "cfg_attr(not(test)) fn"),
+        (["#[cfg(", "test)]", "fn gated() {", "    let x = 1;", "}"],
+         4, False, "multi-line cfg fn"),
         (["/// only a mention of `#[cfg(test)]` here", "fn gated() {",
           "    let x = 1;", "}"], 3, False, "doc-mention fn"),
+        (["#[doc = \"prose #[cfg(test)] more\"]", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "doc-attr-carried cfg fn"),
+        (["#[derive(Debug)] // #[cfg(test)]", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "trailing-comment cfg fn"),
         (["#[test]", "fn gated() {", "    let x = 1;", "}"],
          3, True, "plain #[test] fn"),
+        (["#[tokio::test]", "fn gated() {", "    let x = 1;", "}"],
+         3, False, "tokio::test fn"),
+        (["#[cfg(test)]", "fn gated() {", "    let x = 1;", "}"],
+         3, True, "own-line cfg(test) fn"),
+        (["#[cfg(test)] // proof run", "fn gated() {",
+          "    let x = 1;", "}"], 3, True, "cfg(test) trailing-comment fn"),
         (["#[cfg(test)] fn gated() { let x = 1; }"],
-         1, True, "same-line cfg(test) fn"),
+         1, False, "same-line cfg(test) fn"),
         (["#[cfg(test)]", "mod gated {", "    fn inside() {}", "}"],
          3, True, "cfg(test) mod body"),
+        (["#[cfg(test)] mod gated { fn inside() {} }"],
+         1, False, "same-line cfg(test) mod body"),
+        (["mod tests {", "    fn inside() {}", "}"],
+         2, False, "ungated mod tests body"),
+        (["mod tests {", "    #[test]", "    fn inside() { let x = 1; }",
+          "}"],
+         3, True, "#[test] fn inside ungated mod tests"),
         (["#[cfg(not(test))]", "struct Gated {", "    f: u8,", "}"],
          3, False, "cfg(not(test)) struct"),
         (["#[cfg(test)]", "struct Gated {", "    f: u8,", "}"],
          3, True, "cfg(test) struct"),
+        (["#[cfg(test)] struct Gated { f: u8 }"],
+         1, False, "same-line cfg(test) struct"),
+        (["#[cfg(test)]", "impl Gated {", "    fn m() {}", "}"],
+         3, True, "cfg(test) impl body"),
+        (["#[cfg(test)] impl Gated { fn m() {} }"],
+         1, False, "same-line cfg(test) impl"),
+        (["#[test]", "struct Gated {", "    f: u8,", "}"],
+         3, False, "#[test] struct"),
+        (["#[cfg(test)]", "const GATED: u8 = 1;"],
+         2, False, "cfg(test) const"),
+        (["#[cfg(test)]", "use std::vec::Vec;"],
+         2, False, "cfg(test) use"),
+        (["#[cfg(test)]", "type Gated = u8;"],
+         2, False, "cfg(test) type"),
+        (["#[cfg(test)]", "#[cfg(not(test))]", "fn gated() {",
+          "    let x = 1;", "}"],
+         4, False, "contradictory cfg stack fn"),
+        (["#[cfg(test)]", "#[cfg(feature = \"x\")]", "fn gated() {",
+          "    let x = 1;", "}"],
+         4, False, "cfg(test)+cfg(feature) stack fn"),
+        (["#[cfg(test)]", "#[allow(dead_code)]", "fn gated() {",
+          "    let x = 1;", "}"],
+         4, True, "cfg(test)+allow stack fn"),
+        (["#[test]", "#[cfg(feature = \"x\")]", "fn gated() {",
+          "    let x = 1;", "}"],
+         4, False, "#[test]+cfg(feature) stack fn"),
     ]
     for fake_lines, body_line, want_test, what in gate_fakes:
         got = _in_regions(_local_test_regions("src/x.rs", fake_lines), body_line)
@@ -350,6 +413,45 @@ def self_test():
         failures.append(
             "canary: first_use_probe/native.rs (only via cfg(test) module)"
             " not classified test")
+    # Allowlist seeds are Cargo test directories only (a `tests` path
+    # component); a tests.rs / *_tests.rs filename alone proves nothing
+    # — such files are test only through a proven inclusion edge.
+    for rel, want_seed in [
+            ("tests/foo.rs", True), ("crates/x/tests/foo.rs", True),
+            ("src/x/tests/foo.rs", True), ("src/x/tests.rs", False),
+            ("src/x/foo_tests.rs", False), ("src/x.rs", False)]:
+        if _path_is_test_seed(rel) != want_seed:
+            failures.append(
+                "canary: seed shape %s classified %s want %s"
+                % (rel, _path_is_test_seed(rel), want_seed))
+    # Live inclusion pins: files reached only through exactly-gated
+    # #[cfg(test)] module declarations are test context (the decl
+    # resolves under the declaring file's stem directory), while a
+    # file reached only through a compound cfg(all(test, ..))
+    # declaration is production under the allowlist.
+    for rel, ln, want_test, what in [
+            ("src/attach/inventory/activation/privileged_tests.rs", 1,
+             True, "activation privileged_tests via cfg(test) decl"),
+            ("src/attach/inventory/capture/privileged_tests.rs", 1,
+             True, "capture privileged_tests via cfg(test) decl"),
+            ("src/attach/counter_banks/tests.rs", 1,
+             True, "counter_banks tests via cfg(test) decl"),
+            ("src/attach/inventory/activation/tests.rs", 1,
+             True, "activation tests via cfg(test) decl"),
+            ("src/attach/image_bank_proof.rs", 336,
+             False, "image_bank_proof via cfg(all(test, ..)) decl")]:
+        got_test = is_test_context(rel, ln, file_lines(rel))
+        if got_test != want_test:
+            failures.append(
+                "canary: live inclusion %s (%s:%d) classified test=%s"
+                " want %s" % (what, rel, ln, got_test, want_test))
+    # A seed-directory file stays test even when a production file also
+    # declares it (seeds are exempt from production inclusion winning).
+    seed_files = {"src/prod.rs": [], "tests/dual.rs": []}
+    seed_decls = {"src/prod.rs": [("tests/dual.rs", False, True)]}
+    if "tests/dual.rs" not in _close_test_files(
+            seed_files, seed_decls, {"tests/dual.rs"}):
+        failures.append("canary: seed exemption from prod inclusion lost")
     # Synthetic depth-2 inclusion graph, child keyed before its parent:
     # the closure must be order-independent, reach depth 2+, and let a
     # production inclusion win over a test inclusion of the same file.

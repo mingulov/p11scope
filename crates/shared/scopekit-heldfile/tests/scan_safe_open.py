@@ -522,8 +522,21 @@ def fn_spans(lines):
     return [(s, e, n) for s, e, n, p in item_spans(lines) if p == 0]
 
 
+_ITEM_SPANS_CACHE = {}
+
+
+def _cached_item_spans(lines):
+    key = id(lines)
+    hit = _ITEM_SPANS_CACHE.get(key)
+    if hit is not None and hit[0] is lines:
+        return hit[1]
+    spans = item_spans(lines)
+    _ITEM_SPANS_CACHE[key] = (lines, spans)
+    return spans
+
+
 def enclosing_item(rel, lineno, lines):
-    candidates = [s for s in item_spans(lines) if s[0] <= lineno <= s[1]]
+    candidates = [s for s in _cached_item_spans(lines) if s[0] <= lineno <= s[1]]
     if candidates:
         # innermost span wins (same-name twins: the narrowest span)
         return min(candidates, key=lambda s: (s[1] - s[0], s[3]))[2]
@@ -566,21 +579,23 @@ def _attr_above(lines, idx, span=6):
     return "\n".join(out)
 
 
-def _local_test_regions(rel, lines):
+def _local_test_regions(rel, lines, stripped=None):
     """Test regions provable from this file alone: `mod tests` /
     `#[cfg(test)]` modules, `#[test]`/`#[cfg(test)]` fns, and other
     `#[cfg(test)]` items (struct/impl/...)."""
-    stripped = _strip_lines(lines)
+    if stripped is None:
+        stripped = _strip_lines(lines)
     depth = _depths(stripped)
     regions = []
     for idx, code in enumerate(stripped):
         m = re.search(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code)
         if m and (m.group(1) == "tests" or CFG_TEST_RE.search(_attr_above(lines, idx))):
             regions.append(_span_from(stripped, depth, idx))
-    for (s, e, _name) in fn_spans(lines):
-        above = _attr_above(lines, s - 1)
-        if "#[test]" in above or CFG_TEST_RE.search(above):
-            regions.append((s, e))
+    for idx, code in enumerate(stripped):
+        for m in FN_RE.finditer(code):
+            above = _attr_above(lines, idx)
+            if "#[test]" in above or CFG_TEST_RE.search(above):
+                regions.append(_span_from(stripped, depth, idx))
     for idx, code in enumerate(stripped):
         if re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?"
                     r"(?:unsafe\s+)?(struct|impl|enum|trait|union)\b", code):
@@ -608,11 +623,16 @@ def _compute_test_context():
             all_lines[rel] = file_lines(rel)
         except (OSError, UnicodeError):
             all_lines[rel] = []
-    regions = {r: _local_test_regions(r, ls) for r, ls in all_lines.items()}
+    stripped_all = {r: _strip_lines(ls) for r, ls in all_lines.items()}
+    regions = {r: _local_test_regions(r, ls, stripped_all[r])
+               for r, ls in all_lines.items()}
 
-    def mod_targets(rel):
+    def mod_decls(rel):
+        """(target, fixed_test, parent_dependent) per `mod` declaration;
+        fixed_test = cfg(test) above or decl inside a local test region,
+        parent_dependent = target inherits the declaring file's context."""
         lines = all_lines[rel]
-        stripped = _strip_lines(lines)
+        stripped = stripped_all[rel]
         out = []
         for idx, code in enumerate(stripped):
             m = MOD_DECL_RE.match(code)
@@ -636,18 +656,19 @@ def _compute_test_context():
                 tgt = posix_norm(tgt)
             if tgt not in all_lines:
                 continue
-            is_test = bool(CFG_TEST_RE.search(above)) or _path_is_test_seed(rel) \
-                or rel in test_files or _in_regions(regions[rel], idx + 1)
-            out.append((tgt, is_test))
+            fixed = bool(CFG_TEST_RE.search(above)) or _in_regions(regions[rel], idx + 1)
+            out.append((tgt, fixed, not fixed))
         return out
 
+    decls = {r: mod_decls(r) for r in all_lines}
     test_files = {r for r in all_lines if _path_is_test_seed(r)}
     prod_included = set()
     changed = True
     while changed:
         changed = False
         for rel in list(all_lines):
-            for tgt, is_test in mod_targets(rel):
+            for tgt, fixed, parent_dep in decls[rel]:
+                is_test = fixed or (parent_dep and rel in test_files)
                 if is_test:
                     if tgt not in test_files and tgt not in prod_included:
                         test_files.add(tgt)

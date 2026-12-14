@@ -296,6 +296,45 @@ fn red_plain_rmw_on_every_counter_map() {
 }
 
 #[test]
+fn red_plain_store_at_the_other_counter_sites() {
+    // USAGE: the one CAS transition becomes a plain store (fn unit).
+    let files = mutate(
+        "inventory.rs",
+        "            core::intrinsics::atomic_cxchg::<\n                u64,\n                { core::intrinsics::AtomicOrdering::Relaxed },\n                { core::intrinsics::AtomicOrdering::Relaxed },\n            >(cell, 0, 1)\n            .0",
+        "{ *cell = 1; 0 }",
+    );
+    assert_red(&files, DRIFT, &[Reason::PlainAssign, Reason::NoAtomicOp]);
+    // PAUSE_PIDS: the arm-to-request CAS becomes a read and a plain store.
+    let files = mutate(
+        "main.rs",
+        "                    core::intrinsics::atomic_cxchg::<\n                        u64,\n                        { core::intrinsics::AtomicOrdering::AcqRel },\n                        { core::intrinsics::AtomicOrdering::Acquire },\n                    >(value, PAUSE_ARMED, PAUSE_REQUESTED)",
+        "{ *value = PAUSE_REQUESTED; (PAUSE_ARMED, true) }",
+    );
+    assert_red(&files, DRIFT, &[Reason::PlainAssign, Reason::NoAtomicOp]);
+    // STOP_GATE enter: one plain add beside a surviving CAS still refuses.
+    let files = mutate(
+        "main.rs",
+        "            let _ = core::intrinsics::atomic_xadd::<\n                u64,\n                u64,\n                { core::intrinsics::AtomicOrdering::AcqRel },\n            >(cell, delta as u64);",
+        "*cell += delta as u64;",
+    );
+    assert_red(&files, DRIFT, &[Reason::CompoundAssign]);
+    // RV_COUNTS: the lost-race fallback bump, a separate pinned statement.
+    let files = mutate(
+        "main.rs",
+        "        Some(cell) => {\n            counter_add(cell, 1);",
+        "        Some(cell) => {\n            unsafe { *cell += 1 };",
+    );
+    assert_red(&files, DRIFT, &[Reason::CompoundAssign, Reason::NoAtomicOp]);
+    // STATS: one field of several, beside atomic siblings.
+    let files = mutate(
+        "main.rs",
+        "counter_add(core::ptr::addr_of_mut!((*stats).total_ns), delta);",
+        "(*stats).total_ns += delta;",
+    );
+    assert_red(&files, DRIFT, &[Reason::CompoundAssign]);
+}
+
+#[test]
 fn red_changed_operand() {
     let files = mutate(
         "inventory_callers.rs",

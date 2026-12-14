@@ -219,6 +219,8 @@ COUNTER_FIXTURE_EXPECTED = [
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_multi_lp64",
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_timestamps_growth_multi_lp64",
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_latency_growth_multi_lp64",
+    "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
+    "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
     "metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64",
     "metrics::counter_reader::tests::counter_engine_growth_over_ceiling_refuses_atomically_lp64",
     "metrics::counter_reader::tests::counter_engine_growth_cgroup_counts_multi_lp64",
@@ -245,6 +247,7 @@ COUNTER_FIXTURE_EXPECTED = [
 COUNTER_READER_NOFIXTURE_EXPECTED = [
     "metrics::counter_reader::tests::counter_reader_native_maps_match_all_modes",
     "metrics::counter_reader::tests::counter_reader_requires_exact_maps_and_health",
+    "metrics::counter_reader::tests::counter_native_health_loss_matrix_keeps_rows_through_acquire",
     "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64",
 ]
 
@@ -2046,7 +2049,7 @@ class IgnoredTestsTests(unittest.TestCase):
 
     def test_counter_fixture_classification_is_complete(self):
         # Every DEFAULT_TESTS counter-reader member is classified: it
-        # either needs the runner-built fixtures or is one of the three
+        # either needs the runner-built fixtures or is one of the four
         # named cells that do not. A new counter cell fails here until
         # its author classifies it.
         lists = CHECKER_MOD["runner_lists"](str(RUNNER))
@@ -2107,8 +2110,8 @@ class IgnoredTestsTests(unittest.TestCase):
                          result.stdout + result.stderr)
         # The fake lists both load-gate alternatives (a real binary has
         # The fake models a default build: exactly one load-gate
-        # alternative, so the default section shows 300 + 1.
-        self.assertIn("default (301)", result.stdout)
+        # alternative, so the default section shows 301 + 1.
+        self.assertIn("default (302)", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
         self.assertIn("overlay (14, --include-overlay only)", result.stdout)
         self.assertIn("expected-failures (3, --include-expected-failures "
@@ -2116,7 +2119,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        self.assertIn("verify: curation matches the binary (376 tests)",
+        self.assertIn("verify: curation matches the binary (377 tests)",
                       result.stdout)
 
     def test_real_tree_skip_entries_carry_until(self):
@@ -2438,14 +2441,14 @@ class IgnoredTestsTests(unittest.TestCase):
         result = run_checker(ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for pin in (
-            "DEFAULT_TESTS=300",
+            "DEFAULT_TESTS=301",
             "ALTERNATIVE_TESTS=2",
             "LONG_TESTS=18",
             "BTRFS_TESTS=18",
             "OVERLAY_TESTS=14",
             "EXPECTED_FAILURE_TESTS=3",
             "SKIP_TESTS=36",
-            "COUNTER_FIXTURE_TESTS=27",
+            "COUNTER_FIXTURE_TESTS=29",
             "WRAP_FIXTURE_TESTS=7",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",
             "WIDE_ONLY_TESTS=21",
@@ -2875,7 +2878,7 @@ class Full512CurationTests(unittest.TestCase):
         # DEFAULT 300 minus the 17 wide members, plus the one load-gate
         # alternative a real binary carries; LONG 18 minus the 4 wide
         # members.
-        self.assertIn("default (284)", result.stdout)
+        self.assertIn("default (285)", result.stdout)
         self.assertIn("long (14, --include-long only)", result.stdout)
         for name in WIDE_ONLY_EXPECTED:
             self.assertNotIn(name, result.stdout)

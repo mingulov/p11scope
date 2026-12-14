@@ -1634,6 +1634,18 @@
     },
     {
       "file": "src/metrics/counter_reader.rs",
+      "path": "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
+      "reason": "requires prebuilt LP64 growth fixtures and separate FD/memory/native admission for RV-pool exhaustion after the qualified 8192 pilot",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/metrics/counter_reader.rs",
+      "path": "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
+      "reason": "requires prebuilt LP64 growth fixtures and separate FD/memory/native admission for RV-pool exhaustion after the qualified 8192 pilot",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/metrics/counter_reader.rs",
       "path": "metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, proven kernel Multi PID filtering, and authorized Engine-driven first-512 native Multi staging",
       "cell": "privileged"
@@ -1671,6 +1683,12 @@
     {
       "file": "src/metrics/counter_reader.rs",
       "path": "metrics::counter_reader::tests::counter_reader_requires_exact_maps_and_health",
+      "reason": "requires an explicitly granted native map-only BPF lane; no attach/program load",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/metrics/counter_reader.rs",
+      "path": "metrics::counter_reader::tests::counter_native_health_loss_matrix_keeps_rows_through_acquire",
       "reason": "requires an explicitly granted native map-only BPF lane; no attach/program load",
       "cell": "privileged"
     },

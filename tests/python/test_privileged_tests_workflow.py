@@ -1542,7 +1542,7 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertEqual(check_second_flavor_presence(cells, listed, pending), cells)
 
     def test_counter_flavor_build_and_cells(self):
-        # The wide default build omits counter objects, so the 36
+        # The wide default build omits counter objects, so the 38
         # counter/select-endpoint cells refuse there; the FULL-512
         # counter campaign runs their positive arms from the journal
         # build (which is FULL capacities with counter objects) on
@@ -1556,7 +1556,7 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn("counter exact-list mismatch", self.yml)
         campaign = json.loads(CAMPAIGN.read_text(encoding="utf-8"))
         counter = campaign["counter_flavor"]
-        self.assertEqual(len(counter["cells"]), 36)
+        self.assertEqual(len(counter["cells"]), 38)
         # One member per counter group, so a silently dropped group fails.
         members = (
             "attach::counter_banks::tests::counter_object_preflight_loads_all_modes",

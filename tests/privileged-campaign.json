@@ -1,6 +1,6 @@
 {
   "schema": "p11scope/privileged-campaign/v1",
-  "default_floor": 301,
+  "default_floor": 302,
   "default_cells": [
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_ia32",
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_lp64",
@@ -229,6 +229,7 @@
     "inventory_present::reload_disclosure_privileged_tests::privileged_inventory_reload_disclosure_omits_key_without_churn",
     "metrics::counter_reader::tests::counter_reader_native_maps_match_all_modes",
     "metrics::counter_reader::tests::counter_reader_requires_exact_maps_and_health",
+    "metrics::counter_reader::tests::counter_native_health_loss_matrix_keeps_rows_through_acquire",
     "attach::instance_tests::privileged_instance_cross_process_punch_hole_renews",
     "attach::counter_banks::tests::counter_bank_mode_objects_load_lp64",
     "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64",
@@ -242,6 +243,8 @@
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_multi_lp64",
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_timestamps_growth_multi_lp64",
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_latency_growth_multi_lp64",
+    "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
+    "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
     "metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64",
     "metrics::counter_reader::tests::counter_engine_growth_over_ceiling_refuses_atomically_lp64",
     "metrics::counter_reader::tests::counter_engine_growth_cgroup_counts_multi_lp64",
@@ -374,6 +377,8 @@
       "metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_multi_lp64",
       "metrics::counter_reader::tests::counter_bank_session_useful_8192_timestamps_growth_multi_lp64",
       "metrics::counter_reader::tests::counter_bank_session_useful_8192_latency_growth_multi_lp64",
+      "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
+      "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
       "metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64",
       "metrics::counter_reader::tests::counter_engine_growth_over_ceiling_refuses_atomically_lp64",
       "metrics::counter_reader::tests::counter_engine_growth_cgroup_counts_multi_lp64",

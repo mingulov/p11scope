@@ -3444,6 +3444,75 @@ mod tests {
         }
     }
 
+    /// Bank RV pool the growth object publishes: mirrors
+    /// `COUNTER_RV_KEY_POOL` and the `("RV_COUNTS", (5, 16, 8, 65536,
+    /// 0))` object shape the attach tests pin. Sequential inserts land
+    /// the first pool keys; every later distinct key fails per item.
+    const GROWTH_RV_POOL: u64 = 65536;
+
+    /// Distinct (slot, return-value) bank keys the driver ledger claims:
+    /// every nonzero known-kind bucket plus every completed hot-range
+    /// value. Reuses `rv_counts`, so a miscounted ledger fails here
+    /// rather than in the kernel comparison.
+    fn growth_distinct_rv_keys(ledger: &GrowthLedger) -> u64 {
+        (0..ledger.rows.len())
+            .map(|index| ledger.rv_counts(index).len() as u64)
+            .sum()
+    }
+
+    /// The RV keys a lossy read reports for one row: the full ledger
+    /// map while the pool still fits every distinct key, otherwise the
+    /// map minus the hot-range tail the full pool refused. Inserts are
+    /// sequential and the pool never evicts, so the landed hot keys are
+    /// exactly the range head; every other pair landed before the hot
+    /// range ran (RUN/STEP kinds) or reuses a landed key.
+    fn growth_reported_rv_counts(ledger: &GrowthLedger, index: usize) -> BTreeMap<u64, u64> {
+        let full = ledger.rv_counts(index);
+        let Some(hot) = ledger.hot.filter(|hot| hot.index == index) else {
+            return full;
+        };
+        let distinct = growth_distinct_rv_keys(ledger);
+        if distinct <= GROWTH_RV_POOL {
+            return full;
+        }
+        let nonhot = distinct - hot.completed;
+        assert!(nonhot < GROWTH_RV_POOL, "pre-hot keys fit the RV pool");
+        let landed_hot = GROWTH_RV_POOL - nonhot;
+        let head_end = hot.first.checked_add(landed_hot).unwrap();
+        assert!(
+            head_end <= hot.first.checked_add(hot.completed).unwrap(),
+            "the landed head stays inside the hot range"
+        );
+        full.into_iter().filter(|(rv, _)| *rv < head_end).collect()
+    }
+
+    #[test]
+    fn growth_rv_pool_accounting_derives_failures_from_ledger() {
+        let mut ledger = GrowthLedger::empty();
+        for index in 0..GROWTH_ENDPOINTS {
+            ledger.call(index, GROWTH_RVS[index % 3]);
+        }
+        assert_eq!(growth_distinct_rv_keys(&ledger), 8192);
+        assert_eq!(growth_reported_rv_counts(&ledger, 0).len(), 1);
+        let first = 0x2_0000_0000u64;
+        for rv in first..first + 65537 {
+            ledger.call(GROWTH_ENDPOINTS - 1, rv);
+        }
+        ledger.hot = Some(GrowthHotRange {
+            index: GROWTH_ENDPOINTS - 1,
+            first,
+            count: 65537,
+            completed: 65537,
+        });
+        assert_eq!(growth_distinct_rv_keys(&ledger), 8192 + 65537);
+        let reported = growth_reported_rv_counts(&ledger, GROWTH_ENDPOINTS - 1);
+        assert_eq!(reported.len() as u64, GROWTH_RV_POOL - 8191);
+        assert!(reported.contains_key(&first));
+        assert!(!reported.contains_key(&(first + 65536)));
+        assert!(reported.contains_key(&GROWTH_RVS[(GROWTH_ENDPOINTS - 1) % 3]));
+        assert_eq!(growth_reported_rv_counts(&ledger, 0), ledger.rv_counts(0));
+    }
+
     // Reuse the existing five-second barrier budget for a WHOLE command or
     // ledger and child exit. Producer close shares the original case budget.
     const GROWTH_OPERATION_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
@@ -4830,6 +4899,242 @@ mod tests {
             );
         }
 
+        /// Loss-aware checkpoint: the fixture ledger must still match
+        /// the driver's expected ledger exactly; the kernel evidence
+        /// and the RV bound must equal the loss the cell drove, typed
+        /// value by typed value. Rows stay exact for what the kernel
+        /// counted, and the observation stays accepted (Initial or
+        /// Advanced): a counted loss never voids the view.
+        fn checkpoint_with_kernel(
+            &mut self,
+            expected_kernel: KernelEvidence,
+            expect_rv_lower_bound: bool,
+        ) {
+            let actual = self.fixture.ledger();
+            assert_eq!(
+                actual.hot, self.expected.hot,
+                "independent hot-RV completion"
+            );
+            assert_eq!(
+                actual.totals(),
+                self.expected.totals(),
+                "independent completion totals"
+            );
+            for (index, (actual, expected)) in
+                actual.rows.iter().zip(&self.expected.rows).enumerate()
+            {
+                assert_eq!(actual, expected, "independent driver row {index}");
+            }
+            self.sample_with_kernel(expected_kernel, expect_rv_lower_bound);
+        }
+
+        /// Loss-aware sample: like `sample`, but the kernel evidence
+        /// must equal the driven loss exactly (not default), the RV
+        /// bound flag must match, and each row's reported RV keys must
+        /// equal the ledger's landed set (the pool may have refused the
+        /// hot-range tail per item). Deltas against the previous
+        /// sample's landed sets must be exact as well.
+        fn sample_with_kernel(
+            &mut self,
+            expected_kernel: KernelEvidence,
+            expect_rv_lower_bound: bool,
+        ) {
+            let count = self.history.slots.len();
+            assert!(
+                self.expected.rows[count..]
+                    .iter()
+                    .all(|row| *row == GrowthLedgerRow::default())
+            );
+            // A routing failure returns Err here, so this unwrap pins
+            // "no bank_routing": the loss under test is counted, not fatal.
+            let read = read_banked(
+                &self.session,
+                &self.history,
+                &self.pins,
+                self.limits,
+                &self.pool.reserver(),
+            )
+            .unwrap();
+            {
+                let view = read.view();
+                assert_eq!(view.health, CounterHealth::default());
+                assert_eq!(view.kernel, expected_kernel);
+                assert_eq!(view.rv_lower_bound, expect_rv_lower_bound);
+                let rows = view.rows.unwrap();
+                assert_eq!(rows.len(), count);
+                let mut totals = [0u64; 3];
+                for (index, row) in rows.iter().enumerate() {
+                    let actual = row.view();
+                    let expected = self.expected.rows[index];
+                    assert_eq!(actual.slot as usize, index);
+                    assert_eq!(
+                        actual.target,
+                        AttachKey {
+                            object: self.history.slots[index].object,
+                            file_offset: self.history.slots[index].file_offset
+                        }
+                    );
+                    assert_eq!(
+                        (actual.entered, actual.returned, actual.errors),
+                        (expected.entered, expected.returned, expected.errors),
+                        "native cumulative row {index}"
+                    );
+                    assert_eq!(
+                        *actual.rv_counts,
+                        growth_reported_rv_counts(&self.expected, index),
+                        "landed full64 native RV row {index}"
+                    );
+                    match self.mode {
+                        CounterMode::Counts => {
+                            assert_eq!((actual.total_ns, actual.max_ns), (0, 0));
+                            assert!(actual.buckets.iter().all(|&value| value == 0));
+                        }
+                        CounterMode::Timestamps => {
+                            assert!(
+                                actual.total_ns >= actual.max_ns,
+                                "native cumulative timing row {index}"
+                            );
+                            assert!(actual.buckets.iter().all(|&value| value == 0));
+                        }
+                        CounterMode::Latency => {
+                            assert!(
+                                actual.total_ns >= actual.max_ns,
+                                "native cumulative timing row {index}"
+                            );
+                            assert_eq!(
+                                actual.buckets.iter().sum::<u64>(),
+                                actual.returned,
+                                "each native completion lands in exactly one bucket, row {index}"
+                            );
+                        }
+                    }
+                    totals[0] += actual.entered;
+                    totals[1] += actual.returned;
+                    totals[2] += actual.errors;
+                }
+                assert_eq!(totals, self.expected.totals());
+            }
+            let observation = self.collector.observe(Ok(read));
+            if let Some(previous) = &self.previous {
+                let CounterObservation::Advanced { deltas, .. } = observation else {
+                    panic!("complete actual growth collection: {observation:?}");
+                };
+                assert_eq!(deltas.len(), count);
+                for (index, delta) in deltas.iter().enumerate() {
+                    let before = previous.rows[index];
+                    let after = self.expected.rows[index];
+                    assert_eq!(delta.slot as usize, index);
+                    assert_eq!(
+                        (delta.entered, delta.returned, delta.errors),
+                        (
+                            after.entered - before.entered,
+                            after.returned - before.returned,
+                            after.errors - before.errors
+                        ),
+                        "native delta row {index}"
+                    );
+                    let now_reported = growth_reported_rv_counts(&self.expected, index);
+                    let before_reported = growth_reported_rv_counts(previous, index);
+                    let expected_rvs: BTreeMap<_, _> = now_reported
+                        .into_iter()
+                        .filter_map(|(rv, now)| {
+                            let difference = now - before_reported.get(&rv).copied().unwrap_or(0);
+                            (difference != 0).then_some((rv, difference))
+                        })
+                        .collect();
+                    assert_eq!(
+                        delta.rv_counts, expected_rvs,
+                        "landed full64 delta row {index}"
+                    );
+                }
+            } else {
+                assert_eq!(observation, CounterObservation::Initial);
+            }
+            self.previous = Some(self.expected.clone());
+            eprintln!(
+                "{}_GROWTH_CHECKPOINT published={count} totals={:?}",
+                self.mode.name().to_uppercase(),
+                self.expected.totals()
+            );
+        }
+
+        /// Loss-aware finish: RELEASE, then the same close discipline
+        /// as `finish` with every sample carrying the driven loss.
+        fn finish_with_kernel(
+            mut self,
+            release_kernel: KernelEvidence,
+            expect_rv_lower_bound: bool,
+        ) {
+            self.fixture.command("RELEASE");
+            self.fixture.expect("RELEASED 0 0000000000000204");
+            self.expected.rows[0].returned += 1;
+            self.expected.rows[0].rvs[1] += 1;
+            self.checkpoint_with_kernel(release_kernel, expect_rv_lower_bound);
+            let count = self.history.slots.len();
+            assert!(
+                self.expected.rows[..count]
+                    .iter()
+                    .all(|row| row.entered > 0 && row.returned > 0)
+            );
+            self.fixture.command("QUIT");
+            self.fixture.expect(&format!("DONE {count}"));
+            self.fixture.wait_after_done();
+            self.sample_with_kernel(release_kernel, expect_rv_lower_bound);
+            if self.mode.has_timing() {
+                self.assert_held_timing();
+            }
+            self.session.stop_gate().request_stop();
+            let case_deadline = self.case_deadline;
+            let mut progress = Vec::new();
+            self.session
+                .detach_producers_driven(
+                    || std::time::Instant::now() >= case_deadline,
+                    &mut progress,
+                )
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "producer close failed or exceeded the original case deadline; cleanup unproved: {error:#}\ncleanup progress:\n{}",
+                        String::from_utf8_lossy(&progress)
+                    )
+                });
+            assert!(self.session.producers_detached() && self.session.stop_gate().quiescent());
+            let starts: aya::maps::HashMap<_, StartKey, CallStart> =
+                aya::maps::HashMap::try_from(self.session.ebpf.map("START").unwrap()).unwrap();
+            assert!(starts.keys().next().is_none());
+            let owner = Array::<_, ThreadOwnerControl>::try_from(
+                self.session.ebpf.map("OWNER_CTL").unwrap(),
+            )
+            .unwrap()
+            .get(&0, 0)
+            .unwrap();
+            assert_eq!(
+                (owner.outstanding, owner.poison, owner.abandoned_start),
+                (0, 0, 0)
+            );
+            let banks = self.bank_ids().len();
+            eprintln!(
+                "{}_GROWTH_POPULATION allocated={count} published={count} exercised={count} banks={banks} ledger_completed={}",
+                self.mode.name().to_uppercase(),
+                self.expected.totals()[1]
+            );
+            drop(self.collector);
+            drop(self.session);
+            assert_eq!(
+                self.pool.snapshot().charged_bytes,
+                SEMANTIC_TRANSITION_SCRATCH
+            );
+            let started = self
+                .case_deadline
+                .checked_sub(self.case_budget)
+                .expect("case deadline follows its budget");
+            let elapsed = std::time::Instant::now().saturating_duration_since(started);
+            assert!(
+                std::time::Instant::now() < self.case_deadline,
+                "native growth case exceeded its original {:?} budget after {elapsed:?}",
+                self.case_budget
+            );
+        }
+
         fn held_start(&self) -> (u64, u32, u64) {
             let starts: aya::maps::HashMap<_, StartKey, CallStart> =
                 aya::maps::HashMap::try_from(self.session.ebpf.map("START").unwrap()).unwrap();
@@ -5146,6 +5451,116 @@ mod tests {
             run.refuse_n_plus_one();
         }
         run.finish();
+    }
+
+    /// RV-exhaustion loss driver (design §6.1): full 8192-endpoint
+    /// staging, then one 65537-key hot range overfills the 65536-key
+    /// RV pool. Expected failures derive from the verified driver
+    /// ledger, never from the read.
+    fn native_rv_exhaustion_keeps_counting(mode: CounterMode) {
+        let backend = crate::attach::AttachBackend::Singles;
+        let final_count = GROWTH_ENDPOINTS;
+        let budget = growth_case_budget(backend, final_count);
+        let case_deadline = std::time::Instant::now() + budget;
+        let mut run =
+            NativeGrowthRun::new_with_backend_and_mode(final_count, case_deadline, backend, mode);
+        run.fixture.command("START");
+        run.fixture.expect("HELD 0");
+        run.expected.rows[0].entered += 1;
+        let held = run.held_start();
+        run.checkpoint_with_kernel(KernelEvidence::default(), false);
+        run.step(511);
+        run.grow(513);
+        assert_native_growth_backend(&run.session, backend, true);
+        assert_eq!(run.held_start(), held);
+        run.checkpoint_with_kernel(KernelEvidence::default(), false);
+        run.step(512);
+        run.grow(GROWTH_ENDPOINTS);
+        assert_native_growth_backend(&run.session, backend, true);
+        assert_eq!(run.held_start(), held);
+        run.checkpoint_with_kernel(KernelEvidence::default(), false);
+        run.step(8191);
+        assert_eq!(run.bank_ids().len(), 16);
+        run.fixture.command(&format!("RUN 0 {final_count}"));
+        run.fixture.expect(&format!("RAN 0 {final_count}"));
+        for index in 0..final_count {
+            run.expected.call(index, GROWTH_RVS[index % 3]);
+        }
+        run.checkpoint_with_kernel(KernelEvidence::default(), false);
+        // One call per value over the pool boundary: the range head
+        // lands, the tail fails per item, the view stays fresh. The
+        // first value clears every known kind (the self-test pins the
+        // 0x100000204 collision shape this avoids).
+        let index = final_count - 1;
+        let first = 0x2_0000_0000u64;
+        run.fixture
+            .command(&format!("HOT_RV {index} {first:016x} 65537"));
+        run.fixture
+            .expect(&format!("HOT_RV {index} {first:016x} 65537"));
+        for rv in first..first + 65537 {
+            run.expected.call(index, rv);
+        }
+        run.expected.hot = Some(GrowthHotRange {
+            index,
+            first,
+            count: 65537,
+            completed: 65537,
+        });
+        assert_eq!(run.held_start(), held);
+        let distinct = growth_distinct_rv_keys(&run.expected);
+        assert!(
+            distinct > GROWTH_RV_POOL,
+            "the hot range overfills the RV pool"
+        );
+        let exhausted = KernelEvidence {
+            rv_update_failures: distinct - GROWTH_RV_POOL,
+            ..KernelEvidence::default()
+        };
+        run.checkpoint_with_kernel(exhausted, true);
+        // A later RUN reuses landed keys only: Advanced with exact deltas.
+        run.fixture.command(&format!("RUN 0 {final_count}"));
+        run.fixture.expect(&format!("RAN 0 {final_count}"));
+        for index in 0..final_count {
+            run.expected.call(index, GROWTH_RVS[index % 3]);
+        }
+        run.checkpoint_with_kernel(exhausted, true);
+        // RELEASE inserts the one new (0, 0x204) key into the full
+        // pool: exactly one more per-item failure, derived from the
+        // release ledger rather than asserted as a constant.
+        let mut released_ledger = run.expected.clone();
+        released_ledger.rows[0].returned += 1;
+        released_ledger.rows[0].rvs[1] += 1;
+        let released_distinct = growth_distinct_rv_keys(&released_ledger);
+        assert_eq!(released_distinct, distinct + 1);
+        let released = KernelEvidence {
+            rv_update_failures: released_distinct - GROWTH_RV_POOL,
+            ..KernelEvidence::default()
+        };
+        run.finish_with_kernel(released, true);
+    }
+
+    #[test]
+    #[ignore = "requires prebuilt LP64 growth fixtures, selected format2 object, and separate FD/memory/native admission for RV-pool exhaustion after the qualified 8192 pilot"]
+    fn counter_bank_session_rv_exhaustion_keeps_counting_lp64() {
+        if env!("P11SCOPE_COUNTER_OBJECTS_ENABLED") != "1" {
+            crate::attach::counter_banks::assert_counter_build_omitted_twin(
+                "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
+            );
+            return;
+        }
+        native_rv_exhaustion_keeps_counting(CounterMode::Counts);
+    }
+
+    #[test]
+    #[ignore = "requires prebuilt LP64 growth fixtures, selected format2 object, and separate FD/memory/native admission for RV-pool exhaustion after the qualified 8192 pilot"]
+    fn counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64() {
+        if env!("P11SCOPE_COUNTER_OBJECTS_ENABLED") != "1" {
+            crate::attach::counter_banks::assert_counter_build_omitted_twin(
+                "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
+            );
+            return;
+        }
+        native_rv_exhaustion_keeps_counting(CounterMode::Timestamps);
     }
 
     #[test]

@@ -42,7 +42,7 @@ name: privileged-tests
 #   key-operations cells plus the sealed drain linkage) from the journal
 #   build with exact selectors; a SKIP fails the job. Pending cells may be
 #   absent until WU-2a lands, but must PASS when present;
-# - privileged-counter-flavor runs the 36 counter/select-endpoint cells'
+# - privileged-counter-flavor runs the 38 counter/select-endpoint cells'
 #   positive arms from the same FULL-512 journal build with exact
 #   selectors; the default shards run the same names on the wide binary
 #   as exact-refusal twins. A SKIP fails the job;
@@ -614,7 +614,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   # Counter-flavor cells from the same FULL-512 journal build (FULL
-  # capacities carry counter objects): the 36 counter/select-endpoint
+  # capacities carry counter objects): the 38 counter/select-endpoint
   # cells' positive arms, with exact selectors. The default shards run
   # the same names on the wide binary, where they take the
   # exact-refusal twin arm. A SKIP fails the job. When 0.7.x restores

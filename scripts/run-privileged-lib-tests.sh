@@ -764,6 +764,7 @@ inventory_present::reload_disclosure_privileged_tests::privileged_inventory_relo
 # attach, external workload or opt-in object build required.
 metrics::counter_reader::tests::counter_reader_native_maps_match_all_modes
 metrics::counter_reader::tests::counter_reader_requires_exact_maps_and_health
+metrics::counter_reader::tests::counter_native_health_loss_matrix_keeps_rows_through_acquire
 # Revived fixture-free skips: the punch-hole renewal cell (needs a
 # punch-hole-capable runner TMPDIR), the bank-mode object load cell
 # (embedded counter objects, no fixture), and the owned-child
@@ -775,9 +776,9 @@ metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64
 # tests/fixtures/counter-banks.c and counter-bank-growth.c with cc
 # and points P11SCOPE_COUNTER_BANK/GROWTH_FIXTURE_PROVIDER/WORKLOAD
 # at them. Session append legs, 511/512 boundary and 8192
-# population cells (Singles and Multi), engine-driven growth, the
-# nofile twins, live/terminal collection, stop estimates,
-# CLI-shaped captures and selected-detail controls.
+# population cells (Singles and Multi), RV loss cells,
+# engine-driven growth, the nofile twins, live/terminal collection,
+# stop estimates, CLI-shaped captures and selected-detail controls.
 metrics::counter_reader::tests::counter_bank_session_old_return_survives_append_lp64
 metrics::counter_reader::tests::counter_bank_session_timing_old_return_survives_append_lp64
 metrics::counter_reader::tests::counter_bank_session_boundary_511_512_counts_growth_lp64
@@ -788,6 +789,8 @@ metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_l
 metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_multi_lp64
 metrics::counter_reader::tests::counter_bank_session_useful_8192_timestamps_growth_multi_lp64
 metrics::counter_reader::tests::counter_bank_session_useful_8192_latency_growth_multi_lp64
+metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64
+metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64
 metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64
 metrics::counter_reader::tests::counter_engine_growth_over_ceiling_refuses_atomically_lp64
 metrics::counter_reader::tests::counter_engine_growth_cgroup_counts_multi_lp64
@@ -929,6 +932,8 @@ metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_l
 metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_multi_lp64
 metrics::counter_reader::tests::counter_bank_session_useful_8192_timestamps_growth_multi_lp64
 metrics::counter_reader::tests::counter_bank_session_useful_8192_latency_growth_multi_lp64
+metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64
+metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64
 metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64
 metrics::counter_reader::tests::counter_engine_growth_over_ceiling_refuses_atomically_lp64
 metrics::counter_reader::tests::counter_engine_growth_cgroup_counts_multi_lp64

@@ -49,6 +49,33 @@ EXCLUDE_FILTERSET = "not binary(=artifact_contracts)"
 # test at a time. (A max-threads group cannot express "not concurrent
 # with the writers", only "not concurrent with each other".)
 SERIAL_SLICE_BINARIES = frozenset({"receipt_build_subjects"})
+# Must match the toolchain scripts/build-release.sh pins
+# (receipt_nightly_closure) and the run jobs install; the cross-check
+# test fails loudly on drift.
+NIGHTLY_TOOLCHAIN = "nightly-2026-05-20"
+
+
+def assert_slice_tools():
+    """The slice run needs the real nightly toolchain and bpf-linker.
+
+    Receipt tests pin the nightly cargo/rustc/sysroot/rust-src closure
+    plus CARGO_HOME/bin/bpf-linker through rustup; a minimal-only
+    toolchain fails them cryptically mid-run, so refuse here in seconds
+    with the requirement named.
+    """
+    probe = subprocess.run(
+        ["rustup", "which", "--toolchain", NIGHTLY_TOOLCHAIN, "cargo"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"},
+    )
+    if probe.returncode != 0:
+        raise NextestPartitionError(
+            f"slice runs need the {NIGHTLY_TOOLCHAIN} toolchain installed")
+    cargo_home = Path(os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")))
+    linker = cargo_home / "bin" / "bpf-linker"
+    if not (linker.is_file() and os.access(linker, os.X_OK)):
+        raise NextestPartitionError(
+            f"slice runs need an executable bpf-linker at {linker}")
 # (package, kind, target) triples the index expects but that hold no
 # tests on either side. Each entry must stay empty: a gained test
 # fails the ledger as stale, forcing the entry's removal. Today only
@@ -736,6 +763,7 @@ def place_prepared_sources(extracted):
 
 def run_shard(archive, spec, events_path):
     """Run slice K/N from the archive and prove it executed its listed set."""
+    assert_slice_tools()
     index, total = parse_partition(spec)
     toolchain = release_toolchain()
     list_extract = Path(tempfile.mkdtemp(prefix="nextest-list-"))

@@ -42,10 +42,14 @@ Fail-closed rules (a green run proves each, a miss is red):
   `different-shape`, `adopt`, `donor-def`) must not sit in test
   context, and test-only tokens (`test-caller`, `test-only`,
   `donor-test`, `test-name`) must not sit in production context,
-  where context is derived from the enclosing item (test modules,
-  `#[test]`/`#[cfg(test)]` items, test files and files included
-  only through test modules). A disposition swapped between a
-  production and a test site with identical line text is red.
+  where context is derived from the enclosing item under a closed
+  allowlist (see `_gate_kind`): an attribute line that is exactly
+  `#[cfg(test)]` on its own line above the item (or, for fns,
+  exactly `#[test]`), items inside a module proven that way, files
+  in a Cargo `tests` directory, and files included only through
+  proven test modules. Every other shape is production context, so
+  a disposition swapped between a production and a test site with
+  identical line text is red.
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
@@ -405,6 +409,49 @@ def self_test():
         if got != want_test:
             failures.append("canary: gate fake %s classified test=%s want %s"
                             % (what, got, want_test))
+    # Typed gate verdicts (exact equality on the allowlist record):
+    # cfg-test wins over test-attr, #[test] counts only where allowed,
+    # and a cfg mention carried in another attribute's string is None.
+    for fake_lines, idx, allow, want_kind in [
+            (["#[cfg(test)]", "fn g() {}"], 1, False, "cfg-test"),
+            (["#[test]", "fn g() {}"], 1, True, "test-attr"),
+            (["#[test]", "fn g() {}"], 1, False, None),
+            (["#[cfg(test)]", "#[test]", "fn g() {}"], 2, True, "cfg-test"),
+            (["#[doc = \"#[cfg(test)]\"]", "fn g() {}"], 1, True, None),
+            (["#[cfg(test)]", "#[cfg_attr(test, allow(x))]", "fn g() {}"],
+             2, True, None)]:
+        got_kind = _gate_kind(fake_lines, _strip_lines(fake_lines), idx, allow)
+        if got_kind != want_kind:
+            failures.append(
+                "canary: gate kind for %r classified %r want %r"
+                % (fake_lines, got_kind, want_kind))
+    # Exact module-candidate order (stem directory before sibling for
+    # file modules; sibling only for mod/lib/main roots).
+    for rel, name, want_cands in [
+            ("src/attach/inventory/activation.rs", "privileged_tests",
+             ("src/attach/inventory/activation/privileged_tests.rs",
+              "src/attach/inventory/activation/privileged_tests/mod.rs",
+              "src/attach/inventory/privileged_tests.rs",
+              "src/attach/inventory/privileged_tests/mod.rs")),
+            ("src/lib.rs", "foo", ("src/foo.rs", "src/foo/mod.rs")),
+            ("src/foo/mod.rs", "bar",
+             ("src/foo/bar.rs", "src/foo/bar/mod.rs")),
+            ("main.rs", "x", ("x.rs", "x/mod.rs"))]:
+        if _mod_candidates(rel, name) != want_cands:
+            failures.append(
+                "canary: mod candidates for %s mod %s wrong: %r"
+                % (rel, name, _mod_candidates(rel, name)))
+    # Exact #[path] extraction: only a stripped #[path line counts.
+    for fake_lines, want_path in [
+            (['#[path = "sub/thing.rs"]', "mod thing;"], "sub/thing.rs"),
+            (['#[doc = "x #[path = "evil.rs"]"]', "mod thing;"], None),
+            (["#[cfg(test)]", '#[path = "a/b.rs"]', "mod thing;"], "a/b.rs")]:
+        got_path = _path_attr_value(
+            fake_lines, _strip_lines(fake_lines), len(fake_lines) - 1)
+        if got_path != want_path:
+            failures.append(
+                "canary: path attr for %r classified %r want %r"
+                % (fake_lines, got_path, want_path))
     # A file included only at depth 2 through a #[cfg(test)] module is
     # test context regardless of declaration processing order.
     if not is_test_context(
@@ -763,26 +810,30 @@ def donor_def_violation(rel, lineno, lines):
 # --- prod/test context --------------------------------------------------------
 MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
-TEST_ATTR_RE = re.compile(r"#\[(?:[A-Za-z_][A-Za-z0-9_]*::)*test\s*\]")
+CFG_TEST_LINE = "#[cfg(test)]"
+TEST_LINE = "#[test]"
 
 
 def _in_regions(regions, lineno):
     return any(s <= lineno <= e for s, e in regions)
 
 
-def _attr_lines_above(lines, idx, span=64):
-    """Attribute lines directly above 0-indexed line `idx`. Blank and
-    comment/doc lines are skipped; the first code line stops the walk,
-    so an attribute can never be borrowed from a previous item. Doc
-    text is never collected: a `#[cfg(test)]` mention in prose is not
-    a gate."""
+def _attr_stack(lines, stripped, idx, span=64):
+    """(stripped, raw) attribute lines directly above 0-indexed line
+    `idx`, closest first. The walk runs on stripped lines (strings
+    and comments blanked), so cfg/path text carried inside another
+    attribute's string or a trailing comment is never collected;
+    blank/comment lines are skipped and the first code line stops
+    the walk, so an attribute can never be borrowed from a previous
+    item. Only lines strictly above the item count: a same-line
+    attribute prefix grants nothing."""
     out = []
     j = idx - 1
     while j >= 0 and idx - j <= span:
-        s = lines[j].strip()
+        s = stripped[j].strip()
         if s.startswith("#["):
-            out.append(s)
-        elif s == "" or s.startswith("//"):
+            out.append((s, lines[j].strip()))
+        elif s == "":
             pass
         else:
             break
@@ -790,176 +841,98 @@ def _attr_lines_above(lines, idx, span=64):
     return out
 
 
-def _cfg_tokens(expr):
-    """Tokens for a cfg expression body, or None if unparseable."""
-    tokens = []
-    i = 0
-    while i < len(expr):
-        ch = expr[i]
-        if ch.isspace():
-            i += 1
-        elif ch in "(),=":
-            tokens.append(ch)
-            i += 1
-        elif ch == '"':
-            j = i + 1
-            while j < len(expr) and expr[j] != '"':
-                j += 2 if expr[j] == "\\" else 1
-            if j >= len(expr):
-                return None
-            tokens.append(expr[i:j + 1])
-            i = j + 1
-        elif ch.isalpha() or ch == "_":
-            j = i
-            while j < len(expr) and (expr[j].isalnum() or expr[j] == "_"):
-                j += 1
-            tokens.append(expr[i:j])
-            i = j
-        else:
-            return None
-    return tokens
-
-
-def _eval_cfg(tokens, pos):
-    """Tri-state cfg value with `test` substituted False — the
-    production question: could this hold with test off? True/False are
-    definite, None is unknown (any other predicate). Raises ValueError
-    on malformed input. Returns (value, next_pos)."""
-    if pos >= len(tokens):
-        raise ValueError("eof")
-    tok = tokens[pos]
-    if tok in ("all", "any") and pos + 1 < len(tokens) and tokens[pos + 1] == "(":
-        vals = []
-        pos += 2
-        if pos < len(tokens) and tokens[pos] == ")":
-            return (True if tok == "all" else False), pos + 1
-        while True:
-            val, pos = _eval_cfg(tokens, pos)
-            vals.append(val)
-            if pos < len(tokens) and tokens[pos] == ",":
-                pos += 1
-                continue
-            break
-        if pos >= len(tokens) or tokens[pos] != ")":
-            raise ValueError("unclosed")
-        pos += 1
-        if tok == "all":
-            if any(v is False for v in vals):
-                return False, pos
-            return (True if all(v is True for v in vals) else None), pos
-        if any(v is True for v in vals):
-            return True, pos
-        return (False if all(v is False for v in vals) else None), pos
-    if tok == "not" and pos + 1 < len(tokens) and tokens[pos + 1] == "(":
-        val, pos = _eval_cfg(tokens, pos + 2)
-        if pos >= len(tokens) or tokens[pos] != ")":
-            raise ValueError("unclosed not")
-        return (None if val is None else not val), pos + 1
-    if tok[0].isalpha() or tok[0] == "_":
-        pos += 1
-        has_value = pos < len(tokens) and tokens[pos] == "="
-        if has_value:
-            pos += 1
-            if pos >= len(tokens):
-                raise ValueError("dangling =")
-            pos += 1  # the value token (string or word)
-        if tok == "test" and not has_value:
-            return False, pos
-        return None, pos
-    raise ValueError("bad token %r" % tok)
-
-
-def _cfg_inner(text, start):
-    """Balanced-paren body after the `#[cfg(` at `start`, or None when
-    the attribute is not closed on this text (e.g. multi-line)."""
-    depth = 1
-    in_str = False
-    i = start
-    while i < len(text):
-        ch = text[i]
-        if in_str:
-            if ch == "\\":
-                i += 1
-            elif ch == '"':
-                in_str = False
-        elif ch == '"':
-            in_str = True
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[start:i]
-        i += 1
+def _gate_kind(lines, stripped, idx, allow_test_attr):
+    """Allowlist verdict for the item at 0-indexed `idx`: "cfg-test"
+    when the attribute stack above it contains a line that is
+    exactly #[cfg(test)], else "test-attr" when `allow_test_attr`
+    and a line is exactly #[test], else None (production). Any other
+    cfg/cfg_attr line in the stack (compound, negated, vacuous,
+    comma, unparseable or contradictory predicates) vetoes the
+    grant: only the exact proven shapes count, everything else is
+    production, fail-closed."""
+    stack = [s for s, _raw in _attr_stack(lines, stripped, idx)]
+    if any(a.startswith(("#[cfg(", "#[cfg_attr("))
+           and a != CFG_TEST_LINE for a in stack):
+        return None
+    if CFG_TEST_LINE in stack:
+        return "cfg-test"
+    if allow_test_attr and TEST_LINE in stack:
+        return "test-attr"
     return None
 
 
-def _cfg_values(attr_text):
-    """Tri-state value (test substituted False) per `#[cfg(...)]` in
-    the text; unparseable forms are None (unknown => production)."""
-    vals = []
-    for m in re.finditer(r"#\[cfg\(", attr_text):
-        inner = _cfg_inner(attr_text, m.end())
-        if inner is None:
-            vals.append(None)
-            continue
-        tokens = _cfg_tokens(inner)
-        if tokens is None:
-            vals.append(None)
-            continue
-        try:
-            val, _pos = _eval_cfg(tokens, 0)
-        except ValueError:
-            vals.append(None)
-            continue
-        vals.append(val)
-    return vals
+def _is_test_gated(lines, stripped, idx, allow_test_attr=False):
+    return _gate_kind(lines, stripped, idx, allow_test_attr) is not None
 
 
-def _is_test_gated(lines, idx, code=None, item_at=0):
-    """True only when the item at 0-indexed `idx` provably compiles
-    only with `test` on: a #[test] attribute, or a stack of #[cfg]
-    attributes (above, or trailing the item on its own line) whose
-    conjunction cannot hold with test=False. Anything unproven —
-    negated or disjunctive cfg, doc mentions, unparseable forms — is
-    production (fail-closed)."""
-    attrs = _attr_lines_above(lines, idx)
-    if code is not None and item_at:
-        attrs = attrs + [code[:item_at]]
-    if any(TEST_ATTR_RE.search(a) for a in attrs):
-        return True
-    return any(v is False for a in attrs for v in _cfg_values(a))
+def _path_attr_value(lines, stripped, idx):
+    """The #[path = "..."] value above 0-indexed `idx`, or None. Only
+    a stripped line starting #[path counts, so path text inside a
+    doc string or comment never redirects resolution."""
+    for s, raw in _attr_stack(lines, stripped, idx):
+        if s.startswith("#[path"):
+            m = PATH_ATTR_RE.search(raw)
+            if m:
+                return m.group(1)
+    return None
+
+
+def _mod_candidates(rel, name):
+    """Rust module-file candidates for `mod name;` in `rel`, exact
+    order: for a file module (src/foo.rs) its stem directory first
+    (src/foo/name.rs), then the sibling directory; for mod.rs /
+    lib.rs / main.rs only the sibling directory. A same-named file
+    in both places resolves to the stem directory, never the
+    sibling."""
+    parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+    stem = rel.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+
+    def join(*parts):
+        return "/".join(p for p in parts if p)
+
+    sibling = (join(parent, name + ".rs"), join(parent, name, "mod.rs"))
+    if stem in ("mod", "lib", "main"):
+        return sibling
+    stemdir = join(parent, stem)
+    return (join(stemdir, name + ".rs"),
+            join(stemdir, name, "mod.rs")) + sibling
+
 
 
 def _local_test_regions(rel, lines, stripped=None):
-    """Test regions provable from this file alone: `mod tests` /
-    `#[cfg(test)]` modules, `#[test]`/`#[cfg(test)]` fns, and other
-    `#[cfg(test)]` items (struct/impl/...)."""
+    """Test regions provable from this file alone under the
+    allowlist: modules gated by an exact #[cfg(test)] line (their
+    bodies are regions; a module merely named `tests` is not), fns
+    gated by exactly #[cfg(test)] or #[test], and struct/impl/
+    enum/trait/union items gated by exactly #[cfg(test)]. Other
+    item kinds (use/const/static/type/fields) never open a region:
+    unparsed-by-the-model items are production."""
     if stripped is None:
         stripped = _strip_lines(lines)
     depth = _depths(stripped)
     regions = []
     for idx, code in enumerate(stripped):
         m = re.search(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code)
-        if m and (m.group(1) == "tests"
-                  or _is_test_gated(lines, idx, code, m.start())):
+        if m and _is_test_gated(lines, stripped, idx, False):
             regions.append(_span_from(stripped, depth, idx))
     for idx, code in enumerate(stripped):
         for m in FN_RE.finditer(code):
-            if _is_test_gated(lines, idx, code, m.start()):
+            if _is_test_gated(lines, stripped, idx, True):
                 regions.append(_span_from(stripped, depth, idx))
     for idx, code in enumerate(stripped):
         mm = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?"
                       r"(?:unsafe\s+)?(struct|impl|enum|trait|union)\b", code)
-        if mm and _is_test_gated(lines, idx, code, mm.start()):
+        if mm and _is_test_gated(lines, stripped, idx, False):
             regions.append(_span_from(stripped, depth, idx))
     return regions
 
 
 def _path_is_test_seed(rel):
-    parts = rel.split("/")
-    return (rel.startswith("tests/") or "tests" in parts
-            or parts[-1] == "tests.rs" or parts[-1].endswith("_tests.rs"))
+    """Cargo test-directory seed: a `tests` path component (crate
+    integration-test trees compile only as tests). Filename shapes
+    (tests.rs, *_tests.rs) are not seeds; they are test only via a
+    proven inclusion edge."""
+    return "tests" in rel.split("/")[:-1]
 
 
 def _close_test_files(all_files, decls, seeds):
@@ -1021,8 +994,11 @@ def _compute_test_context():
 
     def mod_decls(rel):
         """(target, fixed_test, parent_dependent) per `mod` declaration;
-        fixed_test = cfg(test) above or decl inside a local test region,
-        parent_dependent = target inherits the declaring file's context."""
+        fixed_test = an exact #[cfg(test)] line above the decl (the
+        allowlist, #[test] never counts for a decl) or the decl sits
+        inside a local test region; parent_dependent = target inherits
+        the declaring file's context. The target resolves via an exact
+        #[path] line when present, else Rust stem-directory order."""
         lines = all_lines[rel]
         stripped = stripped_all[rel]
         out = []
@@ -1030,25 +1006,17 @@ def _compute_test_context():
             m = MOD_DECL_RE.match(code)
             if not m:
                 continue
-            above = "\n".join(_attr_lines_above(lines, idx))
-            pm = PATH_ATTR_RE.search(above)
+            path_val = _path_attr_value(lines, stripped, idx)
             parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
-            if pm:
-                tgt = posix_norm(parent + "/" + pm.group(1)) if parent else pm.group(1)
+            if path_val is not None:
+                tgt = posix_norm(parent + "/" + path_val) if parent else path_val
             else:
-                stem = rel.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                subs = [] if stem in ("mod", "lib", "main") else [stem]
-                cands = [(parent + "/" + m.group(1) + ".rs") if parent else m.group(1) + ".rs",
-                         (parent + "/" + m.group(1) + "/mod.rs") if parent else m.group(1) + "/mod.rs"]
-                for sub in subs:
-                    base = (parent + "/" + sub) if parent else sub
-                    cands += [base + "/" + m.group(1) + ".rs",
-                              base + "/" + m.group(1) + "/mod.rs"]
-                tgt = next((c for c in cands if c in all_lines), cands[0])
-                tgt = posix_norm(tgt)
+                cands = _mod_candidates(rel, m.group(1))
+                tgt = posix_norm(
+                    next((c for c in cands if c in all_lines), cands[0]))
             if tgt not in all_lines:
                 continue
-            fixed = _is_test_gated(lines, idx, stripped[idx], m.start()) \
+            fixed = _is_test_gated(lines, stripped, idx, False) \
                 or _in_regions(regions[rel], idx + 1)
             out.append((tgt, fixed, not fixed))
         return out

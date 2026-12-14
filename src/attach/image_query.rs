@@ -1795,6 +1795,193 @@ fn selector_pidfd(raw: i32) -> Result<u32, ImageQueryRefusal> {
 }
 
 #[cfg(test)]
+mod wiring_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// The read-error attribution shared with the completed path:
+    /// echo-matching budget trips degrade per item; unreadable,
+    /// desynced, generic, unknown and clean completions stay
+    /// Stream. Counters never override a recorded cause.
+    #[test]
+    fn trip_refusal_for_decision_table() {
+        use ImageQueryRefusal::{Deadline, Stream};
+        let control = QueryControl {
+            generation: 3,
+            deadline_ns: 100,
+            visit_limit: 8,
+            count: 1,
+            ..Default::default()
+        };
+        let done = |failed: u64| QueryControl {
+            generation: 3,
+            deadline_ns: 100,
+            visit_limit: 8,
+            count: 1,
+            visits: 1,
+            emitted: 0,
+            failed,
+        };
+        assert_eq!(trip_refusal_for(None, &control), Stream);
+        assert_eq!(trip_refusal_for(Some(&done(2)), &control), Deadline);
+        assert_eq!(trip_refusal_for(Some(&done(3)), &control), Deadline);
+        assert_eq!(trip_refusal_for(Some(&done(1)), &control), Stream);
+        assert_eq!(trip_refusal_for(Some(&done(0)), &control), Stream);
+        assert_eq!(trip_refusal_for(Some(&done(99)), &control), Stream);
+        let mut stale = done(3);
+        stale.visit_limit = 9;
+        assert_eq!(trip_refusal_for(Some(&stale), &control), Stream);
+    }
+
+    struct Script {
+        log: RefCell<Vec<&'static str>>,
+    }
+    impl Script {
+        fn new() -> Self {
+            Self {
+                log: RefCell::new(Vec::new()),
+            }
+        }
+        fn note(&self, step: &'static str) {
+            self.log.borrow_mut().push(step);
+        }
+        fn order(&self) -> Vec<&'static str> {
+            self.log.borrow().clone()
+        }
+    }
+
+    /// The bracketed query behind `query_images_raised`: budget,
+    /// pre-audit, query, post-audit (even when the query refused),
+    /// budget; a pre-audit refusal runs nothing further; a
+    /// post-audit refusal wins over the query's own refusal; the
+    /// raised flag is the union of both audits.
+    #[test]
+    fn bracketed_query_order_errors_and_union() {
+        use ImageQueryRefusal::{Custody, Deadline, Stream};
+        type Batch = u32;
+        fn run(
+            script: &Script,
+            pre: Result<bool, ImageQueryRefusal>,
+            query: Result<Batch, ImageQueryRefusal>,
+            post: Result<bool, ImageQueryRefusal>,
+        ) -> Result<(Batch, bool), ImageQueryRefusal> {
+            bracketed_query(
+                script,
+                |s| {
+                    s.note("pre");
+                    pre
+                },
+                |s| {
+                    s.note("run");
+                    query
+                },
+                |s| {
+                    s.note("post");
+                    post
+                },
+                |s| {
+                    s.note("budget");
+                    Ok(())
+                },
+            )
+        }
+        for (pre_raised, post_raised) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let script = Script::new();
+            let (batch, raised) =
+                run(&script, Ok(pre_raised), Ok(7), Ok(post_raised)).unwrap();
+            assert_eq!(batch, 7);
+            assert_eq!(
+                raised,
+                pre_raised || post_raised,
+                "union of pre={pre_raised} post={post_raised}"
+            );
+            assert_eq!(
+                script.order(),
+                ["budget", "pre", "run", "post", "budget"],
+                "both audits and both budget checks run"
+            );
+        }
+        // Pre-audit refusal: nothing else runs.
+        let script = Script::new();
+        assert_eq!(
+            run(&script, Err(Stream), Ok(7), Ok(false)).err(),
+            Some(Stream)
+        );
+        assert_eq!(script.order(), ["budget", "pre"]);
+        // Query refusal: the post-audit still runs, then the
+        // query's refusal propagates.
+        let script = Script::new();
+        assert_eq!(
+            run(&script, Ok(false), Err(Deadline), Ok(true)).err(),
+            Some(Deadline)
+        );
+        assert_eq!(script.order(), ["budget", "pre", "run", "post"]);
+        // Post-audit refusal wins over the query's refusal.
+        let script = Script::new();
+        assert_eq!(
+            run(&script, Ok(false), Err(Deadline), Err(Custody)).err(),
+            Some(Custody)
+        );
+        assert_eq!(script.order(), ["budget", "pre", "run", "post"]);
+    }
+
+    /// The live scan source's query extraction: the session's
+    /// raised flag reaches the bracket unchanged, a foreign
+    /// domain refuses Stream, an empty batch refuses Unknown.
+    #[test]
+    fn live_query_image_passes_raised_through() {
+        use ImageQueryRefusal::{Stream, Unknown};
+        let domain = NativeDomainId::mint();
+        let batch = |domain: NativeDomainId, images: BTreeMap<u64, ImageIdentity>| {
+            ImageQueryBatch { domain, images }
+        };
+        let image = ImageIdentity {
+            task_cookie: 5,
+            exec_id: 9,
+        };
+        let one = || batch(domain, BTreeMap::from([(5, image)]));
+        assert_eq!(live_query_image(one(), true, Some(domain)), Ok((image, true)));
+        assert_eq!(
+            live_query_image(one(), false, Some(domain)),
+            Ok((image, false))
+        );
+        assert_eq!(
+            live_query_image(one(), true, Some(NativeDomainId::mint())),
+            Err(Stream),
+            "foreign domain refuses"
+        );
+        assert_eq!(
+            live_query_image(one(), true, None),
+            Err(Stream),
+            "missing domain refuses"
+        );
+        assert_eq!(
+            live_query_image(batch(domain, BTreeMap::new()), true, Some(domain)),
+            Err(Unknown),
+            "empty batch refuses"
+        );
+    }
+
+    /// The production deadline wrapper samples the real clock
+    /// under the real comparability verdict: on a comparable host
+    /// a live budget budgets at or after the sample.
+    #[test]
+    fn conservative_deadline_wrapper_budgets_live_clock() {
+        let future = Instant::now() + std::time::Duration::from_secs(60);
+        let before = super::super::monotonic_ns().unwrap_or(0);
+        let budgeted = conservative_deadline(future).unwrap();
+        assert!(budgeted >= before, "budget extends the sampled clock");
+        assert_eq!(
+            conservative_deadline(Instant::now()).err(),
+            Some(ImageQueryRefusal::Deadline),
+            "expired budget refuses"
+        );
+    }
+}
+
+#[cfg(test)]
 #[path = "image_query/absence_tests.rs"]
 mod absence_tests;
 #[cfg(test)]

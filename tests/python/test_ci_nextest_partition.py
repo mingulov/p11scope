@@ -522,6 +522,17 @@ class ConfigTests(unittest.TestCase):
         for banned in ("terminate-after", "default-filter", "default_filter"):
             self.assertNotIn(banned, text)
 
+    def test_the_fixture_lane_is_serial(self):
+        config = tomllib.loads((ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+        self.assertEqual(config["test-groups"]["fixture-serial"]["max-threads"], 1)
+        overrides = config["profile"]["default"]["overrides"]
+        serial = [entry for entry in overrides
+                  if entry.get("test-group") == "fixture-serial"]
+        self.assertEqual(len(serial), 1, overrides)
+        for name in ("fixture_provider", "stub_pool_first_mint",
+                     "multi_wrapper_oracle"):
+            self.assertIn(f"binary(={name})", serial[0]["filter"])
+
 
 FAKE_RUN_METADATA = {
     "workspace_members": ["p11scope 0.0.0 (path+file:///fake)"],

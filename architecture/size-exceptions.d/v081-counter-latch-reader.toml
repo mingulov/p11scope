@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/metrics/counter_reader.rs"
+max_lines = 8104
+reason = "Urgent 0.8.1 counter-loss lane (v081-urgent-counter-latch): the loss-aware growth harness, RV-pool live cells and per-item loss tests had to land with the fix, not after a split."
+planned_fix = "The next counter split lane moves the growth-harness tests (NativeGrowthRun loss sampling, RV drivers) into a counter_reader loss-tests child; then this row is deleted."
+single_item = "NOT a single item: transitional tests growth; split out the loss-aware growth harness and RV live cells (lane v081-urgent-counter-latch)"

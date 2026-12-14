@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/metrics/counter_projection.rs"
+max_lines = 3138
+reason = "Urgent 0.8.1 counter-loss lane (v081-urgent-counter-latch): the rv_lower_bound/attempted_kernel render contract and its twins had to land with the fix, not after a split."
+planned_fix = "The next counter split lane moves the counter render twins into a counter_projection render-tests child; then this row is deleted."
+single_item = "NOT a single item: transitional render-test growth; split out the counter render twins (lane v081-urgent-counter-latch)"

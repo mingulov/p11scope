@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/metrics/counter_collector.rs"
+max_lines = 2100
+reason = "Urgent 0.8.1 counter-loss lane (v081-urgent-counter-latch): the per-item loss-advance tests had to land with the collector gate removal, not after a split."
+planned_fix = "The next counter split lane moves the loss-cell collector tests into a counter_collector loss-tests child; then this row is deleted."
+single_item = "NOT a single item: transitional loss-test growth; split out the loss-cell collector tests (lane v081-urgent-counter-latch)"

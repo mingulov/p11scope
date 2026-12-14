@@ -398,8 +398,8 @@ pub fn inspect_file_with_reader_exporting(
 /// authoritative. Files past the retention are proven from their
 /// leading prefix with an unavailable identity (a prefix digest is
 /// not the file's identity); under `exports_authoritative == true`
-/// a miss is certain and every found export resolves through a
-/// present hash form, while under `false` both are unproven, never
+/// a miss is certain and every found export resolves through the
+/// loader's hash table, while under `false` both are unproven, never
 /// a negative or a positive. The authoritative flag folds the
 /// exports witness fault in: a faulted walk is partial even over
 /// whole bytes.
@@ -408,6 +408,15 @@ pub fn inspect_file_with_reader_exporting(
 pub struct BoundedInspection {
     pub inspected: InspectedObject,
     pub exports_authoritative: bool,
+    /// The section/dynamic extent proof held: same starts, loader
+    /// ranges inside the section spans, the loader-chosen hash
+    /// count equal to the section's.
+    pub agree: bool,
+    /// Every found export resolved through the loader's hash table
+    /// (vacuous when nothing was found).
+    pub resolved: bool,
+    /// A wanted name matched a symbol outside the export whitelist.
+    pub uncovered: bool,
     pub file_len: u64,
     /// The read reached past the retention although the pre-read
     /// length was within it: the file grew during the read, so the
@@ -453,9 +462,29 @@ impl BoundedInspection {
                 file_len = self.file_len,
             )
         } else {
-            "whole bytes retained but no dynamic symbol table found in them; \
-             segment-side exports are unproven"
-                .to_string()
+            // Whole bytes, no fault, no growth, unproven: name the
+            // first failing conjunct in proof order. A found export
+            // or an uncovered match proves a table is present, so a
+            // bare miss without either keeps the historical no-table
+            // text; a disagreement with either names the split
+            // views. The final else is unreachable (authority false
+            // with every conjunct true cannot happen) and keeps the
+            // historical text as the fallthrough.
+            let table_seen = !self.inspected.exports.is_empty() || self.uncovered;
+            if !self.agree && table_seen {
+                "whole bytes retained but the section and dynamic-segment views disagree; exports are unproven"
+                    .to_string()
+            } else if self.agree && self.uncovered {
+                "whole bytes retained but a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+                    .to_string()
+            } else if self.agree && !self.resolved {
+                "whole bytes retained but a found export is not loader-resolvable through the loader's hash table; exports are unproven"
+                    .to_string()
+            } else {
+                "whole bytes retained but no dynamic symbol table found in them; \
+                 segment-side exports are unproven"
+                    .to_string()
+            }
         };
         match &self.scattered_attempt {
             Some(attempt) => Some(format!("{base}; scattered proof unproven: {attempt}")),
@@ -473,13 +502,28 @@ impl BoundedInspection {
 
     /// The gap of an unproven scattered result: a faulted witness
     /// (a span truncated at its cap, or an unreadable name), else
-    /// the section and dynamic-segment views disagreeing, so the
-    /// section-driven miss cannot clear as a negative.
+    /// the first failing proof conjunct in order — disagreement,
+    /// an uncovered wanted match, an unresolving found export. The
+    /// final else keeps the historical disagreement text: the
+    /// ranged authority folds truncation and shape conjuncts beyond
+    /// these bits, so an unforeseen shape keeps today's wording.
     fn scattered_gap(&self) -> String {
         let file_len = self.file_len;
         if self.inspected.witness_fault {
             format!(
                 "scattered proof only: the exports witness is incomplete for {file_len} bytes; exports past the fetched ranges are unproven"
+            )
+        } else if !self.agree {
+            format!(
+                "scattered proof only: the section and dynamic-segment views disagree for {file_len} bytes; exports are unproven"
+            )
+        } else if self.uncovered {
+            format!(
+                "scattered proof only: a wanted name matches a symbol outside the export whitelist for {file_len} bytes; the miss is unproven"
+            )
+        } else if !self.resolved {
+            format!(
+                "scattered proof only: a found export is not loader-resolvable through the loader's hash table for {file_len} bytes; exports are unproven"
             )
         } else {
             format!(
@@ -564,16 +608,20 @@ pub fn inspect_file_with_reader_bounded(
             let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
             // Authority is extent plus resolution plus coverage: the
             // section must cover the runtime extent (a miss is
-            // certain), every found name must resolve through a
-            // present hash form (a positive is loader-resolvable,
+            // certain), every found name must resolve through the
+            // loader's hash table (a positive is loader-resolvable,
             // never a blind-table false positive), and no wanted
             // name may sit present-but-uncovered (its miss doubts).
-            // Both halves share one per-open hash-work account.
+            // Both halves share one per-open hash-work account; the
+            // named conjuncts below feed the gap reason.
             let mut hash_budget = HashWorkBudget::per_open();
-            let exports_authoritative = exports_proof_within_prefix(&data, &mut hash_budget)
+            let agree = exports_proof_within_prefix(&data, &mut hash_budget);
+            let uncovered = walk.uncovered;
+            let resolved = agree
                 && !walk.witness_fault
-                && !walk.uncovered
+                && !uncovered
                 && found_exports_resolve_within_prefix(&data, &found, &mut hash_budget);
+            let exports_authoritative = agree && !walk.witness_fault && !uncovered && resolved;
             let retained = data.len() as u64;
             let identity = if complete {
                 let sha256 = hex(&digest.expect("a complete read streams its digest"));
@@ -607,6 +655,9 @@ pub fn inspect_file_with_reader_bounded(
                     function_starts: function_starts_in_object(&object)?,
                 },
                 exports_authoritative,
+                agree,
+                resolved,
+                uncovered,
                 file_len,
                 grew,
                 scattered: false,
@@ -657,8 +708,8 @@ pub fn inspect_file_with_reader_bounded(
 /// instead of mixing generations. The
 /// exports-authority rule mirrors the prefix proof exactly: the
 /// section must cover the hash-established runtime extent (a miss
-/// is certain), and every found export must resolve through a
-/// present hash form (a positive is loader-resolvable) — a blind
+/// is certain), and every found export must resolve through the
+/// loader's hash table (a positive is loader-resolvable) — a blind
 /// hash over live section bytes doubts, never an authoritative
 /// positive. Identity stays unavailable — ranges prove exports, not
 /// the file's bytes — and function starts report empty (unproven
@@ -686,11 +737,11 @@ pub fn inspect_scattered_with_reader(
     }
     // Authority is extent plus resolution plus coverage, exactly
     // like the prefix proof: the section must cover the runtime
-    // extent, every found name must resolve through a present hash
-    // form, and no wanted name may sit present-but-uncovered.
+    // extent, every found name must resolve through the loader's
+    // hash table, and no wanted name may sit present-but-uncovered.
+    let uncovered = walk.uncovered;
     let exports_authoritative =
-        ranged_exports_authoritative(&ranged, agree, walk.witness_fault, walk.uncovered)
-            && resolved;
+        ranged_exports_authoritative(&ranged, agree, walk.witness_fault, uncovered) && resolved;
     let note = format!(
         "scattered proof: exports proven from ranged reads past the {MAX_BOUNDED_PROOF_BYTES}-byte retention; identity and function starts unproven"
     );
@@ -711,6 +762,9 @@ pub fn inspect_scattered_with_reader(
             function_starts: Vec::new(),
         },
         exports_authoritative,
+        agree,
+        resolved,
+        uncovered,
         file_len,
         grew: false,
         scattered: true,

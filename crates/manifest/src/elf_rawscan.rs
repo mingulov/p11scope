@@ -312,7 +312,7 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
         let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
         if !found_exports_resolve_within_prefix(data, &found, &mut hash_budget) {
             return Err(
-                "raw-scan facts unproven: a found export is not loader-resolvable through any present hash form; exports are unproven"
+                "raw-scan facts unproven: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
                     .to_string(),
             );
         }

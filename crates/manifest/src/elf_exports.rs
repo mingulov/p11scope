@@ -458,7 +458,7 @@ fn export_facts_from_bytes(
     let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
     if !found_exports_resolve_within_prefix(data, &found, &mut hash_budget) {
         return Err(
-            "export facts unproven: a found export is not loader-resolvable through any present hash form; exports are unproven"
+            "export facts unproven: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
                 .to_string(),
         );
     }
@@ -552,7 +552,7 @@ fn export_facts_scattered(
             .to_string());
     }
     if !resolved {
-        return Err("scattered proof only: a found export is not loader-resolvable through any present hash form; exports are unproven"
+        return Err("scattered proof only: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
             .to_string());
     }
     if walk.uncovered {
@@ -618,7 +618,7 @@ pub fn exports_matching(
 /// [`exports_matching`] that retains at most [`MAX_BOUNDED_PROOF_BYTES`].
 /// Returns the matches plus whether the answer is authoritative: under
 /// `false` a miss is unproven, never a negative, and a found match
-/// is unproven until it resolves through a present hash form. A
+/// is unproven until it resolves through the loader's hash table. A
 /// witness fault in the walk (unreadable names, dropped whitelist
 /// symbols) or a present-but-uncovered wanted name clears the bit
 /// exactly as the inspection API does; a duplicate flood refuses
@@ -685,7 +685,22 @@ fn needed_libraries_scattered(file: &std::fs::File) -> Result<Vec<String>, Strin
 
 fn needed_libraries_from_bytes(data: &[u8]) -> Result<Vec<String>, String> {
     let (object, _, _) = classified_validated_object(data)?;
-    needed_libraries_in_object(&object)
+    // The walk first: structural bounds (entry floods, over-long
+    // names, runaway totals) refuse with their specific caps before
+    // any view comparison — hostile tables trip those first.
+    let names = needed_libraries_in_object(&object)?;
+    // Then the agreement gate (ruling A, Devin 5): the walk resolves
+    // through the section view, so the section and dynamic-segment
+    // views must agree before the names return — a split view names
+    // a section decoy the loader never reads. Static files agree
+    // vacuously and return empty, exactly as before.
+    if !exports_proof_within_prefix(data, &mut HashWorkBudget::per_open()) {
+        return Err(
+            "the section and dynamic-segment views disagree; needed libraries are unproven"
+                .to_string(),
+        );
+    }
+    Ok(names)
 }
 
 pub(crate) fn needed_libraries_in_object(object: &object::File<'_>) -> Result<Vec<String>, String> {

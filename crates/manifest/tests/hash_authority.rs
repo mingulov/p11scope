@@ -6,7 +6,7 @@
 use object::elf;
 use p11scope_manifest::elf::{read_export_facts, read_raw_scan_facts_bounded};
 use p11scope_manifest::identity::{
-    inspect_file_with_reader_bounded, inspect_scattered_with_reader,
+    ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1221,9 +1221,9 @@ fn write_gnu_zero_chain(dir: &Path) -> PathBuf {
     const DYN_OFF: u64 = 0x2000;
     const DYN_LEN: u64 = 96;
     const SH_OFF: u64 = 0x2100;
-    const SYM_OFF: u64 = 0x2200;
-    const STR_OFF: u64 = 0x2300;
-    const GNU_OFF: u64 = 0x2400;
+    const SYM_OFF: u64 = 0x2300;
+    const STR_OFF: u64 = 0x2400;
+    const GNU_OFF: u64 = 0x2500;
     const CHAIN_WORDS: u64 = (1 << 20) + 64;
     const GNU_LEN: u64 = 16 + 8 + 4 + CHAIN_WORDS * 4;
     let va = |off: u64| VBASE + off;
@@ -1379,5 +1379,109 @@ fn gnu_zero_chain_sparse_scattered_proof_is_batched_and_unproven() {
         "the chain walk is batched: {} calls ({} 4-byte)",
         calls.get(),
         four_byte.get()
+    );
+}
+
+/// Spark F3 / savant 4 (fix4 S4): a contiguous proof whose views
+/// agree but whose found export does not resolve must name the
+/// resolution failure — not "no dynamic symbol table", when the
+/// table is present and agreed.
+#[test]
+fn blind_hash_contiguous_gap_names_the_unresolved_export() {
+    let d = tmp("elf-gap-blind-contiguous");
+    let path = gnu_blind_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "the section walk still finds the name"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the blind chosen table doubts"
+    );
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.contains("not loader-resolvable"),
+        "the gap names the failing conjunct: {reason}"
+    );
+    assert_eq!(
+        bounded.gap_reason(),
+        Some(ProofGapReason::Refused),
+        "a contiguous doubt files a refused gap: {reason}"
+    );
+}
+
+/// Spark F3 / savant 4 (fix4 S4), scattered path: agreeing views
+/// with an unresolving found export must not report a view
+/// disagreement.
+#[test]
+fn blind_hash_scattered_gap_names_the_unresolved_export() {
+    let d = tmp("elf-gap-blind-scattered");
+    let path = gnu_blind_decoy(&d);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(129 * 1024 * 1024).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
+            .unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "the ranged walk still finds the name"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the blind chosen table doubts"
+    );
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.starts_with("scattered proof only:"),
+        "the scattered prefix stands for classification: {reason}"
+    );
+    assert!(
+        reason.contains("not loader-resolvable"),
+        "the gap names the failing conjunct: {reason}"
+    );
+    assert_eq!(
+        bounded.gap_reason(),
+        Some(ProofGapReason::ScatteredDoubt),
+        "a scattered doubt files a scattered gap: {reason}"
+    );
+}
+
+/// S4 reason ladder: a present-but-uncovered name (agreeing views,
+/// nothing found) must name the whitelist — not "no dynamic symbol
+/// table", when the table is present and agreed.
+#[test]
+fn uncovered_contiguous_gap_names_the_whitelist() {
+    let d = tmp("elf-gap-uncovered");
+    let provider = cc_so_with(
+        &d,
+        "provider",
+        "__thread unsigned long C_GetFunctionList;\n",
+        &[],
+    );
+    let file = std::fs::File::open(&provider).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert!(
+        bounded.inspected.exports.is_empty(),
+        "a TLS symbol is not counted as an export"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "an uncovered present name doubts"
+    );
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.contains("outside the export whitelist"),
+        "the gap names the failing conjunct: {reason}"
     );
 }

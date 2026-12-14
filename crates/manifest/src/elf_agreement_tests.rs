@@ -356,10 +356,11 @@ fn agreement_doubts_a_first_run_only_section_over_multibucket_gnu_hash() {
 }
 
 #[test]
-fn agreement_requires_every_present_hash_form_to_fit() {
-    // Loaders may resolve through either table, so a small valid
-    // SysV table never bounds a larger GNU table: the extent is
-    // the largest proven one, and any invalid form doubts.
+fn agreement_requires_the_chosen_count_to_match() {
+    // The loader reads GNU when its tag is present (fix4 ruling A):
+    // the agreed count is the chosen table's alone. Three symbols
+    // fit the valid SysV table yet doubt against the GNU count of
+    // six, and the unchosen SysV count never bounds or clears.
     let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),

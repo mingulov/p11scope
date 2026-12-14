@@ -341,13 +341,19 @@ impl ElfSnapshot {
     /// capped read takes `cap + 1`, so complete files snapshot whole
     /// and files past the retention (statically huge or grown
     /// mid-read) snapshot from the held prefix. Returns the snapshot
-    /// plus whether its exports answers are authoritative (see
+    /// plus the EXTENT proof only (see
     /// [`exports_proof_within_prefix`]): a miss under `false` is
-    /// unproven, never a negative, while found exports stay sound
-    /// positives from real bytes. Whole bytes still run the
-    /// verifier: a complete file without a section table (or without
-    /// `SHT_DYNSYM` under a `PT_DYNAMIC`) proves no negative either.
-    /// Refusals (non-ELF, over-cap tables, read failures) carry their
+    /// unproven, never a negative, but found exports are NOT sound
+    /// positives yet — a blind hash table fits any extent while
+    /// resolving nothing, so each found name must additionally
+    /// resolve (see [`crate::elf::found_names_resolve`]). Callers
+    /// needing an exports verdict use
+    /// [`crate::elf_exports::exports_matching_bounded`], which adds
+    /// the resolution conjunct; this bit alone never clears a
+    /// positive. Whole bytes still run the verifier: a complete
+    /// file without a section table (or without `SHT_DYNSYM` under
+    /// a `PT_DYNAMIC`) proves no negative either. Refusals
+    /// (non-ELF, over-cap tables, read failures) carry their
     /// named reasons. Never a mapping.
     pub fn read_bounded(file: &std::fs::File) -> Result<(Self, bool), String> {
         use crate::identity::CappedRead;

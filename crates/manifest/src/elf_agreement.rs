@@ -29,10 +29,10 @@ use object::elf;
 /// `DT_STRSZ` present, both addresses must translate inside a load,
 /// both starts must equal the section starts exactly, the loader's
 /// string range must fit the section strings, the symbol stride must
-/// match the class, and every present hash table must validate with
-/// its runtime extent (SysV reachable-maximum, GNU highest-bucket
-/// chain end) fitting the section symbols — loaders may resolve
-/// through either table, so one form never bounds the other.
+/// match the class, and the ONE hash table the loader reads (GNU
+/// when its tag is present, else SysV) must validate with a count
+/// equal to the section's symbol count — the unchosen table is
+/// never consulted, valid or not.
 /// An empty or truncated section table over a live runtime table —
 /// the decoy shape — therefore doubts instead of clearing. No
 /// allocation scales with file content: the entry scan and the chain
@@ -252,9 +252,9 @@ pub(crate) struct SymbolViews<'a> {
     pub dynstr: &'a [u8],
 }
 
-/// Whether every found export name resolves through at least one
-/// present hash form: the positive half of
-/// [`dynamic_symbol_views_agree`]. Agreement proves the section
+/// Whether every found export name resolves through the loader's
+/// hash table (GNU when its tag is present, else SysV): the
+/// positive half of [`dynamic_symbol_views_agree`]. Agreement proves the section
 /// covers the runtime extent (a miss is a certain negative); this
 /// proves each found name is loader-resolvable (a positive is a
 /// certain positive). A structurally valid but blind hash — zeroed

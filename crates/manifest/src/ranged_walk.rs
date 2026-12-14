@@ -370,8 +370,8 @@ pub(crate) fn ranged_dynamic_agreement(
 /// Found-name resolution over fetched ranges: the same
 /// [`found_names_resolve`] the contiguous path runs, with hash
 /// bytes read at their offsets and the fetched symbol bytes for
-/// name compares. Every found export must resolve through a
-/// present hash form, else the positive is unproven.
+/// name compares. Every found export must resolve through the
+/// loader's hash table, else the positive is unproven.
 pub(crate) fn ranged_found_exports_resolve(
     ranged: &RangedElf,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,

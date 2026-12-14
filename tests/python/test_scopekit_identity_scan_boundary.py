@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Scan boundary of the scopekit-identity caller inventory.
+
+`check-callers.py` must inventory every workspace tree including
+sibling `crates/shared/<crate>` crates; only its own crate directory
+is excluded from self-inventory. A duplicate device conversion
+landing in a sibling crate must be a missing-row failure, never a
+blind spot (the pre-fix3 `startswith("crates/shared/")` exclusion
+ignored it with exit 0).
+"""
+import contextlib
+import importlib.util
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = (
+    ROOT / "crates/shared/scopekit-identity/scripts/check-callers.py"
+)
+
+DUPLICATE_SNIPPET = (
+    "pub fn duplicate_kernel_decode(dev: u64) -> (u64, u64) {\n"
+    "    ((dev >> 20) & 0xfff, dev & 0xfffff)\n"
+    "}\n"
+)
+
+MINIMAL_CALLERS = """# Minimal inventory: no rows, so any record is a missing row.
+## Site inventory
+
+| site | symbol | kind | target | disposition | notes |
+|---|---|---|---|---|---|
+
+## Test blankets
+
+| glob | disposition | notes |
+|---|---|---|
+"""
+
+MINIMAL_MIRRORS = 'schema = 1\ncrate = "scopekit-identity"\nmirrors = []\n'
+MINIMAL_FRAGMENTS = 'schema = 1\ncrate = "scopekit-identity"\nfragments = []\n'
+
+
+def checker_module():
+    spec = importlib.util.spec_from_file_location("identity_check_callers", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def fixture_root(base, sibling=None):
+    """Minimal tree: own-crate inventory shell plus one planted file."""
+    lane = base / "crates/shared/scopekit-identity"
+    (lane / "src").mkdir(parents=True)
+    (lane / "CALLERS.md").write_text(MINIMAL_CALLERS)
+    (lane / "MIRRORS.toml").write_text(MINIMAL_MIRRORS)
+    (lane / "MIRRORS.fragments.toml").write_text(MINIMAL_FRAGMENTS)
+    (lane / "src/lib.rs").write_text("")
+    (base / "src").mkdir(exist_ok=True)
+    (base / "tests").mkdir(exist_ok=True)
+    if sibling is not None:
+        name, rel, text = sibling
+        target = base / "crates/shared" / name / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    return base
+
+
+class ScanBoundaryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cc = checker_module()
+
+    def test_include_exclude_predicate(self):
+        cc = self.cc
+        self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity/src/dev.rs"))
+        self.assertFalse(cc.is_scanned_path("crates/shared/scopekit-identity/tests/x.rs"))
+        self.assertTrue(cc.is_scanned_path("crates/shared/scopekit-procfs/src/maps.rs"))
+        self.assertTrue(cc.is_scanned_path("crates/shared/other/src/y.rs"))
+        self.assertTrue(cc.is_scanned_path("src/discovery/identity.rs"))
+        self.assertTrue(cc.is_scanned_path("crates/manifest/src/maps.rs"))
+        self.assertTrue(cc.is_scanned_path("tests/identity_guards.rs"))
+
+    def test_planted_sibling_conversion_is_red(self):
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", DUPLICATE_SNIPPET),
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:2 "
+                "(duplicate_kernel_decode, kdev-decode-arith)",
+                stderr.getvalue(),
+            )
+            self.assertIn("shared crates scanned: scopekit-procfs", stdout.getvalue())
+
+    def test_empty_tree_stays_green(self):
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(Path(work))
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 0, stdout.getvalue() + stderr.getvalue())
+            self.assertIn("shared crates scanned: (none)", stdout.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

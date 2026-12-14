@@ -310,13 +310,17 @@ def enclosing_fn(blanked_lines, depths, line):
     return "<top>"
 
 
+def is_scanned_path(rel):
+    """Whether `rel` is inventoried: everything except this crate's own
+    directory. Sibling `crates/shared/<crate>` trees are scanned, so a
+    duplicate conversion owner there is a record, never a blind spot."""
+    return not (rel == LANE_DIR or rel.startswith(LANE_DIR + "/"))
+
+
 def iter_rs_files(root):
     """(files, shared_crates): `.rs` files under src/crates/tests plus
     the sibling shared crates actually encountered (derived from the
-    walk, never a hand list). Only this crate (`LANE_DIR`) is excluded
-    from self-inventory; every sibling `crates/shared/<crate>` tree is
-    scanned, so a duplicate conversion owner there is a record, never
-    a blind spot."""
+    walk, never a hand list)."""
     out = []
     shared = set()
     prefix = "crates/shared/"
@@ -328,7 +332,7 @@ def iter_rs_files(root):
                 if not name.endswith(".rs"):
                     continue
                 rel = os.path.relpath(os.path.join(dirpath, name), root)
-                if rel == LANE_DIR or rel.startswith(LANE_DIR + "/"):
+                if not is_scanned_path(rel):
                     continue
                 if rel.startswith(prefix):
                     rest = rel[len(prefix):]

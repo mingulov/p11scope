@@ -782,21 +782,22 @@ fn no_new_production_makedev_bridge() {
 }
 
 /// The allowlist verdict accepts exactly the reviewed entries.
-/// Hits arrive deliberately unsorted: the verdict sorts both sides,
-/// so removing either sort reds here.
+/// Hits arrive deliberately unsorted relative to the sorted tuple
+/// order (`src/...` before `crates/...`): the verdict sorts both
+/// sides, so removing either sort reds here.
 #[test]
 fn makedev_allowlist_accepts_exact_entries() {
     let hits = [
         (
-            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
-            "to_stat".to_string(),
-            146,
-            0,
-        ),
-        (
             "src/discovery/identity.rs".to_string(),
             "key_is_identity".to_string(),
             1603,
+            0,
+        ),
+        (
+            "crates/shared/scopekit-identity/src/dev.rs".to_string(),
+            "to_stat".to_string(),
+            146,
             0,
         ),
     ];

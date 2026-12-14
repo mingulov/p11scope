@@ -31,7 +31,7 @@ use crate::elf::{
     function_starts_in_object, read_table_bounds_with, validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
-use crate::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS;
+use crate::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
 #[cfg(feature = "identify")]
 use crate::maps::{Device, ObjectKey};
 #[cfg(feature = "identify")]
@@ -780,6 +780,49 @@ pub(crate) fn read_object_bytes_capped_with_digest(
     read_object_bytes_capped_inner(file, reader, cap, true)
 }
 
+/// The size/timestamp pin bracketing a capped read: length plus
+/// mtime/ctime with nanoseconds.
+#[cfg(feature = "identify")]
+fn read_pin(metadata: &std::fs::Metadata) -> (u64, i64, i64, i64, i64) {
+    use std::os::unix::fs::MetadataExt as _;
+    (
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
+    )
+}
+
+/// Whether the retained over-cap head still matches the settled
+/// file: re-reads the head through the caller's reader and compares
+/// chunk by chunk (one megabyte of scratch, never a second full
+/// retention), then re-pins — a file that moves again under the
+/// re-read is torn, never intact. Only a proven-intact head keeps
+/// its prefix proof; anything else fails closed to torn.
+#[cfg(feature = "identify")]
+fn overcap_head_intact(
+    file: &std::fs::File,
+    reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    head: &[u8],
+    pin_now: (u64, i64, i64, i64, i64),
+) -> Result<bool, String> {
+    let mut slot = vec![0u8; 1024 * 1024];
+    for (index, chunk) in head.chunks(1024 * 1024).enumerate() {
+        let at = (index as u64).saturating_mul(1024 * 1024);
+        let (moved, error) = loop_read_capped_at(&mut slot[..chunk.len()], at, |window, at| {
+            reader(file, window, at)
+        });
+        if error.is_some() || moved != chunk.len() || &slot[..chunk.len()] != chunk {
+            return Ok(false);
+        }
+    }
+    let again = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?;
+    Ok(read_pin(&again) == pin_now)
+}
+
 #[cfg(feature = "identify")]
 fn read_object_bytes_capped_inner(
     file: &std::fs::File,
@@ -787,7 +830,6 @@ fn read_object_bytes_capped_inner(
     cap: u64,
     want_digest: bool,
 ) -> Result<CappedRead, String> {
-    use std::os::unix::fs::MetadataExt as _;
     // A capped read needs a real cap: u64::MAX would disable
     // over-cap detection, so refuse it loudly rather than read
     // unbounded.
@@ -798,13 +840,7 @@ fn read_object_bytes_capped_inner(
     if !before.file_type().is_file() {
         return Err("not a regular file".into());
     }
-    let pin = (
-        before.len(),
-        before.mtime(),
-        before.mtime_nsec(),
-        before.ctime(),
-        before.ctime_nsec(),
-    );
+    let pin = read_pin(&before);
     let mut interrupted = 0u32;
     let cap_len = usize::try_from(cap).unwrap_or(usize::MAX);
     let mut digest = want_digest.then(Sha256::new);
@@ -813,6 +849,19 @@ fn read_object_bytes_capped_inner(
         let done = data.len();
         if done > cap_len {
             data.truncate(cap_len);
+            // The closing pin runs before an over-cap return too: a
+            // prefix retained before a mid-read rewrite is torn proof
+            // input, never a prefix to parse. Growth that leaves the
+            // retained head intact still proves — but only after the
+            // head re-validates against the settled file, never on
+            // the pin mismatch alone.
+            let after = file
+                .metadata()
+                .map_err(|error| format!("metadata failed: {error}"))?;
+            let pin_now = read_pin(&after);
+            if pin_now != pin && !overcap_head_intact(file, &mut reader, &data, pin_now)? {
+                return Err("file changed during read; whole-file identity unproven".into());
+            }
             return Ok(CappedRead::OverCap { prefix: data });
         }
         let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
@@ -847,14 +896,7 @@ fn read_object_bytes_capped_inner(
     let after = file
         .metadata()
         .map_err(|error| format!("metadata failed: {error}"))?;
-    if (
-        after.len(),
-        after.mtime(),
-        after.mtime_nsec(),
-        after.ctime(),
-        after.ctime_nsec(),
-    ) != pin
-    {
+    if read_pin(&after) != pin {
         return Err("file changed during read; whole-file identity unproven".into());
     }
     Ok(CappedRead::Complete {

@@ -895,6 +895,15 @@ name = "scopekit-credit"
 version = "0.0.0"
 
 [[package]]
+name = "scopekit-heldfile"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "p11scope-manifest",
+ "sha2",
+]
+
+[[package]]
 name = "scopekit-hostenv"
 version = "0.0.0"
 dependencies = [

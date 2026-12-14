@@ -658,19 +658,18 @@ fn read_raw_scan_facts_bounded_with_reader_budget(
     if wanted.is_empty() {
         if let Ok(ranged) =
             crate::ranged::fetch_ranged_elf(file, |file, bytes, offset| reader(file, bytes, offset))
+            && crate::ranged::ranged_complete_for_raw_scan(&ranged)
         {
-            if crate::ranged::ranged_complete_for_raw_scan(&ranged) {
-                let proof = crate::ranged::RangedProof {
-                    ranged,
-                    walk: crate::elf::ExportWalk::default(),
-                    agree: true,
-                    resolved: true,
-                    hash_bytes: 0,
-                    hash_steps: 0,
-                    hash_exhausted: false,
-                };
-                return raw_scan_facts_from_ranged(&proof, wanted);
-            }
+            let proof = crate::ranged::RangedProof {
+                ranged,
+                walk: crate::elf::ExportWalk::default(),
+                agree: true,
+                resolved: true,
+                hash_bytes: 0,
+                hash_steps: 0,
+                hash_exhausted: false,
+            };
+            return raw_scan_facts_from_ranged(&proof, wanted);
         }
     } else if let Ok(proof) = crate::ranged::fetch_ranged_elf_with_proof_budget(
         file,

@@ -138,11 +138,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
             // (the same spend is inside the facts), so each arm
             // charges exactly once.
             let (result, hash_bytes, hash_steps) =
-                p11scope_manifest::elf::read_raw_scan_facts_bounded_metered(
-                    file,
-                    wanted,
-                    u64::MAX,
-                );
+                p11scope_manifest::elf::read_raw_scan_facts_bounded_metered(file, wanted, u64::MAX);
             let facts = match result {
                 Ok(facts) => facts,
                 Err(reason) => {

@@ -414,12 +414,19 @@ impl Retirements {
 
     /// A Multi rebuild has no new pin store: its surviving targets share the
     /// exact retained opened file. Arc custody plus unchanged metadata proves
-    /// this special case; a proc-fd path comparison alone would not.
+    /// this special case; a proc-fd path comparison alone would not. A twin
+    /// ledgered under different custody matches no survivor by lease, so
+    /// unmatched points are also fed to publish when their physical evidence
+    /// against a custody-matched survivor is Same or Unprovable (never
+    /// Different): publish then merges the group from the earliest start
+    /// instead of closing from the survivor twin alone and leaking the
+    /// unmatched point unselected.
     pub(super) fn select_retained(&mut self, targets: &[RetainedStaticTarget]) {
         if self.exhausted {
             return;
         }
         let mut selected = Vec::new();
+        let mut unmatched = Vec::new();
         for (&index, retired) in &self.points {
             let matches: Vec<_> = targets
                 .iter()
@@ -429,7 +436,38 @@ impl Retirements {
                 self.summary.unknown = true;
             } else if let Some(target) = matches.first() {
                 selected.push((index, (*target).clone()));
-            } else if targets.iter().any(|target| target.slot.index == index) {
+            } else {
+                unmatched.push(index);
+            }
+        }
+        // Evidence is read once per matched survivor and once per
+        // unmatched point; the comparisons themselves are memory-only.
+        let mut unfed = Vec::new();
+        if !unmatched.is_empty() {
+            let mut unique_by_device = BTreeMap::new();
+            let survivors: Vec<PointEvidence> = selected
+                .iter()
+                .map(|(_, target)| point_evidence(target, &mut unique_by_device))
+                .collect();
+            for index in unmatched {
+                let evidence = point_evidence(
+                    &self
+                        .points
+                        .get(&index)
+                        .expect("unmatched retained point")
+                        .target,
+                    &mut unique_by_device,
+                );
+                match survivors.iter().position(|survivor| {
+                    physical_identity(&evidence, survivor) != PhysicalIdentity::Different
+                }) {
+                    Some(position) => selected.push((index, selected[position].1.clone())),
+                    None => unfed.push(index),
+                }
+            }
+        }
+        for index in unfed {
+            if targets.iter().any(|target| target.slot.index == index) {
                 // An affected survivor whose held authority cannot be proved
                 // must not disappear from the rebuild's coverage accounting.
                 self.summary.unknown = true;
@@ -485,6 +523,12 @@ impl Retirements {
             );
             let mut verdict = PhysicalIdentity::Same;
             for (key, _) in &group {
+                // The keeper's own evidence is already read as the
+                // reference above; comparing it to itself is a re-read,
+                // not a check (a singleton group never reaches here).
+                if *key == keeper {
+                    continue;
+                }
                 let member = point_evidence(
                     &self
                         .points

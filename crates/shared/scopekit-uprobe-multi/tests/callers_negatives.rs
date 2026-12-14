@@ -403,6 +403,21 @@ fn wrong_impl_scope_fails() {
 }
 
 #[test]
+fn deep_ported_item_fails() {
+    // A nested item path is refused typed instead of crashing the split.
+    // The mirror row is renamed too, isolating the shape check from the
+    // row-equality check.
+    let mut fx = Fx::base("marker-deep-item");
+    fx.ported[3] =
+        "| `crates/bpf-multi/src/lib.rs:12` `S::m::deep` | `scopekit_uprobe_multi::S::m::deep` | PORTED |"
+            .to_string();
+    fx.mirrors[3] = "[[mirrors]]\nold_file = \"crates/bpf-multi/src/lib.rs\"\nitem = \"S::m::deep\"\ncopy_file = \"src/lib.rs\"\ncopy_item = \"S::m::deep\"\nstate = \"mirrored\"\n"
+        .to_string();
+    let (_, verdict) = fx.run();
+    assert_single_code(&verdict, "marker-deep-item");
+}
+
+#[test]
 fn ported_without_mirror_fails() {
     let mut fx = Fx::base("ported-unmirrored");
     fx.mirrors.remove(0);

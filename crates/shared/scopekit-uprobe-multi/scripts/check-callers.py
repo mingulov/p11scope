@@ -234,8 +234,15 @@ def kind_of(path, text):
 
 
 def declares(lines, lineno, name):
-    """Whether the 1-based line declares the item (top-level or method)."""
+    """Whether the 1-based line declares the item (top-level or method).
+
+    Deep paths (more than one `::`) are never declared: callers refuse
+    them with a typed code before reaching the two-part split, and this
+    guard keeps the split itself total.
+    """
     if lineno < 1 or lineno > len(lines):
+        return False
+    if name.count("::") > 1:
         return False
     text = lines[lineno - 1]
     if "::" in name:
@@ -466,6 +473,9 @@ def check(root, crate_arg):
                 continue
             if lineno < 1 or lineno > len(old_lines):
                 failures.append(("marker-range", f"PORTED {name}: line {lineno} outside {old_file}"))
+                continue
+            if name.count("::") > 1:
+                failures.append(("marker-deep-item", f"PORTED {name}: nested paths are not resolved"))
                 continue
             if not declares(old_lines, lineno, name):
                 # Distinguish a wrong impl scope from a wrong line.

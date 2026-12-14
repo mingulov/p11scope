@@ -18,7 +18,7 @@ Three legs run the same pkcs11-check selection against fresh SoftHSM tokens:
 - leg (b) one-run counter equality: pkcs11-check's call_counters vs
   p11scope's functions from the same run, per function and per
   (function, rv), with entered-but-crashed calls reconciled as
-  in-flight (or the same named expected-failure when blind).
+  in-flight; a failed row always fails qualified (no blind arm).
 
 It writes results.jsonl (five cells) and summary.txt, prints details, and
 exits 0 when every qualified row passes, 1 when a qualified check fails,
@@ -931,14 +931,27 @@ def pkcs11_counter_maps(counters):
 
 
 def observed_counter_maps(observed):
-    """({fn: calls}, {fn: in_flight}, {(fn, rv): count}) from functions[].
+    """({fn: calls}, {fn: in_flight}, {(fn, rv): count}, [ambiguous]).
 
-    A row attributes to every name in "names", exactly like
-    capture_counts/by_name. rv keys normalize to int (hex on the
-    wire). Every shape is validated: a missing or mistyped functions
-    array, row, names array, rv_counts object or count raises a typed
-    ValueError (harness error), never coerces and never attributes a
-    string name character by character.
+    The maps hold exact per-function evidence from single-name,
+    non-aliased provider rows only (same-name retirement duplicates
+    sum disjoint windows). rv keys normalize to int (hex on the
+    wire). Every shape is validated first: a missing or mistyped
+    functions array, row, names array, rv_counts object or count —
+    and an empty names array, which the schema never allows — raises
+    a typed ValueError (harness error), never coerces and never
+    attributes a string name character by character.
+
+    Rows outside the exactly-comparable shape never enter the maps:
+    forwarding_layer rows are skipped after validation (schema: sum
+    consumers skip them to count logical calls once); a row with
+    len(names) != 1 or a truthy aliased flag is alias-shaped, and
+    when any of its three count shapes is nonzero (calls, in_flight,
+    or a nonempty rv_counts — a present-but-zero rv key still
+    counts) it lands in ambiguous, because aliased slots are never
+    split into guessed per-name counts. Zero-count alias rows are
+    ignored only after that three-shape check. Each ambiguous record
+    names the row: {"names", "calls", "in_flight", "rv_keys"}.
     """
     functions = observed.get("functions")
     if not isinstance(functions, list):
@@ -946,6 +959,7 @@ def observed_counter_maps(observed):
     calls_map = {}
     flying = {}
     per_rv = {}
+    ambiguous = []
     for row in functions:
         if not isinstance(row, dict):
             raise ValueError(f"function row is not an object: {row!r}")
@@ -954,6 +968,8 @@ def observed_counter_maps(observed):
                 or any(not isinstance(name, str) for name in names)):
             raise ValueError(
                 f"function row {names!r} names is not a string array")
+        if not names:
+            raise ValueError("function row names is empty (schema-invalid)")
         calls = require_exact_count(
             row.get("calls", 0), f"function row {names!r} calls")
         in_flight = require_exact_count(
@@ -964,18 +980,29 @@ def observed_counter_maps(observed):
         if not isinstance(rv_counts, dict):
             raise ValueError(
                 f"function row {names!r} rv_counts is not an object")
-        for name in names:
-            calls_map[name] = calls_map.get(name, 0) + calls
-            flying[name] = flying.get(name, 0) + in_flight
-            for rv_hex, count in rv_counts.items():
-                rv = normalize_rv_key(
-                    rv_hex, f"observed function {name!r}")
-                require_exact_count(
-                    count,
-                    f"function row {names!r} rv_counts[{rv_hex!r}]")
-                key = (name, rv)
-                per_rv[key] = per_rv.get(key, 0) + count
-    return calls_map, flying, per_rv
+        for rv_hex, count in rv_counts.items():
+            normalize_rv_key(rv_hex, f"observed function {names!r}")
+            require_exact_count(
+                count,
+                f"function row {names!r} rv_counts[{rv_hex!r}]")
+        if row.get("forwarding_layer"):
+            continue
+        if len(names) != 1 or row.get("aliased"):
+            if calls != 0 or in_flight != 0 or len(rv_counts) != 0:
+                ambiguous.append({
+                    "names": list(names), "calls": calls,
+                    "in_flight": in_flight,
+                    "rv_keys": len(rv_counts),
+                })
+            continue
+        name = names[0]
+        calls_map[name] = calls_map.get(name, 0) + calls
+        flying[name] = flying.get(name, 0) + in_flight
+        for rv_hex, count in rv_counts.items():
+            rv = normalize_rv_key(rv_hex, f"observed function {name!r}")
+            key = (name, rv)
+            per_rv[key] = per_rv.get(key, 0) + count
+    return calls_map, flying, per_rv, ambiguous
 
 
 def counter_equality_check(results_path, observed_path):
@@ -986,7 +1013,11 @@ def counter_equality_check(results_path, observed_path):
     pkcs11 calls == p11scope calls + in_flight (entered-but-crashed
     calls reconcile as in-flight, as the 0.3.5rc1 run did); per
     (function, rv), exact. Absent counters or a zero total fail as
-    vacuous; malformed counts raise ValueError (harness error).
+    vacuous; malformed counts raise ValueError (harness error). A row
+    with counted aliased evidence fails closed with the typed
+    aliased-counter-ambiguous qualified failure: exact per-function
+    equality is unknowable there, and aliased slots are never split
+    into guessed per-name counts.
     """
     results = load_json(results_path, "pkcs11-check results")
     if not isinstance(results, dict):
@@ -1001,7 +1032,22 @@ def counter_equality_check(results_path, observed_path):
     observed = load_json(observed_path, "observed profile")
     if not isinstance(observed, dict):
         raise ValueError(f"{observed_path} observed is not an object")
-    by_name, flying, s_rv = observed_counter_maps(observed)
+    by_name, flying, s_rv, ambiguous = observed_counter_maps(observed)
+    if ambiguous:
+        names = sum(len(record["names"]) for record in ambiguous)
+        detail = (
+            f"aliased-counter-ambiguous: {len(ambiguous)} row(s) with "
+            f"counted evidence under {names} names (exact per-function "
+            "equality unknowable)"
+        )
+        for record in ambiguous[:5]:
+            detail += (
+                f"; names={record['names']}: "
+                f"calls={record['calls']} "
+                f"in_flight={record['in_flight']} "
+                f"rv_keys={record['rv_keys']}"
+            )
+        return False, detail
     s_calls = sum(by_name.values())
     s_flying = sum(flying.values())
     fn_diffs = []
@@ -1328,14 +1374,13 @@ def main(argv):
             f"{coverage_detail}"
         )
 
-        # Leg (b) one-run counter equality, with the same named
-        # blind arm as default-coverage (a blind default leg
-        # observes nothing, so its counters cannot match).
+        # Leg (b) one-run counter equality. F4 (controller tier-1):
+        # no blind arm — a failed equality row always fails qualified
+        # and exits nonzero, blind or not.
         eq_ok, eq_detail = counter_equality_check(
             args.results_b, args.observed_b)
-        eq_expected = not eq_ok and blind_b
         print(
-            f"counter-equality: {'PASS' if eq_ok else 'EXPECTED-FAIL' if eq_expected else 'FAIL'} "
+            f"counter-equality: {'PASS' if eq_ok else 'FAIL'} "
             f"{eq_detail}"
         )
 
@@ -1360,7 +1405,7 @@ def main(argv):
              "detail": coverage_detail[:500]},
             {"cell": "pkcs11-check-counter-equality",
              "pass": eq_ok,
-             "qualification": "expected-failure" if eq_expected else "qualified",
+             "qualification": "qualified",
              "detail": eq_detail[:500]},
         ]
         Path(args.out_results).write_text(
@@ -1372,7 +1417,7 @@ def main(argv):
             f"observer-clean: {'PASS' if observer_ok else 'FAIL'}\n"
             f"manifest-exact: {'PASS' if manifest_ok else 'FAIL'}\n"
             f"default-coverage: {'PASS' if coverage_ok else 'EXPECTED-FAIL' if coverage_expected else 'FAIL'}\n"
-            f"counter-equality: {'PASS' if eq_ok else 'EXPECTED-FAIL' if eq_expected else 'FAIL'}\n"
+            f"counter-equality: {'PASS' if eq_ok else 'FAIL'}\n"
             f"wall a/b/c={args.wall_a:.1f}/{args.wall_b:.1f}/{args.wall_c:.1f}s "
             f"overhead b-a={overhead_b:+.1f}s c-a={overhead_c:+.1f}s\n"
         )
@@ -1382,7 +1427,7 @@ def main(argv):
         qualified_fail = (
             not identical_ok or not observer_ok or not manifest_ok
             or (not coverage_ok and not coverage_expected)
-            or (not eq_ok and not eq_expected)
+            or not eq_ok
         )
         if qualified_fail:
             write_failure_records(

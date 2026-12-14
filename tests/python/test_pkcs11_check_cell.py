@@ -118,9 +118,11 @@ def pinned_evidence(mode, leg):
     }
 
 
-def function_row(names, calls, rv_counts, in_flight=0):
+def function_row(names, calls, rv_counts, in_flight=0, aliased=False,
+                   forwarding_layer=False):
     return {"names": list(names), "calls": calls,
-            "rv_counts": dict(rv_counts), "in_flight": in_flight}
+            "rv_counts": dict(rv_counts), "in_flight": in_flight,
+            "aliased": aliased, "forwarding_layer": forwarding_layer}
 
 
 def counter_fn(calls, by_rv):
@@ -2209,16 +2211,180 @@ class CounterEqualityTests(unittest.TestCase):
             ok, detail = self.check(tmp, counters, rows)
         self.assertTrue(ok, detail)
 
-    def test_aliased_row_attributes_to_each_name(self):
-        # One shared row names two entry points: both read the row's
-        # counts, exactly like capture_counts/by_name do.
+    def test_aliased_row_with_counts_fails_typed(self):
+        # F1 (controller tier-1): one 5-call row shared by C_A and C_B
+        # against 5 + 5 pkcs11-check entries is an observer undercount
+        # the old fan-out passed as "p11scope 10 calls". Exact
+        # per-function equality is unknowable for aliased evidence, so
+        # the check fails closed with the typed marker — never splits
+        # the row into guessed per-name counts (schema: "Aliased slots
+        # are never split into guessed per-name counts").
         counters = call_counters_doc(
             {self.MOD: {"test": {"C_A": (5, {0: 5}),
                                 "C_B": (5, {0: 5})}}})
-        rows = [function_row(["C_A", "C_B"], 5, {self.RV0: 5})]
+        rows = [function_row(["C_A", "C_B"], 5, {self.RV0: 5},
+                             aliased=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            detail.startswith("aliased-counter-ambiguous"), detail)
+
+    def test_zero_count_alias_row_is_ignored(self):
+        # An alias row with all three shapes zero/empty carries no
+        # evidence and is ignored (after validation, not before).
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3}),
+                function_row(["C_X", "C_Y"], 0, {}, aliased=True)]
         with tempfile.TemporaryDirectory() as tmp:
             ok, detail = self.check(tmp, counters, rows)
         self.assertTrue(ok, detail)
+
+    def test_contradictory_aliased_marker_fails(self):
+        # Single name but aliased=true is a contradictory marker: fail
+        # closed even though the counts alone would match.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 5, {self.RV0: 5}, aliased=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            detail.startswith("aliased-counter-ambiguous"), detail)
+
+    def test_multiname_unflagged_row_fails(self):
+        # Two names without the aliased flag (or flagged false) is
+        # still alias-shaped: the len arm fires independently of the
+        # flag arm.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5}),
+                                "C_B": (5, {0: 5})}}})
+        rows = [function_row(["C_A", "C_B"], 5, {self.RV0: 5},
+                             aliased=False)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            detail.startswith("aliased-counter-ambiguous"), detail)
+
+    def test_zero_valued_rv_keys_are_ambiguous(self):
+        # Strict-empty reading: an alias row is ignored only when
+        # rv_counts is EMPTY; a present-but-zero key is a nonsense
+        # shape and fails closed.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3}),
+                function_row(["C_X", "C_Y"], 0, {self.RV0: 0},
+                             aliased=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            detail.startswith("aliased-counter-ambiguous"), detail)
+
+    def test_two_ambiguous_rows_are_both_named(self):
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5}),
+                                "C_B": (5, {0: 5}),
+                                "C_C": (2, {0: 2}),
+                                "C_D": (2, {0: 2})}}})
+        rows = [function_row(["C_A", "C_B"], 5, {self.RV0: 5},
+                             aliased=True),
+                function_row(["C_C", "C_D"], 2, {self.RV0: 2},
+                             aliased=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertIn("2 row(s)", detail)
+        self.assertIn("C_A", detail)
+        self.assertIn("C_D", detail)
+
+    def test_empty_names_refuses(self):
+        # F3: names=[] is schema-invalid; counted rows fail closed
+        # with a typed refusal (never silently dropped).
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3}),
+                function_row([], 5, {self.RV0: 5})]
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                self.check(tmp, counters, rows)
+
+    def test_empty_names_zero_counts_refuses(self):
+        # Strict reading: empty names refuses even with zero counts
+        # (schema-invalid shape, never silently accepted).
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3}),
+                function_row([], 0, {})]
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                self.check(tmp, counters, rows)
+
+    def test_forwarding_rows_are_skipped(self):
+        # Schema: consumers that sum calls across rows skip
+        # forwarding_layer rows to count logical calls once. The
+        # forwarding row's 99 calls must not enter per-function
+        # evidence (summing them would mismatch AND could compensate
+        # a real provider undercount).
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 5, {self.RV0: 5}),
+                function_row(["C_A"], 99, {self.RV0: 99},
+                             forwarding_layer=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+
+    def test_forwarding_malformed_counts_refuse(self):
+        # Skipped rows are still validated first: malformed counts
+        # refuse instead of vanishing silently.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 5, {self.RV0: 5}),
+                function_row(["C_A"], "5", {self.RV0: 5},
+                             forwarding_layer=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                self.check(tmp, counters, rows)
+
+    def test_multiname_forwarding_row_is_skipped_not_ambiguous(self):
+        # Precedence: the forwarding skip governs all forwarding rows
+        # (schema-literal, unconditional); the alias rule governs
+        # logical (provider) rows only.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 5, {self.RV0: 5}),
+                function_row(["C_A", "C_B"], 7, {self.RV0: 7},
+                             forwarding_layer=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+
+    def test_retirement_duplicate_rows_sum(self):
+        # One target attached twice gets two same-name cells counting
+        # disjoint windows: summing them is exact (not fan-out).
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 2, {self.RV0: 2}),
+                function_row(["C_A"], 3, {self.RV0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+
+    def test_missing_in_flight_defaults_zero_failing(self):
+        # A row without the in_flight key reads as 0 (file convention,
+        # fail-safe direction: undercount can only fail equality).
+        # pkcs11 5 entries vs 3 observed returns with no key fails
+        # naming the 3+0 split.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [{"names": ["C_A"], "calls": 3, "rv_counts": {self.RV0: 3}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertIn("p11scope 3+0", detail)
 
 
 class CounterEqualityEndToEndTests(unittest.TestCase):
@@ -2278,10 +2444,12 @@ class CounterEqualityEndToEndTests(unittest.TestCase):
         manifest = rows_out["pkcs11-check-manifest-exact"]
         self.assertTrue(manifest["pass"], manifest["detail"])
 
-    def test_blind_default_leg_is_expected_failure_end_to_end(self):
-        # Zero-probe blindness (the named default-coverage arm):
-        # nothing observed, counters nonzero; both rows land
-        # expected-failure and the compare exits 0.
+    def test_blind_default_leg_fails_qualified_end_to_end(self):
+        # F4 (controller tier-1): a failed counter-equality row makes
+        # the compare exit nonzero in every arm — no blind
+        # expected-failure arm. Zero-probe blindness: nothing
+        # observed, counters nonzero; equality fails QUALIFIED and the
+        # compare exits 1 (default-coverage keeps its own named arm).
         evidence_b = pinned_evidence("smoke", "b")
         evidence_b["attached_probes"] = 0
         evidence_b["pid_descendant_gaps"] = 4
@@ -2293,13 +2461,58 @@ class CounterEqualityEndToEndTests(unittest.TestCase):
                                       evidence_b=evidence_b,
                                       traced_calls=3)
             result, rows_out = BothDirectionsEndToEndTests.run_cell(cell)
-        self.assertEqual(result.returncode, 0,
+        self.assertEqual(result.returncode, 1,
                          result.stdout + result.stderr)
         row = rows_out["pkcs11-check-counter-equality"]
         self.assertFalse(row["pass"], row["detail"])
-        self.assertEqual(row["qualification"], "expected-failure")
+        self.assertEqual(row["qualification"], "qualified")
         coverage = rows_out["pkcs11-check-default-coverage"]
         self.assertEqual(coverage["qualification"], "expected-failure")
+
+    def test_aliased_row_fails_end_to_end(self):
+        # F1 through the real entry point: the aliased 5-call row
+        # against 5 + 5 entries fails qualified with the typed marker
+        # and exits 1.
+        counters = call_counters_doc({
+            CounterEqualityTests.MOD: {
+                "test": {"C_GetSlotList": (5, {0: 5}),
+                         "C_Other": (5, {0: 5})}}})
+        rows_b = [function_row(["C_GetSlotList", "C_Other"], 5,
+                               {CounterEqualityTests.RV0: 5},
+                               aliased=True)]
+        rows_c = [function_row(["C_GetSlotList"], 3,
+                               {CounterEqualityTests.RV0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_eq_cell(tmp, rows_b, rows_c, counters,
+                                      traced_calls=3)
+            result, rows_out = BothDirectionsEndToEndTests.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows_out["pkcs11-check-counter-equality"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertEqual(row["qualification"], "qualified")
+        self.assertTrue(
+            row["detail"].startswith("aliased-counter-ambiguous"),
+            row["detail"])
+
+    def test_empty_names_refuses_end_to_end(self):
+        # F3 through the real entry point: a counted row with empty
+        # names refuses as a typed harness error (rc 2), never a row
+        # verdict.
+        rows_b = [function_row(["C_GetSlotList"], 3,
+                               {CounterEqualityTests.RV0: 3}),
+                  function_row([], 5, {CounterEqualityTests.RV0: 5})]
+        rows_c = [function_row(["C_GetSlotList"], 3,
+                               {CounterEqualityTests.RV0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_eq_cell(tmp, rows_b, rows_c,
+                                      self.eq_counters(5),
+                                      traced_calls=3)
+            result, _ = BothDirectionsEndToEndTests.run_cell(
+                cell, expect_rows=False)
+        self.assertEqual(result.returncode, 2,
+                         result.stdout + result.stderr)
+        self.assertIn("names is empty", result.stderr)
 
 
 if __name__ == "__main__":

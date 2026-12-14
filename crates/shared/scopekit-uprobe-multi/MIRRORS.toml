@@ -1,19 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 #
-# Mirror contract of scopekit-uprobe-multi (PLAN 3.5): one row per old item
-# the crate replaces. The port is a verbatim copy of `crates/bpf-multi`
-# under the new name, so there are no deliberate differences (no `deltas`).
+# Mirror contract of scopekit-uprobe-multi (PLAN 3.5): one copy row per old
+# item the crate replaces. The port is a verbatim copy of `crates/bpf-multi`
+# under the new name, so each row's frozen copy is the matching item in
+# `src/lib.rs` itself; there are no deliberate differences (no `deltas`).
+# A one-token drift on either side fails the content comparison. Until the
+# extractor-backed mirror check integrates, `scripts/check-callers.py`
+# enforces the content half as whole-file byte identity (strictly stronger:
+# even comment-only drift fails until the copy follows).
 #
-# Every row is `live = true`: the differential tests (`tests/differential_*`)
-# run the old crate fresh on every invocation through the single-crate
-# `examples/oracle_dump` child process (the temporary dev-dependency; one
-# binary cannot link both crates because both export the `#[no_mangle]`
-# probe target) and compare each outcome line with the port on the same
-# inputs, so a behaviour change to any old item turns those tests red.
-# The mirror check pins each old item's presence; the live differentials
-# pin its behaviour. Rows flip to `switched` at the owner swap, when the
-# dev-dependency ends and the differentials become recorded corpora.
+# Lifecycle: rows are `mirrored` copy rows until the owner swap. At the swap
+# the copy is the surviving product and cannot be deleted, so rows flip to
+# `live` + `switched` (closed history, no content checks) instead of keeping
+# a copy that must vanish; the temporary dev-dependency ends there too and
+# the golden corpus stays as the recorded behavioral contract.
 
 schema = 1
 crate = "scopekit-uprobe-multi"
@@ -22,286 +23,333 @@ crate = "scopekit-uprobe-multi"
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_LINK_CREATE"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_LINK_CREATE"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_PROG_LOAD"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_PROG_LOAD"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_PROG_TYPE_KPROBE"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_PROG_TYPE_KPROBE"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_TRACE_UPROBE_MULTI"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_TRACE_UPROBE_MULTI"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_F_UPROBE_MULTI_RETURN"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_F_UPROBE_MULTI_RETURN"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "multi_link_flags"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "multi_link_flags"
 state = "mirrored"
 
 # Link-create attrs and the raw bpf() wrapper.
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "LinkAttr"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "LinkAttr"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "bpf"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "bpf"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "zeroed"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "zeroed"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "ProgAttr"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "ProgAttr"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "SCRATCH_INSNS"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "SCRATCH_INSNS"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "SCRATCH_PROG_NAME"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "SCRATCH_PROG_NAME"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "prog_load_scratch_multi"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "prog_load_scratch_multi"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "link_create_uprobe_multi"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "link_create_uprobe_multi"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "link_create_uretprobe_multi"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "link_create_uretprobe_multi"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "link_create_multi"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "link_create_multi"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "attach_group"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "attach_group"
 state = "mirrored"
 
 # Error classifiers.
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "is_permission_err"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "is_permission_err"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "is_exhaustion_err"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "is_exhaustion_err"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "is_unsupported_kernel_errno"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "is_unsupported_kernel_errno"
 state = "mirrored"
 
 # Halt and refusal types.
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "GroupHalt"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "GroupHalt"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "GroupHalt::fmt"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "GroupHalt::fmt"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "GroupHalt::source"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "GroupHalt::source"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BisectHalt"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BisectHalt"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BisectHalt::fmt"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BisectHalt::fmt"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "RefusedSite"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "RefusedSite"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "split_error"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "split_error"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "TryAttach"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "TryAttach"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "bisect_attach"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "bisect_attach"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "bisect_attach_counted"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "bisect_attach_counted"
 state = "mirrored"
 
 # Pid-filter probe machinery.
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_MAP_CREATE"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_MAP_CREATE"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_MAP_LOOKUP_ELEM"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_MAP_LOOKUP_ELEM"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "BPF_MAP_TYPE_ARRAY"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "BPF_MAP_TYPE_ARRAY"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "MapCreateAttr"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "MapCreateAttr"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "MapElemAttr"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "MapElemAttr"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "insn"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "insn"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "counting_insns"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "counting_insns"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "p11scope_multi_pid_filter_probe_target"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "p11scope_multi_pid_filter_probe_target"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "split_maps_line"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "split_maps_line"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "own_function_offset"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "own_function_offset"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "PidFilterHits"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "PidFilterHits"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "PidFilterHits::proves_pid_scope"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "PidFilterHits::proves_pid_scope"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "probe_pid_filter_hits"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "probe_pid_filter_hits"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "probe_pid_filter_with"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "probe_pid_filter_with"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "cloexec_pipe"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "cloexec_pipe"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "read_handshake"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "read_handshake"
 state = "mirrored"
 
 # The copied unit tests.
 [[mirrors]]
 old_file = "crates/bpf-multi/src/lib.rs"
 item = "tests"
-live = true
+copy_file = "src/lib.rs"
+copy_item = "tests"
 state = "mirrored"

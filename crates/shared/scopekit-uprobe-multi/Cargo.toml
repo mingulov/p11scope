@@ -17,9 +17,3 @@ path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
-
-[dev-dependencies]
-# Temporary live-differential exception (PLAN 2.8 rule 3): the differential
-# tests call the old crate directly. Ends at the owner swap, when the
-# differentials become recorded corpora.
-p11scope-bpf-multi = { version = "0.0.0", path = "../../bpf-multi" }

@@ -1,16 +1,14 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Live differential tests (pure API): the `oracle_dump` example runs the
-//! old crate over a case batch in a child process, this binary runs the
-//! port over the same batch in-process, and every outcome line must be
-//! identical. A fix to the old code that changes any covered behaviour
-//! turns these tests red until the port follows.
-//!
-//! Two binaries, not one: the old and new crates cannot link into the
-//! same binary (both export the `#[no_mangle]` probe target), so this
-//! binary links only the port and the example links only the old crate.
-//! This binary never attaches a probe, so it cannot disturb anything;
-//! the attaching comparisons live in `differential_kernel`.
+//! Differential test (pure API): the port's outcomes over the fixed
+//! corpus must equal the pinned base behavior in `tests/data/api.txt`,
+//! line for line (typed records, exact equality). Drift in the port,
+//! the harness inputs, or the rendering turns this red; drift in the
+//! old crate turns the mirror's verbatim gate red. Re-record with
+//! `SCOPEKIT_RECORD_GOLDEN=1` and review the diff.
+
+#[path = "support/golden.rs"]
+mod golden;
 
 use scopekit_uprobe_multi as ported;
 use std::io;
@@ -24,39 +22,6 @@ fn error_shape(error: &io::Error) -> (io::ErrorKind, Option<i32>, String) {
 /// carries code, kind and message, and `Display` carries the message.
 fn dyn_shape(error: &(dyn std::error::Error + 'static)) -> String {
     format!("{error:?} | {error}")
-}
-
-/// Run the oracle example over `cases` (one stdin line each) and return
-/// its stdout lines in order.
-fn oracle(cases: &[String]) -> Vec<String> {
-    let exe = std::env::current_exe().expect("own test binary path");
-    let example = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("deps dir")
-        .join("examples")
-        .join("oracle_dump");
-    assert!(
-        example.is_file(),
-        "oracle example built at {}",
-        example.display()
-    );
-    let mut child = std::process::Command::new(&example)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()
-        .expect("spawn the oracle example");
-    use std::io::Write as _;
-    let mut stdin = child.stdin.take().expect("oracle stdin");
-    for case in cases {
-        writeln!(stdin, "{case}").expect("write a case");
-    }
-    drop(stdin);
-    let output = child.wait_with_output().expect("oracle output");
-    assert!(output.status.success(), "oracle example failed");
-    let text = String::from_utf8(output.stdout).expect("oracle speaks UTF-8");
-    text.lines().map(str::to_string).collect()
 }
 
 fn os_error(errno: i32) -> io::Error {
@@ -73,13 +38,13 @@ fn os_error_clone(error: &io::Error) -> io::Error {
 }
 
 #[test]
-fn api_outcomes_match() {
+fn api_outcomes_match_golden() {
     use std::error::Error as _;
-    let mut cases: Vec<String> = Vec::new();
-    let mut ported_lines: Vec<String> = Vec::new();
-    let mut push = |case: String, line: String| {
-        cases.push(case);
-        ported_lines.push(line);
+    let mut labels: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let mut push = |label: String, line: String| {
+        labels.push(label);
+        lines.push(line);
     };
 
     push(
@@ -174,6 +139,8 @@ fn api_outcomes_match() {
                 let error = outcome.as_ref().unwrap_err();
                 assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{side} {shape}");
                 assert!(error.raw_os_error().is_none(), "{side} {shape}");
+            } else {
+                assert!(outcome.as_ref().unwrap_err().raw_os_error().is_some());
             }
             push(
                 format!("linkval {side} {shape}"),
@@ -234,10 +201,6 @@ fn api_outcomes_match() {
         );
     }
 
-    let oracle_lines = oracle(&cases);
-    assert_eq!(oracle_lines.len(), ported_lines.len(), "one line per case");
-    for (index, (old, new)) in oracle_lines.iter().zip(&ported_lines).enumerate() {
-        assert_eq!(new, old, "case {}: {}", index, cases[index]);
-    }
-    eprintln!("api differential ran {} cases, all identical", cases.len());
+    golden::check_or_record("api", &labels, &lines);
+    eprintln!("api golden compared {} cases", labels.len());
 }

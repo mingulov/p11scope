@@ -1,0 +1,71 @@
+consts	(28, 5, 2, 48, 1)
+flags 0	0
+flags 1	1
+unsupported 0	false
+unsupported 1	false
+unsupported -1	false
+unsupported 22	false
+unsupported 1	false
+unsupported 13	false
+unsupported 24	false
+unsupported 23	false
+unsupported 95	true
+unsupported 95	true
+unsupported 524	false
+unsupported 2147483647	false
+unsupported -2147483648	false
+ghalt U E1	("multi-uprobe unsupported: Operation not permitted (os error 1)", Some("Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" } | Operation not permitted (os error 1)"))
+ghalt E E1	("fd table exhausted: Operation not permitted (os error 1)", Some("Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" } | Operation not permitted (os error 1)"))
+bhalt E E1 0	"fd table exhausted: Operation not permitted (os error 1)"
+bhalt E E1 1	"fd table exhausted: Operation not permitted (os error 1) (1 already-attached leaf link(s) closed)"
+bhalt E E1 2	"fd table exhausted: Operation not permitted (os error 1) (2 already-attached leaf link(s) closed)"
+bhalt E E1 50	"fd table exhausted: Operation not permitted (os error 1) (50 already-attached leaf link(s) closed)"
+ghalt U E22	("multi-uprobe unsupported: Invalid argument (os error 22)", Some("Os { code: 22, kind: InvalidInput, message: \"Invalid argument\" } | Invalid argument (os error 22)"))
+ghalt E E22	("fd table exhausted: Invalid argument (os error 22)", Some("Os { code: 22, kind: InvalidInput, message: \"Invalid argument\" } | Invalid argument (os error 22)"))
+bhalt E E22 0	"fd table exhausted: Invalid argument (os error 22)"
+bhalt E E22 1	"fd table exhausted: Invalid argument (os error 22) (1 already-attached leaf link(s) closed)"
+bhalt E E22 2	"fd table exhausted: Invalid argument (os error 22) (2 already-attached leaf link(s) closed)"
+bhalt E E22 50	"fd table exhausted: Invalid argument (os error 22) (50 already-attached leaf link(s) closed)"
+ghalt U E24	("multi-uprobe unsupported: Too many open files (os error 24)", Some("Os { code: 24, kind: TooManyOpenFiles, message: \"Too many open files\" } | Too many open files (os error 24)"))
+ghalt E E24	("fd table exhausted: Too many open files (os error 24)", Some("Os { code: 24, kind: TooManyOpenFiles, message: \"Too many open files\" } | Too many open files (os error 24)"))
+bhalt E E24 0	"fd table exhausted: Too many open files (os error 24)"
+bhalt E E24 1	"fd table exhausted: Too many open files (os error 24) (1 already-attached leaf link(s) closed)"
+bhalt E E24 2	"fd table exhausted: Too many open files (os error 24) (2 already-attached leaf link(s) closed)"
+bhalt E E24 50	"fd table exhausted: Too many open files (os error 24) (50 already-attached leaf link(s) closed)"
+ghalt U E95	("multi-uprobe unsupported: Operation not supported (os error 95)", Some("Os { code: 95, kind: Unsupported, message: \"Operation not supported\" } | Operation not supported (os error 95)"))
+ghalt E E95	("fd table exhausted: Operation not supported (os error 95)", Some("Os { code: 95, kind: Unsupported, message: \"Operation not supported\" } | Operation not supported (os error 95)"))
+bhalt E E95 0	"fd table exhausted: Operation not supported (os error 95)"
+bhalt E E95 1	"fd table exhausted: Operation not supported (os error 95) (1 already-attached leaf link(s) closed)"
+bhalt E E95 2	"fd table exhausted: Operation not supported (os error 95) (2 already-attached leaf link(s) closed)"
+bhalt E E95 50	"fd table exhausted: Operation not supported (os error 95) (50 already-attached leaf link(s) closed)"
+ghalt U CInvalidInput:boom	("multi-uprobe unsupported: boom", Some("Custom { kind: InvalidInput, error: \"boom\" } | boom"))
+ghalt E CInvalidInput:boom	("fd table exhausted: boom", Some("Custom { kind: InvalidInput, error: \"boom\" } | boom"))
+bhalt E CInvalidInput:boom 0	"fd table exhausted: boom"
+bhalt E CInvalidInput:boom 1	"fd table exhausted: boom (1 already-attached leaf link(s) closed)"
+bhalt E CInvalidInput:boom 2	"fd table exhausted: boom (2 already-attached leaf link(s) closed)"
+bhalt E CInvalidInput:boom 50	"fd table exhausted: boom (50 already-attached leaf link(s) closed)"
+ghalt U COther:custom	("multi-uprobe unsupported: custom", Some("Custom { kind: Other, error: \"custom\" } | custom"))
+ghalt E COther:custom	("fd table exhausted: custom", Some("Custom { kind: Other, error: \"custom\" } | custom"))
+bhalt E COther:custom 0	"fd table exhausted: custom"
+bhalt E COther:custom 1	"fd table exhausted: custom (1 already-attached leaf link(s) closed)"
+bhalt E COther:custom 2	"fd table exhausted: custom (2 already-attached leaf link(s) closed)"
+bhalt E COther:custom 50	"fd table exhausted: custom (50 already-attached leaf link(s) closed)"
+linkval up empty	Err((InvalidInput, None, "multi link needs at least one offset"))
+linkval up mismatch	Err((InvalidInput, None, "multi link cookies len 1 != offsets len 2"))
+linkval up ok	Err((Uncategorized, Some(9), "Bad file descriptor (os error 9)"))
+linkval ret empty	Err((InvalidInput, None, "multi link needs at least one offset"))
+linkval ret mismatch	Err((InvalidInput, None, "multi link cookies len 1 != offsets len 2"))
+linkval ret ok	Err((Uncategorized, Some(9), "Bad file descriptor (os error 9)"))
+attach nul 0	Err((InvalidInput, None, "NUL in link path"))
+attach nul 1	Err((InvalidInput, None, "NUL in link path"))
+attach nonutf8 0	Err((Uncategorized, Some(9), "Bad file descriptor (os error 9)"))
+attach nonutf8 1	Err((Uncategorized, Some(9), "Bad file descriptor (os error 9)"))
+attach plain 0	Err((Uncategorized, Some(9), "Bad file descriptor (os error 9)"))
+attach plain 1	Err((Uncategorized, Some(9), "Bad file descriptor (os error 9)"))
+proves 2 0	true
+proves 1 0	false
+proves 2 1	false
+proves 0 0	false
+proves 0 1	false
+proves 3 0	false
+proves 2 2	false

@@ -1,0 +1,142 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
+# CALLERS.md — scopekit-identity, module `dev`
+
+The `dev` job: cross-domain device conversion. Linux shows a file's
+device in three encodings that are not interchangeable — the kernel's
+`dev_t` word (BPF records), the userspace `st_dev` word (fstat), and
+the rendered `major:minor` pair (maps/mountinfo text) — and on btrfs
+and overlayfs they also name different things. This module owns the
+three domain types ([`KernelDev`](../src/dev.rs),
+[`StatDev`](../src/dev.rs), [`MapsDev`](../src/dev.rs), no equality
+across them) and the four named conversions between words and pairs.
+
+Checked by `scripts/check-callers.py` (run it, or
+`cargo test -p scopekit-identity --test callers_closure`): every
+production line matching the conversion patterns has exactly one site
+row below; every site row matches a live line (path, symbol, kind);
+test-span lines are blanket-covered by file glob and never rowed. Any
+drift fails. The script's record list is the inventory; this file is
+its reviewed meaning.
+
+## Boundary (what is NOT in this universe)
+
+The patterns match conversion operations only: `from_kdev`,
+`to_kdev`, `kernel_dev`, `stat_dev_pair`, `libc::major`,
+`libc::minor`, `libc::makedev`, and the two hand-rolled kernel shift
+spellings. Deliberately outside, with their owners:
+
+- `Device { ... }` literals and `.major`/`.minor` reads: pair-domain
+  assembly and consumption. File keys go to module `file`; the maps
+  row shape stays with the parser (`scopekit-procfs::maps`).
+- `split_once(':')` and hex/decimal device parses: `/proc` text
+  parsing, owned by `scopekit-procfs` (plan 2.6). The pair the parse
+  feeds into the encode is this module's; the parse itself is not.
+- `st_dev`/`metadata.dev()` carriers, `FileIdentity`, `ExeIdentity`,
+  `(dev, ino)` comparisons: modules `file` and `exe`.
+- `mountinfo` device resolution and `MountIdentity`: module `mount`
+  (the `fanotify.rs:1654` stat decode below is still served here).
+- `src/discovery/kernel_identity.rs`: carries `dev` fields but holds
+  no device encoding (plan 2.10 named it; nothing to port).
+
+## API and deliberate shape notes
+
+- Widths follow the call sites, not the design sketch's `u32`: the
+  kernel word is `u64` (every BPF/exe carrier is `u64`), the pair is
+  `(u64, u64) `(`parse_hex` accepts the full range, and
+  `key_is_identity`'s `u32::try_from` proves wider pairs reach the
+  bridge). Narrowing is therefore fallible, exactly once, in
+  `MapsDev::to_stat`.
+- The `makedev` direction takes `(u32, u32)` and refuses wider pairs
+  with [`DevError`](../src/error.rs) (major checked first), porting
+  the `key_is_identity` arms. The refusal maps to the bridge's
+  "not this file" at the switch.
+- `elf_needed.rs:706` masks the minor to 20 bits; `to_kdev` does not.
+  The crate ports `to_kdev` exactly; the masked spelling is a SHAPE
+  row awaiting a switch-time ruling (differential test
+  `masked_minor_spelling_diverges_only_past_20_bits` pins the exact
+  agree/diverge rule: divergence iff the minor's above-20 bits escape
+  the major's shifted bits).
+- Overlap: `scopekit-procfs::maps::Device::{from_kdev,to_kdev}` is a
+  verbatim port of the same two items (procfs CALLERS marks
+  `elf_needed.rs:136` and the inventory sites SERVED). Design 6.5
+  assigns `Device` to `scopekit-identity::{dev, file}`. Wave 3 step 0
+  must reconcile: the proposal is that the conversion arithmetic gets
+  its single owner here while procfs keeps the lexical parse shape
+  (`MapEntry`/`Device` without the conversion methods). See the lane
+  report.
+
+## Site inventory
+
+| site | symbol | kind | target | disposition | notes |
+|---|---|---|---|---|---|
+| `crates/manifest/src/maps.rs:25` | `from_kdev` | `exact:from_kdev` | `dev::KernelDev` | PORTED kernel decode | definition; frozen copy in tests/differential_dev.rs; switch: callers use KernelDev::from_word(w).decode() |
+| `crates/manifest/src/maps.rs:27` | `from_kdev` | `exact:kdev-decode-arith` | `dev::KernelDev` | PORTED arithmetic | the masked shift itself, ported verbatim |
+| `crates/manifest/src/maps.rs:35` | `to_kdev` | `exact:to_kdev` | `dev::MapsDev` | PORTED kernel encode | definition; frozen copy in tests/differential_dev.rs; switch: callers use MapsDev{..}.to_kernel().word() |
+| `crates/manifest/src/maps.rs:36` | `to_kdev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
+| `src/attach/instance.rs:1403` | `maps_keys_for_watch` | `exact:kdev-decode-arith` | `dev::KernelDev` | SHAPE hand-rolled from_kdev | switch: replace with KernelDev::decode (identical; minor mask on :1404) |
+| `src/discovery/elf_needed.rs:136` | `kdev_key` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/discovery/elf_needed.rs:171` | `cache_key_of_metadata` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::from_word(meta.dev()).decode() |
+| `src/discovery/elf_needed.rs:172` | `cache_key_of_metadata` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::from_word(meta.dev()).decode() |
+| `src/discovery/elf_needed.rs:265` | `identity_of` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode, then to_kernel for the recorded pair |
+| `src/discovery/elf_needed.rs:266` | `identity_of` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode, then to_kernel for the recorded pair |
+| `src/discovery/elf_needed.rs:268` | `identity_of` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: MapsDev{..}.to_kernel().word() |
+| `src/discovery/elf_needed.rs:706` | `candidates_for` | `exact:kdev-encode-arith` | `dev::MapsDev` | SHAPE masked-minor encode | differs from to_kernel iff the minor's above-20 bits escape the shifted major; needs a ruling: unify to to_kernel or keep a named variant |
+| `src/discovery/identity.rs:1248` | `stat_dev_pair` | `exact:stat_dev_pair` | `dev::StatDev` | PORTED stat decode | definition (private); frozen copy in tests/differential_dev.rs; switch: callers use StatDev::from_word(w).decode() |
+| `src/discovery/identity.rs:1250` | `stat_dev_pair` | `exact:libc-major` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
+| `src/discovery/identity.rs:1251` | `stat_dev_pair` | `exact:libc-minor` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
+| `src/discovery/identity.rs:1386` | `filesystem_without_unique_inodes_metered` | `exact:stat_dev_pair` | `dev::StatDev` | SERVED | switch: StatDev::from_word(st_dev).decode() |
+| `src/discovery/identity.rs:1603` | `key_is_identity` | `exact:libc-makedev` | `dev::MapsDev` | SERVED fallible pair-to-word | switch: MapsDev::to_stat (Err maps to false); module file owns the bridge and the filesystem gate |
+| `src/discovery/identity.rs:10370` | `learned_retry_maps_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
+| `src/discovery/identity.rs:10371` | `learned_retry_maps_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
+| `src/discovery/identity.rs:13872` | `pin_map_files_fallback` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
+| `src/discovery/identity.rs:13873` | `pin_map_files_fallback` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
+| `src/discovery/member_stop.rs:334` | `mount_types` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the decimal pair (mountinfo parse stays parser-side) |
+| `src/discovery/member_stop.rs:422` | `kernel_dev` | `exact:kernel_dev` | `dev::MapsDev` | PORTED kernel encode, second spelling | definition; provably identical to to_kdev; frozen copy in tests/differential_dev.rs |
+| `src/discovery/member_stop.rs:423` | `kernel_dev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
+| `src/discovery/member_stop.rs:484` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair (maps parse stays parser-side) |
+| `src/discovery/member_stop.rs:488` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair |
+| `src/discovery/scan.rs:6986` | `opened_file_identity_guard` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
+| `src/discovery/scan.rs:6987` | `opened_file_identity_guard` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
+| `src/discovery/scan.rs:9093` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/scan.rs:9094` | `restated_fd_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/unbound_exe.rs:224` | `maps_identity_at` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: MapsDev{..}.to_kernel().word() (hex parse stays parser-side) |
+| `src/fanotify.rs:1654` | `mount_identity_of_fd` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
+| `src/fanotify.rs:1655` | `mount_identity_of_fd` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
+| `src/inventory/diff/input.rs:1223` | `parse_module` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: to_kernel on the structured pair |
+| `src/inventory/mod.rs:11568` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/inventory/present.rs:4341` | `unknown_exe_label` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/inventory/present.rs:5879` | `render_snapshot_inner` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+
+## Test blankets
+
+Test-span conversion lines (fixtures, twins, guard pins) are covered
+by file, never rowed. A blanket covering no test record fails, as
+does a test record no blanket covers.
+
+| glob | disposition | notes |
+|---|---|---|
+| `crates/manifest/src/maps.rs` | TEST twin table and round-trip asserts | kdev_word_round_trips_on_every_device_family |
+| `src/attach/image_query.rs` | TEST fixture assert | |
+| `src/attach/instance.rs` | TEST calibration twins | also has production rows above; blankets never excuse them |
+| `src/attach/member_stop.rs` | TEST exec-map twin | |
+| `src/attach/native_retirement_fixture.rs` | TEST cfg(test) fixture module | |
+| `src/discovery/d4_ext4_cells.rs` | TEST ext4 cells | |
+| `src/discovery/d4_overlay_cells.rs` | TEST overlay cells | |
+| `src/discovery/engine_tests.rs` | TEST engine fixtures | |
+| `src/discovery/handle_table.rs` | TEST fixture helpers | |
+| `src/discovery/identity.rs` | TEST twins and fixtures in mod tests | stat_dev_pair guards, bridge twins, preopen fixtures |
+| `src/discovery/inventory_attach_set.rs` | TEST module_key fixture | |
+| `src/discovery/inventory_coordinator.rs` | TEST inventory twins | |
+| `src/discovery/inventory_owner_tests.rs` | TEST fixtures | |
+| `src/discovery/kernel_identity_tests.rs` | TEST fixtures | |
+| `src/discovery/member_stop.rs` | TEST mount/rows twins | |
+| `src/discovery/scan.rs` | TEST guard and fallback twins | |
+| `src/discovery/sweep_attribution_tests.rs` | TEST sweep twins | |
+| `src/discovery/unbound_exe.rs` | TEST parser twins and cells | |
+| `src/inspect_system.rs` | TEST census twins | |
+| `src/inventory/privileged_tests/operator_diagnostics_wrap.rs` | TEST diagnostics twin | |
+| `src/render.rs` | TEST forwarding twins | |
+| `src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs` | TEST audit twin | |
+| `tests/identity_guards.rs` | TEST device_domains pins | the contract this crate ports |
+| `tests/system_scope.rs` | TEST stat_identity helper | |

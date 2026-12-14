@@ -1,0 +1,776 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""CALLERS.md closure check for scopekit-identity (module `dev`).
+
+The `dev` job is cross-domain device conversion: kernel-word/pair and
+st_dev-word/pair in both directions. Every production line that performs
+one is a machine record; every record has exactly one site row in
+CALLERS.md; every site row matches a live record. Test-span lines are
+never inventoried per hit: TEST blanket rows cover them by file glob,
+and a blanket that covers nothing (or a production line hiding under
+one) fails.
+
+Hit universe: lines matching PATTERNS in `*.rs` under `src/`, `crates/`
+(minus `crates/shared/`, this crate's own code) and `tests/`, after
+blanking strings, chars and comments. One record per (line, pattern).
+`Device {` literals, `.major`/`.minor` reads, maps/mountinfo text
+splitting and hex/decimal parses are NOT conversions and are outside
+this universe by design (see CALLERS.md "Boundary"); the file/parser
+inventories own them.
+
+Row grammar:
+  site rows (6 cells, under `## Site inventory`):
+    | `path:line` | `symbol` | `kind` | target | DISP[ reason] | notes |
+    - kind: backticked `exact:<label>` naming the matched pattern.
+    - symbol: backticked enclosing `fn` (recomputed; must match).
+    - target: backticked `dev::Item` that must exist in this crate
+      (PORTED/SERVED/SHAPE), or bare `-` (STAYS/OUT/NOT).
+    - disposition: first word PORTED/SERVED/SHAPE/STAYS/OUT/NOT.
+  blanket rows (3 cells, under `## Test blankets`):
+    | `glob` | TEST reason | notes-or-empty |
+    - glob: backticked path glob covering >= 1 test record. A blanket
+      never excuses a production row.
+
+MIRRORS.toml cross-check: PORTED rows whose marker sits at an item
+declaration must equal the `MIRRORS.toml` rows both ways (same rule as
+`scripts/dev/mirror-check.py`), the named old/copy items must resolve
+exactly once, and the frozen copy must be token-identical to the old
+item (comments/whitespace/visibility ignored).
+
+Exit 0 iff all checks pass. `--emit-records` prints the universe as TSV.
+Deterministic output (stable sorts).
+"""
+
+import argparse
+import fnmatch
+import os
+import re
+import sys
+import tomllib
+
+LANE_DIR = "crates/shared/scopekit-identity"
+CALLERS = f"{LANE_DIR}/CALLERS.md"
+MIRRORS = f"{LANE_DIR}/MIRRORS.toml"
+CRATE_SRC = f"{LANE_DIR}/src"
+
+SITE_SECTION = "## Site inventory"
+BLANKET_SECTION = "## Test blankets"
+
+DISPOSITIONS = ("PORTED", "SERVED", "SHAPE", "STAYS", "OUT", "NOT")
+
+PATTERNS = [
+    ("from_kdev", re.compile(r"\bfrom_kdev\b")),
+    ("to_kdev", re.compile(r"\bto_kdev\b")),
+    ("kernel_dev", re.compile(r"\bkernel_dev\b")),
+    ("stat_dev_pair", re.compile(r"\bstat_dev_pair\b")),
+    ("libc-major", re.compile(r"\blibc::major\b")),
+    ("libc-minor", re.compile(r"\blibc::minor\b")),
+    ("libc-makedev", re.compile(r"\blibc::makedev\b")),
+    ("kdev-decode-arith", re.compile(r">>\s*20\)\s*&\s*0xfff\b")),
+    # Same-line encode: `(pair << 20) | minor`. The pipe must follow
+    # the paren directly: a bare `|` test would catch closure pipes
+    # (`take(1 << 20).map(|i| ...)`).
+    ("kdev-encode-arith", re.compile(r"<<\s*20\)\s*\|")),
+    # Continued encode: `(pair << 20)` at end of line with the pair
+    # words on it (the `|` lives on the next line). Size constants
+    # (`.set_len(2 << 20)`) never carry pair words.
+    ("kdev-encode-cont", re.compile(r"<<\s*20\)\s*$")),
+]
+ENCODE_CONT_WORDS = re.compile(r"\bmajor\b|\bminor\b")
+PATTERN_LABELS = {label for label, _ in PATTERNS}
+
+ATTR_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)")
+ATTR_TEST = re.compile(r"#\s*\[\s*test\s*[\]\)]")
+FN_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+MARKER_RE = re.compile(r"`([^`]+\.rs):(\d+)`")
+DISP_RE = re.compile(r"^(PORTED|SERVED|SHAPE|STAYS|OUT|NOT)\b")
+TEST_FILE_RE = re.compile(r"(^|/)(tests\.rs|[^/]*(_tests|_cells|fixture)[^/]*\.rs$)|(^|/)tests/")
+
+
+def blank_code(text):
+    """Blank strings, chars and comments; keep newlines and braces."""
+    out = []
+    i = 0
+    n = len(text)
+    state = "code"  # code | line | block(depth) | str | char
+    depth = 0
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if state == "code":
+            if c == "/" and nxt == "/":
+                state = "line"
+                out.append("  ")
+                i += 2
+            elif c == "/" and nxt == "*":
+                state = "block"
+                depth = 1
+                out.append("  ")
+                i += 2
+            elif c == '"':
+                state = "str"
+                out.append(c)
+                i += 1
+            elif c == "'":
+                # A quote opens a char literal only for `'x'`,
+                # `'\...'` and `'...'` shapes; otherwise it is a
+                # lifetime (`&'a`) and stays code. Getting this wrong
+                # eats braces and unbalances every later region.
+                nxt2 = text[i + 2] if i + 2 < n else ""
+                if nxt == "\\" or nxt2 == "'":
+                    state = "char"
+                out.append(c)
+                i += 1
+            else:
+                out.append(c)
+                i += 1
+        elif state == "line":
+            if c == "\n":
+                state = "code"
+                out.append(c)
+            else:
+                out.append(" ")
+            i += 1
+        elif state == "block":
+            if c == "/" and nxt == "*":
+                depth += 1
+                out.append("  ")
+                i += 2
+            elif c == "*" and nxt == "/":
+                depth -= 1
+                out.append("  ")
+                i += 2
+                if depth == 0:
+                    state = "code"
+            elif c == "\n":
+                out.append(c)
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        elif state == "str":
+            if c == "\\":
+                # A `\<newline>` continuation must keep its newline:
+                # dropping it renumbers every later line.
+                if nxt == "\n":
+                    out.append(" \n")
+                else:
+                    out.append("  ")
+                i += 2
+            elif c == '"':
+                state = "code"
+                out.append(c)
+                i += 1
+            elif c == "\n":
+                out.append(c)
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        elif state == "char":
+            if c == "\\":
+                if nxt == "\n":
+                    out.append(" \n")
+                else:
+                    out.append("  ")
+                i += 2
+            elif c == "'":
+                state = "code"
+                out.append(c)
+                i += 1
+            elif c == "\n":
+                # Not a char literal (a lifetime): restore is unnecessary
+                # for brace counting; just return to code.
+                state = "code"
+                out.append(c)
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+    return "".join(out)
+
+
+def brace_depths(blanked_lines):
+    """Brace depth at each line start (1-based index -> depth)."""
+    depths = {}
+    depth = 0
+    for idx, line in enumerate(blanked_lines, start=1):
+        depths[idx] = depth
+        depth += line.count("{") - line.count("}")
+    return depths
+
+
+def test_regions(raw_lines, blanked_lines, depths):
+    """Test-only line spans: `#[cfg(test)]`/`#[test]` items.
+
+    The attribute's item is the next non-blank line (attributes and
+    comments skipped). An item keyword (`mod`/`fn`/...) opens a
+    balanced-brace region from its first `{` (`;` first means a
+    brace-less item: the span is the attribute through that line).
+    Anything else (a field or statement attribute) marks the
+    attribute line through that one line only. Conservative toward
+    production: a construct this misses needs a site row, which a
+    human reviews, rather than silently blanket-covering.
+    """
+    regions = []
+    total = len(blanked_lines)
+    idx = 1
+    while idx <= total:
+        blank_here = blanked_lines[idx - 1]
+        if not (ATTR_CFG_TEST.search(blank_here) or ATTR_TEST.search(blank_here)):
+            idx += 1
+            continue
+        attr_line = idx
+        item_line = None
+        cursor = idx + 1
+        while cursor <= total:
+            candidate = blanked_lines[cursor - 1]
+            if candidate.strip() and not candidate.strip().startswith("#"):
+                item_line = cursor
+                break
+            cursor += 1
+        if item_line is None:
+            idx += 1
+            continue
+        item_text = blanked_lines[item_line - 1]
+        if ITEM_RE.match(item_text):
+            opener = None
+            cursor = item_line
+            while cursor <= total:
+                seg = blanked_lines[cursor - 1]
+                brace = seg.find("{")
+                semi = seg.find(";")
+                if brace != -1 and (semi == -1 or brace < semi):
+                    opener = cursor
+                    break
+                if semi != -1:
+                    break
+                cursor += 1
+            if opener is not None:
+                close = balanced_close(blanked_lines, opener)
+                if close is not None:
+                    regions.append((attr_line, close))
+                    idx = close + 1
+                    continue
+            regions.append((attr_line, item_line))
+            idx = item_line + 1
+        else:
+            regions.append((attr_line, item_line))
+            idx = item_line + 1
+    return regions
+
+
+ITEM_RE = re.compile(
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?"
+    r"(?:mod|fn|impl|struct|enum|trait|union|static|const|type|use|extern)\b"
+)
+
+
+def balanced_close(blanked_lines, start_line):
+    """Closing line of the braced region opened at/after `start_line`."""
+    depth = 0
+    started = False
+    for idx in range(start_line, len(blanked_lines) + 1):
+        for ch in blanked_lines[idx - 1]:
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+        if started and depth == 0:
+            return idx
+    return None
+
+
+def in_regions(line, regions):
+    return any(start <= line <= end for start, end in regions)
+
+
+def enclosing_fn(blanked_lines, depths, line):
+    stripped = blanked_lines[line - 1].strip()
+    if stripped.startswith("use "):
+        return "<use>"
+    match = FN_RE.match(blanked_lines[line - 1])
+    if match:
+        return match.group(1)
+    target = depths[line]
+    for idx in range(line - 1, 0, -1):
+        match = FN_RE.match(blanked_lines[idx - 1])
+        if match and depths[idx] < target:
+            return match.group(1)
+    return "<top>"
+
+
+def iter_rs_files(root):
+    out = []
+    for top in ("src", "crates", "tests"):
+        base = os.path.join(root, top)
+        # followlinks: fixture roots symlink unchanged subtrees.
+        for dirpath, _, filenames in os.walk(base, followlinks=True):
+            for name in filenames:
+                if not name.endswith(".rs"):
+                    continue
+                rel = os.path.relpath(os.path.join(dirpath, name), root)
+                if rel.startswith("crates/shared/"):
+                    continue
+                out.append(rel)
+    out.sort()
+    return out
+
+
+def scan_file(root, rel):
+    """Records in one file: list of (line, symbol, kind, is_test)."""
+    with open(os.path.join(root, rel), encoding="utf-8") as handle:
+        text = handle.read()
+    raw_lines = text.split("\n")
+    blanked = blank_code(text).split("\n")
+    if len(raw_lines) != len(blanked):
+        raise ValueError(f"{rel}: blanking changed the line count")
+    depths = brace_depths(blanked)
+    regions = test_regions(raw_lines, blanked, depths)
+    whole_test = bool(TEST_FILE_RE.search(rel))
+    records = []
+    for idx, (raw, blank) in enumerate(zip(raw_lines, blanked), start=1):
+        if not blank.strip():
+            continue
+        for label, regex in PATTERNS:
+            found = regex.search(blank)
+            if not found:
+                continue
+            if label == "kdev-encode-cont" and not ENCODE_CONT_WORDS.search(blank):
+                continue
+            is_test = whole_test or in_regions(idx, regions)
+            symbol = enclosing_fn(blanked, depths, idx)
+            records.append((idx, symbol, label, is_test))
+    return records
+
+
+def split_row(text):
+    cells = []
+    escaped = False
+    chars = []
+    for char in text:
+        if escaped:
+            chars.append(char)
+            escaped = False
+        elif char == "\\":
+            chars.append(char)
+            escaped = True
+        elif char == "|":
+            cells.append("".join(chars).replace("\\|", "|").strip())
+            chars = []
+        else:
+            chars.append(char)
+    cells.append("".join(chars).replace("\\|", "|").strip())
+    if cells and cells[0] == "":
+        cells.pop(0)
+    if cells and cells[-1] == "":
+        cells.pop()
+    return cells
+
+
+def parse_callers(text):
+    """(site_rows, blanket_rows, problems). Site row: (lineno, path, line,
+    symbol, kind, target, disposition, notes). Blanket: (lineno, glob, reason)."""
+    site_rows = []
+    blanket_rows = []
+    problems = []
+    section = None
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        stripped = raw.strip()
+        if stripped.startswith("## "):
+            section = stripped[3:].strip()
+            continue
+        if not stripped.startswith("|"):
+            continue
+        if section not in ("Site inventory", "Test blankets"):
+            problems.append(f"line {lineno}: table row outside the inventory sections")
+            continue
+        cells = split_row(stripped)
+        if section == "Site inventory":
+            if len(cells) != 6:
+                # Header/separator rows have no disposition; anything else fails.
+                if any(DISP_RE.match(cell) for cell in cells):
+                    problems.append(f"line {lineno}: site row must have 6 cells")
+                continue
+            if not any(DISP_RE.match(cell) for cell in cells):
+                continue  # header or separator
+            markers = MARKER_RE.findall(cells[0])
+            if len(markers) != 1:
+                problems.append(f"line {lineno}: site row needs exactly one `path:line` marker")
+                continue
+            symbol = cells[1].strip()
+            if not (symbol.startswith("`") and symbol.endswith("`")):
+                problems.append(f"line {lineno}: symbol cell must be backticked")
+                continue
+            kind = cells[2].strip().strip("`")
+            if not kind.startswith("exact:"):
+                problems.append(f"line {lineno}: kind cell must be `exact:<label>`")
+                continue
+            site_rows.append(
+                (lineno, markers[0][0], int(markers[0][1]), symbol.strip("`"),
+                 kind, cells[3].strip(), cells[4].strip(), cells[5])
+            )
+        else:
+            if len(cells) not in (2, 3):
+                if re.match(r"^TEST\b", cells[1]) if len(cells) > 1 else False:
+                    problems.append(f"line {lineno}: blanket row must have 2-3 cells")
+                continue
+            if len(cells) < 2 or not re.match(r"^TEST\b", cells[1].strip()):
+                continue  # header or separator
+            glob = cells[0].strip()
+            if not (glob.startswith("`") and glob.endswith("`")):
+                problems.append(f"line {lineno}: blanket glob must be backticked")
+                continue
+            blanket_rows.append((lineno, glob.strip("`"), cells[1].strip()))
+    return site_rows, blanket_rows, problems
+
+
+def crate_api(root):
+    """`dev::Name` items exported by this crate (parsed `pub` items)."""
+    api = set()
+    src = os.path.join(root, CRATE_SRC)
+    for name in sorted(os.listdir(src)):
+        if not name.endswith(".rs") or name == "lib.rs":
+            continue
+        module = name[:-3]
+        with open(os.path.join(src, name), encoding="utf-8") as handle:
+            text = handle.read()
+        for match in re.finditer(
+            r"pub\s+(?:struct|enum|fn|const)\s+([A-Za-z_][A-Za-z0-9_]*)", text
+        ):
+            api.add(f"{module}::{match.group(1)}")
+        for match in re.finditer(r"pub\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)", text):
+            api.add(f"{module}::{match.group(1)}")
+    # Re-exported root names resolve to their module items; record both.
+    with open(os.path.join(src, "lib.rs"), encoding="utf-8") as handle:
+        lib = handle.read()
+    for match in re.finditer(r"pub\s+use\s+([a-z_]+)::(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)", lib):
+        module, names = match.group(1), match.group(2)
+        for piece in names.strip("{}").split(","):
+            piece = piece.strip()
+            if piece:
+                api.add(f"{module}::{piece}")
+    return api
+
+
+def normalize_tokens(text):
+    """Token stream minus comments/whitespace/visibility (mirror rule)."""
+    blanked = blank_code(text)
+    tokens = re.findall(
+        r"[A-Za-z_][A-Za-z0-9_]*|#[A-Za-z_][A-Za-z0-9_]*|0x[0-9a-fA-F_]+|\d[\d_]*|"
+        r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|::|->|=>|==|!=|<=|>=|&&|\|\||"
+        r"<<|>>|[{}()\[\];,.:=+\-*/%&|^!<>?@]",
+        blanked,
+    )
+    # Drop visibility: `pub`, `pub(...)`.
+    out = []
+    skip_restricted = False
+    for token in tokens:
+        if token == "pub":
+            skip_restricted = True
+            continue
+        if skip_restricted:
+            if token.startswith("(") or token == "(":
+                # `pub(crate)` tokenizes as pub,(,crate,) — skip through `)`.
+                skip_restricted = "paren"
+                continue
+            skip_restricted = False
+            # Bare `pub` already dropped; this token is real.
+        if skip_restricted == "paren":
+            if token == ")":
+                skip_restricted = False
+            continue
+        out.append(token)
+    return out
+
+
+def extract_item_body(text, scope, name):
+    """Balanced body of `fn name` (optionally inside `impl scope`), or None.
+
+    Fails closed (raises) unless exactly one definition matches.
+    """
+    blanked = blank_code(text)
+    fn_start = None
+    fn_end = None
+    if scope:
+        # Methods: find `impl scope { ... fn name ... }` regions. A
+        # scope with no `impl` (a `mod` path segment) falls through to
+        # the bare search, which must then be unique file-wide.
+        candidates = []
+        for match in re.finditer(r"\bimpl\s+([A-Za-z_][A-Za-z0-9_]*)", blanked):
+            if match.group(1) != scope:
+                continue
+            open_idx = blanked.find("{", match.end())
+            if open_idx == -1:
+                continue
+            depth = 0
+            end = None
+            for idx in range(open_idx, len(blanked)):
+                if blanked[idx] == "{":
+                    depth += 1
+                elif blanked[idx] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = idx
+                        break
+            if end is None:
+                raise ValueError(f"unbalanced impl {scope}")
+            region = blanked[open_idx:end]
+            for fn_match in re.finditer(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)", region):
+                if fn_match.group(1) == name:
+                    candidates.append((open_idx + fn_match.start(), open_idx + fn_match.end()))
+        if candidates:
+            if len(candidates) != 1:
+                raise ValueError(f"expected 1 {scope}::{name}, found {len(candidates)}")
+            fn_start, fn_end = candidates[0]
+    if fn_end is None:
+        matches = list(re.finditer(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)", blanked))
+        hits = [m for m in matches if m.group(1) == name]
+        if len(hits) != 1:
+            raise ValueError(f"expected 1 fn {name}, found {len(hits)}")
+        fn_start, fn_end = hits[0].start(), hits[0].end()
+    open_idx = blanked.find("{", fn_end)
+    if open_idx == -1:
+        raise ValueError(f"no body for {name}")
+    # The signature (through the body open brace) plus the balanced body.
+    sig = text[fn_start:open_idx]
+    depth = 0
+    for idx in range(open_idx, len(blanked)):
+        if blanked[idx] == "{":
+            depth += 1
+        elif blanked[idx] == "}":
+            depth -= 1
+            if depth == 0:
+                return sig + blanked[open_idx:idx + 1]
+    raise ValueError(f"unbalanced body for {name}")
+
+
+def check_mirrors(root, site_rows):
+    """MIRRORS.toml rows vs PORTED definition rows, both ways, plus copies."""
+    problems = []
+    path = os.path.join(root, MIRRORS)
+    try:
+        with open(path, "rb") as handle:
+            data = tomllib.load(handle)
+    except Exception as error:  # noqa: BLE001 - reported, never raised
+        return [f"{MIRRORS}: cannot parse TOML: {error}"]
+    if set(data) != {"schema", "crate", "mirrors"}:
+        problems.append(f"{MIRRORS}: top-level keys must be exactly schema/crate/mirrors")
+    if data.get("schema") != 1:
+        problems.append(f"{MIRRORS}: schema must be 1")
+    if data.get("crate") != "scopekit-identity":
+        problems.append(f"{MIRRORS}: crate must be scopekit-identity")
+    rows = data.get("mirrors", [])
+    if not isinstance(rows, list):
+        return problems + [f"{MIRRORS}: mirrors must be a list"]
+    allowed = {"old_file", "item", "copy_file", "copy_item", "live", "deltas", "state"}
+    # PORTED definition rows: recompute declarations like mirror-check.
+    ported = set()
+    for lineno, rel, line, _, kind, _, disp, _ in site_rows:
+        if not disp.startswith(("PORTED", "SHAPE")):
+            continue
+        wanted = kind[len("exact:"):]
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as handle:
+                text = handle.read()
+        except FileNotFoundError:
+            problems.append(f"CALLERS.md line {lineno}: old file missing: {rel}")
+            continue
+        found = declaration_at(text, line)
+        if found is None:
+            continue  # use-site marker, not a definition
+        _, _, path_found = found
+        if "-" in wanted or "_" not in wanted and not wanted.isidentifier():
+            ported.add((rel, path_found))
+        elif path_found.split("::")[-1] == wanted:
+            ported.add((rel, path_found))
+        else:
+            problems.append(
+                f"CALLERS.md line {lineno}: kind exact:{wanted} names no item "
+                f"at {rel}:{line} (found {path_found})"
+            )
+    mirrored = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) - allowed:
+            problems.append(f"{MIRRORS}: row keys must be a subset of {sorted(allowed)}: {row!r}")
+            continue
+        old_file = row.get("old_file")
+        item = row.get("item")
+        state = row.get("state")
+        live = row.get("live", False)
+        if state not in ("mirrored", "switched"):
+            problems.append(f"{MIRRORS}: row {item}: state must be mirrored/switched")
+            continue
+        if not old_file or not item:
+            problems.append(f"{MIRRORS}: row needs old_file and item: {row!r}")
+            continue
+        mirrored.add((old_file, item))
+        if live:
+            continue
+        copy_file = row.get("copy_file")
+        copy_item = row.get("copy_item")
+        if not copy_file or not copy_item:
+            problems.append(f"{MIRRORS}: row {item}: needs copy_file/copy_item or live=true")
+            continue
+        try:
+            with open(os.path.join(root, old_file), encoding="utf-8") as handle:
+                old_text = handle.read()
+            with open(os.path.join(root, LANE_DIR, copy_file), encoding="utf-8") as handle:
+                copy_text = handle.read()
+        except FileNotFoundError as error:
+            problems.append(f"{MIRRORS}: row {item}: missing file: {error.filename}")
+            continue
+        try:
+            old_scope, _, old_name = item.rpartition("::")
+            old_body = extract_item_body(old_text, old_scope, old_name or item)
+            copy_scope, _, copy_name = copy_item.rpartition("::")
+            # The copy scope's last segment is the impl/struct scope.
+            copy_body = extract_item_body(copy_text, copy_scope.split("::")[-1], copy_name)
+        except ValueError as error:
+            problems.append(f"{MIRRORS}: row {item}: {error}")
+            continue
+        if normalize_tokens(old_body) != normalize_tokens(copy_body):
+            problems.append(f"{MIRRORS}: row {item}: frozen copy differs from the old item")
+    for rel, item in sorted(ported - mirrored):
+        problems.append(f"{MIRRORS}: ported item {rel}::{item} has no row")
+    for rel, item in sorted(mirrored - ported):
+        problems.append(f"{MIRRORS}: row {rel}::{item} is not a PORTED definition row")
+    return problems
+
+
+def declaration_at(text, line):
+    """(kind, name, path) declared at `line`, following doc/attr lines down.
+
+    Same tolerance as mirror-check: the keyword line itself or a doc,
+    attribute or blank line directly above it.
+    """
+    lines = text.split("\n")
+    blanked = blank_code(text).split("\n")
+    code_lines = {idx + 1 for idx, content in enumerate(blanked) if content.strip()}
+    # Candidate items: `fn/struct/enum Name` at/after `line`.
+    candidates = []
+    scope_stack = []  # (kind, name, depth)
+    depth = 0
+    for idx, content in enumerate(blanked, start=1):
+        stripped = content.strip()
+        mod_match = re.match(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
+        impl_match = re.match(r"impl(?:\s*<[^>]*>)?\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
+        if mod_match and "{" in stripped:
+            scope_stack.append((depth, mod_match.group(1)))
+        elif impl_match and "{" in stripped:
+            scope_stack.append((depth, impl_match.group(1)))
+        item_match = re.match(
+            r"(?:pub(?:\s*\([^)]*\))?\s+)?(fn|struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", stripped
+        )
+        if item_match and idx >= line:
+            scope = tuple(name for _, name in scope_stack)
+            candidates.append((idx, item_match.group(2), "::".join((*scope, item_match.group(2)))))
+        depth += stripped.count("{") - stripped.count("}")
+        while scope_stack and scope_stack[-1][0] >= depth:
+            scope_stack.pop()
+    if not candidates:
+        return None
+    keyword = min(item[0] for item in candidates)
+    if any(mid in code_lines for mid in range(line, keyword)):
+        return None
+    if line < keyword and line in code_lines:
+        return None
+    first = [item for item in candidates if item[0] == keyword]
+    if len(first) > 1:
+        return None
+    kind = "fn" if first[0][1] not in ("struct", "enum") else first[0][1]
+    return (kind, first[0][1], first[0][2])
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="scopekit-identity CALLERS.md closure check")
+    parser.add_argument("--root", default=None)
+    parser.add_argument("--emit-records", action="store_true")
+    args = parser.parse_args(argv)
+    if args.root:
+        root = args.root
+    else:
+        here = os.path.dirname(os.path.abspath(__file__))
+        root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
+    problems = []
+    records = {}  # (rel, line, kind) -> (symbol, is_test)
+    for rel in iter_rs_files(root):
+        for line, symbol, kind, is_test in scan_file(root, rel):
+            records[(rel, line, kind)] = (symbol, is_test)
+    if args.emit_records:
+        for (rel, line, kind) in sorted(records):
+            symbol, is_test = records[(rel, line, kind)]
+            print(f"{rel}\t{line}\t{symbol}\t{kind}\t{'test' if is_test else 'prod'}")
+        return 0
+    with open(os.path.join(root, CALLERS), encoding="utf-8") as handle:
+        callers_text = handle.read()
+    site_rows, blanket_rows, parse_problems = parse_callers(callers_text)
+    problems.extend(parse_problems)
+    api = crate_api(root)
+    # Site rows: match live records exactly.
+    seen = set()
+    prod_records = {key for key, (_, is_test) in records.items() if not is_test}
+    for lineno, rel, line, symbol, kind, target, disp, _ in site_rows:
+        label = kind[len("exact:"):] if kind.startswith("exact:") else kind
+        if label not in PATTERN_LABELS:
+            problems.append(f"line {lineno}: unknown kind {kind}")
+            continue
+        key = (rel, line, label)
+        if key in seen:
+            problems.append(f"line {lineno}: duplicate row for {rel}:{line} {label}")
+            continue
+        seen.add(key)
+        if key not in records:
+            problems.append(f"line {lineno}: no live record for {rel}:{line} {label}")
+            continue
+        live_symbol, is_test = records[key]
+        if is_test:
+            problems.append(f"line {lineno}: test-span line must be blanket-covered, not rowed")
+        if live_symbol != symbol:
+            problems.append(
+                f"line {lineno}: symbol is {live_symbol}, row says {symbol}"
+            )
+        word = disp.split()[0] if disp.split() else ""
+        if word in ("PORTED", "SERVED", "SHAPE"):
+            if not (target.startswith("`") and target.endswith("`")):
+                problems.append(f"line {lineno}: target must be backticked for {word}")
+            elif target.strip("`") not in api:
+                problems.append(f"line {lineno}: target {target} is not in this crate")
+        elif word in ("STAYS", "OUT", "NOT"):
+            if target != "-":
+                problems.append(f"line {lineno}: target must be `-` for {word}")
+            if len(disp.split()) < 2:
+                problems.append(f"line {lineno}: {word} needs a reason")
+        else:
+            problems.append(f"line {lineno}: bad disposition {disp!r}")
+    for rel, line, kind in sorted(prod_records - seen):
+        symbol, _ = records[(rel, line, kind)]
+        problems.append(f"missing row: {rel}:{line} ({symbol}, {kind})")
+    # Blankets: every test record covered; every blanket non-vacuous.
+    test_records = {key for key, (_, is_test) in records.items() if is_test}
+    for lineno, glob, _ in blanket_rows:
+        covered = {key for key in test_records if fnmatch.fnmatch(key[0], glob)}
+        if not covered:
+            problems.append(f"line {lineno}: blanket `{glob}` covers no test record")
+    covered_all = set()
+    for _, glob, _ in blanket_rows:
+        covered_all |= {key for key in test_records if fnmatch.fnmatch(key[0], glob)}
+    for rel, line, kind in sorted(test_records - covered_all):
+        problems.append(f"uncovered test record: {rel}:{line} ({kind})")
+    problems.extend(check_mirrors(root, site_rows))
+    if problems:
+        print(f"{len(problems)} problem(s):", file=sys.stderr)
+        for problem in sorted(problems):
+            print(f"  - {problem}", file=sys.stderr)
+        return 1
+    print(
+        f"ok: {len(prod_records)} production records rowed, "
+        f"{len(test_records)} test records blanket-covered, "
+        f"{len(site_rows)} site rows, {len(blanket_rows)} blankets"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

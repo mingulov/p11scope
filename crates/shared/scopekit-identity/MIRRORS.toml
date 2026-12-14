@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#
+# Mirror contract of scopekit-identity (module `dev`): one row per old
+# item the crate replaces. `scripts/dev/mirror-check.py` (mirror-check
+# lane, not yet on this branch) compares each old item with its frozen
+# copy as token text; until it lands, this crate's own
+# `scripts/check-callers.py` enforces the same rows, the same CALLERS.md
+# cross-check, and the same token comparison. The differential tests
+# (`tests/differential_dev.rs`) run the crate, the frozen copies and the
+# live in-tree functions on the same inputs, so a refreshed copy reds
+# them until the crate follows.
+
+schema = 1
+crate = "scopekit-identity"
+
+[[mirrors]]
+old_file = "crates/manifest/src/maps.rs"
+item = "Device::from_kdev"
+copy_file = "tests/differential_dev.rs"
+copy_item = "oracle::Device::from_kdev"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/maps.rs"
+item = "Device::to_kdev"
+copy_file = "tests/differential_dev.rs"
+copy_item = "oracle::Device::to_kdev"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity.rs"
+item = "stat_dev_pair"
+copy_file = "tests/differential_dev.rs"
+copy_item = "oracle::stat_dev_pair"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/member_stop.rs"
+item = "kernel_dev"
+copy_file = "tests/differential_dev.rs"
+copy_item = "oracle::kernel_dev"
+state = "mirrored"

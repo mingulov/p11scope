@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "scopekit-identity"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "Linux identity types and proofs: device domains, file keys, process pins, mount and executable identity (build-beside port; no callers yet)"
+publish = false
+
+[lib]
+name = "scopekit_identity"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# Temporary differential-test oracle for the kernel-word conversions
+# (plan 2.8 rule 3): removed at the crate's switch packet, when the
+# differential tests become recorded corpora. Needs its row in
+# architecture/crates.toml (baseline lane) naming that packet.
+p11scope-manifest = { version = "0.0.0", path = "../../manifest", features = ["identify"] }

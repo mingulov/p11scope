@@ -1104,8 +1104,8 @@ impl Session {
         }
         let target = self.semantic_receipt_target(slot)?;
         let window = capture::ReadWindow::new(16_384, deadline).map_err(|_| Refusal::Deadline)?;
-        let (before, before_raised) = self
-            .query_images_raised(&[pin], window)
+        let before = self
+            .query_images(&[pin], window)
             .map_err(semantic_receipt_query_refusal)?;
         let before_image = before.image(image.task_cookie).ok_or(Refusal::Epoch)?;
         budget()?;
@@ -1139,14 +1139,7 @@ impl Session {
         {
             return Err(Refusal::Attachment);
         }
-        // A query whose own internal audits raised the fault era
-        // invalidates the epoch reads bracketed by it, exactly as
-        // in the scan seals: refuse as drift (retried next pass),
-        // never seal the stale bracket.
-        if first != second
-            || before_image != after_image
-            || image_query::query_raised_union(before_raised, after_raised)
-        {
+        if first != second || before_image != after_image || after_raised {
             return Err(Refusal::Epoch);
         }
         Ok((after_image, second, current_target))

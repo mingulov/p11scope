@@ -624,7 +624,7 @@ impl super::Session {
 
 /// A bracket query's internal audits bracket the native lookup: a
 /// raise on either side invalidates reads outside the query.
-pub(super) fn query_raised_union(pre: bool, post: bool) -> bool {
+fn query_raised_union(pre: bool, post: bool) -> bool {
     pre || post
 }
 

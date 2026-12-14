@@ -740,8 +740,12 @@ def scan_file(root, rel):
     for idx, (raw, blank) in enumerate(zip(raw_lines, matchable), start=1):
         if not blank.strip():
             continue
-        is_test = whole_test or in_regions(idx, regions)
-        symbol = enclosing_fn(blanked, depths, idx)
+        # Collect the line's kinds first: `enclosing_fn` scans back to
+        # the enclosing `fn`, so computing it per line is quadratic on
+        # large files. It runs only for lines that emit a record (the
+        # symbol is a pure function of the line, so skipping the
+        # computation for record-less lines changes no record).
+        kinds = []
         for label, regex in PATTERNS:
             if libc_shadowed and label in ("libc-major", "libc-minor", "libc-makedev"):
                 continue  # `libc::` no longer means libc here; routed below
@@ -750,7 +754,7 @@ def scan_file(root, rel):
                 continue
             if label == "kdev-encode-cont" and not ENCODE_CONT_WORDS.search(blank):
                 continue
-            records.append((idx, symbol, label, is_test))
+            kinds.append(label)
         # Import-resolved libc spellings. One record per (line, kind):
         # same-line repeats collapse downstream, and the row anchors
         # the line for the switch.
@@ -760,16 +764,22 @@ def scan_file(root, rel):
             if qualifier == "libc" and not libc_shadowed:
                 continue  # owned by the static qualified patterns
             if qualifier in module_aliases:
-                records.append((idx, symbol, f"alias-{name}", is_test))
+                kinds.append(f"alias-{name}")
             else:
-                records.append((idx, symbol, f"suspect-{name}", is_test))
+                kinds.append(f"suspect-{name}")
         if bindings:
             for local in sorted(bindings):
                 for found in re.finditer(rf"(?<![\w.:]){re.escape(local)}\s*\(", blank):
                     if FN_DEF_SUFFIX_RE.search(blank[: found.start()]):
                         continue  # the definition itself, not a call
-                    records.append((idx, symbol, f"bare-{bindings[local]}", is_test))
+                    kinds.append(f"bare-{bindings[local]}")
                     break
+        if not kinds:
+            continue
+        is_test = whole_test or in_regions(idx, regions)
+        symbol = enclosing_fn(blanked, depths, idx)
+        for kind in kinds:
+            records.append((idx, symbol, kind, is_test))
     refusals = [
         (line, f"unresolved libc import: {rel}:{line}: {text}")
         for line, text in import_refusals

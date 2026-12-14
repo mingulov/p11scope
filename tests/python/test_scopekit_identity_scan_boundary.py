@@ -1002,6 +1002,55 @@ class ScanBoundaryTests(unittest.TestCase):
             "enumeration must skip nothing on the real manifest",
         )
 
+    def test_enclosing_fn_computed_only_for_record_lines(self):
+        cc = self.cc
+        # Structural perf pin: `enclosing_fn` scans back to the
+        # enclosing `fn`, so calling it per line is quadratic on
+        # large files. A large no-hit file must cost zero calls,
+        # and a file with hits only one call per record line.
+        lines = ["pub fn filler() -> u64 {", "    let mut x = 0u64;"]
+        lines += [f"    x += {n};" for n in range(2000)]
+        lines += ["    x", "}"]
+        calls = []
+        real = cc.enclosing_fn
+
+        def counting(blanked_lines, depths, line):
+            calls.append(line)
+            return real(blanked_lines, depths, line)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            fixture_root(base)
+            target = base / "src/big.rs"
+            target.write_text("\n".join(lines) + "\n")
+            old = cc.enclosing_fn
+            cc.enclosing_fn = counting
+            try:
+                records, _ = cc.scan_file(str(base), "src/big.rs")
+            finally:
+                cc.enclosing_fn = old
+        self.assertEqual(records, [])
+        self.assertEqual(calls, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            fixture_root(base)
+            hit = (
+                "pub fn with_hit(dev: u64) -> (u64, u64) {\n"
+                "    crate::maps::Device::from_kdev(dev)\n"
+                "}\n"
+                + "\n".join(f"pub fn pad{n}() {{}}" for n in range(500))
+                + "\n"
+            )
+            (base / "src/hit.rs").write_text(hit)
+            old = cc.enclosing_fn
+            cc.enclosing_fn = counting
+            try:
+                records, _ = cc.scan_file(str(base), "src/hit.rs")
+            finally:
+                cc.enclosing_fn = old
+        self.assertEqual(len(records), 1)
+        self.assertEqual(calls, [2])
+
 
 if __name__ == "__main__":
     unittest.main()

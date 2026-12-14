@@ -295,6 +295,83 @@ def self_test():
     if _in_regions(_local_test_regions(
             "src/discovery/identity/manifest_pin_read.rs", mpr_lines), 141):
         failures.append("canary: manifest_pin_read.rs:141 (production) classified test")
+    # Fail-closed cfg gates on the real tree: a negated cfg twin and a
+    # doc-comment mention must stay production, their test twin test.
+    leaves_lines = (ROOT / "src/semantics_objects/journal/leaves.rs").read_text(
+        encoding="utf-8").splitlines()
+    visit_lines = [i for i, l in enumerate(leaves_lines, 1) if "fn visit(" in l]
+    leaves_regions = _local_test_regions(
+        "src/semantics_objects/journal/leaves.rs", leaves_lines)
+    if len(visit_lines) < 2 or not _in_regions(leaves_regions, visit_lines[0]) \
+            or _in_regions(leaves_regions, visit_lines[1]):
+        failures.append("canary: leaves.rs cfg(not(test)) twin classified test")
+    probe_lines = (ROOT / "src/attach/identity_iter/probe.rs").read_text(
+        encoding="utf-8").splitlines()
+    probe_regions = _local_test_regions(
+        "src/attach/identity_iter/probe.rs", probe_lines)
+    for needle, what in [
+            ("pub fn spawn_exec_mapping_child(", "spawn_exec_mapping_child"),
+            ("let fd = libc::open(cpath.as_ptr(), libc::O_RDONLY);",
+             "child open line 260")]:
+        ln = find_line(probe_lines, needle, "probe " + what)
+        if ln is not None and _in_regions(probe_regions, ln):
+            failures.append("canary: probe.rs %s gated by doc mention" % what)
+    # Synthetic gate shapes: only provably test-implying gates count.
+    gate_fakes = [
+        (["#[cfg(not(test))]", "fn gated() {", "    let x = 1;", "}"],
+         3, False, "cfg(not(test)) fn"),
+        (["#[cfg(any(test, feature = \"x\"))]", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "cfg(any(test, ..)) fn"),
+        (["#[cfg(all(test, feature = \"x\"))]", "fn gated() {",
+          "    let x = 1;", "}"], 3, True, "cfg(all(test, ..)) fn"),
+        (["/// only a mention of `#[cfg(test)]` here", "fn gated() {",
+          "    let x = 1;", "}"], 3, False, "doc-mention fn"),
+        (["#[test]", "fn gated() {", "    let x = 1;", "}"],
+         3, True, "plain #[test] fn"),
+        (["#[cfg(test)] fn gated() { let x = 1; }"],
+         1, True, "same-line cfg(test) fn"),
+        (["#[cfg(test)]", "mod gated {", "    fn inside() {}", "}"],
+         3, True, "cfg(test) mod body"),
+        (["#[cfg(not(test))]", "struct Gated {", "    f: u8,", "}"],
+         3, False, "cfg(not(test)) struct"),
+        (["#[cfg(test)]", "struct Gated {", "    f: u8,", "}"],
+         3, True, "cfg(test) struct"),
+    ]
+    for fake_lines, body_line, want_test, what in gate_fakes:
+        got = _in_regions(_local_test_regions("src/x.rs", fake_lines), body_line)
+        if got != want_test:
+            failures.append("canary: gate fake %s classified test=%s want %s"
+                            % (what, got, want_test))
+    # A file included only at depth 2 through a #[cfg(test)] module is
+    # test context regardless of declaration processing order.
+    if not is_test_context(
+            "src/first_use_probe/native.rs", 1,
+            file_lines("src/first_use_probe/native.rs")):
+        failures.append(
+            "canary: first_use_probe/native.rs (only via cfg(test) module)"
+            " not classified test")
+    # Long signatures: the span search must not truncate at a line cap.
+    long_sig = (["fn wide("]
+                + ["    a%d: u8," % i for i in range(20)]
+                + ["    last: u8) {", "    let x = 1;", "}"])
+    if {n: (s, e) for s, e, n in fn_spans(long_sig)}.get("wide") \
+            != (1, len(long_sig)):
+        failures.append("canary: long-signature fn span truncated")
+    long_test = (["#[test]", "fn long_test("]
+                 + ["    a%d: u8," % i for i in range(20)]
+                 + [") {", "    let x = 1;", "}"])
+    if not _in_regions(_local_test_regions("src/x.rs", long_test),
+                       len(long_test) - 1):
+        failures.append("canary: long-signature #[test] fn body outside region")
+    # C raw strings must not corrupt brace spans either.
+    fake_cr = ["fn cr_staying() {", '    let s = cr#"" {{{ "#;',
+               "    let x = 1;", "}", "fn cr_after() {",
+               "    let y = 1;", "}"]
+    if enclosing_item("src/x.rs", 3, fake_cr) != "cr_staying" or \
+            enclosing_item("src/x.rs", 6, fake_cr) != "cr_after" or \
+            {n: (s, e) for s, e, n in fn_spans(fake_cr)} != \
+            {"cr_staying": (1, 4), "cr_after": (5, 7)}:
+        failures.append("canary: cr-string braces corrupt item spans")
     for failure in failures:
         print("SELF-TEST FAIL: %s" % failure)
     if not failures:

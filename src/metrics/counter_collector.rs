@@ -812,6 +812,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::num::NonZeroU64;
 
+    /// One loss-cell setter plus its position in [`counter_loss_cells`].
+    type LossCellSetter = (fn(&mut KernelEvidence), usize);
+
     const LIMITS: CounterLimits = CounterLimits {
         rows: 4,
         rv_keys: 12,
@@ -1588,7 +1591,7 @@ mod tests {
         // read with any one of them installs a baseline instead of
         // latching, and exactly that cell stays set on the accepted
         // read for render to name.
-        let failures: [(fn(&mut KernelEvidence), usize); COUNTER_LOSS_CELLS] = [
+        let failures: [LossCellSetter; COUNTER_LOSS_CELLS] = [
             (|k| k.ring_loss = 1, 0),
             (|k| k.start_insert_failures = 1, 1),
             (|k| k.unmatched_returns = 1, 2),
@@ -1630,7 +1633,7 @@ mod tests {
     /// loss cell stays set on the accepted read. All 13 cells, one by one.
     #[test]
     fn counter_collector_advances_every_loss_cell_with_exact_deltas() {
-        let failures: [(fn(&mut KernelEvidence), usize); COUNTER_LOSS_CELLS] = [
+        let failures: [LossCellSetter; COUNTER_LOSS_CELLS] = [
             (|k| k.ring_loss = 1, 0),
             (|k| k.start_insert_failures = 1, 1),
             (|k| k.unmatched_returns = 1, 2),

@@ -1281,7 +1281,6 @@ def item_body_lines(text, scope, name):
     definition matches, like `extract_item_body`.
     """
     blanked = blank_code(text)
-    fn_start = None
     fn_end = None
     if scope:
         candidates = []
@@ -1517,7 +1516,6 @@ def declaration_at(text, line):
     Same tolerance as mirror-check: the keyword line itself or a doc,
     attribute or blank line directly above it.
     """
-    lines = text.split("\n")
     blanked = blank_code(text).split("\n")
     code_lines = {idx + 1 for idx, content in enumerate(blanked) if content.strip()}
     # Candidate items: `fn/struct/enum Name` at/after `line`.

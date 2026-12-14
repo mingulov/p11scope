@@ -2224,17 +2224,24 @@ fn sysv_hash_symbol_count(
     Some(u32::from_le_bytes(header[4..8].try_into().unwrap()) as u64)
 }
 
-/// Symbol count from a GNU hash table: the chain past the bloom and
-/// buckets runs from `symoffset` to the first word with the low bit
-/// set, so the table holds that many symbols plus the skipped head.
+/// Symbol count from a GNU hash table: each bucket starts one
+/// chain run, so the table ends where the run starting at the
+/// highest bucket value ends — walking from `symoffset` would stop
+/// at the first run's low bit and undercount every multi-bucket
+/// table (a too-small runtime extent agrees against a truncated
+/// section table, clearing a miss the loader would resolve). Like
+/// the `object` crate's `GnuHashTable::symbol_table_length`, the
+/// walk starts at the maximum bucket value, floored at `symoffset`
+/// (empty-bucket zeros sit below the chain base; the floor keeps the
+/// single-bucket behavior, including the empty-region count, exact).
 /// The walk stays inside the hash section's end and reads 4 bytes
-/// per entry, allocating nothing; past [`MAX_HASH_CHAIN_SYMBOLS`]
-/// the extent is unproven. An empty chain region (the section ends
-/// where the chain would start) counts exactly `symoffset`: the
-/// linker sized the section, so no chain words means no symbols past
-/// the head — and the loader, reading the same bytes, agrees. A
-/// chain that runs past the section end instead is truncated, never
-/// a count.
+/// per entry; past [`MAX_HASH_CHAIN_SYMBOLS`] words read the extent
+/// is unproven, and past that many buckets the table is unreadable.
+/// An empty chain region (the section ends where the chain would
+/// start) counts exactly `symoffset`: the linker sized the section,
+/// so no chain words means no symbols past the head — and the
+/// loader, reading the same bytes, agrees. A chain that runs past
+/// the section end instead is truncated, never a count.
 fn gnu_hash_symbol_count(
     hash_off: u64,
     hash_end: u64,
@@ -2251,21 +2258,46 @@ fn gnu_hash_symbol_count(
     let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
     let (nbuckets, symoffset, bloom_size) = (word(0), word(4), word(8));
     let bloom_word = if class64 { 8u64 } else { 4u64 };
-    let chain_off = hash_off
+    let buckets_off = hash_off
         .checked_add(16)?
-        .checked_add((bloom_size as u64).checked_mul(bloom_word)?)?
-        .checked_add((nbuckets as u64).checked_mul(4)?)?;
-    let mut index = symoffset as u64;
-    loop {
-        let walked = index.checked_sub(symoffset as u64)?;
-        if walked >= MAX_HASH_CHAIN_SYMBOLS as u64 {
+        .checked_add((bloom_size as u64).checked_mul(bloom_word)?)?;
+    // Buckets are one word each: past the chain-symbol cap the walk
+    // budget cannot prove the table anyway, and the read stays small.
+    if (nbuckets as u64) > MAX_HASH_CHAIN_SYMBOLS as u64 {
+        return None;
+    }
+    let chain_off = buckets_off.checked_add((nbuckets as u64).checked_mul(4)?)?;
+    if chain_off > hash_end {
+        return None;
+    }
+    let mut start = symoffset as u64;
+    if nbuckets > 0 {
+        let bytes = read_at(buckets_off, nbuckets as usize * 4)?;
+        if bytes.len() < nbuckets as usize * 4 {
             return None;
         }
-        let at = chain_off.checked_add(walked.checked_mul(4)?)?;
+        for slot in bytes.chunks_exact(4) {
+            start = start.max(u32::from_le_bytes(slot.try_into().unwrap()) as u64);
+        }
+    }
+    let mut index = start;
+    loop {
+        let read_words = index.checked_sub(start)?;
+        if read_words >= MAX_HASH_CHAIN_SYMBOLS as u64 {
+            return None;
+        }
+        let from_base = index.checked_sub(symoffset as u64)?;
+        let at = chain_off.checked_add(from_base.checked_mul(4)?)?;
         if at.checked_add(4)? > hash_end {
             // The section ends here: an untouched chain region is
-            // empty (nothing past the head), a touched one is cut.
-            return if walked == 0 { Some(index) } else { None };
+            // empty (nothing past the head), a touched one is cut —
+            // and a highest bucket past the head with no chain word
+            // is a truncation, never an empty table.
+            return if index == symoffset as u64 {
+                Some(index)
+            } else {
+                None
+            };
         }
         let entry = read_at(at, 4)?;
         if entry.len() < 4 {
@@ -3440,6 +3472,35 @@ mod tests {
     }
 
     #[test]
+    fn gnu_hash_count_walks_from_the_highest_bucket() {
+        // nbuckets=2, symoffset=1, bloom_size=1: bucket 0 starts the
+        // short run [1, 4) while bucket 1 starts the run [4, 6), so a
+        // symbol in the later bucket ends the table. A walk from
+        // symoffset stops at the first run's low bit (4) and
+        // undercounts; the highest bucket ends the table (6).
+        let mut table = [0u8; 16 + 8 + 8 + 20];
+        table[0..4].copy_from_slice(&2u32.to_le_bytes());
+        table[4..8].copy_from_slice(&1u32.to_le_bytes());
+        table[8..12].copy_from_slice(&1u32.to_le_bytes());
+        table[24..28].copy_from_slice(&1u32.to_le_bytes());
+        table[28..32].copy_from_slice(&4u32.to_le_bytes());
+        table[32..36].copy_from_slice(&0u32.to_le_bytes());
+        table[36..40].copy_from_slice(&0u32.to_le_bytes());
+        table[40..44].copy_from_slice(&1u32.to_le_bytes());
+        table[44..48].copy_from_slice(&0u32.to_le_bytes());
+        table[48..52].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            table
+                .get(off as usize..off as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        assert_eq!(gnu_hash_symbol_count(0, 52, true, &read_at), Some(6));
+        // The section covering only the first run truncates the
+        // highest bucket's chain word: not a count.
+        assert_eq!(gnu_hash_symbol_count(0, 44, true, &read_at), None);
+    }
+
+    #[test]
     fn section_and_dynamic_views_agree_on_matching_tables() {
         let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
         let dynamic = dyn64(&[
@@ -3665,6 +3726,66 @@ mod tests {
                 strtab: (0x2000, 0x300),
                 hash: None,
                 gnu_hash: Some((0x3000, 36)),
+            },
+            &dynamic,
+            true,
+            &read_at,
+        ));
+    }
+
+    #[test]
+    fn agreement_doubts_a_first_run_only_section_over_multibucket_gnu_hash() {
+        // The savant-1 decoy: a section .dynsym covering only the
+        // first bucket's run while the loader's table (later buckets)
+        // holds more symbols. The full runtime extent (6 symbols)
+        // overflows the first-run span (4 symbols), so the views
+        // doubt; a first-run count would agree and clear a miss the
+        // loader resolves.
+        let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+        let dynamic = dyn64(&[
+            (elf::DT_SYMTAB, 0x401_000),
+            (elf::DT_STRTAB, 0x402_000),
+            (elf::DT_STRSZ, 0x300),
+            (elf::DT_GNU_HASH, 0x403_000),
+            (0, 0),
+        ]);
+        let mut gnu = [0u8; 16 + 8 + 8 + 20];
+        gnu[0..4].copy_from_slice(&2u32.to_le_bytes());
+        gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
+        gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
+        gnu[24..28].copy_from_slice(&1u32.to_le_bytes());
+        gnu[28..32].copy_from_slice(&4u32.to_le_bytes());
+        gnu[32..36].copy_from_slice(&0u32.to_le_bytes());
+        gnu[36..40].copy_from_slice(&0u32.to_le_bytes());
+        gnu[40..44].copy_from_slice(&1u32.to_le_bytes());
+        gnu[44..48].copy_from_slice(&0u32.to_le_bytes());
+        gnu[48..52].copy_from_slice(&1u32.to_le_bytes());
+        let read_at = |off: u64, len: usize| {
+            let base = off.checked_sub(0x3000)?;
+            gnu.get(base as usize..base as usize + len)
+                .map(<[u8]>::to_vec)
+        };
+        // Four 24-byte symbols fit the first run but not the table.
+        assert!(!dynamic_symbol_views_agree(
+            &loads,
+            SymbolViewSpans {
+                dynsym: (0x1000, 96),
+                strtab: (0x2000, 0x300),
+                hash: None,
+                gnu_hash: Some((0x3000, 52)),
+            },
+            &dynamic,
+            true,
+            &read_at,
+        ));
+        // Six 24-byte symbols cover the whole runtime extent.
+        assert!(dynamic_symbol_views_agree(
+            &loads,
+            SymbolViewSpans {
+                dynsym: (0x1000, 144),
+                strtab: (0x2000, 0x300),
+                hash: None,
+                gnu_hash: Some((0x3000, 52)),
             },
             &dynamic,
             true,

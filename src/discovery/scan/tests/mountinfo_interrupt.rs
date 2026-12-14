@@ -7,7 +7,6 @@
 //! any slice or charge — never a panic, never an overcount.
 
 use super::*;
-use std::io::Read as _;
 
 fn interrupted_steps(count: usize) -> Vec<ReaderStep> {
     let mut steps = Vec::new();

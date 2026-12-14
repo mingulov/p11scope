@@ -663,7 +663,11 @@ mod tests {
     #[test]
     fn open_host_regular_opens_plain_files_and_refuses_traversal() {
         let exe = std::env::current_exe().unwrap();
-        open_host_regular(&exe).expect("an ordinary host file opens");
+        let file = open_host_regular(&exe).expect("an ordinary host file opens");
+        // Readable, not a bare pin: an O_PATH fd would fail this read.
+        let mut body = Vec::new();
+        std::io::Read::read_to_end(&mut &file, &mut body).unwrap();
+        assert_eq!(body, std::fs::read(&exe).unwrap());
         open_host_regular(Path::new("/bin/sh")).expect("a small host file opens");
         for bad in ["relative", "/../outside", "/owned/../../outside"] {
             let error = open_host_regular(Path::new(bad)).unwrap_err();
@@ -675,6 +679,33 @@ mod tests {
                 error.reason(),
                 "host-root object requires an absolute path without parent traversal"
             );
+            assert_eq!(error.resolution_errno(), None);
+            assert_eq!(error.errno(), None);
+        }
+    }
+
+    #[test]
+    fn open_host_regular_refuses_non_regular_inodes() {
+        let dir = lane_tempdir("host-non-regular");
+        let fifo = dir.join("pipe");
+        assert_eq!(
+            unsafe {
+                libc::mkfifo(
+                    std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes())
+                        .unwrap()
+                        .as_ptr(),
+                    0o600,
+                )
+            },
+            0
+        );
+        for (name, path) in [("fifo", fifo), ("directory", dir)] {
+            let error = open_host_regular(&path).unwrap_err();
+            let HeldError::Rooted(error) = &error else {
+                panic!("rooted kind for host {name}: {error:?}");
+            };
+            assert_eq!(error.kind(), RootedOpenKind::NotRegular);
+            assert_eq!(error.reason(), "not a regular file");
             assert_eq!(error.resolution_errno(), None);
             assert_eq!(error.errno(), None);
         }

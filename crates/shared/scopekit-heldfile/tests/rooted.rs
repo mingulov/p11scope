@@ -73,7 +73,13 @@ fn rooted(error: held::HeldError) -> held::RootedOpenError {
 /// Recorded in-tree target-root reasons (`pin_rooted_regular_detailed`,
 /// `view_filesystem.rs:1126-1215`): scenario, quoted reason, typed kind,
 /// resolution errno, open errno.
-type TargetRecord = (&'static str, &'static str, held::RootedOpenKind, Option<i32>, Option<i32>);
+type TargetRecord = (
+    &'static str,
+    &'static str,
+    held::RootedOpenKind,
+    Option<i32>,
+    Option<i32>,
+);
 
 const TARGET_RECORDS: &[TargetRecord] = &[
     (

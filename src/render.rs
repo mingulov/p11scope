@@ -1132,21 +1132,6 @@ pub(crate) mod tests {
     /// One evidence mutation for the table-driven gate pins below.
     type EvidenceMutation = fn(&mut Evidence);
 
-    /// Task 11 fix round 2 (csf_b8067e3 sibling): the C1 range — the raw 8-bit
-    /// CSI U+009B above all — is escaped exactly like C0 and DEL, and legitimate
-    /// non-ASCII pathnames pass through untouched. Pinned so an ASCII-only
-    /// control check cannot silently re-open raw 8-bit CSI.
-    #[test]
-    fn escape_controls_rewrites_c0_del_and_c1_only() {
-        assert_eq!(
-            escape_controls("a\u{9b}b\u{85}c\u{7f}d\u{1}e\u{1b}[2Jf\rg"),
-            r"a\u{9b}b\u{85}c\u{7f}d\u{1}e\u{1b}[2Jf\rg"
-        );
-        assert!(matches!(
-            escape_controls("/opt/p11-ключ-é.so"),
-            std::borrow::Cow::Borrowed(_)
-        ));
-    }
 
     /// A report on a layout-unproven slot: the scan never proved the
     /// table behind it, so mechanism arguments stay unread there.
@@ -17771,6 +17756,7 @@ pub(crate) mod tests {
         );
         nullable_check_pair("metrics-legacy", &document);
     }
+    mod controls;
 }
 
 #[cfg(test)]

@@ -100,36 +100,7 @@ pub(super) struct LatencyOut {
     pub(super) max: u64,
 }
 
-pub(super) fn latency_out(
-    buckets: &[u64; p11scope_ebpf_common::LATENCY_BUCKETS],
-    total: u64,
-    max: u64,
-) -> LatencyOut {
-    LatencyOut {
-        approximate: true,
-        p50: percentile_ns(buckets, 0.50),
-        p95: percentile_ns(buckets, 0.95),
-        p99: percentile_ns(buckets, 0.99),
-        total,
-        max,
-    }
-}
 
-/// Availability follows the actual row's counter capability, never its values.
-pub(super) fn latency_out_for_mode(report: &SlotReport) -> Option<LatencyOut> {
-    match report.mode {
-        CounterMode::Counts => None,
-        CounterMode::Timestamps => Some(LatencyOut {
-            approximate: false,
-            p50: None,
-            p95: None,
-            p99: None,
-            total: report.total_ns,
-            max: report.max_ns,
-        }),
-        CounterMode::Latency => Some(latency_out(&report.buckets, report.total_ns, report.max_ns)),
-    }
-}
 
 /// The per-row Initialize claim: the outcome class over the row's own
 /// completed calls plus the potential-provider likelihood. Render-time
@@ -1651,3 +1622,6 @@ impl serde::Serialize for StreamedMetricsReport<'_> {
         map.end()
     }
 }
+
+mod latency;
+pub(super) use self::latency::{latency_out, latency_out_for_mode};

@@ -219,9 +219,16 @@ MUTANTS = [
 
 
 def build_tree():
-    """A temp tree with the verifier scripts plus their suites."""
+    """A temp tree with the verifier scripts plus their suites.
+
+    The partition suite inserts ``scripts/lib`` on ``sys.path`` and
+    imports ``splitsources`` from it, so that module must be copied
+    too; without it the baseline dies at import before any mutant
+    runs and the sweep proves nothing.
+    """
     tree = Path(tempfile.mkdtemp(prefix="ci-mutation-sweep-"))
-    for rel in (PARTITION_SCRIPT, NEXTEST_SCRIPT, PARTITION_SUITE, NEXTEST_SUITE):
+    for rel in (PARTITION_SCRIPT, NEXTEST_SCRIPT, PARTITION_SUITE,
+                NEXTEST_SUITE, "scripts/lib/splitsources.py"):
         target = tree / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, target)
@@ -255,9 +262,12 @@ def sweep(tree):
     for suite, classname in baseline:
         status, output = run_class(tree, suite, classname)
         if status != 0:
-            print(f"baseline {classname} is red on unmutated code:\n{output}",
-                  flush=True)
-            return 1
+            # A red baseline is a hard error, never a silent stop: no
+            # mutant result from this run may be read as evidence.
+            print(f"BASELINE RED {classname} is red on unmutated code; "
+                  f"aborting before any mutant runs:\n{output}",
+                  flush=True, file=sys.stderr)
+            return 2
         print(f"baseline {classname}: green", flush=True)
     killed = 0
     for site, script, anchor, replacement, suite, classname, killer, guard in MUTANTS:

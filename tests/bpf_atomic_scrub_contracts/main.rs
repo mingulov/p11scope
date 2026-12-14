@@ -49,6 +49,7 @@ mod counted_tables;
 mod mention;
 mod mention_collect;
 mod red;
+mod red_c;
 mod rust_calls;
 mod rust_scan;
 mod rust_seam;

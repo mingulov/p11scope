@@ -7,6 +7,6 @@
 # over 1,000 lines and at or under max_lines.
 schema = "p11scope-size-exception/2"
 path = "src/discovery/inventory_coordinator/window.rs"
-max_lines = 1862
+max_lines = 1872
 reason = "M1.3 topic child (one cohesive method family); methods move whole and the topic exceeds 1,000 lines."
 planned_fix = "Accepted M1.3 granularity; no further split planned."

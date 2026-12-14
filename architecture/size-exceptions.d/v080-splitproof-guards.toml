@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "tests/architecture_guards.rs"
-max_lines = 1622
+max_lines = 1620
 reason = "v0.8.0 split-proof guard mirror (frozen range ledger plus non-move and refusal epoch mirrors with violation vectors; base 600 at 64b766fc1, combined 1622 after the RC lint fix: suite pins, not product code)."
 planned_fix = "Split the guard suite into topic modules in a later test-layout batch; then this row is deleted."

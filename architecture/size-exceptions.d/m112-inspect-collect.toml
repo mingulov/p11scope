@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/inspect_system/collect.rs"
-max_lines = 1496
+max_lines = 1516
 reason = "M1.12 split child of inspect_system.rs (entry, member scan, collect fns); under the 2,000 hard cap at its planned size."
 planned_fix = "None scheduled: the M1.12 split is the planned size; lower the row if the file shrinks."

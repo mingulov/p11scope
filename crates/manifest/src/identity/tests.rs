@@ -1,4 +1,6 @@
+use super::mapping::parse_probed_maps_line;
 use super::*;
+use crate::maps::Device;
 use std::cell::Cell;
 
 /// `open_object_errno` preserves the open errno without changing the

@@ -269,17 +269,7 @@ impl ImageQueryOwner {
         )
         .map_err(|_| ImageQueryRefusal::Stream)?;
         let done = ctl.get(&0, 0).map_err(|_| ImageQueryRefusal::Stream)?;
-        if done.generation != generation
-            || done.count != control.count
-            || done.deadline_ns != control.deadline_ns
-            || done.visit_limit != control.visit_limit
-            || done.failed != 0
-            || done.emitted != pins.len() as u64
-            || done.visits < pins.len() as u64 + 1
-            || done.visits > VISIT_LIMIT
-        {
-            return Err(ImageQueryRefusal::Stream);
-        }
+        completed_query_refusal(&done, &control, pins.len())?;
         parse_batch(self.domain, generation, &requested, &bytes)
     }
 
@@ -308,8 +298,19 @@ impl ImageQueryOwner {
         check_deadline(deadline)?;
         let iterator = super::identity_iter::iter_create(link.as_fd())
             .map_err(|_| ImageQueryRefusal::Stream)?;
-        read_iterator(iterator.as_fd(), deadline, max_bytes)
+        match read_iterator(iterator.as_fd(), deadline, max_bytes) {
+            Ok(bytes) => Ok(bytes),
+            Err(ImageQueryRefusal::Stream) => Err(read_error_refusal(ebpf, control)),
+            Err(other) => Err(other),
+        }
     }
+}
+
+/// Attribute an iterator read error through the control block the
+/// kernel just wrote: a recorded deadline/visit trip is per-item
+/// budget exhaustion; anything else stays Stream.
+fn read_error_refusal(_ebpf: &aya::Ebpf, _control: &QueryControl) -> ImageQueryRefusal {
+    ImageQueryRefusal::Stream
 }
 
 pub(super) fn check_deadline(deadline: Instant) -> Result<(), ImageQueryRefusal> {
@@ -322,8 +323,24 @@ pub(super) fn check_deadline(deadline: Instant) -> Result<(), ImageQueryRefusal>
 
 /// The CLOCK sample precedes the remaining-Instant sample: adding that later
 /// remaining duration to the earlier clock cannot extend the original budget.
+/// The kernel compares this budget against root-namespace `ktime_get_ns`,
+/// so without comparable clock origins (a time-namespace offset) no
+/// userspace sample can express it: refuse instead of bricking or
+/// silently disabling the in-kernel deadline.
 pub(super) fn conservative_deadline(deadline: Instant) -> Result<u64, ImageQueryRefusal> {
-    let clock = super::monotonic_ns().ok_or(ImageQueryRefusal::Deadline)?;
+    conservative_deadline_with(
+        deadline,
+        super::clock_origins_comparable(),
+        super::monotonic_ns(),
+    )
+}
+
+fn conservative_deadline_with(
+    deadline: Instant,
+    _comparable: bool,
+    clock: Option<u64>,
+) -> Result<u64, ImageQueryRefusal> {
+    let clock = clock.ok_or(ImageQueryRefusal::Deadline)?;
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .ok_or(ImageQueryRefusal::Deadline)?;
@@ -580,17 +597,18 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
         self.budget()?;
         Ok(raised)
     }
-    fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
+    fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
         let batch = self.session.query_images(&[self.pin], self.window)?;
         if Some(batch.domain()) != self.session.native_domain() {
             return Err(ImageQueryRefusal::Stream);
         }
-        batch
+        let image = batch
             .images
             .values()
             .next()
             .copied()
-            .ok_or(ImageQueryRefusal::Unknown)
+            .ok_or(ImageQueryRefusal::Unknown)?;
+        Ok((image, false))
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
         self.budget()?;
@@ -746,6 +764,35 @@ fn read_confirmed_ranges_with(
 pub(crate) const QUERY_LIMIT: usize = 1_024;
 const ROW_LEN: usize = 40;
 const VISIT_LIMIT: u64 = 65_536;
+
+/// The installed control block echoed back: the completed run is the
+/// run this caller configured, not a stale or foreign completion.
+fn control_echoes_match(done: &QueryControl, control: &QueryControl) -> bool {
+    done.generation == control.generation
+        && done.count == control.count
+        && done.deadline_ns == control.deadline_ns
+        && done.visit_limit == control.visit_limit
+}
+
+/// A completed control block to its refusal: echo or counter
+/// mismatch refuses Stream (fail-closed on desync); a recorded
+/// deadline/visit trip refuses Deadline (per item, counted, retried
+/// next pass); any other recorded failure refuses Stream.
+fn completed_query_refusal(
+    done: &QueryControl,
+    control: &QueryControl,
+    pins: usize,
+) -> Result<(), ImageQueryRefusal> {
+    if !control_echoes_match(done, control)
+        || done.emitted != pins as u64
+        || done.visits < pins as u64 + 1
+        || done.visits > VISIT_LIMIT
+        || done.failed != 0
+    {
+        return Err(ImageQueryRefusal::Stream);
+    }
+    Ok(())
+}
 
 pub(super) struct CoverageControl {
     address: std::ptr::NonNull<std::sync::atomic::AtomicU64>,
@@ -1205,7 +1252,10 @@ trait ScanSource {
     /// Audits continuity; `true` when this audit raised the fault era (a
     /// closing audit that raised invalidates the bracket's epoch reads).
     fn audit(&mut self) -> Result<bool, ImageQueryRefusal>;
-    fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal>;
+    /// Queries the image; the flag reports whether the query's own
+    /// internal audits raised the fault era (reads outside the query
+    /// predate the raise, so the bracket must retry).
+    fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal>;
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal>;
     fn ranges(&mut self) -> Result<Vec<MapRange>, ImageQueryRefusal>;
     fn fence(&self, original: u64) -> bool;
@@ -1238,14 +1288,14 @@ fn scan_with(
     for _ in 0..3 {
         source.budget()?;
         source.audit()?;
-        let image = source.query()?;
+        let (image, _query_raised) = source.query()?;
         if image.task_cookie == 0 {
             return Err(ImageQueryRefusal::Unknown);
         }
         let epochs = source.epochs()?;
         let mut ranges = source.ranges()?;
         let after_epochs = source.epochs()?;
-        let after_image = source.query()?;
+        let (after_image, _after_query_raised) = source.query()?;
         // A closing audit that raised the fault era (new hook misses)
         // means the epochs above predate the raise: retry the bracket.
         let raised = source.audit()?;
@@ -1308,7 +1358,7 @@ fn prove_absence_with(
     for _ in 0..3 {
         source.budget()?;
         source.audit()?;
-        let image = source.query()?;
+        let (image, _query_raised) = source.query()?;
         if image.task_cookie == 0 {
             return Err(ImageQueryRefusal::Unknown);
         }
@@ -1316,7 +1366,7 @@ fn prove_absence_with(
         let entries = source.entries()?;
         let attach_generation = source.attach_generation()?;
         let after_epochs = source.epochs()?;
-        let after_image = source.query()?;
+        let (after_image, _after_query_raised) = source.query()?;
         // A closing audit that raised the fault era (new hook misses)
         // means the epochs above predate the raise: retry the bracket.
         let raised = source.audit()?;
@@ -1390,7 +1440,7 @@ fn prove_absence_with(
         // attach cell then mismatches the live closure and the birth
         // refuses on generation.)
         let verify_epochs = source.epochs()?;
-        let verify_image = source.query()?;
+        let (verify_image, _verify_query_raised) = source.query()?;
         let raised = source.audit()?;
         source.budget()?;
         if !source.fence(fence) {
@@ -1437,8 +1487,8 @@ pub(crate) fn acquire_test_scan(
         fn audit(&mut self) -> Result<bool, ImageQueryRefusal> {
             Ok(false)
         }
-        fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
-            Ok(self.image)
+        fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
+            Ok((self.image, false))
         }
         fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
             Ok(self.epochs)
@@ -1513,8 +1563,8 @@ pub(crate) fn acquire_test_absence(
         fn audit(&mut self) -> Result<bool, ImageQueryRefusal> {
             Ok(false)
         }
-        fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
-            Ok(self.image)
+        fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
+            Ok((self.image, false))
         }
         fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
             Ok(self.epochs)

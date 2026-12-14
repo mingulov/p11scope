@@ -21,6 +21,13 @@ typedef unsigned long long u64;
 #define IMG_ROW_READY 1U
 #define IMG_ROW_UNKNOWN 2U
 #define IMG_ROW_END 3U
+/* IMAGE_QUERY_CTL.failed trip causes: zero is success, generic is a
+ * fail-closed stream fault, visits/deadline are per-item budget
+ * exhaustion the caller retries next pass. Mirrored by
+ * QUERY_FAILED_* in src/attach/image_query.rs. */
+#define IMG_FAIL_GENERIC 1ULL
+#define IMG_FAIL_VISITS 2ULL
+#define IMG_FAIL_DEADLINE 3ULL
 struct image_continuity { u64 seq; u64 exec_id; u64 state; };
 struct image_query_request { u64 generation; u64 cookie; u64 slot; };
 struct image_query_control {

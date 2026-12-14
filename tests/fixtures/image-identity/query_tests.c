@@ -392,6 +392,16 @@ int main(int argc, char **argv)
     assert(!writes && control.failed);
     reset(); assert(p11_image_entry(77, 1, 0)); deadline_after_write = 1; query();
     assert(writes == 1 && rows[0].status == IMG_ROW_READY && control.failed);
+    /* Trip causes: visits/deadline exhaustion records its own cause
+     * for a per-item retry; a malformed control block stays generic. */
+    reset(); assert(p11_image_entry(77, 1, 0)); control.visit_limit = 1; query();
+    assert(control.failed == IMG_FAIL_VISITS);
+    reset(); assert(p11_image_entry(77, 1, 0)); now = 100; query();
+    assert(control.failed == IMG_FAIL_DEADLINE);
+    reset(); assert(p11_image_entry(77, 1, 0)); deadline_after_write = 1; query();
+    assert(control.failed == IMG_FAIL_DEADLINE);
+    reset(); assert(p11_image_entry(77, 1, 0)); control.count = 0; query();
+    assert(control.failed == IMG_FAIL_GENERIC);
     for (int position = 0; position < 2; position++) {
         reset(); assert(p11_image_entry(77, 1, 0)); write_fail_at = position; query();
         assert(writes == (unsigned int)position && control.failed);

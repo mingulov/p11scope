@@ -67,7 +67,7 @@ impl ScanSource for AbsenceScript {
     fn audit(&mut self) -> Result<bool, ImageQueryRefusal> {
         self.script.audit()
     }
-    fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
+    fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
         self.script.query()
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
@@ -326,8 +326,8 @@ impl ScanSource for ConfirmRace {
     fn audit(&mut self) -> Result<bool, ImageQueryRefusal> {
         Ok(false)
     }
-    fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
-        Ok(self.image)
+    fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
+        Ok((self.image, false))
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
         Ok(self.epoch)
@@ -494,8 +494,8 @@ impl ScanSource for LiveConfirmRace {
     fn audit(&mut self) -> Result<bool, ImageQueryRefusal> {
         Ok(false)
     }
-    fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
-        Ok(self.image)
+    fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
+        Ok((self.image, false))
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
         Ok(self.epoch)
@@ -746,4 +746,20 @@ fn absence_seal_refuses_move_and_replace_during_confirmation_live_maps() {
             .map(|proof| (proof.epochs().global, proof.total_entries()))
     );
     assert_eq!(source.confirms, 2, "old candidate plus moved mapping");
+}
+
+/// N14's verify query raised: the verified epochs predate the raise,
+/// so the whole attempt reruns with a fresh enumeration instead of
+/// sealing the pre-raise fault value.
+#[test]
+fn a_raising_verify_query_retries_the_absence_seal() {
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let mut source = absence_script();
+    source.script.images = VecDeque::from(vec![image; 6]);
+    source.script.query_raised = VecDeque::from([false, false, true, false, false, false]);
+    assert!(prove_absence_with(&mut source, domain(), 3, 4).is_ok());
+    assert_eq!(source.script.audits, 6, "the raised attempt is retried");
 }

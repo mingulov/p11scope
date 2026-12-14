@@ -168,6 +168,7 @@ fn image_query_rejects_foreign_cookie_duplicate_and_stale_generation() {
 }
 pub(super) struct Script {
     pub(super) images: VecDeque<ImageIdentity>,
+    pub(super) query_raised: VecDeque<bool>,
     pub(super) epoch: CompleteEpochs,
     pub(super) deadline: Instant,
     pub(super) fence: u64,
@@ -197,8 +198,9 @@ impl ScanSource for Script {
         }
         Ok(raised)
     }
-    fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
-        self.images.pop_front().ok_or(ImageQueryRefusal::Unstable)
+    fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
+        let image = self.images.pop_front().ok_or(ImageQueryRefusal::Unstable)?;
+        Ok((image, self.query_raised.pop_front().unwrap_or(false)))
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
         Ok(self.epoch_changes.pop_front().unwrap_or(self.epoch))
@@ -251,6 +253,7 @@ pub(super) fn script(exec_after: u64) -> Script {
         empty_ranges: false,
         expire_on_ranges: false,
         audit_reader: None,
+        query_raised: VecDeque::new(),
     }
 }
 #[test]
@@ -651,7 +654,7 @@ impl ScanSource for ProcScript<'_> {
     fn audit(&mut self) -> Result<bool, ImageQueryRefusal> {
         self.script.audit()
     }
-    fn query(&mut self) -> Result<ImageIdentity, ImageQueryRefusal> {
+    fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
         self.script.query()
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
@@ -717,4 +720,179 @@ fn equal_birth_nonleader_shape_rejects_mixed_ranges_and_allows_stable_successor(
             assert!(result.is_err(), "mixed old maps/new map_files sealed");
         }
     }
+}
+
+/// A query's own internal pre/post audits consume hook-miss growth: a
+/// query that raised invalidates the reads outside it, so the bracket
+/// retries instead of sealing the pre-raise fault value.
+#[test]
+fn a_raising_internal_query_audit_retries_the_positive_seal() {
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    for (case, raised) in [
+        ("first", VecDeque::from([true, false, false, false])),
+        ("second", VecDeque::from([false, true, false, false])),
+    ] {
+        let mut source = script(0);
+        source.images = VecDeque::from(vec![image; 4]);
+        source.query_raised = raised;
+        assert!(
+            scan_with(&mut source, domain(), 0, 4).is_ok(),
+            "{case} raised query seals after retry"
+        );
+        assert_eq!(source.audits, 4, "{case}: the raised attempt is retried");
+    }
+}
+
+/// Kernel budget trips refuse per item: a recorded deadline/visit
+/// cause maps to Deadline (counted, retried next pass), never to a
+/// whole-view Stream. Cause values mirror `IMG_FAIL_*`.
+#[test]
+fn completed_control_maps_budget_trips_to_deadline() {
+    const VISITS_TRIP: u64 = 2;
+    const DEADLINE_TRIP: u64 = 3;
+    let control = QueryControl {
+        generation: 3,
+        deadline_ns: 100,
+        visit_limit: 8,
+        count: 1,
+        ..Default::default()
+    };
+    let done = |failed: u64| QueryControl {
+        generation: 3,
+        deadline_ns: 100,
+        visit_limit: 8,
+        count: 1,
+        visits: 2,
+        emitted: 1,
+        failed,
+    };
+    assert_eq!(
+        completed_query_refusal(&done(VISITS_TRIP), &control, 1).err(),
+        Some(ImageQueryRefusal::Deadline)
+    );
+    assert_eq!(
+        completed_query_refusal(&done(DEADLINE_TRIP), &control, 1).err(),
+        Some(ImageQueryRefusal::Deadline)
+    );
+    // A trip cause on a desynced completion stays fail-closed.
+    let mut stale = done(VISITS_TRIP);
+    stale.generation = 2;
+    assert_eq!(
+        completed_query_refusal(&stale, &control, 1).err(),
+        Some(ImageQueryRefusal::Stream)
+    );
+    // Generic and unknown causes stay fail-closed; clean runs pass.
+    assert_eq!(
+        completed_query_refusal(&done(1), &control, 1).err(),
+        Some(ImageQueryRefusal::Stream)
+    );
+    assert_eq!(
+        completed_query_refusal(&done(99), &control, 1).err(),
+        Some(ImageQueryRefusal::Stream)
+    );
+    assert!(completed_query_refusal(&done(0), &control, 1).is_ok());
+}
+
+/// Every echo field and every completion counter guards the seal:
+/// each single mismatch refuses, the exact completion passes.
+#[test]
+fn completed_control_echo_and_counter_matrix() {
+    let control = QueryControl {
+        generation: 3,
+        deadline_ns: 100,
+        visit_limit: 8,
+        count: 1,
+        ..Default::default()
+    };
+    let done = || QueryControl {
+        generation: 3,
+        deadline_ns: 100,
+        visit_limit: 8,
+        count: 1,
+        visits: 2,
+        emitted: 1,
+        failed: 0,
+    };
+    assert!(completed_query_refusal(&done(), &control, 1).is_ok());
+    let each_echo = |mutate: fn(&mut QueryControl), case: &str| {
+        let mut mismatched = done();
+        mutate(&mut mismatched);
+        assert_eq!(
+            completed_query_refusal(&mismatched, &control, 1).err(),
+            Some(ImageQueryRefusal::Stream),
+            "{case} echo mismatch refuses"
+        );
+    };
+    each_echo(|done| done.generation += 1, "generation");
+    each_echo(|done| done.count += 1, "count");
+    each_echo(|done| done.deadline_ns += 1, "deadline_ns");
+    each_echo(|done| done.visit_limit += 1, "visit_limit");
+    for (case, visits, emitted) in [
+        ("under-emitted", 2, 0),
+        ("under-visited", 1, 1),
+        ("over-visited", VISIT_LIMIT + 1, 1),
+    ] {
+        let mut counters = done();
+        counters.visits = visits;
+        counters.emitted = emitted;
+        assert_eq!(
+            completed_query_refusal(&counters, &control, 1).err(),
+            Some(ImageQueryRefusal::Stream),
+            "{case} counter mismatch refuses"
+        );
+    }
+}
+
+/// Without comparable clock origins no userspace sample can express
+/// the kernel budget: refuse instead of bricking every query (under
+/// a negative offset) or silently disabling the kernel deadline
+/// (under a positive one).
+#[test]
+fn deadline_without_comparable_origins_refuses() {
+    let future = Instant::now() + Duration::from_secs(60);
+    assert_eq!(
+        conservative_deadline_with(future, false, Some(1_000_000)).err(),
+        Some(ImageQueryRefusal::Deadline)
+    );
+    // Comparable origins with a live clock still budget.
+    let budgeted = conservative_deadline_with(future, true, Some(1_000_000)).unwrap();
+    assert!(budgeted > 1_000_000);
+    // No clock sample refuses either way.
+    assert_eq!(
+        conservative_deadline_with(future, true, None).err(),
+        Some(ImageQueryRefusal::Deadline)
+    );
+    // An expired budget refuses even with comparable origins.
+    assert_eq!(
+        conservative_deadline_with(Instant::now(), true, Some(1_000_000)).err(),
+        Some(ImageQueryRefusal::Deadline)
+    );
+}
+
+/// A 0-byte `/proc/<pid>/maps` read (a zombie leader with live
+/// workers still calling the provider) is a corrupt read, never a
+/// witness: the positive path refuses Stream exactly like the
+/// absence path's empty-listing refusal.
+#[test]
+fn empty_maps_listing_refuses_as_corrupt_read() {
+    let fixture = ProcFixture::new();
+    std::fs::write(fixture.directory.path().join("maps"), b"").unwrap();
+    let proc =
+        crate::process::ProcPin::test_open_at(&fixture.pin, fixture.directory.path()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert_eq!(
+        read_confirmed_ranges_with(
+            &proc,
+            &[fixture.key],
+            fixture.identity,
+            deadline,
+            1024,
+            || {}
+        )
+        .err(),
+        Some(ImageQueryRefusal::Stream)
+    );
 }

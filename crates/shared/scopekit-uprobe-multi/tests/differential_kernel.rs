@@ -167,7 +167,14 @@ fn probe_target_fn_matches_contract() {
 #[test]
 fn scratch_load_matches_contract() {
     match ported::prog_load_scratch_multi() {
-        Ok(fd) => assert!(fd.as_raw_fd() >= 0),
+        Ok(fd) => {
+            assert!(fd.as_raw_fd() >= 0);
+            // The fd is open, not just non-negative: guards the
+            // `from_raw_fd` handoff itself.
+            // SAFETY: fcntl(F_GETFD) queries without side effects.
+            let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+            assert!(flags >= 0, "scratch fd is open");
+        }
         Err(error) => assert!(
             is_kernel_refusal(&error),
             "scratch load refused by the environment, not the kernel: {} ({:?})",

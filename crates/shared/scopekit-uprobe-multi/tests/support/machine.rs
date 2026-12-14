@@ -84,6 +84,120 @@ pub fn parse_machine(stdout: &str) -> Verdict {
     }
 }
 
+// Unconditional: this file compiles only inside test binaries, so every
+// #[test] here always runs (a #[cfg(test)] gate could silently vanish).
+mod tests {
+    use super::parse_machine;
+
+    #[test]
+    fn parses_a_full_block() {
+        let verdict = parse_machine(
+            "prose\n@@@verdict: fail\n@@@universe: 3\n@@@cited: 2\n@@@ported: 1\n@@@mirror_rows: 1\n@@@failure: hit-unrowed hit a:1 has no caller row\ntrailing\n",
+        );
+        assert!(!verdict.ok);
+        assert_eq!(verdict.universe, 3);
+        assert_eq!(verdict.cited, 2);
+        assert_eq!(verdict.ported, 1);
+        assert_eq!(verdict.mirror_rows, 1);
+        assert_eq!(verdict.failures.len(), 1);
+        assert_eq!(verdict.failures[0].0, "hit-unrowed");
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate machine key")]
+    fn duplicate_key_panics() {
+        parse_machine(
+            "@@@verdict: ok\n@@@universe: 1\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate machine key")]
+    fn duplicate_verdict_panics() {
+        parse_machine(
+            "@@@verdict: ok\n@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "bad machine verdict")]
+    fn bad_verdict_value_panics() {
+        parse_machine(
+            "@@@verdict: maybe\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown machine key")]
+    fn unknown_key_panics() {
+        parse_machine(
+            "@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@bogus: 1\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "bad machine count")]
+    fn bad_count_panics() {
+        parse_machine(
+            "@@@verdict: ok\n@@@universe: many\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "machine block has a verdict")]
+    fn missing_verdict_panics() {
+        parse_machine("@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "machine block has universe")]
+    fn missing_universe_panics() {
+        parse_machine("@@@verdict: ok\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "machine block has cited")]
+    fn missing_cited_panics() {
+        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@ported: 1\n@@@mirror_rows: 1\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "machine block has ported")]
+    fn missing_ported_panics() {
+        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@mirror_rows: 1\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "machine block has mirror_rows")]
+    fn missing_mirror_rows_panics() {
+        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "machine failure without code")]
+    fn codeless_failure_panics() {
+        parse_machine(
+            "@@@verdict: fail\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@failure: oops\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "bad failure code")]
+    fn bad_failure_code_panics() {
+        parse_machine(
+            "@@@verdict: fail\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@failure: BAD details here\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "machine line without key")]
+    fn keyless_machine_line_panics() {
+        parse_machine(
+            "@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@garbage-no-colon\n",
+        );
+    }
+}
+
 /// Run the committed script against `root`; return (exit_ok, verdict).
 pub fn run_checker(root: &Path) -> (bool, Verdict) {
     let output = Command::new("python3")

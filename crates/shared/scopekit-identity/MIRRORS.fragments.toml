@@ -27,8 +27,8 @@ schema = 1
 crate = "scopekit-identity"
 
 [[fragments]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/file_proofs_keys.rs"
 item = "key_is_identity"
-lines = [1597, 1603]
+lines = [168, 174]
 copy_file = "tests/fragments/key_is_identity_makedev.txt"
 state = "mirrored"

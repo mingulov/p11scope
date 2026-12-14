@@ -38,10 +38,11 @@ spellings. Deliberately outside, with their owners:
   (the `fanotify.rs:1654` stat decode below is still served here).
 - Sibling `crates/shared/<crate>` trees ARE scanned (only this
   crate's own directory is excluded from self-inventory); a
-  duplicate conversion there is a record, never a blind spot. This
-  tree has no siblings yet, so no such rows exist; when one joins
-  with conversion hits, the integrator rows it (OUT with a
-  step-0-reconcile reason) at join, and the checker reds until then.
+  duplicate conversion there is a record, never a blind spot.
+  `scopekit-hostenv` is scanned and holds zero conversion records,
+  so no sibling rows exist; when a sibling with conversion hits
+  joins, the integrator rows it (OUT with a step-0-reconcile reason)
+  at join, and the checker reds until then.
   Boundaries are exact `pathlib` Path equality, never string
   prefixes (a same-prefix sibling cannot hide), and every scanned
   sibling tree must exactly equal a workspace member enumerated from
@@ -103,7 +104,7 @@ spellings. Deliberately outside, with their owners:
 | `crates/manifest/src/maps.rs:27` | `from_kdev` | `exact:kdev-decode-arith` | `dev::KernelDev` | PORTED arithmetic | the masked shift itself, ported verbatim |
 | `crates/manifest/src/maps.rs:35` | `to_kdev` | `exact:to_kdev` | `dev::MapsDev` | PORTED kernel encode | definition; frozen copy in tests/differential_dev.rs; switch: callers use MapsDev{..}.to_kernel().word() |
 | `crates/manifest/src/maps.rs:36` | `to_kdev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
-| `src/attach/instance.rs:1403` | `maps_keys_for_watch` | `exact:kdev-decode-arith` | `dev::KernelDev` | SHAPE hand-rolled from_kdev | switch: replace with KernelDev::decode (identical; minor mask on :1404) |
+| `src/attach/instance.rs:1576` | `maps_keys_for_watch` | `exact:kdev-decode-arith` | `dev::KernelDev` | SHAPE hand-rolled from_kdev | switch: replace with KernelDev::decode (identical; minor mask on :1577) |
 | `src/discovery/elf_needed.rs:136` | `kdev_key` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 | `src/discovery/elf_needed.rs:171` | `cache_key_of_metadata` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::from_word(meta.dev()).decode() |
 | `src/discovery/elf_needed.rs:172` | `cache_key_of_metadata` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::from_word(meta.dev()).decode() |
@@ -111,31 +112,31 @@ spellings. Deliberately outside, with their owners:
 | `src/discovery/elf_needed.rs:266` | `identity_of` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode, then to_kernel for the recorded pair |
 | `src/discovery/elf_needed.rs:268` | `identity_of` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: MapsDev{..}.to_kernel().word() |
 | `src/discovery/elf_needed.rs:706` | `candidates_for` | `exact:kdev-encode-arith` | `dev::MapsDev` | SHAPE masked-minor encode | differs from to_kernel iff the minor's above-20 bits escape the shifted major; needs a ruling: unify to to_kernel or keep a named variant |
-| `src/discovery/identity.rs:1248` | `stat_dev_pair` | `exact:stat_dev_pair` | `dev::StatDev` | PORTED stat decode | definition (private); frozen copy in tests/differential_dev.rs; switch: callers use StatDev::from_word(w).decode() |
-| `src/discovery/identity.rs:1250` | `stat_dev_pair` | `exact:libc-major` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
-| `src/discovery/identity.rs:1251` | `stat_dev_pair` | `exact:libc-minor` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
-| `src/discovery/identity.rs:1386` | `filesystem_without_unique_inodes_metered` | `exact:stat_dev_pair` | `dev::StatDev` | SERVED | switch: StatDev::from_word(st_dev).decode() |
-| `src/discovery/identity.rs:1603` | `key_is_identity` | `exact:libc-makedev` | `dev::MapsDev` | SERVED fallible pair-to-word | switch: MapsDev::to_stat (Err maps to false); module file owns the bridge and the filesystem gate; the arms are fragment-mirrored (MIRRORS.fragments.toml) and retire to a named file-module seam at the switch |
-| `src/discovery/identity.rs:10370` | `learned_retry_maps_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
-| `src/discovery/identity.rs:10371` | `learned_retry_maps_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
-| `src/discovery/identity.rs:13872` | `pin_map_files_fallback` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
-| `src/discovery/identity.rs:13873` | `pin_map_files_fallback` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
+| `src/discovery/identity/file_proofs_identity.rs:91` | `stat_dev_pair` | `exact:stat_dev_pair` | `dev::StatDev` | PORTED stat decode | definition (private); frozen copy in tests/differential_dev.rs; switch: callers use StatDev::from_word(w).decode() |
+| `src/discovery/identity/file_proofs_identity.rs:93` | `stat_dev_pair` | `exact:libc-major` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
+| `src/discovery/identity/file_proofs_identity.rs:94` | `stat_dev_pair` | `exact:libc-minor` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
+| `src/discovery/identity/file_proofs_identity.rs:167` | `filesystem_without_unique_inodes_metered` | `exact:stat_dev_pair` | `dev::StatDev` | SERVED | switch: StatDev::from_word(st_dev).decode() |
+| `src/discovery/identity/file_proofs_keys.rs:174` | `key_is_identity` | `exact:libc-makedev` | `dev::MapsDev` | SERVED fallible pair-to-word | switch: MapsDev::to_stat (Err maps to false); module file owns the bridge and the filesystem gate; the arms are fragment-mirrored (MIRRORS.fragments.toml) and retire to a named file-module seam at the switch |
+| `src/discovery/identity/file_proofs_open.rs:220` | `learned_retry_maps_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
+| `src/discovery/identity/file_proofs_open.rs:221` | `learned_retry_maps_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
+| `src/discovery/identity/file_proofs_keys.rs:811` | `pin_map_files_fallback` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
+| `src/discovery/identity/file_proofs_keys.rs:812` | `pin_map_files_fallback` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
 | `src/discovery/member_stop.rs:334` | `mount_types` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the decimal pair (mountinfo parse stays parser-side) |
 | `src/discovery/member_stop.rs:422` | `kernel_dev` | `exact:kernel_dev` | `dev::MapsDev` | PORTED kernel encode, second spelling | definition; provably identical to to_kdev; frozen copy in tests/differential_dev.rs |
 | `src/discovery/member_stop.rs:423` | `kernel_dev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
 | `src/discovery/member_stop.rs:484` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair (maps parse stays parser-side) |
 | `src/discovery/member_stop.rs:488` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair |
-| `src/discovery/scan.rs:6986` | `opened_file_identity_guard` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
-| `src/discovery/scan.rs:6987` | `opened_file_identity_guard` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
-| `src/discovery/scan.rs:9093` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
-| `src/discovery/scan.rs:9094` | `restated_fd_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/scan/witness.rs:781` | `opened_file_identity_guard` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
+| `src/discovery/scan/witness.rs:782` | `opened_file_identity_guard` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
+| `src/discovery/scan/acquire.rs:1258` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/scan/acquire.rs:1259` | `restated_fd_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode |
 | `src/discovery/unbound_exe.rs:224` | `maps_identity_at` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: MapsDev{..}.to_kernel().word() (hex parse stays parser-side) |
 | `src/fanotify.rs:1654` | `mount_identity_of_fd` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
 | `src/fanotify.rs:1655` | `mount_identity_of_fd` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
-| `src/inventory/diff/input.rs:1223` | `parse_module` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: to_kernel on the structured pair |
-| `src/inventory/mod.rs:11568` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
-| `src/inventory/present.rs:4341` | `unknown_exe_label` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
-| `src/inventory/present.rs:5879` | `render_snapshot_inner` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/inventory/diff/input.rs:1245` | `parse_module` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: to_kernel on the structured pair |
+| `src/inventory/dashboard_run.rs:1895` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/inventory/present/rows.rs:441` | `unknown_exe_label` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/inventory/present/rows.rs:1645` | `render_snapshot_inner` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 
 ## Test blankets
 
@@ -155,12 +156,13 @@ does a test record no blanket covers.
 | `src/discovery/engine_tests.rs` | TEST engine fixtures | |
 | `src/discovery/handle_table.rs` | TEST fixture helpers | |
 | `src/discovery/identity.rs` | TEST twins and fixtures in mod tests | stat_dev_pair guards, bridge twins, preopen fixtures |
+| `src/discovery/identity/retained.rs` | TEST for_test fixture helper | |
 | `src/discovery/inventory_attach_set.rs` | TEST module_key fixture | |
 | `src/discovery/inventory_coordinator.rs` | TEST inventory twins | |
 | `src/discovery/inventory_owner_tests.rs` | TEST fixtures | |
 | `src/discovery/kernel_identity_tests.rs` | TEST fixtures | |
 | `src/discovery/member_stop.rs` | TEST mount/rows twins | |
-| `src/discovery/scan.rs` | TEST guard and fallback twins | |
+| `src/discovery/scan/tests.rs` | TEST guard and fallback twins | |
 | `src/discovery/sweep_attribution_tests.rs` | TEST sweep twins | |
 | `src/discovery/unbound_exe.rs` | TEST parser twins and cells | |
 | `src/inspect_system.rs` | TEST census twins | |

@@ -29,7 +29,7 @@ copy_item = "oracle::Device::to_kdev"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/file_proofs_identity.rs"
 item = "stat_dev_pair"
 copy_file = "tests/differential_dev.rs"
 copy_item = "oracle::stat_dev_pair"

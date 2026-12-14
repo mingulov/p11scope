@@ -117,6 +117,12 @@ class ScanBoundaryTests(unittest.TestCase):
                 stderr.getvalue(),
             )
             self.assertIn("shared crates scanned: scopekit-procfs", stdout.getvalue())
+            self.assertNotIn(
+                "unlisted shared tree",
+                stderr.getvalue(),
+                "the planted sibling is a listed member: red must come "
+                "from the missing row, not membership",
+            )
 
     def test_empty_tree_stays_green(self):
         with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
@@ -146,6 +152,12 @@ class ScanBoundaryTests(unittest.TestCase):
                 stderr.getvalue(),
             )
             self.assertIn("shared crates scanned: scopekit-identity2", stdout.getvalue())
+            self.assertNotIn(
+                "unlisted shared tree",
+                stderr.getvalue(),
+                "the planted sibling is a listed member: red must come "
+                "from the missing row, not membership",
+            )
 
     def test_loose_file_under_shared_is_a_record_not_a_crate(self):
         # A conversion in a loose .rs file directly under
@@ -184,6 +196,73 @@ class ScanBoundaryTests(unittest.TestCase):
                 rc = self.cc.main(["--root", str(root)])
             self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
             self.assertIn("unlisted shared tree: crates/shared/scopekit-procfs", stderr.getvalue())
+
+    def test_listed_sibling_without_hits_stays_green(self):
+        # Happy path twin: a scanned, workspace-listed sibling with no
+        # conversion hit is fully green with empty stderr, and the
+        # derived scanned set names it exactly.
+        innocent = "pub fn nothing() -> u64 {\n    7\n}\n"
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", innocent),
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 0, stdout.getvalue() + stderr.getvalue())
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertIn("shared crates scanned: scopekit-procfs", stdout.getvalue())
+
+    def test_prefix_neighbour_member_does_not_authorize(self):
+        # Exactness: a manifest member that is merely a string prefix
+        # of the scanned tree (`crates/shared/scopekit` vs
+        # `crates/shared/scopekit-procfs`) must NOT authorize it. The
+        # planted file is innocent so no missing row can mask the
+        # membership verdict.
+        manifest = (
+            '[workspace]\nmembers = ["crates/shared/scopekit-identity", '
+            '"crates/shared/scopekit"]\n'
+        )
+        innocent = "pub fn nothing() -> u64 {\n    7\n}\n"
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", innocent),
+                manifest=manifest,
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = self.cc.main(["--root", str(root)])
+            self.assertEqual(rc, 1, stdout.getvalue() + stderr.getvalue())
+            self.assertIn(
+                "unlisted shared tree: crates/shared/scopekit-procfs",
+                stderr.getvalue(),
+            )
+            self.assertNotIn("missing row", stderr.getvalue())
+
+    def test_workspace_members_pinned_exactly(self):
+        # Direct pin of the enumeration: exact set equality on the
+        # fixture manifest, glob entries skipped, absent manifest and
+        # absent list yielding the empty set.
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = fixture_root(Path(work))
+            self.assertEqual(
+                self.cc.workspace_shared_members(root),
+                {
+                    "crates/shared/scopekit-identity",
+                    "crates/shared/scopekit-procfs",
+                    "crates/shared/scopekit-identity2",
+                },
+            )
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            root = Path(work)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/*", "src", 7]\n'
+            )
+            self.assertEqual(self.cc.workspace_shared_members(root), set())
+        with tempfile.TemporaryDirectory(prefix="identity-boundary-") as work:
+            self.assertEqual(self.cc.workspace_shared_members(Path(work)), set())
 
 
 if __name__ == "__main__":

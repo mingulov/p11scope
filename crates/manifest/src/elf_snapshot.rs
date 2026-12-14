@@ -12,6 +12,7 @@ use crate::elf::{
 };
 use crate::elf_agreement::exports_proof_within_prefix;
 use crate::elf_exports::{ExportWalk, exports_matching_in_object};
+use crate::elf_hash::HashWorkBudget;
 use crate::elf_tables::{
     ElfTableBounds, dyn_span_sizes, elf_header_layout, raw_scan_facts_from_bytes,
     read_table_bounds_with, section_table_range, section0_location, table_bounds_from_header,
@@ -379,7 +380,8 @@ impl ElfSnapshot {
             CappedRead::Complete { data, .. } => Self::from_data(data)?,
             CappedRead::OverCap { prefix } => Self::from_prefix(prefix, file_len)?,
         };
-        let authoritative = exports_proof_within_prefix(&snapshot.data);
+        let authoritative =
+            exports_proof_within_prefix(&snapshot.data, &mut HashWorkBudget::per_open());
         Ok((snapshot, authoritative))
     }
 

@@ -15,6 +15,7 @@ use crate::elf::{
     MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans,
     SymbolViews, dynamic_symbol_views_agree, found_names_resolve,
 };
+use crate::elf_hash::HashWorkBudget;
 use crate::ranged::{
     RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
 };
@@ -353,6 +354,7 @@ fn ranged_symbol_view_inputs(ranged: &RangedElf) -> (Vec<(u64, u64, u64)>, Symbo
 pub(crate) fn ranged_dynamic_agreement(
     ranged: &RangedElf,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    budget: &mut HashWorkBudget,
 ) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
     dynamic_symbol_views_agree(
@@ -361,6 +363,7 @@ pub(crate) fn ranged_dynamic_agreement(
         &ranged.dynamic_bytes,
         ranged.class64,
         read_at,
+        budget,
     )
 }
 
@@ -373,6 +376,7 @@ pub(crate) fn ranged_found_exports_resolve(
     ranged: &RangedElf,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
     names: &[&str],
+    budget: &mut HashWorkBudget,
 ) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
     let views = SymbolViews {
@@ -383,7 +387,7 @@ pub(crate) fn ranged_found_exports_resolve(
         dynsym: &ranged.dynsym,
         dynstr: &ranged.dynstr,
     };
-    found_names_resolve(&views, read_at, names)
+    found_names_resolve(&views, read_at, names, budget)
 }
 
 /// Whether defined-symbol answers over these ranges are complete:

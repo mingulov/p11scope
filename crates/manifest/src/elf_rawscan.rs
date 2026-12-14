@@ -11,6 +11,7 @@ use crate::elf::{
     exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
 use crate::elf_exports::{export_table_bytes, exports_matching_in_object};
+use crate::elf_hash::HashWorkBudget;
 use crate::elf_snapshot::classified_validated_object;
 use crate::elf_tables::{
     elf_header_layout, intersect_raw_metadata_ranges, merge_raw_metadata_ranges,
@@ -297,15 +298,19 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
     // wanted the call asks for metadata only (the exports answer is
     // vacuous), so the metadata flows; a witness fault stays a
     // sticky flag the scan consumes, exactly as before.
+    // The hash proof's account, shared by the extent and resolution
+    // halves below: its spend joins the charge, exactly like the
+    // ranged arm, so the two arms mirror field for field.
+    let mut hash_budget = HashWorkBudget::per_open();
     if !wanted.is_empty() {
-        if !exports_proof_within_prefix(data) {
+        if !exports_proof_within_prefix(data, &mut hash_budget) {
             return Err(
                 "raw-scan facts unproven: the section and dynamic-segment views disagree; exports are unproven"
                     .to_string(),
             );
         }
         let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-        if !found_exports_resolve_within_prefix(data, &found) {
+        if !found_exports_resolve_within_prefix(data, &found, &mut hash_budget) {
             return Err(
                 "raw-scan facts unproven: a found export is not loader-resolvable through any present hash form; exports are unproven"
                     .to_string(),
@@ -327,25 +332,27 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
         // export_table_bytes already includes the ELF/program headers.
         structural_bytes: export_table_bytes(&object, data.len() as u64)
             .saturating_add(examined_names_bytes)
+            .saturating_add(hash_budget.bytes_moved())
             .min(data.len() as u64),
-        work_units,
+        work_units: work_units.saturating_add(hash_budget.steps_spent()),
     })
 }
 
-/// Raw-scan facts from fetched ranges: the fast path of
+/// Raw-scan facts from a bracketed ranged proof: the fast path of
 /// [`read_raw_scan_facts_bounded`]. Mirrors
 /// [`raw_scan_facts_from_bytes`] field for field — same anchor
-/// ranges, exports walk, and charges — over the tables
-/// `fetch_ranged_elf` holds. The caller only invokes it when
+/// ranges, exports walk, and charges — over the tables and hash
+/// spend the proof holds. The caller only invokes it when
 /// [`ranged_complete_for_raw_scan`](crate::ranged::ranged_complete_for_raw_scan)
 /// holds, and any fetch failure declines to the contiguous
 /// fallback, so verdicts agree with the contiguous path by
 /// construction. Never a mapping and never a whole-file retention:
 /// only the parsed tables move.
 pub(crate) fn raw_scan_facts_from_ranged(
-    ranged: &crate::ranged::RangedElf,
+    proof: &crate::ranged::RangedProof,
     wanted: &[&str],
 ) -> Result<RawScanElfFacts, String> {
+    let ranged = &proof.ranged;
     let mut ranges = Vec::new();
     let mut work_units = 0u64;
     work_units = work_units.saturating_add(ranged.sections.len() as u64 + ranged.phnum);
@@ -461,8 +468,9 @@ pub(crate) fn raw_scan_facts_from_ranged(
         excluded_anchor_ranges: ranges,
         structural_bytes: ranged_export_table_bytes(ranged)
             .saturating_add(examined_names_bytes)
+            .saturating_add(proof.hash_bytes)
             .min(ranged.file_len),
-        work_units,
+        work_units: work_units.saturating_add(proof.hash_steps),
     })
 }
 
@@ -600,7 +608,7 @@ pub fn read_raw_scan_facts_bounded_with_reader(
         if crate::ranged::ranged_complete_for_raw_scan(&proof.ranged)
             && (wanted.is_empty() || authoritative)
         {
-            return raw_scan_facts_from_ranged(&proof.ranged, wanted);
+            return raw_scan_facts_from_ranged(&proof, wanted);
         }
     }
     match crate::identity::read_object_bytes_capped(

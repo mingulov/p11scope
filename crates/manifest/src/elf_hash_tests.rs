@@ -561,3 +561,52 @@ fn gnu_non_power_of_two_bloom_doubts() {
         "a non-power-of-two bloom doubts the count"
     );
 }
+
+#[test]
+fn chain_walks_share_one_step_account() {
+    // Ruling B: the extent count and the resolutions spend chain
+    // steps from one per-open account — a starved account doubts,
+    // and spend carries across walks.
+    let mut table = [0u8; 16 + 8 + 4 + 8];
+    table[0..4].copy_from_slice(&1u32.to_le_bytes());
+    table[4..8].copy_from_slice(&1u32.to_le_bytes());
+    table[8..12].copy_from_slice(&1u32.to_le_bytes());
+    table[28..32].copy_from_slice(&0u32.to_le_bytes());
+    table[32..36].copy_from_slice(&1u32.to_le_bytes());
+    let read_at = |off: u64, len: usize| {
+        table
+            .get(off as usize..off as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    // One step cannot walk the two-word chain: doubt.
+    let mut starved = HashWorkBudget::with_steps(1);
+    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut starved).unwrap();
+    assert_eq!(
+        gnu_count_from_parsed(&mut parsed, &read_at, &mut starved),
+        None
+    );
+    // Ten steps fund the same walk: count.
+    let mut funded = HashWorkBudget::with_steps(10);
+    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut funded).unwrap();
+    assert_eq!(
+        gnu_count_from_parsed(&mut parsed, &read_at, &mut funded),
+        Some(3)
+    );
+    assert!(
+        funded.bytes_moved() > 0,
+        "the parse records its moved bytes for the pass charge"
+    );
+    // Three steps fund one walk but not two: the first count spends
+    // two, the second finds one left and doubts.
+    let mut shared = HashWorkBudget::with_steps(3);
+    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut shared).unwrap();
+    assert_eq!(
+        gnu_count_from_parsed(&mut parsed, &read_at, &mut shared),
+        Some(3)
+    );
+    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut shared).unwrap();
+    assert_eq!(
+        gnu_count_from_parsed(&mut parsed, &read_at, &mut shared),
+        None
+    );
+}

@@ -3,29 +3,120 @@
 //! Hash-table symbol counts: validated SysV and GNU extents behind
 //! the chain-symbol cap. [`crate::elf_agreement`] consumes them for
 //! the section/dynamic agreement proof, plus the bounded name
-//! lookups that prove a found export loader-resolvable.
+//! lookups that prove a found export loader-resolvable. Every table
+//! parses once per proof and every chain walk spends from the one
+//! per-open [`HashWorkBudget`], so duplicate names and hostile
+//! chains multiply nothing.
 use crate::elf::MAX_HASH_CHAIN_SYMBOLS;
 use crate::ranged_walk::{WhitelistClass, classify_dynsym, parse_symbol};
+use std::collections::BTreeMap;
 
-/// Symbol count from a SysV hash table: the loader resolves through
-/// buckets and chains, so bare `nchain` is not a bound — a file can
-/// lower it while its chains still resolve higher symbols. The count
-/// covers the highest reachable index instead, and only over a proven
-/// structure: the span covers both arrays, every nonzero bucket and
-/// every chain link sits inside `nchain`, and every bucket's walk
-/// ends. Anything invalid, degenerate, truncated or unproven doubts.
-/// Reads stay inside the hash section's end; past
-/// [`MAX_HASH_CHAIN_SYMBOLS`] buckets, links or walk steps the table
-/// is unreadable.
-pub(crate) fn sysv_hash_symbol_count(
+/// One GNU chain-extent fetch: chain words arrive in 4 KiB chunks
+/// (like the maps probe's chunk), each read once and shared by the
+/// extent count and every resolved name. A hostile chain costs at
+/// most one chunk read per 1024 steps, never one read per word.
+pub(crate) const HASH_CHAIN_CHUNK_BYTES: usize = 4096;
+
+/// One proof's hash-work account (fix4 ruling B): every chain-walk
+/// step the extent count and the name resolutions take spends from
+/// the same per-open allowance of [`MAX_HASH_CHAIN_SYMBOLS`] steps,
+/// and every probe read records its moved bytes. The caller creates
+/// one per proof and shares it across the agreement and resolution
+/// halves; exhaustion doubts that file (the walks fail closed) while
+/// the drain continues. The byte/step tallies feed the caller's
+/// pass-budget charge.
+#[derive(Debug)]
+pub(crate) struct HashWorkBudget {
+    steps_left: u64,
+    bytes: u64,
+}
+
+impl HashWorkBudget {
+    /// A fresh per-open account: the full step allowance, no reads.
+    pub(crate) fn per_open() -> Self {
+        Self {
+            steps_left: MAX_HASH_CHAIN_SYMBOLS as u64,
+            bytes: 0,
+        }
+    }
+
+    /// A nearly-spent account for exhaustion tests.
+    #[cfg(test)]
+    pub(crate) fn with_steps(steps: u64) -> Self {
+        Self {
+            steps_left: steps,
+            bytes: 0,
+        }
+    }
+
+    /// Spend one chain-walk step; false exhausts the proof into doubt.
+    fn spend_step(&mut self) -> bool {
+        if self.steps_left == 0 {
+            return false;
+        }
+        self.steps_left -= 1;
+        true
+    }
+
+    /// Steps spent so far, for the caller's work charge.
+    pub(crate) fn steps_spent(&self) -> u64 {
+        (MAX_HASH_CHAIN_SYMBOLS as u64).saturating_sub(self.steps_left)
+    }
+
+    /// Bytes moved so far, for the caller's byte charge.
+    pub(crate) fn bytes_moved(&self) -> u64 {
+        self.bytes
+    }
+}
+
+/// One hash-table probe read through the caller's reader, charging
+/// its moved bytes to the proof's account.
+fn probe_read(
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    budget: &mut HashWorkBudget,
+    offset: u64,
+    len: usize,
+) -> Option<Vec<u8>> {
+    let bytes = read_at(offset, len)?;
+    budget.bytes = budget.bytes.saturating_add(bytes.len() as u64);
+    Some(bytes)
+}
+
+/// A SysV hash table parsed once: the bucket and chain arrays
+/// fetched in one read, shared by the extent count and every
+/// resolved name. Words are read through [`sysv_word`], which fails
+/// closed past the arrays instead of panicking.
+pub(crate) struct ParsedSysv {
+    nbucket: u32,
+    nchain: u32,
+    buckets: Vec<u8>,
+    chains: Vec<u8>,
+}
+
+/// One word of a parsed SysV array: `None` past the array end.
+fn sysv_word(bytes: &[u8], i: usize) -> Option<u32> {
+    let at = i.checked_mul(4)?;
+    let end = at.checked_add(4)?;
+    bytes
+        .get(at..end)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+}
+
+/// Parse a SysV hash table once: the header plus both arrays in
+/// two reads, clipped to the proven span. A word the span cuts is
+/// simply absent from the parse, and only the walks that need it
+/// fail — exactly the old per-word span checks. Degenerate or
+/// over-cap headers doubt; the reads charge to the proof's account.
+pub(crate) fn parse_sysv_table(
     hash_off: u64,
     hash_end: u64,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-) -> Option<u64> {
+    budget: &mut HashWorkBudget,
+) -> Option<ParsedSysv> {
     if hash_off.checked_add(8)? > hash_end {
         return None;
     }
-    let header = read_at(hash_off, 8)?;
+    let header = probe_read(read_at, budget, hash_off, 8)?;
     if header.len() < 8 {
         return None;
     }
@@ -46,50 +137,255 @@ pub(crate) fn sysv_hash_symbol_count(
         .checked_add(nchain as u64)?
         .checked_mul(4)?;
     let arrays_off = hash_off.checked_add(8)?;
-    if arrays_off.checked_add(arrays_len)? > hash_end {
+    let arrays_end = arrays_off.checked_add(arrays_len)?;
+    let fetch_len = arrays_end.min(hash_end).saturating_sub(arrays_off);
+    let arrays = if fetch_len == 0 {
+        Vec::new()
+    } else {
+        probe_read(read_at, budget, arrays_off, fetch_len as usize).unwrap_or_default()
+    };
+    let mut arrays = arrays;
+    let split = (nbucket as usize * 4).min(arrays.len());
+    let chains = arrays.split_off(split);
+    Some(ParsedSysv {
+        nbucket,
+        nchain,
+        buckets: arrays,
+        chains,
+    })
+}
+
+/// Symbol count from a parsed SysV table: the loader resolves through
+/// buckets and chains, so bare `nchain` is not a bound — a file can
+/// lower it while its chains still resolve higher symbols. The count
+/// covers the highest reachable index instead, and only over a proven
+/// structure: every nonzero bucket and every chain link sits inside
+/// `nchain`, and every bucket's walk ends. Anything invalid,
+/// degenerate, truncated or unproven doubts. The walks run in memory
+/// over the parsed arrays and spend from the proof's shared step
+/// account; the linear link scan is bounded by the fetched arrays.
+pub(crate) fn sysv_count_from_parsed(
+    parsed: &ParsedSysv,
+    budget: &mut HashWorkBudget,
+) -> Option<u64> {
+    let (nbucket, nchain) = (parsed.nbucket, parsed.nchain);
+    // The count needs the whole arrays inside the span; a clipped
+    // parse doubts (resolution tolerates the cut word by word).
+    if parsed.buckets.len() < nbucket as usize * 4 || parsed.chains.len() < nchain as usize * 4 {
         return None;
     }
-    let arrays = read_at(arrays_off, arrays_len as usize)?;
-    if arrays.len() < arrays_len as usize {
-        return None;
-    }
-    let (buckets, chains) = arrays.split_at(nbucket as usize * 4);
-    let at =
-        |bytes: &[u8], i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
     // Every link sits inside the chain array: 0 ends a walk, any
     // other value must index a link. A lowered `nchain` over live
     // higher chains fails here.
     for i in 0..nchain as usize {
-        if at(chains, i) >= nchain {
+        if sysv_word(&parsed.chains, i)? >= nchain {
             return None;
         }
     }
-    // Every bucket's walk ends within the step budget and only
-    // visits links; the count covers the highest reachable index.
-    // (A valid table's walks partition the links, so shared or
-    // cyclic walks that outrun the budget are malformed.)
+    // Every bucket's walk ends within the shared step account and
+    // only visits links; the count covers the highest reachable
+    // index. (A valid table's walks partition the links, so shared
+    // or cyclic walks that outrun the account are malformed.)
     let mut reached: u64 = 0;
-    let mut steps: u64 = 0;
     let mut visited_any = false;
     for b in 0..nbucket as usize {
-        let mut index = at(buckets, b);
+        let mut index = sysv_word(&parsed.buckets, b)?;
         if index >= nchain {
             return None;
         }
         while index != 0 {
             visited_any = true;
             reached = reached.max(index as u64);
-            steps = steps.checked_add(1)?;
-            if steps > MAX_HASH_CHAIN_SYMBOLS as u64 {
+            if !budget.spend_step() {
                 return None;
             }
-            index = at(chains, index as usize);
+            index = sysv_word(&parsed.chains, index as usize)?;
         }
     }
     Some(if visited_any { reached + 1 } else { 0 })
 }
 
-/// Symbol count from a GNU hash table: each bucket starts one
+/// Whether `name` resolves through a parsed SysV table: bucket
+/// selection, then the chain walk with a name-and-definition compare
+/// at every step, exactly the loader's acceptance. Every index stays
+/// inside its array and the proven `dynsym` bytes; the walk takes at
+/// most `nchain` steps, so cyclic tables fail instead of spinning,
+/// and spends from the proof's shared step account. Anything
+/// malformed, truncated or unproven fails closed. The extent
+/// counters validate the table's structure separately (agreement
+/// gates on both); this proves reachability.
+pub(crate) fn sysv_resolve_from_parsed(
+    parsed: &ParsedSysv,
+    dynsym: &[u8],
+    dynstr: &[u8],
+    class64: bool,
+    name: &str,
+    budget: &mut HashWorkBudget,
+) -> bool {
+    let (nbucket, nchain) = (parsed.nbucket, parsed.nchain);
+    let hash = sysv_name_hash(name.as_bytes());
+    let mut index = match sysv_word(&parsed.buckets, (hash % nbucket) as usize) {
+        Some(index) => index,
+        None => return false,
+    };
+    let mut steps: u64 = 0;
+    while index != 0 {
+        if steps >= nchain as u64 {
+            return false;
+        }
+        steps += 1;
+        if !budget.spend_step() {
+            return false;
+        }
+        if index >= nchain {
+            return false;
+        }
+        if hash_reached_symbol_named(dynsym, dynstr, class64, index as u64, name.as_bytes()) {
+            return true;
+        }
+        index = match sysv_word(&parsed.chains, index as usize) {
+            Some(index) => index,
+            None => return false,
+        };
+    }
+    false
+}
+
+/// A GNU hash table parsed once: the header fields and buckets
+/// fetched up front, chain words paged in through a chunk cache
+/// shared by the extent count and every resolved name.
+pub(crate) struct ParsedGnu {
+    nbuckets: u32,
+    symoffset: u32,
+    bloom_size: u32,
+    shift: u32,
+    class64: bool,
+    hash_off: u64,
+    hash_end: u64,
+    buckets: Vec<u8>,
+    chain_off: u64,
+    chunks: BTreeMap<u64, Vec<u8>>,
+}
+
+impl ParsedGnu {
+    /// One chain word by its index from the chain base: the covering
+    /// [`HASH_CHAIN_CHUNK_BYTES`] chunk is fetched once (charged to
+    /// the proof's account) and shared by every later word in it.
+    /// `None` past the proven span or on any short read.
+    fn chain_word(
+        &mut self,
+        from_base: u64,
+        read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+        budget: &mut HashWorkBudget,
+    ) -> Option<u32> {
+        let rel = from_base.checked_mul(4)?;
+        let at = self.chain_off.checked_add(rel)?;
+        if at.checked_add(4)? > self.hash_end {
+            return None;
+        }
+        let chunk_base = self
+            .chain_off
+            .checked_add(rel / HASH_CHAIN_CHUNK_BYTES as u64 * HASH_CHAIN_CHUNK_BYTES as u64)?;
+        if !self.chunks.contains_key(&chunk_base) {
+            let len = (HASH_CHAIN_CHUNK_BYTES as u64).min(self.hash_end.checked_sub(chunk_base)?)
+                as usize;
+            let bytes = probe_read(read_at, budget, chunk_base, len)?;
+            if bytes.len() < len {
+                return None;
+            }
+            self.chunks.insert(chunk_base, bytes);
+        }
+        let chunk = self.chunks.get(&chunk_base)?;
+        let off = usize::try_from(at.checked_sub(chunk_base)?).ok()?;
+        let end = off.checked_add(4)?;
+        chunk
+            .get(off..end)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+    }
+}
+
+/// Parse a GNU hash table once: the header plus the buckets in two
+/// reads, clipped to the proven span. The chain extent stays paged:
+/// its length is unknown until the terminating low bit, so words
+/// fault in through the parse's chunk cache as the walks need them.
+/// Degenerate, over-cap or non-whitelisted headers doubt; the reads
+/// charge to the proof's account.
+pub(crate) fn parse_gnu_table(
+    hash_off: u64,
+    hash_end: u64,
+    class64: bool,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    budget: &mut HashWorkBudget,
+) -> Option<ParsedGnu> {
+    if hash_off.checked_add(16)? > hash_end {
+        return None;
+    }
+    let header = probe_read(read_at, budget, hash_off, 16)?;
+    if header.len() < 16 {
+        return None;
+    }
+    let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+    let (nbuckets, symoffset, bloom_size, shift) = (word(0), word(4), word(8), word(12));
+    // Buckets are one word each: past the chain-symbol cap the walk
+    // account cannot prove the table anyway, and the read stays
+    // small. Zero buckets parse (the count walks from `symoffset`
+    // exactly as before); resolution rejects them, since the loader
+    // divides by the bucket count.
+    if (nbuckets as u64) > MAX_HASH_CHAIN_SYMBOLS as u64 {
+        return None;
+    }
+    // The loader masks the bloom index, so only a nonzero
+    // power-of-two size reads the words the loader reads; any other
+    // size is outside the whitelist. The shift rides along for
+    // resolution, which fails a wild one closed (the loader crashes
+    // there instead of resolving); the count never reads it.
+    if bloom_size == 0 || !bloom_size.is_power_of_two() {
+        return None;
+    }
+    let bloom_word = if class64 { 8u64 } else { 4u64 };
+    let buckets_off = hash_off
+        .checked_add(16)?
+        .checked_add((bloom_size as u64).checked_mul(bloom_word)?)?;
+    let chain_off = buckets_off.checked_add((nbuckets as u64).checked_mul(4)?)?;
+    if chain_off > hash_end {
+        return None;
+    }
+    // Buckets arrive clipped to the proven span: a word the span
+    // cuts is absent, and only the walks that need it fail — exactly
+    // the old per-word span checks. The count below still requires
+    // the whole array.
+    let buckets_end = buckets_off.checked_add((nbuckets as u64).checked_mul(4)?)?;
+    let buckets_len = buckets_end.min(hash_end).saturating_sub(buckets_off);
+    let buckets = if buckets_len == 0 {
+        Vec::new()
+    } else {
+        probe_read(read_at, budget, buckets_off, buckets_len as usize).unwrap_or_default()
+    };
+    Some(ParsedGnu {
+        nbuckets,
+        symoffset,
+        bloom_size,
+        shift,
+        class64,
+        hash_off,
+        hash_end,
+        buckets,
+        chain_off,
+        chunks: BTreeMap::new(),
+    })
+}
+
+/// One bucket of a parsed GNU table: `None` past the buckets.
+fn gnu_bucket(parsed: &ParsedGnu, i: usize) -> Option<u32> {
+    let at = i.checked_mul(4)?;
+    let end = at.checked_add(4)?;
+    parsed
+        .buckets
+        .get(at..end)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+}
+
+/// Symbol count from a parsed GNU table: each bucket starts one
 /// chain run, so the table ends where the run starting at the
 /// highest bucket value ends — walking from `symoffset` would stop
 /// at the first run's low bit and undercount every multi-bucket
@@ -99,100 +395,172 @@ pub(crate) fn sysv_hash_symbol_count(
 /// walk starts at the maximum bucket value, floored at `symoffset`
 /// (empty-bucket zeros sit below the chain base; the floor keeps the
 /// single-bucket behavior, including the empty-region count, exact).
-/// The walk stays inside the hash section's end and reads 4 bytes
-/// per entry; past [`MAX_HASH_CHAIN_SYMBOLS`] words read the extent
-/// is unproven, and past that many buckets the table is unreadable.
-/// An empty chain region (the section ends where the chain would
-/// start) counts exactly `symoffset`, but only when every bucket is
-/// zero: a headed chain has no word inside the section, and the
-/// loader reads that word past the section end, so a nonzero bucket
-/// whose chain word is missing is truncated, never empty. A nonzero
-/// bucket below `symoffset` is malformed on its face (no chain word
-/// exists for it) and doubts too. A chain that runs past the
-/// section end is truncated, never a count.
-pub(crate) fn gnu_hash_symbol_count(
-    hash_off: u64,
-    hash_end: u64,
-    class64: bool,
+/// Chain words page through the parse's chunk cache and every step
+/// spends from the proof's shared account. An empty chain region
+/// (the section ends where the chain would start) counts exactly
+/// `symoffset`, but only when every bucket is zero: a headed chain
+/// has no word inside the section, and the loader reads that word
+/// past the section end, so a nonzero bucket whose chain word is
+/// missing is truncated, never empty. A nonzero bucket below
+/// `symoffset` is malformed on its face (no chain word exists for
+/// it) and doubts too. A chain that runs past the section end is
+/// truncated, never a count.
+pub(crate) fn gnu_count_from_parsed(
+    parsed: &mut ParsedGnu,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    budget: &mut HashWorkBudget,
 ) -> Option<u64> {
-    if hash_off.checked_add(16)? > hash_end {
+    // The count needs the whole bucket array inside the span; a
+    // clipped parse doubts (resolution tolerates the cut word by
+    // word).
+    if parsed.buckets.len() < parsed.nbuckets as usize * 4 {
         return None;
     }
-    let header = read_at(hash_off, 16)?;
-    if header.len() < 16 {
-        return None;
-    }
-    let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
-    let (nbuckets, symoffset, bloom_size) = (word(0), word(4), word(8));
-    // The loader masks the bloom index, so only a nonzero
-    // power-of-two size reads the words the loader reads; any other
-    // size is outside the whitelist.
-    if bloom_size == 0 || !bloom_size.is_power_of_two() {
-        return None;
-    }
-    let bloom_word = if class64 { 8u64 } else { 4u64 };
-    let buckets_off = hash_off
-        .checked_add(16)?
-        .checked_add((bloom_size as u64).checked_mul(bloom_word)?)?;
-    // Buckets are one word each: past the chain-symbol cap the walk
-    // budget cannot prove the table anyway, and the read stays small.
-    if (nbuckets as u64) > MAX_HASH_CHAIN_SYMBOLS as u64 {
-        return None;
-    }
-    let chain_off = buckets_off.checked_add((nbuckets as u64).checked_mul(4)?)?;
-    if chain_off > hash_end {
-        return None;
-    }
-    let mut start = symoffset as u64;
+    let mut start = parsed.symoffset as u64;
     let mut any_nonzero = false;
-    if nbuckets > 0 {
-        let bytes = read_at(buckets_off, nbuckets as usize * 4)?;
-        if bytes.len() < nbuckets as usize * 4 {
-            return None;
-        }
-        for slot in bytes.as_chunks::<4>().0 {
-            let bucket = u32::from_le_bytes(*slot);
-            if bucket != 0 {
-                // Chain indices start at `symoffset`: a headed
-                // bucket below it has no chain word anywhere.
-                if (bucket as u64) < symoffset as u64 {
-                    return None;
-                }
-                any_nonzero = true;
+    for slot in parsed.buckets.as_chunks::<4>().0 {
+        let bucket = u32::from_le_bytes(*slot);
+        if bucket != 0 {
+            // Chain indices start at `symoffset`: a headed
+            // bucket below it has no chain word anywhere.
+            if (bucket as u64) < parsed.symoffset as u64 {
+                return None;
             }
-            start = start.max(bucket as u64);
+            any_nonzero = true;
         }
+        start = start.max(bucket as u64);
     }
     let mut index = start;
     loop {
-        let read_words = index.checked_sub(start)?;
-        if read_words >= MAX_HASH_CHAIN_SYMBOLS as u64 {
+        if !budget.spend_step() {
             return None;
         }
-        let from_base = index.checked_sub(symoffset as u64)?;
-        let at = chain_off.checked_add(from_base.checked_mul(4)?)?;
-        if at.checked_add(4)? > hash_end {
+        let from_base = index.checked_sub(parsed.symoffset as u64)?;
+        let Some(entry) = parsed.chain_word(from_base, read_at, budget) else {
             // The section ends here: an untouched chain region is
             // empty only when no bucket heads a chain (nothing past
             // the head); a headed chain whose word is missing reads
             // past the section end in the loader, so it is cut —
             // and a highest bucket past the head with no chain word
             // is a truncation, never an empty table.
-            return if index == symoffset as u64 && !any_nonzero {
+            return if index == parsed.symoffset as u64 && !any_nonzero {
                 Some(index)
             } else {
                 None
             };
-        }
-        let entry = read_at(at, 4)?;
-        if entry.len() < 4 {
-            return None;
-        }
+        };
         index += 1;
-        if u32::from_le_bytes(entry[0..4].try_into().unwrap()) & 1 == 1 {
+        if entry & 1 == 1 {
             return Some(index);
         }
+    }
+}
+
+/// Whether `name` resolves through a parsed GNU table: bucket
+/// selection, bloom rejection, then the chain run with a
+/// hash-and-name compare at every step, exactly the loader's
+/// acceptance. Buckets come from the parse; the bloom word is one
+/// span-checked read (the bloom's size is unbounded, so it stays
+/// unpaged); chain words page through the parse's chunk cache and
+/// every run step spends from the proof's shared account. The bloom
+/// bit test masks the bit number to the word width, matching the
+/// observed x86-64 loader (a `shl` masks its count). Chain words and
+/// reached symbols must sit inside the proven spans. Anything
+/// malformed, truncated or unproven fails closed.
+pub(crate) fn gnu_resolve_from_parsed(
+    parsed: &mut ParsedGnu,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    dynsym: &[u8],
+    dynstr: &[u8],
+    name: &str,
+    budget: &mut HashWorkBudget,
+) -> bool {
+    let (nbuckets, symoffset, bloom_size, shift) = (
+        parsed.nbuckets,
+        parsed.symoffset,
+        parsed.bloom_size,
+        parsed.shift,
+    );
+    // The loader divides by the bucket count and shifts by `shift`:
+    // zero buckets or a wild shift crash it instead of resolving.
+    if nbuckets == 0 || shift >= 32 {
+        return false;
+    }
+    let class64 = parsed.class64;
+    let (hash_off, hash_end) = (parsed.hash_off, parsed.hash_end);
+    let hash = gnu_name_hash(name.as_bytes());
+    let bucket = match gnu_bucket(parsed, (hash % nbuckets) as usize) {
+        Some(bucket) => bucket,
+        None => return false,
+    };
+    if bucket == 0 {
+        return false;
+    }
+    // The bloom filter: the loader skips the chain walk when either
+    // hashed bit is unset, so a set bit is required for resolution.
+    // The word index mods by the size, which equals the loader's
+    // mask exactly on the whitelisted power-of-two sizes (any other
+    // size doubted at parse).
+    let bits = if class64 { 64u64 } else { 32u64 };
+    let bloom_word = if class64 { 8u64 } else { 4u64 };
+    let mask_bits = (bloom_size as u64).saturating_mul(bits);
+    let h1 = (hash as u64) & (mask_bits - 1);
+    let h2 = ((hash >> shift) as u64) & (mask_bits - 1);
+    let bloom_at = match ((hash as u64 / bits) % bloom_size as u64)
+        .checked_mul(bloom_word)
+        .and_then(|rel| {
+            hash_off
+                .checked_add(16)
+                .and_then(|base| base.checked_add(rel))
+        }) {
+        Some(at) => at,
+        None => return false,
+    };
+    if bloom_at < hash_off
+        || bloom_at
+            .checked_add(bloom_word)
+            .is_none_or(|end| end > hash_end)
+    {
+        return false;
+    }
+    let bloom = match probe_read(read_at, budget, bloom_at, bloom_word as usize) {
+        Some(bloom) if bloom.len() >= bloom_word as usize => bloom,
+        _ => return false,
+    };
+    let bloom_word_value: u64 = if class64 {
+        u64::from_le_bytes(bloom[0..8].try_into().unwrap())
+    } else {
+        u64::from(u32::from_le_bytes(bloom[0..4].try_into().unwrap()))
+    };
+    let bit = |h: u64| (bloom_word_value >> (h & (bits - 1))) & 1;
+    if bit(h1) == 0 || bit(h2) == 0 {
+        return false;
+    }
+    let mut index = bucket as u64;
+    loop {
+        if !budget.spend_step() {
+            return false;
+        }
+        let from_base = match index.checked_sub(symoffset as u64) {
+            Some(from) => from,
+            None => return false,
+        };
+        let entry = match parsed.chain_word(from_base, read_at, budget) {
+            Some(entry) => entry,
+            None => return false,
+        };
+        if entry | 1 == hash | 1
+            && hash_reached_symbol_named(dynsym, dynstr, class64, index, name.as_bytes())
+        {
+            return true;
+        }
+        if entry & 1 == 1 {
+            return false;
+        }
+        index = match index.checked_add(1) {
+            Some(next) => next,
+            None => return false,
+        };
     }
 }
 
@@ -221,24 +589,6 @@ fn gnu_name_hash(name: &[u8]) -> u32 {
         hash = hash.wrapping_mul(33).wrapping_add(u32::from(*byte));
     }
     hash
-}
-
-/// One 4-byte word by file offset: `None` unless the word sits
-/// whole inside the proven hash span and reads whole.
-fn hash_word_at(
-    hash_off: u64,
-    hash_end: u64,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    offset: u64,
-) -> Option<u32> {
-    if offset < hash_off || offset.checked_add(4)? > hash_end {
-        return None;
-    }
-    let bytes = read_at(offset, 4)?;
-    if bytes.len() < 4 {
-        return None;
-    }
-    Some(u32::from_le_bytes(bytes[0..4].try_into().unwrap()))
 }
 
 /// Whether dynamic-symbol `index` names `name` and is a definition
@@ -283,15 +633,42 @@ fn hash_reached_symbol_named(
     classify_dynsym(symbol.info, symbol.other, symbol.shndx, symbol.value) == WhitelistClass::Count
 }
 
-/// Whether `name` resolves through the SysV table over
-/// `[hash_off, hash_end)`: bucket selection, then the chain walk
-/// with a name-and-definition compare at every step, exactly the
-/// loader's acceptance. Every word read sits inside the proven span;
-/// every index stays inside its array and the proven `dynsym` bytes;
-/// the walk takes at most `nchain` steps, so cyclic tables fail
-/// instead of spinning. Anything malformed, truncated or unproven
-/// fails closed. The extent counters validate the table's structure
-/// separately (agreement gates on both); this proves reachability.
+/// Single-call SysV extent count for unit tests: one parse plus
+/// the count walk on a fresh account. Production parses once per
+/// proof and shares the account; see [`parse_sysv_table`] and
+/// [`sysv_count_from_parsed`].
+#[cfg(test)]
+pub(crate) fn sysv_hash_symbol_count(
+    hash_off: u64,
+    hash_end: u64,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+) -> Option<u64> {
+    let mut budget = HashWorkBudget::per_open();
+    let parsed = parse_sysv_table(hash_off, hash_end, read_at, &mut budget)?;
+    sysv_count_from_parsed(&parsed, &mut budget)
+}
+
+/// Single-call GNU extent count for unit tests: one parse plus the
+/// count walk on a fresh account. Production parses once per proof
+/// and shares the account; see [`parse_gnu_table`] and
+/// [`gnu_count_from_parsed`].
+#[cfg(test)]
+pub(crate) fn gnu_hash_symbol_count(
+    hash_off: u64,
+    hash_end: u64,
+    class64: bool,
+    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+) -> Option<u64> {
+    let mut budget = HashWorkBudget::per_open();
+    let mut parsed = parse_gnu_table(hash_off, hash_end, class64, read_at, &mut budget)?;
+    gnu_count_from_parsed(&mut parsed, read_at, &mut budget)
+}
+
+/// Single-name SysV lookup for unit tests: one parse plus one walk
+/// on a fresh account. Production parses once per proof, dedups the
+/// names and shares the account; see [`parse_sysv_table`] and
+/// [`sysv_resolve_from_parsed`].
+#[cfg(test)]
 pub(crate) fn sysv_hash_resolves(
     hash_off: u64,
     hash_end: u64,
@@ -301,83 +678,19 @@ pub(crate) fn sysv_hash_resolves(
     class64: bool,
     name: &str,
 ) -> bool {
-    if hash_off.checked_add(8).is_none_or(|end| end > hash_end) {
-        return false;
-    }
-    let header = match hash_at(hash_off, 8) {
-        Some(header) if header.len() >= 8 => header,
-        _ => return false,
-    };
-    let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
-    let (nbucket, nchain) = (word(0), word(4));
-    if nbucket == 0 || nchain == 0 {
-        return false;
-    }
-    if nbucket as u64 > MAX_HASH_CHAIN_SYMBOLS as u64
-        || nchain as u64 > MAX_HASH_CHAIN_SYMBOLS as u64
-    {
-        return false;
-    }
-    let arrays_off = match hash_off.checked_add(8) {
-        Some(off) => off,
+    let mut budget = HashWorkBudget::per_open();
+    let parsed = match parse_sysv_table(hash_off, hash_end, hash_at, &mut budget) {
+        Some(parsed) => parsed,
         None => return false,
     };
-    let chains_off = match (nbucket as u64)
-        .checked_mul(4)
-        .and_then(|len| arrays_off.checked_add(len))
-    {
-        Some(off) => off,
-        None => return false,
-    };
-    let hash = sysv_name_hash(name.as_bytes());
-    let bucket_at = match ((hash % nbucket) as u64)
-        .checked_mul(4)
-        .and_then(|rel| arrays_off.checked_add(rel))
-    {
-        Some(at) => at,
-        None => return false,
-    };
-    let mut index = match hash_word_at(hash_off, hash_end, hash_at, bucket_at) {
-        Some(index) => index,
-        None => return false,
-    };
-    let mut steps: u64 = 0;
-    while index != 0 {
-        if steps >= nchain as u64 {
-            return false;
-        }
-        steps += 1;
-        if index >= nchain {
-            return false;
-        }
-        if hash_reached_symbol_named(dynsym, dynstr, class64, index as u64, name.as_bytes()) {
-            return true;
-        }
-        let link_at = match (index as u64)
-            .checked_mul(4)
-            .and_then(|rel| chains_off.checked_add(rel))
-        {
-            Some(at) => at,
-            None => return false,
-        };
-        index = match hash_word_at(hash_off, hash_end, hash_at, link_at) {
-            Some(index) => index,
-            None => return false,
-        };
-    }
-    false
+    sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, &mut budget)
 }
 
-/// Whether `name` resolves through the GNU table over
-/// `[hash_off, hash_end)`: bucket selection, bloom rejection, then
-/// the chain run with a hash-and-name compare at every step, exactly
-/// the loader's acceptance. The bloom bit test masks the bit number
-/// to the word width, matching the observed x86-64 loader (a `shl`
-/// masks its count); a zero bloom size or a wild shift fails closed,
-/// since the loader crashes there instead of resolving. Chain words
-/// and reached symbols must sit inside the proven spans; the run
-/// takes at most [`MAX_HASH_CHAIN_SYMBOLS`] steps. Anything
-/// malformed, truncated or unproven fails closed.
+/// Single-name GNU lookup for unit tests: one parse plus one walk on
+/// a fresh account. Production parses once per proof, dedups the
+/// names and shares the account; see [`parse_gnu_table`] and
+/// [`gnu_resolve_from_parsed`].
+#[cfg(test)]
 pub(crate) fn gnu_hash_resolves(
     hash_off: u64,
     hash_end: u64,
@@ -387,126 +700,12 @@ pub(crate) fn gnu_hash_resolves(
     class64: bool,
     name: &str,
 ) -> bool {
-    if hash_off.checked_add(16).is_none_or(|end| end > hash_end) {
-        return false;
-    }
-    let header = match hash_at(hash_off, 16) {
-        Some(header) if header.len() >= 16 => header,
-        _ => return false,
-    };
-    let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
-    let (nbuckets, symoffset, bloom_size, shift) = (word(0), word(4), word(8), word(12));
-    if nbuckets == 0 || nbuckets as u64 > MAX_HASH_CHAIN_SYMBOLS as u64 {
-        return false;
-    }
-    if bloom_size == 0 || !bloom_size.is_power_of_two() || shift >= 32 {
-        return false;
-    }
-    let bloom_word = if class64 { 8u64 } else { 4u64 };
-    let buckets_off = match hash_off.checked_add(16).and_then(|off| {
-        (bloom_size as u64)
-            .checked_mul(bloom_word)
-            .and_then(|len| off.checked_add(len))
-    }) {
-        Some(off) => off,
+    let mut budget = HashWorkBudget::per_open();
+    let mut parsed = match parse_gnu_table(hash_off, hash_end, class64, hash_at, &mut budget) {
+        Some(parsed) => parsed,
         None => return false,
     };
-    let chain_off = match (nbuckets as u64)
-        .checked_mul(4)
-        .and_then(|len| buckets_off.checked_add(len))
-    {
-        Some(off) => off,
-        None => return false,
-    };
-    let hash = gnu_name_hash(name.as_bytes());
-    let bucket_at = match ((hash % nbuckets) as u64)
-        .checked_mul(4)
-        .and_then(|rel| buckets_off.checked_add(rel))
-    {
-        Some(at) => at,
-        None => return false,
-    };
-    let bucket = match hash_word_at(hash_off, hash_end, hash_at, bucket_at) {
-        Some(bucket) => bucket,
-        None => return false,
-    };
-    if bucket == 0 {
-        return false;
-    }
-    // The bloom filter: the loader skips the chain walk when either
-    // hashed bit is unset, so a set bit is required for resolution.
-    // The word index mods by the size, which equals the loader's
-    // mask exactly on the whitelisted power-of-two sizes (any other
-    // size doubted above).
-    let bits = if class64 { 64u64 } else { 32u64 };
-    let mask_bits = (bloom_size as u64).saturating_mul(bits);
-    let h1 = (hash as u64) & (mask_bits - 1);
-    let h2 = ((hash >> shift) as u64) & (mask_bits - 1);
-    let bloom_at = match ((hash as u64 / bits) % bloom_size as u64)
-        .checked_mul(bloom_word)
-        .and_then(|rel| {
-            hash_off
-                .checked_add(16)
-                .and_then(|base| base.checked_add(rel))
-        }) {
-        Some(at) => at,
-        None => return false,
-    };
-    if bloom_at < hash_off
-        || bloom_at
-            .checked_add(bloom_word)
-            .is_none_or(|end| end > hash_end)
-    {
-        return false;
-    }
-    let bloom = match hash_at(bloom_at, bloom_word as usize) {
-        Some(bloom) if bloom.len() >= bloom_word as usize => bloom,
-        _ => return false,
-    };
-    let bloom_word_value: u64 = if class64 {
-        u64::from_le_bytes(bloom[0..8].try_into().unwrap())
-    } else {
-        u64::from(u32::from_le_bytes(bloom[0..4].try_into().unwrap()))
-    };
-    let bit = |h: u64| (bloom_word_value >> (h & (bits - 1))) & 1;
-    if bit(h1) == 0 || bit(h2) == 0 {
-        return false;
-    }
-    let mut index = bucket as u64;
-    let mut steps: u64 = 0;
-    loop {
-        if steps >= MAX_HASH_CHAIN_SYMBOLS as u64 {
-            return false;
-        }
-        steps += 1;
-        let from_base = match index.checked_sub(symoffset as u64) {
-            Some(from) => from,
-            None => return false,
-        };
-        let word_at = match from_base
-            .checked_mul(4)
-            .and_then(|rel| chain_off.checked_add(rel))
-        {
-            Some(at) => at,
-            None => return false,
-        };
-        let entry = match hash_word_at(hash_off, hash_end, hash_at, word_at) {
-            Some(entry) => entry,
-            None => return false,
-        };
-        if entry | 1 == hash | 1
-            && hash_reached_symbol_named(dynsym, dynstr, class64, index, name.as_bytes())
-        {
-            return true;
-        }
-        if entry & 1 == 1 {
-            return false;
-        }
-        index = match index.checked_add(1) {
-            Some(next) => next,
-            None => return false,
-        };
-    }
+    gnu_resolve_from_parsed(&mut parsed, hash_at, dynsym, dynstr, name, &mut budget)
 }
 
 #[cfg(test)]

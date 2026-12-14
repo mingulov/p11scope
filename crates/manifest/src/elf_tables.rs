@@ -949,12 +949,17 @@ mod tests {
                 std::fs::write(&scratch, &original[..end]).unwrap();
                 let contiguous = raw_scan_facts_from_bytes(&original[..end], &wanted);
                 let file = std::fs::File::open(&scratch).unwrap();
-                let mirror = crate::ranged::fetch_ranged_elf(&file, |file, bytes, offset| {
-                    file.read_at(bytes, offset)
-                })
+                // The production fast path proves before facting, so
+                // the mirror runs the same bracketed proof (its hash
+                // spend joins the charge on both arms).
+                let mirror = crate::ranged::fetch_ranged_elf_with_proof(
+                    &file,
+                    |file, bytes, offset| file.read_at(bytes, offset),
+                    &wanted,
+                )
                 .ok()
-                .filter(crate::ranged::ranged_complete_for_raw_scan)
-                .map(|ranged| raw_scan_facts_from_ranged(&ranged, &wanted));
+                .filter(|proof| crate::ranged::ranged_complete_for_raw_scan(&proof.ranged))
+                .map(|proof| raw_scan_facts_from_ranged(&proof, &wanted));
                 match (&contiguous, &mirror) {
                     (Ok(expected), Some(Ok(seen))) => {
                         assert_eq!(seen, expected, "{path} cut at {end}")

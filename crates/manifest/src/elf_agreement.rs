@@ -7,7 +7,8 @@
 //! re-exports the verdicts so callers keep their paths.
 use crate::elf::MAX_DYNAMIC_ENTRIES_SCANNED;
 use crate::elf_hash::{
-    gnu_hash_resolves, gnu_hash_symbol_count, sysv_hash_resolves, sysv_hash_symbol_count,
+    HashWorkBudget, gnu_count_from_parsed, gnu_resolve_from_parsed, parse_gnu_table,
+    parse_sysv_table, sysv_count_from_parsed, sysv_resolve_from_parsed,
 };
 use crate::elf_tables::elf_header_layout;
 use object::elf;
@@ -138,13 +139,16 @@ pub(crate) fn translate_load_addr(loads: &[(u64, u64, u64)], addr: u64) -> Optio
 /// equals the section's symbol count. Any other shape — no hash
 /// tag, a disagreeing or invalid chosen table, a count that merely
 /// fits — doubts. This deliberately stops modelling the loader:
-/// the unchosen table is never consulted, valid or not.
+/// the unchosen table is never consulted, valid or not. The table
+/// parses once and the count walk spends from the proof's shared
+/// [`HashWorkBudget`]; exhaustion doubts.
 pub(crate) fn dynamic_symbol_views_agree(
     loads: &[(u64, u64, u64)],
     spans: SymbolViewSpans,
     dynamic: &[u8],
     class64: bool,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
+    budget: &mut HashWorkBudget,
 ) -> bool {
     let SymbolViewSpans {
         dynsym: dynsym_span,
@@ -197,7 +201,11 @@ pub(crate) fn dynamic_symbol_views_agree(
             let Some(hash_end) = span.0.checked_add(span.1) else {
                 return false;
             };
-            let Some(count) = gnu_hash_symbol_count(hash_off, hash_end, class64, read_at) else {
+            let Some(mut parsed) = parse_gnu_table(hash_off, hash_end, class64, read_at, budget)
+            else {
+                return false;
+            };
+            let Some(count) = gnu_count_from_parsed(&mut parsed, read_at, budget) else {
                 return false;
             };
             count
@@ -212,7 +220,10 @@ pub(crate) fn dynamic_symbol_views_agree(
             let Some(hash_end) = span.0.checked_add(span.1) else {
                 return false;
             };
-            let Some(count) = sysv_hash_symbol_count(hash_off, hash_end, read_at) else {
+            let Some(parsed) = parse_sysv_table(hash_off, hash_end, read_at, budget) else {
+                return false;
+            };
+            let Some(count) = sysv_count_from_parsed(&parsed, budget) else {
                 return false;
             };
             count
@@ -256,11 +267,15 @@ pub(crate) struct SymbolViews<'a> {
 /// proof — the unchosen table is never consulted, however
 /// resolving. Every check fail-doubts, mirroring the extent
 /// proof's loader-view checks, so resolution can never validate
-/// against a decoy table the extent proof rejected.
+/// against a decoy table the extent proof rejected. Duplicate names
+/// resolve once: the table parses once per proof and every unique
+/// name walks the same parse, spending from the proof's shared
+/// [`HashWorkBudget`]; exhaustion doubts.
 pub(crate) fn found_names_resolve(
     views: &SymbolViews<'_>,
     hash_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
     names: &[&str],
+    budget: &mut HashWorkBudget,
 ) -> bool {
     if names.is_empty() {
         return true;
@@ -315,21 +330,31 @@ pub(crate) fn found_names_resolve(
         Some((span.0, end))
     };
     // GNU when its tag is present, else SysV — the loader's choice;
-    // a missing or disagreeing chosen span doubts outright.
+    // a missing or disagreeing chosen span doubts outright. One
+    // parse serves every unique name; twins never re-walk.
+    let mut unique: Vec<&str> = names.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
     if tags.gnu_hash.is_some() {
         let Some((off, end)) = form_span(tags.gnu_hash, gnu_span) else {
             return false;
         };
-        names
+        let Some(mut parsed) = parse_gnu_table(off, end, class64, hash_at, budget) else {
+            return false;
+        };
+        unique
             .iter()
-            .all(|name| gnu_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name))
+            .all(|name| gnu_resolve_from_parsed(&mut parsed, hash_at, dynsym, dynstr, name, budget))
     } else if tags.hash.is_some() {
         let Some((off, end)) = form_span(tags.hash, hash_span) else {
             return false;
         };
-        names
+        let Some(parsed) = parse_sysv_table(off, end, hash_at, budget) else {
+            return false;
+        };
+        unique
             .iter()
-            .all(|name| sysv_hash_resolves(off, end, hash_at, dynsym, dynstr, class64, name))
+            .all(|name| sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, budget))
     } else {
         false
     }
@@ -621,8 +646,9 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
 /// true: no dynamic segment means no dynamic exports by
 /// construction, so the empty walk is a certain negative (the
 /// defined-symbol walk answers separately — see
-/// [`symbol_file_offset_bounded`]). No I/O.
-pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
+/// [`symbol_file_offset_bounded`]). The caller shares one
+/// [`HashWorkBudget`] across this and the resolution half. No I/O.
+pub(crate) fn exports_proof_within_prefix(data: &[u8], budget: &mut HashWorkBudget) -> bool {
     match prefix_symbol_shape(data) {
         None => false,
         Some(PrefixSymbolShape::NoSectionView {
@@ -634,11 +660,18 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
             dynamic,
             class64,
             ..
-        }) => dynamic_symbol_views_agree(&loads, spans, dynamic, class64, &|off, len| {
-            let at = usize::try_from(off).ok()?;
-            let end = at.checked_add(len)?;
-            data.get(at..end).map(<[u8]>::to_vec)
-        }),
+        }) => dynamic_symbol_views_agree(
+            &loads,
+            spans,
+            dynamic,
+            class64,
+            &|off, len| {
+                let at = usize::try_from(off).ok()?;
+                let end = at.checked_add(len)?;
+                data.get(at..end).map(<[u8]>::to_vec)
+            },
+            budget,
+        ),
     }
 }
 
@@ -647,8 +680,13 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8]) -> bool {
 /// [`exports_proof_within_prefix`]. An empty list holds vacuously;
 /// without a section view over a live dynamic segment (or on
 /// corrupt headers) a found name is never loader-resolvable. See
-/// [`found_names_resolve`]. No I/O.
-pub(crate) fn found_exports_resolve_within_prefix(data: &[u8], names: &[&str]) -> bool {
+/// [`found_names_resolve`]. Shares the proof's [`HashWorkBudget`]
+/// with the extent half. No I/O.
+pub(crate) fn found_exports_resolve_within_prefix(
+    data: &[u8],
+    names: &[&str],
+    budget: &mut HashWorkBudget,
+) -> bool {
     if names.is_empty() {
         return true;
     }
@@ -677,6 +715,7 @@ pub(crate) fn found_exports_resolve_within_prefix(data: &[u8], names: &[&str]) -
                     data.get(at..end).map(<[u8]>::to_vec)
                 },
                 names,
+                budget,
             )
         }
         _ => false,

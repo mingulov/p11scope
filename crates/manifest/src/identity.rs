@@ -32,6 +32,8 @@ use crate::elf::{
     validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
+use crate::elf_hash::HashWorkBudget;
+#[cfg(feature = "identify")]
 use crate::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
 #[cfg(feature = "identify")]
 use crate::maps::ObjectKey;
@@ -566,10 +568,12 @@ pub fn inspect_file_with_reader_bounded(
             // present hash form (a positive is loader-resolvable,
             // never a blind-table false positive), and no wanted
             // name may sit present-but-uncovered (its miss doubts).
-            let exports_authoritative = exports_proof_within_prefix(&data)
+            // Both halves share one per-open hash-work account.
+            let mut hash_budget = HashWorkBudget::per_open();
+            let exports_authoritative = exports_proof_within_prefix(&data, &mut hash_budget)
                 && !walk.witness_fault
                 && !walk.uncovered
-                && found_exports_resolve_within_prefix(&data, &found);
+                && found_exports_resolve_within_prefix(&data, &found, &mut hash_budget);
             let retained = data.len() as u64;
             let identity = if complete {
                 let sha256 = hex(&digest.expect("a complete read streams its digest"));
@@ -674,6 +678,8 @@ pub fn inspect_scattered_with_reader(
         walk,
         agree,
         resolved,
+        hash_bytes: _,
+        hash_steps: _,
     } = proof;
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());

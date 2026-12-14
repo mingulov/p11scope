@@ -177,8 +177,8 @@ fn ranged_agreement_matches_the_verifier_on_real_files() {
             bytes.get(at..at.checked_add(len)?).map(<[u8]>::to_vec)
         };
         assert_eq!(
-            ranged_dynamic_agreement(&ranged, &read_at),
-            crate::elf::exports_proof_within_prefix(&bytes),
+            ranged_dynamic_agreement(&ranged, &read_at, &mut HashWorkBudget::per_open()),
+            crate::elf::exports_proof_within_prefix(&bytes, &mut HashWorkBudget::per_open()),
             "{path}: agreement parity"
         );
     }

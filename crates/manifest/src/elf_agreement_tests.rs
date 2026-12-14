@@ -69,6 +69,7 @@ fn section_and_dynamic_views_agree_on_matching_tables() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
 }
 
@@ -102,6 +103,7 @@ fn agreement_doubts_every_mismatch_shape() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     // Truncated to one entry while the runtime holds eight.
     assert!(!dynamic_symbol_views_agree(
@@ -115,6 +117,7 @@ fn agreement_doubts_every_mismatch_shape() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     // Starts must match exactly, not merely overlap.
     assert!(!dynamic_symbol_views_agree(
@@ -128,6 +131,7 @@ fn agreement_doubts_every_mismatch_shape() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     // The loader's strings must fit the section strings.
     assert!(!dynamic_symbol_views_agree(
@@ -141,6 +145,7 @@ fn agreement_doubts_every_mismatch_shape() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     // Missing string size, missing terminator, missing hash,
     // wrong stride, and an untranslatable address all doubt.
@@ -190,6 +195,7 @@ fn agreement_doubts_every_mismatch_shape() {
             &dynamic,
             true,
             &read_at,
+            &mut HashWorkBudget::per_open()
         ));
     }
     // A hash entry without its section cannot bound the count.
@@ -204,6 +210,7 @@ fn agreement_doubts_every_mismatch_shape() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
 }
 
@@ -248,6 +255,7 @@ fn agreement_covers_32_bit_layouts_and_gnu_hash() {
         &dynamic,
         false,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     // GNU-hash-only tables agree through the chain walk: three
     // 24-byte symbols fill the 72-byte span exactly (fix4 ruling A:
@@ -281,6 +289,7 @@ fn agreement_covers_32_bit_layouts_and_gnu_hash() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
 }
 
@@ -328,6 +337,7 @@ fn agreement_doubts_a_first_run_only_section_over_multibucket_gnu_hash() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     // Six 24-byte symbols cover the whole runtime extent.
     assert!(dynamic_symbol_views_agree(
@@ -341,6 +351,7 @@ fn agreement_doubts_a_first_run_only_section_over_multibucket_gnu_hash() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
 }
 
@@ -405,14 +416,16 @@ fn agreement_requires_every_present_hash_form_to_fit() {
         spans(72),
         &dynamic,
         true,
-        &read_at
+        &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     assert!(dynamic_symbol_views_agree(
         &loads,
         spans(144),
         &dynamic,
         true,
-        &read_at
+        &read_at,
+        &mut HashWorkBudget::per_open()
     ));
 }
 
@@ -486,18 +499,96 @@ fn resolution_uses_only_the_chosen_agreed_table() {
     assert!(found_names_resolve(
         &views(split, gnu_span),
         &read_at,
-        &["wanted"]
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
     ));
     assert!(!found_names_resolve(
         &views(sysv_span, split),
         &read_at,
-        &["wanted"]
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
     ));
     assert!(!found_names_resolve(
         &views(split, split),
         &read_at,
-        &["wanted"]
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
     ));
+}
+
+#[test]
+fn resolution_parses_once_per_proof_not_per_name() {
+    // Savant F1 (fix4 ruling B): duplicate twins must not multiply
+    // hash I/O — one parse of the chosen table serves every name,
+    // so 64 twins cost exactly the reads of one.
+    use std::cell::Cell;
+    let dynstr = b"\0wanted\0".to_vec();
+    let mut entry = vec![0u8; 24];
+    entry[0..4].copy_from_slice(&1u32.to_le_bytes());
+    entry[4] = 0x12;
+    entry[6..8].copy_from_slice(&1u16.to_le_bytes());
+    entry[8..16].copy_from_slice(&0x1000u64.to_le_bytes());
+    let mut dynsym = vec![0u8; 24];
+    dynsym.extend_from_slice(&entry);
+    let bloom_bit =
+        |hash: u32| (1u64 << (u64::from(hash) & 63)) | (1u64 << (u64::from(hash >> 5) & 63));
+    let mut gnu = vec![0u8; 16];
+    gnu[0..4].copy_from_slice(&1u32.to_le_bytes());
+    gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
+    gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
+    gnu[12..16].copy_from_slice(&5u32.to_le_bytes());
+    gnu.extend_from_slice(&bloom_bit(gnu_hash(b"wanted")).to_le_bytes());
+    gnu.extend_from_slice(&1u32.to_le_bytes());
+    gnu.extend_from_slice(&((gnu_hash(b"wanted") & !1) | 1).to_le_bytes());
+    let calls = Cell::new(0u64);
+    let read_at = |off: u64, len: usize| {
+        calls.set(calls.get() + 1);
+        gnu.as_slice()
+            .get(off as usize..off as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let dynamic = dyn64(&[
+        (elf::DT_SYMTAB, 0x401_000),
+        (elf::DT_STRTAB, 0x402_000),
+        (elf::DT_STRSZ, dynstr.len() as u64),
+        (elf::DT_SYMENT, 24),
+        (elf::DT_GNU_HASH, 0x400_000),
+        (0, 0),
+    ]);
+    let views = SymbolViews {
+        loads: &loads,
+        spans: SymbolViewSpans {
+            dynsym: (0x1000, dynsym.len() as u64),
+            strtab: (0x2000, dynstr.len() as u64),
+            hash: None,
+            gnu_hash: Some((0, gnu.len() as u64)),
+        },
+        dynamic: dynamic.as_slice(),
+        class64: true,
+        dynsym: dynsym.as_slice(),
+        dynstr: dynstr.as_slice(),
+    };
+    assert!(found_names_resolve(
+        &views,
+        &read_at,
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
+    ));
+    let once = calls.get();
+    assert!(once > 0, "the single-name proof reads the table");
+    calls.set(0);
+    assert!(found_names_resolve(
+        &views,
+        &read_at,
+        &["wanted"; 64],
+        &mut HashWorkBudget::per_open()
+    ));
+    assert_eq!(
+        calls.get(),
+        once,
+        "64 twins cost the reads of one name, not 64 lookups"
+    );
 }
 
 #[test]
@@ -530,7 +621,12 @@ fn unterminated_dynamic_arrays_prove_nothing() {
         dynstr: dynstr.as_slice(),
     };
     let read_at = |_: u64, _: usize| None;
-    assert!(!found_names_resolve(&views, &read_at, &["x"]));
+    assert!(!found_names_resolve(
+        &views,
+        &read_at,
+        &["x"],
+        &mut HashWorkBudget::per_open()
+    ));
     assert!(!dynamic_symbol_views_agree(
         &loads,
         SymbolViewSpans {
@@ -542,6 +638,7 @@ fn unterminated_dynamic_arrays_prove_nothing() {
         &dynamic,
         true,
         &read_at,
+        &mut HashWorkBudget::per_open()
     ));
 }
 
@@ -593,7 +690,8 @@ fn string_sizes_past_the_section_span_doubt() {
         spans(),
         &dynamic,
         true,
-        &read_at
+        &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     let views = SymbolViews {
         loads: &loads,
@@ -603,7 +701,12 @@ fn string_sizes_past_the_section_span_doubt() {
         dynsym: dynsym.as_slice(),
         dynstr: dynstr.as_slice(),
     };
-    assert!(!found_names_resolve(&views, &read_at, &["wanted"]));
+    assert!(!found_names_resolve(
+        &views,
+        &read_at,
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
+    ));
     // Control: the same fixture with the size inside the span
     // agrees and resolves, so only the size trips the doubts.
     let fitting = dyn64(&[
@@ -619,13 +722,19 @@ fn string_sizes_past_the_section_span_doubt() {
         spans(),
         &fitting,
         true,
-        &read_at
+        &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     let views = SymbolViews {
         dynamic: fitting.as_slice(),
         ..views
     };
-    assert!(found_names_resolve(&views, &read_at, &["wanted"]));
+    assert!(found_names_resolve(
+        &views,
+        &read_at,
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
+    ));
 }
 
 #[test]
@@ -669,13 +778,15 @@ fn agreement_requires_the_dynsym_count_to_match_the_table() {
         spans(96),
         &dynamic,
         true,
-        &read_at
+        &read_at,
+        &mut HashWorkBudget::per_open()
     ));
     assert!(dynamic_symbol_views_agree(
         &loads,
         spans(72),
         &dynamic,
         true,
-        &read_at
+        &read_at,
+        &mut HashWorkBudget::per_open()
     ));
 }

@@ -32,6 +32,29 @@ fn tmpdir(name: &str) -> PathBuf {
     d
 }
 
+/// A real linker-built provider exporting the wanted getter, with
+/// both hash tables: the raw-scan fast path proves it from ranged
+/// reads.
+fn gcc_provider(dir: &Path) -> PathBuf {
+    let c = dir.join("provider.c");
+    let so = dir.join("provider.so");
+    std::fs::write(
+        &c,
+        "void *C_GetFunctionList(void) { return 0; }\nint other_symbol = 1;\n",
+    )
+    .unwrap();
+    let ok = Command::new("gcc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(&c)
+        .args(["-Wl,--hash-style=both"])
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "gcc failed for the rawscan provider");
+    so
+}
+
 fn put16(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
 }
@@ -838,4 +861,31 @@ fn fifo_facts_refuse_without_reading() {
     read_export_facts(&file, WANTED).unwrap_err();
     needed_libraries(&file).unwrap_err();
     read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap_err();
+}
+
+/// Savant F3 (fix4 ruling B): the raw-scan fast path runs the full
+/// hash proof through the caller's reader, so its charge must carry
+/// the hash I/O — resolving a wanted name costs more bytes and more
+/// work units than the metadata-only query over the same file.
+#[test]
+fn rawscan_fast_path_charges_hash_proof_io() {
+    let d = tmpdir("rawscan-hash-charge");
+    let path = gcc_provider(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let meta = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let named = read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap();
+    assert_eq!(named.exports.len(), 1, "the getter resolves");
+    assert!(
+        named.structural_bytes > meta.structural_bytes,
+        "the named query charges the hash bytes it moved: {} vs {}",
+        named.structural_bytes,
+        meta.structural_bytes
+    );
+    assert!(
+        named.work_units > meta.work_units,
+        "the named query charges the hash steps it walked: {} vs {}",
+        named.work_units,
+        meta.work_units
+    );
 }

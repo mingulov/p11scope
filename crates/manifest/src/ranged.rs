@@ -21,6 +21,7 @@ use crate::elf::{
     ElfAbi, ElfHeaderLayout, MAX_INTERPRETER_BYTES, elf_header_layout, section_table_range,
     section0_location, table_bounds_from_header,
 };
+use crate::elf_hash::HashWorkBudget;
 use crate::io_capped::loop_read_capped_at;
 use object::elf;
 use std::os::unix::fs::MetadataExt as _;
@@ -754,11 +755,12 @@ pub(crate) fn ranged_complete_for_raw_scan(ranged: &RangedElf) -> bool {
 /// Fetch plus agreement in one call: the ranges, with whether the
 /// section and dynamic-segment views agree. The agreement's hash
 /// reads run through the same `reader` at their exact bounded sizes
-/// (headers, bucket/chain arrays, one chain word at a time), looped
-/// over short reads, interrupts retried, any failure doubting. The
-/// pin closes after the agreement reads: they are proof input, so a
-/// move under them refuses as torn instead of mixing the fetched
-/// tables with another generation's hashes.
+/// (headers, bucket/chain arrays, 4 KiB chain chunks), looped over
+/// short reads, interrupts retried, any failure doubting, every
+/// step spent from a per-open [`HashWorkBudget`]. The pin closes
+/// after the agreement reads: they are proof input, so a move under
+/// them refuses as torn instead of mixing the fetched tables with
+/// another generation's hashes.
 pub(crate) fn fetch_ranged_elf_with_agreement(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
@@ -774,21 +776,24 @@ pub(crate) fn fetch_ranged_elf_with_agreement(
     let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
         agreement_probe_at(file, offset, len, &reader)
     };
-    let agree = ranged_dynamic_agreement(&ranged, &read_at);
+    let agree = ranged_dynamic_agreement(&ranged, &read_at, &mut HashWorkBudget::per_open());
     let _ = pin.check(file)?;
     Ok((ranged, agree))
 }
 
 /// One bracketed ranged export proof: the fetched ranges, the
 /// export walk over them, whether the section and dynamic-segment
-/// views agree, and whether every found name resolves through a
-/// present hash form.
+/// views agree, whether every found name resolves through a present
+/// hash form, and the hash work the proof spent (bytes moved and
+/// chain steps walked, for the caller's pass-budget charge).
 #[derive(Debug)]
 pub(crate) struct RangedProof {
     pub ranged: RangedElf,
     pub walk: crate::elf::ExportWalk,
     pub agree: bool,
     pub resolved: bool,
+    pub hash_bytes: u64,
+    pub hash_steps: u64,
 }
 
 /// Fetch plus the full export proof in one bracket: the ranges, the
@@ -796,8 +801,11 @@ pub(crate) struct RangedProof {
 /// resolution. The walk is pure over the fetched bytes; the
 /// agreement and resolution reads run through the same `reader`
 /// before the pin closes, so every read the proof uses sits inside
-/// the bracket. With no names wanted the walk is empty and
-/// resolution holds vacuously, exactly like the inspection API.
+/// the bracket. Both halves share one per-open [`HashWorkBudget`]:
+/// resolution is skipped outright when agreement already failed, so
+/// a doubted extent pays no second parse. With no names wanted the
+/// walk is empty and resolution holds vacuously, exactly like the
+/// inspection API.
 pub(crate) fn fetch_ranged_elf_with_proof(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
@@ -819,15 +827,22 @@ pub(crate) fn fetch_ranged_elf_with_proof(
     let read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
         agreement_probe_at(file, offset, len, &reader)
     };
-    let agree = ranged_dynamic_agreement(&ranged, &read_at);
+    let mut budget = HashWorkBudget::per_open();
+    let agree = ranged_dynamic_agreement(&ranged, &read_at, &mut budget);
     let names: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-    let resolved = ranged_found_exports_resolve(&ranged, &read_at, &names);
+    // An empty find holds vacuously (no spend); otherwise a failed
+    // agreement skips resolution outright — the extent doubt already
+    // decides, so no second parse pays.
+    let resolved = names.is_empty()
+        || (agree && ranged_found_exports_resolve(&ranged, &read_at, &names, &mut budget));
     let _ = pin.check(file)?;
     Ok(RangedProof {
         ranged,
         walk,
         agree,
         resolved,
+        hash_bytes: budget.bytes_moved(),
+        hash_steps: budget.steps_spent(),
     })
 }
 

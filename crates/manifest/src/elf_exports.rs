@@ -12,6 +12,7 @@ use crate::elf::{
     MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EH_FRAME_HDR_FDE_ENTRIES, MAX_EXPORT_DUPLICATES_PER_NAME,
     MAX_FUNCTION_STARTS, exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
+use crate::elf_hash::HashWorkBudget;
 use crate::elf_snapshot::{classified_validated_object, executable_file_offset, file_offset};
 use crate::ranged::{
     RangedProof, fetch_ranged_elf_with_agreement, fetch_ranged_elf_with_proof,
@@ -447,14 +448,15 @@ fn export_facts_from_bytes(
                 .to_string(),
         );
     }
-    if !exports_proof_within_prefix(data) {
+    let mut hash_budget = HashWorkBudget::per_open();
+    if !exports_proof_within_prefix(data, &mut hash_budget) {
         return Err(
             "export facts unproven: the section and dynamic-segment views disagree; exports are unproven"
                 .to_string(),
         );
     }
     let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-    if !found_exports_resolve_within_prefix(data, &found) {
+    if !found_exports_resolve_within_prefix(data, &found, &mut hash_budget) {
         return Err(
             "export facts unproven: a found export is not loader-resolvable through any present hash form; exports are unproven"
                 .to_string(),
@@ -527,6 +529,8 @@ fn export_facts_scattered(
         walk,
         agree,
         resolved,
+        hash_bytes: _,
+        hash_steps: _,
     } = fetch_ranged_elf_with_proof(
         file,
         |file, bytes, offset| {
@@ -627,7 +631,14 @@ pub fn exports_matching_bounded(
     let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
     let walk = snapshot.exports_matching_walked(wanted)?;
     let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-    let resolved = found_exports_resolve_within_prefix(&snapshot.data, &found);
+    // A second capped proof-call beside the snapshot's own agreement
+    // above: the two cannot share one account across the snapshot
+    // boundary, so each spends from its own per-open allowance.
+    let resolved = found_exports_resolve_within_prefix(
+        &snapshot.data,
+        &found,
+        &mut HashWorkBudget::per_open(),
+    );
     Ok((
         walk.exports,
         authoritative && !walk.witness_fault && !walk.uncovered && resolved,

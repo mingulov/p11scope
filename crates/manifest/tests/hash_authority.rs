@@ -1191,3 +1191,193 @@ fn sysv_broken_gnu_intact_stays_authoritative() {
         "the intact chosen (GNU) table carries the proof alone"
     );
 }
+
+/// Test-local GNU `dl_new_hash` for fixture blooms.
+fn gnu_hash(name: &[u8]) -> u32 {
+    let mut hash = 5381u32;
+    for byte in name {
+        hash = hash.wrapping_mul(33).wrapping_add(u32::from(*byte));
+    }
+    hash
+}
+
+fn put16(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put32(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// A synthesized sparse object with a hostile GNU chain: one headed
+/// bucket into a run of `2^20 + 64` zero words (a sparse tail, so
+/// the disk cost stays ~0). No loader oracle runs on it — the chain
+/// is loader-hostile by design; only the manifest proof reads it,
+/// through positioned reads. Modeled on the scattered synth.
+fn write_gnu_zero_chain(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::FileExt as _;
+    const VBASE: u64 = 0x400_000;
+    const CODE_OFF: u64 = 0x1000;
+    const DYN_OFF: u64 = 0x2000;
+    const DYN_LEN: u64 = 96;
+    const SH_OFF: u64 = 0x2100;
+    const SYM_OFF: u64 = 0x2200;
+    const STR_OFF: u64 = 0x2300;
+    const GNU_OFF: u64 = 0x2400;
+    const CHAIN_WORDS: u64 = (1 << 20) + 64;
+    const GNU_LEN: u64 = 16 + 8 + 4 + CHAIN_WORDS * 4;
+    let va = |off: u64| VBASE + off;
+    let file_len = GNU_OFF + GNU_LEN;
+    let mut head = vec![0u8; 64 + 4 * 56];
+    head[..8].copy_from_slice(b"\x7fELF\x02\x01\x01\x00");
+    put16(&mut head, 16, 3); // ET_DYN
+    put16(&mut head, 18, 62); // x86-64
+    put32(&mut head, 20, 1);
+    put64(&mut head, 32, 64); // phoff
+    put64(&mut head, 40, SH_OFF);
+    put16(&mut head, 52, 64); // ehsize
+    put16(&mut head, 54, 56); // phentsize
+    put16(&mut head, 56, 4); // phnum
+    put16(&mut head, 58, 64); // shentsize
+    put16(&mut head, 60, 5); // shnum
+    put32(&mut head, 64, 1); // PT_LOAD R+E: headers and code
+    put32(&mut head, 68, 5);
+    put64(&mut head, 72, 0);
+    put64(&mut head, 80, VBASE);
+    put64(&mut head, 88, VBASE);
+    put64(&mut head, 96, 0x2000);
+    put64(&mut head, 104, 0x2000);
+    put64(&mut head, 112, 0x1000);
+    put32(&mut head, 120, 1); // PT_LOAD RW: tables and chain
+    put32(&mut head, 124, 6);
+    put64(&mut head, 128, DYN_OFF);
+    put64(&mut head, 136, va(DYN_OFF));
+    put64(&mut head, 144, va(DYN_OFF));
+    put64(&mut head, 152, file_len - DYN_OFF);
+    put64(&mut head, 160, file_len - DYN_OFF);
+    put64(&mut head, 168, 0x1000);
+    put32(&mut head, 176, 2); // PT_DYNAMIC
+    put32(&mut head, 180, 6);
+    put64(&mut head, 184, DYN_OFF);
+    put64(&mut head, 192, va(DYN_OFF));
+    put64(&mut head, 200, va(DYN_OFF));
+    put64(&mut head, 208, DYN_LEN);
+    put64(&mut head, 216, DYN_LEN);
+    put64(&mut head, 224, 8);
+    put32(&mut head, 232, 0x6474_e551); // PT_GNU_STACK
+    put32(&mut head, 236, 6);
+    put64(&mut head, 280, 0x10);
+    let strtab = b"\0C_GetFunctionList\0".to_vec();
+    let mut sections = vec![0u8; 5 * 64];
+    let section =
+        |sections: &mut [u8], index: usize, stype: u32, off: u64, size: u64, link: u32| {
+            let at = index * 64;
+            put32(sections, at + 4, stype);
+            put64(sections, at + 16, va(off));
+            put64(sections, at + 24, off);
+            put64(sections, at + 32, size);
+            put32(sections, at + 40, link);
+        };
+    section(&mut sections, 1, 11, SYM_OFF, 48, 2); // DYNSYM
+    put32(&mut sections, 64 + 44, 1); // one local (the null symbol)
+    put64(&mut sections, 64 + 56, 24); // entsize
+    section(&mut sections, 2, 3, STR_OFF, strtab.len() as u64, 0); // STRTAB
+    section(&mut sections, 3, 0x6fff_fff6, GNU_OFF, GNU_LEN, 1); // GNU_HASH
+    section(&mut sections, 4, 6, DYN_OFF, DYN_LEN, 2); // DYNAMIC
+    put64(&mut sections, 4 * 64 + 56, 16);
+    let mut dynamic_bytes = vec![0u8; DYN_LEN as usize];
+    let mut entry = |at: usize, tag: i64, value: u64| {
+        dynamic_bytes[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+        dynamic_bytes[at + 8..at + 16].copy_from_slice(&value.to_le_bytes());
+    };
+    entry(0, 6, va(SYM_OFF)); // DT_SYMTAB
+    entry(16, 5, va(STR_OFF)); // DT_STRTAB
+    entry(32, 10, strtab.len() as u64); // DT_STRSZ
+    entry(48, 0x6fff_fef5, va(GNU_OFF)); // DT_GNU_HASH
+    entry(64, 11, 24); // DT_SYMENT
+    entry(80, 0, 0); // DT_NULL
+    let mut dynsym = vec![0u8; 48];
+    dynsym[24..28].copy_from_slice(&1u32.to_le_bytes());
+    dynsym[28] = 0x12;
+    dynsym[30..32].copy_from_slice(&1u16.to_le_bytes());
+    dynsym[32..40].copy_from_slice(&va(CODE_OFF).to_le_bytes());
+    dynsym[40..48].copy_from_slice(&1u64.to_le_bytes());
+    // GNU hash: one bucket heading symbol 1, the wanted name's bloom
+    // bits set (the walk must reach the chain, not bloom-reject),
+    // then the zero run — a sparse tail, never written.
+    let hash = gnu_hash(b"C_GetFunctionList");
+    let bloom = (1u64 << (u64::from(hash) & 63)) | (1u64 << (u64::from(hash >> 5) & 63));
+    let mut gnu_head = vec![0u8; 28];
+    put32(&mut gnu_head, 0, 1); // nbuckets
+    put32(&mut gnu_head, 4, 1); // symoffset
+    put32(&mut gnu_head, 8, 1); // bloom_size
+    put32(&mut gnu_head, 12, 5); // shift
+    gnu_head[16..24].copy_from_slice(&bloom.to_le_bytes());
+    put32(&mut gnu_head, 24, 1); // bucket heads symbol 1
+    let path = dir.join("decoy-zero-chain.so");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(file_len).unwrap();
+    file.write_at(&head, 0).unwrap();
+    file.write_at(&[0xC3], CODE_OFF).unwrap();
+    file.write_at(&dynamic_bytes, DYN_OFF).unwrap();
+    file.write_at(&sections, SH_OFF).unwrap();
+    file.write_at(&dynsym, SYM_OFF).unwrap();
+    file.write_at(&strtab, STR_OFF).unwrap();
+    file.write_at(&gnu_head, GNU_OFF).unwrap();
+    path
+}
+
+/// Devin 1 / savant F1 (fix4 ruling B): a hostile GNU chain (a headed
+/// run of zeros past the chain-symbol cap) must not cost one
+/// positioned read per word. The scattered proof batches chain reads
+/// into chunks, finishes inside the per-open work budget, and yields
+/// UNPROVEN — never a stall, never an authoritative answer.
+#[test]
+fn gnu_zero_chain_sparse_scattered_proof_is_batched_and_unproven() {
+    use std::cell::Cell;
+    use std::os::unix::fs::FileExt as _;
+    let d = tmp("elf-hash-zero-chain");
+    let path = write_gnu_zero_chain(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let calls = Cell::new(0u64);
+    let four_byte = Cell::new(0u64);
+    let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+        calls.set(calls.get() + 1);
+        if bytes.len() == 4 {
+            four_byte.set(four_byte.get() + 1);
+        }
+        file.read_at(bytes, offset)
+    };
+    let bounded =
+        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
+            .unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "the section walk still finds the name"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the over-long chain exhausts the per-open budget: UNPROVEN"
+    );
+    // Batched into 4 KiB chunks the proof needs exactly 1032
+    // reads: the fetch, one header-plus-buckets parse, and 1024
+    // chunk reads for the 2^20-step count walk; resolution is
+    // skipped once the extent is unproven. Word-at-a-time costs
+    // 2,097,163; resolving past the failed agreement costs 3 more
+    // reads (a second parse plus the bloom probe). The bound pins
+    // both the batching and the skip.
+    assert!(
+        calls.get() <= 1033,
+        "the chain walk is batched: {} calls ({} 4-byte)",
+        calls.get(),
+        four_byte.get()
+    );
+}

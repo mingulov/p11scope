@@ -1754,7 +1754,9 @@ banks grow with
 the host possible-CPU count and refuse with `counter-memory-limit`
 past the per-capture kernel-map memory cap on hosts with many CPUs.
 Counter banks share one 65,536-entry return-value pool, and
-saturation is reported in the collection health. One bank's unreadable cell
+saturation is reported in the collection health. A lost call start, return,
+or RV insert counts per call under its named cause while counter reads stay
+fresh, and the endpoint shows that call as in flight. One bank's unreadable cell
 gaps only its slots with a `bank_gaps` count, and a health or kernel read
 failure degrades the evidence with a named flag. A gap read publishes the
 last good values (stale) until the next exact read telescopes, except the

@@ -27,15 +27,29 @@ splitting and hex/decimal parses are NOT conversions and are outside
 this universe by design (see CALLERS.md "Boundary"); the file/parser
 inventories own them.
 `libc` conversions are resolved through the file's own imports, not
-by spelling alone: single, grouped, nested and multi-line `use`
-trees, item and module renames, and globs are expanded per file, so
-bare `major(`/`minor(`/`makedev(` calls and module-alias-qualified
-calls are records under their own kinds. Bindings are file-wide
-(deliberate over-approximation: a fn-local import applies to the
-whole file, so a spurious record forces a human-vetted row rather
-than a miss). Any `libc`-rooted import the parser cannot fully
-resolve — and any other `X::major|minor|makedev` qualified call —
-is a typed refusal/record for review, never a silent skip.
+by spelling alone, and unknown shapes are records or refusals,
+never silent: single, grouped, nested and multi-line `use` trees,
+item and module renames, and globs are expanded per file, so bare
+`major(`/`minor(`/`makedev(` calls and module-alias-qualified
+calls are records under their own kinds; any other qualified
+`X::major|minor|makedev` occurrence (call or value use) is suspect
+for review; a bare call with no binding is suspect unless the file
+defines that name (positive local proof); a bound local in value
+position records (the conversion escapes as a value); and every
+import binding a conversion name records on its own line (the
+backstop: the import may feed a re-export or a value use no call
+shape names). Canonical `libc::name` paths match as token
+sequences (whitespace/comments around `::` are insignificant, and a
+`::` break across one line break still resolves). Bindings are
+file-wide and shadowing is not modeled (deliberate
+over-approximation: a fn-local import applies to the whole file
+and a rebinding still records, so a spurious record forces a
+human-vetted row rather than a miss). Any `libc`-rooted import the
+parser cannot fully resolve — and any unparseable import
+mentioning a conversion name — is a typed refusal, never a silent
+skip. Documented residuals: macro-generated conversions, glob
+imports from unknown targets, and callee shapes broken across more
+than one line break.
 
 Row grammar:
   site rows (6 cells, under `## Site inventory`):
@@ -88,9 +102,14 @@ PATTERNS = [
     ("to_kdev", re.compile(r"\bto_kdev\b")),
     ("kernel_dev", re.compile(r"\bkernel_dev\b")),
     ("stat_dev_pair", re.compile(r"\bstat_dev_pair\b")),
-    ("libc-major", re.compile(r"\blibc::major\b")),
-    ("libc-minor", re.compile(r"\blibc::minor\b")),
-    ("libc-makedev", re.compile(r"\blibc::makedev\b")),
+    # Canonical libc paths match as token sequences: Rust paths are
+    # token streams, so whitespace (or a blanked comment, which is
+    # spaces by match time) around `::` is insignificant. A literal
+    # `libc::name` match would miss `libc:: major` while the dynamic
+    # matcher discarded it as statically owned: a silent hole.
+    ("libc-major", re.compile(r"\blibc\s*::\s*major\b")),
+    ("libc-minor", re.compile(r"\blibc\s*::\s*minor\b")),
+    ("libc-makedev", re.compile(r"\blibc\s*::\s*makedev\b")),
     ("kdev-decode-arith", re.compile(r">>\s*20\)\s*&\s*0xfff\b")),
     # Same-line encode: `(pair << 20) | minor`. The pipe must follow
     # the paren directly: a bare `|` test would catch closure pipes
@@ -105,10 +124,14 @@ ENCODE_CONT_WORDS = re.compile(r"\bmajor\b|\bminor\b")
 LIBC_CONVERSIONS = ("major", "minor", "makedev")
 PATTERN_LABELS = {label for label, _ in PATTERNS}
 # Dynamic per-file libc kinds (import-resolved spellings): bare calls
-# through an import, calls through a tracked module alias, and any
-# other qualified `X::major|minor|makedev` call (vetted per row).
+# through an import, calls through a tracked module alias, any other
+# qualified `X::major|minor|makedev` occurrence (call or value use,
+# vetted per row), imports binding a conversion name (the backstop:
+# a conversion imported here may be re-exported or passed as a
+# value where no call shape is visible), and value uses of a bound
+# local (taking the conversion as a value, not calling it).
 DYNAMIC_LIBC_KINDS = frozenset(
-    [f"{form}-{name}" for form in ("bare", "alias") for name in LIBC_CONVERSIONS]
+    [f"{form}-{name}" for form in ("bare", "alias", "import", "value") for name in LIBC_CONVERSIONS]
     + [f"suspect-{name}" for name in LIBC_CONVERSIONS]
 )
 CALL_KIND_LABELS = PATTERN_LABELS | DYNAMIC_LIBC_KINDS
@@ -573,33 +596,59 @@ def _mentions_libc(text):
     return re.search(r"\blibc\b", text) is not None
 
 
+def _mentions_conversion(text):
+    return re.search(r"\b(?:major|minor|makedev)\b", text) is not None
+
+
 def resolve_libc_imports(blanked_text):
-    """(bindings, module_aliases, libc_shadowed, refusals, spans) for one file.
+    """(bindings, module_aliases, libc_shadowed, refusals, spans, import_records).
 
     bindings: local item name -> canonical conversion name for
     `major`/`minor`/`makedev` imported from `libc` (single, grouped,
     nested, multi-line; renames; globs under `libc` bind all three).
     module_aliases: local names bound to the `libc` module itself
     (`use libc as c`, `use libc::{self as c}`, `extern crate libc as
-    c`). refusals: [(line, text)] for `libc`-rooted trees that do
-    not fully parse, and for any rebinding of the local name `libc`
+    c`). refusals: [(line, flavor, text)] for `libc`-rooted trees
+    that do not fully parse, for unparseable trees mentioning a
+    conversion name, and for any rebinding of the local name `libc`
     itself (that would silently reroute the canonical spelling).
+    refusals entries are (line, flavor, text) with flavor
+    `unresolved libc import` or `unresolved conversion import`.
+    import_records: [(line, kind)] with one record per conversion
+    name bound by an import item, on the item's first line. A
+    conversion imported here may be re-exported (`pub use
+    libc::major as decode_major`) or passed as a value (`let f =
+    major`) where no call shape names it, so the import itself is a
+    backstop record, never silent: `import-<name>` for libc-rooted
+    targets, `suspect-<name>` for module-relative or
+    unknown/external targets (either may re-export libc and the
+    file alone cannot disprove it). If the file rebinds `libc`
+    anywhere, libc-rooted imports route to `suspect-<name>` too:
+    resolution order is unknowable lexically, so the conservative
+    union wins.
     File-wide union by design (see the module docstring): a fn-local
     import applies to the whole file, over-approximating toward a
     human-vetted row rather than a miss. Module-relative imports
-    (`self`/`super`/`crate`) of a target name bind conservatively:
-    they may re-export libc and the file alone cannot disprove it.
+    (`self`/`super`/`crate`) of a target name bind conservatively
+    for the same reason. Glob imports from unknown targets bind
+    nothing and record nothing: flagging every `use outer::*` would
+    drown the inventory (documented residual, like macro-generated
+    calls).
     """
     bindings = {}
     module_aliases = set()
     refusals = []
     shadowed = False
     spans = []
+    raw_imports = []  # (line, conversion, libc_rooted)
 
-    def note_refusal(offset, text):
+    def note_refusal(offset, text, flavor="unresolved libc import"):
         line = blanked_text.count("\n", 0, offset) + 1
         first = text.split("\n", 1)[0].strip()[:120]
-        refusals.append((line, first))
+        refusals.append((line, flavor, first))
+
+    def note_conversion_refusal(offset, text):
+        note_refusal(offset, text, flavor="unresolved conversion import")
 
     def bind_item(full, local):
         if full[0] == "libc" and full[-1] in LIBC_CONVERSIONS:
@@ -607,24 +656,40 @@ def resolve_libc_imports(blanked_text):
         elif full[0] in ("self", "super", "crate") and full[-1] in LIBC_CONVERSIONS:
             bindings.setdefault(local, full[-1])
 
+    def note_import(line, full, local):
+        if full[-1] in LIBC_CONVERSIONS:
+            conversion = full[-1]
+        elif local in LIBC_CONVERSIONS:
+            conversion = local
+        else:
+            return
+        raw_imports.append((line, conversion, full[0] == "libc"))
+
     for match in USE_RE.finditer(blanked_text):
         if re.match(r"\s*<", blanked_text[match.end() :]):
             continue  # precise-capture binder (`impl Trait + use<'a>`).
         item = _collect_item(blanked_text, match.start())
         if item is None:
-            if _mentions_libc(blanked_text[match.start() :].split("\n", 1)[0]):
+            first_line = blanked_text[match.start() :].split("\n", 1)[0]
+            if _mentions_libc(first_line):
                 note_refusal(match.start(), blanked_text[match.start() :])
+            elif _mentions_conversion(first_line):
+                note_conversion_refusal(match.start(), blanked_text[match.start() :])
             continue
         spans.append((match.start(), match.start() + len(item)))
+        line = blanked_text.count("\n", 0, match.start()) + 1
         tree = item[len("use") :]
         try:
             items, modules, globs = _expand_use_tree(_tokenize_use_tree(tree))
         except _UseParseError:
             if _mentions_libc(tree):
                 note_refusal(match.start(), item)
+            elif _mentions_conversion(tree):
+                note_conversion_refusal(match.start(), item)
             continue
         for full, local in items:
             bind_item(full, local)
+            note_import(line, full, local)
             if full == ("libc",) and local != "libc":
                 # `use libc as c`: the whole module renamed.
                 module_aliases.add(local)
@@ -641,12 +706,16 @@ def resolve_libc_imports(blanked_text):
             if base and base[0] == "libc":
                 for name in LIBC_CONVERSIONS:
                     bindings.setdefault(name, name)
+                    raw_imports.append((line, name, True))
 
     for match in EXTERN_CRATE_RE.finditer(blanked_text):
         item = _collect_item(blanked_text, match.start())
         if item is None:
-            if _mentions_libc(blanked_text[match.start() :]):
-                note_refusal(match.start(), blanked_text[match.start() :])
+            rest = blanked_text[match.start() :]
+            if _mentions_libc(rest):
+                note_refusal(match.start(), rest)
+            elif _mentions_conversion(rest):
+                note_conversion_refusal(match.start(), rest)
             continue
         spans.append((match.start(), match.start() + len(item)))
         parsed = re.match(
@@ -657,63 +726,149 @@ def resolve_libc_imports(blanked_text):
         if parsed is None:
             if _mentions_libc(item):
                 note_refusal(match.start(), item)
+            elif _mentions_conversion(item):
+                note_conversion_refusal(match.start(), item)
             continue
+        line = blanked_text.count("\n", 0, match.start()) + 1
         if parsed.group(1) == "libc":
             if parsed.group(2) and parsed.group(2) != "libc":
                 module_aliases.add(parsed.group(2))
         elif (parsed.group(2) or "") == "libc":
             shadowed = True
             note_refusal(match.start(), item + "  // local `libc` rebound")
+        renamed = parsed.group(2)
+        if renamed in LIBC_CONVERSIONS:
+            raw_imports.append((line, renamed, parsed.group(1) == "libc"))
 
-    return bindings, module_aliases, shadowed, refusals, spans
+    import_records = [
+        (line, f"import-{conversion}" if libc_rooted and not shadowed else f"suspect-{conversion}")
+        for line, conversion, libc_rooted in raw_imports
+    ]
+    return bindings, module_aliases, shadowed, refusals, spans, import_records
 
 
-# No leading-boundary guard here on purpose: every mid-identifier match
-# is bare-shaped (no `::` walk-back) and therefore skipped downstream,
-# while the bare-call rule carries its own boundary. A guard here
-# would be unkillable.
-# No leading-boundary guard here on purpose: every mid-identifier match
-# is bare-shaped (no `::` walk-back) and therefore skipped downstream,
-# while the bare-call rule carries its own boundary. A guard here
-# would be unkillable.
+# No leading-boundary guard here on purpose: mid-identifier matches
+# (`xmajor(`) reach routing with their offset, where the boundary
+# check lives next to the method/definition checks (one place,
+# pinned by the lookalike tests). A guard here would be unkillable.
 CALL_NAME_RE = re.compile(r"(major|minor|makedev)\s*\(")
 FN_DEF_SUFFIX_RE = re.compile(r"\bfn\s+$")
+# Qualified occurrences, call or value use: `X :: name` with any
+# same-line whitespace (comments are blanked to spaces by match
+# time). Rooted `::name` needs the lookbehind (no word char or colon
+# before the `::`) and must not be a call (calls route through the
+# cross-line-aware call shapes, which know the previous line).
+QUALIFIED_NAME_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*::\s*(major|minor|makedev)\b")
+ROOTED_NAME_RE = re.compile(r"(?<![\w:])::\s*(major|minor|makedev)\b(?!\s*\()")
+# Parenthesized callees `(name)(`, any single-line paren nesting and
+# spacing: matched on the whitespace-stripped line. The open paren
+# immediately before the name is its own boundary (`(xmajor)(`
+# cannot match). A qualified callee (`(X::name)(`) never matches
+# here; the qualified occurrence inside routes it.
+PAREN_CALL_RE = re.compile(r"\((major|minor|makedev)\)+\(")
+CONVERSION_NAME_RE = re.compile(r"\b(major|minor|makedev)\b")
+PAREN_CALLEE_AFTER_RE = re.compile(r"\s*\)+\s*\(")
+# A conversion name at end of line is a call shape iff the next
+# line opens a paren (`name` newline `(args)`); otherwise it is a
+# value occurrence (owned by the value scan for bound locals).
+EOL_NAME_RE = re.compile(r"\b(major|minor|makedev)\s*$")
+IDENT_TAIL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)$")
+FN_NAME_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 
 
-def _call_occurrences(blank):
-    """`(name, qualifier, rooted)` per conversion call shape on one
-    blanked line. qualifier is the `X` of `X::name(` (walked back
-    over spaces), else the empty string; `rooted` marks `::name(`
-    with no qualifier (crate-root path). No method/definition
-    filtering here: bare-shaped yields are skipped downstream (the
-    bare rule carries its own boundary and definition check), so any
-    filter here would be unkillable.
+def _prev_line(matchable, idx):
+    """The previous matchable line's rstripped text, or "" on line 1."""
+    if idx < 2:
+        return ""
+    return matchable[idx - 2].rstrip()
+
+
+def _tail_ident(text):
+    """The identifier ending `text`, or None."""
+    match = IDENT_TAIL_RE.search(text)
+    return match.group(1) if match else None
+
+
+def _call_shapes(matchable, idx, extra_names):
+    """`(name, start, paren)` per conversion call shape on line `idx`.
+
+    Same-line `X::name(` shapes are EXCLUDED (the qualified loop owns
+    them), except rooted-in-parens ones (`(::name(`), which the
+    qualified loop cannot see for lack of an ident; a head that is
+    bare `::` is a cross-line path or a rooted call and IS yielded
+    for qualifier routing downstream. `extra_names` are renamed
+    bound locals (`use libc::major as m`): their bare, paren and
+    end-of-line call shapes yield too, while any qualified one is
+    skipped outright (a qualified renamed local names a different
+    path, never the import). `start` is the name offset in the
+    blanked line, None for parenthesized callees (never a method or
+    definition). No method/definition/boundary filtering here:
+    routing owns every filter in one place, so any filter here would
+    be unkillable.
     """
+    blank = matchable[idx - 1]
     found = []
     for match in CALL_NAME_RE.finditer(blank):
-        name = match.group(1)
-        before = blank[: match.start(1)]
-        qualifier, rooted = "", False
-        tail = before.rstrip()
-        if tail.endswith("::"):
-            head = tail[:-2].rstrip()
-            ident = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", head)
-            if ident is None:
-                rooted = True
-            else:
-                qualifier = ident.group(1)
-        found.append((name, qualifier, rooted))
+        tail = blank[: match.start(1)].rstrip()
+        if tail.endswith("::") and tail != "::" and _tail_ident(tail[:-2].rstrip()) is not None:
+            continue  # same-line qualified; the qualified loop owns it
+        found.append((match.group(1), match.start(1), False))
+    for local in extra_names:
+        for match in re.finditer(rf"{re.escape(local)}\s*\(", blank):
+            tail = blank[: match.start()].rstrip()
+            if tail.endswith("::"):
+                continue  # qualified renamed: a different path, out of universe
+            found.append((local, match.start(), False))
+    nospace = re.sub(r"\s+", "", blank)
+    for match in PAREN_CALL_RE.finditer(nospace):
+        found.append((match.group(1), None, True))
+    for local in extra_names:
+        for match in re.finditer(rf"\({re.escape(local)}\)+\(", nospace):
+            found.append((local, None, True))
+    eol = EOL_NAME_RE.search(blank)
+    if eol and _next_opens_paren(matchable, idx):
+        found.append((eol.group(1), eol.start(1), False))
+    for local in extra_names:
+        eol_local = re.search(rf"\b{re.escape(local)}\s*$", blank)
+        if eol_local and _next_opens_paren(matchable, idx):
+            found.append((local, eol_local.start(), False))
     return found
+
+
+def _route_qualified(name, qualifier, module_aliases, libc_shadowed):
+    """Record kind for an `X::name` occurrence (call or value use),
+    or None when the static token patterns own it. `qualifier` None
+    means rooted (`::name`) or qualifier-less across a line break:
+    unprovable, so suspect. A `libc` qualifier the file rebinds is
+    suspect too: `libc::` no longer means libc there."""
+    if qualifier in module_aliases:
+        return f"alias-{name}"
+    if qualifier == "libc" and not libc_shadowed:
+        return None  # static token patterns own the canonical shape
+    return f"suspect-{name}"
+
+
+def _route_cross(name, cross, module_aliases, libc_shadowed):
+    """Record kind for a cross-line path or rooted call: like
+    `_route_qualified`, except a `libc` qualifier records the
+    canonical kind (the static patterns cannot see across lines)."""
+    if cross == "libc" and not libc_shadowed:
+        return f"libc-{name}"
+    return _route_qualified(name, cross, module_aliases, libc_shadowed)
 
 
 def scan_file(root, rel):
     """(records, import_refusals) for one file.
 
     records: list of (line, symbol, kind, is_test) from the static
-    patterns plus import-resolved dynamic libc spellings (bare calls
-    through an import, module-alias-qualified calls, and any other
-    qualified `X::major|minor|makedev` call for review).
-    import_refusals: [(line, text)] for unresolvable libc imports.
+    patterns plus import-resolved dynamic libc spellings. Unknown
+    shapes are records or refusals, never silent: a bare conversion
+    call without a binding is suspect unless the file defines that
+    name (positive local proof); a bound local in value position
+    records (the conversion escapes as a value); an import binding
+    a conversion name records on its own line (the backstop: the
+    import may feed a re-export or a value use no call shape names).
+    import_refusals: [(line, message)] for unresolvable imports.
     """
     with open(os.path.join(root, rel), encoding="utf-8") as handle:
         text = handle.read()
@@ -725,20 +880,28 @@ def scan_file(root, rel):
     regions = test_regions(raw_lines, blanked, depths)
     whole_test = bool(TEST_FILE_RE.search(rel))
     joined = "\n".join(blanked)
-    bindings, module_aliases, libc_shadowed, import_refusals, spans = resolve_libc_imports(joined)
+    bindings, module_aliases, libc_shadowed, import_refusals, spans, import_records = (
+        resolve_libc_imports(joined)
+    )
+    defined_fns = set(FN_NAME_RE.findall(joined))
+    renamed_locals = sorted(local for local in bindings if local not in LIBC_CONVERSIONS)
     # Import items are declarations, never conversions: blank them so
     # no call pattern matches inside one (a same-line `use x; call()`
-    # keeps its call matchable). Symbols and texts still come from
-    # the unscrubbed lines.
+    # keeps its call matchable). Import backstop records come from
+    # the resolver directly (below), not from line matching. Symbols
+    # and texts still come from the unscrubbed lines.
     scrubbed = list(joined)
     for start, end in spans:
         for i in range(start, end):
             if scrubbed[i] != "\n":
                 scrubbed[i] = " "
     matchable = "".join(scrubbed).split("\n")
+    import_kinds = {}
+    for line, kind in import_records:
+        import_kinds.setdefault(line, []).append(kind)
     records = []
     for idx, (raw, blank) in enumerate(zip(raw_lines, matchable), start=1):
-        if not blank.strip():
+        if not blank.strip() and idx not in import_kinds:
             continue
         # Collect the line's kinds first: `enclosing_fn` scans back to
         # the enclosing `fn`, so computing it per line is quadratic on
@@ -755,25 +918,115 @@ def scan_file(root, rel):
             if label == "kdev-encode-cont" and not ENCODE_CONT_WORDS.search(blank):
                 continue
             kinds.append(label)
-        # Import-resolved libc spellings. One record per (line, kind):
-        # same-line repeats collapse downstream, and the row anchors
-        # the line for the switch.
-        for name, qualifier, rooted in _call_occurrences(blank):
-            if qualifier == "" and not rooted:
-                continue  # bare calls resolve below over bound locals
-            if qualifier == "libc" and not libc_shadowed:
-                continue  # owned by the static qualified patterns
-            if qualifier in module_aliases:
-                kinds.append(f"alias-{name}")
-            else:
-                kinds.append(f"suspect-{name}")
+        # Qualified occurrences, call or value use (same line).
+        for qmatch in QUALIFIED_NAME_RE.finditer(blank):
+            kind = _route_qualified(
+                qmatch.group(2), qmatch.group(1), module_aliases, libc_shadowed
+            )
+            if kind is not None:
+                kinds.append(kind)
+        # Rooted value uses (`::name`, not a call): a line-start one
+        # may continue the previous line (`qualifier` newline
+        # `::name`), which parses as qualified.
+        for rmatch in ROOTED_NAME_RE.finditer(blank):
+            head = blank[: rmatch.start()].strip()
+            if not head:
+                cross = _tail_ident(_prev_line(matchable, idx))
+                kinds.append(
+                    _route_cross(rmatch.group(1), cross, module_aliases, libc_shadowed)
+                )
+                continue
+            kinds.append(f"suspect-{rmatch.group(1)}")
+        # Call shapes: `name(`, cross-line paths, parenthesized
+        # callees. One record per (line, kind): same-line repeats
+        # collapse downstream, and the row anchors the line for the
+        # switch.
+        prev = _prev_line(matchable, idx)
+        for name, start, paren in _call_shapes(matchable, idx, renamed_locals):
+            if paren:
+                # Never a method or definition; route by provenance.
+                kind = _route_bare(name, bindings, defined_fns)
+                if kind is not None:
+                    kinds.append(kind)
+                continue
+            before = blank[:start]
+            if start > 0 and (before[-1].isalnum() or before[-1] == "_"):
+                continue  # mid-identifier (`xmajor(`); not this name
+            renamed = name in bindings and name not in LIBC_CONVERSIONS
+            tail = before.rstrip()
+            bare_head = tail.strip()
+            if tail.endswith("::") and bare_head != "::":
+                if not renamed and _tail_ident(tail[:-2].rstrip()) is None:
+                    kinds.append(f"suspect-{name}")  # rooted in parens
+                continue  # same-line qualified; the qualified loop owns it
+            if bare_head == "::" or (not bare_head and prev.endswith("::")):
+                if renamed:
+                    continue  # qualified renamed: a different path, out of universe
+                # Cross-line path or rooted call: the qualifier is the
+                # previous line's tail identifier, if any.
+                if bare_head == "::":
+                    cross = _tail_ident(prev)
+                else:
+                    cross = _tail_ident(prev[:-2].rstrip())
+                kinds.append(_route_cross(name, cross, module_aliases, libc_shadowed))
+                continue
+            if tail.endswith(".") and not tail.endswith(".."):
+                continue  # method call (`x.major(`); never the free fn
+            if not tail and prev.endswith(".") and not prev.endswith(".."):
+                continue  # cross-line method call (`x.` newline `major(`)
+            if FN_DEF_SUFFIX_RE.search(before):
+                continue  # the definition itself, not a call
+            kind = _route_bare(name, bindings, defined_fns)
+            if kind is not None:
+                kinds.append(kind)
+        # Cross-line qualified values (`qualifier::` newline `name`):
+        # the name line carries no `::`, so neither the qualified loop
+        # nor the call shapes see the path. Renamed locals never route
+        # here (a qualified renamed local names a different path).
+        if prev.endswith("::"):
+            for vmatch in CONVERSION_NAME_RE.finditer(blank):
+                before = blank[: vmatch.start()]
+                after = blank[vmatch.end() :]
+                if before.strip():
+                    continue  # not at line head; other loops own it
+                if re.match(r"\s*\(", after):
+                    continue  # call position; the call shapes own it
+                if FN_DEF_SUFFIX_RE.search(before):
+                    continue  # the definition itself
+                if not after.strip() and _next_opens_paren(matchable, idx):
+                    continue  # call across the line break; routed above
+                cross = _tail_ident(prev[:-2].rstrip())
+                kinds.append(_route_cross(vmatch.group(1), cross, module_aliases, libc_shadowed))
+        # Value uses of bound locals: the conversion escapes as a
+        # value (`let f = major;`), not a call. Shadowing is not
+        # modeled (a `let major = ...` rebinding still records):
+        # over-approximation toward a vetted row, never a miss.
         if bindings:
             for local in sorted(bindings):
-                for found in re.finditer(rf"(?<![\w.:]){re.escape(local)}\s*\(", blank):
-                    if FN_DEF_SUFFIX_RE.search(blank[: found.start()]):
-                        continue  # the definition itself, not a call
-                    kinds.append(f"bare-{bindings[local]}")
+                for vmatch in re.finditer(rf"\b{re.escape(local)}\b", blank):
+                    before = blank[: vmatch.start()]
+                    after = blank[vmatch.end() :]
+                    tail = before.rstrip()
+                    if tail.endswith("::"):
+                        continue  # qualified; the qualified loop owns it
+                    if tail.endswith(".") and not tail.endswith(".."):
+                        continue  # method or field read; never the import
+                    if re.match(r"\s*\(", after):
+                        continue  # call position; the call shapes own it
+                    if tail.endswith("(") and PAREN_CALLEE_AFTER_RE.match(after):
+                        continue  # parenthesized callee; the call shapes own it
+                    if FN_DEF_SUFFIX_RE.search(before):
+                        continue  # the definition itself
+                    if not tail:
+                        if prev.endswith("::"):
+                            continue  # cross-line qualified; routed above
+                        if prev.endswith(".") and not prev.endswith(".."):
+                            continue  # cross-line method or field read
+                    if not after.strip() and _next_opens_paren(matchable, idx):
+                        continue  # call across the line break; routed above
+                    kinds.append(f"value-{bindings[local]}")
                     break
+        kinds.extend(import_kinds.get(idx, []))
         if not kinds:
             continue
         is_test = whole_test or in_regions(idx, regions)
@@ -781,10 +1034,28 @@ def scan_file(root, rel):
         for kind in kinds:
             records.append((idx, symbol, kind, is_test))
     refusals = [
-        (line, f"unresolved libc import: {rel}:{line}: {text}")
-        for line, text in import_refusals
+        (line, f"{flavor}: {rel}:{line}: {text}") for line, flavor, text in import_refusals
     ]
     return records, refusals
+
+
+def _route_bare(name, bindings, defined_fns):
+    """Record kind for a bare `name(` call shape: through the import
+    when bound, silent when the file defines that name (positive
+    proof the call is local: an import cannot bind the same name or
+    the file would not compile), suspect otherwise (no provenance —
+    the file alone cannot prove it is not libc's)."""
+    if name in bindings:
+        return f"bare-{bindings[name]}"
+    if name in defined_fns:
+        return None
+    return f"suspect-{name}"
+
+
+def _next_opens_paren(matchable, idx):
+    """Whether the next line opens a paren (a name at end of line
+    calls across the break)."""
+    return idx < len(matchable) and matchable[idx].lstrip().startswith("(")
 
 
 def split_row(text):

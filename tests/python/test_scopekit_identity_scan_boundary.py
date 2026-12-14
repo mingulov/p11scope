@@ -13,9 +13,14 @@ equality: same-prefix siblings stay visible, and every scanned
 sibling tree must exactly equal a workspace member enumerated from
 the root Cargo.toml `[workspace] members` list. `libc` conversions
 are resolved through each file's own imports (single, grouped,
-nested, renamed, glob): bare and module-alias calls are records,
-anything else qualified is suspect for review, and any unresolvable
-`libc` import form is a typed refusal.
+nested, renamed, glob), and unknown shapes are records or refusals,
+never silent: bare and module-alias calls are records, anything
+else qualified is suspect for review, an unbound bare call is
+suspect unless the file defines that name, a bound local in value
+position records, every import binding a conversion name records on
+its own line, canonical paths match as token sequences, and any
+unresolvable `libc` import form (or unparseable import mentioning a
+conversion name) is a typed refusal.
 """
 import contextlib
 import importlib.util
@@ -434,6 +439,16 @@ class ScanBoundaryTests(unittest.TestCase):
                 "(pair, bare-minor)",
                 err,
             )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
+                "(<top>, import-major)",
+                err,
+            )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
+                "(<top>, import-minor)",
+                err,
+            )
             self.assertNotIn("unresolved libc import", err)
 
     def test_import_single_bare_call_is_record(self):
@@ -454,6 +469,11 @@ class ScanBoundaryTests(unittest.TestCase):
             self.assertIn(
                 "missing row: crates/shared/scopekit-procfs/src/maps.rs:4 "
                 "(word, bare-makedev)",
+                err,
+            )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
+                "(<top>, import-makedev)",
                 err,
             )
             self.assertNotIn("unresolved libc import", err)
@@ -477,6 +497,11 @@ class ScanBoundaryTests(unittest.TestCase):
                 "(word, bare-makedev)",
                 err,
             )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
+                "(<top>, import-makedev)",
+                err,
+            )
 
     def test_import_module_alias_qualified_call_is_record(self):
         code = (
@@ -497,6 +522,7 @@ class ScanBoundaryTests(unittest.TestCase):
                 "(word, alias-makedev)",
                 err,
             )
+            self.assertNotIn("src/maps.rs:1", err)
 
     def test_import_self_alias_qualified_call_is_record(self):
         code = (
@@ -517,6 +543,7 @@ class ScanBoundaryTests(unittest.TestCase):
                 "(word, alias-minor)",
                 err,
             )
+            self.assertNotIn("src/maps.rs:1", err)
 
     def test_import_glob_bare_calls_are_records(self):
         code = (
@@ -536,6 +563,12 @@ class ScanBoundaryTests(unittest.TestCase):
                 self.assertIn(
                     "missing row: crates/shared/scopekit-procfs/src/maps.rs:3 "
                     f"(word, {kind})",
+                    err,
+                )
+            for kind in ("import-major", "import-minor", "import-makedev"):
+                self.assertIn(
+                    "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
+                    f"(<top>, {kind})",
                     err,
                 )
 
@@ -560,9 +593,22 @@ class ScanBoundaryTests(unittest.TestCase):
                 "(f, bare-minor)",
                 err,
             )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:2 "
+                "(<top>, suspect-major)",
+                err,
+            )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:3 "
+                "(<top>, import-minor)",
+                err,
+            )
             self.assertNotIn("unresolved libc import", err)
 
-    def test_import_non_libc_nesting_binds_nothing(self):
+    def test_import_non_libc_nesting_is_suspect(self):
+        # Fail-closed: an import the file cannot resolve is not proof
+        # of non-membership. The unknown-target import records on its
+        # own line, and the unbound bare call records too.
         code = (
             "use outer::{inner::{major}};\n"
             "pub fn f(dev: u64) -> u64 {\n"
@@ -575,7 +621,17 @@ class ScanBoundaryTests(unittest.TestCase):
                 ("scopekit-procfs", "src/maps.rs", code),
             )
             rc, out, err = run_checker(self.cc, root)
-            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
+                "(<top>, suspect-major)",
+                err,
+            )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:3 "
+                "(f, suspect-major)",
+                err,
+            )
 
     def test_import_multiline_use_tree_records(self):
         code = (
@@ -596,6 +652,8 @@ class ScanBoundaryTests(unittest.TestCase):
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(pair, bare-major)", err)
             self.assertIn("(pair, bare-minor)", err)
+            self.assertIn("src/maps.rs:1 (<top>, import-major)", err)
+            self.assertIn("src/maps.rs:1 (<top>, import-minor)", err)
 
     def test_import_anchored_libc_root_records(self):
         code = (
@@ -612,6 +670,7 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(word, bare-makedev)", err)
+            self.assertIn("src/maps.rs:1 (<top>, import-makedev)", err)
 
     def test_import_extern_crate_alias_records(self):
         code = (
@@ -628,6 +687,7 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(word, alias-makedev)", err)
+            self.assertNotIn("src/maps.rs:1", err)
 
     def test_import_self_relative_binds_conservatively(self):
         code = (
@@ -644,6 +704,7 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(f, bare-major)", err)
+            self.assertIn("src/maps.rs:1 (<top>, suspect-major)", err)
 
     def test_import_malformed_non_libc_use_ignored(self):
         # Word boundary, not substring: a malformed tree whose name
@@ -721,6 +782,10 @@ class ScanBoundaryTests(unittest.TestCase):
             )
 
     def test_method_and_scoped_lookalikes_ignored(self):
+        # Method calls, mid-identifier matches and the method
+        # definition stay silent despite the binding. The `use` line
+        # itself is a test-span backstop record (the import may feed
+        # conversions); it is the ONLY problem in this fixture.
         code = (
             "#[cfg(test)]\n"
             "mod tests {\n"
@@ -746,7 +811,16 @@ class ScanBoundaryTests(unittest.TestCase):
                 ("scopekit-procfs", "src/maps.rs", code),
             )
             rc, out, err = run_checker(self.cc, root)
-            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn(
+                "uncovered test record: "
+                "crates/shared/scopekit-procfs/src/maps.rs:3 (import-major)",
+                err,
+            )
+            self.assertNotIn("missing row", err)
+            self.assertNotIn("bare-major", err)
+            self.assertNotIn("suspect-major", err)
+            self.assertNotIn("value-major", err)
 
     def test_use_tree_parser_truth_table(self):
         parse = self.cc._expand_use_tree
@@ -821,6 +895,7 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(g, bare-major)", err)
+            self.assertIn("src/maps.rs:4 (<top>, import-major)", err)
             self.assertNotIn("unresolved libc import", err)
 
     def test_import_submodule_glob_binds_conservatively(self):
@@ -838,6 +913,9 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(f, bare-major)", err)
+            self.assertIn("src/maps.rs:1 (<top>, import-major)", err)
+            self.assertIn("src/maps.rs:1 (<top>, import-minor)", err)
+            self.assertIn("src/maps.rs:1 (<top>, import-makedev)", err)
 
     def test_import_self_module_shadow_refuses(self):
         code = (
@@ -886,6 +964,7 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(f, bare-major)", err)
+            self.assertIn("src/maps.rs:1 (<top>, import-major)", err)
             self.assertNotIn("unresolved libc import", err)
 
     def test_import_bare_module_is_noop(self):
@@ -903,6 +982,7 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(f, libc-major)", err)
+            self.assertNotIn("src/maps.rs:1", err)
             self.assertNotIn("unresolved libc import", err)
             self.assertNotIn("rebound", err)
 
@@ -910,8 +990,12 @@ class ScanBoundaryTests(unittest.TestCase):
         resolve = self.cc.resolve_libc_imports
 
         def bound(text):
-            bindings, _, _, _, _ = resolve(text)
+            bindings, _, _, _, _, _ = resolve(text)
             return bindings
+
+        def imported(text):
+            *_, records = resolve(text)
+            return records
 
         self.assertEqual(bound("use libc::major;"), {"major": "major"})
         self.assertEqual(
@@ -930,14 +1014,45 @@ class ScanBoundaryTests(unittest.TestCase):
         self.assertEqual(bound("use self::major;"), {"major": "major"})
         self.assertEqual(bound("use crate::minor;"), {"minor": "minor"})
         self.assertEqual(bound("use super::makedev;"), {"makedev": "makedev"})
-        _, aliases, _, _, _ = resolve("use libc as c;")
+        _, aliases, _, _, _, _ = resolve("use libc as c;")
         self.assertEqual(aliases, {"c"})
-        _, aliases, _, _, _ = resolve("use libc::{self as c};")
+        _, aliases, _, _, _, _ = resolve("use libc::{self as c};")
         self.assertEqual(aliases, {"c"})
-        _, aliases, _, _, _ = resolve("use libc;")
+        _, aliases, _, _, _, _ = resolve("use libc;")
         self.assertEqual(aliases, set())
-        _, _, _, refusals, _ = resolve("use libc::{major,,};")
+        _, _, _, refusals, _, _ = resolve("use libc::{major,,};")
         self.assertEqual(len(refusals), 1)
+        # Import backstop records: libc-rooted conversion imports
+        # record import-<name>; module-relative or unknown targets
+        # record suspect-<name>; anything else records nothing.
+        self.assertEqual(imported("use libc::major;"), [(1, "import-major")])
+        self.assertEqual(
+            imported("use libc::{major, minor as mn};"),
+            [(1, "import-major"), (1, "import-minor")],
+        )
+        self.assertEqual(
+            imported("use libc::makedev as mkdev;"), [(1, "import-makedev")]
+        )
+        self.assertEqual(
+            imported("use libc::*;"),
+            [(1, "import-major"), (1, "import-minor"), (1, "import-makedev")],
+        )
+        self.assertEqual(imported("use foo::major;"), [(1, "suspect-major")])
+        self.assertEqual(
+            imported("use outer::{inner::{major}};"), [(1, "suspect-major")]
+        )
+        self.assertEqual(imported("use foo::bar as major;"), [(1, "suspect-major")])
+        self.assertEqual(imported("use self::major;"), [(1, "suspect-major")])
+        self.assertEqual(imported("use crate::minor;"), [(1, "suspect-minor")])
+        self.assertEqual(imported("use libc::c_int;"), [])
+        self.assertEqual(imported("use libc;"), [])
+        self.assertEqual(imported("use libc as c;"), [])
+        self.assertEqual(imported("use libc::{self as c};"), [])
+        self.assertEqual(imported("use foo::*;"), [])
+        self.assertEqual(
+            imported("use libc::major;\nuse other::thing as libc;\n"),
+            [(1, "suspect-major")],
+        )
 
     def test_rooted_call_is_suspect(self):
         code = (
@@ -954,7 +1069,11 @@ class ScanBoundaryTests(unittest.TestCase):
             self.assertEqual(rc, 1, out + err)
             self.assertIn("(f, suspect-major)", err)
 
-    def test_import_lines_themselves_never_record(self):
+    def test_conversion_import_lines_record_backstop(self):
+        # Fail-closed backstop: a conversion imported here may be
+        # re-exported or passed as a value where no call shape names
+        # it, so the import itself records. Anything else on an
+        # import line stays silent.
         code = (
             "use libc::makedev;\n"
             "use libc::{major, minor};\n"
@@ -969,7 +1088,23 @@ class ScanBoundaryTests(unittest.TestCase):
                 ("scopekit-procfs", "src/maps.rs", code),
             )
             rc, out, err = run_checker(self.cc, root)
-            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
+                "(<top>, import-makedev)",
+                err,
+            )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:2 "
+                "(<top>, import-major)",
+                err,
+            )
+            self.assertIn(
+                "missing row: crates/shared/scopekit-procfs/src/maps.rs:2 "
+                "(<top>, import-minor)",
+                err,
+            )
+            self.assertNotIn("src/maps.rs:3", err)
 
     def test_real_manifest_stays_in_static_subset(self):
         # The checker parses `[workspace] members` statically instead
@@ -1050,6 +1185,506 @@ class ScanBoundaryTests(unittest.TestCase):
                 cc.enclosing_fn = old
         self.assertEqual(len(records), 1)
         self.assertEqual(calls, [2])
+
+    def test_canonical_path_with_whitespace_records(self):
+        # Token-equivalent spellings: whitespace around `::` is
+        # insignificant in Rust paths, so it records like the
+        # canonical spelling instead of going silent.
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    u64::from(libc:: major(dev))\n"
+            "}\n"
+            "pub fn g(dev: u64) -> u64 {\n"
+            "    u64::from(libc ::minor(dev))\n"
+            "}\n"
+            "pub fn h(a: u32, b: u32) -> u64 {\n"
+            "    libc /* bridge */ :: makedev(a, b)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("(f, libc-major)", err)
+            self.assertIn("(g, libc-minor)", err)
+            self.assertIn("(h, libc-makedev)", err)
+            self.assertNotIn("suspect-", err)
+
+    def test_canonical_path_across_line_break_records(self):
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    u64::from(libc::\n"
+            "        major(dev))\n"
+            "}\n"
+            "pub fn g(dev: u64) -> u64 {\n"
+            "    u64::from(foo::\n"
+            "        minor(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:3 (f, libc-major)", err)
+            self.assertIn("src/maps.rs:7 (g, suspect-minor)", err)
+
+    def test_reexport_import_without_call_records(self):
+        # The backstop: a re-exported conversion records on its
+        # import line even when no call shape names it here.
+        code = "pub use libc::major as decode_major;\n"
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/ops.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/ops.rs:1 (<top>, import-major)", err)
+
+    def test_unknown_target_import_records_suspect(self):
+        code = (
+            "use outer::major;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    major(dev)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:1 (<top>, suspect-major)", err)
+            self.assertIn("src/maps.rs:3 (f, suspect-major)", err)
+
+    def test_renamed_to_conversion_import_records_suspect(self):
+        code = "use foo::bar as major;\n"
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:1 (<top>, suspect-major)", err)
+
+    def test_bound_value_use_records(self):
+        # Taking the conversion as a value (`let f = major;`) is not
+        # a call, but the conversion escapes: it records.
+        code = (
+            "use libc::major;\n"
+            "pub fn pair(dev: u64) -> u64 {\n"
+            "    let decode = major;\n"
+            "    u64::from(decode(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:1 (<top>, import-major)", err)
+            self.assertIn("src/maps.rs:3 (pair, value-major)", err)
+
+    def test_qualified_value_uses_route(self):
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    let direct = libc::major;\n"
+            "    let other = ops::minor;\n"
+            "    u64::from(direct(dev)) + u64::from(other(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:2 (f, libc-major)", err)
+            self.assertIn("src/maps.rs:3 (f, suspect-minor)", err)
+
+    def test_parenthesized_callee_records(self):
+        bound = (
+            "use libc::major;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    u64::from((major)(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", bound),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:3 (f, bare-major)", err)
+            self.assertNotIn("value-major", err)
+        nested = (
+            "pub fn g(dev: u64) -> u64 {\n"
+            "    u64::from(((minor))(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", nested),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:2 (g, suspect-minor)", err)
+        spaced = (
+            "pub fn h(dev: u64) -> u64 {\n"
+            "    u64::from(( major ) ( dev ))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", spaced),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:2 (h, suspect-major)", err)
+
+    def test_unbound_bare_call_is_suspect_unless_defined(self):
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    major(dev)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:2 (f, suspect-major)", err)
+        local = (
+            "pub fn major(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    major(dev)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", local),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 0, out + err)
+
+    def test_cross_file_reexport_pair_fails(self):
+        # The review's re-export probe: `decode_major` names
+        # `libc::major` across files with no visible call shape at
+        # the import. The backstop record fails the empty inventory.
+        ops = "pub use libc::major as decode_major;\n"
+        maps = (
+            "use crate::ops::decode_major;\n"
+            "pub fn pair(dev: u64) -> u64 {\n"
+            "    u64::from(decode_major(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/ops.rs", ops),
+                extra_files={"crates/shared/scopekit-procfs/src/maps.rs": maps},
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/ops.rs:1 (<top>, import-major)", err)
+
+    def test_function_pointer_alias_fails(self):
+        # The review's function-value probe: the conversion escapes
+        # as a value and is called under another name.
+        code = (
+            "use libc::major;\n"
+            "pub fn pair(dev: u64) -> u64 {\n"
+            "    let decode = major;\n"
+            "    u64::from(decode(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:3 (pair, value-major)", err)
+
+    def test_malformed_conversion_import_refuses(self):
+        code = (
+            "use foo::{major,,};\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
+
+    def test_unbound_value_shapes_stay_silent(self):
+        # A bare conversion name in pure value position, with no
+        # import binding it, cannot name libc's conversion (it would
+        # not compile; macros are the documented residual). The
+        # libc-fed cases are caught at their import instead.
+        code = (
+            "pub struct Device {\n"
+            "    pub major: u64,\n"
+            "    pub minor: u64,\n"
+            "}\n"
+            "pub fn pair(major: u64, minor: u64) -> Device {\n"
+            "    Device { major, minor }\n"
+            "}\n"
+            "pub fn word(device: Device) -> (u64, u64) {\n"
+            "    (device.major, device.minor)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 0, out + err)
+
+    def test_generic_definition_with_binding_stays_silent(self):
+        # A generic definition has no `name(` call shape, so only the
+        # definition check keeps the value scan off it.
+        code = (
+            "use libc::major;\n"
+            "pub struct S;\n"
+            "impl S {\n"
+            "    pub fn major<T>(&self, _x: T) -> u64 {\n"
+            "        0\n"
+            "    }\n"
+            "}\n"
+            "pub fn f() -> u64 {\n"
+            "    0\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:1 (<top>, import-major)", err)
+            self.assertNotIn("value-major", err)
+            self.assertNotIn("bare-major", err)
+
+    def test_spaced_method_call_stays_silent(self):
+        code = (
+            "pub fn f(word: u64) -> u64 {\n"
+            "    let _ = word . major ();\n"
+            "    word\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 0, out + err)
+
+    def test_call_across_line_break_records(self):
+        # A call paren broken onto the next line is still a call.
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    major\n"
+            "        (dev)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:2 (f, suspect-major)", err)
+
+    def test_rooted_value_use_is_suspect(self):
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    let decode = ::major;\n"
+            "    u64::from(decode(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:2 (f, suspect-major)", err)
+
+    def test_cross_line_method_call_stays_silent(self):
+        code = (
+            "pub fn f(word: u64) -> u64 {\n"
+            "    let _ = word.\n"
+            "        major();\n"
+            "    word\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 0, out + err)
+
+    def test_qualifier_before_line_break_routes(self):
+        # `qualifier` newline `::name(` parses as qualified.
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    u64::from(foo\n"
+            "        ::minor(dev))\n"
+            "}\n"
+            "pub fn g(dev: u64) -> u64 {\n"
+            "    u64::from(libc\n"
+            "        ::major(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:3 (f, suspect-minor)", err)
+            self.assertIn("src/maps.rs:7 (g, libc-major)", err)
+
+    def test_bound_cross_line_qualified_value_routes_once(self):
+        # `foo::` newline `major;` with a binding: the qualified
+        # occurrence routes suspect exactly once (the value scan
+        # defers to it; no value-* twin).
+        code = (
+            "use libc::major;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    let other = foo::\n"
+            "        major;\n"
+            "    u64::from(other(dev))\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:4 (f, suspect-major)", err)
+            self.assertNotIn("value-major", err)
+
+    def test_midline_name_after_path_break_not_qualified(self):
+        # Only a line-head name continues a `qualifier::` break; a
+        # mid-line name is an argument like any other (silent when
+        # unbound, value-* when bound — never qualified).
+        code = (
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    let pair = foo::\n"
+            "        bar(major);\n"
+            "    pair\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 0, out + err)
+
+    def test_renamed_local_shapes(self):
+        code = (
+            "use libc::makedev as mkdev;\n"
+            "pub fn f() -> u64 {\n"
+            "    let direct = (mkdev)(8, 1);\n"
+            "    let broken = mkdev\n"
+            "        (8, 1);\n"
+            "    direct + broken\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:3 (f, bare-makedev)", err)
+            self.assertIn("src/maps.rs:4 (f, bare-makedev)", err)
+            self.assertNotIn("value-makedev", err)
+
+    def test_qualified_renamed_local_stays_silent(self):
+        # `foo::mkdev` names foo's item, never the import — same line
+        # or across a line break.
+        code = (
+            "use libc::makedev as mkdev;\n"
+            "pub fn f() -> u64 {\n"
+            "    foo::mkdev(8, 1)\n"
+            "}\n"
+            "pub fn g() -> u64 {\n"
+            "    foo::\n"
+            "        mkdev(8, 1)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:1 (<top>, import-makedev)", err)
+            self.assertNotIn("src/maps.rs:3", err)
+            self.assertNotIn("src/maps.rs:7", err)
+
+    def test_shadowed_binding_records_overapproximates(self):
+        # Shadowing is not modeled: a local rebinding a bound name
+        # still records. Spurious row, never a miss.
+        code = (
+            "use libc::major;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    let major = dev;\n"
+            "    major\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", code),
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("src/maps.rs:3 (f, value-major)", err)
+            self.assertIn("src/maps.rs:4 (f, value-major)", err)
 
 
 if __name__ == "__main__":

@@ -268,8 +268,13 @@ def plan(names, shards, weights):
     return [sorted(tests) for tests in assigned], loads
 
 
-def verify_summary(output, assigned, listed):
-    """libtest's own counts must say exactly the assigned tests ran."""
+def verify_summary(output, assigned, listed, ignored=0):
+    """libtest's own counts must say exactly the assigned tests ran.
+
+    `ignored` counts listed-but-unassigned ignored tests, which libtest
+    skips without filtering: they leave the summary entirely, so the
+    filtered expectation subtracts them.
+    """
     lines = output.splitlines()
     running = [int(m[1]) for m in map(RUNNING.match, lines) if m]
     results = [m for m in map(RESULT.match, lines) if m]
@@ -279,15 +284,15 @@ def verify_summary(output, assigned, listed):
     # last; a nested libtest run inside a test can only print in between.
     if running[0] != assigned:
         raise PartitionError(f"libtest ran {running[0]} tests, the shard assigned {assigned}")
-    passed, failed, ignored, measured, filtered = map(int, results[-1].groups())
-    if passed + failed + ignored + measured != assigned:
+    passed, failed, skipped, measured, filtered = map(int, results[-1].groups())
+    if passed + failed + skipped + measured != assigned:
         raise PartitionError(
-            f"libtest accounted for {passed + failed + ignored + measured} tests, "
+            f"libtest accounted for {passed + failed + skipped + measured} tests, "
             f"the shard assigned {assigned}"
         )
-    if filtered != listed - assigned:
+    if filtered != listed - assigned - ignored:
         raise PartitionError(
-            f"libtest filtered out {filtered} tests, expected {listed - assigned}"
+            f"libtest filtered out {filtered} tests, expected {listed - assigned - ignored}"
         )
 
 
@@ -407,13 +412,15 @@ def rest_lib_targets(metadata):
 
 
 def list_lib_tests(command, env, runner, metadata):
-    """{(stem, src): [test, ...]} for every poolable lib, from `--list`.
+    """({(stem, src): [test, ...]}, {(stem, src): [ignored, ...]}) per lib.
 
-    A listed section that is not a poolable lib refuses, except
-    proc-macro and test=false libs, which rest never ran and which print
-    a note instead of joining the pool. A poolable lib with no section
-    refuses naming it: every shard computes the same pool from the same
-    list, so the N lib chunks together run every lib test exactly once.
+    From `--list` plus `--list --ignored`. A listed section that is not
+    a poolable lib refuses, except proc-macro and test=false libs,
+    which rest never ran and which print a note instead of joining the
+    pool. A poolable lib with no full-list section refuses naming it:
+    every shard computes the same pool from the same lists, so the N
+    lib chunks together run every runnable lib test exactly once while
+    ignored tests stay skipped exactly as the unsharded gate skips them.
     """
     status, output = runner(
         narrowed(command, ["--lib"]) + ["--", "--list", "--format", "terse"], env,
@@ -433,6 +440,23 @@ def list_lib_tests(command, env, runner, metadata):
             if kind == ("proc-macro",) or (kind == ("lib",) and not target.get("test", True)):
                 src = target["src_path"].removeprefix(root)
                 skipped[(target["name"].replace("-", "_"), src)] = target["name"]
+    listed = parse_lib_list(output, poolable, skipped, "--list", quiet=False)
+    status, ignored_output = runner(
+        narrowed(command, ["--lib"]) + ["--", "--list", "--ignored", "--format", "terse"],
+        env, capture_stderr=True,
+    )
+    if status != 0:
+        raise PartitionError(f"listing ignored lib tests failed with status {status}")
+    ignored = parse_lib_list(ignored_output, poolable, skipped, "--list --ignored",
+                             allow_missing=True, quiet=True)
+    for key, names in ignored.items():
+        if not set(names) <= set(listed.get(key, [])):
+            raise PartitionError(f"lib {key[0]} lists ignored tests outside its full list")
+    return listed, ignored
+
+
+def parse_lib_list(output, poolable, skipped, label, allow_missing=False, quiet=False):
+    """{(stem, src): [test, ...]} from one lib --list output."""
     listed = {}
     sections = []
     for line in output.splitlines():
@@ -457,8 +481,9 @@ def list_lib_tests(command, env, runner, metadata):
     for stem, src, lines in sections:
         key = (stem, src)
         if key in skipped:
-            print(f"ci-test-partition: lib {skipped[key]} runs nowhere in rest; "
-                  "not pooled", flush=True)
+            if not quiet:
+                print(f"ci-test-partition: lib {skipped[key]} runs nowhere in rest; "
+                      "not pooled", flush=True)
             continue
         if key not in poolable:
             raise PartitionError(f"listed an unexpected lib binary: {stem} ({src})")
@@ -469,28 +494,32 @@ def list_lib_tests(command, env, runner, metadata):
             if line.endswith(": test"):
                 names.append(line[: -len(": test")])
             else:
-                raise PartitionError(f"unexpected lib --list line: {line!r}")
+                raise PartitionError(f"unexpected lib {label} line: {line!r}")
         if len(set(names)) != len(names):
             raise PartitionError(f"lib {key[0]} listed a test twice")
         if key in listed:
             raise PartitionError(f"lib {key[0]} listed twice")
         listed[key] = names
-    missing = sorted(set(poolable) - set(listed))
-    if missing:
-        raise PartitionError(
-            "lib tests never listed a section for: "
-            + ", ".join(f"{stem} ({src})" for stem, src in missing))
+    if not allow_missing:
+        missing = sorted(set(poolable) - set(listed))
+        if missing:
+            raise PartitionError(
+                "lib tests never listed a section for: "
+                + ", ".join(f"{stem} ({src})" for stem, src in missing))
     return listed
 
 
-def lib_pool_chunks(listed, shards):
+def lib_pool_chunks(listed, ignored, shards):
     """Round-robin of sorted ((stem, src), test) pairs into N chunks.
 
-    Deterministic for a given listing; the N chunks partition the pool.
+    Ignored tests never join the pool: the unsharded gate skips them and
+    so must every shard. Deterministic for a given listing; the N chunks
+    partition the runnable pool.
     """
     if shards < 1:
         raise PartitionError("need at least one shard")
-    pool = sorted((key, name) for key, names in listed.items() for name in names)
+    pool = sorted((key, name) for key, names in listed.items()
+                  for name in names if name not in set(ignored.get(key, [])))
     chunks = [[] for _ in range(shards)]
     for index, pair in enumerate(pool):
         chunks[index % shards].append(pair)
@@ -643,12 +672,13 @@ def run_partition(spec, command, runner=run_capture, metadata=cargo_metadata,
         if status != 0:
             return status  # cargo or a test already failed the shard
         verify_rest_output(output, expected)
-        listed = list_lib_tests(command, env, runner, meta)
-        pool = sum(len(names) for names in listed.values())
+        listed, ignored = list_lib_tests(command, env, runner, meta)
+        pool = sum(len(names) for names in listed.values()) - \
+            sum(len(names) for names in ignored.values())
         if pool == 0:
             print(f"ci-test-partition: {spec}: no lib tests pooled", flush=True)
             return status
-        chunk = lib_pool_chunks(listed, shards)[shard - 1]
+        chunk = lib_pool_chunks(listed, ignored, shards)[shard - 1]
         if not chunk:
             print(f"ci-test-partition: {spec}: lib chunk is empty", flush=True)
             return status
@@ -673,7 +703,8 @@ def run_partition(spec, command, runner=run_capture, metadata=cargo_metadata,
                 status, output = runner(base + ["--", "--exact", *piece], env)
                 if status != 0:
                     return status  # cargo or a test already failed the shard
-                verify_summary(output, len(piece), len(listed[key]))
+                verify_summary(output, len(piece), len(listed[key]),
+                               len(ignored.get(key, [])))
         return status
     names = list_tests(command, env, runner)
     assigned, loads = plan(names, shards, weights or load_weights())
@@ -1330,18 +1361,24 @@ class _FakeRestShard:
 
     HASH = "1a2b3c4d5e6f7890"
 
-    def __init__(self, target_sections, lib_listed, lib_manifests, drop_lib=None):
+    def __init__(self, target_sections, lib_listed, lib_manifests, drop_lib=None,
+                 lib_ignored=None):
         self.target = _FakeRest(target_sections)
         self.lib_listed = lib_listed
         self.lib_manifests = lib_manifests
         self.drop_lib = drop_lib
+        self.lib_ignored = lib_ignored or {}
         self.commands = []
 
     def __call__(self, command, env, capture_stderr=False):
         self.commands.append((command, env, capture_stderr))
         if "--list" in command:
+            ignored_only = "--ignored" in command
             lines = []
             for (stem, src), names in sorted(self.lib_listed.items()):
+                if ignored_only:
+                    names = [name for name in names
+                             if name in self.lib_ignored.get((stem, src), [])]
                 lines.append(f"     Running unittests {src} (target/debug/deps/{stem}-{self.HASH})")
                 lines.append("")
                 lines += [f"{name}: test" for name in names]
@@ -1350,6 +1387,7 @@ class _FakeRestShard:
             manifest = command[command.index("--manifest-path") + 1]
             key = next(key for key in self.lib_listed if self.lib_manifests[key] == manifest)
             listed = self.lib_listed[key]
+            ignored_here = self.lib_ignored.get(key, [])
             names = [name for name in command[command.index("--exact") + 1:]
                      if name in listed and name != self.drop_lib]
             noun = "test" if len(names) == 1 else "tests"
@@ -1361,7 +1399,7 @@ class _FakeRestShard:
             lines += [f"test {name} ... ok" for name in names]
             lines.append(
                 f"test result: ok. {len(names)} passed; 0 failed; 0 ignored; 0 measured; "
-                f"{len(listed) - len(names)} filtered out; finished in 0.01s"
+                f"{len(listed) - len(names) - len(ignored_here)} filtered out; finished in 0.01s"
             )
             return 0, "\n".join(lines) + "\n"
         return self.target(command, env)
@@ -1680,12 +1718,14 @@ def self_test():
     _expect_error(rest_plan, items, 0, rest_table)
     lib_listed = {("p11scope", "src/lib.rs"): ["l::one", "l::two", "l::three"]}
     lib_manifests = {("p11scope", "src/lib.rs"): "/fake/Cargo.toml"}
-    chunks = lib_pool_chunks(lib_listed, 2)
+    chunks = lib_pool_chunks(lib_listed, {}, 2)
     key = ("p11scope", "src/lib.rs")
     assert chunks == [
         [(key, "l::one"), (key, "l::two")],
         [(key, "l::three")],
     ]
+    ignored_chunks = lib_pool_chunks(lib_listed, {key: ["l::two"]}, 2)
+    assert ignored_chunks == [[(key, "l::one")], [(key, "l::three")]]
     one = _FakeRestShard(
         [("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0))],
         lib_listed, lib_manifests)
@@ -1696,10 +1736,10 @@ def self_test():
     assert one.commands[0][2] is True
     assert one.commands[1][0] == narrowed(gate, ["--lib"]) + ["--", "--list", "--format", "terse"]
     assert one.commands[1][2] is True, "the lib list needs stderr for its Running headers"
-    assert one.commands[2][0] == \
+    assert one.commands[3][0] == \
         [arg for arg in narrowed(gate, ["--manifest-path", "/fake/Cargo.toml", "--lib"])
          if arg != "--workspace"] + ["--", "--exact", "l::one", "l::two"]
-    assert "--workspace" not in one.commands[2][0]
+    assert "--workspace" not in one.commands[3][0]
     two = _FakeRestShard(
         [
             ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),
@@ -1714,7 +1754,7 @@ def self_test():
     assert two.commands[0][0] == narrowed(
         gate, ["--test", "alpha", "--bins", "--examples", "--benches",
                "--test", "beta"])
-    assert two.commands[2][0] == \
+    assert two.commands[3][0] == \
         [arg for arg in narrowed(gate, ["--manifest-path", "/fake/Cargo.toml", "--lib"])
          if arg != "--workspace"] + ["--", "--exact", "l::three"]
     short = _FakeRestShard(
@@ -1741,6 +1781,15 @@ def self_test():
         assert "l::two" in str(error) or "1 tests" in str(error), error
     else:
         raise AssertionError("a rest shard missing its lib test went unnoticed")
+    skipped = _FakeRestShard(
+        [("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0))],
+        lib_listed, lib_manifests, lib_ignored={key: ["l::two"]})
+    assert run_partition("rest:1/2", gate, runner=skipped,
+                         metadata=lambda c: _fake_metadata(),
+                         rest_weights=rest_table) == 0
+    assert skipped.commands[3][0] == \
+        [arg for arg in narrowed(gate, ["--manifest-path", "/fake/Cargo.toml", "--lib"])
+         if arg != "--workspace"] + ["--", "--exact", "l::one"]
     seen_cov = _FakeRestShard(
         [("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0))],
         lib_listed, lib_manifests)

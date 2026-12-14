@@ -406,6 +406,8 @@ int main(int argc, char **argv)
     assert(control.failed == IMG_FAIL_GENERIC);
     reset(); assert(p11_image_entry(77, 1, 0)); write_fail_at = 0; query();
     assert(control.failed == IMG_FAIL_GENERIC);
+    reset(); assert(p11_image_entry(77, 1, 0)); write_fail_at = 1; query();
+    assert(writes == 1 && control.failed == IMG_FAIL_GENERIC);
     for (int position = 0; position < 2; position++) {
         reset(); assert(p11_image_entry(77, 1, 0)); write_fail_at = position; query();
         assert(writes == (unsigned int)position && control.failed);

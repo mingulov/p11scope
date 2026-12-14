@@ -979,35 +979,7 @@ pub(crate) fn reset_lower_proven_resolved_for_test() {
 }
 
 #[cfg(test)]
-pub(crate) mod maps_read_test {
-    use std::cell::RefCell;
-
-    type Observer = Box<dyn FnMut(usize)>;
-    thread_local! {
-        static OBSERVER: RefCell<Option<Observer>> = RefCell::new(None);
-    }
-
-    struct Restore(Option<Observer>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            OBSERVER.with(|observer| observer.replace(self.0.take()));
-        }
-    }
-
-    pub(crate) fn observe<T>(observer: impl FnMut(usize) + 'static, run: impl FnOnce() -> T) -> T {
-        let previous = OBSERVER.with(|current| current.replace(Some(Box::new(observer))));
-        let _restore = Restore(previous);
-        run()
-    }
-
-    pub(super) fn returned(bytes: usize) {
-        OBSERVER.with(|observer| {
-            if let Some(observer) = observer.borrow_mut().as_mut() {
-                observer(bytes);
-            }
-        });
-    }
-}
+pub(crate) mod maps_read_test;
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]

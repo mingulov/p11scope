@@ -736,6 +736,11 @@ const COMMIT_ROWS: &[(&str, Row, &str)] = &[
         "a live promotion wind-down's stale staged retry: a standing publication refuses it and the next tick retries",
     ),
     (
+        "src/inventory/driver.rs ClassicDriver::snapshot_identity_summary_for_final",
+        Row::Live { calls: 1 },
+        "a staged identity gap committed ahead of the final dispatcher: a standing publication refuses it (the result is discarded) and the dispatcher publishes it after its owner pass",
+    ),
+    (
         "src/inventory/seal.rs commit_semantic_finish",
         Row::Wrapper {
             calls: 1,

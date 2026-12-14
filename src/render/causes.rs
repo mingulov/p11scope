@@ -256,6 +256,10 @@ pub(super) fn cause_fragments(
                     LEARNED_DISABLED_REASON,
                     LEARNED_MOUNT_NAMESPACE_REASON,
                     LEARNED_UNMARKED_REASON,
+                    LEARNED_PROOF_PAST_RETENTION_REASON,
+                    LEARNED_PROOF_SCATTERED_REASON,
+                    LEARNED_PROOF_WITNESS_REASON,
+                    LEARNED_PROOF_REFUSED_REASON,
                     METRICS_SHORT_LIVED_REASON,
                     COVERAGE_RETIRED_REASON,
                     PAUSE_ARM_FAILED_REASON,
@@ -829,5 +833,45 @@ pub(crate) fn coverage_line(ev: &Evidence, verbose: bool) -> String {
     match verdict_reason_body(ev, verbose) {
         Some(body) => format!("coverage: partial - {}", escape_controls(&body)),
         None => "coverage: partial".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+
+    /// The concise histogram names every learned-proof gap with its
+    /// count: an operator reading the line sees the drain's unproven
+    /// proofs instead of silence.
+    #[test]
+    fn proof_gap_histogram_names_every_reason_with_its_count() {
+        let mut ev = tests::evidence();
+        ev.skipped = [
+            LEARNED_PROOF_PAST_RETENTION_REASON,
+            LEARNED_PROOF_SCATTERED_REASON,
+            LEARNED_PROOF_WITNESS_REASON,
+            LEARNED_PROOF_REFUSED_REASON,
+        ]
+        .iter()
+        .map(|reason| SkippedOut {
+            name: LEARNED_SKIP_SUBJECT.into(),
+            reason: (*reason).into(),
+        })
+        .collect();
+        ev.verdict();
+        let fragments = cause_fragments(&ev, &["skipped"], false);
+        for reason in [
+            LEARNED_PROOF_PAST_RETENTION_REASON,
+            LEARNED_PROOF_SCATTERED_REASON,
+            LEARNED_PROOF_WITNESS_REASON,
+            LEARNED_PROOF_REFUSED_REASON,
+        ] {
+            assert!(
+                fragments
+                    .iter()
+                    .any(|fragment| fragment == &format!("{reason}: 1")),
+                "{fragments:?}"
+            );
+        }
     }
 }

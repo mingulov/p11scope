@@ -735,14 +735,13 @@ pub(super) fn accept_after_bracket(
     if let Some(reason) =
         after_bracket_mismatch(&read, mode, generation, broad_plan, &before, before_unknown)
     {
-        // Same-generation genuine loss evidence latches the sticky
-        // state with the seq untouched; anything else discloses
-        // without observing.
+        // Same-generation failed rows or unhealthy signals latch the
+        // sticky state with the seq untouched; an interval loss
+        // mismatch discloses without observing, like every other
+        // mismatch, so the baseline survives for the next window.
         let view = read.view();
         if view.generation == generation
-            && (view.rows.is_err()
-                || bracket_health_defect(view).is_some()
-                || bracket_loss_mismatch(&before, before_unknown, view).is_some())
+            && (view.rows.is_err() || bracket_health_defect(view).is_some())
         {
             let _ = brackets.collector.observe(Ok(read));
         }
@@ -5858,6 +5857,109 @@ mod tests {
             AfterBracketAcceptance::Mismatched("kernel")
         );
         assert_eq!(seq, 1, "an unread before baseline assigns no after seq");
+    }
+
+    #[test]
+    fn selected_detail_after_bracket_interval_mismatch_leaves_baseline_for_next_window() {
+        // Loss inside the window mismatches with the seq untouched and
+        // the collector baseline unchanged: the after read is not
+        // observed. A next window over the grown counts then matches.
+        let pool = test_pool();
+        let scene = stage_two_providers(pool);
+        let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
+        let before_kernel = KernelEvidence {
+            ring_loss: 7,
+            start_insert_failures: 3,
+            ..Default::default()
+        };
+        let grown_kernel = KernelEvidence {
+            ring_loss: 7,
+            start_insert_failures: 4,
+            ..Default::default()
+        };
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let r0 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 3, 5),
+            window_of(10, 20),
+            CounterHealth::default(),
+            before_kernel,
+        );
+        accept_before_bracket(&mut brackets, Ok(r0), &scene.plan, brgen, &mut seq)
+            .expect("before accepts");
+        assert_eq!(seq, 1);
+        let r1 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 5, 7),
+            window_of(20, 30),
+            CounterHealth::default(),
+            grown_kernel,
+        );
+        assert_eq!(
+            accept_after_bracket(
+                &mut brackets,
+                Ok(r1),
+                &scene.plan,
+                CounterMode::Counts,
+                brgen,
+                &mut seq
+            ),
+            AfterBracketAcceptance::Mismatched("kernel")
+        );
+        assert_eq!(seq, 1, "an interval mismatch assigns no seq");
+        let baseline = brackets
+            .collector
+            .current()
+            .expect("the baseline survives the mismatch");
+        assert_eq!(
+            counter_loss_cells(&baseline.view().kernel),
+            counter_loss_cells(&before_kernel),
+            "the mismatched after read is not observed"
+        );
+        // Next window over the grown counts: a fresh before baseline
+        // and a matching after read.
+        let r2 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 5, 7),
+            window_of(20, 30),
+            CounterHealth::default(),
+            grown_kernel,
+        );
+        accept_before_bracket(&mut brackets, Ok(r2), &scene.plan, brgen, &mut seq)
+            .expect("the next before accepts");
+        assert_eq!(seq, 2);
+        let r3 = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 7, 9),
+            window_of(30, 40),
+            CounterHealth::default(),
+            grown_kernel,
+        );
+        let AfterBracketAcceptance::Fresh(receipt) = accept_after_bracket(
+            &mut brackets,
+            Ok(r3),
+            &scene.plan,
+            CounterMode::Counts,
+            brgen,
+            &mut seq,
+        ) else {
+            panic!("the next window matches");
+        };
+        assert_eq!((seq, receipt.seq), (3, 3));
     }
 
     #[test]

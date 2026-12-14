@@ -87,15 +87,28 @@ def pinned_evidence(mode, leg):
 
     Smoke shapes come from the enforced pin table; full shapes from the
     UNVERIFIED record (single out-of-window sample, never consulted by
-    the gate).
+    the gate). Every shape carries a complete typed pause record, as
+    shipped v3 evidence always does: smoke is fully confirmed
+    (sigstop 6/6/0/0, no pause causes); the full UNVERIFIED sample
+    carries the pause_partial cause, so its record is the matching
+    partial lattice (6 attempts, 5 confirmed, 1 partial).
     """
     table = dict(_COMPARE.EXPECTED_TERMINAL)
     table.update(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED)
     complete, detail, causes, skipped = table[(mode, leg)]
+    if mode == "full":
+        pause = {"pause": "partial", "pause_attempts": 6,
+                 "pause_confirmed": 5, "pause_partial": 1,
+                 "pause_unavailable": 0}
+    else:
+        pause = {"pause": "sigstop", "pause_attempts": 6,
+                 "pause_confirmed": 6, "pause_partial": 0,
+                 "pause_unavailable": 0}
     return {
         "completeness": complete,
         "verdict_detail": detail,
         "semantic_capture_failures": 0,
+        **pause,
         "gap_classes": {
             name: {"status": "test", "causes": list(values)}
             for name, values in causes.items()
@@ -959,11 +972,11 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
             "completeness": "PARTIAL",
             "verdict_detail": "concrete_gap",
             "semantic_capture_failures": 0,
-            "pause": None,
-            "pause_attempts": None,
-            "pause_confirmed": None,
-            "pause_partial": None,
-            "pause_unavailable": None,
+            "pause": "sigstop",
+            "pause_attempts": 6,
+            "pause_confirmed": 6,
+            "pause_partial": 0,
+            "pause_unavailable": 0,
             "gap_causes": {
                 "observation": ["loader_discovery", "pid_descendant_gaps",
                                 "skipped"],
@@ -1288,6 +1301,9 @@ class TransientVerdictTests(unittest.TestCase):
         # record (partial state, counters) the drift refuses.
         rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
         evidence_c = pinned_evidence("smoke", "c")
+        for name in ("pause", "pause_attempts", "pause_confirmed",
+                     "pause_partial", "pause_unavailable"):
+            del evidence_c[name]
         evidence_c["gap_classes"]["observation"]["causes"].append(
             "pause_partial")
         with tempfile.TemporaryDirectory() as tmp:
@@ -1356,6 +1372,224 @@ class TransientVerdictTests(unittest.TestCase):
             {"evidence": evidence}, "smoke", "c")
         self.assertFalse(ok)
         self.assertEqual(detail, records["malformed"])
+
+    def test_missing_all_pause_fields_is_malformed(self):
+        # Shipped v3 evidence always carries all five pause fields
+        # (render asserts the live-evidence set), so their absence is
+        # malformed in every mode, never a tolerated empty record.
+        for mode, leg in (("smoke", "c"), ("full", "c")):
+            with self.subTest(mode=mode):
+                evidence = pinned_evidence(mode, leg)
+                for name in ("pause", "pause_attempts", "pause_confirmed",
+                             "pause_partial", "pause_unavailable"):
+                    del evidence[name]
+                records = _COMPARE.judged_terminal_records(
+                    {"evidence": evidence})
+                self.assertEqual(records["malformed"],
+                                 "evidence pause fields are missing")
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    {"evidence": evidence}, mode, leg)
+                self.assertFalse(ok)
+                self.assertEqual(detail, records["malformed"])
+
+    def test_unknown_pause_state_is_malformed(self):
+        # The state enum is judged at extraction: a bogus state is
+        # malformed there, not merely refused later by the lattice.
+        evidence = pinned_evidence("smoke", "c")
+        self.pause_fields(evidence, pause="bogus", attempts=6,
+                          confirmed=6, partial=0, unavailable=0)
+        records = _COMPARE.judged_terminal_records({"evidence": evidence})
+        self.assertEqual(records["malformed"],
+                         "evidence.pause is not a pause state")
+        ok, _detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence}, "smoke", "c")
+        self.assertFalse(ok)
+
+    def test_pause_counter_types_are_malformed(self):
+        # Each counter must be a genuine count: bools (an int
+        # subclass), strings and negatives are malformed per field.
+        cases = (("pause_attempts", "6"), ("pause_confirmed", True),
+                 ("pause_partial", "1"), ("pause_unavailable", -1))
+        for name, bad in cases:
+            with self.subTest(field=name):
+                evidence = pinned_evidence("smoke", "c")
+                self.pause_fields(evidence, pause="sigstop",
+                                  attempts=6, confirmed=6,
+                                  partial=0, unavailable=0)
+                evidence[name] = bad
+                records = _COMPARE.judged_terminal_records(
+                    {"evidence": evidence})
+                self.assertEqual(records["malformed"],
+                                 f"evidence.{name} is not a count")
+
+    def test_pause_partial_zero_counter_with_cause_is_refused(self):
+        # The surviving-mutant shape: state partial only because one
+        # attempt was unavailable (6 == 5+0+1), partial counter 0,
+        # yet the pause_partial cause is named. Cause without its
+        # counter contradicts the producer and refuses.
+        evidence_c = self.pause_fields(
+            pinned_evidence("smoke", "c"), attempts=6, confirmed=5,
+            partial=0, unavailable=1)
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        records = _COMPARE.judged_terminal_records(
+            {"evidence": evidence_c})
+        want_obs = sorted(_COMPARE.EXPECTED_TERMINAL[("smoke", "c")][2]
+                          ["observation"])
+        self.assertFalse(_COMPARE.accepted_pause_partial(
+            want_obs, records["gap_causes"]["observation"], records))
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence_c}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertIn("pause_partial", detail)
+
+    def test_pause_unavailable_counter_without_cause_is_refused(self):
+        # Cause iff counter holds for pause_unavailable too: an
+        # unavailable counter under the exact pinned causes refuses.
+        evidence_c = self.pause_fields(
+            pinned_evidence("smoke", "c"), attempts=6, confirmed=5,
+            partial=0, unavailable=1)
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence_c}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertIn("pause_unavailable", detail)
+
+    def test_pause_unavailable_cause_without_counter_is_refused(self):
+        # And the other direction: the cause with a zero counter.
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_unavailable")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence_c}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertIn("pause_unavailable", detail)
+
+    def test_pause_partial_with_unavailable_is_refused(self):
+        # The accepted drift is a partial pause with no unavailable
+        # attempt: mixed counters refuse even with both causes named,
+        # and with only the partial cause (the unavailable counter
+        # then also lacks its cause).
+        for extra in (("pause_partial",),
+                      ("pause_partial", "pause_unavailable")):
+            with self.subTest(extra=extra):
+                evidence_c = self.pause_fields(
+                    pinned_evidence("smoke", "c"), attempts=6,
+                    confirmed=4, partial=1, unavailable=1)
+                evidence_c["gap_classes"]["observation"]["causes"].extend(
+                    extra)
+                ok, _detail = _COMPARE.terminal_verdict_check(
+                    {"evidence": evidence_c}, "smoke", "c")
+                self.assertFalse(ok)
+
+    def test_pause_partial_count_two_is_accepted(self):
+        # Any positive partial count is the invariant (timing-held
+        # stops vary under host load; recall gates separately):
+        # two held-only-by-backstop stops with exact recall pass.
+        evidence_c = self.pause_fields(
+            pinned_evidence("smoke", "c"), attempts=7, confirmed=5,
+            partial=2, unavailable=0)
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence_c}, "smoke", "c")
+        self.assertTrue(ok, detail)
+        self.assertIn("partial=2", detail)
+
+    def test_pause_lattice_state_mismatch_with_exact_pin_is_refused(self):
+        # Unique lattice killer: causes exactly match the pin and
+        # both counters are zero (cause-iff holds), but the state
+        # label contradicts the derivation (attempts>0 derives
+        # sigstop, never none). Only the lattice check refuses.
+        evidence_c = self.pause_fields(
+            pinned_evidence("smoke", "c"), pause="none", attempts=6,
+            confirmed=6, partial=0, unavailable=0)
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence_c}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertIn("lattice", detail)
+
+    def test_pause_lattice_sum_mismatch_with_exact_pin_is_refused(self):
+        # Unique lattice killer for the arithmetic clause: the
+        # state matches the derivation and causes match the pin,
+        # but the counters do not add up (5 != 6).
+        evidence_c = self.pause_fields(
+            pinned_evidence("smoke", "c"), pause="sigstop", attempts=6,
+            confirmed=5, partial=0, unavailable=0)
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence_c}, "smoke", "c")
+        self.assertFalse(ok)
+        self.assertIn("lattice", detail)
+
+    def test_full_mode_bad_pause_lattice_is_refused(self):
+        # Full mode compares no values (UNVERIFIED), but an internally
+        # contradictory lattice is a malformed shape, not a value:
+        # sigstop with a partial counter refuses before the return.
+        evidence = pinned_evidence("full", "c")
+        self.pause_fields(evidence, pause="sigstop", attempts=6,
+                          confirmed=5, partial=1, unavailable=0)
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence}, "full", "c")
+        self.assertFalse(ok)
+        self.assertIn("lattice", detail)
+
+    def test_accepted_pause_partial_predicate_clauses(self):
+        # Each clause of the shared accept predicate, judged at its
+        # own seam: the gate's lattice/cause-iff guards dominate
+        # some of these on the terminal path, so the predicate is
+        # also pinned directly (the leg printers share it).
+        want_obs = sorted(_COMPARE.EXPECTED_TERMINAL[("smoke", "c")][2]
+                          ["observation"])
+        accept_obs = sorted(want_obs + ["pause_partial"])
+
+        def records_for(**kwargs):
+            evidence = self.pause_fields(
+                pinned_evidence("smoke", "c"), **kwargs)
+            return _COMPARE.judged_terminal_records(
+                {"evidence": evidence})
+
+        good = records_for(attempts=6, confirmed=5, partial=1,
+                           unavailable=0)
+        self.assertTrue(_COMPARE.accepted_pause_partial(
+            want_obs, accept_obs, good))
+        cases = {
+            "malformed": dict(good, malformed="evidence pause fields "
+                                "are missing"),
+            "wrong-state": records_for(pause="sigstop", attempts=6,
+                                       confirmed=5, partial=1,
+                                       unavailable=0),
+            "sum-drift": records_for(attempts=7, confirmed=5,
+                                     partial=1, unavailable=0),
+            "unavailable-positive": records_for(
+                attempts=6, confirmed=4, partial=1, unavailable=1),
+            "partial-zero": records_for(attempts=6, confirmed=5,
+                                        partial=0, unavailable=1),
+        }
+        for name, records in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(_COMPARE.accepted_pause_partial(
+                    want_obs, accept_obs, records))
+        with self.subTest(case="extra-cause"):
+            self.assertFalse(_COMPARE.accepted_pause_partial(
+                want_obs, sorted(accept_obs + ["pause_unavailable"]),
+                good))
+
+    def test_coverage_leg_accepts_pause_and_names_it(self):
+        # Leg (b) mirror of the leg-(c) accept: its printer shares
+        # the predicate and must name the accept in the coverage row.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_b = self.pause_fields(pinned_evidence("smoke", "b"))
+        evidence_b["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_b=evidence_b)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            coverage = next(row for row in self.rows(cell)
+                            if row["cell"] ==
+                            "pkcs11-check-default-coverage")
+            self.assertIn("accepted pause_partial", coverage["detail"])
 
     def test_transient_needs_the_empty_pin(self):
         # The allowance is scoped to the pinned-empty semantics causes

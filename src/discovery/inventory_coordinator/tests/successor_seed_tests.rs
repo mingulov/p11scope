@@ -381,15 +381,15 @@ fn counts_for_a_prepared_ordinary_first_row_keep_base_zero() {
 }
 
 #[test]
-fn counts_for_a_minted_successor_with_dropped_setup_row_base_past_the_seed() {
-    // R071C sm1 overcount (+1): gen-0 binds, then its next image
+fn counts_for_a_minted_successor_with_dropped_setup_row_keep_base_zero() {
+    // Fail-closed successor arm: gen-0 binds, then its next image
     // proves the row-proven transition and the mint retires gen-0.
     // The setup witness never lands for the successor (refused
     // pre-mint: no binding for the new exec yet): its first bound
-    // row passes through the ordinary endpoint. The successor's
-    // absolute still opens with the setup seed (a fresh image must
-    // fetch its table on the live setup endpoint), so the bind
-    // bases past it: refresh to 44 reads 43, never 44.
+    // row passes through the ordinary endpoint. No witness proves a
+    // setup seed inside the successor's absolute, so the bind keeps
+    // base 0 and refresh to 44 reads 44: the seed is never inferred
+    // from spawn timing or a live setup endpoint.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
     // Both endpoints attached at capture start (before the spawn):
@@ -446,20 +446,18 @@ fn counts_for_a_minted_successor_with_dropped_setup_row_base_past_the_seed() {
         .edges()
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
-    assert_eq!(edge.entry_count, 43);
+    assert_eq!(edge.entry_count, 44);
 }
 
 #[test]
-fn counts_for_a_hook_minted_successor_with_unread_setup_row_base_past_the_seed() {
-    // The R071C sm1 overcount's other route (+1): the exec hook —
-    // not a row — proves the transition ("none were read"), so the
-    // successor's pair is bound fresh, through the ordinary
-    // endpoint (no setup witness ever landed). The successor's
-    // absolute still opens with the setup seed (a fresh image must
-    // fetch its table on the live setup endpoint): refresh to 44
-    // reads 43, never 44. Contrast
-    // `counts_for_an_ordinary_first_row_keep_base_zero_at_the_same_timing`,
-    // which keeps base 0 for first-image pairs.
+fn counts_for_a_hook_minted_successor_with_unread_setup_row_keep_base_zero() {
+    // The hook route ("none were read"): the exec hook — not a
+    // row — proves the transition, so the successor's pair binds
+    // fresh through the ordinary endpoint with no setup witness
+    // ever landed. Fail closed like every unwitnessed shape:
+    // refresh to 44 reads 44. Contrast the witnessed successor in
+    // `successor_seed_scope_tests`, whose setup-first row bases
+    // past exactly one seed.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
     // Both endpoints attached at capture start (before the spawn):
@@ -527,14 +525,13 @@ fn counts_for_a_hook_minted_successor_with_unread_setup_row_base_past_the_seed()
         .edges()
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
-    assert_eq!(edge.entry_count, 43);
+    assert_eq!(edge.entry_count, 44);
 }
 
 #[test]
 fn counts_for_a_successor_without_named_setup_endpoints_keep_base_zero() {
-    // The unwitnessed-successor seed needs a plan that names setup
-    // endpoints: on a setup-less plan a successor's ordinary first
-    // row keeps base 0 (there is no seed to base past).
+    // On a setup-less plan a successor's ordinary first row keeps
+    // base 0 (there is no seed to base past).
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
     for member in [setup, ordinary] {
@@ -586,10 +583,10 @@ fn counts_for_a_successor_without_named_setup_endpoints_keep_base_zero() {
 
 #[test]
 fn counts_for_a_successor_with_late_setup_endpoint_keep_base_zero() {
-    // The unwitnessed-successor seed needs a setup endpoint live
-    // before the spawn: a setup attached after the spawn missed
-    // the seed (it is not in the absolute), so the bind keeps
-    // base 0 even though the pair's own endpoint was live.
+    // A successor whose setup endpoint attached after the spawn
+    // keeps base 0 on its ordinary first row even though the
+    // pair's own endpoint was live: no setup witness row bounds
+    // the pair, so no seed is taken.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
     let endpoint = native.scene.delta.endpoints[ordinary].id;
@@ -645,12 +642,13 @@ fn counts_for_a_successor_with_late_setup_endpoint_keep_base_zero() {
 }
 
 #[test]
-fn counts_for_a_successor_reviving_past_a_zero_tombstone_base_past_the_seed() {
+fn counts_for_a_successor_reviving_past_a_zero_tombstone_keep_base_zero() {
     // The tombstoned twin of the dropped-setup route: the
     // pre-mint rows drop with nothing attributed, the drop
     // prunes to a zero tombstone, and the successor revives
-    // past it through the ordinary endpoint. The revival bases
-    // past the unwitnessed setup seed: refresh to 44 reads 43.
+    // past it through the ordinary endpoint. A zero tombstone
+    // carries no seed proof, so the revival keeps base 0 and
+    // refresh to 44 reads 44.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
     for member in [setup, ordinary] {
@@ -696,12 +694,12 @@ fn counts_for_a_successor_reviving_past_a_zero_tombstone_base_past_the_seed() {
         .edges()
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
-    assert_eq!(edge.entry_count, 43);
+    assert_eq!(edge.entry_count, 44);
 }
 
 #[test]
 fn counts_for_a_successor_rebinding_past_a_nonzero_drop_cover_no_seed() {
-    // Complement of the dropped-setup fix: the pre-mint rows drop
+    // Complement of the zero-drop arm: the pre-mint rows drop
     // with 5 attributed (folded to the unbound bucket, not the
     // edge), so the dropped prefix already covers the seed and the
     // successor's rebind adds none: refresh to 44 past the drop of

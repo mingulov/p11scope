@@ -728,18 +728,7 @@ first and which is never counted. Any weaker evidence (ordinary
 endpoints; unknown, unauthorized, empty or aliased slot names;
 same-tick births; unknown start times; a missing attach cutover;
 endpoints attached after the spawn; delayed attach receipts) keeps
-base 0, preserving the observed count. One inferred case sits
-beside the witnessed one: a successor minted by an exec whose
-setup witness dropped before the mint (or was never read) bases
-past the seed when its own object's setup endpoint was live
-before the spawn and the timing proofs hold. That inference
-assumes a fresh image fetches its function table before any
-ordinary call — the same assumption the witnessed case relies on,
-stated here because it is an assumption, not an observation: a
-successor that reaches a provider without the hooked getter
-(`dlsym` of `C_Initialize`, a statically linked consumer) made no
-setup call, and its pair undercounts by one. A setup endpoint on
-any other object never seeds a pair. Each rebased seed discloses
+base 0, preserving the observed count. Each rebased seed discloses
 its window through exactly one `demoted count placed` gap recording
 a count of placements on its module.
 

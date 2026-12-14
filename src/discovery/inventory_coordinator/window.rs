@@ -1298,6 +1298,41 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
+    /// Whether an on-time row's first sight is the caller's setup seed
+    /// (fetch the function table): the row's witness endpoint — the
+    /// endpoint the pair's first recorded entry passed through — is a
+    /// plan-proven setup hook, the caller provably spawned after the
+    /// initial attach, and that endpoint was already live then, so the
+    /// seed was observed (a seed missed before its endpoint attached
+    /// keeps base 0). Ticks alone never exclude: an ordinary first
+    /// entry at the same timing keeps base 0. All three stamps share
+    /// the boot-time tick basis (suspend-proof). Same-tick births,
+    /// unknown start times, a missing cutover, unattached endpoints
+    /// and unproven endpoints all keep base 0: the seed base applies
+    /// only when every proof holds.
+    pub(super) fn seeded_first_sight(&self, row: &WitnessRow, caller: CallerId) -> bool {
+        if !self.setup_endpoints.contains(&row.endpoint) {
+            return false;
+        }
+        let Some(attach) = self.attach_ticks else {
+            return false;
+        };
+        let Some(started) = self
+            .adapter
+            .record(caller)
+            .and_then(|record| record.start_time)
+        else {
+            return false;
+        };
+        if started <= attach {
+            return false;
+        }
+        self.capture
+            .as_ref()
+            .and_then(|capture| capture.attached_ticks.get(&row.endpoint))
+            .is_some_and(|live| *live < started)
+    }
+
     pub(super) fn suspend_recovery(&mut self, key: PairKey, recovery: &mut PairRecovery) {
         recovery.blocked = true;
         recovery.recovered = false;

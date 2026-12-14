@@ -615,7 +615,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // any stale fold memory from an earlier fold-and-revive
                 // cycle no longer describes this incarnation.
                 self.pair_folded.remove(&key);
-                self.rebased_pair_base(row, caller, *base, *base_since)
+                (*base, *base, *base_since, *base_since)
             }
             // A pruned dropped pair keeps its exact base as a tombstone:
             // the revival rebases past it exactly like an unpruned drop.
@@ -631,7 +631,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // first: it bases past exactly that one call, so only
             // counted calls stage.
             None => {
-                let fresh = if self.pair_seed(row, caller) {
+                let fresh = if self.seeded_first_sight(row, caller) {
                     (1, 1, held_first, held_first)
                 } else {
                     (0, 0, 0, held_first)
@@ -639,7 +639,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.pair_dropped_tombstones
                     .get(&key)
                     .map_or(fresh, |pruned| {
-                        self.rebased_pair_base(row, caller, pruned.base, pruned.base_since)
+                        (
+                            pruned.base,
+                            pruned.base,
+                            pruned.base_since,
+                            pruned.base_since,
+                        )
                     })
             }
         };

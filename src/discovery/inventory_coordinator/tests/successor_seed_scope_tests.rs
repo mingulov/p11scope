@@ -1,11 +1,11 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Seed-scope tests: the unwitnessed-successor seed must come from
-//! the successor pair's own object, and every clause of the seed
-//! predicate (incarnation, timing proofs, witnessed-or-unwitnessed
-//! collapse to one seed) has a killing test. Split beside
-//! `successor_seed_tests.rs` for the size ratchet; the family names
-//! only `pub(super)` harness helpers.
+//! Seed-scope tests: a successor pair bases past its seed only on
+//! a witnessed setup row for its own object, and every clause of
+//! the seed predicate (first-image ordinary rows, timing proofs)
+//! has a killing test. Split beside `successor_seed_tests.rs` for
+//! the size ratchet; the family names only `pub(super)` harness
+//! helpers.
 use super::tests::{NativeScene, exec_hook_drain, watched_native_with_setup};
 use super::*;
 
@@ -208,10 +208,9 @@ fn counts_for_an_ordinary_first_row_with_live_setup_endpoint_keep_base_zero() {
 
 #[test]
 fn counts_for_a_successor_with_witnessed_setup_row_base_past_one_seed_only() {
-    // Collapse: a hook-minted successor whose setup witness lands
-    // after the mint and binds as its first row through the setup
-    // endpoint satisfies both the witnessed and the unwitnessed
-    // seed predicates. The pair bases past exactly one seed, so
+    // Witnessed successor: a hook-minted successor whose setup
+    // witness lands after the mint and binds as its first row
+    // through the setup endpoint bases past exactly one seed, so
     // refresh to 44 reads 43, never 42.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
@@ -234,11 +233,11 @@ fn counts_for_a_successor_with_witnessed_setup_row_base_past_one_seed_only() {
 
 #[test]
 fn counts_for_a_successor_whose_own_endpoint_attached_after_the_spawn_keep_base_zero() {
-    // Timing conjunct: the successor's own-object setup endpoint
-    // was live before the spawn, but the pair's own (ordinary)
-    // endpoint attached only after it, so the spawn/attach
-    // liveness proofs for the pair's counter fail and the bind
-    // keeps base 0: refresh to 44 reads 44.
+    // The successor's own-object setup endpoint was live before
+    // the spawn, but the pair's own (ordinary) endpoint attached
+    // only after it and its first bound row is ordinary: no
+    // witnessed setup seed bounds the pair, so the bind keeps
+    // base 0 and refresh to 44 reads 44.
     let (mut native, caller, setup, ordinary) = watched_native_with_setup();
     native.scene.coordinator.attach_ticks = Some(400);
     attach_at(&mut native, setup, 300);

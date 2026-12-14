@@ -58,6 +58,26 @@ impl OpenError {
     pub fn errno(&self) -> Option<i32> {
         self.errno
     }
+
+    /// The `fstat`-failure refusal. Unreachable in practice (a just-pinned
+    /// fd always stats), so this named constructor — called by production,
+    /// pinned by unit test — is what keeps the shape killed.
+    pub(crate) fn metadata(error: std::io::Error) -> Self {
+        open_error(
+            OpenKind::Metadata,
+            format!("metadata failed: {error}"),
+            error.raw_os_error(),
+        )
+    }
+
+    /// The pinned-reopen refusal for the plain path.
+    pub(crate) fn pinned_reopen(error: std::io::Error) -> Self {
+        open_error(
+            OpenKind::PinnedReopen,
+            format!("opening pinned regular file failed: {error}"),
+            error.raw_os_error(),
+        )
+    }
 }
 
 impl Display for OpenError {
@@ -88,28 +108,27 @@ pub fn open_regular(path: &Path) -> Result<std::fs::File, crate::HeldError> {
                 error.raw_os_error(),
             )
         })?;
-    let metadata = pinned.metadata().map_err(|error| {
-        open_error(
-            OpenKind::Metadata,
-            format!("metadata failed: {error}"),
-            error.raw_os_error(),
-        )
-    })?;
+    let metadata = pinned.metadata().map_err(OpenError::metadata)?;
     if !metadata.file_type().is_file() {
         return Err(open_error(OpenKind::NotRegular, "not a regular file".into(), None).into());
     }
+    reopen_pinned(&pinned, |error| OpenError::pinned_reopen(error).into())
+}
+
+/// The one shared pinned-reopen mechanics: a readable `O_CLOEXEC`
+/// descriptor for the held inode through `/proc/self/fd`, never a
+/// pathname re-resolve. Plain, rooted and host opens all end here; the
+/// caller supplies the error constructor so each path keeps its own
+/// byte-identical reason.
+pub(crate) fn reopen_pinned(
+    pinned: &std::fs::File,
+    describe: impl FnOnce(std::io::Error) -> crate::HeldError,
+) -> Result<std::fs::File, crate::HeldError> {
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_CLOEXEC)
         .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
-        .map_err(|error| {
-            open_error(
-                OpenKind::PinnedReopen,
-                format!("opening pinned regular file failed: {error}"),
-                error.raw_os_error(),
-            )
-            .into()
-        })
+        .map_err(describe)
 }
 
 /// [`open_regular`] plus a metadata read on the reopened descriptor: the
@@ -117,13 +136,7 @@ pub fn open_regular(path: &Path) -> Result<std::fs::File, crate::HeldError> {
 /// (`metadata failed: …`) and errno.
 pub fn open_object(path: &Path) -> Result<std::fs::File, crate::HeldError> {
     let file = open_regular(path)?;
-    file.metadata().map_err(|error| {
-        crate::HeldError::from(open_error(
-            OpenKind::Metadata,
-            format!("metadata failed: {error}"),
-            error.raw_os_error(),
-        ))
-    })?;
+    file.metadata().map_err(OpenError::metadata)?;
     Ok(file)
 }
 
@@ -276,6 +289,57 @@ mod tests {
             open_regular(&fifo).unwrap_err().reason(),
             "not a regular file"
         );
+    }
+
+    /// A live fd the `/proc/self/fd` reopen deterministically refuses:
+    /// a socket cannot be reopened by path (ENXIO), so the shared reopen
+    /// fails without touching any real file.
+    fn unreopenable_fd() -> std::fs::File {
+        use std::os::fd::FromRawFd as _;
+
+        let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+        assert!(fd >= 0, "socket() for the unreopenable-fd fixture");
+        // SAFETY: socket() returned a newly owned descriptor.
+        unsafe { std::fs::File::from_raw_fd(fd) }
+    }
+
+    #[test]
+    fn pinned_reopen_failure_keeps_the_plain_reason() {
+        let pin = unreopenable_fd();
+        let error =
+            reopen_pinned(&pin, |error| OpenError::pinned_reopen(error).into()).unwrap_err();
+        assert_eq!(
+            error.reason(),
+            format!(
+                "opening pinned regular file failed: {}",
+                std::io::Error::from_raw_os_error(libc::ENXIO)
+            )
+        );
+        assert_eq!(error.errno(), Some(libc::ENXIO));
+    }
+
+    #[test]
+    fn refusal_constructors_keep_kind_reason_and_errno() {
+        let metadata = OpenError::metadata(std::io::Error::from_raw_os_error(libc::ESTALE));
+        assert_eq!(metadata.kind(), OpenKind::Metadata);
+        assert_eq!(
+            metadata.reason(),
+            format!(
+                "metadata failed: {}",
+                std::io::Error::from_raw_os_error(libc::ESTALE)
+            )
+        );
+        assert_eq!(metadata.errno(), Some(libc::ESTALE));
+        let reopen = OpenError::pinned_reopen(std::io::Error::from_raw_os_error(libc::ENXIO));
+        assert_eq!(reopen.kind(), OpenKind::PinnedReopen);
+        assert_eq!(
+            reopen.reason(),
+            format!(
+                "opening pinned regular file failed: {}",
+                std::io::Error::from_raw_os_error(libc::ENXIO)
+            )
+        );
+        assert_eq!(reopen.errno(), Some(libc::ENXIO));
     }
 
     #[test]

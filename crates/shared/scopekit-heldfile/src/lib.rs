@@ -11,19 +11,24 @@
 //! never follows a pathname twice.
 //!
 //! The logic is ported from `p11scope-manifest`'s `identity` module
-//! (`open_object`, `open_regular`, the whole-file read core and `hex`) at
+//! (`open_object`, `open_regular`, the whole-file read core and `hex`) and
+//! from the rooted/host opens in `src/process/view_filesystem.rs` at
 //! v0.7.2: same bounds, same refusals, same streaming shape. The differences
 //! are the ones the modularization design requires of every shared crate:
 //! typed errors instead of `Result<_, String>`, no PKCS#11 or manifest
 //! vocabulary, and no dependency beyond `std`, `libc` and `sha2`.
 //!
-//! Two deliberate non-ports, both decided by the design's crate map:
+//! Deliberate collapses, all decided by the design's crate map:
 //!
 //! * The `open_object` / `open_object_errno` split collapses: the in-tree
 //!   pair exists because a `String` cannot carry an errno, while
 //!   [`HeldError`] always does ([`HeldError::errno`]). Every `open_object`
 //!   and `open_object_errno` caller is served by [`open_object`], every
 //!   `open_regular` and `open_regular_errno` caller by [`open_regular`].
+//! * The `_object` twins (`open_rooted_object_detailed`,
+//!   `open_host_object`) are the same opens under distinguishable names
+//!   since the object size cap retired; the crate offers one [`open_rooted`]
+//!   and one [`open_host_regular`], and the app keeps its entry names.
 //! * `inspect_file*` composes this crate's bytes-plus-digest with ELF
 //!   classification, which belongs to `scopekit-elf`. That composition
 //!   stays in `p11scope-manifest` until the switchover; see `CALLERS.md`.
@@ -40,11 +45,18 @@ pub mod budget;
 pub mod hash;
 pub mod open;
 pub mod read;
+pub mod rooted;
 
 pub use budget::{ProbeBudget, UnboundedProbeBudget};
 pub use hash::hex;
 pub use open::{OpenError, OpenKind, open_object, open_regular};
 pub use read::{READ_CHUNK_BYTES, ReadError, ReadKind, read_object_bytes, read_object_bytes_with};
+pub use rooted::{
+    RootedOpenError, RootedOpenKind, TRANSIENT_PROBE_RETRIES, fallback_allowed,
+    host_fallback_allowed, is_resolution_errno, is_transient_probe_error, open_host_regular,
+    open_rooted, path_needs_absolute_no_traversal, pin_rooted_regular, reopen_pinned_regular,
+    retry_transient_open,
+};
 
 use std::fmt::{Display, Formatter};
 
@@ -58,6 +70,8 @@ pub enum HeldError {
     Open(OpenError),
     /// A [`read_object_bytes`]/[`read_object_bytes_with`] refusal.
     Read(ReadError),
+    /// A rooted/host open refusal ([`open_rooted`], [`open_host_regular`]).
+    Rooted(RootedOpenError),
 }
 
 impl HeldError {
@@ -67,6 +81,7 @@ impl HeldError {
         match self {
             HeldError::Open(error) => error.reason(),
             HeldError::Read(error) => error.reason(),
+            HeldError::Rooted(error) => error.reason(),
         }
     }
 
@@ -77,6 +92,7 @@ impl HeldError {
         match self {
             HeldError::Open(error) => error.errno(),
             HeldError::Read(_) => None,
+            HeldError::Rooted(error) => error.errno(),
         }
     }
 }
@@ -98,5 +114,11 @@ impl From<OpenError> for HeldError {
 impl From<ReadError> for HeldError {
     fn from(error: ReadError) -> Self {
         HeldError::Read(error)
+    }
+}
+
+impl From<RootedOpenError> for HeldError {
+    fn from(error: RootedOpenError) -> Self {
+        HeldError::Rooted(error)
     }
 }

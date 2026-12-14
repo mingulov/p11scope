@@ -7,7 +7,12 @@ opening a regular file safely (rooted, no symlink surprises), bounded
 positional reads from a held descriptor, content hash of held bytes —
 ported from `crates/manifest/src/identity.rs`
 (`open_object`, `open_regular` + `_errno` twins, the whole-file read
-core, `ProbeBudget`, `hex`).
+core, `ProbeBudget`, `hex`) and from the rooted/host opens in
+`src/process/view_filesystem.rs` (`open_rooted_detailed`,
+`open_rooted_object_detailed`, `pin_rooted_regular_detailed`,
+`open_pinned_regular`, `open_host_regular`, `open_host_object`, the
+fallback gate, the precondition, the transient retry) plus the shared
+retry bound/predicate in `src/process.rs`.
 
 Conventions: `P` = production, `T` = test. Line numbers are base
 `85a4fb307`. "Shape" is what the switchover needs: `same` (drop-in call
@@ -27,6 +32,13 @@ a `String` cannot carry an errno. `HeldError` always carries it
 `scopekit_heldfile::open_regular`. The single `OpenObjectError`
 consumer (`for_open_object_error`) keeps its logic on
 `error.errno()` + `error.reason()`.
+
+Likewise the `_object` twins collapse: `open_rooted_object_detailed`
+delegates to `open_rooted_detailed` and `open_host_object` to
+`open_host_regular` (identical since the object size cap retired), so
+the crate offers one `open_rooted` and one `open_host_regular`; the app
+keeps its distinguishable entry names and both bodies call the same
+mechanism at the switchover.
 
 ## Production callers
 
@@ -105,6 +117,56 @@ taking `&mut dyn ProbeBudget` from here.
 | Site | What it needs |
 |---|---|
 | `src/discovery/identity.rs:12636` | `PinOutcome::for_open_object_error(view, error)`: `error.errno` for the exhaustion check, `error.reason` as the carried message |
+
+### Rooted opens (→ `scopekit_heldfile::open_rooted` / `pin_rooted_regular` / `reopen_pinned_regular`, shape `typed`)
+
+Donors in `src/process/view_filesystem.rs`: `open_rooted_detailed`
+`:955-965`, `open_rooted_object_detailed` `:971-976` (delegating twin),
+`pin_rooted_regular_detailed` `:1126-1215` (precondition, `openat2`
+`RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS` with transient retry, regular
+check), `open_pinned_regular` `:1217-1227` (`/proc/self/fd` reopen).
+The crate takes an already-held root fd (the cold path's retained root
+or a fresh `O_PATH` open of `/proc/<pid>/root` stay with the caller);
+`RootedOpenError::root_handle` shapes that opener's failure at the
+switchover. No production caller uses the rooted entries directly —
+all go through `open_mapped[_object]` below — but the pin/reopen split
+is public because the pin-then-replace proof needs it.
+
+| Site | What it needs |
+|---|---|
+| `src/discovery/identity.rs:10196` | `open_view_rooted_object_cached`: `filesystem.open_mapped(path)` (target→host fallback, plain) |
+| `src/discovery/identity.rs:14055` | `pin_scanned_object_inner`: `filesystem.open_mapped_object(...)` (target→host fallback, object) |
+| `src/discovery/scan.rs:8980` | `ProcScanIo::open_mapped_object`: `filesystem.open_mapped_object(...)` (production `ScanIo`) |
+| `src/discovery/scan.rs:10492` | Scan pass via the `ScanIo` trait (dispatches to the above) |
+
+The `open_mapped`/`open_mapped_fallback` orchestration
+(`view_filesystem.rs:989-1041`), `MappedOpenError` + its
+render-parsed `gap_reason` (`:502-539`), and the root/namespace
+identity reads (`:619-631`, `:1100-1124`) stay in the app (view-bound
+and render-coupled); their bodies adopt `open_rooted`,
+`open_host_regular` and `fallback_allowed` at the switchover, keeping
+every reason byte-identical.
+
+### Host opens (→ `scopekit_heldfile::open_host_regular`, shape `typed`)
+
+Donor: `open_host_regular` `:1048-1091` + delegating
+`open_host_object` `:1096-1098` (precondition, `openat2` from the
+observer root with `RESOLVE_NO_MAGICLINKS`, regular check, reopen; no
+transient retry, reason-only errors — a host failure never retries
+further). Reached only through the fallback above.
+
+### Fallback gate + retry (same names, shape `same`)
+
+Pure logic ported verbatim (namespace ids as `(device, inode)` pairs
+for the gate; the later identity lane may retype them):
+
+| Donor | Consumers today |
+|---|---|
+| `path_needs_absolute_no_traversal` (`:605-610`) | Both rooted/host opens (in-crate) |
+| `is_resolution_errno` (`:596-601`) | `fallback_allowed` (in-crate) |
+| `host_fallback_allowed` (`:547-554`), `fallback_allowed` (`:562-576`) | `open_mapped_fallback` `:1020` (stays in app; calls this predicate at the switchover) |
+| `retry_transient_open` (`:719-736`) | Rooted pin `:1176` (in-crate) |
+| `TRANSIENT_PROBE_RETRIES`, `is_transient_probe_error` (`src/process.rs:2278-2289`) | Rooted retry (in-crate) and the process census pidfd poll (`src/process.rs:2311,2338`; adopts this owner at the switchover) |
 
 ## `inspect_file*`: different shape (served via composition, not a port)
 
@@ -220,6 +282,13 @@ name-collision non-calls noted at the end.
 - `identify` — no production callers; only
   `crates/manifest/tests/identity.rs:113,123,135,145`. It stays in
   `p11scope-manifest` (manifest-reuse composition, not this job).
+- Rooted/mapped opens (test) — direct `open_rooted_detailed` uses:
+  `src/discovery/scan.rs:19582,19719`,
+  `src/process/cold_view_tests.rs:311`; mapped-object test doubles:
+  `src/discovery/scan.rs:19727,35699,35711`. The `view_filesystem.rs`
+  unit tests (`:1236-1354` gate/predicate tables, `:1835-1950` rooted
+  pin/replace/size, `:2103-2177` traversal + retry, `:2182-2355`
+  fallback/magic-link) are the port's behavior corpus, not callers.
 
 Name-collision non-calls (no action): `src/discovery/scan.rs:6737`
 defines the local `open_object_with_map_files_fallback` (which opens via
@@ -227,12 +296,53 @@ defines the local `open_object_with_map_files_fallback` (which opens via
 `src/discovery/scan.rs:10495` calls that local function;
 `src/discovery/identity.rs:838` and `src/discovery/scan.rs:1495` mention
 `inspect_file` in comments; `src/process.rs:931` `identify(&pin)` is the
-unrelated process-tracker method.
+unrelated process-tracker method;
+`src/discovery/inventory_coordinator.rs:10937,11025`
+`retained_fallback_allowed` is an unrelated witness gate.
 
-## Adjacent but out of scope (not this job, not ported)
+## Safe-open landscape (corrected: three ported implementations)
 
-- `fanotify.rs:1750` `O_PATH|O_NOFOLLOW` probe for the mark-fd symlink
-  refusal: fanotify-mark semantics, stays with its owner.
+An earlier revision of this file wrongly claimed a single safe-open
+implementation. The full survey (`openat2`/`RESOLVE_*`, `O_NOFOLLOW`
+chains, `/proc/<pid>/root` opens) finds three implementations of this
+job, all now ported — plus domain-specific opens that stay out:
+
+Ported (this crate serves them, reasons byte-identical):
+
+- Plain `O_PATH` pin + same-inode `/proc/self/fd` reopen:
+  `crates/manifest/src/identity.rs:230-264` (+ `:131-145` twin).
+- Rooted `openat2` (`RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`) pin +
+  same-inode reopen: `src/process/view_filesystem.rs:1126-1227`
+  (entries `:955-976`).
+- Host `openat2` (`RESOLVE_NO_MAGICLINKS`) pin + same-inode reopen:
+  `src/process/view_filesystem.rs:1048-1098`.
+- The crate's single shared reopen mechanics (`open::reopen_pinned`)
+  ends all three paths; each keeps its own reason text.
+
+Stay out (surveyed, not this job):
+
+- `open_mapped`/`open_mapped_fallback` orchestration,
+  `MappedOpenError::gap_reason`, root/namespace identity reads
+  (`view_filesystem.rs:502-539,619-631,989-1041,1100-1124`): view-bound
+  and render-coupled; adopt this crate's mechanisms at the switchover.
+- `mapped_file_metadata` (`:913-953`, `O_DIRECTORY|O_NOFOLLOW`
+  `/proc/<tid>` + `map_files`) → identity/procfs lanes.
+- `open_maps`/`open_memory`/`open_executable`/`open_mountinfo`
+  (`:893-911`), cold-root pin `filesystem_at` (`:458-498`) → procfs
+  lane / view establishment.
+- `open_file_for_mark_impl` (`src/fanotify.rs:1739-1794`, `O_PATH`
+  probe + fd reopen with mark-specific flags): reviewer-declined,
+  stays in the app (design Q8 file-open watcher).
+- `openat2_directory` (`src/output.rs:1128-1180`,
+  `RESOLVE_NO_SYMLINKS` directory open + `O_NOFOLLOW` walk fallback):
+  output-writer domain, stays.
+- Scope/census opens (`src/scope.rs:385-416`,
+  `src/scope/inventory_cgroup.rs:613,691`, `RESOLVE_NO_SYMLINKS` /
+  `RESOLVE_BENEATH` directory confinement): scope/cgroup lanes, stay.
+- One-shot `O_NOFOLLOW` opens (`src/attach/identity_iter.rs:1911,1949`
+  iterator fds, `src/discovery/retained_member.rs:511,528`,
+  `src/discovery/unbound_exe.rs:98`, `src/fanotify.rs:1677` mark dir):
+  each serves its own domain mechanism, stay.
 - `engine.rs:28533` `/proc/self/fd/N` reopen of an already-held fd:
   fd custody, not a pathname open.
 - `mapping_file_key`, `fd_mount_id`,
@@ -253,6 +363,5 @@ unrelated process-tracker method.
   (`read_bounded`, `read_hash_chunk_with_resume`,
   `batch_byte_allowance`, `budgeted_reader_for`) stay with their
   owners; they plug into this crate's reader seam unchanged.
-- No second copy of the safe-open (O_PATH pin + same-inode reopen) or
-  of the whole-file streaming read exists anywhere else: the survey
-  found exactly one implementation of each, the ported one.
+- No other whole-file streaming read exists: the survey found exactly
+  one implementation, the ported `read_object_bytes_with` core.

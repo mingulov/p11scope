@@ -246,18 +246,86 @@ fn differential_unbounded_budget_matches_in_tree() {
     }
 }
 
-/// Whether an in-tree `inspect_file_with_reader` error came from the read
-/// core (which runs first) rather than the ELF parse (which runs after).
-fn is_read_error(reason: &str) -> bool {
-    [
-        "metadata failed",
-        "not a regular file",
-        "object length does not fit usize",
-        "read failed",
-        "short read",
-    ]
-    .iter()
-    .any(|prefix| reason.starts_with(prefix))
+/// The read-layer expectation for one (script, file length) scenario,
+/// derived from the typed script kind — never from matching error text.
+/// Both read cores run the same deterministic script over the same fd,
+/// so both must hit the same expectation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReadExpectation {
+    /// The script cannot fail the read: both cores return the whole file.
+    WholeFile,
+    /// The script fails the read with exactly this kind and reason on
+    /// both sides.
+    ReadError {
+        kind: held::ReadKind,
+        reason: String,
+    },
+}
+
+fn read_expectation(kind: ScriptKind, len: u64) -> ReadExpectation {
+    // An empty file never consults the reader: every script converges.
+    if len == 0 {
+        return ReadExpectation::WholeFile;
+    }
+    match kind {
+        ScriptKind::Passthrough | ScriptKind::OneByte => ReadExpectation::WholeFile,
+        ScriptKind::ZeroAlways => ReadExpectation::ReadError {
+            kind: held::ReadKind::ShortRead,
+            reason: format!("short read: 0 of {len} bytes"),
+        },
+        ScriptKind::ZeroAfter(limit) if len <= limit => ReadExpectation::WholeFile,
+        ScriptKind::ZeroAfter(limit) => ReadExpectation::ReadError {
+            kind: held::ReadKind::ShortRead,
+            reason: format!("short read: {limit} of {len} bytes"),
+        },
+        ScriptKind::ErrorOther => ReadExpectation::ReadError {
+            kind: held::ReadKind::Read,
+            reason: "read failed: scripted ceiling".into(),
+        },
+        ScriptKind::ErrorEintr => ReadExpectation::ReadError {
+            kind: held::ReadKind::Read,
+            reason: format!(
+                "read failed: {}",
+                std::io::Error::from_raw_os_error(libc::EINTR)
+            ),
+        },
+        ScriptKind::HalfThenZero => ReadExpectation::ReadError {
+            kind: held::ReadKind::ShortRead,
+            reason: format!("short read: {} of {len} bytes", len / 2),
+        },
+    }
+}
+
+/// One recorded reader call: offset, offered length, and the outcome.
+/// Both cores must produce identical traces: same bounds, same sequence.
+type ReadTrace = Vec<(u64, usize, Result<usize, String>)>;
+
+fn traced(
+    trace: &std::cell::RefCell<ReadTrace>,
+    kind: ScriptKind,
+    file: &std::fs::File,
+    bytes: &mut [u8],
+    offset: u64,
+    covered: &Cell<u64>,
+) -> std::io::Result<usize> {
+    let ret = run_script(kind, file, bytes, offset, covered);
+    trace.borrow_mut().push((
+        offset,
+        bytes.len(),
+        ret.as_ref()
+            .map(|read| *read)
+            .map_err(|error| error.to_string()),
+    ));
+    ret
+}
+
+/// Bytes one side's trace moved: full coverage proves that side's read
+/// converged, independent of what its caller did next (parse or return).
+fn trace_coverage(trace: &ReadTrace) -> usize {
+    trace
+        .iter()
+        .map(|(_, _, ret)| ret.as_ref().map(|read| *read).unwrap_or(0))
+        .sum()
 }
 
 /// Scripted readers shared by both sides: read-layer behaviors the
@@ -360,14 +428,159 @@ fn read_corpus(dir: &Path) -> Vec<(&'static str, PathBuf)> {
     corpus
 }
 
+/// Recorded in-tree parse outcomes for the fixed non-ELF corpus under
+/// read-succeeding scripts: (corpus, script, exact in-tree `Err` string).
+/// Produced by `record_in_tree_parse_outcomes` (below) from the in-tree
+/// code; the differential asserts the live in-tree code still produces
+/// them, so the record cannot drift silently. Host ELF inputs
+/// (`bin-sh`, `self-exe`) are checked live instead: their bytes vary by
+/// host, but both sides must agree Ok with equal digests.
+const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
+    (
+        "empty",
+        "passthrough",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "empty",
+        "one-byte",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "empty",
+        "zero-always",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "empty",
+        "zero-after-100",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "empty",
+        "error-other",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "empty",
+        "error-eintr",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "empty",
+        "half-then-zero",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "text",
+        "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "text",
+        "one-byte",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "text",
+        "zero-after-100",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "one",
+        "passthrough",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "one",
+        "one-byte",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "one",
+        "zero-after-100",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "chunk-minus-1",
+        "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "chunk",
+        "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "chunk-plus-1",
+        "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "two-chunks-tail",
+        "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "sparse",
+        "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+];
+
+/// Regenerates [`IN_TREE_PARSE_RECORDS`]: run
+/// `cargo test -p scopekit-heldfile --test differential record_ -- --ignored --nocapture`
+/// and paste the printed rows. Deterministic: fixed bytes, fixed scripts.
+#[test]
+#[ignore]
+fn record_in_tree_parse_outcomes() {
+    let dir = lane_tempdir("read-record");
+    let corpus = read_corpus(&dir);
+    for (name, path) in &corpus {
+        if matches!(name, &"bin-sh" | &"self-exe") {
+            continue;
+        }
+        let file = held::open_object(path).unwrap();
+        let len = file.metadata().unwrap().len();
+        // Same matrix as the differential: every read-succeeding script
+        // needs its recorded parse row.
+        for (script_name, kind) in scripted_readers() {
+            if matches!(kind, ScriptKind::OneByte) && len > 64 * 1024 {
+                continue;
+            }
+            if !matches!(read_expectation(kind, len), ReadExpectation::WholeFile) {
+                continue;
+            }
+            let covered = Cell::new(0u64);
+            let outcome = intree::inspect_file_with_reader(&file, |file, bytes, offset| {
+                run_script(kind, file, bytes, offset, &covered)
+            });
+            match outcome {
+                Ok(_) => println!("RECORD ({name}, {script_name}): Ok (unexpected ELF?)"),
+                Err(reason) => println!("    (\"{name}\", \"{script_name}\", \"{reason}\"),"),
+            }
+        }
+    }
+}
+
+fn new_kind(error: &held::HeldError) -> held::ReadKind {
+    match error {
+        held::HeldError::Read(error) => error.kind(),
+        other => panic!("read kind expected, got {other:?}"),
+    }
+}
+
 #[test]
 fn differential_read_core_matches_in_tree_through_inspect() {
+    use sha2::Digest as _;
+
     let dir = lane_tempdir("read-core");
     let corpus = read_corpus(&dir);
     let mut elf_ok = 0u32;
     for (name, path) in &corpus {
         let file = held::open_object(path).unwrap();
         let len = file.metadata().unwrap().len();
+        let truth = std::fs::read(path).unwrap();
         for (script_name, kind) in scripted_readers() {
             // One byte per call re-zeros a 1 MiB window per step on both
             // sides (identical code, identical cost): restrict it to
@@ -375,38 +588,96 @@ fn differential_read_core_matches_in_tree_through_inspect() {
             if matches!(kind, ScriptKind::OneByte) && len > 64 * 1024 {
                 continue;
             }
+            let expected = read_expectation(kind, len);
             // In-tree side: the public inspect drives the private read
             // core first; read errors surface verbatim, and on success
             // the sha256 is the core's streamed digest.
+            let old_trace = std::cell::RefCell::new(Vec::new());
             let covered = Cell::new(0u64);
             let old = intree::inspect_file_with_reader(&file, |file, bytes, offset| {
-                run_script(kind, file, bytes, offset, &covered)
+                traced(&old_trace, kind, file, bytes, offset, &covered)
             });
+            let new_trace = std::cell::RefCell::new(Vec::new());
             let covered = Cell::new(0u64);
             let new = held::read_object_bytes_with(&file, |file, bytes, offset| {
-                run_script(kind, file, bytes, offset, &covered)
+                traced(&new_trace, kind, file, bytes, offset, &covered)
             });
-            match (&old, &new) {
-                (Err(old_reason), Err(new_error)) if is_read_error(old_reason) => {
+            // Identical call sequences: same bounds, same chunking, same
+            // stops — on every input, ELF or not.
+            assert_eq!(
+                *old_trace.borrow(),
+                *new_trace.borrow(),
+                "reader trace for {name}/{script_name}"
+            );
+            match (&expected, &old, &new) {
+                (ReadExpectation::ReadError { kind, reason }, Err(old_reason), Err(new_error)) => {
+                    assert_eq!(
+                        old_reason, reason,
+                        "in-tree read error for {name}/{script_name}"
+                    );
+                    assert_eq!(
+                        new_kind(new_error),
+                        *kind,
+                        "new kind for {name}/{script_name}"
+                    );
                     assert_eq!(
                         new_error.reason(),
-                        *old_reason,
-                        "read error for {name}/{script_name}"
+                        *reason,
+                        "new read error for {name}/{script_name}"
                     );
                 }
-                (Err(old_reason), Ok(_)) if !is_read_error(old_reason) => {
-                    // Parse refused after a successful read on both sides.
-                }
-                (Ok(inspected), Ok((_, digest))) => {
-                    elf_ok += 1;
+                (ReadExpectation::WholeFile, old, Ok((data, digest))) => {
+                    // The byte proof, on every success — ELF or not: exact
+                    // bytes and their digest against ground truth.
+                    assert_eq!(*data, truth, "bytes for {name}/{script_name}");
                     assert_eq!(
-                        Some(held::hex(digest).as_str()),
-                        inspected.identity.sha256.as_deref(),
-                        "streamed digest for {name}/{script_name}"
+                        *digest,
+                        <[u8; 32]>::from(sha2::Sha256::digest(&truth)),
+                        "digest for {name}/{script_name}"
                     );
+                    // The in-tree trace independently proves its read
+                    // covered the whole file, so an in-tree Err below is
+                    // mechanically the parse layer, not a missed read
+                    // refusal.
+                    assert_eq!(
+                        trace_coverage(&old_trace.borrow()),
+                        usize::try_from(len).unwrap(),
+                        "in-tree coverage for {name}/{script_name}"
+                    );
+                    match old {
+                        Ok(inspected) => {
+                            elf_ok += 1;
+                            assert_eq!(
+                                Some(held::hex(digest).as_str()),
+                                inspected.identity.sha256.as_deref(),
+                                "streamed digest for {name}/{script_name}"
+                            );
+                        }
+                        Err(parse) => {
+                            // The read provably succeeded (typed scenario
+                            // + exact-byte proof above + identical traces),
+                            // so this is the parse layer. Fixed corpus pins
+                            // the exact recorded string; host inputs agree
+                            // live by elimination.
+                            match IN_TREE_PARSE_RECORDS
+                                .iter()
+                                .find(|(n, s, _)| n == name && s == &script_name)
+                            {
+                                Some((_, _, record)) => assert_eq!(
+                                    parse.as_str(),
+                                    *record,
+                                    "recorded parse outcome for {name}/{script_name}"
+                                ),
+                                None => assert!(
+                                    matches!(name, &"bin-sh" | &"self-exe"),
+                                    "unrecorded parse outcome for {name}/{script_name}: {parse}"
+                                ),
+                            }
+                        }
+                    }
                 }
-                (old, new) => panic!(
-                    "read core disagrees on {name}/{script_name}: in-tree {} vs new {}",
+                (expected, old, new) => panic!(
+                    "read core disagrees on {name}/{script_name}: expected {expected:?}, in-tree {} vs new {}",
                     match old {
                         Ok(_) => "Ok".to_string(),
                         Err(reason) => format!("Err({reason})"),
@@ -453,28 +724,65 @@ fn differential_read_bytes_match_in_tree_digest_on_generated_inputs() {
         );
         let file = held::open_object(&path).unwrap();
         // Cap each reader call at the generated width: partial chunks
-        // must converge to the same whole.
-        let (data, digest) = held::read_object_bytes_with(&file, |file, bytes, offset| {
-            let end = width.min(bytes.len());
-            file.read_at(&mut bytes[..end], offset)
-        })
-        .unwrap();
-        assert_eq!(data.len(), len, "generated input {index}");
-        assert_eq!(
-            digest,
-            <[u8; 32]>::from(sha2::Sha256::digest(&data)),
-            "generated input {index}"
-        );
-        // The in-tree read agrees it converges: inspect reaches the parse
-        // (any non-read outcome) rather than refusing the read.
+        // must converge to the same whole. The capped reader cannot fail
+        // the read, so the typed expectation is always WholeFile.
+        let old_trace = std::cell::RefCell::new(Vec::new());
         let outcome = intree::inspect_file_with_reader(&file, |file, bytes, offset| {
             let end = width.min(bytes.len());
-            file.read_at(&mut bytes[..end], offset)
+            let ret = file.read_at(&mut bytes[..end], offset);
+            old_trace.borrow_mut().push((
+                offset,
+                bytes.len(),
+                ret.as_ref()
+                    .map(|read| *read)
+                    .map_err(|error| error.to_string()),
+            ));
+            ret
         });
-        if let Err(reason) = outcome {
-            assert!(
-                !is_read_error(&reason),
-                "in-tree read refuses generated input {index}: {reason}"
+        let new_trace = std::cell::RefCell::new(Vec::new());
+        let (data, digest) = held::read_object_bytes_with(&file, |file, bytes, offset| {
+            let end = width.min(bytes.len());
+            let ret = file.read_at(&mut bytes[..end], offset);
+            new_trace.borrow_mut().push((
+                offset,
+                bytes.len(),
+                ret.as_ref()
+                    .map(|read| *read)
+                    .map_err(|error| error.to_string()),
+            ));
+            ret
+        })
+        .unwrap();
+        assert_eq!(
+            *old_trace.borrow(),
+            *new_trace.borrow(),
+            "reader trace for generated input {index}"
+        );
+        // The byte proof first: exact regenerated bytes, then lengths,
+        // then the digest of those bytes — never hashing the output to
+        // check itself.
+        let expected = pattern(len, 500 + index);
+        assert_eq!(data, expected, "bytes for generated input {index}");
+        assert_eq!(data.len(), len, "length for generated input {index}");
+        assert_eq!(
+            digest,
+            <[u8; 32]>::from(sha2::Sha256::digest(&expected)),
+            "digest for generated input {index}"
+        );
+        // The in-tree trace independently proves its read covered the
+        // whole file, so its outcome is the parse layer: Ok only with
+        // the same digest; an Err here is a parse refusal by the same
+        // mechanical proof, with nothing further to assert about it.
+        assert_eq!(
+            trace_coverage(&old_trace.borrow()),
+            len,
+            "in-tree coverage for generated input {index}"
+        );
+        if let Ok(inspected) = outcome {
+            assert_eq!(
+                Some(held::hex(&digest).as_str()),
+                inspected.identity.sha256.as_deref(),
+                "digest agreement for generated input {index}"
             );
         }
     }

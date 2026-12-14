@@ -71,6 +71,25 @@ impl Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
+impl ReadError {
+    /// The `fstat`-failure refusal. Unreachable in practice (a held fd
+    /// always stats), so this named constructor — called by production,
+    /// pinned by unit test — is what keeps the shape killed.
+    pub(crate) fn metadata(error: std::io::Error) -> Self {
+        read_error(ReadKind::Metadata, format!("metadata failed: {error}"))
+    }
+
+    /// The length-overflow refusal. Unreachable on 64-bit (a `u64` file
+    /// length always fits `usize`); the named constructor keeps the
+    /// shape killed where the path cannot run.
+    pub(crate) fn length_overflow() -> Self {
+        read_error(
+            ReadKind::LengthOverflow,
+            "object length does not fit usize".into(),
+        )
+    }
+}
+
 /// Reads the whole held object through positional reads, returning the
 /// bytes. The digest the same chunks stream into is dropped; callers that
 /// need it use [`read_object_bytes_with`].
@@ -98,19 +117,12 @@ pub fn read_object_bytes_with(
     file: &std::fs::File,
     mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<(Vec<u8>, [u8; 32]), crate::HeldError> {
-    let metadata = file
-        .metadata()
-        .map_err(|error| read_error(ReadKind::Metadata, format!("metadata failed: {error}")))?;
+    let metadata = file.metadata().map_err(ReadError::metadata)?;
     if !metadata.file_type().is_file() {
         return Err(read_error(ReadKind::NotRegular, "not a regular file".into()).into());
     }
     let len = metadata.len();
-    let len: usize = len.try_into().map_err(|_| {
-        read_error(
-            ReadKind::LengthOverflow,
-            "object length does not fit usize".into(),
-        )
-    })?;
+    let len: usize = len.try_into().map_err(|_| ReadError::length_overflow())?;
     let mut digest = Sha256::new();
     let mut data = Vec::with_capacity(len.min(READ_CHUNK_BYTES));
     while data.len() < len {
@@ -188,6 +200,13 @@ mod tests {
                 .unwrap();
         assert!(data.is_empty());
         assert_eq!(digest, <[u8; 32]>::from(sha2::Sha256::digest([])));
+    }
+
+    #[test]
+    fn chunk_bound_is_one_mebibyte_absolute() {
+        // The bound is an absolute ported value, not just self-consistent:
+        // bumping the constant must fail here, not pass everywhere.
+        assert_eq!(READ_CHUNK_BYTES, 1024 * 1024);
     }
 
     #[test]
@@ -304,6 +323,22 @@ mod tests {
                 std::io::Error::from_raw_os_error(libc::EINTR)
             )
         );
+    }
+
+    #[test]
+    fn untriggerable_refusal_constructors_keep_kind_and_reason() {
+        let metadata = ReadError::metadata(std::io::Error::from_raw_os_error(libc::ESTALE));
+        assert_eq!(metadata.kind(), ReadKind::Metadata);
+        assert_eq!(
+            metadata.reason(),
+            format!(
+                "metadata failed: {}",
+                std::io::Error::from_raw_os_error(libc::ESTALE)
+            )
+        );
+        let overflow = ReadError::length_overflow();
+        assert_eq!(overflow.kind(), ReadKind::LengthOverflow);
+        assert_eq!(overflow.reason(), "object length does not fit usize");
     }
 
     #[test]

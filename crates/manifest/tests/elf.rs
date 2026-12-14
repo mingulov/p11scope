@@ -15,10 +15,10 @@ use std::process::Command;
 mod bounded;
 #[path = "elf/hash_proof.rs"]
 mod hash_proof;
-#[path = "elf/tables.rs"]
-mod tables;
 #[path = "elf/needed_views.rs"]
 mod needed_views;
+#[path = "elf/tables.rs"]
+mod tables;
 
 fn cc_so(dir: &Path, name: &str, source: &str) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();

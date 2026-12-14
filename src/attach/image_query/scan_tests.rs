@@ -866,6 +866,78 @@ fn completed_control_echo_and_counter_matrix() {
     }
 }
 
+/// A trip recorded on the terminal callback (or before the last
+/// pin emitted) leaves partial counters by construction: visits
+/// is spent before the trip check, emitted only after a data row.
+/// The recorded cause must therefore win over the clean-run
+/// counter guards: a terminal deadline trip on a one-pin run
+/// (visits=1, emitted=1) refuses Deadline per item, never Stream.
+/// Causes are fed as literals: these are the ABI mirror values.
+#[test]
+fn terminal_trip_cause_wins_over_partial_counters() {
+    let control = QueryControl {
+        generation: 3,
+        deadline_ns: 100,
+        visit_limit: 8,
+        count: 1,
+        ..Default::default()
+    };
+    let done = |visits: u64, emitted: u64, failed: u64| QueryControl {
+        generation: 3,
+        deadline_ns: 100,
+        visit_limit: 8,
+        count: 1,
+        visits,
+        emitted,
+        failed,
+    };
+    for (case, visits, emitted, failed) in [
+        ("terminal deadline", 1, 1, 3),
+        ("terminal visits", 1, 1, 2),
+        ("visits before first row", 1, 0, 2),
+        ("deadline before first row", 0, 0, 3),
+    ] {
+        assert_eq!(
+            completed_query_refusal(&done(visits, emitted, failed), &control, 1).err(),
+            Some(ImageQueryRefusal::Deadline),
+            "{case}: recorded trip degrades per item"
+        );
+    }
+    // Generic and unknown recorded causes stay fail-closed even
+    // with partial counters; a desynced echo stays fail-closed
+    // even with a budget cause.
+    for failed in [1, 99] {
+        assert_eq!(
+            completed_query_refusal(&done(1, 1, failed), &control, 1).err(),
+            Some(ImageQueryRefusal::Stream),
+            "recorded cause {failed} stays fail-closed"
+        );
+    }
+    let mut stale = done(1, 1, 3);
+    stale.generation = 2;
+    assert_eq!(
+        completed_query_refusal(&stale, &control, 1).err(),
+        Some(ImageQueryRefusal::Stream),
+        "echo mismatch stays fail-closed"
+    );
+}
+
+/// The `QUERY_FAILED_*` host mirror of the kernel's `IMG_FAIL_*`
+/// values is pinned by exact literal: a drifted constant must
+/// fail here, not silently reinterpret the kernel's cause word.
+#[test]
+fn query_failed_mirror_constants_are_literal_pinned() {
+    use ImageQueryRefusal::{Deadline, Stream};
+    assert_eq!(QUERY_FAILED_GENERIC, 1);
+    assert_eq!(QUERY_FAILED_VISITS, 2);
+    assert_eq!(QUERY_FAILED_DEADLINE, 3);
+    assert_eq!(trip_cause_refusal(1), Stream);
+    assert_eq!(trip_cause_refusal(2), Deadline);
+    assert_eq!(trip_cause_refusal(3), Deadline);
+    assert_eq!(trip_cause_refusal(0), Stream);
+    assert_eq!(trip_cause_refusal(99), Stream);
+}
+
 /// Without comparable clock origins no userspace sample can express
 /// the kernel budget: refuse instead of bricking every query (under
 /// a negative offset) or silently disabling the kernel deadline

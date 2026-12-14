@@ -2,37 +2,41 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Structural atomicity and start-map scrub contracts for the BPF programs.
 //!
-//! Two guarantees, kept apart on purpose:
+//! What each part guarantees, exactly:
 //!
-//! - **Confinement, not semantics.** [`confine`] is a lexical,
-//!   fail-closed check: a counted-map ident may be mentioned only in the
-//!   files of its exact allowlist (the scan is token-based, so comments
-//!   and string literals can neither hide nor create a mention), and
-//!   `#[path]`, include-family macros, `macro_rules!` naming a counted map
-//!   or `#[cfg]` in an allowlisted helper refuse unless pinned with a
-//!   one-line reason. It deliberately does not try to prove arbitrary Rust
-//!   semantics: that walker class was retired because it can always be
-//!   outflanked. Whether the counted helpers actually count atomically is
-//!   covered by the behavioural count pins below and the product count
-//!   tests.
-//! - **Behaviour.** Every MUTABLE access to a map value in `crates/ebpf`
-//!   must be either the shared atomic counter path or an allowlisted
-//!   non-counter write with a one-line reason; anything else fails. Native
-//!   C goes through a small tokenizer plus a taint tracker over lookup
-//!   results, aliases, helpers and store-shaped macros, and the counted
-//!   helpers are pinned statement by statement.
+//! - **Rust counter maps: pinned accesses.** [`counter_pins`] freezes
+//!   every unit (statement, or the fn/item a row names) that mentions a
+//!   counter or flag map in `tests/bpf_counter_pins.toml`, with an access
+//!   kind from a closed set checked on the pinned text: no plain or
+//!   compound store, no call outside the kind's closed set, an atomic op
+//!   where the kind needs one. Every `#[map]` static is classified, and the
+//!   local atomic ops are pinned whole. It is not a semantic walker: any
+//!   edit to such a unit fails until its row is reviewed.
+//! - **Native C: site table.** A small tokenizer plus a taint tracker over
+//!   lookup results, aliases, helpers and store-shaped macros: every
+//!   mutable map-value access in `crates/ebpf/native` is a named atomic
+//!   sink or an allowlisted non-counter write with a one-line reason.
+//! - **Info maps: confinement and counted helpers.** [`confine`] keeps the
+//!   info/discovery map idents in their file allowlist and refuses
+//!   `#[path]`, include-family macros, `macro_rules!` naming those maps and
+//!   `#[cfg]` in their helpers; [`counted`] pins the counted helpers
+//!   statement by statement and censuses their calls.
 //!
 //! Typed records (decided from, not described in prose):
-//! - `tests/bpf_atomic_sites.toml`: every classified access as
-//!   `(file, function, via)` plus the non-counter-write allowlist. The
-//!   scanners assert exact set equality, so a new, moved or removed access
+//! - `tests/bpf_counter_pins.toml`: map classes, op pins and access pins
+//!   for the Rust counter maps (exact text, exact unit counts).
+//! - `tests/bpf_atomic_sites.toml`: every classified native-C access as
+//!   `(file, function, via)` plus the non-counter-write allowlist. The C
+//!   scanner asserts exact set equality, so a new, moved or removed access
 //!   forces a table review.
 //! - `tests/bpf_start_maps.toml`: every per-call start/stash map with its
 //!   scrub disposition, validated against mechanical extraction.
 //!
 //! The lane report renders its site tables from these files.
 //!
-//! Evasion controls: [`red_c`] holds one synthetic-snippet test per known
+//! Evasion controls: [`counter_pins`] refuses mutants of the real tree
+//! (the original lost-update spelling on every counter map, in Rust and
+//! native C), [`red_c`] holds one synthetic-snippet test per known
 //! native-C evasion form, [`counted_red`] pins the counted-construction
 //! refusals and [`confine`] pins the confinement refusals. Each control
 //! fails first if its rule goes blind.
@@ -52,6 +56,9 @@ mod counted;
 mod counted_bodies;
 mod counted_red;
 mod counted_tables;
+mod counter_pins;
+mod counter_pins_red;
+mod counter_pins_scan;
 mod mention;
 mod red_c;
 mod scope;
@@ -100,7 +107,7 @@ impl Violation {
     }
 }
 
-/// Rust BPF sources under the atomicity policy, exactly.
+/// Rust BPF sources, exactly (the module-tree completeness pin).
 const RUST_BPF_FILES: &[&str] = &[
     "crates/ebpf/src/counter_bank_proof.rs",
     "crates/ebpf/src/image_bank_proof.rs",

@@ -1,0 +1,546 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Counter-map access pins: the Rust half of the BPF atomicity policy
+# (tests/bpf_atomic_scrub_contracts/counter_pins.rs). `map` classifies every
+# #[map] static; `op` pins the local atomic ops whole; `pin` freezes every
+# unit that mentions a counter or flag map, with its access kind. Texts are
+# normalized token text: a failure prints the new text, and changing a row
+# is the review of the access it pins.
+
+[[map]]
+name = "RV_COUNTS"
+file = "counter_bank_proof.rs"
+class = "counter"
+reason = "per-CPU count per CK_RV: counted in place, created with BPF_NOEXIST"
+
+[[map]]
+name = "BANK_PROGS_SINGLES"
+file = "image_bank_proof.rs"
+class = "other"
+reason = "program array: tail-call slots, no value cells"
+
+[[map]]
+name = "BANK_PROGS_MULTI"
+file = "image_bank_proof.rs"
+class = "other"
+reason = "program array: tail-call slots, no value cells"
+
+[[map]]
+name = "USAGE"
+file = "inventory.rs"
+class = "counter"
+reason = "shared 0->1 usage flag set by compare-exchange"
+
+[[map]]
+name = "USAGE_CONFIG"
+file = "inventory.rs"
+class = "other"
+reason = "read-only usage configuration (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "USAGE_EVIDENCE"
+file = "inventory.rs"
+class = "counter"
+reason = "per-CPU inventory usage evidence counters"
+
+[[map]]
+name = "ENDPOINT_OBJECT"
+file = "inventory_callers.rs"
+class = "other"
+reason = "read-only endpoint bindings (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "CALLER_USE"
+file = "inventory_callers.rs"
+class = "counter"
+reason = "caller rows are insert-immutable except entry_count, a shared counter"
+
+[[map]]
+name = "CALLER_EVIDENCE"
+file = "inventory_callers.rs"
+class = "counter"
+reason = "per-CPU caller evidence counters (the original lost-update site)"
+
+[[map]]
+name = "INFO_START"
+file = "inventory_info.rs"
+class = "other"
+reason = "per-call info stash, whole-row insert/remove by the counted helpers"
+
+[[map]]
+name = "INFO_LIVE"
+file = "inventory_info.rs"
+class = "other"
+reason = "per-thread live set, whole-row insert/remove by the counted helpers"
+
+[[map]]
+name = "INFO"
+file = "inventory_info.rs"
+class = "other"
+reason = "ring buffer: records are reserved and submitted, no value cells"
+
+[[map]]
+name = "INFO_KIND"
+file = "inventory_info.rs"
+class = "other"
+reason = "read-only info kind word (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "INFO_EVIDENCE"
+file = "inventory_info.rs"
+class = "counter"
+reason = "per-CPU info evidence counters"
+
+[[map]]
+name = "JOURNAL_CLASSES"
+file = "journal_roots.rs"
+class = "other"
+reason = "loader-written journal classes, read by BPF"
+
+[[map]]
+name = "CONFIG"
+file = "main.rs"
+class = "other"
+reason = "read-only configuration (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "PID_FILTER"
+file = "main.rs"
+class = "other"
+reason = "read-only scope filter (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "PID_START_TICK"
+file = "main.rs"
+class = "other"
+reason = "read-only scope filter (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "CGROUP_FILTER"
+file = "main.rs"
+class = "other"
+reason = "cgroup array: kernel-owned cgroup references, no value cells"
+
+[[map]]
+name = "STATS"
+file = "main.rs"
+class = "counter"
+plain_fields = ["max_ns"]
+reason = "per-CPU endpoint statistics: every sum is a counter; max_ns is a best-effort extremum"
+
+[[map]]
+name = "COUNTER_HEALTH"
+file = "main.rs"
+class = "flag"
+reason = "per-CPU sticky health flags: every writer stores 1"
+
+[[map]]
+name = "START"
+file = "main.rs"
+class = "other"
+reason = "per-call start rows, whole-row insert/remove; native writes are in the C site table"
+
+[[map]]
+name = "OBJECT_START"
+file = "main.rs"
+class = "other"
+reason = "per-call object rows, whole-row insert/remove; native writes are in the C site table"
+
+[[map]]
+name = "OBJECT_DESCRIPTORS"
+file = "main.rs"
+class = "other"
+reason = "loader-written descriptor table, read by BPF"
+
+[[map]]
+name = "OBJECT_ZERO"
+file = "main.rs"
+class = "other"
+reason = "read-only zero row (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "EVIDENCE_START"
+file = "main.rs"
+class = "other"
+reason = "per-call evidence stash, whole-row insert/remove; native writes are in the C site table"
+
+[[map]]
+name = "RV_COUNTS"
+file = "main.rs"
+class = "counter"
+reason = "per-CPU count per CK_RV: counted in place, created with BPF_NOEXIST"
+
+[[map]]
+name = "DESCRIPTORS"
+file = "main.rs"
+class = "other"
+reason = "loader-written slot semantics, read by BPF"
+
+[[map]]
+name = "SLOT_COUNT_ONLY"
+file = "main.rs"
+class = "other"
+reason = "loader-written slot policy, read by BPF"
+
+[[map]]
+name = "MECH_SHAPE"
+file = "main.rs"
+class = "other"
+reason = "loader-written mechanism shapes, read by BPF"
+
+[[map]]
+name = "ATTR_BOOL_BITS"
+file = "main.rs"
+class = "other"
+reason = "read-only attribute template (BPF_F_RDONLY_PROG)"
+
+[[map]]
+name = "TAIL_CALLS"
+file = "main.rs"
+class = "other"
+reason = "program array: tail-call slots, no value cells"
+
+[[map]]
+name = "STACK_GUARD"
+file = "main.rs"
+class = "other"
+reason = "program array: tail-call slots, no value cells"
+
+[[map]]
+name = "PAIR_CALLS"
+file = "main.rs"
+class = "other"
+reason = "program array: tail-call slots, no value cells"
+
+[[map]]
+name = "ASYNC_FUNCTIONS"
+file = "main.rs"
+class = "other"
+reason = "loader-written function names, read by BPF"
+
+[[map]]
+name = "EVENTS"
+file = "main.rs"
+class = "other"
+reason = "ring buffer: records are reserved and submitted, no value cells"
+
+[[map]]
+name = "EVIDENCE"
+file = "main.rs"
+class = "counter"
+reason = "per-CPU kernel evidence counters"
+
+[[map]]
+name = "PRODUCED"
+file = "main.rs"
+class = "counter"
+reason = "per-CPU produced-record counters"
+
+[[map]]
+name = "DISCOVERY"
+file = "main.rs"
+class = "other"
+reason = "ring buffer: records are reserved and submitted, no value cells"
+
+[[map]]
+name = "DISCOVERY_STATE"
+file = "main.rs"
+class = "other"
+reason = "discovery state rows, whole-row writes; no counter cells"
+
+[[map]]
+name = "COUNTERS"
+file = "main.rs"
+class = "counter"
+reason = "per-CPU discovery counters"
+
+[[map]]
+name = "PAUSE_PIDS"
+file = "main.rs"
+class = "counter"
+reason = "pause state advanced by compare-exchange only"
+
+[[map]]
+name = "STOP_GATE"
+file = "main.rs"
+class = "counter"
+reason = "shared stop-gate word: in-flight count and stop bit, atomic only"
+
+[[map]]
+name = "LOADER_GATE"
+file = "main.rs"
+class = "other"
+reason = "loader gate rows owned by the native loader gate (C site table)"
+
+[[map]]
+name = "LOADER_GATE_CTL"
+file = "main.rs"
+class = "other"
+reason = "loader gate control owned by the native loader gate (C site table)"
+
+[[op]]
+name = "counter_add"
+file = "main.rs"
+text = '''# [ inline ( always ) ] fn counter_add ( cell : * mut u64 , delta : u64 ) { # [ cfg ( feature = "counter-broad" ) ] { use p11scope_ebpf_common :: counter_policy :: { CounterUpdate , add_counter_with } ; let update = add_counter_with ( delta , || unsafe { cell . read_volatile ( ) } , | before , after | unsafe { core :: intrinsics :: atomic_cxchg ::< u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } , { core :: intrinsics :: AtomicOrdering :: Acquire } , > ( cell , before , after ) . 1 } , ) ; let health = match update { CounterUpdate :: Added => None , CounterUpdate :: Saturated => Some ( COUNTER_HEALTH_SATURATED ) , CounterUpdate :: Contended => Some ( COUNTER_HEALTH_CONTENDED ) , } ; if let Some ( index ) = health { if let Some ( value ) = COUNTER_HEALTH . get_ptr_mut ( index ) { unsafe { value . write_volatile ( 1 ) } ; } } } # [ cfg ( not ( feature = "counter-broad" ) ) ] { let _ = unsafe { core :: intrinsics :: atomic_xadd ::< u64 , u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } > ( cell , delta , ) } ; } }'''
+
+[[op]]
+name = "counter_max"
+file = "main.rs"
+text = '''# [ cfg ( all ( feature = "counter-broad" , not ( feature = "counter-counts" ) ) ) ] # [ inline ( always ) ] fn counter_max ( cell : * mut u64 , candidate : u64 ) { use p11scope_ebpf_common :: counter_policy :: { CounterMaxUpdate , max_counter_with } ; let update = max_counter_with ( candidate , || unsafe { cell . read_volatile ( ) } , | before , after | unsafe { core :: intrinsics :: atomic_cxchg ::< u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } , { core :: intrinsics :: AtomicOrdering :: Acquire } , > ( cell , before , after ) . 1 } , ) ; if matches ! ( update , CounterMaxUpdate :: Contended ) { if let Some ( value ) = COUNTER_HEALTH . get_ptr_mut ( COUNTER_HEALTH_CONTENDED ) { unsafe { value . write_volatile ( 1 ) } ; } } }'''
+
+[[pin]]
+map = "RV_COUNTS"
+file = "counter_bank_proof.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] pub ( super ) static RV_COUNTS : PerCpuHashMap < RvKey , u64 > = PerCpuHashMap :: with_max_entries ( 65_536 , 0 ) ;'''
+
+[[pin]]
+map = "USAGE"
+file = "inventory.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static USAGE : Array < u64 > = Array :: with_max_entries ( 1 , 0 ) ;'''
+
+[[pin]]
+map = "USAGE_EVIDENCE"
+file = "inventory.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static USAGE_EVIDENCE : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( USAGE_EVIDENCE_CELLS , 0 ) ;'''
+
+[[pin]]
+map = "USAGE_EVIDENCE"
+file = "inventory.rs"
+fn = "bump_usage_evidence"
+kind = "atomic"
+text = '''if let Some ( value ) = USAGE_EVIDENCE . get_ptr_mut ( index ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "USAGE"
+file = "inventory.rs"
+fn = "mark_usage"
+unit = "fn"
+kind = "atomic"
+calls = ["inventory_mark_used_with", "read_volatile"]
+text = '''# [ inline ( always ) ] pub ( super ) fn mark_usage ( endpoint : u32 ) -> bool { let Some ( cell ) = USAGE . get_ptr_mut ( endpoint ) else { return false ; } ; inventory_mark_used_with ( || unsafe { core :: ptr :: read_volatile ( cell ) } , || unsafe { core :: intrinsics :: atomic_cxchg ::< u64 , { core :: intrinsics :: AtomicOrdering :: Relaxed } , { core :: intrinsics :: AtomicOrdering :: Relaxed } , > ( cell , 0 , 1 ) . 0 } , ) }'''
+
+[[pin]]
+map = "CALLER_USE"
+file = "inventory_callers.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static CALLER_USE : HashMap < CallerObjectKey , CallerObjectUse > = HashMap :: with_max_entries ( 1 , 0 ) ;'''
+
+[[pin]]
+map = "CALLER_EVIDENCE"
+file = "inventory_callers.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static CALLER_EVIDENCE : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( CALLER_EVIDENCE_CELLS , 0 ) ;'''
+
+[[pin]]
+map = "CALLER_EVIDENCE"
+file = "inventory_callers.rs"
+fn = "bump_evidence"
+kind = "atomic"
+calls = ["counter_index"]
+text = '''if let Some ( value ) = CALLER_EVIDENCE . get_ptr_mut ( kind . counter_index ( ) ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "CALLER_USE"
+file = "inventory_callers.rs"
+fn = ""
+unit = "item"
+kind = "atomic"
+calls = ["Ok", "Err", "bpf_ktime_get_ns", "copied", "default", "get", "insert", "mark_usage", "p11_link_current_identity", "then_some"]
+text = '''impl CallerEntryIo for BpfCallerEntryIo { type Row = * mut CallerObjectUse ; # [ inline ( always ) ] fn endpoint_object ( & mut self , endpoint : u32 ) -> Option < EndpointObject > { ENDPOINT_OBJECT . get ( endpoint ) . copied ( ) } # [ inline ( always ) ] fn mark_usage ( & mut self , endpoint : u32 ) -> bool { inventory :: mark_usage ( endpoint ) } # [ inline ( always ) ] fn current_identity ( & mut self ) -> Option < ImageIdentity > { let mut image = ImageIdentity :: default ( ) ; ( unsafe { p11_link_current_identity ( & mut image ) } == 1 && image . task_cookie != 0 ) . then_some ( image ) } # [ inline ( always ) ] fn lookup ( & mut self , key : & CallerObjectKey ) -> Option < ( Self :: Row , CallerObjectUse ) > { let row = CALLER_USE . get_ptr_mut ( key ) ?; Some ( ( row , unsafe { * row } ) ) } # [ inline ( always ) ] fn insert_noexist ( & mut self , key : & CallerObjectKey , value : & CallerObjectUse , ) -> Result < ( ) , PairInsertError > { match CALLER_USE . insert ( key , value , aya_ebpf :: bindings :: BPF_NOEXIST as u64 ) { Ok ( ( ) ) => Ok ( ( ) ) , Err ( - 17 ) => Err ( PairInsertError :: Exists ) , Err ( _ ) => Err ( PairInsertError :: Failed ) , } } # [ inline ( always ) ] fn now_ns ( & mut self ) -> u64 { unsafe { helpers :: bpf_ktime_get_ns ( ) } } # [ inline ( always ) ] fn count_entry ( & mut self , row : Self :: Row ) { let _ = unsafe { core :: intrinsics :: atomic_xadd ::< u64 , u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } > ( core :: ptr :: addr_of_mut ! ( ( * row ) . entry_count ) , 1 , ) } ; } }'''
+
+[[pin]]
+map = "INFO_EVIDENCE"
+file = "inventory_info.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static INFO_EVIDENCE : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( INFO_EVIDENCE_CELLS , 0 ) ;'''
+
+[[pin]]
+map = "INFO_EVIDENCE"
+file = "inventory_info.rs"
+fn = "bump_info_evidence"
+kind = "atomic"
+text = '''if let Some ( value ) = INFO_EVIDENCE . get_ptr_mut ( index ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "STATS"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( not ( feature = "inventory-only" ) ) ] # [ map ] static STATS : PerCpuArray < EndpointStats > = PerCpuArray :: with_max_entries ( MAX_SLOTS , 0 ) ;'''
+
+[[pin]]
+map = "COUNTER_HEALTH"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( feature = "counter-broad" ) ] # [ map ] static COUNTER_HEALTH : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( 2 , 0 ) ;'''
+
+[[pin]]
+map = "RV_COUNTS"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( not ( any ( feature = "inventory-only" , feature = "counts-bank-proof" , feature = "timestamps-bank-proof" , feature = "latency-bank-proof" ) ) ) ] # [ map ] static RV_COUNTS : PerCpuHashMap < RvKey , u64 > = PerCpuHashMap :: with_max_entries ( RV_ENTRIES , 0 ) ;'''
+
+[[pin]]
+map = "EVIDENCE"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static EVIDENCE : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( EVIDENCE_CELLS , 0 ) ;'''
+
+[[pin]]
+map = "PRODUCED"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static PRODUCED : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( PRODUCED_CELLS , 0 ) ;'''
+
+[[pin]]
+map = "COUNTERS"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ map ] static COUNTERS : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( DISCOVERY_COUNTER_CELLS , 0 ) ;'''
+
+[[pin]]
+map = "PAUSE_PIDS"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( not ( feature = "inventory-only" ) ) ] # [ map ] static PAUSE_PIDS : HashMap < PauseKey , u64 > = HashMap :: with_max_entries ( 1 , 0 ) ;'''
+
+[[pin]]
+map = "STOP_GATE"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( not ( feature = "inventory-only" ) ) ] # [ map ] static STOP_GATE : Array < u64 > = Array :: with_max_entries ( 1 , BPF_F_MMAPABLE ) ;'''
+
+[[pin]]
+map = "STOP_GATE"
+file = "main.rs"
+fn = "stop_gate_enter"
+unit = "fn"
+kind = "atomic"
+calls = ["stop_gate_admit_with"]
+text = '''# [ cfg ( not ( feature = "inventory-only" ) ) ] # [ inline ( always ) ] fn stop_gate_enter ( ) -> bool { let Some ( cell ) = STOP_GATE . get_ptr_mut ( 0 ) else { return false ; } ; stop_gate_admit_with ( || unsafe { core :: intrinsics :: atomic_cxchg ::< u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } , { core :: intrinsics :: AtomicOrdering :: Acquire } , > ( cell , 0 , 0 ) . 0 } , | delta | unsafe { let _ = core :: intrinsics :: atomic_xadd ::< u64 , u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } , > ( cell , delta as u64 ) ; } , ) }'''
+
+[[pin]]
+map = "STOP_GATE"
+file = "main.rs"
+fn = "stop_gate_leave"
+unit = "fn"
+kind = "atomic"
+text = '''# [ cfg ( not ( feature = "inventory-only" ) ) ] # [ inline ( always ) ] fn stop_gate_leave ( ) { let Some ( cell ) = STOP_GATE . get_ptr_mut ( 0 ) else { return ; } ; let _ = unsafe { core :: intrinsics :: atomic_xadd ::< u64 , u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } > ( cell , u64 :: MAX , ) } ; }'''
+
+[[pin]]
+map = "COUNTER_HEALTH"
+file = "main.rs"
+fn = "counter_add"
+kind = "flag"
+text = '''if let Some ( value ) = COUNTER_HEALTH . get_ptr_mut ( index ) { unsafe { value . write_volatile ( 1 ) } ; }'''
+
+[[pin]]
+map = "COUNTER_HEALTH"
+file = "main.rs"
+fn = "counter_max"
+kind = "flag"
+text = '''if let Some ( value ) = COUNTER_HEALTH . get_ptr_mut ( COUNTER_HEALTH_CONTENDED ) { unsafe { value . write_volatile ( 1 ) } ; }'''
+
+[[pin]]
+map = "EVIDENCE"
+file = "main.rs"
+fn = "bump_evidence"
+kind = "atomic"
+text = '''if let Some ( value ) = EVIDENCE . get_ptr_mut ( index ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "COUNTERS"
+file = "main.rs"
+fn = "bump_discovery_counter"
+kind = "atomic"
+text = '''if let Some ( value ) = COUNTERS . get_ptr_mut ( index ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "PRODUCED"
+file = "main.rs"
+fn = "bump_produced"
+kind = "atomic"
+text = '''if let Some ( value ) = PRODUCED . get_ptr_mut ( index ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "PAUSE_PIDS"
+file = "main.rs"
+fn = "finish_discovery_record"
+kind = "atomic"
+calls = ["bpf_ktime_get_ns", "bpf_send_signal", "discovery_pause_coalesced"]
+text = '''if let Some ( value ) = PAUSE_PIDS . get_ptr_mut ( & key ) { let ( previous , won ) = unsafe { core :: intrinsics :: atomic_cxchg ::< u64 , { core :: intrinsics :: AtomicOrdering :: AcqRel } , { core :: intrinsics :: AtomicOrdering :: Acquire } , > ( value , PAUSE_ARMED , PAUSE_REQUESTED ) } ; if won { let hook_ts_ns = unsafe { helpers :: bpf_ktime_get_ns ( ) } ; let send_signal_rc = unsafe { helpers :: bpf_send_signal ( 19 ) } as i64 ; ( hook_ts_ns , send_signal_rc ) } else if discovery_pause_coalesced ( previous , won ) { status_flags |= DISCOVERY_STATUS_COALESCED_NO_HELPER ; ( unsafe { helpers :: bpf_ktime_get_ns ( ) } , COALESCED_NO_HELPER_RC , ) } else { ( unsafe { helpers :: bpf_ktime_get_ns ( ) } , 0 ) } } else { ( unsafe { helpers :: bpf_ktime_get_ns ( ) } , 0 ) }'''
+
+[[pin]]
+map = "STATS"
+file = "main.rs"
+fn = "p11_entry_impl"
+kind = "atomic"
+text = '''if let Some ( stats ) = STATS . get_ptr_mut ( slot ) { counter_add ( unsafe { core :: ptr :: addr_of_mut ! ( ( * stats ) . entered ) } , 1 ) ; }'''
+
+[[pin]]
+map = "RV_COUNTS"
+file = "main.rs"
+fn = "rv_count_add"
+kind = "atomic"
+text = '''if let Some ( cell ) = RV_COUNTS . get_ptr_mut ( key ) { counter_add ( cell , 1 ) ; return true ; }'''
+
+[[pin]]
+map = "RV_COUNTS"
+file = "main.rs"
+fn = "rv_count_add"
+kind = "init"
+text = '''if RV_COUNTS . insert ( key , & one , aya_ebpf :: bindings :: BPF_NOEXIST as u64 ) . is_ok ( ) { return true ; }'''
+
+[[pin]]
+map = "RV_COUNTS"
+file = "main.rs"
+fn = "rv_count_add"
+kind = "atomic"
+text = '''match RV_COUNTS . get_ptr_mut ( key ) { Some ( cell ) => { counter_add ( cell , 1 ) ; true } None => false , }'''
+
+[[pin]]
+map = "STATS"
+file = "main.rs"
+fn = "account_return"
+kind = "atomic"
+calls = ["bucket_of", "len"]
+text = '''if let Some ( stats ) = STATS . get_ptr_mut ( slot ) { unsafe { counter_add ( core :: ptr :: addr_of_mut ! ( ( * stats ) . returned ) , 1 ) ; # [ cfg ( not ( feature = "counter-counts" ) ) ] { counter_add ( core :: ptr :: addr_of_mut ! ( ( * stats ) . total_ns ) , delta ) ; # [ cfg ( feature = "counter-broad" ) ] counter_max ( core :: ptr :: addr_of_mut ! ( ( * stats ) . max_ns ) , delta ) ; # [ cfg ( not ( feature = "counter-broad" ) ) ] if delta > ( * stats ) . max_ns { ( * stats ) . max_ns = delta ; } # [ cfg ( not ( feature = "counter-timestamps" ) ) ] { let b = bucket_of ( delta ) as usize ; if b < ( * stats ) . buckets . len ( ) { counter_add ( core :: ptr :: addr_of_mut ! ( ( * stats ) . buckets [ b ] ) , 1 ) ; } } } if rv != 0 && rv != 0x204 { counter_add ( core :: ptr :: addr_of_mut ! ( ( * stats ) . errors ) , 1 ) ; } } }'''
+
+[[pin]]
+map = "RV_COUNTS"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "import"
+text = '''# [ cfg ( any ( feature = "counts-bank-proof" , feature = "timestamps-bank-proof" , feature = "latency-bank-proof" ) ) ] use counter_bank_proof :: RV_COUNTS ;'''
+

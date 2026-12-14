@@ -1930,6 +1930,7 @@ write_dynamic_selection
             "pkcs11-check-observer-clean",
             "pkcs11-check-manifest-exact",
             "pkcs11-check-default-coverage",
+            "pkcs11-check-counter-equality",
         ])
         self.assertEqual(check["default_coverage_floor"], 1.0)
         self.assertNotIn("default_coverage_expected_failure", check)
@@ -1961,7 +1962,8 @@ write_dynamic_selection
                 for cell in ("pkcs11-check-identical-results",
                              "pkcs11-check-observer-clean",
                              "pkcs11-check-manifest-exact",
-                             "pkcs11-check-default-coverage"):
+                             "pkcs11-check-default-coverage",
+                             "pkcs11-check-counter-equality"):
                     self.assertIn(f"--require {cell}", job)
                 self.assertNotIn("--expected-failure pkcs11-check-default-coverage", job)
                 self.assertIn("P11TEST_PIN=1234", job)

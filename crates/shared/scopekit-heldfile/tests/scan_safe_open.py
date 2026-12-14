@@ -350,6 +350,27 @@ def self_test():
         failures.append(
             "canary: first_use_probe/native.rs (only via cfg(test) module)"
             " not classified test")
+    # Synthetic depth-2 inclusion graph, child keyed before its parent:
+    # the closure must be order-independent, reach depth 2+, and let a
+    # production inclusion win over a test inclusion of the same file.
+    synth_files = {r: [] for r in [
+        "src/deep/leaf.rs", "src/deep/child.rs", "src/deep/mid.rs",
+        "src/root.rs", "src/prod.rs", "src/dual.rs"]}
+    synth_decls = {
+        "src/root.rs": [("src/deep/mid.rs", True, False),
+                        ("src/dual.rs", True, False)],
+        "src/deep/mid.rs": [("src/deep/child.rs", False, True)],
+        "src/deep/child.rs": [("src/deep/leaf.rs", False, True)],
+        "src/prod.rs": [("src/dual.rs", False, True)],
+    }
+    closed = _close_test_files(synth_files, synth_decls, set())
+    closed_rev = _close_test_files(
+        dict(reversed(list(synth_files.items()))),
+        dict(reversed(list(synth_decls.items()))), set())
+    if closed != closed_rev or "src/deep/child.rs" not in closed \
+            or "src/deep/leaf.rs" not in closed \
+            or "src/dual.rs" in closed or "src/root.rs" in closed:
+        failures.append("canary: inclusion closure wrong on synthetic graph")
     # Long signatures: the span search must not truncate at a line cap.
     long_sig = (["fn wide("]
                 + ["    a%d: u8," % i for i in range(20)]
@@ -456,10 +477,15 @@ def _strip_lines(lines):
                     in_str = False
                 i += 1
                 continue
-            # raw / byte-raw string opener?
+            # raw / byte-raw / C-raw string opener?
+            raw_prefix = 0
+            if c == "r":
+                raw_prefix = 1
+            elif c in ("b", "c") and i + 1 < len(line) and line[i + 1] == "r":
+                raw_prefix = 2
             raw_at = None
-            if c == "r" or (c == "b" and i + 1 < len(line) and line[i + 1] == "r"):
-                j = i + (2 if c == "b" else 1)
+            if raw_prefix:
+                j = i + raw_prefix
                 k = j
                 while k < len(line) and line[k] == "#":
                     k += 1
@@ -468,7 +494,7 @@ def _strip_lines(lines):
                     raw_at = k - j
             if raw_at is not None:
                 raw_hashes = raw_at
-                i += (2 if c == "b" else 1) + raw_at + 1
+                i += raw_prefix + raw_at + 1
                 out.append('""')
                 continue
             if c == '"':
@@ -517,7 +543,7 @@ def _span_from(stripped, depth, start):
     line's base depth, so a balanced single-line body ends on its own line
     instead of swallowing following blocks."""
     brace = None
-    for j in range(start, min(start + 12, len(stripped))):
+    for j in range(start, len(stripped)):
         seg = stripped[j]
         b = seg.find("{")
         s = seg.find(";")
@@ -633,27 +659,174 @@ def donor_def_violation(rel, lineno, lines):
 
 
 # --- prod/test context --------------------------------------------------------
-CFG_TEST_RE = re.compile(r"#\[cfg\([^\]]*\btest\b[^\]]*\)")
 MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+TEST_ATTR_RE = re.compile(r"#\[(?:[A-Za-z_][A-Za-z0-9_]*::)*test\s*\]")
 
 
 def _in_regions(regions, lineno):
     return any(s <= lineno <= e for s, e in regions)
 
 
-def _attr_above(lines, idx, span=6):
-    """Attribute/doc/blank lines directly above 0-indexed line `idx`."""
+def _attr_lines_above(lines, idx, span=64):
+    """Attribute lines directly above 0-indexed line `idx`. Blank and
+    comment/doc lines are skipped; the first code line stops the walk,
+    so an attribute can never be borrowed from a previous item. Doc
+    text is never collected: a `#[cfg(test)]` mention in prose is not
+    a gate."""
     out = []
     j = idx - 1
     while j >= 0 and idx - j <= span:
         s = lines[j].strip()
-        if s.startswith("#[") or s.startswith("///") or s == "":
-            out.append(lines[j])
-            j -= 1
+        if s.startswith("#["):
+            out.append(s)
+        elif s == "" or s.startswith("//"):
+            pass
         else:
             break
-    return "\n".join(out)
+        j -= 1
+    return out
+
+
+def _cfg_tokens(expr):
+    """Tokens for a cfg expression body, or None if unparseable."""
+    tokens = []
+    i = 0
+    while i < len(expr):
+        ch = expr[i]
+        if ch.isspace():
+            i += 1
+        elif ch in "(),=":
+            tokens.append(ch)
+            i += 1
+        elif ch == '"':
+            j = i + 1
+            while j < len(expr) and expr[j] != '"':
+                j += 2 if expr[j] == "\\" else 1
+            if j >= len(expr):
+                return None
+            tokens.append(expr[i:j + 1])
+            i = j + 1
+        elif ch.isalpha() or ch == "_":
+            j = i
+            while j < len(expr) and (expr[j].isalnum() or expr[j] == "_"):
+                j += 1
+            tokens.append(expr[i:j])
+            i = j
+        else:
+            return None
+    return tokens
+
+
+def _eval_cfg(tokens, pos):
+    """Tri-state cfg value with `test` substituted False — the
+    production question: could this hold with test off? True/False are
+    definite, None is unknown (any other predicate). Raises ValueError
+    on malformed input. Returns (value, next_pos)."""
+    if pos >= len(tokens):
+        raise ValueError("eof")
+    tok = tokens[pos]
+    if tok in ("all", "any") and pos + 1 < len(tokens) and tokens[pos + 1] == "(":
+        vals = []
+        pos += 2
+        if pos < len(tokens) and tokens[pos] == ")":
+            return (True if tok == "all" else False), pos + 1
+        while True:
+            val, pos = _eval_cfg(tokens, pos)
+            vals.append(val)
+            if pos < len(tokens) and tokens[pos] == ",":
+                pos += 1
+                continue
+            break
+        if pos >= len(tokens) or tokens[pos] != ")":
+            raise ValueError("unclosed")
+        pos += 1
+        if tok == "all":
+            if any(v is False for v in vals):
+                return False, pos
+            return (True if all(v is True for v in vals) else None), pos
+        if any(v is True for v in vals):
+            return True, pos
+        return (False if all(v is False for v in vals) else None), pos
+    if tok == "not" and pos + 1 < len(tokens) and tokens[pos + 1] == "(":
+        val, pos = _eval_cfg(tokens, pos + 2)
+        if pos >= len(tokens) or tokens[pos] != ")":
+            raise ValueError("unclosed not")
+        return (None if val is None else not val), pos + 1
+    if tok[0].isalpha() or tok[0] == "_":
+        pos += 1
+        has_value = pos < len(tokens) and tokens[pos] == "="
+        if has_value:
+            pos += 1
+            if pos >= len(tokens):
+                raise ValueError("dangling =")
+            pos += 1  # the value token (string or word)
+        if tok == "test" and not has_value:
+            return False, pos
+        return None, pos
+    raise ValueError("bad token %r" % tok)
+
+
+def _cfg_inner(text, start):
+    """Balanced-paren body after the `#[cfg(` at `start`, or None when
+    the attribute is not closed on this text (e.g. multi-line)."""
+    depth = 1
+    in_str = False
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 1
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
+        i += 1
+    return None
+
+
+def _cfg_values(attr_text):
+    """Tri-state value (test substituted False) per `#[cfg(...)]` in
+    the text; unparseable forms are None (unknown => production)."""
+    vals = []
+    for m in re.finditer(r"#\[cfg\(", attr_text):
+        inner = _cfg_inner(attr_text, m.end())
+        if inner is None:
+            vals.append(None)
+            continue
+        tokens = _cfg_tokens(inner)
+        if tokens is None:
+            vals.append(None)
+            continue
+        try:
+            val, _pos = _eval_cfg(tokens, 0)
+        except ValueError:
+            vals.append(None)
+            continue
+        vals.append(val)
+    return vals
+
+
+def _is_test_gated(lines, idx, code=None, item_at=0):
+    """True only when the item at 0-indexed `idx` provably compiles
+    only with `test` on: a #[test] attribute, or a stack of #[cfg]
+    attributes (above, or trailing the item on its own line) whose
+    conjunction cannot hold with test=False. Anything unproven —
+    negated or disjunctive cfg, doc mentions, unparseable forms — is
+    production (fail-closed)."""
+    attrs = _attr_lines_above(lines, idx)
+    if code is not None and item_at:
+        attrs = attrs + [code[:item_at]]
+    if any(TEST_ATTR_RE.search(a) for a in attrs):
+        return True
+    return any(v is False for a in attrs for v in _cfg_values(a))
 
 
 def _local_test_regions(rel, lines, stripped=None):
@@ -666,18 +839,18 @@ def _local_test_regions(rel, lines, stripped=None):
     regions = []
     for idx, code in enumerate(stripped):
         m = re.search(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code)
-        if m and (m.group(1) == "tests" or CFG_TEST_RE.search(_attr_above(lines, idx))):
+        if m and (m.group(1) == "tests"
+                  or _is_test_gated(lines, idx, code, m.start())):
             regions.append(_span_from(stripped, depth, idx))
     for idx, code in enumerate(stripped):
         for m in FN_RE.finditer(code):
-            above = _attr_above(lines, idx)
-            if "#[test]" in above or CFG_TEST_RE.search(above):
+            if _is_test_gated(lines, idx, code, m.start()):
                 regions.append(_span_from(stripped, depth, idx))
     for idx, code in enumerate(stripped):
-        if re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?"
-                    r"(?:unsafe\s+)?(struct|impl|enum|trait|union)\b", code):
-            if CFG_TEST_RE.search(_attr_above(lines, idx)):
-                regions.append(_span_from(stripped, depth, idx))
+        mm = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?"
+                      r"(?:unsafe\s+)?(struct|impl|enum|trait|union)\b", code)
+        if mm and _is_test_gated(lines, idx, code, mm.start()):
+            regions.append(_span_from(stripped, depth, idx))
     return regions
 
 
@@ -685,6 +858,46 @@ def _path_is_test_seed(rel):
     parts = rel.split("/")
     return (rel.startswith("tests/") or "tests" in parts
             or parts[-1] == "tests.rs" or parts[-1].endswith("_tests.rs"))
+
+
+def _close_test_files(all_files, decls, seeds):
+    """Least fixpoint of the inclusion graph, independent of iteration
+    order. A file is test iff it is a seed, or reached by a fixed-test
+    edge or a parent-dependent edge from a test file, and not also
+    reached by a parent-dependent edge from a production file (any
+    production inclusion wins; seeds are exempt). Each round recomputes
+    the production set from the current test set and then the test set
+    from it; the operator is monotone, so iterating from the seeds
+    reaches the least fixpoint in at most len(all_files) rounds and a
+    depth-2 chain converges however the declarations are ordered."""
+    seeds = set(seeds)
+    test_files = set(seeds)
+    while True:
+        prod_included = set()
+        stack = []
+        for rel in all_files:
+            if rel in test_files:
+                continue
+            for tgt, _fixed, parent_dep in decls.get(rel, ()):
+                if parent_dep and tgt not in prod_included and tgt not in seeds:
+                    prod_included.add(tgt)
+                    stack.append(tgt)
+        while stack:
+            src = stack.pop()
+            for tgt, _fixed, parent_dep in decls.get(src, ()):
+                if parent_dep and tgt not in prod_included and tgt not in seeds:
+                    prod_included.add(tgt)
+                    stack.append(tgt)
+        new_test = set(seeds)
+        for rel in all_files:
+            for tgt, fixed, parent_dep in decls.get(rel, ()):
+                if tgt in prod_included:
+                    continue
+                if fixed or (parent_dep and rel in test_files):
+                    new_test.add(tgt)
+        if new_test == test_files:
+            return test_files
+        test_files = new_test
 
 
 _TEST_CONTEXT = None  # (test_files, regions_by_rel), computed once
@@ -715,7 +928,7 @@ def _compute_test_context():
             m = MOD_DECL_RE.match(code)
             if not m:
                 continue
-            above = _attr_above(lines, idx, span=4)
+            above = "\n".join(_attr_lines_above(lines, idx))
             pm = PATH_ATTR_RE.search(above)
             parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
             if pm:
@@ -733,28 +946,14 @@ def _compute_test_context():
                 tgt = posix_norm(tgt)
             if tgt not in all_lines:
                 continue
-            fixed = bool(CFG_TEST_RE.search(above)) or _in_regions(regions[rel], idx + 1)
+            fixed = _is_test_gated(lines, idx, stripped[idx], m.start()) \
+                or _in_regions(regions[rel], idx + 1)
             out.append((tgt, fixed, not fixed))
         return out
 
     decls = {r: mod_decls(r) for r in all_lines}
-    test_files = {r for r in all_lines if _path_is_test_seed(r)}
-    prod_included = set()
-    changed = True
-    while changed:
-        changed = False
-        for rel in list(all_lines):
-            for tgt, fixed, parent_dep in decls[rel]:
-                is_test = fixed or (parent_dep and rel in test_files)
-                if is_test:
-                    if tgt not in test_files and tgt not in prod_included:
-                        test_files.add(tgt)
-                        changed = True
-                elif tgt not in prod_included:
-                    prod_included.add(tgt)
-                    changed = True
-                    if tgt in test_files and not _path_is_test_seed(tgt):
-                        test_files.discard(tgt)
+    seeds = {r for r in all_lines if _path_is_test_seed(r)}
+    test_files = _close_test_files(all_lines, decls, seeds)
     _TEST_CONTEXT = (test_files, regions)
     return _TEST_CONTEXT
 

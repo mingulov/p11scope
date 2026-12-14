@@ -77,7 +77,7 @@ def nextest_suite(binary_id, kind, cases):
         "status": "listed",
         "testcases": {
             name: {"kind": "test", "ignored": ignored,
-                   "filter-match": "Matches"}
+                   "filter-match": {"status": "matches"}}
             for name, ignored in cases
         },
     }
@@ -193,7 +193,7 @@ class NextestListTests(unittest.TestCase):
         cases["bad kind"] = json.dumps(bad_kind)
         mismatch = json.loads(nextest_list_suites(good))
         mismatch["rust-suites"]["p11scope"]["testcases"]["a::one"]["filter-match"] = {
-            "Mismatch": {"reason": "default-filter"}}
+            "status": "mismatch", "reason": "default-filter"}
         cases["filter mismatch"] = json.dumps(mismatch)
         bench = json.loads(nextest_list_suites(good))
         bench["rust-suites"]["p11scope"]["testcases"]["a::one"]["kind"] = "bench"
@@ -201,6 +201,9 @@ class NextestListTests(unittest.TestCase):
         count = json.loads(nextest_list_suites(good))
         count["test-count"] = 99
         cases["count mismatch"] = json.dumps(count)
+        stringy = json.loads(nextest_list_suites(good))
+        stringy["rust-suites"]["p11scope"]["testcases"]["a::one"]["filter-match"] = "Matches"
+        cases["string filter-match"] = json.dumps(stringy)
         for name, text in cases.items():
             with self.subTest(name=name):
                 with self.assertRaises(NEXT["NextestPartitionError"]):

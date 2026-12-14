@@ -257,9 +257,11 @@ def parse_nextest_list(text, label):
         for name, case in testcases.items():
             if not isinstance(case, dict):
                 raise NextestPartitionError(f"{label}: {binary_id} {name} is malformed")
-            if case.get("filter-match") != "Matches":
+            matched = case.get("filter-match")
+            if not isinstance(matched, dict) or matched.get("status") != "matches":
                 raise NextestPartitionError(
-                    f"{label}: {binary_id} {name} does not match the filter")
+                    f"{label}: {binary_id} {name} does not match the filter: "
+                    f"{matched!r}")
             if case.get("kind") != "test":
                 raise NextestPartitionError(
                     f"{label}: {binary_id} {name} is not a plain test: {case.get('kind')!r}")

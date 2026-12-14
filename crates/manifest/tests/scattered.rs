@@ -889,3 +889,47 @@ fn rawscan_fast_path_charges_hash_proof_io() {
         meta.work_units
     );
 }
+
+/// nb4: a metadata-only query (`wanted == []`) charges no hash
+/// proof on the ranged arm, exactly like the bytes arm — the two
+/// arms mirror field for field.
+#[test]
+fn rawscan_metadata_only_charges_no_hash_proof() {
+    let d = tmpdir("rawscan-meta-no-proof");
+    let path = gcc_provider(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let meta = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&file)
+        .unwrap()
+        .raw_scan_facts(&[])
+        .unwrap();
+    assert_eq!(
+        meta.structural_bytes, snapshot.structural_bytes,
+        "metadata-only charges mirror the bytes arm: {} vs {}",
+        meta.structural_bytes, snapshot.structural_bytes
+    );
+    assert_eq!(
+        meta.work_units, snapshot.work_units,
+        "metadata-only work mirrors the bytes arm: {} vs {}",
+        meta.work_units, snapshot.work_units
+    );
+}
+
+/// B2: the contiguous export-facts arm charges the hash bytes its
+/// proof moved, so a named query costs more than metadata-only
+/// over the same file.
+#[test]
+fn export_facts_from_bytes_charges_hash_bytes() {
+    let d = tmpdir("export-facts-hash-charge");
+    let path = gcc_provider(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let (_, _, meta_charged) = read_export_facts(&file, &[]).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let (_, exports, named_charged) = read_export_facts(&file, WANTED).unwrap();
+    assert_eq!(exports.len(), 1, "the getter resolves");
+    assert!(
+        named_charged > meta_charged,
+        "the named query charges its hash proof bytes: {named_charged} vs {meta_charged}"
+    );
+}

@@ -503,3 +503,193 @@ fn uncovered_contiguous_gap_names_the_whitelist() {
         "the gap names the failing conjunct: {reason}"
     );
 }
+
+/// A mixed-twin fixture: `C_GetFunctionList` appears twice in
+/// `.dynsym` — once as the plain whitelist FUNC and once as a TLS
+/// twin (the `NSC_GetFunctionList` entry retargeted at the same
+/// string). Authority exists only in the exact whitelisted plain
+/// case, so the uncovered twin must doubt the answer even though
+/// the Count twin is found and resolves.
+fn mixed_twin_decoy(dir: &Path) -> PathBuf {
+    let provider = cc_so_with(dir, "provider", provider_source(), &[]);
+    let original = std::fs::read(&provider).unwrap();
+    let func_at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the FUNC twin");
+    let twin_at = dynsym_entry_at(&original, "NSC_GetFunctionList").expect("the second entry");
+    assert_eq!(original[func_at + 4] & 0xf, 2, "the fixture FUNC is STT_FUNC");
+    let mut patched = original.clone();
+    patched[twin_at..twin_at + 4].copy_from_slice(&original[func_at..func_at + 4]);
+    patched[twin_at + 4] = 0x16; // STB_GLOBAL | STT_TLS
+    let path = dir.join("mixed-twin.so");
+    std::fs::write(&path, &patched).unwrap();
+    path
+}
+
+#[test]
+fn counted_twin_does_not_suppress_uncovered_twin_contiguous() {
+    let d = tmp("elf-mixed-twin-contiguous");
+    let path = mixed_twin_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert_eq!(
+        bounded.inspected.exports.len(),
+        1,
+        "the Count twin is still listed from the bytes"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "an uncovered twin beside a counted twin doubts authority"
+    );
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.contains("outside the export whitelist"),
+        "the gap names the whitelist: {reason}"
+    );
+}
+
+#[test]
+fn counted_twin_does_not_suppress_uncovered_twin_scattered() {
+    let d = tmp("elf-mixed-twin-scattered");
+    let path = mixed_twin_decoy(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded = inspect_scattered_with_reader(
+        &file,
+        plain_reader(),
+        &["C_GetFunctionList"],
+        file_len,
+    )
+    .unwrap();
+    assert_eq!(bounded.inspected.exports.len(), 1, "the Count twin lists");
+    assert!(
+        !bounded.exports_authoritative,
+        "an uncovered twin beside a counted twin doubts authority"
+    );
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.contains("outside the export whitelist"),
+        "the gap names the whitelist: {reason}"
+    );
+}
+
+/// Savant 2: the scattered export-facts refusal must name the
+/// whitelist for an uncovered-only cause, not borrow the
+/// disagreement text.
+#[test]
+fn scattered_export_facts_uncovered_names_the_whitelist() {
+    let d = tmp("elf-scattered-uncovered-reason");
+    let provider = cc_so_with(
+        &d,
+        "provider",
+        "__thread unsigned long C_GetFunctionList;\n",
+        &[],
+    );
+    // Past the retention, so the scattered arm answers.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&provider)
+        .unwrap();
+    file.set_len(129 * 1024 * 1024).unwrap();
+    drop(file);
+    let file = std::fs::File::open(&provider).unwrap();
+    let error = read_export_facts(&file, &["C_GetFunctionList"]).unwrap_err();
+    assert!(
+        error.contains("outside the export whitelist"),
+        "the refusal names the whitelist cause: {error}"
+    );
+}
+
+/// nb3: a chosen GNU hash section whose declared span extends past
+/// end of file is outside the whitelist, even when the table bytes
+/// themselves are readable and the count agrees.
+#[test]
+fn gnu_hash_section_past_eof_doubts_scattered() {
+    let d = tmp("elf-gnu-hash-past-eof");
+    let provider = cc_so_with(
+        &d,
+        "provider",
+        provider_source(),
+        &["-Wl,--hash-style=both"],
+    );
+    let original = std::fs::read(&provider).unwrap();
+    let gnu_hash = section_index(&original, elf::SHT_GNU_HASH).expect("GNU hash section");
+    let (header_at, _, _, _) = section_entry(&original, gnu_hash);
+    let mut patched = original.clone();
+    // sh_size (offset 32 in an ELF64 section header) past the file.
+    let past_eof = patched.len() as u64 * 4;
+    put64(&mut patched, header_at + 32, past_eof);
+    let path = dir_join(&d, "gnu-past-eof.so");
+    std::fs::write(&path, &patched).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded = inspect_scattered_with_reader(
+        &file,
+        plain_reader(),
+        &["C_GetFunctionList"],
+        file_len,
+    )
+    .unwrap();
+    assert!(
+        !bounded.exports_authoritative,
+        "a hash span past end of file doubts, never an authoritative answer"
+    );
+}
+
+/// F3: `resolved` means one thing on both arms — every found export
+/// resolved through the chosen table, vacuous when nothing was
+/// found. A count-mismatched file with an empty find reads
+/// `resolved == true` (vacuous) while authority stays false.
+#[test]
+fn empty_find_resolved_is_vacuous_on_both_arms() {
+    let d = tmp("elf-empty-find-resolved");
+    let provider = cc_so_with(&d, "provider", provider_source(), &[]);
+    let original = std::fs::read(&provider).unwrap();
+    let dynsym = section_index(&original, elf::SHT_DYNSYM).expect("dynsym section");
+    let (header_at, _, size, _) = section_entry(&original, dynsym);
+    let mut patched = original.clone();
+    put64(&mut patched, header_at + 32, size + 24);
+    let path = dir_join(&d, "count-mismatch.so");
+    std::fs::write(&path, &patched).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded = inspect_file_with_reader_bounded(&file, plain_reader(), &["NoSuchSymbol"])
+        .unwrap();
+    assert!(
+        bounded.resolved,
+        "an empty find resolves vacuously, like the scattered arm"
+    );
+    assert!(
+        !bounded.exports_authoritative,
+        "the count mismatch still doubts authority"
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let scattered =
+        inspect_scattered_with_reader(&file, plain_reader(), &["NoSuchSymbol"], file_len)
+            .unwrap();
+    assert!(scattered.resolved, "the scattered arm says the same");
+    assert!(!scattered.exports_authoritative);
+}
+
+/// Savant 5: budget exhaustion is a named gap, not a borrowed
+/// disagreement.
+#[test]
+fn budget_exhaustion_is_a_named_gap_scattered() {
+    let d = tmp("elf-budget-gap");
+    let path = write_gnu_zero_chain(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let file_len = file.metadata().unwrap().len();
+    let bounded =
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
+            .unwrap();
+    assert!(!bounded.exports_authoritative);
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.contains("hash-work budget was exhausted"),
+        "the gap names the exhausted account: {reason}"
+    );
+}
+
+fn dir_join(dir: &Path, name: &str) -> PathBuf {
+    dir.join(name)
+}

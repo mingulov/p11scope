@@ -185,3 +185,128 @@ fn contiguous_needed_agreed_view_names_the_library() {
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(needed_libraries(&file).unwrap(), ["libsection.so"]);
 }
+
+fn patch_bytes(path: &Path, patches: &[(usize, &[u8])]) -> Vec<u8> {
+    let mut bytes = std::fs::read(path).unwrap();
+    for &(at, data) in patches {
+        bytes[at..at + data.len()].copy_from_slice(data);
+    }
+    std::fs::write(path, &bytes).unwrap();
+    bytes
+}
+
+/// B1: contiguous `DT_NEEDED` comes from the loader's `PT_DYNAMIC`
+/// view. A split dynamic array (the `SHT_DYNAMIC` section and the
+/// `PT_DYNAMIC` segment carry different `DT_NEEDED` entries) must
+/// refuse instead of returning the section-view name.
+#[test]
+fn contiguous_needed_split_dynamic_array_refuses() {
+    let d = tmp("elf-needed-split-array");
+    let path = write_needed_views(&d, "needed-split-array.so", "libsection.so", false);
+    // A second dynamic array in the padding at 0x1700 whose
+    // DT_NEEDED entry points at offset 1 ("C_GetFunctionList") in
+    // the shared strings; PT_DYNAMIC moves to it, SHT_DYNAMIC stays.
+    let mut array = std::fs::read(&path).unwrap()[0x2000..0x2000 + 112].to_vec();
+    array[80..88].copy_from_slice(&1i64.to_le_bytes());
+    array[88..96].copy_from_slice(&1u64.to_le_bytes());
+    let mut patches: Vec<(usize, Vec<u8>)> = vec![(0x1700, array)];
+    // PT_DYNAMIC program header (index 2 at 64 + 2*56): offset/vaddr.
+    patches.push((176 + 8, 0x1700u64.to_le_bytes().to_vec()));
+    patches.push((176 + 16, (0x400_000u64 + 0x1700).to_le_bytes().to_vec()));
+    patches.push((176 + 24, (0x400_000u64 + 0x1700).to_le_bytes().to_vec()));
+    let owned: Vec<(usize, &[u8])> = patches
+        .iter()
+        .map(|(at, data)| (*at, data.as_slice()))
+        .collect();
+    patch_bytes(&path, &owned);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = needed_libraries(&file).unwrap_err();
+    assert!(
+        error.contains("needed libraries are unproven"),
+        "a split dynamic array refuses by name: {error}"
+    );
+}
+
+/// B1: with no `PT_DYNAMIC` the loader loads no dependencies, so a
+/// section-only dynamic table answers empty, never the section name.
+#[test]
+fn contiguous_needed_without_pt_dynamic_is_empty() {
+    let d = tmp("elf-needed-no-pt");
+    let path = write_needed_views(&d, "needed-no-pt.so", "libsection.so", false);
+    patch_bytes(&path, &[(176, &0u32.to_le_bytes())]);
+    let file = std::fs::File::open(&path).unwrap();
+    assert_eq!(
+        needed_libraries(&file).unwrap(),
+        Vec::<String>::new(),
+        "no PT_DYNAMIC means the loader needs nothing"
+    );
+}
+
+/// B1: a `DT_NEEDED` offset past `DT_STRSZ` is outside the loader's
+/// string table even when the section strings hold a name there.
+#[test]
+fn contiguous_needed_past_strsz_refuses() {
+    let d = tmp("elf-needed-strsz");
+    let path = write_needed_views(&d, "needed-strsz.so", "libsection.so", false);
+    // DT_STRSZ entry (index 2 at dynamic offset 32) cut to the
+    // DT_NEEDED offset itself (18).
+    patch_bytes(&path, &[(0x2000 + 40, &18u64.to_le_bytes())]);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = needed_libraries(&file).unwrap_err();
+    assert!(
+        error.contains("DT_NEEDED"),
+        "an offset past DT_STRSZ refuses by name: {error}"
+    );
+}
+
+/// B1 (ranged): entries after `DT_NULL` are invisible to the loader
+/// and must not name libraries on the scattered arm either.
+#[test]
+fn ranged_needed_ignores_entries_after_dt_null() {
+    let d = tmp("elf-needed-post-null");
+    let path = write_needed_views(&d, "needed-post-null.so", "libsection.so", false);
+    // A DT_NEEDED entry in the padding right after DT_NULL (at
+    // dynamic offset 112), past the retention via a sparse tail.
+    let mut tail = vec![0u8; 16];
+    tail[..8].copy_from_slice(&1i64.to_le_bytes());
+    tail[8..].copy_from_slice(&19u64.to_le_bytes());
+    patch_bytes(&path, &[(0x2000 + 112, &tail)]);
+    // The fetched PT_DYNAMIC range must include the post-NULL entry.
+    patch_bytes(&path, &[(176 + 32, &128u64.to_le_bytes())]);
+    patch_bytes(&path, &[(176 + 40, &128u64.to_le_bytes())]);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(129 * 1024 * 1024).unwrap();
+    drop(file);
+    let file = std::fs::File::open(&path).unwrap();
+    assert_eq!(
+        needed_libraries(&file).unwrap(),
+        ["libsection.so"],
+        "only the pre-NULL entry names a library"
+    );
+}
+
+/// B1 (ranged): a `DT_NEEDED` offset past `DT_STRSZ` refuses on the
+/// scattered arm too.
+#[test]
+fn ranged_needed_past_strsz_refuses() {
+    let d = tmp("elf-needed-ranged-strsz");
+    let path = write_needed_views(&d, "needed-ranged-strsz.so", "libsection.so", false);
+    patch_bytes(&path, &[(0x2000 + 40, &18u64.to_le_bytes())]);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(129 * 1024 * 1024).unwrap();
+    drop(file);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = needed_libraries(&file).unwrap_err();
+    assert!(
+        error.contains("DT_NEEDED"),
+        "an offset past DT_STRSZ refuses by name: {error}"
+    );
+}

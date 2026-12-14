@@ -38,6 +38,18 @@ via = "allow:rust-max-best-effort"
 [[site]]
 lang = "rust"
 file = "main.rs"
+function = "account_return"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "account_return"
+via = "sink:counter_max"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
 function = "bump_discovery_counter"
 via = "sink:counter_add"
 
@@ -80,6 +92,12 @@ via = "allow:rust-health-sticky-max"
 [[site]]
 lang = "rust"
 file = "main.rs"
+function = "counter_max"
+via = "sink:core::intrinsics::atomic_cxchg"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
 function = "finish_discovery_record"
 via = "sink:core::intrinsics::atomic_cxchg"
 
@@ -87,6 +105,12 @@ via = "sink:core::intrinsics::atomic_cxchg"
 lang = "rust"
 file = "main.rs"
 function = "rv_count_add"
+via = "sink:counter_add"
+
+[[site]]
+lang = "rust"
+file = "main.rs"
+function = "p11_entry_impl"
 via = "sink:counter_add"
 
 [[allow]]

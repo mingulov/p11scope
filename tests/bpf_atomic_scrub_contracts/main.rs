@@ -7,10 +7,15 @@
 //! allowlisted non-counter write with a one-line reason; anything else
 //! fails. Rust is parsed with `syn` (full AST, taint from
 //! `get_ptr_mut`/`get_mut`, interprocedural edges into local callees and
-//! closures); native C goes through a small tokenizer plus a taint tracker
-//! over lookup results, aliases, helpers and store-shaped macros. There is
-//! no line-regex policy anywhere: split lines, parens, temps and decoy
-//! tokens cannot change the classification of an access.
+//! closures). Tainted values propagate only through an allowlist of
+//! accepted forms (source bindings, `Some`/`?`/`match` unwraps, call
+//! results, pure reads, read-method results); any re-binding, cast or
+//! method call outside the allowlist refuses, order-independently, so
+//! shadowing and same-name rebinding cannot launder. Native C goes
+//! through a small tokenizer plus a taint tracker over lookup results,
+//! aliases, helpers and store-shaped macros. There is no line-regex
+//! policy anywhere: split lines, parens, temps and decoy tokens cannot
+//! change the classification of an access.
 //!
 //! Typed records (decided from, not described in prose):
 //! - `tests/bpf_atomic_sites.toml`: every classified access as
@@ -41,6 +46,8 @@ mod counted;
 mod counted_bodies;
 mod counted_red;
 mod red;
+mod rust_calls;
+mod rust_scan;
 mod rust_tables;
 mod rust_walk;
 mod start_checks;

@@ -9,7 +9,7 @@ use super::allow::Allowlist;
 
 fn scan_rust_snippet(text: &str) -> (usize, Vec<String>) {
     let mut allow = Allowlist::empty();
-    let scan = super::rust_walk::scan_rust_source("red.rs", text, &mut allow);
+    let scan = super::rust_scan::scan_rust_source("red.rs", text, &mut allow);
     let rendered = scan
         .violations
         .iter()
@@ -50,7 +50,7 @@ fn assert_c_red(name: &str, text: &str) {
 }
 
 fn rust_lookup() -> &'static str {
-    "let cell = map.get_ptr_mut(key).unwrap();\n"
+    "let cell = map.get_ptr_mut(key)?;\n"
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn rust_ptr_write_path_is_red() {
 fn rust_inline_mod_store_is_red() {
     assert_rust_red(
         "rust-inline-mod",
-        "mod inner {\n    pub fn f(map: &Map, key: &Key) {\n        let cell = map.get_ptr_mut(key).unwrap();\n        unsafe { *cell += 1; }\n    }\n}\n",
+        "mod inner {\n    pub fn f(map: &Map, key: &Key) {\n        let cell = map.get_ptr_mut(key)?;\n        unsafe { *cell += 1; }\n    }\n}\n",
     );
 }
 
@@ -455,15 +455,300 @@ fn rust_two_statement_int_laundering_is_red() {
 }
 
 #[test]
-fn rust_never_dereferenced_int_cast_is_green() {
-    // Taint alone is not a violation: an integer re-binding that
-    // is never dereferenced and never handed off stays green.
+fn rust_unused_int_cast_is_red() {
+    // Fix4 doctrine change (controller ruling C): a cast of a
+    // tainted value refuses even when never dereferenced. Taint
+    // alone is still not a violation (see
+    // rust_unused_source_binding_is_green), but laundering-shaped
+    // operations on tainted values fail closed. This replaces the
+    // fix3 green control of the same snippet.
     let (count, rendered) = scan_rust_snippet(&format!(
         "fn f(map: &Map, key: &Key) {{\n{body}    let addr = cell as usize;\n    let _ = addr;\n}}\n",
         body = rust_lookup(),
     ));
     assert!(
-        count == 0,
-        "unused integer re-binding flagged as a violation: {rendered:?}"
+        count > 0 && rendered.iter().any(|line| line.contains("cast_tainted")),
+        "unused integer cast went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_self_shadow_int_roundtrip_is_red() {
+    // Devin fix3 F1a: same-name shadowing through `usize` and back
+    // must not launder. The casts refuse regardless of binding
+    // order, and the store still fires.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let cell = cell as usize;\n    let cell = cell as *mut u64;\n    unsafe {{ *cell = (*cell).saturating_add(1); }}\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0
+            && rendered.iter().any(|line| line.contains("cast_tainted"))
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
+        "self-shadowing roundtrip went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_decoy_sink_self_shadow_is_red() {
+    // Devin fix3 F1b: a decoy copy keeping the legitimate sink
+    // visible must not hide the shadowed laundering plus the plain
+    // non-atomic read-modify-write.
+    assert_rust_red(
+        "rust-decoy-shadow",
+        &format!(
+            "fn f(map: &Map, key: &Key) {{\n{body}    let atom = cell;\n    let cell = cell as usize;\n    let cell = cell as *mut u64;\n    unsafe {{ *cell = (*cell).saturating_add(1); }}\n    counter_add(atom, 1);\n}}\n",
+            body = rust_lookup(),
+        ),
+    );
+}
+
+#[test]
+fn rust_same_name_copy_is_red() {
+    // Devin fix3 F1 (simple form): `let cell = cell;` is a
+    // re-binding outside the allowlist and refuses; the store
+    // still fires through the fail-closed taint.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let cell = cell;\n    unsafe {{ *cell = 1; }}\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0
+            && rendered.iter().any(|line| line.contains("rebind_tainted"))
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
+        "same-name copy went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_bare_rebind_refused() {
+    // Ruling C: a bare re-binding of a tainted value is outside
+    // the allowlist and refuses even when the rebound name only
+    // reaches the shared sink.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let atom = cell;\n    counter_add(atom, 1);\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("rebind_tainted")),
+        "bare rebind went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_tainted_method_unlisted_is_red() {
+    // Savant fix3 finding 3 (method form): a non-allowlisted
+    // method call on tainted refuses; the cast refuses too.
+    assert_rust_red(
+        "rust-unlisted-method",
+        &format!(
+            "fn f(map: &Map, key: &Key) {{\n{body}    let addr = (cell as usize).saturating_add(4);\n    let p = addr as *mut u64;\n    unsafe {{ *p = 1; }}\n}}\n",
+            body = rust_lookup(),
+        ),
+    );
+}
+
+#[test]
+fn rust_wrapping_add_refused() {
+    // Pointer arithmetic on a tainted receiver is outside the
+    // allowlist (no production use) and refuses even when the
+    // result only reaches the shared sink.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let p = cell.wrapping_add(1);\n    counter_add(p, 1);\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("method_call")),
+        "wrapping_add went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_tainted_assign_refused() {
+    // Ruling C: assigning a tainted value over a name is a
+    // re-binding outside the allowlist and refuses.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    cell = cell;\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("assign_tainted")),
+        "tainted assign went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_tainted_for_refused() {
+    // Ruling C: a `for` binding over a tainted value is outside
+    // the allowlist and refuses.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    for x in cell {{}}\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("rebind_tainted")),
+        "tainted for-binding went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_reborrow_refused() {
+    // `&*cell` forms a pointer alias, not a pure read: the
+    // re-binding refuses even though the shared reborrow itself
+    // cannot store.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let p = &*cell;\n    counter_add(cell, 1);\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("rebind_tainted")),
+        "reborrow went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_non_some_pattern_on_tainted_refused() {
+    // Only `Some(x)` unwraps a tainted `Option`: a tuple pattern
+    // over one refuses.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let opt = map.get_ptr_mut(key);\n    if let (a, b) = opt {}\n}\n",
+    );
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("rebind_tainted")),
+        "non-Some pattern went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_source_combinator_refused() {
+    // Option combinators on a taint source have no production
+    // use: production unwraps syntactically (`if let`, `let else`,
+    // `?`, `match`), so a method unwrap refuses.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let x = map.get_ptr_mut(key).map(|v| v);\n}\n",
+    );
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("method_call")),
+        "source combinator went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_call_result_binding_allowed() {
+    // Allowlist: binding a call result propagates taint (no
+    // refusal); the tracked name still reaches the sink cleanly.
+    let (count, rendered) = scan_rust_snippet(
+        "fn id(x: *mut u64) -> *mut u64 {\n    x\n}\nfn f(map: &Map, key: &Key) {\n    let cell = map.get_ptr_mut(key)?;\n    let y = id(cell);\n    counter_add(y, 1);\n}\n",
+    );
+    assert!(count == 0, "call-result binding refused: {rendered:?}");
+}
+
+#[test]
+fn rust_unwrap_forms_allowed() {
+    // Allowlist: all three `Option`-unwrap spellings of a tainted
+    // option stay green (same value, compiler-enforced).
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(map: &Map, key: &Key) {\n    let opt = map.get_ptr_mut(key);\n    if let Some(v) = opt {\n        counter_add(v, 1);\n    }\n    let opt2 = map.get_ptr_mut(key);\n    let w = opt2?;\n    counter_add(w, 1);\n    let opt3 = map.get_ptr_mut(key);\n    match opt3 {\n        Some(u) => counter_add(u, 1),\n        None => {}\n    }\n}\n",
+    );
+    assert!(count == 0, "unwrap form refused: {rendered:?}");
+}
+
+#[test]
+fn rust_pure_read_allowed() {
+    // Allowlist: binding a dereference read yields data, which is
+    // clean; turning data back into a pointer still refuses at
+    // the cast (see rust_unused_int_cast_is_red).
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let x = unsafe {{ *cell }};\n    counter_add(cell, 1);\n    let _ = x;\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(count == 0, "pure read refused: {rendered:?}");
+}
+
+#[test]
+fn rust_unused_source_binding_is_green() {
+    // Taint alone is still not a violation: an unused tainted
+    // binding with no laundering-shaped operation stays green.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(count == 0, "unused tainted binding refused: {rendered:?}");
+}
+
+#[test]
+fn rust_macro_sink_recorded() {
+    // A sink through `addr_of_mut!` records its site (it was
+    // invisible: macro tokens are opaque to the ident visitor).
+    let mut allow = Allowlist::empty();
+    let scan = super::rust_scan::scan_rust_source(
+        "red.rs",
+        &format!(
+            "fn f(map: &Map, key: &Key) {{\n{body}    counter_add(core::ptr::addr_of_mut!((*cell).count), 1);\n}}\n",
+            body = rust_lookup(),
+        ),
+        &mut allow,
+    );
+    assert!(
+        scan.violations.is_empty(),
+        "macro sink flagged: {:?}",
+        scan.violations
+            .iter()
+            .map(super::Violation::display)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        scan.sites.iter().any(|site| site.via == "sink:counter_add"),
+        "macro sink not recorded: {:?}",
+        scan.sites.iter().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn rust_nested_method_in_tainted_arg_is_red() {
+    // A refusing form nested inside a tainted call argument cannot
+    // hide behind the hand-off: arguments are walked as well as
+    // handed off.
+    let (count, rendered) = scan_rust_snippet(
+        "fn f(cell: *mut u64) {\n    counter_add(cell, 1);\n}\nfn g(map: &Map, key: &Key) {\n    let cell = map.get_ptr_mut(key)?;\n    f(cell.wrapping_add(1));\n}\n",
+    );
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("method_call")),
+        "nested method went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_macro_deref_store_is_red() {
+    // A plain store through an `addr_of_mut!` address is a
+    // dereference store even though the macro hides the ident.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    unsafe {{ *core::ptr::addr_of_mut!((*cell).count) = 1; }}\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0 && rendered.iter().any(|line| line.contains("deref_store")),
+        "macro deref store went GREEN: {rendered:?}"
+    );
+}
+
+#[test]
+fn rust_let_else_diverge_store_is_red() {
+    // Stores in a `let else` divergence are walked under the
+    // outer environment; skipping the block would hide them.
+    let (count, rendered) = scan_rust_snippet(&format!(
+        "fn f(map: &Map, key: &Key) {{\n{body}    let Some(x) = map.get_ptr_mut(key) else {{ unsafe {{ *cell = 1; }} return; }};\n    counter_add(x, 1);\n}}\n",
+        body = rust_lookup(),
+    ));
+    assert!(
+        count > 0
+            && rendered
+                .iter()
+                .any(|line| line.contains(":f: deref_store:")),
+        "diverge store went GREEN: {rendered:?}"
     );
 }

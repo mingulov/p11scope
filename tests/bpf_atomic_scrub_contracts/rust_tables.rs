@@ -17,42 +17,26 @@ pub(crate) const LOCAL_SINKS: &[&str] = &["counter_add", "counter_max"];
 /// Shared atomic path used directly: allowed intrinsics by final segment.
 pub(crate) const ATOMIC_INTRINSICS: &[&str] = &["atomic_xadd", "atomic_cxchg"];
 /// Read-only methods on a tainted receiver: no mutation, untainted result.
-pub(crate) const READ_METHODS: &[&str] = &["read", "read_volatile", "is_null", "len"];
-/// Pointer-preserving methods on a tainted receiver: result stays tainted.
-pub(crate) const PTR_METHODS: &[&str] = &[
-    "add",
-    "offset",
-    "wrapping_add",
-    "wrapping_offset",
-    "wrapping_byte_add",
-    "wrapping_byte_offset",
-    "byte_add",
-    "byte_offset",
-    "cast",
-    "as_mut_ptr",
-    "as_mut",
-    "as_ptr",
-];
-/// Option/Result combinators that propagate taint into the result.
-pub(crate) const PROPAGATE_METHODS: &[&str] = &[
-    "unwrap",
-    "expect",
-    "ok",
-    "ok_or",
-    "ok_or_else",
-    "unwrap_or",
-    "unwrap_or_else",
-    "unwrap_unchecked",
-    "and_then",
-    "map",
-    "map_or",
-    "transpose",
-];
-/// Pointer write methods: a store through the receiver.
-pub(crate) const WRITE_METHODS: &[&str] =
-    &["write", "write_volatile", "write_bytes", "write_unaligned"];
-/// Value constructors: taint flows through, no hand-off.
-pub(crate) const FLOW_CTORS: &[&str] = &["Some", "Ok", "Err", "drop"];
+/// Curated to production uses (`cell.read_volatile()`, `(*stats).buckets.len()`);
+/// anything else on a tainted receiver refuses.
+pub(crate) const READ_METHODS: &[&str] = &["read_volatile", "len"];
+/// Pointer-preserving methods on a tainted receiver: none. Production
+/// performs no pointer arithmetic on map-value pointers, so every
+/// such method refuses. Entries need a RED control plus a review.
+pub(crate) const PTR_METHODS: &[&str] = &[];
+/// Option/Result combinators on a taint source: none. Production
+/// unwraps sources syntactically (`if let`, `let else`, `?`,
+/// `match`), so a method unwrap refuses. Entries need a RED
+/// control plus a review.
+pub(crate) const PROPAGATE_METHODS: &[&str] = &[];
+/// Pointer write methods: a store through the receiver. Curated to
+/// the single production form (`value.write_volatile(1)` in the
+/// shared sinks); anything else refuses outright.
+pub(crate) const WRITE_METHODS: &[&str] = &["write_volatile"];
+/// Value constructors: taint flows through, no hand-off. Curated to
+/// the single production form (`Some((row, copy))` out of the
+/// caller lookup).
+pub(crate) const FLOW_CTORS: &[&str] = &["Some"];
 /// Benign macros: may mention tainted idents without mutating.
 pub(crate) const BENIGN_MACROS: &[&str] = &[
     "assert",
@@ -68,30 +52,20 @@ pub(crate) const BENIGN_MACROS: &[&str] = &[
     "format",
     "matches",
 ];
-/// `core::ptr` read paths allowed on tainted pointers.
-pub(crate) const READ_PATHS: &[&str] =
-    &["core::ptr::read", "core::ptr::read_volatile", "ptr::read"];
-/// `core::ptr` write paths: a store through the first argument.
-pub(crate) const WRITE_PATHS: &[&str] = &[
-    "core::ptr::write",
-    "core::ptr::write_volatile",
-    "core::ptr::write_bytes",
-    "core::ptr::write_unaligned",
-    "core::ptr::swap",
-    "core::ptr::replace",
-    "core::ptr::copy_to",
-    "core::ptr::copy_from",
-    "core::ptr::copy_nonoverlapping",
-];
-/// Reinterpretation paths: taint flows through, no hand-off.
-pub(crate) const FLOW_PATHS: &[&str] = &[
-    "core::mem::transmute",
-    "mem::transmute",
-    "core::mem::drop",
-    "mem::drop",
-    "core::mem::forget",
-    "mem::forget",
-];
+/// `core::ptr` read paths allowed on tainted pointers. Curated to
+/// the single production form (the volatile read inside the usage
+/// compare-and-swap closures).
+pub(crate) const READ_PATHS: &[&str] = &["core::ptr::read_volatile"];
+/// `core::ptr` write paths: none. Production stores through
+/// tainted pointers only via the pinned `write_volatile` method
+/// (allowlisted at the sinks) and direct dereference stores, so a
+/// write path with a tainted first argument refuses outright.
+/// Entries need a RED control plus an allow row.
+pub(crate) const WRITE_PATHS: &[&str] = &[];
+/// Reinterpretation paths: none. Production never reinterprets a
+/// tainted pointer, so these refuse outright. Entries need a RED
+/// control plus a review.
+pub(crate) const FLOW_PATHS: &[&str] = &[];
 
 /// Pinned census of map-mutable-accessor call sites, by method. A new
 /// lookup site changes the count and forces a review of the new flow.
@@ -245,7 +219,9 @@ pub(crate) fn lhs_shape(expr: &Expr, tainted: &HashSet<String>) -> Option<(Strin
     let bare = strip_parens(expr);
     match bare {
         Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => {
-            if mentions_tainted(&unary.expr, tainted) {
+            if mentions_tainted(&unary.expr, tainted)
+                || contains_tainted_macro(&unary.expr, tainted)
+            {
                 return Some(("deref_store".to_string(), String::new()));
             }
             None
@@ -258,24 +234,29 @@ pub(crate) fn lhs_shape(expr: &Expr, tainted: &HashSet<String>) -> Option<(Strin
             let base = strip_parens(&field.base);
             if let Expr::Unary(unary) = base
                 && matches!(unary.op, syn::UnOp::Deref(_))
-                && mentions_tainted(&unary.expr, tainted)
+                && (mentions_tainted(&unary.expr, tainted)
+                    || contains_tainted_macro(&unary.expr, tainted))
             {
                 return Some(("deref_member_store".to_string(), member));
             }
-            if mentions_tainted(&field.base, tainted) {
+            if mentions_tainted(&field.base, tainted)
+                || contains_tainted_macro(&field.base, tainted)
+            {
                 return Some(("member_store".to_string(), member));
             }
             None
         }
         Expr::Index(index) => {
-            if mentions_tainted(&index.expr, tainted) {
+            if mentions_tainted(&index.expr, tainted)
+                || contains_tainted_macro(&index.expr, tainted)
+            {
                 return Some(("index_store".to_string(), String::new()));
             }
             None
         }
         Expr::Reference(_) | Expr::Path(_) | Expr::Macro(_) => None,
         _ => {
-            if mentions_tainted(bare, tainted) {
+            if mentions_tainted(bare, tainted) || contains_tainted_macro(bare, tainted) {
                 return Some(("complex_store".to_string(), String::new()));
             }
             None
@@ -348,6 +329,162 @@ pub(crate) fn binop_word(op: &syn::BinOp) -> &'static str {
         syn::BinOp::Gt(_) => ">",
         _ => "assign",
     }
+}
+
+/// True when any macro invocation inside the node mentions a
+/// tainted ident in its tokens. `syn`'s visitor cannot enter token
+/// streams, so macro-wrapped taint (notably `addr_of_mut!` sink
+/// addresses) needs this explicit deep probe.
+pub(crate) fn contains_tainted_macro(node: &Expr, tainted: &HashSet<String>) -> bool {
+    struct Probe<'t> {
+        tainted: &'t HashSet<String>,
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for Probe<'_> {
+        fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
+            if tokens_mention_tainted(&node.mac.tokens, self.tainted) {
+                self.found = true;
+            }
+        }
+        fn visit_macro(&mut self, node: &'ast syn::Macro) {
+            if tokens_mention_tainted(&node.tokens, self.tainted) {
+                self.found = true;
+            }
+        }
+    }
+    let mut probe = Probe {
+        tainted,
+        found: false,
+    };
+    probe.visit_expr(node);
+    probe.found
+}
+
+/// The accepted `Option`-unwrap binding pattern: `Some(x)` with a
+/// single plain ident. The compiler enforces same-value; anything
+/// else over a tainted option refuses.
+pub(crate) fn is_unwrap_pattern(pat: &Pat) -> bool {
+    match pat {
+        Pat::TupleStruct(tuple) => {
+            last_segment(&tuple.path) == "Some"
+                && tuple.elems.len() == 1
+                && matches!(&tuple.elems[0], Pat::Ident(binding)
+                    if binding.by_ref.is_none() && binding.subpat.is_none())
+        }
+        _ => false,
+    }
+}
+
+/// The accepted taint-source binding patterns: an unwrap, a plain
+/// ident (including `mut`, as in `let Some(mut set)`-style
+/// positions; `ref`/subpatterns refuse), or a wildcard.
+pub(crate) fn is_source_pattern(pat: &Pat) -> bool {
+    if is_unwrap_pattern(pat) {
+        return true;
+    }
+    match pat {
+        Pat::Ident(binding) => binding.by_ref.is_none() && binding.subpat.is_none(),
+        Pat::Wild(_) => true,
+        _ => false,
+    }
+}
+
+/// The accepted `match` arm patterns over a tainted (non-source)
+/// scrutinee: an unwrap arm, a `None` arm, or an arm binding
+/// nothing. Anything else refuses the whole match.
+pub(crate) fn is_match_unwrap_pat(pat: &Pat) -> bool {
+    if pattern_idents(pat).is_empty() {
+        return true;
+    }
+    if is_unwrap_pattern(pat) {
+        return true;
+    }
+    // Bare `None`/`Ok`/`Err` parse as ident patterns (syn has no
+    // name resolution); in scope they are the constant variants.
+    if let Pat::Ident(binding) = pat
+        && ["None", "Ok", "Err", "Some"].contains(&binding.ident.to_string().as_str())
+    {
+        return true;
+    }
+    matches!(pat, Pat::Path(path) if last_segment(&path.path) == "None")
+}
+
+/// True when the root of a member chain is an explicit
+/// dereference: `(*stats).field` reads map memory, while
+/// `value.field` on a tainted struct value may project an opaque
+/// pointer field and never counts as a pure read.
+fn deref_rooted(mut expr: &Expr) -> bool {
+    loop {
+        match strip_parens(expr) {
+            Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => return true,
+            Expr::Field(field) => expr = &field.base,
+            _ => return false,
+        }
+    }
+}
+
+/// A binding initializer that only READS through tainted
+/// pointers: a dereference, a member of an explicit dereference,
+/// or a single-expression block of the same. The bound value is
+/// data, which is clean; turning data back into a pointer still
+/// refuses at the cast. References (`&*cell`) form aliases and
+/// never count as reads.
+pub(crate) fn is_pure_read_init(init: &Expr) -> bool {
+    match strip_parens(init) {
+        Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Deref(_)) => true,
+        Expr::Field(field) => deref_rooted(&field.base),
+        Expr::Unsafe(block) => is_single_read_tail(&block.block),
+        Expr::Block(block) => is_single_read_tail(&block.block),
+        // Data-returning paths (fixed tables, not inference): the
+        // atomic intrinsics return scalars/tuples of scalars and
+        // the read paths return scalars.
+        Expr::Call(call) => match strip_parens(&call.func) {
+            Expr::Path(path) => {
+                ATOMIC_INTRINSICS.contains(&last_segment(&path.path).as_str())
+                    || READ_PATHS.contains(&path_text(&path.path).as_str())
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The value-level subexpressions of a compound (`if`/`match`/block)
+/// initializer: branch tails only. Inner statements are someone
+/// else's problem (walked separately); conditions and scrutinees
+/// select but never flow into the bound value. An `if` without
+/// `else` yields unit and contributes no tail.
+pub(crate) fn collect_value_tails<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match strip_parens(expr) {
+        Expr::If(branch) => {
+            if branch.else_branch.is_some() {
+                collect_block_tail(&branch.then_branch, out);
+                if let Some((_, otherwise)) = &branch.else_branch {
+                    collect_value_tails(otherwise, out);
+                }
+            }
+        }
+        Expr::Match(scrutinee) => {
+            for arm in &scrutinee.arms {
+                collect_value_tails(&arm.body, out);
+            }
+        }
+        Expr::Block(block) => collect_block_tail(&block.block, out),
+        Expr::Unsafe(block) => collect_block_tail(&block.block, out),
+        Expr::Const(block) => collect_block_tail(&block.block, out),
+        _ => out.push(expr),
+    }
+}
+
+fn collect_block_tail<'a>(block: &'a Block, out: &mut Vec<&'a Expr>) {
+    if let Some(syn::Stmt::Expr(tail, None)) = block.stmts.last() {
+        collect_value_tails(tail, out);
+    }
+}
+
+fn is_single_read_tail(block: &Block) -> bool {
+    block.stmts.len() == 1
+        && matches!(&block.stmts[0], syn::Stmt::Expr(tail, None) if is_pure_read_init(tail))
 }
 
 /// Base ident rendering for member shapes: `stats.max_ns`.

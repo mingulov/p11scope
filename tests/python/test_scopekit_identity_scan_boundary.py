@@ -13,17 +13,17 @@ equality: same-prefix siblings stay visible, and every scanned
 sibling tree must exactly equal a workspace member enumerated from
 the root Cargo.toml `[workspace] members` list. `libc` conversions
 are resolved through each file's own imports (single, grouped,
-nested, renamed, glob), and unknown shapes are records or refusals,
+nested, renamed), and unknown shapes are records or refusals,
 never silent except for the documented residuals: bare and
 module-alias calls are records, anything else qualified is suspect
 for review, an unbound bare call is suspect unless the file defines
-that name with no unresolvable glob in scope, a bound local in
-value position records, every import binding a conversion name
-records on its own line, canonical paths match as token sequences,
-a glob through a libc alias refuses, a raw spelling of a tracked
-conversion name refuses, and any unresolvable `libc` import form
-(or unparseable import mentioning a conversion name) is a typed
-refusal.
+that name, a bound local in value position records, every import
+binding a conversion name records on its own line, canonical paths
+match as token sequences, any `*` inside any use tree refuses
+unless the file is on the explicit glob allowlist, a raw spelling
+of a tracked conversion name refuses, and any unresolvable `libc`
+import form (or unparseable import mentioning a conversion name)
+is a typed refusal.
 """
 import contextlib
 import importlib.util
@@ -119,6 +119,19 @@ def run_checker_emit(cc, root):
     with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
         rc = cc.main(["--root", str(root), "--emit-records"])
     return rc, stdout.getvalue(), stderr.getvalue()
+
+
+def assert_glob_refusal(testcase, cc, code, line):
+    """rc=1 with an `unresolved glob import` refusal at `line`."""
+    with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
+        root = fixture_root(
+            Path(work),
+            ("scopekit-procfs", "src/maps.rs", code),
+        )
+        rc, out, err = run_checker(cc, root)
+        testcase.assertEqual(rc, 1, out + err)
+        testcase.assertIn("unresolved glob import: ", err)
+        testcase.assertIn(f"src/maps.rs:{line}:", err)
 
 
 class ScanBoundaryTests(unittest.TestCase):
@@ -556,7 +569,10 @@ class ScanBoundaryTests(unittest.TestCase):
             )
             self.assertNotIn("src/maps.rs:1", err)
 
-    def test_import_glob_bare_calls_are_records(self):
+    def test_import_glob_refuses(self):
+        # No glob binds by fiat, not even a literal `libc::*`: any
+        # star in any use tree refuses unless the file is allowlisted
+        # (glob spellings are not parsed at all).
         code = (
             "use libc::*;\n"
             "pub fn word(dev: u64) -> u64 {\n"
@@ -570,18 +586,8 @@ class ScanBoundaryTests(unittest.TestCase):
             )
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
-            for kind in ("bare-major", "bare-minor", "bare-makedev"):
-                self.assertIn(
-                    "missing row: crates/shared/scopekit-procfs/src/maps.rs:3 "
-                    f"(word, {kind})",
-                    err,
-                )
-            for kind in ("import-major", "import-minor", "import-makedev"):
-                self.assertIn(
-                    "missing row: crates/shared/scopekit-procfs/src/maps.rs:1 "
-                    f"(<top>, {kind})",
-                    err,
-                )
+            self.assertIn("unresolved glob import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
 
     def test_import_nested_mixed_group_resolves_selectively(self):
         code = (
@@ -840,11 +846,15 @@ class ScanBoundaryTests(unittest.TestCase):
         def expand(text):
             return parse(tokenize(text))
 
-        items, modules, globs = expand("libc::major")
+        # Stars never reach the parser: the resolver intercepts any
+        # use tree containing a star token first (refuse unless the
+        # file is allowlisted), so the grammar has no glob branch and
+        # a star is a parse error.
+        items, modules = expand("libc::major")
         self.assertEqual(items, [(("libc", "major"), "major")])
-        self.assertEqual((modules, globs), ([], []))
+        self.assertEqual(modules, [])
 
-        items, modules, globs = expand("libc::{major, minor as mn, makedev}")
+        items, _ = expand("libc::{major, minor as mn, makedev}")
         self.assertEqual(
             sorted(items),
             [
@@ -854,22 +864,28 @@ class ScanBoundaryTests(unittest.TestCase):
             ],
         )
 
-        items, modules, globs = expand("libc::unix::{major}")
+        items, _ = expand("libc::unix::{major}")
         self.assertEqual(items, [(("libc", "unix", "major"), "major")])
 
-        items, modules, globs = expand("libc::*")
-        self.assertEqual(globs, [("libc",)])
-
-        items, modules, globs = expand("libc::{self as c}")
+        _, modules = expand("libc::{self as c}")
         self.assertEqual(modules, [(("libc",), "c")])
 
-        items, modules, globs = expand("libc::major as _")
-        self.assertEqual((items, modules, globs), ([], [], []))
+        items, modules = expand("libc::major as _")
+        self.assertEqual((items, modules), ([], []))
 
-        items, modules, globs = expand("outer::{inner::{major}}")
+        items, _ = expand("outer::{inner::{major}}")
         self.assertEqual(items, [(("outer", "inner", "major"), "major")])
 
-        for bad in ("libc::", "libc::{major,,}", "libc::{major", "libc::major as", "libc::*::x"):
+        for bad in (
+            "libc::",
+            "libc::{major,,}",
+            "libc::{major",
+            "libc::major as",
+            "libc::*::x",
+            "libc::*",
+            "outer::{*}",
+            "outer::{*, other}",
+        ):
             with self.assertRaises(self.cc._UseParseError, msg=bad):
                 expand(bad)
 
@@ -909,7 +925,9 @@ class ScanBoundaryTests(unittest.TestCase):
             self.assertIn("src/maps.rs:4 (<top>, import-major)", err)
             self.assertNotIn("unresolved libc import", err)
 
-    def test_import_submodule_glob_binds_conservatively(self):
+    def test_import_submodule_glob_refuses(self):
+        # A libc-rooted glob refuses like any other: no spelling
+        # binds by fiat, so submodule depth changes nothing.
         code = (
             "use libc::unix::*;\n"
             "pub fn f(dev: u64) -> u64 {\n"
@@ -923,10 +941,8 @@ class ScanBoundaryTests(unittest.TestCase):
             )
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
-            self.assertIn("(f, bare-major)", err)
-            self.assertIn("src/maps.rs:1 (<top>, import-major)", err)
-            self.assertIn("src/maps.rs:1 (<top>, import-minor)", err)
-            self.assertIn("src/maps.rs:1 (<top>, import-makedev)", err)
+            self.assertIn("unresolved glob import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
 
     def test_import_self_module_shadow_refuses(self):
         code = (
@@ -1000,13 +1016,17 @@ class ScanBoundaryTests(unittest.TestCase):
     def test_resolve_bindings_truth_table(self):
         resolve = self.cc.resolve_libc_imports
 
-        def bound(text):
-            bindings, _, _, _, _, _, _ = resolve(text)
+        def bound(text, **kwargs):
+            bindings, _, _, _, _, _ = resolve(text, **kwargs)
             return bindings
 
-        def imported(text):
-            *_, records, _ = resolve(text)
+        def imported(text, **kwargs):
+            *_, records = resolve(text, **kwargs)
             return records
+
+        def refused(text, **kwargs):
+            _, _, _, refusals, _, _ = resolve(text, **kwargs)
+            return refusals
 
         self.assertEqual(bound("use libc::major;"), {"major": "major"})
         self.assertEqual(
@@ -1016,43 +1036,43 @@ class ScanBoundaryTests(unittest.TestCase):
         self.assertEqual(
             bound("use libc::makedev as mkdev;"), {"mkdev": "makedev"}
         )
-        self.assertEqual(
-            bound("use libc::*;"),
-            {"major": "major", "minor": "minor", "makedev": "makedev"},
-        )
+        self.assertEqual(bound("use libc::*;"), {})
         self.assertEqual(bound("use foo::major;"), {})
         self.assertEqual(bound("use libc::c_int;"), {})
         self.assertEqual(bound("use self::major;"), {"major": "major"})
         self.assertEqual(bound("use crate::minor;"), {"minor": "minor"})
         self.assertEqual(bound("use super::makedev;"), {"makedev": "makedev"})
-        _, aliases, _, _, _, _, _ = resolve("use libc as c;")
+        _, aliases, _, _, _, _ = resolve("use libc as c;")
         self.assertEqual(aliases, {"c"})
-        _, aliases, _, _, _, _, _ = resolve("use libc::{self as c};")
+        _, aliases, _, _, _, _ = resolve("use libc::{self as c};")
         self.assertEqual(aliases, {"c"})
-        _, aliases, _, _, _, _, _ = resolve("use libc;")
+        _, aliases, _, _, _, _ = resolve("use libc;")
         self.assertEqual(aliases, set())
-        _, _, _, refusals, _, _, _ = resolve("use libc::{major,,};")
+        _, _, _, refusals, _, _ = resolve("use libc::{major,,};")
         self.assertEqual(len(refusals), 1)
-        # Alias-base globs refuse (order-independent: the alias may
-        # come after the glob); other non-libc globs only mark the
-        # file (they defeat the same-name-fn proof downstream).
-        _, _, _, refusals, _, _, unresolved = resolve(
-            "use libc as hidden;\nuse hidden::*;\n"
-        )
-        self.assertEqual(len(refusals), 1)
-        self.assertEqual(refusals[0][1], "unresolved glob import")
-        self.assertFalse(unresolved)
-        _, _, _, refusals, _, _, unresolved = resolve(
-            "use hidden::*;\nuse libc as hidden;\n"
-        )
-        self.assertEqual(len(refusals), 1)
-        self.assertFalse(unresolved)
-        _, _, _, refusals, _, _, unresolved = resolve("use outer::*;\n")
-        self.assertEqual(refusals, [])
-        self.assertTrue(unresolved)
-        _, _, _, refusals, _, _, unresolved = resolve("use libc::*;\n")
-        self.assertEqual(refusals, [])
-        self.assertFalse(unresolved)
+        # Any star in any use tree refuses (order-independent:
+        # spelling is never parsed, so declaration order cannot
+        # matter); the allowlist flag skips the item silently.
+        for tree in (
+            "use libc as hidden;\nuse hidden::*;\n",
+            "use hidden::*;\nuse libc as hidden;\n",
+            "use libc as hidden;\nuse hidden::{*};\n",
+            "use hidden::{self, *};\n",
+            "use outer::*;\n",
+            "use outer::{*};\n",
+            "use outer::{*, other};\n",
+            "use outer::{inner::{*}};\n",
+            "use outer::{inner::*};\n",
+            "use libc::*;\n",
+            "use libc::{*};\n",
+            "use libc::unix::*;\n",
+        ):
+            with self.subTest(tree=tree.split("\n")[0]):
+                refusals = refused(tree)
+                self.assertEqual(len(refusals), 1)
+                self.assertEqual(refusals[0][1], "unresolved glob import")
+                self.assertEqual(bound(tree), {})
+                self.assertEqual(refused(tree, allow_globs=True), [])
         # Import backstop records: libc-rooted conversion imports
         # record import-<name>; module-relative or unknown targets
         # record suspect-<name>; anything else records nothing.
@@ -1064,10 +1084,7 @@ class ScanBoundaryTests(unittest.TestCase):
         self.assertEqual(
             imported("use libc::makedev as mkdev;"), [(1, "import-makedev")]
         )
-        self.assertEqual(
-            imported("use libc::*;"),
-            [(1, "import-major"), (1, "import-minor"), (1, "import-makedev")],
-        )
+        self.assertEqual(imported("use libc::*;"), [])
         self.assertEqual(imported("use foo::major;"), [(1, "suspect-major")])
         self.assertEqual(
             imported("use outer::{inner::{major}};"), [(1, "suspect-major")]
@@ -1770,10 +1787,10 @@ class ScanBoundaryTests(unittest.TestCase):
                     self.assertEqual(rc, 1, out + err)
                     self.assertIn("unresolved raw identifier: ", err)
 
-    def test_unresolved_glob_blocks_local_proof(self):
-        # The same-name-fn suppression is unsound when an
-        # unresolvable glob can bind the name past a cfg-disabled
-        # or out-of-scope definition: the combination refuses.
+    def test_glob_refuses_at_import_line(self):
+        # The glob refuses at its own import line, before any use of
+        # the name is even considered: cfg-gated and out-of-scope
+        # definitions cannot smuggle a binding past the check.
         cfg = (
             "use outer::*;\n"
             "#[cfg(test)]\n"
@@ -1791,8 +1808,8 @@ class ScanBoundaryTests(unittest.TestCase):
             )
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
-            self.assertIn("unresolved conversion scope: ", err)
-            self.assertIn("src/maps.rs:7:", err)
+            self.assertIn("unresolved glob import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
         scoped = (
             "use outer::*;\n"
             "mod inner {\n"
@@ -1811,8 +1828,8 @@ class ScanBoundaryTests(unittest.TestCase):
             )
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
-            self.assertIn("unresolved conversion scope: ", err)
-            self.assertIn("src/maps.rs:8:", err)
+            self.assertIn("unresolved glob import: ", err)
+            self.assertIn("src/maps.rs:1:", err)
 
     def test_devin_alias_glob_cfg_probe_refuses(self):
         # The review's exact probe: in a non-test build `major` is
@@ -1929,6 +1946,25 @@ class ScanBoundaryTests(unittest.TestCase):
             rc, out, err = run_checker_emit(self.cc, root)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("unresolved conversion import", err)
+        # Evidence stays complete: a record beside a refusal still
+        # prints its TSV row on stdout while the exit refuses.
+        mixed = (
+            "use foo::{major,,};\n"
+            "pub fn f(dev: u64) -> (u64, u64) {\n"
+            "    crate::maps::Device::from_kdev(dev)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
+            root = fixture_root(
+                Path(work),
+                ("scopekit-procfs", "src/maps.rs", mixed),
+            )
+            rc, out, err = run_checker_emit(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("unresolved conversion import", err)
+            rows = [line for line in out.split("\n") if "from_kdev" in line]
+            self.assertEqual(len(rows), 1, out)
+            self.assertIn("crates/shared/scopekit-procfs/src/maps.rs", rows[0])
 
     def test_shadowed_binding_records_overapproximates(self):
         # Shadowing is not modeled: a local rebinding a bound name
@@ -1949,6 +1985,310 @@ class ScanBoundaryTests(unittest.TestCase):
             self.assertEqual(rc, 1, out + err)
             self.assertIn("src/maps.rs:3 (f, value-major)", err)
             self.assertIn("src/maps.rs:4 (f, value-major)", err)
+
+    def test_glob_cfg_fn_value_refuses(self):
+        # ember F1 / Devin 1 value probe: in a non-test build the
+        # glob is the only `major` and the value escapes with zero
+        # records; the glob refuses at its import line instead.
+        code = (
+            "use outer::*;\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let decode = major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_glob_no_fn_value_refuses(self):
+        # ember F1 no-fn shape: no definition at all, value only.
+        code = (
+            "use outer::*;\n"
+            "fn main() {\n"
+            "    let decode = major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_glob_inner_mod_fn_value_refuses(self):
+        # ember F1 inner-module shape: the only definition is out
+        # of scope, the value is the only use.
+        code = (
+            "use outer::*;\n"
+            "mod inner {\n"
+            "    pub fn major(dev: u64) -> u32 {\n"
+            "        dev as u32\n"
+            "    }\n"
+            "}\n"
+            "fn main() {\n"
+            "    let decode = major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_glob_alias_chain_value_refuses(self):
+        # ember F1 / Devin 1 transitive-alias probe: the provenance
+        # chain is visible but unmodeled, the value escapes silent.
+        code = (
+            "use libc as c;\n"
+            "use c::{self as d};\n"
+            "use d::*;\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let decode = major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 3)
+
+    def test_glob_fn_body_value_refuses(self):
+        # ember F1 fn-body shape: the glob lives in the function
+        # body, so file position distinguishes nothing.
+        code = (
+            "fn main() {\n"
+            "    use outer::*;\n"
+            "    let decode = major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 2)
+
+    def test_glob_self_value_refuses(self):
+        # ember F1 `self::` shape: a module-relative glob feeds
+        # the value like any other.
+        code = (
+            "use self::inner::*;\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let decode = major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_glob_test_module_value_refuses(self):
+        # ember F1 test-module shape: refusals fire in test
+        # regions too (test records are inventoried, not exempt).
+        code = (
+            "#[cfg(test)]\n"
+            "mod tests {\n"
+            "    use super::*;\n"
+            "    #[test]\n"
+            "    fn decodes() {\n"
+            "        let decode = major;\n"
+            "        let _word = u64::from(decode(8));\n"
+            "    }\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 3)
+
+    def test_grouped_glob_call_refuses(self):
+        # ember F2 / Devin 2 grouped probe: `::{*}` never reaches
+        # glob routing in a spelling parser; the star refuses.
+        code = (
+            "use outer::{*};\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_grouped_glob_mixed_refuses(self):
+        # ember F2 / Devin 2 mixed-group spelling.
+        code = (
+            "use outer::{*, other};\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_grouped_glob_nested_refuses(self):
+        # ember F2 nested-group spelling.
+        code = (
+            "use outer::{inner::{*}};\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_grouped_alias_glob_call_refuses(self):
+        # ember F2 / Devin 2 / savant §2: grouped glob through a
+        # tracked libc alias, call position.
+        code = (
+            "use libc as hidden;\n"
+            "use hidden::{*};\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 2)
+
+    def test_grouped_alias_glob_value_refuses(self):
+        # ember F2 alias grouped glob, value position.
+        code = (
+            "use libc as hidden;\n"
+            "use hidden::{*};\n"
+            "fn main() {\n"
+            "    let decode = major;\n"
+            "    let _word = u64::from(decode(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 2)
+
+    def test_grouped_alias_glob_self_mixed_refuses(self):
+        # savant §2 `hidden::{self, *}` spelling (live in-tree as
+        # `JournalGap::{self, *}`).
+        code = (
+            "use libc as hidden;\n"
+            "use hidden::{self, *};\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 2)
+
+    def test_grouped_libc_glob_refuses(self):
+        # ember F2 truth-table pin: the literal grouped libc glob
+        # refuses by rule, not by parse-error accident.
+        code = (
+            "use libc::{*};\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    u64::from(major(dev))\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_grouped_inner_path_glob_refuses(self):
+        # ember F2 control: the inner-path spelling refused before
+        # via routing; it still refuses, now by the star rule.
+        code = (
+            "use outer::{inner::*};\n"
+            "#[cfg(test)]\n"
+            "fn major(dev: u64) -> u32 {\n"
+            "    dev as u32\n"
+            "}\n"
+            "fn main() {\n"
+            "    let _word = u64::from(major(8));\n"
+            "}\n"
+        )
+        assert_glob_refusal(self, self.cc, code, 1)
+
+    def test_prose_use_with_star_stays_silent(self):
+        # Healthy twin: prose starting with `use` inside a
+        # misread raw string (the live
+        # tests/object_producer_owner_store.rs shape) holds a star
+        # but is not an import: non-import vocabulary never refuses.
+        terminated = (
+            "pub fn f() -> u64 {\n"
+            "    let blob = r##\"seed \" use the x's * y; tail\"##;\n"
+            "    7\n"
+            "}\n"
+        )
+        unterminated = (
+            "pub fn f() -> u64 {\n"
+            "    let blob = r##\"seed \" use the same * key\"##;\n"
+            "    7\n"
+            "}\n"
+        )
+        for code in (terminated, unterminated):
+            with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
+                root = fixture_root(
+                    Path(work),
+                    ("scopekit-procfs", "src/maps.rs", code),
+                )
+                rc, out, err = run_checker(self.cc, root)
+                self.assertEqual(rc, 0, out + err)
+
+    def test_allowlisted_glob_skips(self):
+        # An allowlisted file's glob is skipped: no refusal, no
+        # bindings. The entry is test-local (added and removed
+        # around the run).
+        rel = "crates/shared/scopekit-procfs/src/maps.rs"
+        code = (
+            "use outer::*;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    dev\n"
+            "}\n"
+        )
+        self.cc.GLOB_ALLOWLIST[rel] = "NOBARE: test-only entry"
+        try:
+            with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
+                root = fixture_root(
+                    Path(work),
+                    ("scopekit-procfs", "src/maps.rs", code),
+                )
+                rc, out, err = run_checker(self.cc, root)
+                self.assertEqual(rc, 0, out + err)
+        finally:
+            del self.cc.GLOB_ALLOWLIST[rel]
+
+    def test_stale_nobare_allowlist_refuses(self):
+        # A NOBARE entry whose file gains a bare conversion token
+        # refuses as stale: the vetting premise broke.
+        rel = "crates/shared/scopekit-procfs/src/maps.rs"
+        code = (
+            "use outer::*;\n"
+            "pub fn f(dev: u64) -> u64 {\n"
+            "    let decode = major;\n"
+            "    u64::from(decode(dev))\n"
+            "}\n"
+        )
+        self.cc.GLOB_ALLOWLIST[rel] = "NOBARE: test-only entry"
+        try:
+            with tempfile.TemporaryDirectory(prefix="identity-glob-") as work:
+                root = fixture_root(
+                    Path(work),
+                    ("scopekit-procfs", "src/maps.rs", code),
+                )
+                rc, out, err = run_checker(self.cc, root)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn("stale glob allowlist", err)
+        finally:
+            del self.cc.GLOB_ALLOWLIST[rel]
+
+    def test_glob_allowlist_hygiene(self):
+        # The allowlist is sorted data with machine-readable reason
+        # prefixes (NOBARE premises are re-verified at scan time).
+        allow = self.cc.GLOB_ALLOWLIST
+        self.assertGreater(len(allow), 0)
+        keys = list(allow)
+        self.assertEqual(keys, sorted(keys))
+        for rel, reason in allow.items():
+            self.assertRegex(reason, r"^(NOBARE|VETTED): .+")
+            self.assertNotIn("\n", reason)
 
 
 if __name__ == "__main__":

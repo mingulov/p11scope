@@ -73,6 +73,10 @@ static void reset(void)
     memset(&row0, 0, sizeof(row0));
     row0.generation = BANK_ROW0_GENERATION;
     row0.cookie = BANK_SCRIPT_COOKIE; /* bank A incarnation (inc_a) */
+    /* Bank B's incarnation (inc_b is the low word of row0.slot): the
+     * scripted bank_req slot carries the matching incarnation, so
+     * the bank-bit guard is the one that skips bank B below. */
+    row0.slot = BANK_SCRIPT_INC;
     memset(&bank_req, 0, sizeof(bank_req));
     bank_req.generation = 1;
     bank_req.cookie = BANK_SCRIPT_COOKIE;

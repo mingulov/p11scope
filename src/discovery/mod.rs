@@ -51,6 +51,8 @@ pub(crate) mod sweep_shards;
 pub(crate) mod unbound_exe;
 
 #[cfg(test)]
+mod scheduler_tick_tests;
+#[cfg(test)]
 mod test_subject;
 #[cfg(test)]
 mod view_ids;

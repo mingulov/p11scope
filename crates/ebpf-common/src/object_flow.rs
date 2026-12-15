@@ -3579,6 +3579,7 @@ mod tests {
     fn kem_build_flavor_precedes_acquisition() {
         let p0 = cfg!(feature = "stub-object-attributes");
         assert_eq!(KEM_CAPTURE_WIRED, !p0, "flavor constant matches the build");
+        let mut executed = 0usize;
         for (encapsulate, layout) in [
             (true, LinuxLayout::Lp64),
             (true, LinuxLayout::Ilp32),
@@ -3590,6 +3591,7 @@ mod tests {
                 // aarch64 by kem_entry_retains_arg7_register_.
                 continue;
             }
+            executed += 1;
             let row = kem_row(encapsulate);
             let descriptor = kem_descriptor(encapsulate);
             let mut spy = KemSpy::new(
@@ -3639,6 +3641,18 @@ mod tests {
                 assert_eq!(side.result_ptrs, [0x7000, 0]);
             }
         }
+        // Exact executed count per flavor/cfg: FULL aarch64 iterations
+        // are covered by kem_entry_retains_arg7_register_ instead, and
+        // every other build runs all four legs here.
+        assert_eq!(
+            executed,
+            if !p0 && cfg!(bpf_target_arch = "aarch64") {
+                0
+            } else {
+                4
+            },
+            "executed flavor legs differ from the cfg expectation"
+        );
     }
 
     // Duplicate, stale and lost KEM returns refuse with zero

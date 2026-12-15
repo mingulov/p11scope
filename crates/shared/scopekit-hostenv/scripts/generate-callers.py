@@ -69,7 +69,6 @@ def _legacy_notes(root, text):
         return ls[lno - 1] if 1 <= lno <= len(ls) else ""
 
     section = 0
-    text_by_site = {}
     for line in text.split("\n"):
         msect = re.match(r"## (\d+)\.", line)
         if msect:
@@ -89,7 +88,6 @@ def _legacy_notes(root, text):
             key = (m.group(1), int(m.group(2)))
             anchors.append((key[0], key[1], disp, _scan.canonical_call(source_line(*key))))
             by_site.setdefault(key, disp)
-            text_by_site.setdefault(key, _scan.canonical_call(source_line(*key)))
     return by_site, anchors
 
 

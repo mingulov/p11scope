@@ -198,7 +198,10 @@ fn checker_sees_past_cfg_test_fn_span() {
     two_commit_fixture(&root, &[("src/sw.rs", src)], &[]);
     let (ok, text) = run_checker(&root, false);
     assert!(
-        !ok && text.contains("generated CALLERS table drift") && text.contains("src/sw.rs:8"),
+        !ok && text.contains("generated CALLERS table drift")
+            && text.contains(
+                "| `src/sw.rs:8` | pub struct FdLease { pub owner: usize } | fd-lease | prod |"
+            ),
         "struct past a cfg(test) fn must stay a production hit the empty table misses, got:\n{text}"
     );
 }
@@ -272,9 +275,13 @@ fn generator_path() -> PathBuf {
         .join("generate-callers.py")
 }
 
-fn run_generator(root: &Path) -> (bool, String) {
-    let output = Command::new("python3")
-        .arg(generator_path())
+fn run_generator(root: &Path, check_only: bool) -> (bool, String) {
+    let mut cmd = Command::new("python3");
+    cmd.arg(generator_path());
+    if check_only {
+        cmd.arg("--check");
+    }
+    let output = cmd
         .arg(root)
         .env("LC_ALL", "C")
         .output()
@@ -315,7 +322,7 @@ fn checker_rejects_stale_generated_anchor() {
         "# scratch inventory\n\nBase: `0000000`.\n",
     )
     .expect("scratch CALLERS.md writes");
-    let (gen_ok, gen_text) = run_generator(&root);
+    let (gen_ok, gen_text) = run_generator(&root, false);
     assert!(
         gen_ok,
         "generator must build the scratch table, got:\n{gen_text}"
@@ -381,6 +388,304 @@ fn checker_rejects_stale_generated_anchor() {
     assert!(
         ok && text.contains("OK: inventory closed"),
         "a Notes-only edit must stay green (gate does not parse prose), got:\n{text}"
+    );
+}
+
+fn generated_scratch(tag: &str) -> (PathBuf, PathBuf, String) {
+    let root = scratch_root(tag);
+    std::fs::write(
+        root.join("src/foo_tests.rs"),
+        "fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } }\n\
+         \n\
+         // getrlimit mention in a plain comment\n\
+         fn other_fn() { let _ = 1; }\n",
+    )
+    .expect("scratch source writes");
+    std::fs::write(
+        root.join("crates/shared/scopekit-hostenv/CALLERS.md"),
+        "# scratch inventory\n\nBase: `0000000`.\n",
+    )
+    .expect("scratch CALLERS.md writes");
+    let (gen_ok, gen_text) = run_generator(&root, false);
+    assert!(
+        gen_ok,
+        "generator must build the scratch table, got:\n{gen_text}"
+    );
+    let callers = root.join("crates/shared/scopekit-hostenv/CALLERS.md");
+    let committed = std::fs::read_to_string(&callers).expect("generated CALLERS.md reads");
+    assert!(
+        committed.contains("`src/foo_tests.rs:1`"),
+        "generated row must cite the getrlimit line, got:\n{committed}"
+    );
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "the generated table must pass, got:\n{text}"
+    );
+    (root, callers, committed)
+}
+
+#[test]
+fn checker_rejects_malformed_generated_region() {
+    // Every strict-parse refusal in the generated region fails the
+    // checker with its own message, not only via the equality diff:
+    // malformed markers, a bad header, a missing or duplicated
+    // separator, a non-canonical (leading-zero) site, a non-row
+    // line, a wrong cell count, an unparseable site cell, an empty
+    // region, a duplicate row, a missing cited path and an
+    // out-of-range cited line.
+    let (root, callers, committed) = generated_scratch("malformed");
+    let _cleanup = Cleanup { root: root.clone() };
+    let row = "| `src/foo_tests.rs:1` | fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } } | rlimit-get | test |  |";
+    let separator = "|------|------|---------------|-------|-------|";
+    let cases: Vec<(&str, String, &str)> = vec![
+        (
+            "duplicate begin marker",
+            committed.replace(
+                "<!-- generated:begin -->\n",
+                "<!-- generated:begin -->\n<!-- generated:begin -->\n",
+            ),
+            "generated region markers are malformed",
+        ),
+        (
+            "end marker before begin marker",
+            committed
+                .replace("<!-- generated:begin -->", "@@SENTINEL@@")
+                .replace("<!-- generated:end -->", "<!-- generated:begin -->")
+                .replace("@@SENTINEL@@", "<!-- generated:end -->"),
+            "generated region markers are malformed",
+        ),
+        (
+            "header mismatch",
+            committed.replace("| Site |", "| Siet |"),
+            "generated table header mismatch",
+        ),
+        (
+            "separator missing",
+            committed.replace(&format!("{separator}\n"), ""),
+            "generated table separator mismatch",
+        ),
+        (
+            "separator duplicated",
+            committed.replace(row, &format!("{separator}\n{row}")),
+            "generated table separator mismatch",
+        ),
+        (
+            "leading-zero site line",
+            committed.replace("`src/foo_tests.rs:1`", "`src/foo_tests.rs:01`"),
+            "leading zeros",
+        ),
+        (
+            "non-row line in region",
+            committed.replace(row, &format!("prose in generated region\n{row}")),
+            "not a table row",
+        ),
+        (
+            "wrong cell count",
+            committed.replace("| test |  |", "| test |  | extra |"),
+            "cells, expected 5",
+        ),
+        (
+            "unparseable site cell",
+            committed.replace("`src/foo_tests.rs:1`", "`foo_tests.rs:1`"),
+            "unparseable generated site cell",
+        ),
+        (
+            "duplicate generated row",
+            committed.replace(row, &format!("{row}\n{row}")),
+            "duplicate generated row for",
+        ),
+        (
+            "cited path does not exist",
+            committed.replace("`src/foo_tests.rs:1`", "`src/nope_tests.rs:1`"),
+            "cited path does not exist: src/nope_tests.rs",
+        ),
+        (
+            "cited line out of range",
+            committed.replace("`src/foo_tests.rs:1`", "`src/foo_tests.rs:9999`"),
+            "out of range for",
+        ),
+        (
+            "empty generated region",
+            "# scratch inventory\n\nBase: `0000000`.\n\n<!-- generated:begin -->\n<!-- generated:end -->\n"
+                .to_string(),
+            "generated region is empty (no table header)",
+        ),
+    ];
+    for (what, tampered, needle) in &cases {
+        assert_ne!(tampered, &committed, "{what}: tamper must change the table");
+        std::fs::write(&callers, tampered).expect("tampered CALLERS.md writes");
+        let (ok, text) = run_checker(&root, false);
+        assert!(
+            !ok && text.contains(needle),
+            "{what} must fail with {needle:?}, got:\n{text}"
+        );
+        std::fs::write(&callers, &committed).expect("restored CALLERS.md writes");
+    }
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "the restored table must pass again, got:\n{text}"
+    );
+}
+
+#[test]
+fn generator_check_mode_reports_drift_without_writing() {
+    let (root, callers, committed) = generated_scratch("gencheck");
+    let _cleanup = Cleanup { root: root.clone() };
+    let tampered = committed.replace(
+        "libc::getrlimit(0, std::ptr::null_mut())",
+        "libc::getrlimit(9, std::ptr::null_mut())",
+    );
+    assert_ne!(tampered, committed, "tamper must change the table");
+    std::fs::write(&callers, &tampered).expect("tampered CALLERS.md writes");
+    let (ok, text) = run_generator(&root, true);
+    assert!(
+        !ok && text.contains("generated CALLERS table drift"),
+        "--check on a drifted table must fail with the drift, got:\n{text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&callers).expect("CALLERS.md reads after --check"),
+        tampered,
+        "--check must not write the file"
+    );
+    std::fs::write(&callers, &committed).expect("restored CALLERS.md writes");
+    let (ok, text) = run_generator(&root, true);
+    assert!(
+        ok && text.contains("generated CALLERS table matches"),
+        "--check on the generated table must pass, got:\n{text}"
+    );
+}
+
+#[test]
+fn generator_refuses_malformed_region_without_writing() {
+    // A malformed generated region refuses regeneration (file
+    // byte-identical) instead of being overwritten: a lone end
+    // marker, a duplicated begin marker, a bad header over a
+    // present region and a missing separator. The benign empty
+    // marker pair is the pre-first-generation wrapper and is
+    // filled instead (pinned in the idempotence control).
+    let (root, callers, committed) = generated_scratch("genrefuse");
+    let _cleanup = Cleanup { root: root.clone() };
+    let separator = "|------|------|---------------|-------|-------|";
+    let cases: Vec<(&str, String, &str)> = vec![
+        (
+            "lone end marker",
+            committed.replace("<!-- generated:begin -->\n", ""),
+            "generated region markers are malformed",
+        ),
+        (
+            "duplicate begin marker",
+            committed.replace(
+                "<!-- generated:begin -->\n",
+                "<!-- generated:begin -->\n<!-- generated:begin -->\n",
+            ),
+            "generated region markers are malformed",
+        ),
+        (
+            "header mismatch over a present region",
+            committed.replace("| Site |", "| Siet |"),
+            "generated table header mismatch",
+        ),
+        (
+            "separator missing over a present region",
+            committed.replace(&format!("{separator}\n"), ""),
+            "generated table separator mismatch",
+        ),
+    ];
+    for (what, tampered, needle) in &cases {
+        assert_ne!(tampered, &committed, "{what}: tamper must change the table");
+        std::fs::write(&callers, tampered).expect("tampered CALLERS.md writes");
+        let (ok, text) = run_generator(&root, false);
+        assert!(
+            !ok && text.contains(needle) && text.contains("refusing to regenerate"),
+            "{what} must refuse with {needle:?}, got:\n{text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&callers).expect("CALLERS.md reads after refusal"),
+            *tampered,
+            "{what}: a refused regeneration must not write the file"
+        );
+        std::fs::write(&callers, &committed).expect("restored CALLERS.md writes");
+    }
+}
+
+#[test]
+fn generator_regeneration_is_idempotent_and_preserves_notes() {
+    // First generation fills the benign empty marker pair; a second
+    // regeneration over a Notes-edited table is byte-identical
+    // (Notes carried, mechanical cells unchanged) and stays green.
+    let root = scratch_root("genidem");
+    let _cleanup = Cleanup { root: root.clone() };
+    std::fs::write(
+        root.join("src/foo_tests.rs"),
+        "fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } }\n",
+    )
+    .expect("scratch source writes");
+    let callers = root.join("crates/shared/scopekit-hostenv/CALLERS.md");
+    std::fs::write(
+        &callers,
+        "# scratch inventory\n\nBase: `0000000`.\n\n<!-- generated:begin -->\n<!-- generated:end -->\n",
+    )
+    .expect("empty-region CALLERS.md writes");
+    let (gen_ok, gen_text) = run_generator(&root, false);
+    assert!(
+        gen_ok,
+        "generator must fill the empty marker pair, got:\n{gen_text}"
+    );
+    let generated = std::fs::read_to_string(&callers).expect("generated CALLERS.md reads");
+    assert!(
+        generated.contains("`src/foo_tests.rs:1`"),
+        "generated row must cite the getrlimit line, got:\n{generated}"
+    );
+    let with_notes = generated.replace(
+        "`src/foo_tests.rs:1` | fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } } | rlimit-get | test |  |",
+        "`src/foo_tests.rs:1` | fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } } | rlimit-get | test | hand prose |",
+    );
+    assert_ne!(with_notes, generated, "notes edit must change the table");
+    std::fs::write(&callers, &with_notes).expect("notes CALLERS.md writes");
+    for round in 1..=2 {
+        let (gen_ok, gen_text) = run_generator(&root, false);
+        assert!(
+            gen_ok,
+            "regeneration round {round} must succeed, got:\n{gen_text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&callers).expect("CALLERS.md reads after regeneration"),
+            with_notes,
+            "regeneration round {round} must be byte-identical and preserve Notes"
+        );
+    }
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "the regenerated table must pass, got:\n{text}"
+    );
+}
+
+#[test]
+fn checker_and_generator_refuse_grep_failure() {
+    // A degraded grep (exit > 1, here: the whole `src/` tree is
+    // gone) is a hard refusal in both scripts, never a truncated
+    // scan blessed as authoritative: the checker names the grep
+    // failure and the generator refuses without writing.
+    let (root, callers, committed) = generated_scratch("grepfs");
+    let _cleanup = Cleanup { root: root.clone() };
+    std::fs::remove_dir_all(root.join("src")).expect("scratch src removes");
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        !ok && text.contains("grep failed"),
+        "a grep failure must fail the checker naming the grep failure, got:\n{text}"
+    );
+    let (gen_ok, gen_text) = run_generator(&root, false);
+    assert!(
+        !gen_ok && gen_text.contains("grep failed"),
+        "a grep failure must refuse the generator naming the grep failure, got:\n{gen_text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&callers).expect("CALLERS.md reads after grep refusal"),
+        committed,
+        "a grep-failed regeneration must not write the file"
     );
 }
 

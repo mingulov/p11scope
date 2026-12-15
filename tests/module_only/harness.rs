@@ -635,7 +635,8 @@ pub fn verdict_causes(profile: &serde_json::Value) -> std::collections::BTreeSet
 }
 
 /// The verdict's remaining causes are exactly `expected` (quiet scopes
-/// are deterministic; `--system` uses the subset form below).
+/// are deterministic; the `--system` cell asserts its cause subsets
+/// inline because its proof branch retries).
 pub fn assert_exact_verdict_causes(profile: &serde_json::Value, expected: &[&str]) {
     let want: std::collections::BTreeSet<String> =
         expected.iter().map(|cause| (*cause).to_string()).collect();

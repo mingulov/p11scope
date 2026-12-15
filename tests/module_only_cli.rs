@@ -147,7 +147,9 @@ fn privileged_profile_pid_module_only_target_exit_ends_capture() {
 /// for a pass: `unobserved_windows` empty, no `modules_skipped` gap,
 /// `discovery_uncorroborated == 0`, `pid_descendant_gaps == 0`, and
 /// only the named non-scan causes (`semantic_unverified_slots`,
-/// `interface_selection`) remain. On a busy host the system-wide
+/// `interface_selection`) remain — no `skipped` cause: the only skip
+/// rows that may file are `null pointer` rows, which never produce
+/// that cause. On a busy host the system-wide
 /// witness walk can end `Pending` instead of `Clear`; that attempt's
 /// honest shape (windows absent, named gap, restored count) is still
 /// asserted exactly, but it never passes: the witness is retried
@@ -213,32 +215,24 @@ fn privileged_profile_system_module_only_exact_counts() {
             "honest partial names the unverified slots: {causes:?}"
         );
         let evidence = profile.get("evidence").expect("evidence object");
-        // The generic `skipped` cause may only ever name the dropped-pass
-        // startup row (busy-host timing) or the exit-order overflow row
-        // (leader-exit taps past the bounded ledger, as in ordinary
-        // mode); any other skip row fails the cell.
-        let named_skip_rows = [
-            ("discovery subject", "discovery unavailable"),
-            (
-                "live discovery refresh",
-                "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable",
-            ),
-        ];
+        // The row pin is effective, not decorative: every skip row
+        // must be a `null pointer` row. Those never produce the
+        // `skipped` verdict cause (the renderer gates that cause on
+        // `reason != "null pointer"`), while any other row — the
+        // generic `discovery unavailable` collapse of an internal
+        // loss, exit-order overflow included — files that cause and
+        // fails both this pin and the exact cause sets below. No
+        // scan runs in this mode, so no scan-dependent row can file.
         let skip_rows = evidence
             .get("skipped")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
         assert!(
-            skip_rows.iter().all(|row| {
-                let name = row.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                let reason = row.get("reason").and_then(|r| r.as_str()).unwrap_or("");
-                reason == "null pointer"
-                    || named_skip_rows
-                        .iter()
-                        .any(|(n, r)| *n == name && *r == reason)
-            }),
-            "only named skip rows may file: {skip_rows:?}"
+            skip_rows
+                .iter()
+                .all(|row| { row.get("reason").and_then(|r| r.as_str()) == Some("null pointer") }),
+            "only null-pointer skip rows may file: {skip_rows:?}"
         );
         assert_eq!(
             evidence.get("pid_descendant_gaps").and_then(|v| v.as_u64()),
@@ -249,13 +243,10 @@ fn privileged_profile_system_module_only_exact_counts() {
             // Proved branch (required for a pass): scan-dependent causes
             // are carved behind the ordering proof; only the named
             // non-scan causes may remain.
-            let allowed: std::collections::BTreeSet<&str> = [
-                "semantic_unverified_slots",
-                "interface_selection",
-                "skipped",
-            ]
-            .into_iter()
-            .collect();
+            let allowed: std::collections::BTreeSet<&str> =
+                ["semantic_unverified_slots", "interface_selection"]
+                    .into_iter()
+                    .collect();
             assert!(
                 causes.iter().all(|cause| allowed.contains(cause.as_str())),
                 "only named non-scan host causes may remain: {causes:?}"
@@ -295,7 +286,6 @@ fn privileged_profile_system_module_only_exact_counts() {
             let allowed: std::collections::BTreeSet<&str> = [
                 "semantic_unverified_slots",
                 "interface_selection",
-                "skipped",
                 "modules_skipped",
                 "discovery_uncorroborated",
             ]

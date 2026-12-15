@@ -2594,7 +2594,7 @@
     {
       "file": "tests/module_only_cli.rs",
       "path": "privileged_profile_system_module_only_exact_counts",
-      "reason": "privileged: module-only profile --system positive cell, new workload process after capture (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
+      "reason": "privileged: module-only profile --system positive cell, new workload process after capture (root BPF capture, runtime SoftHSM workload + token, ~10-45 s with bounded proof retry)",
       "cell": "live-kernel"
     },
     {

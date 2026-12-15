@@ -7,7 +7,7 @@
  * START, so the producer's owner constructors stay stubbed. */
 
 /* Map identities referenced by the producer body. */
-unsigned char COUNTER_HEALTH, RV_COUNTS;
+unsigned char COUNTER_HEALTH, RV_COUNTS, EVIDENCE;
 
 /* The producer (through task_owner.h) defines __always_inline itself, so
  * it precedes the system headers exactly like helper_tests.c does. */

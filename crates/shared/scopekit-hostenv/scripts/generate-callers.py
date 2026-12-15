@@ -182,14 +182,23 @@ def main():
     # refuses regeneration rather than overwriting a broken table.
     parse_errors = [e for e in parse_errors
                     if e != "generated region is empty (no table header)"]
-    if parse_errors and (rows or _scan.GENERATED_BEGIN in text):
+    if parse_errors and (rows or _scan.GENERATED_BEGIN in text
+                         or _scan.GENERATED_END in text):
         for err in parse_errors:
             print(f"  - {err}")
         print("FAIL: committed generated region does not parse; "
               "refusing to regenerate over it")
         return 1
 
-    hits = _scan.scan(root)
+    # A degraded scan (grep failure, bad pattern) refuses outright:
+    # regenerating from a truncated hit list would write the
+    # truncation as the new table.
+    try:
+        hits = _scan.scan(root)
+    except Exception as exc:
+        print(f"FAIL: scan refused: {exc}; refusing to regenerate "
+              f"over a degraded scan")
+        return 1
     if check_only:
         equal, diff = _scan.table_drift(rows, hits)
         prod = sum(1 for h in hits if h[4] == "prod")

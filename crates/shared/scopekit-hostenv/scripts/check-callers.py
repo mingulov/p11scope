@@ -37,9 +37,9 @@ hand-written Notes column, which the gate does not parse).
 
 Universe: `src/` + `crates/` (the lane brief scope), minus
 `crates/shared/` (beside-built crates reuse the same symbol names).
-`tests/` is out of scope by brief; the three test files touching
-hostenv vocabulary (guards + fixtures, no mechanism) are noted as
-prose in CALLERS.md, not rowed.
+`tests/` is out of scope by brief; test files touching hostenv
+vocabulary there (guards + fixtures) are noted as prose in
+CALLERS.md, not rowed.
 
 Usage: check-callers.py [--lane-base] [REPO_ROOT]   (default root: git toplevel)
 --lane-base also runs the lane hygiene checks (worktree-dirt and
@@ -258,17 +258,24 @@ def main():
             fail(f"CALLERS.md:{rowno}: cited line is a plain comment: {path}:{lno}")
 
     # --- 3. exact equality against the regenerated table -------------------
-    hits = _scan.scan(root)
-    equal, diff = _scan.table_drift(rows, hits)
-    prod = sum(1 for h in hits if h[4] == "prod")
-    print(f"generated rows: {len(hits)} regenerated ({prod} production, "
-          f"{len(hits) - prod} test)")
-    if not equal:
-        shown = diff[:160]
-        fail("generated CALLERS table drift (committed != regenerated; "
-             "run scripts/generate-callers.py):\n" + "\n".join(shown)
-             + (f"\n... ({len(diff) - len(shown)} more diff lines)"
-                if len(diff) > len(shown) else ""))
+    # A degraded scan (grep failure, bad pattern) is a hard refusal:
+    # never bless a truncated hit list by comparing against it.
+    try:
+        hits = _scan.scan(root)
+    except Exception as exc:
+        fail(f"scan failed: {exc}")
+        hits = None
+    if hits is not None:
+        equal, diff = _scan.table_drift(rows, hits)
+        prod = sum(1 for h in hits if h[4] == "prod")
+        print(f"generated rows: {len(hits)} regenerated ({prod} production, "
+              f"{len(hits) - prod} test)")
+        if not equal:
+            shown = diff[:160]
+            fail("generated CALLERS table drift (committed != regenerated; "
+                 "run scripts/generate-callers.py):\n" + "\n".join(shown)
+                 + (f"\n... ({len(diff) - len(shown)} more diff lines)"
+                    if len(diff) > len(shown) else ""))
 
     # --- verdict ------------------------------------------------------------
     if failures:

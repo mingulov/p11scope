@@ -4,7 +4,10 @@
 
 Base: `0c3f38f79` (historical lane base; provenance for the
 `--lane-base` hygiene mode of `scripts/check-callers.py` only. The
-generated rows below are current-tree, regenerated mechanically.)
+generated rows below are current-tree, regenerated mechanically.
+`--lane-base` can only pass at that historical base revision -
+its committed-delta check compares against it - so on this
+integrated tree it fails by design; run the default content mode.)
 
 ## Method
 
@@ -39,10 +42,12 @@ shared with other lanes' readers - hostenv's census sites co-occur
 with the bare-fd-path literal, `libc::dirfd`, or fn-name hits;
 message-text contents are covered by their matcher's row (decision
 points are all matched); `crates/ebpf` and `crates/ebpf-common`
-have no hostenv use. `tests/` is out of scope by brief (only guards
-and fixtures touch hostenv vocabulary there: `tests/architecture_guards.rs`
-pins the `setrlimit` sites, `tests/capture_stderr_delivery.rs` and
-`tests/t7_adaptive_capacity.rs` use rlimit/EMFILE fixtures).
+have no hostenv use. `tests/` is out of scope by brief (guards
+and fixtures there touch hostenv vocabulary - e.g.
+`tests/architecture_guards.rs` pins the `setrlimit` sites,
+`tests/capture_stderr_delivery.rs` and
+`tests/t7_adaptive_capacity.rs` use rlimit/EMFILE fixtures; the
+universe exclusion is by brief regardless).
 
 Ownership handoff (plan section 2.8 rule 2): `/proc` text parsers
 have one owner, `scopekit-procfs`. Hostenv keeps no copy of the

@@ -17,7 +17,8 @@
 # and the growth --self-test) and asserts the growth driver exits 2
 # under each forced CPU failure from the interposer. Needs only cc
 # (apt: gcc).
-# --self-test builds to a temporary dir and verifies the four outputs.
+# --self-test builds to a temporary dir and verifies the five outputs
+# (the two providers, the two drivers and cpu-fail-interposer.so).
 #
 # Exit codes: 0 built and smoke-tested; 77 cc is missing (the last
 # output line names the missing prerequisite); 1 a build or smoke step

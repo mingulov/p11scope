@@ -11,8 +11,13 @@ in-scope file that is test-only (test targets and their modules,
 `#[cfg(test)]` and `#[cfg(all(test, ...))]` module trees) but matches
 none of the glob patterns. The integrator re-runs this when a
 test-only file splits or a new one lands; chain lanes never edit the
-list. Method limits (review on change): single-line `mod x;`
-declarations only, `cfg(any(test, ...))` counts as production.
+list. Inline modules add their path segments the way rustc does
+(a `#[path]` or plain child of inline `mod cases { .. }` in
+`src/foo.rs` lives under `src/foo/cases/`), and a `#[cfg(test)]`
+gate on an enclosing inline module gates its children; a
+non-inline `#[path]` child stays parent-relative. Method limits
+(review on change): single-line `mod x;` declarations only,
+`cfg(any(test, ...))` counts as production.
 """
 
 import argparse
@@ -39,6 +44,76 @@ ATTR_RE = re.compile(r"^\s*#\[.*\]\s*(?://.*)?$")
 CFG_TEST_RE = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 CFG_ALL_TEST_RE = re.compile(r"#\[\s*cfg\s*\(\s*all\s*\(\s*test\s*[),]")
 PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
+INLINE_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s*(\{|;)|\{|\}"
+)
+
+
+def strip_code(text):
+    """Blank comments and string/char literals, keeping offsets and newlines."""
+    out = list(text)
+    n = len(text)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+
+    i = 0
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            j = text.find("\n", i)
+            blank(i, n if j < 0 else j)
+            i = n if j < 0 else j
+        elif c == "/" and nxt == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth:
+                if text[j] == "/" and j + 1 < n and text[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif text[j] == "*" and j + 1 < n and text[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif c == "r" and nxt in "#\"":
+            m = re.match(r'r#*"', text[i:])
+            if m:
+                close = '"' + "#" * (len(m.group(0)) - 2)
+                j = text.find(close, i + len(m.group(0)))
+                j = n if j < 0 else j + len(close)
+                blank(i, j)
+                i = j
+            else:
+                i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            blank(i, j)
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.|[^'\\])'", text[i:])
+            if m:
+                blank(i, i + len(m.group(0)))
+                i += len(m.group(0))
+            else:
+                i += 1
+        else:
+            i += 1
+    return "".join(out)
 
 
 def _git(args):
@@ -122,11 +197,29 @@ def main(argv=None) -> int:
             show_cache[path] = result.stdout if result.returncode == 0 else None
         return show_cache[path]
 
-    def resolve(declarer, name, path_attr):
+    def resolve(declarer, name, path_attr, inline=()):
+        """Where `mod name;` in `declarer` lives, rustc-style.
+
+        `inline` is the enclosing inline-module path. A `#[path]`
+        child of an inline module resolves under
+        `<dir>/<stem>/<inline...>/` (the legacy parent-relative
+        file is a shadow rustc never selects); a non-inline
+        `#[path]` child resolves relative to the declaring file's
+        directory. Plain children of inline modules resolve under
+        the same nested directory.
+        """
         directory = posixpath.dirname(declarer)
         stem = posixpath.basename(declarer)
+        stem_dir = [] if stem in ("mod.rs", "lib.rs", "main.rs") else [stem[:-3]]
         if path_attr:
-            candidates = [posixpath.normpath(posixpath.join(directory, path_attr))]
+            if inline:
+                base = posixpath.join(directory, *stem_dir, *inline)
+                candidates = [posixpath.normpath(posixpath.join(base, path_attr))]
+            else:
+                candidates = [posixpath.normpath(posixpath.join(directory, path_attr))]
+        elif inline:
+            base = posixpath.join(directory, *stem_dir, *inline)
+            candidates = [f"{base}/{name}.rs", f"{base}/{name}/mod.rs"]
         elif stem in ("mod.rs", "lib.rs", "main.rs") or "/" not in declarer:
             candidates = [f"{directory}/{name}.rs", f"{directory}/{name}/mod.rs"]
         else:
@@ -137,32 +230,65 @@ def main(argv=None) -> int:
         return [c for c in candidates if c in inscope_set and show(c) is not None]
 
     def gated_mods(path):
-        """`(name, path_attr, test_only)` for file-backed mods in `path`."""
+        """`(name, path_attr, test_only, inline)` for file mods in `path`.
+
+        `inline` names the enclosing inline modules; `test_only`
+        includes a `#[cfg(test)]` gate on any enclosing inline
+        module, not only an attribute on the declaration itself.
+        Brace/inline tracking runs on code-stripped text (comments
+        and literals blanked), mirroring `inline_mods_at` in
+        `scripts/check-ignored-tests.py`.
+        """
         text = show(path)
         if text is None:
             return
+        stripped_lines = strip_code(text).split("\n")
         pending_test, pending_path = False, None
-        for line in text.split("\n"):
-            if ATTR_RE.match(line):
-                if CFG_TEST_RE.search(line) or CFG_ALL_TEST_RE.search(line):
+        stack = []  # (name, depth before its opening brace, gated)
+        depth = 0
+        for orig_line, line in zip(text.split("\n"), stripped_lines):
+            if ATTR_RE.match(orig_line):
+                if CFG_TEST_RE.search(orig_line) or CFG_ALL_TEST_RE.search(orig_line):
                     pending_test = True
-                match = PATH_ATTR_RE.search(line)
+                match = PATH_ATTR_RE.search(orig_line)
                 if match:
                     pending_path = match.group(1)
                 continue
-            stripped = line.strip()
-            if not stripped or stripped.startswith("//"):
+            tokens = list(INLINE_TOKEN_RE.finditer(line))
+            if not tokens:
+                if not line.strip():
+                    continue
+                pending_test, pending_path = False, None
                 continue
-            match = MOD_RE.match(line)
-            if match:
-                yield match.group(1), pending_path, pending_test
-            pending_test, pending_path = False, None
+            for tok in tokens:
+                if tok.group(1) is not None and tok.group(2) == "{":
+                    gated = pending_test or (stack[-1][2] if stack else False)
+                    stack.append((tok.group(1), depth, gated))
+                    depth += 1
+                    pending_test, pending_path = False, None
+                elif tok.group(1) is not None:
+                    gated = pending_test or (stack[-1][2] if stack else False)
+                    yield (
+                        tok.group(1),
+                        pending_path,
+                        gated,
+                        tuple(entry[0] for entry in stack),
+                    )
+                    pending_test, pending_path = False, None
+                elif tok.group(0) == "{":
+                    depth += 1
+                    pending_test, pending_path = False, None
+                else:
+                    depth -= 1
+                    while stack and stack[-1][1] >= depth:
+                        stack.pop()
+                    pending_test, pending_path = False, None
 
     # Every declaration: target -> {(declarer, test_gated)}.
     declarers: dict = {}
     for path in inscope:
-        for name, path_attr, gated in gated_mods(path):
-            for found in resolve(path, name, path_attr):
+        for name, path_attr, gated, inline in gated_mods(path):
+            for found in resolve(path, name, path_attr, inline):
                 declarers.setdefault(found, set()).add((path, gated))
     # Test-only fixpoint: pattern files and tests/ roots hold by
     # construction; anything else joins only when every declaration

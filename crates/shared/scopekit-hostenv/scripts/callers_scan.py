@@ -6,8 +6,8 @@ Single source of the exact/coverage patterns, the file model (test
 spans, use spans, enclosing functions) and the hit scan used by both
 `check-callers.py` (the gate) and `generate-callers.py` (the
 regeneration script), so the two can never disagree about what a
-hit is. Pattern comments below record what is deliberately not
-matched and which layer catches those sites instead.
+hit is. Pattern comments below record the accepted scanner
+boundary: sites outside it carry no row by design.
 """
 import difflib
 import os
@@ -19,7 +19,8 @@ import subprocess
 # Each entry: (label, regex[, scope-path-regex]). A hit is `path:line` of a
 # matching production line (comments, `use` lines and test spans excluded).
 # Plain groups only: valid in both ERE (grep) and Python re.
-# Deliberately NOT matched (documented, each with its catcher):
+# Deliberately NOT matched (accepted boundary of the shared scanner
+# definition; no catching layer - such sites are not rowed):
 # - generic directory verbs (read_dir/getdents/openat): shared with
 #   other lanes' readers; hostenv's census sites co-occur with the
 #   bare-fd-path literal, `libc::dirfd`, or fn-name hits. (opendir,
@@ -29,14 +30,14 @@ import subprocess
 #   their matcher's row; the decision points (comparisons, matchers,
 #   classifiers) are all matched.
 # - `.opened`/`.label()`/`.as_bool()`/`.is_nested_proven()` bare methods:
-#   shared method names; defs are file-scoped, uses co-occur with path
-#   hits (`userns::`) or sit in cited fns.
+#   shared method names; defs are file-scoped, bare uses are outside
+#   the boundary unless they co-occur with a path hit (`userns::`).
 # - bare `CAP_BPF` etc. (no _BIT): message vocabulary only; mechanism
 #   uses are all `_BIT`-suffixed (exact) except watchdog/doctor consts
 #   (file-scoped).
 # - `parse_cap_eff` / `parse_user_ns_link`: owned by scopekit-procfs now
-#   (plan §2.8 rule 2); their checker exact-matches them. Hostenv rows
-#   cite those sites as OUT (anchor-exempt).
+#   (plan §2.8 rule 2); their owning checker exact-matches them.
+#   Hostenv rows cite those sites as OUT prose (anchor-exempt).
 # ---------------------------------------------------------------------------
 EXACT_PATTERNS = [
     # fd module symbols (src/fd_budget.rs)
@@ -517,6 +518,31 @@ def canonical_call(text):
     return text.strip().replace("\t", " ")
 
 
+def compile_patterns(patterns):
+    """Compile battery patterns once, before any grep runs.
+
+    A pattern that is invalid Python `re` raises here (`re.error`)
+    instead of being swallowed per line by the attribution loop,
+    which would silently drop every label it should have produced.
+    """
+    return [
+        (entry[0], re.compile(entry[1]),
+         re.compile(entry[2]) if len(entry) > 2 else None)
+        for entry in patterns
+    ]
+
+
+def attribute_patterns(compiled, path, text):
+    """Battery labels for one hit line from pre-compiled patterns."""
+    labels = []
+    for label, pattern, scope in compiled:
+        if scope is not None and not scope.search(path):
+            continue
+        if pattern.search(text):
+            labels.append(label)
+    return labels
+
+
 def scan(root):
     """Every attributed battery hit line in the tree, sorted.
 
@@ -543,19 +569,6 @@ def scan(root):
             spans = []
         return any(s <= lno <= e for s, e in spans)
 
-    def attribute(patterns, path, text):
-        labels = []
-        for entry in patterns:
-            scope = entry[2] if len(entry) > 2 else None
-            if scope is not None and not re.search(scope, path):
-                continue
-            try:
-                if re.search(entry[1], text):
-                    labels.append(entry[0])
-            except re.error:
-                pass
-        return labels
-
     def run_grep(patterns):
         # Plain groups: valid in both ERE (grep) and Python re.
         # `(?:...)` is NOT valid ERE and silently degrades matching.
@@ -565,6 +578,15 @@ def scan(root):
              "--exclude-dir=shared", "src", "crates"],
             cwd=root, capture_output=True, text=True,
         )
+        # Exit 1 is "no matches" (valid); exit > 1 is a degraded scan
+        # (unreadable subtree, bad pattern, missing roots) whose
+        # stdout may be empty or partial. Refuse loudly instead of
+        # treating the truncated hit list as authoritative.
+        if out.returncode not in (0, 1):
+            raise RuntimeError(
+                f"grep failed with exit code {out.returncode}: "
+                f"{out.stderr.strip()[:300]}"
+            )
         hits = []
         for mline in out.stdout.splitlines():
             parts = mline.split(":", 2)
@@ -575,8 +597,9 @@ def scan(root):
 
     found = {}
     for patterns in (EXACT_PATTERNS, COVER_PATTERNS):
+        compiled = compile_patterns(patterns)
         for path, lno, text in run_grep(patterns):
-            labels = attribute(patterns, path, text)
+            labels = attribute_patterns(compiled, path, text)
             if not labels:
                 continue
             if is_noise(path, lno, text):
@@ -655,7 +678,10 @@ def parse_generated(text):
     battery/klass/notes (call and notes unescaped; battery and klass
     raw cell text). An absent region parses as zero rows (the
     equality check then fails iff the scanner finds hits); a
-    malformed region is an error, never a silent empty table.
+    malformed region is an error, never a silent empty table. The
+    second non-blank body line must be the table separator exactly
+    (a missing or duplicated separator is an error, not a skipped
+    line), and a site line with leading zeros is non-canonical.
     """
     lines = text.split("\n")
     begins = [i for i, l in enumerate(lines) if l.strip() == GENERATED_BEGIN]
@@ -668,6 +694,7 @@ def parse_generated(text):
     rows, errors = [], []
     body = lines[begins[0] + 1:ends[0]]
     seen_header = False
+    seen_separator = False
     for off, line in enumerate(body):
         rowno = begins[0] + 2 + off
         if not line.strip():
@@ -678,7 +705,18 @@ def parse_generated(text):
                               f"mismatch: {line.strip()[:60]!r}")
             seen_header = True
             continue
-        if set(line.strip()) <= set("|-: "):
+        if not seen_separator:
+            seen_separator = True
+            if line.strip() != TABLE_SEPARATOR:
+                errors.append(f"CALLERS.md:{rowno}: generated table separator "
+                              f"mismatch: {line.strip()[:60]!r}")
+                # Fall through: the offending line is still parsed as a
+                # row below, so its own errors are reported as well.
+            else:
+                continue
+        elif line.strip() == TABLE_SEPARATOR:
+            errors.append(f"CALLERS.md:{rowno}: generated table separator "
+                          f"mismatch (duplicate separator)")
             continue
         if not line.strip().startswith("|"):
             errors.append(f"CALLERS.md:{rowno}: generated region line is "
@@ -694,6 +732,10 @@ def parse_generated(text):
             errors.append(f"CALLERS.md:{rowno}: unparseable generated "
                           f"site cell {cells[0]!r}")
             continue
+        if m.group(2) != str(int(m.group(2))):
+            errors.append(f"CALLERS.md:{rowno}: non-canonical generated "
+                          f"site cell {cells[0]!r} (leading zeros)")
+            continue
         rows.append({
             "rowno": rowno, "path": m.group(1), "line": int(m.group(2)),
             "call": unescape_cell(cells[1]), "battery": cells[2],
@@ -701,6 +743,9 @@ def parse_generated(text):
         })
     if not seen_header:
         errors.append("generated region is empty (no table header)")
+    elif not seen_separator:
+        errors.append("generated table separator missing "
+                      "(no separator line after the header)")
     return rows, errors
 
 

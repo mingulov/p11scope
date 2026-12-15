@@ -77,7 +77,11 @@ int main(int argc, char **argv) {
     unsigned indices[MAX_WORKERS];
     pthread_attr_t attributes;
     if (pthread_attr_init(&attributes)) return 26;
-    if (count > 2 && pthread_attr_setstacksize(&attributes, 64 * 1024)) return 27;
+    /* The small-stack request must clear the host PTHREAD_STACK_MIN
+       (128 KiB on aarch64 glibc, 16 KiB on x86-64): */
+    if (count > 2 && pthread_attr_setstacksize(&attributes,
+            64 * 1024 < (size_t)PTHREAD_STACK_MIN ? (size_t)PTHREAD_STACK_MIN
+                                                 : (size_t)(64 * 1024))) return 27;
     for (unsigned index = 0; index < count; index++) {
         indices[index] = index;
         if (pthread_create(&threads[index], &attributes, worker, &indices[index])) return 4;

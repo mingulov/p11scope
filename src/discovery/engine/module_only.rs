@@ -532,8 +532,8 @@ mod tests {
             assert!(outcome.required_complete());
             assert_eq!(taps(&mut engine), vec![(424_242, 777)], "kind {kind}");
             assert!(
-                engine.all_leader_exit_events.contains(&(424_242, 777)),
-                "kind {kind}: order ledger seeded"
+                engine.all_leader_exit_events.is_empty(),
+                "kind {kind}: scan-only order ledger stays empty in module-only"
             );
             assert_eq!(engine.pid_descendant_gaps, 0, "kind {kind}: no gap filing");
             assert!(no_live_loss(&engine), "kind {kind}");
@@ -559,6 +559,59 @@ mod tests {
             assert!(taps(&mut engine).is_empty(), "kind {kind} taps nothing");
             assert!(no_live_loss(&engine), "kind {kind}");
         }
+    }
+
+    /// The scan-only exit-order ledger is never fed in module-only
+    /// mode: past its 1024 bound the taps still survive, the ledger
+    /// stays empty, no overflow flag or skip row files, and the
+    /// preseed/retain helpers (which funnel through the same owner)
+    /// file nothing either.
+    #[test]
+    fn module_only_ledger_never_fed_past_scan_bound() {
+        let mut engine = module_only_engine();
+        let mut session = ScriptedSession::default();
+        let mut additions = true;
+        let mut pending = PendingViewRetirements::new();
+        let mut exec_refresh = BTreeSet::new();
+        let mut mismatches = Vec::new();
+        let fed = MAX_SCAN_PIDS as u32 + 64;
+        for offset in 0..fed {
+            let kind = if offset % 2 == 0 {
+                DISCOVERY_KIND_LEADER_EXIT
+            } else {
+                DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+            };
+            engine
+                .dispatch_discovery_record(
+                    queued(tap_record(kind, 500_000 + offset, 1_000 + u64::from(offset))),
+                    &mut session,
+                    &mut additions,
+                    &mut pending,
+                    &mut exec_refresh,
+                    &mut mismatches,
+                )
+                .unwrap();
+        }
+        let extra = tap_record(DISCOVERY_KIND_LEADER_EXIT, 600_000, 9_999);
+        engine.preseed_exit_order_ledger(&[queued(extra)]);
+        engine.note_exit_order_record(&extra);
+        engine.record_all_leader_exit(600_001, 10_000);
+        assert_eq!(taps(&mut engine).len(), fed as usize, "every tap survives");
+        assert!(
+            engine.all_leader_exit_events.is_empty(),
+            "no module-only feed reaches the scan-only ledger"
+        );
+        assert!(!engine.exit_order_overflow, "no overflow filing");
+        assert!(
+            engine
+                .counters
+                .object_skips
+                .iter()
+                .all(|skip| !skip.reason.contains("exit-order")),
+            "no exit-order skip row: {:?}",
+            engine.counters.object_skips
+        );
+        assert!(no_live_loss(&engine));
     }
 
     /// The record pass drops scannable records but taps every leader
@@ -772,6 +825,73 @@ mod tests {
         assert!(!state.has_process_state(old), "dead generation swept");
         assert!(state.has_process_state(successor), "successor spared");
         assert_eq!(state.sessions().closed, 1, "open session counts closed");
+        assert_eq!(tracker.exit_counters_for_test(), (0, 0, 0, 0));
+    }
+
+    /// The count-only twin of the chain above, modelling the actual
+    /// module-only plan (`semantic_authorized == false` merges to
+    /// descriptor 0 / `COUNT_ONLY`): no session state is ever created,
+    /// so retirement is observable only as the R10 `reduced_histories`
+    /// entry leaving the memory lens (and its key refunding) while the
+    /// reused-pid successor's entry remains. Fails while the gate drops
+    /// the tap (nothing retires) or while the R10 removal is unwired.
+    #[test]
+    fn module_only_exit_tap_retires_count_only_reduced_history() {
+        use crate::semantics::{ProcessKey, State};
+        let mut plan = semantic_plan();
+        for slot in &mut plan.slots {
+            slot.semantic_authorized = false;
+            slot.descriptor_index = 0;
+            slot.semantics = p11scope_ebpf_common::SlotSemantics::COUNT_ONLY;
+        }
+        let mut state = State::new(&plan);
+        let mut tracker =
+            crate::process::Tracker::with_membership(1, 64, 64, Box::new(NoMembership));
+        let feed = |state: &mut State,
+                    tracker: &mut crate::process::Tracker,
+                    ev: &p11scope_ebpf_common::Event| {
+            let pid = (ev.pid_tgid >> 32) as u32;
+            let (key, _, _) = tracker.admit_history(1, pid, ev.image, ev.ts_ns);
+            let key = key.expect("generation admitted");
+            let _opened = state.observe_process(key, ev);
+        };
+        feed(&mut state, &mut tracker, &call_ev(100, 90, 0, 100));
+        let old = ProcessKey::history(1, 90, 0, 100);
+        assert_eq!(state.memory_lens().reduced.len, 1, "R10 entry admitted");
+        assert_eq!(state.sessions().opened, 0, "count-only opens no session");
+        let mut engine = module_only_engine();
+        let mut session = ScriptedSession::default();
+        let mut additions = true;
+        let mut pending = PendingViewRetirements::new();
+        let mut exec_refresh = BTreeSet::new();
+        let mut mismatches = Vec::new();
+        engine
+            .dispatch_discovery_record(
+                queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 100, 200)),
+                &mut session,
+                &mut additions,
+                &mut pending,
+                &mut exec_refresh,
+                &mut mismatches,
+            )
+            .unwrap();
+        assert!(engine.all_leader_exit_events.is_empty());
+        let engine_taps = engine.take_exit_taps(usize::MAX);
+        assert_eq!(engine_taps.len(), 1, "exactly one tap");
+        tracker.note_exit_taps(engine_taps, 1000);
+        feed(&mut state, &mut tracker, &call_ev(100, 91, 0, 300));
+        let successor = ProcessKey::history(1, 91, 0, 100);
+        assert_ne!(successor, old);
+        assert_eq!(state.memory_lens().reduced.len, 2, "both R10 entries held");
+        let due = tracker.retire_exits_due(1000, 1000, 1024, false);
+        assert_eq!(due, BTreeSet::from([old]));
+        assert_eq!(state.retire_processes(&due), 1, "R10 removal touches old");
+        assert_eq!(
+            state.memory_lens().reduced.len,
+            1,
+            "old R10 entry freed, successor remains"
+        );
+        assert_eq!(state.sessions().closed, 0);
         assert_eq!(tracker.exit_counters_for_test(), (0, 0, 0, 0));
     }
 

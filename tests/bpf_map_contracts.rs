@@ -146,6 +146,7 @@ fn embedded_maps_relocate_without_kernel_syscalls() {
 fn native_bpf_map_decoder_contracts() {
     let cases = [
         "MapDefsTests.test_mixed_extraction",
+        "MapDefsTests.test_aarch64_reader_refused_in_x86_object",
         "MapDefsTests.test_elf_refusals",
         "MapDefsTests.test_btf_refusals",
         "MapDefsTests.test_relocation_refusals",
@@ -174,7 +175,7 @@ fn native_bpf_map_decoder_contracts() {
         output.status.success(),
         "native map decoder suite: {report}"
     );
-    assert!(report.contains("Ran 13 tests"), "zero selection: {report}");
+    assert!(report.contains("Ran 14 tests"), "zero selection: {report}");
     assert!(report.contains("\nOK\n"), "skipped decoder proof: {report}");
 }
 

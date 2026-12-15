@@ -86,11 +86,11 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/inventory/capture.rs:3478` | `raise_nofile()` feeds `fd_preflight` | SERVED (same) |
 | `src/process.rs:94` `Tracker::new` | `raise_nofile().unwrap_or(RESERVED_FDS)` | TEST (only `#[cfg(test)]` constructor; same path swap) |
 | `src/process.rs:37` `RESERVED_FDS = 64` | test-only pidfd reserve | TEST (stays with its constructor) |
-| `src/metrics/counter_reader.rs:3301` `growth_fd_soft_floor` | test-cell soft floor arithmetic | TEST (stays) |
-| `src/metrics/counter_reader.rs:3308` `ensure_fd_budget_with` | test-cell injected raise-if-short | TEST (stays) |
+| `src/metrics/counter_reader.rs:3348` `growth_fd_soft_floor` | test-cell soft floor arithmetic | TEST (stays) |
+| `src/metrics/counter_reader.rs:3355` `ensure_fd_budget_with` | test-cell injected raise-if-short | TEST (stays) |
 | `src/test_support/isolation.rs` `src/test_support/isolation.rs:137` `FdLimitGuard` | test-only guarded limit changes | TEST (stays; raw syscalls are fine in test support) |
 | `src/attach/inventory/activation/privileged_tests.rs:1920` `src/attach/inventory/activation/privileged_tests.rs:6065` | privileged cells read limits directly | TEST (stays) |
-| `src/attach/counter_banks/tests.rs:4187` `src/attach/counter_banks/tests.rs:6515` | tests read limits directly | TEST (stays) |
+| `src/attach/counter_banks/tests.rs:4190` `src/attach/counter_banks/tests/envelope_tests.rs:140` | tests read limits directly | TEST (stays) |
 | `src/process.rs:3554` test `soft_limit()` | test-local getrlimit | TEST (stays) |
 | `src/fanotify.rs:9114` test floor read | test-local getrlimit | TEST (stays) |
 
@@ -376,8 +376,8 @@ by area; each bare path is a TEST blanket row for the checker's layer 5.
 |------|--------------|-------------|
 | `src/fd_budget.rs` `src/caps.rs` `src/userns.rs` `src/process_access.rs` `src/allocator.rs` | inline unit tests incl. raise/count/tick/predicate twins and 512/512 children | TEST (inline spans; the 512/512 children need app `HandleTable` + fixtures and stay in-tree) |
 | `src/process.rs:3554` `src/fanotify.rs:9114` | test-local getrlimit reads | TEST (inline spans) |
-| `src/attach/counter_banks/tests.rs` | M1.10 tests-out child: limit reads | TEST (blanket) |
-| `src/metrics/counter_reader.rs:3301` `src/metrics/counter_reader.rs:3308` | test-cell floor + injected raise-if-short | TEST (inline spans) |
+| `src/attach/counter_banks/tests.rs` `src/attach/counter_banks/tests/envelope_tests.rs` | M1.10 tests-out child: limit reads | TEST (blanket) |
+| `src/metrics/counter_reader.rs:3348` `src/metrics/counter_reader.rs:3355` | test-cell floor + injected raise-if-short | TEST (inline spans) |
 | `src/test_support/isolation.rs` | `FdLimitGuard` + isolation runner | TEST (whole file is `#[cfg(test)]`) |
 | `src/attach/inventory/activation/privileged_tests.rs` | privileged cells read limits directly | TEST (blanket) |
 | `src/discovery/engine_tests.rs` `src/discovery/identity.rs` | reserve twins, `opened_for_test` uses, handle-cap twins, rlimit children | TEST (blanket + inline spans; `opened_for_test` is served by `opened()`, S4) |

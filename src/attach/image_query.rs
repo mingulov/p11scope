@@ -2869,8 +2869,9 @@ mod wiring_tests {
     /// class — fails here. Needles are item-scoped and
     /// whitespace-squashed; whole-body equality is used wherever
     /// the production item is a pure forwarding expression, and
-    /// one contiguous segment needle wherever a binding must
-    /// reach its use inside a larger body.
+    /// over the multi-statement glue bodies (run, query,
+    /// semantic_receipt_state) whose bindings must reach
+    /// their uses without any inserted or rebound statement.
     #[test]
     fn production_forwarding_glue_matches_pinned_bodies() {
         fn squashed(text: &str) -> String {
@@ -2909,23 +2910,14 @@ mod wiring_tests {
                 "{item}: production body must not contain {needle:?}; body: {body}"
             );
         }
-        // run() returns its read through read_error_outcome with
-        // the live recorded-control reader: no post-processing
-        // may re-attribute the outcome.
-        pinned_tail(
+        // run() installs the control and returns its read through
+        // read_error_outcome with the live recorded-control
+        // reader, whole body: no inserted, rebound or substituted
+        // statement anywhere in the body survives.
+        pinned_exact(
             "src/attach/image_query.rs",
             "ImageQueryOwner::run",
-            "read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf), )",
-        );
-        // The installed control reaches the read-error attribution
-        // through one contiguous segment: no rebinding of `control`
-        // between installing it and reading through it survives.
-        pinned(
-            "src/attach/image_query.rs",
-            "ImageQueryOwner::run",
-            &[
-                "ctl.set(0, control, 0) .map_err(|_| ImageQueryRefusal::Stream)?; check_deadline(deadline)?; let fd = ebpf .program(\"p11_image_query\") .ok_or(ImageQueryRefusal::Stream)? .fd() .map_err(|_| ImageQueryRefusal::Stream)?; let link = task_link(fd.as_fd(), pidfd)?; check_deadline(deadline)?; let iterator = super::identity_iter::iter_create(link.as_fd()) .map_err(|_| ImageQueryRefusal::Stream)?; read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf), )",
-            ],
+            "let mut ctl: aya::maps::Array<_, QueryControl> = aya::maps::Array::try_from( ebpf.map_mut(\"IMAGE_QUERY_CTL\") .ok_or(ImageQueryRefusal::Stream)?, ) .map_err(|_| ImageQueryRefusal::Stream)?; ctl.set(0, control, 0) .map_err(|_| ImageQueryRefusal::Stream)?; check_deadline(deadline)?; let fd = ebpf .program(\"p11_image_query\") .ok_or(ImageQueryRefusal::Stream)? .fd() .map_err(|_| ImageQueryRefusal::Stream)?; let link = task_link(fd.as_fd(), pidfd)?; check_deadline(deadline)?; let iterator = super::identity_iter::iter_create(link.as_fd()) .map_err(|_| ImageQueryRefusal::Stream)?; read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf), )",
         );
         // The reader forwards the IMAGE_QUERY_CTL lookup value.
         pinned_exact(
@@ -2933,29 +2925,14 @@ mod wiring_tests {
             "fn recorded_control",
             "let ctl: aya::maps::Array<_, QueryControl> = aya::maps::Array::try_from(ebpf.map(\"IMAGE_QUERY_CTL\")?).ok()?; recorded_control_value(ctl.get(&0, 0))",
         );
-        // query() installs the comparability-gated control and
-        // finishes through finish_completed_query: no raw clock
-        // sample, no inline attribution or parse may bypass them.
-        pinned(
+        // query() installs the comparability-gated control,
+        // runs it and finishes through the recorded-completion
+        // seam, whole body: no inserted, rebound or substituted
+        // statement anywhere in the body survives.
+        pinned_exact(
             "src/attach/image_query.rs",
             "ImageQueryOwner::query",
-            &["let control = new_query_control(generation, window.deadline(), pins.len())?;"],
-        );
-        pinned_tail(
-            "src/attach/image_query.rs",
-            "ImageQueryOwner::query",
-            "finish_recorded_query( ctl.get(&0, 0), &control, pins.len(), self.domain, generation, &requested, &bytes, )",
-        );
-        // The recorded completion reaches the terminal finish
-        // through one contiguous segment: no rebinding of the
-        // lookup, `control` or `generation` between reading the
-        // block and finishing through it survives.
-        pinned(
-            "src/attach/image_query.rs",
-            "ImageQueryOwner::query",
-            &[
-                "let control = new_query_control(generation, window.deadline(), pins.len())?; let mut bytes = Vec::new(); /* Each selected run has exactly one requested cookie. Older kernels * perform one explicitly bounded walk for the complete request set. */ if self.pidfd_selector && pins.len() > 1 { // Batch requests need one END, not one terminal row per link. // The unparameterized walk is bounded on all qualified kernels. bytes = self.run( ebpf, None, &control, window.deadline(), (pins.len() + 1) * ROW_LEN, )?; } else { let selector = if self.pidfd_selector { Some(pins[0].pidfd().map_err(|_| ImageQueryRefusal::Custody)?) } else { None }; bytes.extend(self.run( ebpf, selector, &control, window.deadline(), (pins.len() + 1) * ROW_LEN, )?); } for (pin, cookie) in pins.iter().zip(&requested) { if pin .original_exited() .map_err(|_| ImageQueryRefusal::Custody)? { return Err(ImageQueryRefusal::Custody); } let after = super::InstanceMaps { ebpf } .cookie(pin.pidfd().map_err(|_| ImageQueryRefusal::Custody)?) .map_err(|_| ImageQueryRefusal::Custody)?; if after != Some(*cookie) { return Err(ImageQueryRefusal::Custody); } } check_deadline(window.deadline())?; let ctl: Array<_, QueryControl> = Array::try_from( ebpf.map(\"IMAGE_QUERY_CTL\") .ok_or(ImageQueryRefusal::Stream)?, ) .map_err(|_| ImageQueryRefusal::Stream)?; finish_recorded_query( ctl.get(&0, 0), &control, pins.len(), self.domain, generation, &requested, &bytes, )",
-            ],
+            "use aya::maps::{Array, HashMap}; if pins.is_empty() || pins.len() > window.max_rows().min(QUERY_LIMIT) { return Err(ImageQueryRefusal::Capacity); } check_deadline(window.deadline())?; if !crate::pidns::numbering().agrees() { return Err(ImageQueryRefusal::Custody); } let mut requested = Vec::with_capacity(pins.len()); for pin in pins { pin.open_proc_dir() .map_err(|_| ImageQueryRefusal::Custody)?; let pidfd = pin.pidfd().map_err(|_| ImageQueryRefusal::Custody)?; let cookie = super::InstanceMaps { ebpf } .cookie(pidfd) .map_err(|_| ImageQueryRefusal::Custody)? .ok_or(ImageQueryRefusal::Unknown)?; if cookie == 0 || cookie > p11scope_ebpf_common::IMAGE_IDENTITY_TICKET_LIMIT || requested.contains(&cookie) { return Err(ImageQueryRefusal::Stream); } requested.push(cookie); } self.generation = self .generation .checked_add(1) .ok_or(ImageQueryRefusal::Exhausted)?; let generation = self.generation; { let map = ebpf .map_mut(\"IMAGE_QUERY_REQUESTS\") .ok_or(ImageQueryRefusal::Stream)?; let mut requests: HashMap<_, u64, QueryRequest> = HashMap::try_from(map).map_err(|_| ImageQueryRefusal::Stream)?; let old = requests .keys() .collect::<Result<Vec<_>, _>>() .map_err(|_| ImageQueryRefusal::Stream)?; for key in old { requests .remove(&key) .map_err(|_| ImageQueryRefusal::Stream)?; } for (slot, cookie) in requested.iter().enumerate() { requests .insert( cookie, QueryRequest { generation, cookie: *cookie, slot: slot as u64, }, 1, ) .map_err(|_| ImageQueryRefusal::Stream)?; } } let control = new_query_control(generation, window.deadline(), pins.len())?; let mut bytes = Vec::new(); /* Each selected run has exactly one requested cookie. Older kernels * perform one explicitly bounded walk for the complete request set. */ if self.pidfd_selector && pins.len() > 1 { // Batch requests need one END, not one terminal row per link. // The unparameterized walk is bounded on all qualified kernels. bytes = self.run( ebpf, None, &control, window.deadline(), (pins.len() + 1) * ROW_LEN, )?; } else { let selector = if self.pidfd_selector { Some(pins[0].pidfd().map_err(|_| ImageQueryRefusal::Custody)?) } else { None }; bytes.extend(self.run( ebpf, selector, &control, window.deadline(), (pins.len() + 1) * ROW_LEN, )?); } for (pin, cookie) in pins.iter().zip(&requested) { if pin .original_exited() .map_err(|_| ImageQueryRefusal::Custody)? { return Err(ImageQueryRefusal::Custody); } let after = super::InstanceMaps { ebpf } .cookie(pin.pidfd().map_err(|_| ImageQueryRefusal::Custody)?) .map_err(|_| ImageQueryRefusal::Custody)?; if after != Some(*cookie) { return Err(ImageQueryRefusal::Custody); } } check_deadline(window.deadline())?; let ctl: Array<_, QueryControl> = Array::try_from( ebpf.map(\"IMAGE_QUERY_CTL\") .ok_or(ImageQueryRefusal::Stream)?, ) .map_err(|_| ImageQueryRefusal::Stream)?; finish_recorded_query( ctl.get(&0, 0), &control, pins.len(), self.domain, generation, &requested, &bytes, )",
         );
         pinned_exact(
             "src/attach/image_query.rs",
@@ -3067,25 +3044,13 @@ mod wiring_tests {
             "|| true",
         );
         // semantic_receipt_state forwards the after-query flag
-        // through receipt_after_image into the stale predicate:
-        // no rebinding to false, no discarding map.
-        pinned(
+        // through receipt_after_image into the stale predicate,
+        // whole body: attribution, cookie and both refusal
+        // mappings are inside the pinned body.
+        pinned_exact(
             "src/attach/snapshot.rs",
             "Session::semantic_receipt_state",
-            &[
-                "let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window)",
-                "image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised)",
-            ],
-        );
-        // Binding through use is one contiguous segment: no
-        // rebinding of `after_raised`/`after_image` between the
-        // extraction and the stale predicate survives.
-        pinned(
-            "src/attach/snapshot.rs",
-            "Session::semantic_receipt_state",
-            &[
-                "let before_image = before.image(image.task_cookie).ok_or(Refusal::Epoch)?; budget()?; let pidfd = pin.pidfd().map_err(|_| Refusal::Custody)?; let first = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; budget()?; let second = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); }",
-            ],
+            "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let budget = || { if std::time::Instant::now() < deadline { Ok(()) } else { Err(Refusal::Deadline) } }; budget()?; if self.instance_endpoint(slot) != Some(endpoint) { return Err(Refusal::Attachment); } let target = self.semantic_receipt_target(slot)?; let window = capture::ReadWindow::new(16_384, deadline).map_err(|_| Refusal::Deadline)?; // before-query raised discarded: it predates both epoch reads // below, and is reflected in the fault cell they seal. let before = self .query_images(&[pin], window) .map_err(semantic_receipt_query_refusal)?; let before_image = before.image(image.task_cookie).ok_or(Refusal::Epoch)?; budget()?; let pidfd = pin.pidfd().map_err(|_| Refusal::Custody)?; let first = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; budget()?; let second = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); } Ok((after_image, second, current_target))",
         );
         for absent in ["after_raised = false", "(batch, _)", ".map(|"] {
             pinned_absent(

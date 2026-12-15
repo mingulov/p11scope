@@ -627,10 +627,10 @@ def self_test():
     live_roots, live_explicit = _cargo_test_seed_sets()
     custody_rel = ("src/semantic_capture/tests/custody_chain_tests/"
                    "semantic_validation.rs")
-    want_roots = {"", "crates/bpf-multi", "crates/devtools/cutscan",
-                  "crates/devtools/movecheck", "crates/devtools/regroup",
-                  "crates/discover", "crates/ebpf", "crates/ebpf-common",
-                  "crates/manifest"}
+    want_roots = {"", "crates/bpf-multi", "crates/devtools/call-extract",
+                  "crates/devtools/cutscan", "crates/devtools/movecheck",
+                  "crates/devtools/regroup", "crates/discover",
+                  "crates/ebpf", "crates/ebpf-common", "crates/manifest"}
     want_explicit = {"crates/manifest/tests/elf.rs",
                      "crates/manifest/tests/identity.rs"}
     if live_roots != want_roots or live_explicit != want_explicit \
@@ -649,7 +649,9 @@ def self_test():
     # fail here even where filename arms would mask them in scans.
     prod_fn = globals().get("_cargo_production_roots")
     want_live_explicit_roots = {
-        "src/lib.rs", "crates/devtools/cutscan/src/lib.rs",
+        "src/lib.rs", "crates/devtools/call-extract/src/lib.rs",
+        "crates/devtools/call-extract/src/main.rs",
+        "crates/devtools/cutscan/src/lib.rs",
         "crates/devtools/cutscan/src/main.rs",
         "crates/devtools/movecheck/src/main.rs",
         "crates/devtools/regroup/src/main.rs",
@@ -657,6 +659,8 @@ def self_test():
     want_live_prod_roots = {
         "src/lib.rs", "src/main.rs",
         "crates/bpf-multi/src/lib.rs",
+        "crates/devtools/call-extract/src/lib.rs",
+        "crates/devtools/call-extract/src/main.rs",
         "crates/devtools/cutscan/src/lib.rs",
         "crates/devtools/cutscan/src/main.rs",
         "crates/devtools/movecheck/src/lib.rs",

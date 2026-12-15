@@ -1092,7 +1092,7 @@ impl Session {
     > {
         use crate::semantic_capture::CurrentReceiptRefusal as Refusal;
         let budget = || {
-            if std::time::Instant::now() < deadline {
+            if image_query::deadline_open_at(std::time::Instant::now(), deadline) {
                 Ok(())
             } else {
                 Err(Refusal::Deadline)
@@ -1103,24 +1103,24 @@ impl Session {
             return Err(Refusal::Attachment);
         }
         let target = self.semantic_receipt_target(slot)?;
-        let window = capture::ReadWindow::new(16_384, deadline).map_err(|_| Refusal::Deadline)?;
+        let window = image_query::receipt_window(capture::ReadWindow::new(16_384, deadline))?;
         // before-query raised discarded: it predates both epoch reads
         // below, and is reflected in the fault cell they seal.
         let before = self
             .query_images(&[pin], window)
             .map_err(semantic_receipt_query_refusal)?;
-        let before_image = before.image(image.task_cookie).ok_or(Refusal::Epoch)?;
+        let before_image = image_query::receipt_before_image(&before, image.task_cookie)?;
         budget()?;
-        let pidfd = pin.pidfd().map_err(|_| Refusal::Custody)?;
-        let first = self
-            .instance_maps()
-            .complete_epochs(pidfd, endpoint.file_slot)
-            .map_err(|_| Refusal::Audit)?;
+        let pidfd = image_query::receipt_pidfd(pin.pidfd())?;
+        let first = image_query::receipt_epoch_read(
+            self.instance_maps()
+                .complete_epochs(pidfd, endpoint.file_slot),
+        )?;
         budget()?;
-        let second = self
-            .instance_maps()
-            .complete_epochs(pidfd, endpoint.file_slot)
-            .map_err(|_| Refusal::Audit)?;
+        let second = image_query::receipt_epoch_read(
+            self.instance_maps()
+                .complete_epochs(pidfd, endpoint.file_slot),
+        )?;
         let (after_image, after_raised) = image_query::receipt_after_image(
             self.query_images_raised(&[pin], window)
                 .map_err(semantic_receipt_query_refusal)?,

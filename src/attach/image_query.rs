@@ -360,11 +360,18 @@ fn trip_refusal_for(done: Option<&QueryControl>, control: &QueryControl) -> Imag
     }
 }
 
+/// Whether `now` is strictly before `deadline`: the one clock
+/// comparison behind [`check_deadline`] and the snapshot receipt
+/// budget, at an injected `now` so the boundary is testable.
+pub(crate) fn deadline_open_at(now: Instant, deadline: Instant) -> bool {
+    now < deadline
+}
+
 pub(super) fn check_deadline(deadline: Instant) -> Result<(), ImageQueryRefusal> {
-    if Instant::now() >= deadline {
-        Err(ImageQueryRefusal::Deadline)
-    } else {
+    if deadline_open_at(Instant::now(), deadline) {
         Ok(())
+    } else {
+        Err(ImageQueryRefusal::Deadline)
     }
 }
 
@@ -539,6 +546,53 @@ fn image_query_domain(owner: Option<&ImageQueryOwner>) -> Option<NativeDomainId>
     owner.map(ImageQueryOwner::domain)
 }
 
+/// The one-shot continuity discard: the raised flag is dropped
+/// exactly here, in a tested forwarder; the refusal is forwarded.
+fn one_shot_continuity(audit: Result<bool, ImageQueryRefusal>) -> Result<(), ImageQueryRefusal> {
+    audit.map(|_| ())
+}
+
+/// The one-shot query discard: the raised flag is dropped exactly
+/// here, in a tested forwarder; batch and refusal forward exactly.
+fn one_shot_batch(
+    query: Result<(ImageQueryBatch, bool), ImageQueryRefusal>,
+) -> Result<ImageQueryBatch, ImageQueryRefusal> {
+    query.map(|(batch, _)| batch)
+}
+
+/// The stepped-audit policy gate: without instance hooks the step
+/// is Failed and the native read never runs; otherwise the
+/// step's verdict forwards exactly.
+fn audit_step_forward(
+    wants_hooks: bool,
+    step: impl FnOnce() -> crate::semantic_capture::HealthStep,
+) -> crate::semantic_capture::HealthStep {
+    if wants_hooks {
+        step()
+    } else {
+        crate::semantic_capture::HealthStep::Failed
+    }
+}
+
+/// Hook-miss totals, forwarded exactly through this tested seam.
+fn miss_totals_forward(totals: impl FnOnce() -> (u64, u64)) -> (u64, u64) {
+    totals()
+}
+
+/// The Session absence-envelope inputs: the watched key count,
+/// the checked sum of per-link slot counts and the target copy
+/// reach the envelope function unchanged; a missing watched file
+/// or an overflowing side sum refuses (None) exactly.
+fn session_absence_storage(
+    watched_keys: Option<usize>,
+    mut side_lens: impl Iterator<Item = usize>,
+    target_copy: usize,
+) -> Option<usize> {
+    let watched_keys = watched_keys?;
+    let sides = side_lens.try_fold(0usize, |count, len| count.checked_add(len))?;
+    absence_query_storage_bytes(watched_keys, target_copy, sides)
+}
+
 impl super::Session {
     /// Read actual retained geometry without cloning WatchedFile or running
     /// a query. The target-copy allowance comes from the same attested pins.
@@ -547,12 +601,13 @@ impl super::Session {
         object: crate::discovery::identity::PinnedObjectId,
         target_copy: usize,
     ) -> Option<usize> {
-        let watched = self.instance.watched(object)?;
-        let sides = self
-            .links
-            .iter()
-            .try_fold(0usize, |count, link| count.checked_add(link.slots().len()))?;
-        absence_query_storage_bytes(watched.maps_keys.len(), target_copy, sides)
+        session_absence_storage(
+            self.instance
+                .watched(object)
+                .map(|watched| watched.maps_keys.len()),
+            self.links.iter().map(|link| link.slots().len()),
+            target_copy,
+        )
     }
 
     pub(crate) fn native_domain(&self) -> Option<NativeDomainId> {
@@ -563,7 +618,7 @@ impl super::Session {
     /// A failed audit is permanent for this Session; ordinary fault resets
     /// never clear the image failure cell.
     pub(crate) fn audit_image_continuity(&self) -> Result<(), ImageQueryRefusal> {
-        self.audit_image_continuity_raised().map(|_| ())
+        one_shot_continuity(self.audit_image_continuity_raised())
     }
 
     /// [`Self::audit_image_continuity`], reporting whether this audit raised
@@ -582,16 +637,15 @@ impl super::Session {
         &self,
         walk: &mut crate::semantic_capture::HealthWalk,
     ) -> crate::semantic_capture::HealthStep {
-        if !self.policy.wants_instance_hooks() {
-            return crate::semantic_capture::HealthStep::Failed;
-        }
-        self.instance
-            .audit_step(&self.ebpf, &self.image_coverage, walk)
+        audit_step_forward(self.policy.wants_instance_hooks(), || {
+            self.instance
+                .audit_step(&self.ebpf, &self.image_coverage, walk)
+        })
     }
 
     /// Hook recursion-miss total and miss-caused fault raises (counts only).
     pub(crate) fn hook_miss_totals(&self) -> (u64, u64) {
-        self.instance.miss_totals()
+        miss_totals_forward(|| self.instance.miss_totals())
     }
 
     pub(crate) fn query_images(
@@ -599,8 +653,7 @@ impl super::Session {
         pins: &[&crate::process::PidPin],
         window: ReadWindow,
     ) -> Result<ImageQueryBatch, ImageQueryRefusal> {
-        self.query_images_raised(pins, window)
-            .map(|(batch, _)| batch)
+        one_shot_batch(self.query_images_raised(pins, window))
     }
 
     /// [`Self::query_images`], reporting whether the query's own
@@ -1464,7 +1517,7 @@ impl ImageQueryBatch {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CompleteEpochs {
     pub(crate) local: u64,
     pub(crate) global: u64,
@@ -1506,6 +1559,42 @@ pub(crate) fn receipt_after_image(
     let (after, after_raised) = after_query;
     let after_image = after.image(cookie).ok_or(ReceiptAfterError::UnknownImage)?;
     Ok((after_image, after_raised))
+}
+
+/// The receipt bracket's before-query extraction: the queried
+/// batch's image for the cookie, forwarded exactly; a batch
+/// without that image refuses Epoch.
+pub(crate) fn receipt_before_image(
+    before: &ImageQueryBatch,
+    cookie: u64,
+) -> Result<ImageIdentity, crate::semantic_capture::CurrentReceiptRefusal> {
+    before
+        .image(cookie)
+        .ok_or(crate::semantic_capture::CurrentReceiptRefusal::Epoch)
+}
+
+/// One receipt epoch read: the epochs forward exactly; any read
+/// failure refuses Audit.
+pub(crate) fn receipt_epoch_read<E>(
+    read: Result<CompleteEpochs, E>,
+) -> Result<CompleteEpochs, crate::semantic_capture::CurrentReceiptRefusal> {
+    read.map_err(|_| crate::semantic_capture::CurrentReceiptRefusal::Audit)
+}
+
+/// The receipt bracket's custody descriptor: forwarded exactly;
+/// any failure refuses Custody.
+pub(crate) fn receipt_pidfd<E, T>(
+    fd: Result<T, E>,
+) -> Result<T, crate::semantic_capture::CurrentReceiptRefusal> {
+    fd.map_err(|_| crate::semantic_capture::CurrentReceiptRefusal::Custody)
+}
+
+/// The receipt read window: forwarded exactly; an unconstructible
+/// window refuses Deadline.
+pub(crate) fn receipt_window<E>(
+    window: Result<ReadWindow, E>,
+) -> Result<ReadWindow, crate::semantic_capture::CurrentReceiptRefusal> {
+    window.map_err(|_| crate::semantic_capture::CurrentReceiptRefusal::Deadline)
 }
 
 /// Constructor remains private to the acquisition owner. Consumers must

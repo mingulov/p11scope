@@ -371,16 +371,83 @@ fn production_forwarding_glue_matches_pinned_bodies() {
         "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); } bracketed_query( &mut *self, |session| session.audit_image_continuity_raised(), |session| { session .image_query .as_mut() .ok_or(ImageQueryRefusal::Coverage)? .query(&mut session.ebpf, pins, window) }, |_| check_deadline(window.deadline()), )",
     );
     // The documented one-shot discards discard exactly the
-    // flag and nothing else.
+    // flag and nothing else, through the tested one-shot
+    // forwarders.
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::query_images",
-        "self.query_images_raised(pins, window) .map(|(batch, _)| batch)",
+        "one_shot_batch(self.query_images_raised(pins, window))",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn one_shot_batch",
+        "query.map(|(batch, _)| batch)",
     );
     pinned_exact(
         "src/attach/image_query.rs",
         "Session::audit_image_continuity",
-        "self.audit_image_continuity_raised().map(|_| ())",
+        "one_shot_continuity(self.audit_image_continuity_raised())",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn one_shot_continuity",
+        "audit.map(|_| ())",
+    );
+    // The remaining Session-receiver forwards: the stepped audit
+    // gate, the miss totals and the absence envelope inputs all
+    // pass through their tested forwarders.
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "Session::audit_image_continuity_step",
+        "audit_step_forward(self.policy.wants_instance_hooks(), || { self.instance .audit_step(&self.ebpf, &self.image_coverage, walk) })",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn audit_step_forward",
+        "if wants_hooks { step() } else { crate::semantic_capture::HealthStep::Failed }",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "Session::hook_miss_totals",
+        "miss_totals_forward(|| self.instance.miss_totals())",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn miss_totals_forward",
+        "totals()",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "Session::absence_query_storage_bytes",
+        "session_absence_storage( self.instance .watched(object) .map(|watched| watched.maps_keys.len()), self.links.iter().map(|link| link.slots().len()), target_copy, )",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn session_absence_storage",
+        "let watched_keys = watched_keys?; let sides = side_lens.try_fold(0usize, |count, len| count.checked_add(len))?; absence_query_storage_bytes(watched_keys, target_copy, sides)",
+    );
+    // scan_image / prove_image_absence construction forwards its
+    // domain, deadline checks and final scan delegation exactly;
+    // the bracket protocol itself is driven with a fake source.
+    pinned(
+        "src/attach/image_query.rs",
+        "Session::scan_image",
+        &[
+            "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); }",
+            "check_deadline(window.deadline())?;",
+            "let domain = self.native_domain().ok_or(ImageQueryRefusal::Coverage)?;",
+            "scan_with(&mut source, domain, file_slot, original_fence)",
+        ],
+    );
+    pinned(
+        "src/attach/image_query.rs",
+        "Session::prove_image_absence",
+        &[
+            "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); }",
+            "check_deadline(window.deadline())?;",
+            "let domain = self.native_domain().ok_or(ImageQueryRefusal::Coverage)?;",
+            "prove_absence_with(&mut source, domain, file_slot, original_fence)",
+        ],
     );
     // The raised source layer forwards through the tested
     // audit value and domain forwarders, nothing else.
@@ -428,11 +495,34 @@ fn production_forwarding_glue_matches_pinned_bodies() {
         "let window = self.window; let watched = &self.watched; let session = &mut self.session; live_scan_audit( || check_deadline(window.deadline()), || { watched .check_unchanged() .map_err(|_| ImageQueryRefusal::Custody) }, || session.audit_image_continuity_raised(), )",
     );
     // The deadline wrapper samples comparability, whose
-    // fallback is the live predicate.
+    // fallback is the live predicate. The live `now` comparison
+    // itself forwards through the injected-now tested predicate,
+    // and the iterator keeps both its pre-read and post-read
+    // deadline checks.
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn deadline_open_at",
+        "now < deadline",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn check_deadline",
+        "if deadline_open_at(Instant::now(), deadline) { Ok(()) } else { Err(ImageQueryRefusal::Deadline) }",
+    );
     pinned_exact(
         "src/attach/image_query.rs",
         "fn conservative_deadline",
         "conservative_deadline_with(deadline, comparable_clock_origins(), super::monotonic_ns())",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn conservative_deadline_with",
+        "conservative_deadline_with_at(deadline, comparable, clock, Instant::now())",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn read_iterator",
+        "let mut bytes = Vec::new(); let mut buffer = [0u8; 4096]; loop { check_deadline(deadline)?; // SAFETY: live iterator fd and writable bounded byte buffer. let count = unsafe { libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) }; check_deadline(deadline)?; if count < 0 { return Err(ImageQueryRefusal::Stream); } // Includes EAGAIN: incomplete, never retry. if count == 0 { return Ok(bytes); } let count = count as usize; if count > max_bytes.saturating_sub(bytes.len()) { return Err(ImageQueryRefusal::Stream); } bytes.extend_from_slice(&buffer[..count]); }",
     );
     pinned_tail(
         "src/attach/image_query.rs",
@@ -444,20 +534,244 @@ fn production_forwarding_glue_matches_pinned_bodies() {
         "fn comparable_clock_origins",
         "|| true",
     );
-    // semantic_receipt_state forwards the after-query flag
-    // through receipt_after_image into the stale predicate,
-    // whole body: attribution, cookie and both refusal
-    // mappings are inside the pinned body.
+    // semantic_receipt_state forwards every lane value through
+    // a tested forwarder — budget through deadline_open_at, the
+    // window/pidfd/epochs through their receipt_* reads, the
+    // before image through receipt_before_image, the after
+    // query through receipt_after_image into the stale
+    // predicate — whole body: attribution, cookie and both
+    // refusal mappings are inside the pinned body.
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn receipt_before_image",
+        "before .image(cookie) .ok_or(crate::semantic_capture::CurrentReceiptRefusal::Epoch)",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn receipt_epoch_read",
+        "read.map_err(|_| crate::semantic_capture::CurrentReceiptRefusal::Audit)",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn receipt_pidfd",
+        "fd.map_err(|_| crate::semantic_capture::CurrentReceiptRefusal::Custody)",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn receipt_window",
+        "window.map_err(|_| crate::semantic_capture::CurrentReceiptRefusal::Deadline)",
+    );
     pinned_exact(
         "src/attach/snapshot.rs",
         "Session::semantic_receipt_state",
-        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let budget = || { if std::time::Instant::now() < deadline { Ok(()) } else { Err(Refusal::Deadline) } }; budget()?; if self.instance_endpoint(slot) != Some(endpoint) { return Err(Refusal::Attachment); } let target = self.semantic_receipt_target(slot)?; let window = capture::ReadWindow::new(16_384, deadline).map_err(|_| Refusal::Deadline)?; // before-query raised discarded: it predates both epoch reads // below, and is reflected in the fault cell they seal. let before = self .query_images(&[pin], window) .map_err(semantic_receipt_query_refusal)?; let before_image = before.image(image.task_cookie).ok_or(Refusal::Epoch)?; budget()?; let pidfd = pin.pidfd().map_err(|_| Refusal::Custody)?; let first = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; budget()?; let second = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); } Ok((after_image, second, current_target))",
+        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let budget = || { if image_query::deadline_open_at(std::time::Instant::now(), deadline) { Ok(()) } else { Err(Refusal::Deadline) } }; budget()?; if self.instance_endpoint(slot) != Some(endpoint) { return Err(Refusal::Attachment); } let target = self.semantic_receipt_target(slot)?; let window = image_query::receipt_window(capture::ReadWindow::new(16_384, deadline))?; // before-query raised discarded: it predates both epoch reads // below, and is reflected in the fault cell they seal. let before = self .query_images(&[pin], window) .map_err(semantic_receipt_query_refusal)?; let before_image = image_query::receipt_before_image(&before, image.task_cookie)?; budget()?; let pidfd = image_query::receipt_pidfd(pin.pidfd())?; let first = image_query::receipt_epoch_read( self.instance_maps() .complete_epochs(pidfd, endpoint.file_slot), )?; budget()?; let second = image_query::receipt_epoch_read( self.instance_maps() .complete_epochs(pidfd, endpoint.file_slot), )?; let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); } Ok((after_image, second, current_target))",
     );
     for absent in ["after_raised = false", "(batch, _)", ".map(|"] {
         pinned_absent(
             "src/attach/snapshot.rs",
             "Session::semantic_receipt_state",
             absent,
+        );
+    }
+}
+
+/// The injected-now deadline comparison: open strictly before
+/// the deadline, closed at and after it. The live wrapper
+/// forwards through this predicate (pinned above), so the
+/// equality case kills the `>=`→`>` mutant class here.
+#[test]
+fn deadline_open_at_decision_boundary() {
+    use ImageQueryRefusal::Deadline;
+    let base = Instant::now();
+    assert!(deadline_open_at(base, base + Duration::from_secs(1)));
+    assert!(!deadline_open_at(base, base));
+    assert!(!deadline_open_at(base + Duration::from_secs(1), base));
+    assert_eq!(check_deadline(base), Err(Deadline));
+    assert_eq!(
+        check_deadline(base + Duration::from_secs(3600)),
+        Ok(()),
+        "a far-future deadline is open"
+    );
+}
+
+/// The one-shot continuity discard: true and false both succeed
+/// as `()`, and refusals forward exactly (never swallowed).
+#[test]
+fn one_shot_continuity_discards_only_the_flag() {
+    use ImageQueryRefusal::*;
+    assert_eq!(one_shot_continuity(Ok(true)), Ok(()));
+    assert_eq!(one_shot_continuity(Ok(false)), Ok(()));
+    assert_eq!(one_shot_continuity(Err(Custody)), Err(Custody));
+    assert_eq!(one_shot_continuity(Err(Deadline)), Err(Deadline));
+}
+
+/// The one-shot batch discard: each distinct batch forwards
+/// exactly whether its raised flag is true or false, and
+/// refusals forward exactly.
+#[test]
+fn one_shot_batch_discards_only_the_flag() {
+    use ImageQueryRefusal::*;
+    let domain_a = NativeDomainId::mint();
+    let domain_b = NativeDomainId::mint();
+    let make_a = || ImageQueryBatch {
+        domain: domain_a,
+        images: BTreeMap::from([(
+            111_111,
+            ImageIdentity {
+                task_cookie: 111_111,
+                exec_id: 1_000_001,
+            },
+        )]),
+    };
+    let make_b = || ImageQueryBatch {
+        domain: domain_b,
+        images: BTreeMap::from([(
+            222_222,
+            ImageIdentity {
+                task_cookie: 222_222,
+                exec_id: 2_000_002,
+            },
+        )]),
+    };
+    assert_eq!(one_shot_batch(Ok((make_a(), true))), Ok(make_a()));
+    assert_eq!(one_shot_batch(Ok((make_b(), false))), Ok(make_b()));
+    assert_eq!(one_shot_batch(Err(Stream)), Err(Stream));
+    assert_eq!(one_shot_batch(Err(Deadline)), Err(Deadline));
+}
+
+/// The stepped-audit gate: with hooks wanted the step runs once
+/// and its exact verdict forwards; without hooks the step never
+/// runs and the verdict is Failed.
+#[test]
+fn audit_step_forward_gates_the_native_read() {
+    use crate::semantic_capture::HealthStep;
+    use std::cell::Cell;
+    let calls = Cell::new(0u32);
+    let read = audit_step_forward(true, || {
+        calls.set(calls.get() + 1);
+        HealthStep::Read {
+            fault: 111_111,
+            sticky: 222_222,
+        }
+    });
+    assert_eq!(
+        read,
+        HealthStep::Read {
+            fault: 111_111,
+            sticky: 222_222
+        }
+    );
+    assert_eq!(calls.get(), 1);
+    let refused = audit_step_forward(false, || {
+        calls.set(99);
+        HealthStep::More
+    });
+    assert_eq!(refused, HealthStep::Failed);
+    assert_eq!(calls.get(), 1, "the gated step never ran");
+    assert_eq!(
+        audit_step_forward(true, || HealthStep::Moved),
+        HealthStep::Moved
+    );
+}
+
+/// Miss totals forward exactly, in order.
+#[test]
+fn miss_totals_forward_preserves_both_counts() {
+    assert_eq!(
+        miss_totals_forward(|| (111_111, 222_222)),
+        (111_111, 222_222)
+    );
+    assert_eq!(miss_totals_forward(|| (0, 1)), (0, 1));
+}
+
+/// The Session absence-envelope inputs: watched keys, target
+/// copy and the checked side sum reach the envelope unchanged;
+/// a missing watched file or an overflowing side sum is None.
+#[test]
+fn session_absence_storage_forwards_its_inputs() {
+    assert_eq!(
+        session_absence_storage(Some(17), [101usize, 202, 303].into_iter(), 12_345),
+        absence_query_storage_bytes(17, 12_345, 606)
+    );
+    assert_eq!(
+        session_absence_storage(Some(17), [].into_iter(), 12_345),
+        absence_query_storage_bytes(17, 12_345, 0)
+    );
+    assert_eq!(
+        session_absence_storage(None, [101usize].into_iter(), 12_345),
+        None
+    );
+    assert_eq!(
+        session_absence_storage(Some(17), [usize::MAX, 1].into_iter(), 12_345),
+        None,
+        "an overflowing side sum refuses, never saturates"
+    );
+}
+
+/// The receipt before/epoch/pidfd/window reads: values forward
+/// exactly, failures refuse with their receipt reason.
+#[test]
+fn receipt_reads_forward_values_and_refuse_exactly() {
+    use crate::semantic_capture::CurrentReceiptRefusal as Refusal;
+    let domain = NativeDomainId::mint();
+    let first = ImageIdentity {
+        task_cookie: 111_111,
+        exec_id: 1_000_001,
+    };
+    let second = ImageIdentity {
+        task_cookie: 222_222,
+        exec_id: 2_000_002,
+    };
+    let batch = ImageQueryBatch {
+        domain,
+        images: BTreeMap::from([(111_111, first), (222_222, second)]),
+    };
+    assert_eq!(receipt_before_image(&batch, 111_111), Ok(first));
+    assert_eq!(receipt_before_image(&batch, 222_222), Ok(second));
+    assert_eq!(receipt_before_image(&batch, 999_999), Err(Refusal::Epoch));
+    let epochs = CompleteEpochs {
+        local: 11,
+        global: 22,
+        fault: 33,
+        sticky: 44,
+        record_flags: 55,
+    };
+    assert_eq!(receipt_epoch_read(Ok::<_, u32>(epochs)), Ok(epochs));
+    assert_eq!(
+        receipt_epoch_read(Err::<CompleteEpochs, u32>(424_242)),
+        Err(Refusal::Audit)
+    );
+    assert_eq!(receipt_pidfd(Ok::<i32, u32>(424_242)), Ok(424_242));
+    assert_eq!(receipt_pidfd(Err::<i32, u32>(777)), Err(Refusal::Custody));
+    let deadline = Instant::now() + Duration::from_secs(3600);
+    let window = receipt_window(Ok::<_, u32>(ReadWindow::new(777, deadline).unwrap())).unwrap();
+    assert_eq!(window.max_rows(), 777);
+    assert_eq!(window.deadline(), deadline);
+    assert_eq!(
+        receipt_window(Err::<ReadWindow, u32>(999)).err(),
+        Some(Refusal::Deadline)
+    );
+}
+
+/// The query-refusal attribution the receipt bracket consumes:
+/// only Unknown/Unstable degrade to Epoch and only Deadline/
+/// Custody keep their names; every other refusal is Audit.
+#[test]
+fn semantic_receipt_query_refusal_decision_table() {
+    use super::super::snapshot::semantic_receipt_query_refusal as map;
+    use crate::semantic_capture::CurrentReceiptRefusal as Refusal;
+    use ImageQueryRefusal::*;
+    assert_eq!(map(Unknown), Refusal::Epoch);
+    assert_eq!(map(Unstable), Refusal::Epoch);
+    assert_eq!(map(Deadline), Refusal::Deadline);
+    assert_eq!(map(Custody), Refusal::Custody);
+    for refusal in [
+        Policy, Coverage, Capacity, Exhausted, Stream, Empty, Fence, Present,
+    ] {
+        assert_eq!(
+            map(refusal),
+            Refusal::Audit,
+            "{refusal:?} degrades to Audit"
         );
     }
 }

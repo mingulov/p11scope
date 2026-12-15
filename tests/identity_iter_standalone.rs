@@ -768,6 +768,8 @@ fn anchor_host_harness_derived_stride_behavior() {
                 "ASSERT derived_zero_slots_installs_nothing",
                 "ASSERT derived_roomy_bad_shape",
                 "ASSERT derived_roomy_installs_nothing",
+                "ASSERT derived_odd_stride_bad_shape",
+                "ASSERT derived_odd_stride_installs_nothing",
                 "ASSERT derived_small_page_bad_shape",
                 "ASSERT derived_small_page_installs_nothing",
             ][..],

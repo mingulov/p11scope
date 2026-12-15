@@ -759,8 +759,10 @@ static void scenario_derived_bad_shapes(void)
     const u64 base = 0x7F0000000000ULL;
     const u64 x = 0xFFFF888000001000ULL;
     int at;
-    /* Indivisible length: stride 2500, page 1250. */
-    host_reset(7, base, 10000, 4, 100);
+    /* Indivisible length, isolating divisibility alone: truncated
+     * stride 8192, page 4096 (power of two, even stride), VMA exactly
+     * one derived page; only `len % slots == 1` can reject. */
+    host_reset(7, base, 32769, 4, 100);
     at = host_observe(base, base + 4096, x, 100);
     HOST_CHECK(host_capture_n - at == 1 &&
                    host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
@@ -775,15 +777,26 @@ static void scenario_derived_bad_shapes(void)
                    host_capture[at].a == 0,
                "derived_zero_slots_bad_shape");
     HOST_CHECK(host_anchors_used() == 0, "derived_zero_slots_installs_nothing");
-    /* Roomy shape the tightened validator refuses: stride 10240,
-     * page 5120 (not a power of two). */
-    host_reset(7, base, 5 * HARNESS_STRIDE, 4, 100);
-    at = host_observe(base, base + HARNESS_PAGE, x, 100);
+    /* Non-power-of-two page, isolating that disjunct alone: stride
+     * 24576, page 12288 (divisible length, even stride, page at or
+     * above the floor), VMA exactly one derived page. */
+    host_reset(7, base, 73728, 3, 100);
+    at = host_observe(base, base + 12288, x, 100);
     HOST_CHECK(host_capture_n - at == 1 &&
                    host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
                    host_capture[at].a == 0,
                "derived_roomy_bad_shape");
     HOST_CHECK(host_anchors_used() == 0, "derived_roomy_installs_nothing");
+    /* Odd stride, isolating `stride != 2 * page` alone: stride 8193,
+     * page 4096 (power of two, divisible length), VMA exactly one
+     * derived page. */
+    host_reset(7, base, 8193, 1, 100);
+    at = host_observe(base, base + 4096, x, 100);
+    HOST_CHECK(host_capture_n - at == 1 &&
+                   host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
+                   host_capture[at].a == 0,
+               "derived_odd_stride_bad_shape");
+    HOST_CHECK(host_anchors_used() == 0, "derived_odd_stride_installs_nothing");
     /* Page below the 4096 floor: stride 4096, page 2048. The VMA
      * is exactly the derived page, so only the floor disjunct can
      * reject it (dropping the floor installs). */

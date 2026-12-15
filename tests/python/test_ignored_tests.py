@@ -3367,6 +3367,32 @@ class ScanErrorTests(unittest.TestCase):
             paths = {site[1] for sites in found.values() for site in sites}
             self.assertNotIn("foo::tests::child::shadow_cell", paths)
 
+    def test_noninline_path_child_uses_legacy_not_nested_shadow(self):
+        # The outside-inline twin: a non-inline #[path] decl resolves
+        # relative to the directory containing the source file, so
+        # the parent-relative file wins even when a nested shadow
+        # (<stem>/child.rs) also exists. Preferring the shadow by
+        # existence would attribute its sites to foo::child, a
+        # module rustc builds from the other file.
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            (temp / "src/foo").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[path = \"child.rs\"]\nmod child;\n",
+                encoding="utf-8")
+            (temp / "src/child.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn real_cell() {}\n",
+                encoding="utf-8")
+            (temp / "src/foo/child.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn shadow_cell() {}\n",
+                encoding="utf-8")
+            found, errors = CHECKER_MOD["scan_sources"](temp)
+            self.assertEqual(errors, [])
+            paths = {site[1] for sites in found.values() for site in sites}
+            self.assertIn("foo::child::real_cell", paths)
+            self.assertNotIn("foo::child::shadow_cell", paths)
+
     def test_undecodable_manifest_is_typed_unknown_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp, inventory = self.inventory_tree(tmp)
@@ -3419,6 +3445,9 @@ class InventoryScanSweepTests(unittest.TestCase):
             "inline-path-legacy-shadow": (
                 "if inline or nested_target.is_file()",
                 "if nested_target.is_file()"),
+            "noninline-path-nested-shadow": (
+                "if inline else legacy_target",
+                "if inline or nested_target.is_file() else legacy_target"),
         }
         killed = 0
         failures = []
@@ -3578,6 +3607,27 @@ class InventoryScanSweepTests(unittest.TestCase):
                 site[1] for sites in _found.values() for site in sites}
             return ("foo::tests::child::shadow_cell" not in original_paths
                     and "foo::tests::child::shadow_cell" in mutant_paths)
+        if name == "noninline-path-nested-shadow":
+            (temp / "src/foo").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[path = \"child.rs\"]\nmod child;\n",
+                encoding="utf-8")
+            (temp / "src/child.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn real_cell() {}\n",
+                encoding="utf-8")
+            (temp / "src/foo/child.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn shadow_cell() {}\n",
+                encoding="utf-8")
+            _found, original_errors = CHECKER_MOD["scan_sources"](temp)
+            original_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            _found, _mutant_errors = module["scan_sources"](temp)
+            mutant_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            return ("foo::child::real_cell" in original_paths
+                    and "foo::child::shadow_cell" not in original_paths
+                    and "foo::child::shadow_cell" in mutant_paths)
         raise AssertionError(f"unknown scan mutant {name}")
 
 

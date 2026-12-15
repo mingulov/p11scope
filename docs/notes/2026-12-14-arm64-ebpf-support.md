@@ -132,14 +132,21 @@ evidence-atomic removals — each shown red against its named test.
 | Page size | Probe child mapping (`probe.rs`) | Granule resolved pre-fork, passed as a plain local and used as the child mmap length | `probe_child_uses_prefork_granule` |
 | Page size | Instance/prearm calibration, unbound-exe mapping | Shared `sysconf` granule rule (≥4096, power of two) | `calibration_sites_use_kernel_granule_not_literal` (source pin); calibration cells (live) |
 
-x86 parity proof (same-path sequential builds at `66ca0b36a` and the
-fix-round HEAD, section comparison excluding debug/BTF/relocation/
-symbol sections): all ten objects' code sections byte-identical —
-counts/latency/timestamps bank-growth-v2, journal-v1, detailed,
-identity, inventory, inventory-callers, member-stop, prearm-witness.
-Cross-path builds are not used for this proof: the journal object's
-block placement is crate-fingerprint sensitive, and identical
-sources at different paths legitimately differ there.
+x86 parity proof (same-path sequential builds at `66ca0b36a` and
+`9a0e0bb4f`, carried through `79c1c3ee2` whose remaining commits touch
+no BPF-object inputs; section comparison excluding debug/BTF/
+relocation/symbol sections): all ten objects' code sections
+byte-identical — counts/latency/timestamps bank-growth-v2, journal-v1,
+detailed, identity, inventory, inventory-callers, member-stop,
+prearm-witness. The later reader commits (`3cbd55251`, `a6f84ef1c`,
+`2ddbf559f`) touch only `#[cfg(bpf_target_arch = "aarch64")]` items,
+so the preprocessed x86 source is unchanged, and
+`crates/ebpf-common/build.rs` emits no cfg on x86-64 or `bpfel`;
+parity at the fix3 tip therefore follows by cfg construction,
+backed by the tip four-kernel load matrix within the checked-in
+verifier budgets. Cross-path builds are not used for this proof: the
+journal object's block placement is crate-fingerprint sensitive, and
+identical sources at different paths legitimately differ there.
 
 ## Non-goals and follow-ups
 

@@ -427,7 +427,7 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
             let mut phdr = vec![0u8; 56];
             put32(&mut phdr, 0, 1);
             put32(&mut phdr, 4, 4);
-            put64(&mut phdr, 8, 0x2700);
+            put64(&mut phdr, 8, 0x2040);
             put64(&mut phdr, 16, 0x400_000 + 0x2040);
             put64(&mut phdr, 24, 0x400_000 + 0x2040);
             put64(&mut phdr, 32, filesz);
@@ -464,7 +464,7 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
     let mut phdr = vec![0u8; 56];
     put32(&mut phdr, 0, 1);
     put32(&mut phdr, 4, 4);
-    put64(&mut phdr, 8, 0x2700);
+    put64(&mut phdr, 8, 0x2040);
     put64(&mut phdr, 16, 0x400_000 + 0x2040);
     put64(&mut phdr, 32, 0x20);
     put64(&mut phdr, 40, 0x20);
@@ -478,4 +478,44 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
     let plain = write_needed_views(&d, "needed-overlap-control.so", "libsection.so", false);
     let file = std::fs::File::open(&plain).unwrap();
     assert!(metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).is_ok());
+}
+
+/// Devin fix10 F2: glibc keeps the LAST `PT_DYNAMIC`, every reader
+/// here the first. A second one (here a copy of the first in the
+/// `PT_GNU_STACK` slot) makes the one loader view
+/// doubt, so both arms refuse, the export proof stays unproven and the
+/// raw scan refuses; the unpatched control names the library on both
+/// arms (`contiguous_needed_agreed_view_names_the_library`,
+/// `ranged_needed_ignores_entries_after_dt_null`) and scans.
+#[test]
+fn a_second_dynamic_segment_refuses_on_both_arms() {
+    let d = tmp("elf-needed-twodyn");
+    for ranged in [false, true] {
+        let path = write_needed_views(
+            &d,
+            &format!("needed-twodyn-{ranged}.so"),
+            "libsection.so",
+            false,
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        patch_bytes(&path, &[(64 + 3 * 56, &bytes[64 + 2 * 56..64 + 3 * 56])]);
+        if ranged {
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_len(129 * 1024 * 1024).unwrap();
+        }
+        let file = std::fs::File::open(&path).unwrap();
+        let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
+        let want = if ranged { "loader address" } else { "disagree" };
+        assert!(error.contains(want), "ranged={ranged}: {error}");
+        if !ranged {
+            let (_, authoritative) =
+                metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m)).unwrap();
+            assert!(!authoritative, "the export proof doubts");
+        }
+        assert_eq!(
+            metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
+            p11scope_manifest::elf::LOADER_LAYOUT_REFUSAL,
+            "ranged={ranged}"
+        );
+    }
 }

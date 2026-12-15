@@ -311,7 +311,7 @@ pub(crate) fn prove_with_loader(
     if read < 4 || magic[0..4] != [0x7f, b'E', b'L', b'F'] {
         return Ok(None);
     }
-    if !elf_may_export_entry_points(file)? {
+    if !elf_may_export_entry_points_metered(file, meter)? {
         return Ok(None);
     }
     let loader = name_loader();
@@ -355,21 +355,50 @@ pub(crate) fn exports_entry_point(exports: &[(String, u64)]) -> bool {
 }
 
 /// Cheap sound pre-test before the whole-file parse: walks the ELF
-/// header, program headers and `PT_DYNAMIC` (a few bounded preads) to
-/// find the dynamic string table, and searches it for a PKCS#11
-/// entry-point name. `Ok(false)` only when the table is found, holds
+/// header, program headers and `PT_DYNAMIC` (bounded preads) to find
+/// the dynamic string table, and searches it for a PKCS#11
+/// entry-point name. Every byte read and every table or symbol step
+/// spends from the open's `meter`, the same account the full parse
+/// uses; a refused step doubts. `Ok(false)` only when the table is found, holds
 /// no name, and every symbol the hash tables reach names a string
 /// inside it (an export needs its name there, so none can exist);
 /// every parse doubt or I/O failure returns `Ok(true)`/`Err` and falls
 /// through to the full authoritative parse, never a false negative.
-fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
+fn elf_may_export_entry_points_metered(
+    file: &std::fs::File,
+    meter: &mut p11scope_manifest::elf::ProofMeter,
+) -> Result<bool, String> {
     use std::os::unix::fs::FileExt as _;
-    elf_may_export_entry_points_with(file, &mut |file, bytes, offset| file.read_at(bytes, offset))
+    let mut reader = |file: &std::fs::File, bytes: &mut [u8], offset| file.read_at(bytes, offset);
+    elf_may_export_entry_points_with(file, &mut reader, meter)
+}
+
+/// [`elf_may_export_entry_points_metered`] on a fresh tally (tests).
+#[cfg(test)]
+fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
+    p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+        elf_may_export_entry_points_metered(file, meter)
+    })
+    .0
+}
+
+/// One pre-filter read through `reader`, its moved bytes charged.
+fn metered_read(
+    file: &std::fs::File,
+    reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    meter: &mut p11scope_manifest::elf::ProofMeter,
+    bytes: &mut [u8],
+    offset: u64,
+) -> std::io::Result<usize> {
+    let got = reader(file, bytes, offset)?;
+    meter.charge_bytes(got as u64);
+    Ok(got)
 }
 
 fn elf_may_export_entry_points_with(
     file: &std::fs::File,
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    meter: &mut p11scope_manifest::elf::ProofMeter,
 ) -> Result<bool, String> {
     const ENTRY_NAMES: [&[u8]; 3] = [
         b"C_GetFunctionList",
@@ -393,7 +422,9 @@ fn elf_may_export_entry_points_with(
     const MAX_DYNAMIC: usize = 64;
     const MAX_STRTAB: usize = 1024 * 1024;
     let mut ehdr = [0u8; EHDR_64];
-    if reader(file, &mut ehdr, 0).map_err(|error| format!("ehdr: {error}"))? < EHDR_64 {
+    if metered_read(file, reader, meter, &mut ehdr, 0).map_err(|error| format!("ehdr: {error}"))?
+        < EHDR_64
+    {
         return Ok(true);
     }
     if ehdr[0..4] != [0x7f, b'E', b'L', b'F'] || ehdr[4] != 2 || ehdr[5] != 1 {
@@ -420,11 +451,14 @@ fn elf_may_export_entry_points_with(
     // every distinct ELF a busy system opens; per-header reads cost
     // more than the parse).
     let mut phdrs = vec![0u8; phnum * phentsize];
-    if reader(file, &mut phdrs, phoff).map_err(|error| format!("phdr: {error}"))? < phdrs.len() {
+    if metered_read(file, reader, meter, &mut phdrs, phoff)
+        .map_err(|error| format!("phdr: {error}"))?
+        < phdrs.len()
+    {
         return Ok(true);
     }
     let mut segments = Vec::new();
-    let mut dynamic = None;
+    let (mut dynamic, mut dynamics) = (None, 0);
     for index in 0..phnum {
         let phdr = &phdrs[index * phentsize..index * phentsize + PHDR_64];
         let field = |at: usize| -> u64 {
@@ -439,8 +473,9 @@ fn elf_may_export_entry_points_with(
                 memsz: field(0x28),
                 executable: phdr[4] & 1 != 0,
             });
-        } else if tag == PT_DYNAMIC && dynamic.is_none() {
-            dynamic = Some((field(0x08), field(0x10), field(0x20)));
+        } else if tag == PT_DYNAMIC {
+            dynamics += 1;
+            dynamic.get_or_insert((field(0x08), field(0x10), field(0x20)));
         }
     }
     let Some((dyn_offset, dyn_vaddr, dyn_size)) = dynamic else {
@@ -450,10 +485,11 @@ fn elf_may_export_entry_points_with(
         return Ok(true);
     }
     // Every read below stands for loader memory, so it translates
-    // through the one loader view: an overlapping or wrapping layout,
+    // through the one loader view: an overlapping (page-rounded) or
+    // wrapping layout, a second `PT_DYNAMIC` (glibc keeps the last),
     // or a dynamic array the loader does not read at `p_offset`,
     // doubts (the full parse decides), never a certain negative.
-    let loader = p11scope_manifest::elf::LoaderView::new(segments);
+    let loader = p11scope_manifest::elf::LoaderView::new(segments).dynamic_segments(dynamics);
     if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_offset, dyn_size) {
         return Ok(true);
     }
@@ -461,7 +497,8 @@ fn elf_may_export_entry_points_with(
     let mut tables = SymbolTables::default();
     // One bounded read for the whole dynamic array, like the phdrs.
     let mut dynamics = vec![0u8; dyn_size as usize];
-    if reader(file, &mut dynamics, dyn_offset).map_err(|error| format!("dynamic: {error}"))?
+    if metered_read(file, reader, meter, &mut dynamics, dyn_offset)
+        .map_err(|error| format!("dynamic: {error}"))?
         < dynamics.len()
     {
         return Ok(true);
@@ -516,7 +553,8 @@ fn elf_may_export_entry_points_with(
         return Ok(true);
     };
     let mut names = vec![0u8; strsz as usize];
-    if reader(file, &mut names, strtab_offset).map_err(|error| format!("strtab: {error}"))?
+    if metered_read(file, reader, meter, &mut names, strtab_offset)
+        .map_err(|error| format!("strtab: {error}"))?
         != strsz as usize
     {
         return Ok(true);
@@ -551,7 +589,7 @@ fn elf_may_export_entry_points_with(
     // No entry name in the declared span is a negative only when every
     // name the loader can compare ends inside it: the loader never
     // checks `st_name` against `DT_STRSZ`, so a name past it resolves.
-    names_confined(file, reader, &loader, tables, &names).map(|confined| !confined)
+    names_confined(file, reader, meter, &loader, tables, &names).map(|confined| !confined)
 }
 
 /// The dynamic symbol and hash tables the loader looks names up in.
@@ -565,11 +603,16 @@ struct SymbolTables {
 /// Whether every symbol the loader's hash tables can reach names a
 /// string NUL-terminated inside `names` (the declared string table).
 /// A missing table, an untranslatable or short read, a hash value
-/// outside its table, or a bound crossed answers `false` (doubt).
-/// Every present table is checked, whichever one a loader prefers.
+/// outside its table, a bound crossed or a refused step answers
+/// `false` (doubt). Every present table is checked, whichever one a
+/// loader prefers. Linear: one reverse scan finds the span's last NUL,
+/// then each symbol is one comparison; reads charge their bytes and
+/// every table word, chain word and symbol spends one step, before
+/// the read or scan it pays for.
 fn names_confined(
     file: &std::fs::File,
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    meter: &mut p11scope_manifest::elf::ProofMeter,
     loader: &p11scope_manifest::elf::LoaderView,
     tables: SymbolTables,
     names: &[u8],
@@ -579,7 +622,10 @@ fn names_confined(
     const MAX_SYMBOLS: u64 = 1 << 17;
     const MAX_CHAIN_RUN: u64 = 1024;
     // Every read (tables and symbols) fits `MAX_SYMBOLS` symbols.
-    let mut read = |vaddr: u64, len: u64| -> Result<Option<Vec<u8>>, String> {
+    let mut read = |meter: &mut p11scope_manifest::elf::ProofMeter,
+                    vaddr: u64,
+                    len: u64|
+     -> Result<Option<Vec<u8>>, String> {
         if len > MAX_SYMBOLS * SYMBOL {
             return Ok(None);
         }
@@ -587,7 +633,8 @@ fn names_confined(
             return Ok(None);
         };
         let mut bytes = vec![0u8; len as usize];
-        let got = reader(file, &mut bytes, offset).map_err(|error| format!("symbols: {error}"))?;
+        let got = metered_read(file, reader, meter, &mut bytes, offset)
+            .map_err(|error| format!("symbols: {error}"))?;
         Ok((got == bytes.len()).then_some(bytes))
     };
     let word = |bytes: &[u8], index: u64| {
@@ -604,45 +651,54 @@ fn names_confined(
     }
     let mut count = 0;
     if let Some(hash) = tables.sysv_hash {
-        let Some(head) = read(hash, 8)? else {
+        let Some(head) = read(meter, hash, 8)? else {
             return Ok(false);
         };
         let (nbucket, nchain) = (word(&head, 0), word(&head, 1));
         // Buckets and chains hold symbol indices (0 ends a chain); the
         // loader follows them unchecked, so each must stay below `nchain`.
-        let Some(table) = read(hash.saturating_add(8), (nbucket + nchain) * 4)? else {
+        let words = nbucket + nchain;
+        if !meter.spend_steps(words) {
+            return Ok(false);
+        }
+        let Some(table) = read(meter, hash.saturating_add(8), words * 4)? else {
             return Ok(false);
         };
         let outside = |value: u64| value != 0 && value >= nchain;
-        if (0..nbucket + nchain).any(|index| outside(word(&table, index))) {
+        if (0..words).any(|index| outside(word(&table, index))) {
             return Ok(false);
         }
         count = nchain;
     }
     if let Some(hash) = tables.gnu_hash {
-        let Some(head) = read(hash, 16)? else {
+        let Some(head) = read(meter, hash, 16)? else {
             return Ok(false);
         };
         let (nbuckets, symoffset, bloom) = (word(&head, 0), word(&head, 1), word(&head, 2));
         let buckets_at = hash.saturating_add(16 + bloom * 8);
-        let Some(buckets) = read(buckets_at, nbuckets * 4)? else {
+        if !meter.spend_steps(nbuckets) {
+            return Ok(false);
+        }
+        let Some(buckets) = read(meter, buckets_at, nbuckets * 4)? else {
             return Ok(false);
         };
+        // A nonzero bucket below `symoffset` indexes before the chain
+        // array: doubt, like the authoritative parse.
+        let starts = (0..nbuckets).map(|index| word(&buckets, index));
+        if starts.clone().any(|start| start != 0 && start < symoffset) {
+            return Ok(false);
+        }
         // Chains run contiguously to an end bit, so the last bucket's
         // run ends past every symbol any bucket reaches.
-        let last = (0..nbuckets).map(|index| word(&buckets, index)).max();
-        if let Some(start) = last.filter(|last| *last != 0) {
-            if start < symoffset {
-                return Ok(false);
-            }
+        if let Some(start) = starts.max().filter(|last| *last != 0) {
             let chain_at = buckets_at.saturating_add(nbuckets * 4);
             let mut index = start;
             loop {
-                if index - start >= MAX_CHAIN_RUN {
+                if index - start >= MAX_CHAIN_RUN || !meter.spend_steps(1) {
                     return Ok(false);
                 }
                 let at = chain_at.saturating_add((index - symoffset) * 4);
-                let Some(value) = read(at, 4)? else {
+                let Some(value) = read(meter, at, 4)? else {
                     return Ok(false);
                 };
                 if word(&value, 0) & 1 == 1 {
@@ -657,14 +713,30 @@ fn names_confined(
         // No symbol is reachable, so no name can resolve.
         return Ok(true);
     }
-    let Some(symbols) = read(symtab, count * SYMBOL)? else {
+    if !meter.spend_steps(count) {
+        return Ok(false);
+    }
+    // A name at `o` ends inside the span iff a NUL sits in `[o, len)`,
+    // i.e. `o <= last_nul`: one reverse scan, one step.
+    let Some(last_nul) = last_nul(names, meter) else {
+        return Ok(false);
+    };
+    let Some(symbols) = read(meter, symtab, count * SYMBOL)? else {
         return Ok(false);
     };
     let (symbols, _) = symbols.as_chunks::<{ SYMBOL as usize }>();
     Ok(symbols.iter().all(|symbol| {
-        let name = u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize;
-        names.get(name..).is_some_and(|rest| rest.contains(&0))
+        u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize <= last_nul
     }))
+}
+
+/// The highest NUL index in `names`, found once (one step); `None`
+/// when the span holds no NUL or the step is refused.
+fn last_nul(names: &[u8], meter: &mut p11scope_manifest::elf::ProofMeter) -> Option<usize> {
+    if !meter.spend_steps(1) {
+        return None;
+    }
+    names.iter().rposition(|byte| *byte == 0)
 }
 
 /// Display spelling for a held event fd: its readlink at this instant.

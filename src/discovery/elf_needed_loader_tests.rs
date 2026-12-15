@@ -46,3 +46,27 @@ fn elf_needed_unplain_loader_view_is_malformed() {
         assert_eq!(read(case), Err(ElfReadFailure::Malformed), "case {index}");
     }
 }
+
+/// Devin fix10 F2: a second `PT_DYNAMIC` (glibc keeps the last, this
+/// reader the first) is malformed, never names from the first array.
+#[test]
+fn elf_needed_second_dynamic_segment_is_malformed() {
+    let bytes = build_elf(&ElfSpec::exe(&[b"libprov.so.1"]));
+    let phoff = bytes.len() as u64;
+    let mut patched = bytes.clone();
+    // PT_LOAD at 64, PT_DYNAMIC at 120: append both plus a copy of
+    // the PT_DYNAMIC and point e_phoff there.
+    let mut phdr = bytes[64..176].to_vec();
+    phdr.extend_from_slice(&bytes[120..176]);
+    patched.extend_from_slice(&phdr);
+    patched[32..40].copy_from_slice(&phoff.to_le_bytes());
+    patched[56..58].copy_from_slice(&3u16.to_le_bytes());
+    assert_eq!(read(&patched), Err(ElfReadFailure::Malformed));
+    // The twin: the same relocated table with one PT_DYNAMIC names it.
+    let mut single = patched.clone();
+    single[56..58].copy_from_slice(&2u16.to_le_bytes());
+    assert_eq!(
+        read(&single).unwrap().needed,
+        vec![b"libprov.so.1".to_vec()]
+    );
+}

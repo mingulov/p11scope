@@ -872,3 +872,58 @@ fn agreement_requires_the_dynsym_count_to_match_the_table() {
 
 #[path = "elf_agreement_edge_tests.rs"]
 mod edge;
+
+/// A gcc shared object needing `libm.so.6`, and the same bytes with its
+/// first `PT_NOTE` header turned into a copy of its `PT_DYNAMIC`.
+fn object_and_second_dynamic() -> (Vec<u8>, Vec<u8>) {
+    let dir = std::env::temp_dir().join(format!("p11-agree-twodyn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (c, so) = (dir.join("twodyn.c"), dir.join("libtwodyn.so"));
+    std::fs::write(&c, "int exported(void){return 1;}\n").unwrap();
+    let built = std::process::Command::new("gcc")
+        .args(["-shared", "-fPIC", "-Wl,--no-as-needed", "-lm", "-o"])
+        .arg(&so)
+        .arg(&c)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let bytes = std::fs::read(&so).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let phoff = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+    let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+    let kind = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let headers = (0..phnum).map(|index| phoff + index * 56);
+    let dynamic = headers
+        .clone()
+        .find(|at| kind(*at) == elf::PT_DYNAMIC)
+        .unwrap();
+    let note = headers
+        .clone()
+        .find(|at| kind(*at) == elf::PT_NOTE)
+        .unwrap();
+    let mut patched = bytes.clone();
+    patched.copy_within(dynamic..dynamic + 56, note);
+    (bytes, patched)
+}
+
+/// Devin fix10 F2, per site: the prefix agreement and the contiguous
+/// `DT_NEEDED` loader view each doubt a second `PT_DYNAMIC` on their
+/// own (glibc keeps the last, these readers the first); the unpatched
+/// object agrees and names `libm.so.6`.
+#[test]
+fn a_second_dynamic_segment_doubts_the_prefix_and_needed_views() {
+    let (bytes, patched) = object_and_second_dynamic();
+    let agree = |data: &[u8]| ProofMeter::tallied(|m| exports_proof_within_prefix(data, m)).0;
+    assert!(agree(&bytes), "the twin agrees");
+    assert!(!agree(&patched), "a second PT_DYNAMIC doubts the agreement");
+    let needed = |data: &[u8]| {
+        let (object, _, _) = crate::elf_snapshot::classified_validated_object(data).unwrap();
+        crate::elf_needed::needed_libraries_loader_view(data, &object)
+    };
+    let names = needed(&bytes).unwrap().unwrap();
+    assert!(names.iter().any(|name| name == "libm.so.6"), "{names:?}");
+    assert!(
+        needed(&patched).is_err(),
+        "a second PT_DYNAMIC refuses the needed view"
+    );
+}

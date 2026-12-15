@@ -114,7 +114,7 @@ fn needed_libraries_from_bytes(data: &[u8], meter: &mut ProofMeter) -> Result<Ve
 /// `None` when no `PT_DYNAMIC` segment exists (the loader needs
 /// nothing). The same flood caps and refusal messages as the
 /// section walk.
-fn needed_libraries_loader_view(
+pub(crate) fn needed_libraries_loader_view(
     data: &[u8],
     object: &object::File<'_>,
 ) -> Result<Option<Vec<String>>, String> {
@@ -125,6 +125,7 @@ fn needed_libraries_loader_view(
             let endian = elf.endian();
             let mut loads = Vec::new();
             let mut dynamic_range = None;
+            let mut dynamics = 0;
             for header in elf.elf_program_headers() {
                 let (offset, filesz) = header.file_range(endian);
                 match header.p_type(endian) {
@@ -135,9 +136,10 @@ fn needed_libraries_loader_view(
                         memsz: header.p_memsz(endian).into(),
                         executable: header.p_flags(endian) & elf::PF_X != 0,
                     }),
-                    elf::PT_DYNAMIC if dynamic_range.is_none() => {
+                    elf::PT_DYNAMIC => {
+                        dynamics += 1;
                         let vaddr: u64 = header.p_vaddr(endian).into();
-                        dynamic_range = Some((offset, vaddr, filesz));
+                        dynamic_range.get_or_insert((offset, vaddr, filesz));
                     }
                     _ => {}
                 }
@@ -148,7 +150,7 @@ fn needed_libraries_loader_view(
             // The loader reads the array at `p_vaddr` through the
             // loads, never at `p_offset`: a segment whose address
             // does not land on its file range names a decoy array.
-            let loader = crate::loader_view::LoaderView::new(loads);
+            let loader = crate::loader_view::LoaderView::new(loads).dynamic_segments(dynamics);
             if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_off, dyn_filesz) {
                 return Err(
                     "the section and dynamic-segment views disagree; needed libraries are unproven"

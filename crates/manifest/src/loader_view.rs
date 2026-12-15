@@ -27,12 +27,17 @@ impl LoadSegment {
 }
 
 /// The loader's view of one file's `PT_LOAD` segments. Only a plain
-/// layout translates: no load's memory range wraps and no two loads'
-/// memory ranges overlap. Linkers never emit overlaps; the loader maps
-/// segments in program order without rejecting them, so under an
-/// overlap the bytes the loader reads are not the bytes at the earlier
-/// segment's `p_offset` — every translation doubts instead of modelling
-/// which mapping wins.
+/// layout translates: no load's memory range wraps, every load's
+/// address and offset agree modulo the page, no two loads'
+/// page-rounded memory ranges overlap (the loader maps whole pages, so
+/// two loads sharing a page are an overlap even when their exact
+/// ranges only touch), and the file has at most one `PT_DYNAMIC`
+/// (glibc keeps the last, other readers the first: see
+/// [`Self::dynamic_segments`]). Linkers never emit these shapes; the
+/// loader maps segments in program order without rejecting them, so
+/// under them the bytes the loader reads are not the bytes at a
+/// segment's `p_offset` — every translation doubts instead of
+/// modelling which mapping wins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoaderView {
     loads: Vec<LoadSegment>,
@@ -45,6 +50,17 @@ impl LoaderView {
         Self { loads, plain }
     }
 
+    /// The file's `PT_DYNAMIC` count: more than one makes the layout
+    /// not plain, so no reader picks a dynamic array the loader may not
+    /// use. Every view of a file with program headers states it.
+    #[must_use]
+    pub fn dynamic_segments(mut self, count: usize) -> Self {
+        if count > 1 {
+            self.plain = false;
+        }
+        self
+    }
+
     /// Whether the layout is plain (see [`LoaderView`]): every
     /// translation doubts otherwise, and a consumer that reads the
     /// mapping without translating (anchor ranges) doubts with it.
@@ -55,7 +71,23 @@ impl LoaderView {
     /// The view of a parsed object's `PT_LOAD` segments (`object`
     /// lists exactly those as its segments).
     pub(crate) fn of_object(object: &object::File<'_>) -> Self {
+        use object::read::elf::ProgramHeader as _;
         use object::{Object as _, ObjectSegment as _};
+        macro_rules! dynamics {
+            ($elf:expr) => {{
+                let elf = $elf;
+                let endian = elf.endian();
+                elf.elf_program_headers()
+                    .iter()
+                    .filter(|header| header.p_type(endian) == object::elf::PT_DYNAMIC)
+                    .count()
+            }};
+        }
+        let dynamics = match object {
+            object::File::Elf32(elf) => dynamics!(elf),
+            object::File::Elf64(elf) => dynamics!(elf),
+            _ => 0,
+        };
         Self::new(
             object
                 .segments()
@@ -71,6 +103,7 @@ impl LoaderView {
                 })
                 .collect(),
         )
+        .dynamic_segments(dynamics)
     }
 
     /// The load holding `[addr, addr + len)` (one byte when `len` is
@@ -115,9 +148,14 @@ impl LoaderView {
     }
 }
 
+/// The loader's mapping granule (x86-64 pages): each load is mapped
+/// from `floor(vaddr)` to `ceil(vaddr + max(filesz, memsz))`.
+const LOADER_PAGE: u64 = 4096;
+
 /// No load's memory range `[vaddr, vaddr + max(filesz, memsz))` or
-/// file range `[offset, offset + filesz)` overflows, and no two memory
-/// ranges overlap.
+/// file range `[offset, offset + filesz)` overflows, every load's
+/// `vaddr` and `offset` agree modulo the page, and no two page-rounded
+/// memory ranges overlap.
 fn plain_layout(loads: &[LoadSegment]) -> bool {
     let mut ranges = Vec::with_capacity(loads.len());
     for load in loads {
@@ -127,7 +165,13 @@ fn plain_layout(loads: &[LoadSegment]) -> bool {
         if load.offset.checked_add(load.filesz).is_none() {
             return false;
         }
-        ranges.push((load.vaddr, end));
+        if load.vaddr.wrapping_sub(load.offset) % LOADER_PAGE != 0 {
+            return false;
+        }
+        let Some(page_end) = end.checked_next_multiple_of(LOADER_PAGE) else {
+            return false;
+        };
+        ranges.push((load.vaddr - load.vaddr % LOADER_PAGE, page_end));
     }
     ranges.sort_unstable();
     ranges.windows(2).all(|pair| pair[1].0 >= pair[0].1)

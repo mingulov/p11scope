@@ -398,7 +398,10 @@ fn learn_prefilter_falls_through_past_wide_program_entries() {
             max_end.set(max_end.get().max(offset + bytes.len() as u64));
             file.read_at(bytes, offset)
         };
-        let outcome = super::elf_may_export_entry_points_with(&file, &mut reader).unwrap();
+        let (outcome, _) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+            super::elf_may_export_entry_points_with(&file, &mut reader, meter)
+        });
+        let outcome = outcome.unwrap();
         assert!(outcome, "doubt falls through to the full parse");
         if reads_phdrs {
             assert!(

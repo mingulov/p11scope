@@ -77,7 +77,9 @@ pub(crate) struct RangedLoad {
 }
 
 /// The one loader view over ranged loads (see
-/// [`crate::loader_view::LoaderView`]).
+/// [`crate::loader_view::LoaderView`]). A file with a second
+/// `PT_DYNAMIC` never yields a [`RangedElf`]: the fetch's
+/// dynamic-segment check counts them and refuses.
 pub(crate) fn loader_view(loads: &[RangedLoad]) -> crate::loader_view::LoaderView {
     crate::loader_view::LoaderView::new(
         loads
@@ -439,6 +441,7 @@ fn fetch_ranged_elf_inner(
     let mut loads = Vec::new();
     let mut dynamic_range = None;
     let mut dynamic_vaddr = None;
+    let mut dynamic_count = 0;
     let mut interp_ranges = Vec::new();
     for index in 0..phnum {
         let at = (index as usize).saturating_mul(phdr_size as usize);
@@ -451,12 +454,15 @@ fn fetch_ranged_elf_inner(
                 return Err("program entry extends past end of file".into());
             };
             loads.push(load);
-        } else if tag == elf::PT_DYNAMIC && dynamic_range.is_none() {
+        } else if tag == elf::PT_DYNAMIC {
+            dynamic_count += 1;
             let Some(load) = parse_load(entry, class64, w_size) else {
                 return Err("program entry extends past end of file".into());
             };
-            dynamic_range = Some((load.offset, load.filesz));
-            dynamic_vaddr = Some(load.vaddr);
+            if dynamic_range.is_none() {
+                dynamic_range = Some((load.offset, load.filesz));
+                dynamic_vaddr = Some(load.vaddr);
+            }
         } else if tag == elf::PT_INTERP {
             let Some(load) = parse_load(entry, class64, w_size) else {
                 return Err("program entry extends past end of file".into());
@@ -490,7 +496,9 @@ fn fetch_ranged_elf_inner(
     // different array than the fetched bytes. Refuse the fetch so
     // no ranged consumer can certify the decoy view.
     if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
-        && !loader_view(&loads).dynamic_segment_agrees(vaddr, offset, filesz)
+        && !loader_view(&loads)
+            .dynamic_segments(dynamic_count)
+            .dynamic_segment_agrees(vaddr, offset, filesz)
     {
         return Err(
             "the dynamic segment's loader address disagrees with its file range; scattered proof unproven"

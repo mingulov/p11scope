@@ -130,6 +130,24 @@ impl ProofMeter {
         true
     }
 
+    /// Charges bytes a caller outside this crate moved for the same
+    /// open (the fanotify pre-filter's bounded reads).
+    pub fn charge_bytes(&mut self, bytes: u64) {
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+
+    /// Spends `steps` at once before the work they pay for; when the
+    /// allowance cannot cover them nothing is spent, the meter is
+    /// exhausted, and the caller doubts.
+    pub fn spend_steps(&mut self, steps: u64) -> bool {
+        if steps > self.steps_left {
+            self.exhausted = true;
+            return false;
+        }
+        self.steps_left -= steps;
+        true
+    }
+
     /// A step spend was refused: the proof doubted on the exhausted
     /// account, which the gap reasons name as their own cause.
     pub fn exhausted(&self) -> bool {

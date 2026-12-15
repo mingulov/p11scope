@@ -110,6 +110,8 @@ struct Image {
     image: Vec<u8>,
     /// The longest single read the check asked for.
     largest: std::cell::Cell<usize>,
+    /// The last check's meter spend (bytes moved, steps walked).
+    spent: std::cell::Cell<p11scope_manifest::elf::ProofSpend>,
 }
 
 impl Image {
@@ -117,6 +119,7 @@ impl Image {
         Self {
             image: vec![0; len],
             largest: std::cell::Cell::new(0),
+            spent: std::cell::Cell::new(Default::default()),
         }
     }
 
@@ -158,7 +161,11 @@ impl Image {
             bytes[..len].copy_from_slice(&rest[..len]);
             Ok(len)
         };
-        super::names_confined(&file, &mut reader, &loader, tables, names).unwrap()
+        let (confined, spent) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+            super::names_confined(&file, &mut reader, meter, &loader, tables, names)
+        });
+        self.spent.set(spent);
+        confined.unwrap()
     }
 }
 
@@ -198,6 +205,10 @@ fn learn_prefilter_sysv_names_stay_inside_the_span() {
     };
     assert!(image(5, 0).confined(sysv(SYSV), NAMES), "healthy");
     assert!(
+        image(8, 0).confined(sysv(SYSV), NAMES),
+        "empty name at the last NUL"
+    );
+    assert!(
         !image(9, 0).confined(sysv(SYSV), NAMES),
         "last past the span"
     );
@@ -206,6 +217,9 @@ fn learn_prefilter_sysv_names_stay_inside_the_span() {
         !image(5, 3).confined(sysv(SYSV), NAMES),
         "chain index = nchain"
     );
+    let mut bucket = image(5, 0);
+    bucket.words(SYSV as usize + 8, &[3]);
+    assert!(!bucket.confined(sysv(SYSV), NAMES), "bucket index = nchain");
     let tables = super::SymbolTables {
         symtab: None,
         ..sysv(SYSV)
@@ -269,6 +283,13 @@ fn learn_prefilter_gnu_names_stay_inside_the_span() {
     let mut below = image([1, 2], &[1, 0, 1], &[0, 1, 5, 1]);
     below.words(GNU as usize, &[2, 3]);
     assert!(!below.confined(gnu(GNU), NAMES), "a bucket below symoffset");
+    // Any nonzero bucket below `symoffset`, not only the last one.
+    let mut mixed = image([2, 3], &[1, 0, 0], &[0, 1, 5, 1]);
+    mixed.words(GNU as usize, &[2, 3]);
+    assert!(!mixed.confined(gnu(GNU), NAMES), "a first bucket below");
+    let mut level = image([3, 3], &[1, 0, 0], &[0, 1, 5, 1]);
+    level.words(GNU as usize, &[2, 3]);
+    assert!(level.confined(gnu(GNU), NAMES), "both at symoffset");
     let empty = image([0, 0], &[], &[9]);
     assert!(
         empty.confined(gnu(GNU), NAMES),
@@ -304,12 +325,12 @@ fn learn_prefilter_bounds_the_symbol_walk() {
         image
     };
     assert!(
-        image(1, 1000).confined(tables, NAMES),
-        "a run inside the cap"
+        image(1, 1023).confined(tables, NAMES),
+        "the end bit on the cap's last word"
     );
     assert!(
-        !image(1, 1050).confined(tables, NAMES),
-        "a run past the cap"
+        !image(1, 1024).confined(tables, NAMES),
+        "the end bit one word past the cap"
     );
     let cap = 1usize << 17;
     assert!(
@@ -319,4 +340,205 @@ fn learn_prefilter_bounds_the_symbol_walk() {
     let past = image(cap as u32, cap - 1);
     assert!(!past.confined(tables, NAMES), "one symbol past the cap");
     assert!(past.largest.get() <= 24 << 17, "{}", past.largest.get());
+}
+
+/// The crafted worst case for the per-symbol check stays linear:
+/// 131072 symbols over a 1 MiB span whose only NUL is its last byte
+/// cost one step per table word, one per symbol and one for the span
+/// (exact spend, counted, not timed).
+#[test]
+fn learn_prefilter_name_check_is_linear_in_symbols() {
+    let nchain = 1u32 << 17;
+    let symtab = 0x10_0000u64;
+    let mut image = Image::new(symtab as usize + nchain as usize * 24);
+    image.words(SYSV as usize, &[1, nchain]);
+    let mut names = vec![b'a'; 1 << 20];
+    *names.last_mut().unwrap() = 0;
+    let tables = super::SymbolTables {
+        symtab: Some(symtab),
+        ..sysv(SYSV)
+    };
+    assert!(image.confined(tables, &names), "every name ends at the NUL");
+    let words = 1 + u64::from(nchain);
+    assert_eq!(
+        image.spent.get(),
+        p11scope_manifest::elf::ProofSpend {
+            bytes: 8 + words * 4 + u64::from(nchain) * 24,
+            steps: words + 1 + u64::from(nchain),
+            exhausted: false,
+        }
+    );
+}
+
+/// Every spend site refuses on the open's shared account before the
+/// work it pays for: GNU buckets, the chain word, the symbols and the
+/// span scan, sized so each crosses the 1 << 20 allowance in turn
+/// after a full SysV table. The exact bytes read show where each
+/// stopped; the twin spending exactly the allowance stays confined.
+#[test]
+fn learn_prefilter_doubts_on_a_refused_step() {
+    const ALLOWANCE: u64 = 1 << 20;
+    let (gnu_at, symtab) = (0x40_0000usize, 0x60_0000u64);
+    // SysV: nbucket + nchain = 786432 words, nchain 4, all zero.
+    let sysv_words = 786_432u64;
+    let image = |gnu_buckets: u64| {
+        let mut image = Image::new(symtab as usize + 4 * 24);
+        image.words(SYSV as usize, &[(sysv_words - 4) as u32, 4]);
+        image.words(gnu_at, &[gnu_buckets as u32, 1, 1, 6, 0, 0, 1]);
+        let chain = gnu_at + 24 + gnu_buckets as usize * 4;
+        image.words(chain, &[1]);
+        image
+    };
+    let tables = super::SymbolTables {
+        symtab: Some(symtab),
+        sysv_hash: Some(SYSV),
+        gnu_hash: Some(gnu_at as u64),
+    };
+    // Steps: SysV words + GNU buckets + 1 chain + 1 span + 4 symbols.
+    let exact = ALLOWANCE - sysv_words - 6;
+    // Bytes: both headers and the SysV table, then GNU buckets, the
+    // chain word and the four symbols, as far as each case gets.
+    let base = 8 + sysv_words * 4 + 16;
+    let fits = image(exact);
+    assert!(fits.confined(tables, NAMES), "exactly the allowance");
+    assert_eq!(
+        fits.spent.get(),
+        p11scope_manifest::elf::ProofSpend {
+            bytes: base + exact * 4 + 4 + 4 * 24,
+            steps: ALLOWANCE,
+            exhausted: false,
+        }
+    );
+    for (extra, site, bucket_bytes, chain_bytes) in [
+        (1, "span scan", true, 4),
+        (2, "symbols", true, 4),
+        (6, "chain word", true, 0),
+        (7, "GNU buckets", false, 0),
+    ] {
+        let buckets = exact + extra;
+        let refused = image(buckets);
+        assert!(!refused.confined(tables, NAMES), "{site} refused");
+        let bytes = base + if bucket_bytes { buckets * 4 } else { 0 } + chain_bytes;
+        assert_eq!(
+            (refused.spent.get().bytes, refused.spent.get().exhausted),
+            (bytes, true),
+            "{site} stops before its work"
+        );
+    }
+}
+
+/// The certain negatives before any table: a core file, and a
+/// dynamic object with no `PT_DYNAMIC`, each charge exactly the
+/// header bytes they read; their twins doubt.
+#[test]
+fn learn_prefilter_header_negatives_and_twins() {
+    let dir = tempfile::tempdir().unwrap();
+    let elf = |e_type: u16, phdr: Option<u32>| {
+        let mut bytes = vec![0u8; 64];
+        bytes[0..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1]);
+        bytes[0x10..0x12].copy_from_slice(&e_type.to_le_bytes());
+        if let Some(kind) = phdr {
+            bytes[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
+            bytes[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
+            bytes[0x38..0x3a].copy_from_slice(&1u16.to_le_bytes());
+            let mut entry = [0u8; 56];
+            entry[0..4].copy_from_slice(&kind.to_le_bytes());
+            // No load maps the dynamic array: doubt (twin of PT_LOAD).
+            entry[0x08..0x10].copy_from_slice(&0x1000u64.to_le_bytes());
+            entry[0x20..0x28].copy_from_slice(&16u64.to_le_bytes());
+            bytes.extend_from_slice(&entry);
+        }
+        let path = dir.path().join(format!("hdr-{e_type}-{phdr:?}"));
+        std::fs::write(&path, &bytes).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let (verdict, spent) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+            super::elf_may_export_entry_points_metered(&file, meter)
+        });
+        (verdict.unwrap(), spent.bytes)
+    };
+    assert_eq!(elf(4, None), (false, 64), "a core file");
+    assert_eq!(elf(3, None), (true, 64), "no program headers doubts");
+    assert_eq!(elf(3, Some(1)), (false, 120), "no PT_DYNAMIC");
+    assert_eq!(elf(3, Some(2)), (true, 120), "an unreadable PT_DYNAMIC");
+}
+
+/// Devin fix10 F1/F2: the loader maps whole pages and glibc keeps the
+/// last `PT_DYNAMIC`, so a real object with a second `PT_DYNAMIC`, or
+/// with an extra load whose exact range only touches the first load's
+/// end but shares its page, doubts; the unpatched object, and the same
+/// extra load on its own page, stay certain negatives. The live loader
+/// accepts a second `PT_DYNAMIC` (a provider so patched resolves).
+#[test]
+fn learn_prefilter_doubts_a_second_dynamic_or_a_shared_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let verdict = |bytes: &[u8], name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        super::elf_may_export_entry_points(&std::fs::File::open(&path).unwrap()).unwrap()
+    };
+    let u64at = |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let headers = |bytes: &[u8]| {
+        let phoff = u64at(bytes, 32) as usize;
+        let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+        (0..phnum).map(move |index| phoff + index * 56)
+    };
+    let kind = |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    // The first PT_NOTE header becomes the patched one (losing
+    // PT_GNU_STACK would ask the loader for an executable stack).
+    let spare = |bytes: &[u8]| {
+        headers(bytes)
+            .find(|at| kind(bytes, *at) == 4)
+            .expect("a PT_NOTE header")
+    };
+    let second_dynamic = |bytes: &[u8]| {
+        let mut bytes = bytes.to_vec();
+        let dynamic = headers(&bytes).find(|at| kind(&bytes, *at) == 2).unwrap();
+        let at = spare(&bytes);
+        bytes.copy_within(dynamic..dynamic + 56, at);
+        bytes
+    };
+    let extra_load = |bytes: &[u8], lift: u64| {
+        let mut bytes = bytes.to_vec();
+        let first = headers(&bytes).find(|at| kind(&bytes, *at) == 1).unwrap();
+        let end = u64at(&bytes, first + 16) + u64at(&bytes, first + 32);
+        assert_ne!(end % 4096, 0, "the first load ends inside a page");
+        let at = spare(&bytes);
+        let mut entry = [0u8; 56];
+        entry[0..4].copy_from_slice(&1u32.to_le_bytes());
+        entry[4..8].copy_from_slice(&4u32.to_le_bytes());
+        entry[0x08..0x10].copy_from_slice(&end.to_le_bytes());
+        entry[0x10..0x18].copy_from_slice(&(end + lift).to_le_bytes());
+        entry[0x18..0x20].copy_from_slice(&(end + lift).to_le_bytes());
+        entry[0x20..0x28].copy_from_slice(&16u64.to_le_bytes());
+        entry[0x28..0x30].copy_from_slice(&16u64.to_le_bytes());
+        entry[0x30..0x38].copy_from_slice(&4096u64.to_le_bytes());
+        bytes[at..at + 56].copy_from_slice(&entry);
+        bytes
+    };
+    let plain = shared_object(dir.path(), "pageplain", "int unrelated(void){return 1;}\n");
+    let provider = shared_object(
+        dir.path(),
+        "pageprovider",
+        "unsigned long C_GetFunctionList(void **out){ (void)out; return 5; }\n",
+    );
+    assert!(!verdict(&plain, "plain.so"), "the twin: a certain negative");
+    assert!(
+        verdict(&second_dynamic(&plain), "plain-2dyn.so"),
+        "a second PT_DYNAMIC doubts"
+    );
+    let twin = second_dynamic(&provider);
+    let path = dir.path().join("provider-2dyn.so");
+    std::fs::write(&path, &twin).unwrap();
+    assert!(
+        loader_resolves(&path),
+        "the loader accepts a second PT_DYNAMIC"
+    );
+    assert!(
+        verdict(&extra_load(&plain, 0), "plain-touch.so"),
+        "exact ranges touch, pages overlap: doubt"
+    );
+    assert!(
+        !verdict(&extra_load(&plain, 0x100_0000), "plain-ownpage.so"),
+        "the same load on its own page stays a certain negative"
+    );
 }

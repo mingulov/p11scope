@@ -70,27 +70,27 @@ fn any_overlap_or_wrap_doubts_every_translation() {
         // A later file-backed load over the middle of the first.
         vec![
             load(0x1000, 0x0, 0x800, 0x800, true),
-            load(0x1400, 0x4000, 0x100, 0x100, false),
+            load(0x1400, 0x4400, 0x100, 0x100, false),
         ],
         // A later load's zero fill over the first's file bytes.
         vec![
             load(0x1000, 0x0, 0x800, 0x800, true),
-            load(0x1400, 0x4000, 0, 0x100, false),
+            load(0x1400, 0x4400, 0, 0x100, false),
         ],
         // An earlier load's zero fill under a later load.
         vec![
             load(0x1000, 0x0, 0x100, 0x2000, true),
-            load(0x1800, 0x4000, 0x100, 0x100, false),
+            load(0x1800, 0x4800, 0x100, 0x100, false),
         ],
         // A load whose memory range wraps.
         vec![
             load(0x1000, 0x0, 0x800, 0x800, true),
-            load(u64::MAX - 0x10, 0x4000, 0x8, 0x100, false),
+            load(u64::MAX - 0x10, 0x4fef, 0x8, 0x100, false),
         ],
         // A load whose file range wraps (DS F5).
         vec![
             load(0x1000, 0x0, 0x800, 0x800, true),
-            load(0x4000, u64::MAX - 0x10, 0x100, 0x100, false),
+            load(0x4fef, u64::MAX - 0x10, 0x100, 0x100, false),
         ],
     ] {
         let view = LoaderView::new(loads.clone());
@@ -105,4 +105,45 @@ fn any_overlap_or_wrap_doubts_every_translation() {
         load(0x2000, 0x1000, 0x100, 0x100, false),
     ]);
     assert_eq!(touching.file_offset(0x2000, 0x100), Some(0x1000));
+}
+
+/// Devin fix10 F1/F2: the loader maps whole pages, so two loads that
+/// share a page overlap even when their exact ranges only touch; a
+/// load whose address and offset disagree modulo the page maps other
+/// bytes than `p_offset` names; and a second `PT_DYNAMIC` (glibc keeps
+/// the last, readers the first) doubts. Each twin translates.
+#[test]
+fn shared_pages_skewed_offsets_and_a_second_dynamic_doubt() {
+    let touching = |second: u64| {
+        LoaderView::new(vec![
+            load(0x1000, 0x0, 0x800, 0x800, true),
+            load(second, second - 0x1000, 0x10, 0x10, false),
+        ])
+    };
+    assert!(
+        !touching(0x1800).is_plain(),
+        "same page, exact ranges touch"
+    );
+    assert!(!touching(0x1ff0).is_plain(), "same last page");
+    assert!(touching(0x2000).is_plain(), "the next page");
+    assert_eq!(touching(0x2000).file_offset(0x1010, 0x10), Some(0x10));
+    let skewed = |offset: u64| LoaderView::new(vec![load(0x1000, offset, 0x800, 0x800, true)]);
+    assert!(
+        !skewed(0x10).is_plain(),
+        "vaddr and offset disagree mod page"
+    );
+    assert!(skewed(0x3000).is_plain(), "congruent offsets translate");
+    let wraps = LoaderView::new(vec![load(
+        u64::MAX - 0x1ff,
+        u64::MAX - 0x1ff,
+        0x100,
+        0x100,
+        false,
+    )]);
+    assert!(!wraps.is_plain(), "the page-rounded end wraps");
+    for (count, plain) in [(0, true), (1, true), (2, false), (3, false)] {
+        let view = two_loads().dynamic_segments(count);
+        assert_eq!(view.is_plain(), plain, "{count} PT_DYNAMIC");
+        assert_eq!(view.file_offset(0x1010, 0x10).is_some(), plain, "{count}");
+    }
 }

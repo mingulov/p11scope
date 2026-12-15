@@ -461,6 +461,7 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     let mut dynamic_range = None;
     let mut dynamic_vaddr = None;
     let mut has_dynamic_segment = false;
+    let mut dynamic_count = 0;
     for index in 0..phnum {
         let at = phoff as usize + index * phdr;
         let tag = data
@@ -487,6 +488,7 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
             });
         } else if tag == elf::PT_DYNAMIC {
             has_dynamic_segment = true;
+            dynamic_count += 1;
             if dynamic_range.is_none() {
                 let (Some(offset), Some(vaddr), Some(filesz)) = (
                     phdr_field(at, o_p_offset),
@@ -505,7 +507,7 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     // whose address does not land exactly on its file range inside
     // one load names a different array than the bytes sliced here:
     // doubt as a sectionless dynamic file (miss unproven).
-    let loader = LoaderView::new(loads);
+    let loader = LoaderView::new(loads).dynamic_segments(dynamic_count);
     if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
         && !loader.dynamic_segment_agrees(vaddr, offset, filesz)
     {

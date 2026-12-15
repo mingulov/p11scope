@@ -1098,6 +1098,7 @@ pub(crate) fn read_elf_needed(
     let phdrs = reader.read_at(phoff, usize::from(phnum) * phentsize)?;
     let mut loads = Vec::new();
     let mut dynamic: Option<(u64, u64, u64)> = None;
+    let mut dynamics = 0;
     for index in 0..usize::from(phnum) {
         let base = index * phentsize;
         let p_type = le_u32(&phdrs[base..base + 4]);
@@ -1114,8 +1115,9 @@ pub(crate) fn read_elf_needed(
                 memsz: word(20, 40),
                 executable: false,
             });
-        } else if p_type == 2 && dynamic.is_none() {
-            dynamic = Some((p_offset, p_vaddr, p_filesz));
+        } else if p_type == 2 {
+            dynamics += 1;
+            dynamic.get_or_insert((p_offset, p_vaddr, p_filesz));
         }
     }
     let Some((dyn_off, dyn_vaddr, dyn_filesz)) = dynamic else {
@@ -1132,7 +1134,7 @@ pub(crate) fn read_elf_needed(
     // Loader memory translates through the one loader view: a dynamic
     // array the loader does not read at `p_offset`, or an overlapping or
     // wrapping layout, is malformed here (never a wrong answer).
-    let loader = p11scope_manifest::elf::LoaderView::new(loads);
+    let loader = p11scope_manifest::elf::LoaderView::new(loads).dynamic_segments(dynamics);
     if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_off, dyn_filesz) {
         return Err(ElfReadFailure::Malformed);
     }

@@ -2374,64 +2374,201 @@ mod tests {
     /// architectures (privacy allowlist v1) — registers 0..=5 common,
     /// arg 6 register on aarch64 / stack on SysV — arg 7 is read only
     /// by the dedicated `arg7_register_value` retention helper, and
-    /// arguments 8+ refuse (no range arm). A mutant widening any of
-    /// these fails here.
+    /// arguments 8+ refuse (no range arm). Each body is pinned
+    /// separately with its exact ordered case table, so a mutation
+    /// in either body alone (wrong register for a case, arg 6 moved
+    /// between register and stack) fails here even when the other
+    /// body still supplies every substring.
     #[test]
     fn bpf_arg_mapping_matches_allowlist_cases() {
         extern crate std;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(root.join("../ebpf/src/main.rs"))
             .expect("read BPF main source");
-        let start = source.find("fn arg_u64(").expect("arg_u64 present");
-        let end = source[start..]
+        let sysv_header =
+            "#[cfg(not(bpf_target_arch = \"aarch64\"))]\n#[inline(always)]\nfn arg_u64";
+        let arm_header =
+            "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn arg_u64";
+        let sysv_start = source.find(sysv_header).expect("SysV arg_u64 present");
+        let arm_start = source.find(arm_header).expect("aarch64 arg_u64 present");
+        assert!(
+            sysv_start < arm_start,
+            "the SysV arg_u64 body precedes the aarch64 body"
+        );
+        let helper_start = source[arm_start..]
             .find("fn arg7_register_value")
             .expect("arg7 helper follows arg_u64")
-            + start;
-        let region = &source[start..end];
-        for case in [
-            "0 => ctx.arg::<u64>(0).ok_or(())",
-            "1 => ctx.arg::<u64>(1).ok_or(())",
-            "2 => ctx.arg::<u64>(2).ok_or(())",
-            "3 => ctx.arg::<u64>(3).ok_or(())",
-            "4 => ctx.arg::<u64>(4).ok_or(())",
-            "5 => ctx.arg::<u64>(5).ok_or(())",
-        ] {
-            assert!(
-                region.contains(case),
-                "register case must stay explicit in arg_u64: {case}"
-            );
-        }
-        assert!(
-            source.contains("#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn arg_u64"),
-            "the aarch64 arg_u64 body must stay a whole-function cfg split"
+            + arm_start;
+        let sysv_body = &source[sysv_start..arm_start];
+        let arm_body = &source[arm_start..helper_start];
+        // Exact ordered case table per body: every case present, in
+        // order, with the case label bound to its own register.
+        let assert_ordered = |body: &str, cases: &[&str], arch: &str| {
+            let mut pos = 0;
+            for case in cases {
+                let at = body[pos..]
+                    .find(case)
+                    .unwrap_or_else(|| panic!("{arch} arg_u64 must keep case in order: {case}"))
+                    + pos;
+                pos = at + case.len();
+            }
+        };
+        assert_ordered(
+            sysv_body,
+            &[
+                "0 => ctx.arg::<u64>(0).ok_or(())",
+                "1 => ctx.arg::<u64>(1).ok_or(())",
+                "2 => ctx.arg::<u64>(2).ok_or(())",
+                "3 => ctx.arg::<u64>(3).ok_or(())",
+                "4 => ctx.arg::<u64>(4).ok_or(())",
+                "5 => ctx.arg::<u64>(5).ok_or(())",
+                "6 => {",
+            ],
+            "SysV",
         );
         assert!(
-            source.contains(
-                "#[cfg(not(bpf_target_arch = \"aarch64\"))]\n#[inline(always)]\nfn arg_u64"
-            ),
-            "the SysV arg_u64 body must stay a whole-function cfg split"
-        );
-        assert!(
-            region.contains("6 => ctx.arg::<u64>(6).ok_or(())"),
-            "aarch64 arg 6 must be the x6 register case"
-        );
-        assert!(
-            region.contains("target_stack_arg_address(rsp, index, layout)"),
+            sysv_body.contains("target_stack_arg_address(rsp, index, layout)"),
             "SysV arg 6 must stay the stack case"
         );
         assert!(
-            !region.contains("ctx.arg::<u64>(7)"),
-            "arg 7 must not become an arg_u64 case (allowlist 0..=6)"
+            !sysv_body.contains("6 => ctx.arg::<u64>(6)"),
+            "SysV arg 6 must not become a register case"
+        );
+        assert_ordered(
+            arm_body,
+            &[
+                "0 => ctx.arg::<u64>(0).ok_or(())",
+                "1 => ctx.arg::<u64>(1).ok_or(())",
+                "2 => ctx.arg::<u64>(2).ok_or(())",
+                "3 => ctx.arg::<u64>(3).ok_or(())",
+                "4 => ctx.arg::<u64>(4).ok_or(())",
+                "5 => ctx.arg::<u64>(5).ok_or(())",
+                "6 => ctx.arg::<u64>(6).ok_or(())",
+            ],
+            "aarch64",
         );
         assert!(
-            !region.contains("8..="),
-            "arg 8+ must refuse in arg_u64 (no modeled descriptor)"
+            !arm_body.contains("target_stack_arg_address"),
+            "aarch64 arg 6 must stay the x6 register case, not the SysV stack case"
         );
-        let helper = &source[end..];
+        for (body, arch) in [(sysv_body, "SysV"), (arm_body, "aarch64")] {
+            assert!(
+                !body.contains("ctx.arg::<u64>(7)"),
+                "{arch} arg 7 must not become an arg_u64 case (allowlist 0..=6)"
+            );
+            assert!(
+                !body.contains("8..="),
+                "{arch} arg 8+ must refuse in arg_u64 (no modeled descriptor)"
+            );
+        }
+        let helper = &source[helper_start..];
         let helper_end = helper.find("\n}\n").expect("helper body ends") + 3;
         assert!(
             helper[..helper_end].contains("ctx.arg::<u64>(7)"),
             "the retention-only helper must read x7"
+        );
+    }
+
+    /// Structural pin for the BPF crate's per-architecture layout
+    /// selectors and arg-7 retention helper, plus the shared KEM
+    /// adapter's aarch64 register cell (the BPF bin and the cfg'd
+    /// adapter arms have no default host gate, so these bodies are
+    /// pinned at their source seams in the default suite): aarch64
+    /// `probe_layout`/`ret_probe_layout` return `Some(Lp64)` with no
+    /// selector read, the SysV bodies read `cs`, `result_arg7_value`
+    /// guards on the descriptor predicate before delegating to the
+    /// x7 helper, and the KEM aarch64 arm retains the register value
+    /// with the predicate guard and no target read. A mutant in any
+    /// one body fails here.
+    #[test]
+    fn bpf_layout_and_arg7_helpers_pinned_per_arch() {
+        extern crate std;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(root.join("../ebpf/src/main.rs"))
+            .expect("read BPF main source");
+        let arm_layout = "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn probe_layout";
+        let sysv_layout =
+            "#[cfg(not(bpf_target_arch = \"aarch64\"))]\n#[inline(always)]\nfn probe_layout";
+        let arm_at = source.find(arm_layout).expect("aarch64 probe_layout present");
+        let sysv_at = source.find(sysv_layout).expect("SysV probe_layout present");
+        let arm_body = &source[arm_at..sysv_at];
+        assert!(
+            arm_body.contains("Some(LinuxLayout::Lp64)"),
+            "aarch64 probe_layout must return Some(Lp64)"
+        );
+        assert!(
+            !arm_body.contains("target_layout_from_cs"),
+            "aarch64 probe_layout must not read a selector"
+        );
+        let sysv_end = source[sysv_at..]
+            .find("#[cfg(bpf_target_arch = \"aarch64\")]")
+            .expect("ret_probe_layout follows probe_layout")
+            + sysv_at;
+        let sysv_body = &source[sysv_at..sysv_end];
+        assert!(
+            sysv_body.contains("target_layout_from_cs(unsafe { (*ctx.regs).cs as u64 })"),
+            "SysV probe_layout must keep the cs selector read"
+        );
+        // result_arg7_value: predicate guard, then the x7 helper; no
+        // direct register or stack read of its own.
+        let helper_at = source
+            .find("fn result_arg7_value(")
+            .expect("result_arg7_value present");
+        let helper_slice = &source[helper_at..];
+        let helper_end = helper_slice.find("\n}\n").expect("helper body ends") + 3;
+        let helper = &helper_slice[..helper_end];
+        assert!(
+            helper.contains("descriptor_takes_arg7_result(row)"),
+            "result_arg7_value must keep the descriptor predicate guard"
+        );
+        assert!(
+            helper.contains("return None"),
+            "result_arg7_value must refuse a descriptor that takes no arg 7"
+        );
+        assert!(
+            helper.contains("arg7_register_value(ctx)"),
+            "result_arg7_value must delegate to the x7 register helper"
+        );
+        assert!(
+            !helper.contains("ctx.arg"),
+            "result_arg7_value must not read a register directly"
+        );
+        assert!(
+            !helper.contains("read_word") && !helper.contains("object_result_arg7_address"),
+            "result_arg7_value must not read a stack cell"
+        );
+        // The shared KEM adapter's aarch64 register cell: predicate
+        // guard on `Some`, `Err(())` on `None`, and no target read in
+        // the arm (the SysV twin below it owns the stack read).
+        let flow = std::fs::read_to_string(root.join("src/object_flow.rs"))
+            .expect("read shared object_flow source");
+        let cell_at = flow
+            .find("#[cfg(bpf_target_arch = \"aarch64\")]\n    let cell = match _arg7_register")
+            .expect("KEM aarch64 register cell present");
+        let cell_end = flow[cell_at..]
+            .find("#[cfg(not(bpf_target_arch = \"aarch64\"))]")
+            .expect("SysV KEM cell follows the aarch64 arm")
+            + cell_at;
+        let cell = &flow[cell_at..cell_end];
+        assert!(
+            cell.contains("descriptor_takes_arg7_result(row)"),
+            "KEM aarch64 arm must keep the descriptor predicate guard"
+        );
+        assert!(
+            cell.contains("return false"),
+            "KEM aarch64 arm must refuse a descriptor that takes no arg 7"
+        );
+        assert!(
+            cell.contains("Ok(value)"),
+            "KEM aarch64 arm must retain the register value"
+        );
+        assert!(
+            cell.contains("None => Err(())"),
+            "KEM aarch64 arm must refuse a missing register value"
+        );
+        assert!(
+            !cell.contains("read_word"),
+            "KEM aarch64 arm must perform no target read"
         );
     }
 

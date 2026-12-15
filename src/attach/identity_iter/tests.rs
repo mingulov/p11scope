@@ -4885,6 +4885,66 @@ fn probe_child_uses_prefork_granule() {
         !child_region[..child_end].contains("page_granule()"),
         "forked child must not call page_granule() (OnceLock/sysconf)"
     );
+    // The child must actually USE the pre-fork local as its mapping
+    // length: replacing it with a literal granule (4096) would leave
+    // the checks above green while breaking 16 KiB/64 KiB kernels.
+    let child = &child_region[..child_end];
+    let mmap_at = child.find("libc::mmap(").expect("child mmap present");
+    let mmap_args = &child[mmap_at..mmap_at + 400];
+    assert!(
+        mmap_args.contains("granule,") || mmap_args.contains("granule\n"),
+        "child mmap must use the pre-fork granule local, got: {mmap_args:.200}"
+    );
+    assert!(
+        !mmap_args.contains("4096"),
+        "child mmap length must not be a literal granule"
+    );
+}
+
+/// Page-granule calibration sites pin: the instance calibrate, the
+/// prearm witness calibration, and the unbound-exe probe tail each
+/// derive their one-page mapping length from the running kernel's
+/// granule (`page_granule()` or the same sysconf rule), never a
+/// literal 4096 mapping length. On a 4 KiB host a literal mutant is
+/// observationally equivalent, so the sites are pinned at their
+/// source seam in the default suite.
+#[test]
+fn calibration_sites_use_kernel_granule_not_literal() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let checks: [(&str, &str, &str); 3] = [
+        (
+            "src/attach/instance.rs",
+            "let granule = crate::attach::identity_iter::page_granule();",
+            "granule as usize",
+        ),
+        (
+            "src/attach/prearm_witness.rs",
+            "let granule = crate::attach::identity_iter::page_granule();",
+            "granule as usize",
+        ),
+        (
+            "src/discovery/unbound_exe.rs",
+            "let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })",
+            "page,",
+        ),
+    ];
+    for (file, derivation, use_site) in checks {
+        let source =
+            std::fs::read_to_string(root.join(file)).expect("read calibration source");
+        let at = source
+            .find(derivation)
+            .unwrap_or_else(|| panic!("{file} must derive its granule from the kernel"));
+        let region = &source[at..(at + 1600).min(source.len())];
+        assert!(
+            region.contains(use_site),
+            "{file} calibration mapping must use the derived granule"
+        );
+        assert!(
+            !region.contains("libc::mmap(\n                std::ptr::null_mut(),\n                4096")
+                && !region.contains("libc::mmap(\n            std::ptr::null_mut(),\n            4096"),
+            "{file} calibration mapping must not use a literal 4096 length"
+        );
+    }
 }
 
 /// The anchor program enforces full VMA containment in the arena, not

@@ -3570,6 +3570,7 @@ mod tests {
     // configurations (the P0 cell runs this selector plus the
     // finite controls, never the FULL positives).
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
     fn kem_build_flavor_precedes_acquisition() {
         let p0 = cfg!(feature = "stub-object-attributes");
         assert_eq!(KEM_CAPTURE_WIRED, !p0, "flavor constant matches the build");
@@ -3636,6 +3637,7 @@ mod tests {
     // phase never reach the result reader. No read precedes any
     // refusal.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
     fn kem_return_duplicate_stale_and_custody_zero_reads() {
         use crate::object_capture::handle_status as hst;
         let row = kem_row(true);

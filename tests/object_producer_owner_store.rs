@@ -1396,7 +1396,11 @@ fn object_kem_native_entry_to_emission_connected() {
             // this leg is the healthy retention there.
             loud: !cfg!(target_arch = "aarch64"),
             row_function: 92,
-            retained: if cfg!(target_arch = "aarch64") { 0x7000 } else { 0 },
+            retained: if cfg!(target_arch = "aarch64") {
+                0x7000
+            } else {
+                0
+            },
             return_reads: if cfg!(target_arch = "aarch64") { 1 } else { 0 },
             return_status: if cfg!(target_arch = "aarch64") {
                 hst::VALUE

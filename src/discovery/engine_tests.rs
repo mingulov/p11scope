@@ -23149,10 +23149,10 @@ fn owned_tree_watch_repeat_after_file_overwrite_rereads_the_file() {
         "usr/lib/aarch64-linux-gnu/libc.so.6",
         "usr/lib64/libc.so.6",
     ]
-        .into_iter()
-        .map(|relative| std::path::PathBuf::from("/").join(relative))
-        .find(|candidate| candidate.is_file())
-        .expect("a system libc to copy");
+    .into_iter()
+    .map(|relative| std::path::PathBuf::from("/").join(relative))
+    .find(|candidate| candidate.is_file())
+    .expect("a system libc to copy");
     let loader = [
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
         "lib/ld-linux-aarch64.so.1",
@@ -24334,10 +24334,10 @@ fn owned_tree_watch_repeat_after_file_replace_by_rename_misses() {
         "usr/lib/aarch64-linux-gnu/libc.so.6",
         "usr/lib64/libc.so.6",
     ]
-        .into_iter()
-        .map(|relative| std::path::PathBuf::from("/").join(relative))
-        .find(|candidate| candidate.is_file())
-        .expect("a system libc to copy");
+    .into_iter()
+    .map(|relative| std::path::PathBuf::from("/").join(relative))
+    .find(|candidate| candidate.is_file())
+    .expect("a system libc to copy");
     let loader = [
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
         "lib/ld-linux-aarch64.so.1",

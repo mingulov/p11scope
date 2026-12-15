@@ -101,7 +101,6 @@ impl Engine {
         let hook = (hook_ts_ns != 0).then_some(hook_ts_ns);
         self.request_refresh_with(pid, now_ns, true, Some(owner), hook)
     }
-
     pub(super) fn request_refresh_with(
         &mut self,
         pid: u32,
@@ -276,15 +275,12 @@ impl Engine {
         self.collected_finish_actions.is_none()
             && self.waiter_proof(pid, owner, record_hook_ts_ns).is_live()
     }
-
     pub(super) fn clear_refresh_for_view(&mut self, view: ProcessViewId, pid: u32) {
         self.refresh_queue.clear_for_view(view, pid);
     }
-
     pub(super) fn refresh_request_snapshot(&self) -> BTreeMap<u32, u64> {
         self.refresh_queue.snapshot()
     }
-
     pub(super) fn complete_refresh_requests(
         &mut self,
         serviced: &BTreeMap<u32, u64>,
@@ -481,6 +477,12 @@ impl Engine {
         closure: &mut PauseClosure,
         tick_now: &mut TickClock<'_>,
     ) -> Result<bool> {
+        if self.module_only_active() {
+            // Module-only runs no scope walk and admits no newcomers by
+            // enumeration; discovery records are drained and dropped by
+            // the batch gate, and this tick is their second line.
+            return Ok(false);
+        }
         #[cfg(feature = "h6-reexec-diagnostic")]
         let diagnostic_span = session.reexec_diagnostic().filter(|d| d.active()).map(|d| {
             d.begin(
@@ -1116,7 +1118,6 @@ impl Engine {
         new_views.extend(admitted_views);
         failed_refresh_pids.extend(failed_admission_pids);
         skipped.extend(admission_skips);
-
         for (view, _, _) in new_views.iter() {
             if !view.still_the_same() {
                 skipped.push(Skipped {
@@ -1310,7 +1311,6 @@ impl Engine {
         );
         let mut reusable_first =
             (reuse_enabled && first_direct && !first_latch_changed).then_some(candidate);
-
         for context_id in &admission.missing_contexts {
             let Some(context) = self.loader_registry.context(*context_id) else {
                 continue;

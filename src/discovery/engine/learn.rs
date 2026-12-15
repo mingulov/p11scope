@@ -13,23 +13,19 @@ impl Engine {
     pub(crate) fn learned_staged_files(&self) -> u64 {
         self.learned_staged_files
     }
-
     /// Learning loss: queue overflows, lost tails, drain deaths.
     pub(crate) fn learned_event_loss(&self) -> u64 {
         self.learned_event_loss
     }
-
     /// Learned candidates refused by the per-capture file cap.
     pub(crate) fn learned_cap_skipped(&self) -> u64 {
         self.learned_cap_skipped
     }
-
     /// Settled proofs that stayed unproven (informational: the
     /// fixed-name gap row carries the verdict, never this count).
     pub(crate) fn learned_proof_gaps(&self) -> u64 {
         self.learned_proof_gaps
     }
-
     /// Reserved-owner aliases refused past the 32-entry alias budget.
     /// Test-only: the harvest path names refusals on the diagnostics
     /// channel in product.
@@ -37,13 +33,11 @@ impl Engine {
     pub(crate) fn run_learned_alias_refused(&self) -> u64 {
         self.run_learned_alias_refused
     }
-
     /// Consume the learned-staging (or owned incomplete-rescan)
     /// expedited-frame hint (scheduling only, never admission authority).
     pub(crate) fn take_learned_frame(&mut self) -> bool {
         std::mem::take(&mut self.learned_frame_owed)
     }
-
     /// Arms kernel file-open learning for system scope: the fanotify
     /// drain proves opened files on held bytes and hands providers to
     /// [`Self::service_learned_files`]. Other scopes never arm (a pid or
@@ -51,6 +45,12 @@ impl Engine {
     /// unavailable drain is a `-v` line, never a fatal: the capture
     /// keeps today's gaps.
     pub(crate) fn start_file_learning(&mut self) {
+        if self.module_only_active() {
+            // Module-only stages nothing by file-open learning: the
+            // listed inodes are already pinned, and staging an unlisted
+            // file would silently widen the observed set.
+            return;
+        }
         if !matches!(self.scope, Scope::System) {
             return;
         }
@@ -1349,8 +1349,10 @@ impl Engine {
             );
         }
     }
-
     pub(super) fn service_learned_files_inner(&mut self, pin_budget: usize) {
+        if self.module_only_active() {
+            return;
+        }
         const TALLY_PIDS_PER_FILE: usize = 1024;
         let mut staged_this_tick = 0usize;
         let pending = std::mem::take(&mut self.pending_learned);
@@ -2044,6 +2046,7 @@ impl Engine {
     /// refresh path; a failure likewise leaves the latch set for it.
     pub(crate) fn apply_learned_staging(&mut self, session: &mut dyn EngineSession) {
         if !self.learned_unapplied
+            || self.module_only_active()
             || self.pending_global_retirement.is_some()
             || self.pause_owned_batch
             || self.continuity_deferred
@@ -2100,6 +2103,31 @@ impl Engine {
     /// `ProcessView` ever carries this ID, and no engine path may
     /// open, retain, refresh or retire it.
     pub(crate) const RUN_LEARNED_VIEW_ID: ProcessViewId = ProcessViewId(u32::MAX - 1);
+}
+
+#[cfg(test)]
+impl Engine {
+    pub(crate) fn learned_staged_files_for_test(&self) -> u64 {
+        self.learned_staged_files
+    }
+    pub(crate) fn learned_event_loss_for_test(&self) -> u64 {
+        self.learned_event_loss
+    }
+    pub(crate) fn learned_cap_skipped_for_test(&self) -> u64 {
+        self.learned_cap_skipped
+    }
+    pub(crate) fn learned_frame_owed_for_test(&self) -> bool {
+        self.learned_frame_owed
+    }
+
+    /// Installs a scripted drain channel: the twins drive production
+    /// staging without fanotify privilege.
+    pub(crate) fn set_learned_rx_for_test(
+        &mut self,
+        rx: std::sync::mpsc::Receiver<crate::fanotify::LearnMsg>,
+    ) {
+        self.learned_rx = Some(rx);
+    }
 }
 
 /// The already-staged key for one owned-learn proof: the proving
@@ -2188,6 +2216,13 @@ pub(super) fn loader_name_for_proving_view(
         Ok(pidfd) => crate::fanotify::loader_exe_for_pidfd(pidfd),
         Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
     }
+}
+
+/// Exact-capacity string clone: capacity always equals length.
+pub(super) fn exact_owned_string(source: &str) -> String {
+    let mut owned = String::with_capacity(source.len());
+    owned.push_str(source);
+    owned
 }
 
 pub(super) fn skipped_out(s: &Skipped) -> render::SkippedOut {

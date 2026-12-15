@@ -133,6 +133,7 @@ mod learn;
 mod loader;
 
 mod loader_arm;
+mod module_only;
 mod owned_watch;
 mod pressure;
 mod records;
@@ -151,6 +152,7 @@ use self::carried::*;
 use self::initial::*;
 
 use self::initial_plan::*;
+pub(crate) use self::module_only::count_trusted_reservation_rows;
 
 use self::cgroup::*;
 use self::finish::*;
@@ -1036,6 +1038,11 @@ pub struct Engine {
     scope: Scope,
     hooks: HookRegistry,
     module_hints: Vec<PathBuf>,
+    /// `--module-only` provider files; empty ⇒ ordinary scanning. The
+    /// stored list is the mode for every later gate (live ticks, file
+    /// learning, verdict carve): set once in `discover_plan`, never
+    /// mutated after.
+    module_only: Vec<PathBuf>,
     counter_snapshot: CounterSnapshot,
     /// Per-ring submitted totals from the `PRODUCED` map, stashed beside
     /// the userspace readings: the kernel half of the ring cross-check.
@@ -3902,24 +3909,6 @@ pub(crate) fn parse_manifest_text(text: &str, path: &Path) -> Result<Manifest> {
     let manifest: Manifest = serde_json::from_str(text)
         .with_context(|| format!("parsing manifest {}", path.display()))?;
     Ok(manifest)
-}
-
-/// Count the trusted reservation rows: the full trusted-object total
-/// across every manifest plus pre-arm paths, with no 512 clamp (several
-/// manifests are allowed, so the total can exceed it). Parse-only — no
-/// opens, no retained state. Unparseable manifests contribute nothing
-/// here; the pin path reports them through its own errors and gaps.
-pub(crate) fn count_trusted_reservation_rows(
-    manifests: &[PathBuf],
-    prearm_modules: &[PathBuf],
-) -> usize {
-    let mut total = prearm_modules.len();
-    for path in manifests {
-        if let Ok(manifest) = read_manifest_file(path) {
-            total = total.saturating_add(manifest.objects.len());
-        }
-    }
-    total
 }
 
 /// One newcomer queue age in whole milliseconds: first-observed-ready minus

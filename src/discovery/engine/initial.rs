@@ -233,6 +233,7 @@ impl Engine {
             scope: Scope::Pid(std::process::id()),
             hooks: HookRegistry::builtin(),
             module_hints: Vec::new(),
+            module_only: Vec::new(),
             counter_snapshot: CounterSnapshot::default(),
             produced: ProducedSnapshot::default(),
             ring_consumed: crate::ring_accounting::RingConsumed::default(),
@@ -1991,7 +1992,6 @@ impl CaptureFacts {
                 .or_insert(gap.skip);
         }
         self.observe_pin_rejoins(plan, pinned);
-
         // §4.12 by capture end. Each fresh reading replaces the retained one;
         // a publication with nothing to read keeps what the capture already
         // derived, because a retiring view does not unsay that the scan

@@ -115,7 +115,6 @@ impl Engine {
             exit_ended_by_route: self.exit_ended_by_route,
         }
     }
-
     pub(crate) fn account_unvalidated_discovery(&mut self, count: u64) {
         if count == 0 {
             return;
@@ -283,7 +282,6 @@ impl Engine {
             self.mark_live_loss("live discovery drain", reason);
         }
     }
-
     pub(super) fn publish_current_capture_facts(&mut self) -> Result<()> {
         // A failed or staged publication cannot keep an earlier planning
         // proof alive. Successful stationary loader finalization may reseed.
@@ -349,7 +347,6 @@ impl Engine {
         }
         Ok(())
     }
-
     pub(super) fn project_capture_facts(&mut self) {
         self.loader_plan_cache = None;
         let project_start = crate::attach::monotonic_ns();
@@ -384,7 +381,6 @@ impl Engine {
             crate::attach::monotonic_ns(),
         );
     }
-
     pub(super) fn apply_candidate(
         &mut self,
         session: &mut dyn EngineSession,
@@ -806,7 +802,6 @@ impl Engine {
         if candidate.has_exec_receipts() {
             outcome.changed |= self.latch_candidate_ambiguity(&candidate.plan);
         }
-
         let selected: Vec<_> = candidate
             .delta
             .retire
@@ -2408,7 +2403,6 @@ impl Engine {
         self.note_graph_inputs_mutated();
         self.drain_discovery_shallow_from(session, force_full)
     }
-
     pub(crate) fn drain_discovery_shallow_from(
         &mut self,
         session: &mut dyn EngineSession,
@@ -2581,7 +2575,6 @@ impl Engine {
     pub(super) fn prepend_pending_records(&mut self, front: Vec<QueuedDiscoveryRecord>) {
         prepend_queued_records(&mut self.pending_discovery_records, front);
     }
-
     pub(crate) fn apply_discovery_batch(
         &mut self,
         session: &mut dyn EngineSession,
@@ -2648,7 +2641,6 @@ impl Engine {
         self.budget.set_deadline(None);
         result
     }
-
     pub(super) fn apply_discovery_batch_inner(
         &mut self,
         session: &mut dyn EngineSession,
@@ -2704,10 +2696,23 @@ impl Engine {
         // Only an actual ordinary frame can discharge the owed frame; a
         // backlog poll and consuming the run hint cannot make it disappear.
         self.global_retirement_frame_owed = false;
+        if self.module_only_active() {
+            // Module-only: discovery records are drained (above) and
+            // dropped. No record processing, loader scan, scope walk or
+            // newcomer admission runs; file uprobes on the listed inodes
+            // already cover every later mapper through EVENTS alone.
+            self.pending_loader_scans.clear();
+            self.pending_loader_arm_scans.clear();
+            self.held_records.clear();
+            self.publish_batch_tail(false)?;
+            return Ok(DiscoveryBatchOutcome {
+                changed: false,
+                required_complete: false,
+            });
+        }
         let fallback_due: BTreeSet<_> = self.pending_loader_scans.keys().copied().collect();
         let loader_arm_due = self.pending_loader_arm_scans.clone();
         let mut records = queued;
-
         let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
@@ -2729,7 +2734,6 @@ impl Engine {
                 ) && !retained_pids.contains(&((record.pid_tgid >> 32) as u32))
             }));
         }
-
         let mut additions_allowed = additions_allowed;
         let mut closure = PauseClosure::new(additions_allowed && malformed == 0);
         let mut pending_views = PendingViewRetirements::new();
@@ -2916,11 +2920,9 @@ impl Engine {
     pub(crate) fn malformed_discovery_for_test(&self) -> u64 {
         self.malformed_discovery
     }
-
     pub(crate) fn unvalidated_discovery_for_test(&self) -> u64 {
         self.discovery_truncated
     }
-
     pub(crate) fn pending_discovery_records_for_test(&self) -> usize {
         self.pending_discovery_records.len()
     }
@@ -2940,7 +2942,6 @@ impl Engine {
         result.map(|_| ())
     }
 }
-
 pub(super) fn extend_occurrences<T: Clone + PartialEq>(retained: &mut Vec<T>, incoming: Vec<T>) {
     let mut seen = Vec::new();
     for item in incoming {
@@ -2994,7 +2995,6 @@ pub(super) fn merge_object_summaries(
         }
     }
 }
-
 pub(super) fn merge_discovered_module(
     retained: &mut render::DiscoveredModule,
     incoming: render::DiscoveredModule,

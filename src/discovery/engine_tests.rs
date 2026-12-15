@@ -67,7 +67,6 @@ use std::path::PathBuf;
 #[test]
 fn live_maps_snapshot_charges_the_budget_and_honors_the_installed_deadline() {
     use crate::discovery::scan::SCAN_DEADLINE_REASON;
-
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let mut budget = CaptureWorkBudget::default();
     assert!(!Engine::read_maps(&view, &mut budget).unwrap().is_empty());
@@ -75,7 +74,6 @@ fn live_maps_snapshot_charges_the_budget_and_honors_the_installed_deadline() {
         budget.attempted_io_bytes() > 0,
         "the snapshot read is charged to the capture budget"
     );
-
     let mut budget = CaptureWorkBudget::default();
     budget.set_deadline(Some(0));
     let error = Engine::read_maps(&view, &mut budget)
@@ -105,7 +103,6 @@ fn lifecycle_tier_gap_uses_existing_public_discovery_evidence() {
             .scan_gap_tombstones,
     );
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(engine.plan.skipped.len(), 1);
     assert_eq!(
         render::capture_skipped_out(&engine.plan.skipped[0]),
@@ -149,7 +146,6 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
             terminal_exports: Vec::new(),
         });
     let confirmation = PauseClosure::new(true);
-
     let before_plan = engine.plan.clone();
     let before_discovery = engine.discovery.clone();
     let before_views: Vec<_> = engine.views.iter().map(ProcessView::id).collect();
@@ -158,12 +154,10 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     let before_ready = engine.ready_expected_removals.clone();
     let before_facts = engine.capture_facts();
     let before_journal = engine.terminal_journal_for_test();
-
     engine.account_unvalidated_discovery(0);
     assert_eq!(engine.timings.gap_ns(&timing), Some(1_000_000));
     engine.account_unvalidated_discovery(u64::MAX);
     engine.account_unvalidated_discovery(1);
-
     assert_eq!(engine.discovery_truncated, u64::MAX);
     assert_eq!(engine.capture_facts().discovery_truncated, u64::MAX);
     assert_eq!(engine.capture_facts().attach_gap_ms(), None);
@@ -190,7 +184,6 @@ fn unvalidated_discovery_accounting_changes_only_bounded_loss_evidence() {
     );
     assert_eq!(engine.capture_facts().slots, before_facts.slots);
 }
-
 fn dynamic_export_work(module: PinnedTimingKey, already_attached: bool) -> DynamicExportWork {
     DynamicExportWork {
         context: LoaderContextId::from_case_id(0),
@@ -203,7 +196,6 @@ fn dynamic_export_work(module: PinnedTimingKey, already_attached: bool) -> Dynam
         selection_binding: None,
     }
 }
-
 fn timing_key(index: usize) -> PinnedTimingKey {
     static KEYS: std::sync::OnceLock<Vec<PinnedTimingKey>> = std::sync::OnceLock::new();
     KEYS.get_or_init(|| {
@@ -279,9 +271,7 @@ fn pause_closure_preserves_real_required_attachment_failure() {
         ..ApplyOutcome::default()
     };
     let mut closure = PauseClosure::new(true);
-
     closure.observe_apply(&outcome);
-
     assert!(!closure.required_complete());
 }
 
@@ -325,7 +315,6 @@ fn every_rejected_discovery_record_fails_the_pause_closure() {
         RecordRejection::LoaderValidationFailure,
         RecordRejection::UnknownKind,
     ];
-
     for rejection in rejections {
         let outcome = DiscoveryRecordOutcome::Rejected(rejection);
         assert!(
@@ -344,7 +333,6 @@ fn loader_retirement_never_owns_an_untimed_session_dequeue() {
     assert!(!retirement.contains("Self::collect_discovery_records(session)"));
     assert!(retirement.contains("collect(session)"));
 }
-
 fn malformed_dequeues(count: usize) -> Vec<Result<Option<crate::events::DiscoveryItem>>> {
     (0..count)
         .map(|_| Ok(Some(crate::events::DiscoveryItem::Malformed)))
@@ -365,7 +353,6 @@ fn live_collector_stops_at_its_quantum_with_the_backlog_still_queued() {
     session
         .dequeues
         .push_back(Err(anyhow!("dequeued past the quantum")));
-
     let incomplete = match Engine::collect_discovery_records(&mut session) {
         Ok((records, malformed)) => panic!(
             "a quantum stop is an incomplete drain, never an empty ring: {} records, {malformed} malformed",
@@ -375,7 +362,6 @@ fn live_collector_stops_at_its_quantum_with_the_backlog_still_queued() {
             .downcast::<IncompleteTerminalDrain>()
             .expect("the exact prefix travels with the stop"),
     };
-
     assert!(incomplete.backlog, "{incomplete:?}");
     assert_eq!(incomplete.records.len(), LIVE_DISCOVERY_DRAIN_QUANTUM);
     assert_eq!(incomplete.malformed, 0);
@@ -399,17 +385,13 @@ fn the_live_drain_applies_the_quantum_prefix_and_leaves_the_backlog_queued() {
     session
         .dequeues
         .push_back(Err(anyhow!("dequeued past the frame bound")));
-
     engine
         .drain_discovery_from(&mut session)
         .expect("a backlog is not a drain failure");
-
     assert_eq!(engine.malformed_discovery, frame as u64);
     assert_eq!(session.dequeues.len(), 2);
-
     session.dequeues.pop_back();
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert_eq!(engine.malformed_discovery, frame as u64 + 1);
     assert!(session.dequeues.is_empty());
 }
@@ -423,22 +405,17 @@ fn the_live_drain_applies_the_quantum_prefix_and_leaves_the_backlog_queued() {
 fn shallow_idle_predicate_covers_pending_refresh_staged_and_scope() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     assert!(engine.discovery_shallow_idle());
-
     engine.pending_retirements.insert(ProcessViewId(7));
     assert!(!engine.discovery_shallow_idle());
     engine.pending_retirements.clear();
-
     engine.request_refresh(std::process::id(), None);
     assert!(!engine.discovery_shallow_idle());
     engine.refresh_queue.clear_for_test();
-
     engine.capture_facts.staged = Some(engine.capture_facts.history.clone());
     assert!(!engine.discovery_shallow_idle());
     engine.capture_facts.staged = None;
-
     engine.scope = Scope::Pid(std::process::id());
     assert!(!engine.discovery_shallow_idle());
-
     assert!(engine.pending_loader_scans.is_empty());
     assert!(engine.pending_rejected_keys.is_empty());
     assert!(engine.pending_leader_exit_views.is_empty());
@@ -454,13 +431,11 @@ fn shallow_drain_applies_ring_records_like_a_full_pass() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     let mut session = ScriptedSession::default();
     session.dequeues.extend(malformed_dequeues(3));
-
     assert!(
         !engine
             .drain_discovery_shallow_from(&mut session, false)
             .expect("records upgrade, never fail")
     );
-
     assert_eq!(engine.malformed_discovery, 3);
     assert!(session.dequeues.is_empty());
 }
@@ -471,7 +446,6 @@ fn shallow_drain_applies_ring_records_like_a_full_pass() {
 fn shallow_drain_skips_quiet_frames_without_side_effects() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     let mut session = ScriptedSession::default();
-
     assert!(
         !engine
             .drain_discovery_shallow_from(&mut session, false)
@@ -482,7 +456,6 @@ fn shallow_drain_skips_quiet_frames_without_side_effects() {
             .drain_discovery_shallow_from(&mut session, true)
             .expect("a forced full pass over quiet state still applies nothing")
     );
-
     assert_eq!(engine.malformed_discovery, 0);
     assert!(engine.pending_discovery_records.is_empty());
     assert!(engine.pending_retirements.is_empty());
@@ -498,7 +471,6 @@ fn terminal_drain_consumes_all_discovery_quanta_and_refreshes_counters() {
             .map(|_| Ok(Some(crate::events::DiscoveryItem::Malformed))),
     );
     session.dequeues.push_back(Ok(None));
-
     assert!(!engine.drain_discovery_terminal_from(&mut session).unwrap());
     assert_eq!(
         engine.malformed_discovery_for_test(),
@@ -535,11 +507,9 @@ fn terminal_drain_never_attaches_a_late_valid_export() {
         Ok(Some(crate::events::DiscoveryItem::Record(record))),
         Ok(None),
     ]);
-
     engine
         .drain_discovery_terminal_from(&mut session)
         .expect("a valid late record is accounted without post-detach attach");
-
     assert!(session.attached_slots.is_empty());
     assert!(session.dynamic_attach_calls.is_empty());
     assert!(
@@ -571,11 +541,9 @@ fn bounded_terminal_drain_rejects_late_export_and_leaves_one_quantum_backlog() {
         (0..LIVE_DISCOVERY_DRAIN_QUANTUM)
             .map(|_| Ok(Some(crate::events::DiscoveryItem::Malformed))),
     );
-
     engine
         .drain_discovery_terminal_bounded_from(&mut session)
         .expect("a bounded terminal drain keeps its unread backlog");
-
     assert!(session.attached_slots.is_empty());
     assert!(session.dynamic_attach_calls.is_empty());
     assert!(
@@ -606,11 +574,9 @@ fn terminal_drain_applies_a_consumed_prefix_before_reporting_dequeue_failure() {
         Ok(Some(crate::events::DiscoveryItem::Malformed)),
         Err(anyhow!("scripted terminal dequeue failed")),
     ]);
-
     let error = engine
         .drain_discovery_terminal_from(&mut session)
         .unwrap_err();
-
     assert_eq!(error.to_string(), "scripted terminal dequeue failed");
     assert_eq!(engine.malformed_discovery_for_test(), 2);
     assert_eq!(engine.capture_facts().discovery_truncated, 2);
@@ -625,11 +591,9 @@ fn bounded_terminal_drain_applies_a_consumed_prefix_before_dequeue_failure() {
         Ok(Some(crate::events::DiscoveryItem::Malformed)),
         Err(anyhow!("scripted bounded terminal dequeue failed")),
     ]);
-
     let error = engine
         .drain_discovery_terminal_bounded_from(&mut session)
         .unwrap_err();
-
     assert_eq!(
         error.to_string(),
         "scripted bounded terminal dequeue failed"
@@ -646,7 +610,6 @@ fn a_real_dequeue_failure_gaps_the_generic_route_with_its_prefix() {
     session
         .dequeues
         .push_back(Err(anyhow!("scripted ring read failed")));
-
     // Never-stop: the generic route applies the (here empty) prefix,
     // records a transport gap, and continues instead of aborting.
     let changed = engine
@@ -680,7 +643,6 @@ fn dequeued_discovery_work_is_charged_to_the_capture_budget() {
         !engine.budget.charge(1),
         "three dequeues must have consumed the last three work units"
     );
-
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
     assert!(engine.budget.charge(WORK_CEILING - 4));
     let mut session = ScriptedSession::default();
@@ -704,7 +666,6 @@ fn a_drain_past_the_work_ceiling_still_applies_the_dequeued_records() {
     engine.drain_discovery_from(&mut session).unwrap();
     session.dequeues.extend(malformed_dequeues(1));
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert_eq!(
         engine.malformed_discovery, 3,
         "dequeued records are never dropped"
@@ -746,7 +707,6 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
             .cloned()
             .collect()
     };
-
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
     let mut session = ScriptedSession::default();
     let mut collect = Engine::collect_discovery_records;
@@ -769,7 +729,6 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
         }],
         "an expired batch deadline stops the drain at its quantum, once"
     );
-
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
     assert!(engine.budget.charge(16 * 1024 * 1024));
     let mut session = ScriptedSession::default();
@@ -785,7 +744,6 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
         }],
         "a refused charge is the work ceiling, never mislabelled as the deadline"
     );
-
     // An ordinary drain inside its deadline publishes nothing at all.
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
     let mut session = ScriptedSession::default();
@@ -825,7 +783,6 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
     let ready = route.rfind("Ok(session)").unwrap();
     assert!(prearm < exports && exports < coverage && coverage < ready);
     assert!(route.contains("if owned_prearmed && let Some(generation)"));
-
     let owned_run =
         crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned_inner_with_host");
     assert!(
@@ -863,7 +820,6 @@ fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
             .unwrap_or_else(|| panic!("completion lacks {marker}"));
         pos += at + marker.len();
     }
-
     let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (name, body) in [("profile", profile), ("trace", trace)] {
@@ -880,10 +836,8 @@ fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
         }
     }
 }
-
 fn prepared_loader_registry() -> (LoaderRegistry, LoaderContextId) {
     use p11scope_manifest::elf::SymbolFact;
-
     let mut registry = LoaderRegistry::default();
     let prepared = registry
         .preflight(LoaderContextSpec {
@@ -906,13 +860,11 @@ fn prearm_mark_attached_failure_retires_and_drains_before_reporting() {
     let (mut registry, context) = prepared_loader_registry();
     let order = std::cell::RefCell::new(vec!["detach"]);
     let mut errors = vec!["loader registry mark-attached failed".to_string()];
-
     let drained =
         begin_owned_prearm_retirement_with(&mut registry, context, false, &mut errors, || {
             order.borrow_mut().push("drain");
             Ok("accounted")
         });
-
     assert_eq!(*order.borrow(), ["detach", "drain"]);
     assert_eq!(drained, Some("accounted"));
     assert!(registry.is_tombstoned(context));
@@ -924,12 +876,10 @@ fn prearm_detach_failure_still_drains_and_remains_lifecycle_fatal() {
     let (mut registry, context) = prepared_loader_registry();
     registry.mark_attached(context).unwrap();
     let mut errors = vec!["dynamic loader detach failed".to_string()];
-
     let drained =
         begin_owned_prearm_retirement_with(&mut registry, context, true, &mut errors, || {
             Ok("accounted")
         });
-
     assert_eq!(drained, Some("accounted"));
     assert!(registry.is_tombstoned(context));
     assert!(errors.iter().any(|error| error.contains("detach failed")));
@@ -938,7 +888,6 @@ fn prearm_detach_failure_still_drains_and_remains_lifecycle_fatal() {
 #[test]
 fn typed_prearm_attach_unavailability_is_the_only_fallback() {
     use crate::attach::DynamicLoaderAttachFailure;
-
     assert!(matches!(
         classify_owned_prearm_attach(GenerationMutation::Committed(Err(
             DynamicLoaderAttachFailure::KernelUnavailable(anyhow!(
@@ -977,7 +926,6 @@ fn typed_prearm_attach_unavailability_is_the_only_fallback() {
         }
     ));
 }
-
 fn engine_with_overlay(minor: u64) -> (Engine, ScannedModule, PinnedObjectId, PinnedTimingKey) {
     let module = overlay_module(overlay_key(minor));
     let mut pins = overlay_pins(&[(module.key, OVERLAY_SHA, 1)]);
@@ -1003,7 +951,6 @@ fn capture_facts_reuses_only_the_same_exact_module_id() {
     let first = timing_key(0);
     let second = timing_key(1);
     let mut facts = CaptureFacts::default();
-
     assert_eq!(facts.resolve_module_id(&first).unwrap(), plan::ModuleId(0));
     assert_eq!(facts.resolve_module_id(&first).unwrap(), plan::ModuleId(0));
     assert_eq!(facts.resolve_module_id(&second).unwrap(), plan::ModuleId(1));
@@ -1022,14 +969,12 @@ fn capture_facts_bind_candidate_plan_ids_before_extension() {
     let stable = initial.modules[0].id;
     assert_eq!(stable, plan::ModuleId(0));
     assert_eq!(initial.slots[0].module_ids, [stable]);
-
     let mut reload = first.plan.clone();
     facts
         .bind_plan_module_ids(&mut reload, &first.modules, &[], &first.pinned)
         .unwrap();
     assert_eq!(reload.modules[0].id, stable);
     assert_eq!(facts.module_key(stable), Some(&first_key));
-
     let (different, _, _, different_key) = engine_with_overlay(21);
     let mut different_plan = different.plan.clone();
     facts
@@ -1060,14 +1005,12 @@ fn rebinding_a_provider_to_its_stable_id_is_not_a_second_rival_owner() {
     let mut facts = CaptureFacts::default();
     // Another provider this capture discovered first holds ModuleId(0).
     facts.resolve_module_id(&timing_key(0)).unwrap();
-
     let mut committed = engine.plan.clone();
     assert_eq!(committed.modules[0].id, plan::ModuleId(0));
     facts
         .bind_plan_module_ids(&mut committed, &engine.modules, &[], &engine.pinned)
         .unwrap();
     assert_eq!(committed.modules[0].id, plan::ModuleId(1));
-
     let mut rebuilt = engine.plan.clone();
     facts
         .bind_plan_module_ids(&mut rebuilt, &engine.modules, &[], &engine.pinned)
@@ -1075,7 +1018,6 @@ fn rebinding_a_provider_to_its_stable_id_is_not_a_second_rival_owner() {
     committed
         .extend_exact_with_stable_module_ids(rebuilt)
         .unwrap();
-
     assert_eq!(
         committed.module_ambiguous, 0,
         "one provider under one stable ID is one owner, not two rivals"
@@ -1090,19 +1032,16 @@ fn live_candidate_reuses_an_exact_provider_id_after_an_empty_interval() {
         .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
         .unwrap();
     let first_pins = engine.pinned.clone();
-
     let empty = engine
         .live_candidate(PinnedObjects::empty(), Vec::new(), Vec::new())
         .unwrap();
     engine.plan = empty.plan;
     engine.pinned = empty.pinned;
     engine.modules = empty.modules;
-
     let reload = engine
         .live_candidate(first_pins, vec![first_raw], Vec::new())
         .unwrap();
     assert_eq!(reload.plan.modules[0].id, plan::ModuleId(0));
-
     let (different, different_raw, _, _) = engine_with_overlay(31);
     let new_identity = engine
         .live_candidate(different.pinned, vec![different_raw], Vec::new())
@@ -1499,7 +1438,6 @@ fn owned_run_conservative_replay_keeps_carried_pins_claimless() {
         "the reclaimed pin leaves carried coverage"
     );
 }
-
 fn real_mount_provider_engine() -> (Engine, ScannedModule, PinnedObjectId) {
     let view = ProcessView::open(ProcessViewId(90), std::process::id()).unwrap();
     let mut module = crate::discovery::identity::test_fixture::small_owned_module(&view);
@@ -1569,11 +1507,9 @@ fn owned_run_conservative_replay_keeps_real_mount_scan_custody() {
         .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
         .unwrap();
     assert!(engine.plan.is_active(0), "the fixture starts attached");
-
     let retirements: BTreeSet<ProcessViewId> = BTreeSet::from([view]);
     let keys: BTreeSet<ObjectKey> = BTreeSet::new();
     let carried = engine.conservative_candidate(&retirements, &keys).unwrap();
-
     assert!(carried.plan.is_active(0), "the real-mount slot rides");
     assert!(
         carried.pinned.summary(object).is_some(),
@@ -2354,12 +2290,10 @@ fn accepted_capture_facts_survive_empty_and_deduplicate_exact_reload() {
     let first_plan = engine.plan.clone();
     let first_pins = engine.pinned.clone();
     let first_modules = engine.modules.clone();
-
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.plan.entries_seen, 1);
     assert_eq!(engine.plan.surfaces.len(), 1);
     assert_eq!(engine.discovery.modules.len(), 1);
-
     let empty = engine
         .live_candidate(PinnedObjects::empty(), Vec::new(), Vec::new())
         .unwrap();
@@ -2370,7 +2304,6 @@ fn accepted_capture_facts_survive_empty_and_deduplicate_exact_reload() {
     assert_eq!(engine.plan.entries_seen, 1);
     assert_eq!(engine.plan.surfaces.len(), 1);
     assert_eq!(engine.discovery.modules.len(), 1);
-
     engine.plan = first_plan;
     engine.pinned = first_pins;
     engine.modules = first_modules;
@@ -2378,7 +2311,6 @@ fn accepted_capture_facts_survive_empty_and_deduplicate_exact_reload() {
     assert_eq!(engine.plan.entries_seen, 1, "exact reload is not recounted");
     assert_eq!(engine.plan.surfaces.len(), 1, "surface is not duplicated");
     assert_eq!(engine.discovery.modules.len(), 1);
-
     let (different, _, _, _) = engine_with_overlay(41);
     engine.plan = different.plan;
     engine.pinned = different.pinned;
@@ -2409,15 +2341,12 @@ fn accepted_capture_facts_publish_scanned_interface_surfaces() {
         .capture_facts
         .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
         .unwrap();
-
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(engine.plan.surfaces.len(), 2);
     assert_eq!(
         engine.plan.surfaces[1].source,
         "interface[0] exact_standard"
     );
-
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.plan.surfaces.len(), 2, "surface is not duplicated");
 }
@@ -2430,11 +2359,9 @@ fn accepted_capture_facts_retain_a_changed_table_at_the_same_position() {
         .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-
     engine.modules[0].scanned.tables[0].version = (3, 0);
     engine.plan.modules[0].tables[0].version = (3, 0);
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(
         engine.discovery.modules[0]
             .tables
@@ -2443,7 +2370,6 @@ fn accepted_capture_facts_retain_a_changed_table_at_the_same_position() {
             .collect::<Vec<_>>(),
         [(2, 40), (3, 0)]
     );
-
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.discovery.modules[0].tables.len(), 2);
 }
@@ -2490,12 +2416,10 @@ fn later_same_path_table_retires_pre_attachment_scan_losses() {
     engine.pinned = PinnedObjects::empty();
     engine.modules.clear();
     engine.publish_current_capture_facts().unwrap();
-
     engine.plan = attached_plan;
     engine.pinned = attached_pinned;
     engine.modules = attached_modules;
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(
         engine.plan.skipped,
         vec![
@@ -2507,7 +2431,6 @@ fn later_same_path_table_retires_pre_attachment_scan_losses() {
     );
     assert!(!engine.plan.skipped.contains(&not_mapped));
     assert!(!engine.plan.skipped.contains(&empty_scan));
-
     engine.plan = plan::build_from_reconciled_modules(&[]);
     engine.pinned = PinnedObjects::empty();
     engine.modules.clear();
@@ -2538,7 +2461,6 @@ fn capture_fact_stage_publishes_once_or_rolls_back_whole() {
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.discovery.modules.len(), 1);
-
     let (different, _, _, _) = engine_with_overlay(51);
     engine.capture_facts.begin_stage().unwrap();
     engine.plan = different.plan.clone();
@@ -2563,7 +2485,6 @@ fn capture_fact_stage_publishes_once_or_rolls_back_whole() {
         "late failure publishes nothing"
     );
     assert_eq!(engine.plan.entries_seen, 1);
-
     engine.capture_facts.begin_stage().unwrap();
     engine.publish_current_capture_facts().unwrap();
     engine.capture_facts.commit_stage().unwrap();
@@ -2586,9 +2507,7 @@ fn capture_facts_count_a_corroborated_entry_once_across_both_surfaces() {
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
     assert_eq!(engine.plan.entries_seen, 1, "the planner counts it once");
     assert_eq!(engine.plan.surfaces.len(), 2, "one scan and one manifest");
-
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(
         engine.plan.entries_seen, 1,
         "the corroborating manifest must not add a second count"
@@ -2598,7 +2517,6 @@ fn capture_facts_count_a_corroborated_entry_once_across_both_surfaces() {
         2,
         "each source keeps its own surface record"
     );
-
     // The other direction: a manifest claim the scan did not decode is a
     // distinct entry, not a duplicate of the one it did.
     let (view, modules, pins, input) = same_object_scan_and_manifest(&fixture, 0x80);
@@ -2641,9 +2559,7 @@ fn a_manifest_the_scan_only_reaches_later_is_corroborated_by_capture_end() {
     let (view, modules, pins, input) = same_object_scan_and_manifest(&fixture, 0x80);
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
     blinded_attach_time_corroboration(&mut engine);
-
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(
         engine.discovery.conflicts, 1,
         "both sources decoded targets in one object and they differ"
@@ -2665,9 +2581,7 @@ fn a_late_scan_that_agrees_is_recorded_as_agreed_not_as_a_conflict() {
     let (view, modules, pins, input) = same_object_scan_and_manifest(&fixture, 0x40);
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
     blinded_attach_time_corroboration(&mut engine);
-
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(engine.discovery.conflicts, 0);
     assert_eq!(engine.discovery.uncorroborated, 0);
     let module = &engine.discovery.modules[0];
@@ -2690,11 +2604,9 @@ fn a_derived_corroboration_survives_a_later_less_informed_publication() {
     blinded_attach_time_corroboration(&mut engine);
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.discovery.modules[0].corroboration, vec!["conflict"]);
-
     // The scan's view is gone; the manifest still describes the object.
     engine.modules.clear();
     engine.publish_current_capture_facts().unwrap();
-
     let module = &engine.discovery.modules[0];
     assert_eq!(module.corroboration, vec!["conflict"], "{module:?}");
     assert!(module.corroborated, "{module:?}");
@@ -2724,7 +2636,6 @@ fn a_tombstone_gap_survives_another_modules_derived_corroboration() {
         engine.discovery.conflicts, 1,
         "the two sources decoded different targets in one object"
     );
-
     // A second provider, corroborated when the plan was built: it is not in
     // the blind attach-time count, so revoking its proof is a new gap.
     let second = plan::ModuleId(derived.0 + 1);
@@ -2737,7 +2648,6 @@ fn a_tombstone_gap_survives_another_modules_derived_corroboration() {
         .history
         .modules
         .insert(second, attach_corroborated);
-
     engine
         .capture_facts
         .invalidate_discovery_proofs([second], []);
@@ -2751,7 +2661,6 @@ fn a_tombstone_gap_survives_another_modules_derived_corroboration() {
         engine.discovery.uncorroborated, 1,
         "a tombstone gap is not absorbed by another module's re-derivation"
     );
-
     // Revoking the derived module's own proof restores exactly its blind
     // attach-time contribution — it must not be counted twice.
     engine
@@ -2788,7 +2697,6 @@ fn a_derived_conflict_stays_counted_when_a_later_scan_agrees() {
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.discovery.conflicts, 1);
     assert_eq!(engine.discovery.modules[0].corroboration, vec!["conflict"]);
-
     // The same object, decoded again with the targets now agreeing.
     let (_, agreeing, agreeing_pins, agreeing_input) =
         same_object_scan_and_manifest(&fixture, 0x40);
@@ -2814,7 +2722,6 @@ fn a_derived_conflict_stays_counted_when_a_later_scan_agrees() {
         )
         .unwrap();
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(
         engine.discovery.modules[0].corroboration,
         vec!["agreed"],
@@ -2842,7 +2749,6 @@ fn a_provider_the_scan_never_reached_stays_uncorroborated() {
         ["manifest"],
         "the fixture must have no scan alias"
     );
-
     let counters = DiscoveryCounters {
         uncorroborated: 1,
         corroboration: vec![([owned].into_iter().collect(), "uncorroborated")],
@@ -2876,11 +2782,9 @@ fn capture_facts_keep_each_accepted_manifest_ordinal_once() {
     let mut engine = lifecycle_discovered(Vec::new());
     engine.manifest_inputs = vec![input("first.json"), input("second.json")];
     rebuild_discovered(&mut engine).unwrap();
-
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.plan.entries_seen, 2);
     assert_eq!(engine.plan.surfaces.len(), 2);
-
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.plan.entries_seen, 2, "one refresh does not recount");
     assert_eq!(
@@ -2914,12 +2818,10 @@ fn capture_fact_proof_tombstones_block_later_positive_refresh() {
     engine.publish_current_capture_facts().unwrap();
     assert!(engine.discovery.modules[0].corroborated);
     assert_eq!(engine.discovery.manifest_object_fallbacks.len(), 1);
-
     engine
         .capture_facts
         .invalidate_discovery_proofs([module], [(0, 0)]);
     engine.publish_current_capture_facts().unwrap();
-
     assert!(!engine.discovery.modules[0].corroborated);
     assert_eq!(
         engine.discovery.modules[0].corroboration,
@@ -3454,7 +3356,6 @@ fn current_discovery_never_reads_an_inactive_slots_retired_pin() {
     let (mut plan, pins) = plan_with_pins(2, 0);
     plan.slots[1].object = PinnedObjectId(u32::MAX);
     plan.deactivate(1);
-
     let (evidence, _) = discovery_evidence(
         &plan,
         &pins,
@@ -3462,7 +3363,6 @@ fn current_discovery_never_reads_an_inactive_slots_retired_pin() {
         &crate::prearm_module::PrearmState::empty(),
         &BTreeMap::new(),
     );
-
     assert_eq!(evidence.modules[0].objects.len(), 1);
 }
 
@@ -3489,9 +3389,7 @@ fn capture_facts_keep_all_decoded_occurrences_for_a_capacity_refusal() {
         .capture_facts
         .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
         .unwrap();
-
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(
         engine.plan.entries_seen,
         p11scope_ebpf_common::MAX_SLOTS as usize + 1
@@ -3500,7 +3398,6 @@ fn capture_facts_keep_all_decoded_occurrences_for_a_capacity_refusal() {
     assert_eq!(engine.plan.modules_skipped.len(), 1);
     assert!(engine.discovery.modules.is_empty());
     assert_eq!(engine.discovery.modules_skipped.len(), 1);
-
     engine.plan = plan::build_from_reconciled_modules(&[]);
     engine.pinned = PinnedObjects::empty();
     engine.modules.clear();
@@ -3511,7 +3408,6 @@ fn capture_facts_keep_all_decoded_occurrences_for_a_capacity_refusal() {
     );
     assert_eq!(engine.discovery.modules_skipped.len(), 1);
 }
-
 fn exec_record_for(pid: u32) -> DiscoveryRecord {
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_EXEC;
@@ -3538,9 +3434,7 @@ fn a_live_frame_past_its_work_budget_defers_the_rest_in_order() {
             ))))
         })
         .collect();
-
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert_eq!(
         engine.pending_discovery_records_for_test(),
         5,
@@ -3555,7 +3449,6 @@ fn a_live_frame_past_its_work_budget_defers_the_rest_in_order() {
         order,
         (FAKE_PID_FLOOR + 1..=FAKE_PID_FLOOR + 5).collect::<Vec<_>>()
     );
-
     engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(
@@ -3748,7 +3641,6 @@ struct PinnedChurnEngine {
     refresh_pins: PinnedObjects,
     new_pins: PinnedObjects,
 }
-
 fn pinned_churn_engine(dir: &tempfile::TempDir) -> PinnedChurnEngine {
     let views: Vec<ProcessView> = [60, 62, 64]
         .into_iter()
@@ -4015,7 +3907,6 @@ fn pin_moves_force_a_full_rebuild_on_the_next_tick() {
         "a commit that reproduces the pins preserves stability"
     );
 }
-
 fn queued_record_with_case(case_id: u8) -> QueuedDiscoveryRecord {
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.case_id = case_id;
@@ -4051,13 +3942,11 @@ fn prepend_queued_records_keeps_exact_fifo_order() {
             .iter()
             .rev()
             .for_each(|case| naive.insert(0, queued_record_with_case(*case)));
-
         let mut queue: Vec<QueuedDiscoveryRecord> = queue_cases
             .iter()
             .map(|case| queued_record_with_case(*case))
             .collect();
         prepend_queued_records(&mut queue, front);
-
         assert_eq!(
             queue.iter().map(|q| q.record.case_id).collect::<Vec<_>>(),
             naive.iter().map(|q| q.record.case_id).collect::<Vec<_>>(),
@@ -4089,9 +3978,7 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
     );
     engine.frame_work_budget_ns = 0;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(record)))].into();
-
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert_eq!(engine.pending_discovery_records.len(), 1);
     assert_eq!(
         engine.pending_discovery_records[0].record.case_id,
@@ -4111,10 +3998,8 @@ fn frame_deferred_loader_records_keep_their_context_until_dispatch() {
     );
     assert_eq!(engine.loader_records_accepted, 0);
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
-
     engine.frame_work_budget_ns = u64::MAX;
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert!(engine.pending_discovery_records.is_empty());
     assert_eq!(engine.loader_records_accepted, 1);
     assert_eq!(engine.capture_facts().discovery_truncated, 0);
@@ -4155,7 +4040,6 @@ fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
             .unwrap();
         assert_eq!(engine.pending_loader_scans.len(), 1);
         assert_eq!(engine.loader_records_accepted, 1);
-
         let mut consistent = add;
         consistent.announced_count = 0;
         session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
@@ -4164,13 +4048,11 @@ fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
             engine.set_cancel_flag(crate::run::mint_test_stop_token(true));
         }
         engine.drain_discovery_from(&mut session).unwrap();
-
         assert_eq!(engine.pending_loader_scans.len(), 1);
         assert_eq!(engine.pending_discovery_records.len(), 1);
         assert!(engine.loader_registry.context(context).is_some());
         assert!(session.detached.is_empty());
         assert_eq!(engine.capture_facts().discovery_truncated, 0);
-
         if cancelled {
             engine.drain_discovery_terminal_from(&mut session).unwrap();
         } else {
@@ -4685,9 +4567,7 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
         exec_record_for(FAKE_PID_FLOOR + 20),
     )))]
     .into();
-
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert_eq!(engine.discovery_deferrals(), 1);
     assert!(
         engine
@@ -4698,7 +4578,6 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
         "a deferral is not a loss: {:?}",
         engine.counters.object_skips
     );
-
     engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.drain_discovery_from(&mut session).unwrap();
     engine.settle_frame_deferrals_at_capture_end();
@@ -4710,7 +4589,6 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
             .all(|skip| skip.subject != "live discovery frame"),
         "completed deferred work lost nothing"
     );
-
     // The terminal drain dispatches deferred records first, so a capture
     // whose terminal drain completes has nothing left to settle either.
     engine.frame_work_budget_ns = 0;
@@ -4740,7 +4618,6 @@ fn a_frame_deferral_is_scheduling_evidence_and_loss_only_if_never_completed() {
         "terminal-completed deferred work lost nothing: {:?}",
         engine.counters.object_skips
     );
-
     // Work still deferred when the capture ends — never completed by the
     // terminal drain — is a loss, published exactly once.
     engine.frame_work_budget_ns = 0;
@@ -4781,9 +4658,7 @@ fn a_live_frame_defers_its_work_once_the_capture_is_interrupted() {
         exec_record_for(FAKE_PID_FLOOR + 10),
     )))]
     .into();
-
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert_eq!(engine.pending_discovery_records_for_test(), 1);
     // F4: an operator-stop deferral is the same scheduling fact as a
     // budget deferral — counted, never a loss.
@@ -4809,7 +4684,6 @@ fn deferred_loader_scans_wait_for_a_frame_with_budget() {
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(engine.pending_loader_scans.len(), 1);
     let scans_before = engine.loader_memory_scan_attempts;
-
     engine.frame_work_budget_ns = 0;
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(engine.pending_loader_scans.len(), 1, "still pending");
@@ -51992,6 +51866,132 @@ fn an_ignored_stale_manifest_is_counted_as_uncorroborated() {
     plan.modules[0].corroborated = true;
     assert_eq!(uncorroborated_count(&plan, 0, 0), 0);
     assert_eq!(uncorroborated_count(&plan, 0, 1), 1);
+}
+
+/// Module-only discovery pins the listed file and scans nothing: no
+/// enumeration, no views, `scan_ms` stays exactly zero.
+#[test]
+fn module_only_discover_pins_without_scanning() {
+    let libc = ["/lib/x86_64-linux-gnu/libc.so.6", "/lib64/libc.so.6"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|path| path.exists())
+        .expect("a libc shared object exists on this host");
+    let mut args = system_args(vec![], None);
+    args.module_only = vec![libc];
+    let engine = discover_plan(&args, &Scope::System, None, None).unwrap();
+    assert!(engine.module_only_active());
+    assert_eq!(engine.counters.scan_ms, 0);
+    assert_eq!(engine.base_counters.scan_ms, 0);
+    assert!(engine.views.is_empty(), "no process view is retained");
+    assert!(engine.prearm_input.is_some(), "the listed file is pinned");
+    assert!(
+        engine
+            .plan
+            .modules
+            .iter()
+            .any(|module| module.source == "prearm"),
+        "the plan carries the pinned module: {:?}",
+        engine
+            .plan
+            .modules
+            .iter()
+            .map(|m| m.source)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A missing `--module-only` path is a named gap (never-stop, like a
+/// pre-arm pin failure), and the worker's flag-naming reason carries
+/// the operator's `--module-only` name, never `--prearm-module`.
+#[test]
+fn module_only_discover_gaps_bad_pin_naming_module_only() {
+    let mut args = system_args(vec![], None);
+    args.module_only = vec![PathBuf::from("relative-v081.so")];
+    let engine = discover_plan(&args, &Scope::System, None, None).unwrap();
+    assert_eq!(engine.counters.scan_ms, 0);
+    assert!(engine.plan.modules.is_empty());
+    let skip = engine
+        .base_counters
+        .object_skips
+        .iter()
+        .find(|skip| skip.subject == "relative-v081.so")
+        .expect("the bad path files a named gap");
+    assert!(
+        skip.reason.contains("--module-only paths must be absolute"),
+        "{}",
+        skip.reason
+    );
+    assert!(!skip.reason.contains("--prearm-module"), "{}", skip.reason);
+}
+
+/// A trusted-input refusal fails startup naming `--module-only`,
+/// never `--prearm-module`: 513 listed files exceed the shared
+/// object ceiling before any pin is filed.
+#[test]
+fn module_only_discover_refuses_fatal_pin_naming_module_only() {
+    let mut args = system_args(vec![], None);
+    args.module_only = vec![PathBuf::from("/nonexistent-v081/p.so"); 513];
+    let error = match discover_plan(&args, &Scope::System, None, None) {
+        Ok(_) => panic!("a fatal module-only pin must refuse startup"),
+        Err(error) => error,
+    };
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("--module-only inputs are not usable"),
+        "{text}"
+    );
+    assert!(!text.contains("--prearm-module inputs"), "{text}");
+}
+
+/// The inventory tick is the second live gate: in module-only mode it
+/// returns before any scope walk (the pass counter never moves).
+#[test]
+fn module_only_refresh_inventory_never_walks_scope() {
+    let mut engine = Engine::empty();
+    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.scope = Scope::System;
+    let mut session = ScriptedSession::with_records([], 0);
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let mut tick_now = crate::attach::monotonic_ns;
+    let outcome = engine.refresh_inventory(
+        &mut session,
+        &mut true,
+        &mut Vec::new(),
+        &mut PendingViewRetirements::new(),
+        &mut *collect,
+        &mut PauseClosure::new(true),
+        &mut tick_now,
+    );
+    assert_eq!(outcome.unwrap(), false);
+    assert_eq!(engine.inventory_passes, 0, "no scope walk ran");
+    assert!(engine.views.is_empty());
+}
+
+/// The batch gate drains and drops discovery records in module-only
+/// mode: pending loader work is cleared, nothing is scanned or admitted.
+#[test]
+fn module_only_batch_drops_records_and_loader_work() {
+    let mut engine = Engine::empty();
+    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.scope = Scope::System;
+    let context = crate::discovery::loader::LoaderContextId::from_case_id(0);
+    let key = PendingLoaderScanKey {
+        view: ProcessViewId(7),
+        context,
+    };
+    engine.pending_loader_scans.insert(key, (10, 1));
+    engine.pending_loader_arm_scans.insert(key);
+    let mut session = ScriptedSession::with_records([], 0);
+    let changed = engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .unwrap();
+    assert!(!changed);
+    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(engine.views.is_empty());
+    assert_eq!(engine.counters.scan_ms, 0);
+    assert_eq!(engine.inventory_passes, 0);
 }
 
 /// Both §4.12 outcomes that attach a union mark the module corroborated, so

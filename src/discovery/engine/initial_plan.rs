@@ -31,11 +31,16 @@ pub(super) fn discover_plan(
     // P-C phase 2 (§6.2): start the pre-arm witness BEFORE the scope-start
     // stamp, so its hooks precede every observation. No pre-arm modules
     // or an unavailable startup leaves no witness: today's output.
-    let mut prearm_witness_live = if a.prearm_modules.is_empty() {
+    let pin_list: &[PathBuf] = if a.module_only.is_empty() {
+        &a.prearm_modules
+    } else {
+        &a.module_only
+    };
+    let mut prearm_witness_live = if pin_list.is_empty() {
         None
     } else {
         match crate::attach::prearm_witness::start(
-            &a.prearm_modules,
+            pin_list,
             scope,
             matches!(
                 crate::pidns::observer(),
@@ -65,6 +70,12 @@ pub(super) fn discover_plan(
         .max_scan_pids
         .filter(|cap| *cap > 0)
         .unwrap_or(MAX_SCAN_PIDS);
+    if !a.module_only.is_empty() {
+        discovered.module_only = a.module_only.clone();
+        super::module_only::pin_module_only(a, scope, &mut discovered, named_view)?;
+        super::module_only::finish_discovered_plan(&mut discovered)?;
+        return Ok(discovered);
+    }
     let (pids, unlisted) = scope_pids(scope);
     attribution::note_all(&unlisted);
     discovered.base_counters.object_skips.extend(unlisted);
@@ -732,54 +743,7 @@ pub(super) fn discover_plan(
     }
     discovered.handle_table.release_rows(trusted_reserved);
 
-    rebuild_discovered(&mut discovered)?;
-    // The initial build's module set: assembly reads late discovery off it.
-    // Recorded once here (not in the rebuild: stale-view re-runs must not
-    // re-mark the set).
-    discovered
-        .prearm
-        .record_initial_modules(discovered.plan.modules.iter().map(|module| module.object));
-    discovered.counters.report_notes();
-    // Task 3.2 (S1): one categorical summary per noise class instead of one
-    // line per skipped view. Cleared here so live accumulation starts fresh
-    // and a later rebuild cannot re-merge initial noise. The rebuild above
-    // already folded base and scan-input noise into the aggregate, so one
-    // merge retains the whole initial breakdown for the report.
-    if crate::run::capture_diagnostics_on() {
-        discovered.counters.noise.report();
-    }
-    flush_rebuilt_noise_to_totals(&mut discovered);
-    // The concise report already names refused providers with the
-    // `--module` remedy; the per-module repeats are diagnostics.
-    if crate::run::capture_diagnostics_on() {
-        for refused in &discovered.plan.modules_skipped {
-            eprintln!(
-                "{}",
-                format_module_refusal(&refused.subject, &refused.reason)
-            );
-        }
-    }
-    // Default verbosity still names whole capacity refusals once,
-    // aggregated by merge-time kind (never by wording).
-    {
-        let refused: Vec<&str> = discovered
-            .plan
-            .refused_modules_typed()
-            .filter(|(_, _, kind)| matches!(kind, plan::RefusalKind::CapacityWhole))
-            .map(|(_, skipped, _)| skipped.subject.as_str())
-            .collect();
-        if let Some(line) = format_capacity_refusal_summary(&refused) {
-            eprintln!("{line}");
-        }
-    }
-    // A host-sized ceiling says so once, in one plain line; an unchanged
-    // ceiling stays silent.
-    if let Some(sizing) = discovered.slot_sizing.as_ref()
-        && let Some(line) = format_slot_sizing_summary(sizing)
-    {
-        eprintln!("{line}");
-    }
-    discovered.counters.report(&discovered.plan);
+    super::module_only::finish_discovered_plan(&mut discovered)?;
     Ok(discovered)
 }
 

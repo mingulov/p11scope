@@ -112,6 +112,10 @@ struct Image {
     largest: std::cell::Cell<usize>,
     /// The last check's meter spend (bytes moved, steps walked).
     spent: std::cell::Cell<p11scope_manifest::elf::ProofSpend>,
+    /// Bytes the last check's reader actually returned and span bytes
+    /// its one scan inspected, counted here, independent of the meter.
+    read: std::cell::Cell<u64>,
+    scanned: std::cell::Cell<u64>,
 }
 
 impl Image {
@@ -120,6 +124,8 @@ impl Image {
             image: vec![0; len],
             largest: std::cell::Cell::new(0),
             spent: std::cell::Cell::new(Default::default()),
+            read: std::cell::Cell::new(0),
+            scanned: std::cell::Cell::new(0),
         }
     }
 
@@ -154,17 +160,25 @@ impl Image {
                 executable: false,
             }]);
         let file = tempfile::tempfile().unwrap();
+        self.read.set(0);
         let mut reader = |_: &std::fs::File, bytes: &mut [u8], offset: u64| {
             self.largest.set(self.largest.get().max(bytes.len()));
             let rest = self.image.get(offset as usize..).unwrap_or(&[]);
             let len = bytes.len().min(rest.len());
             bytes[..len].copy_from_slice(&rest[..len]);
+            self.read.set(self.read.get() + len as u64);
             Ok(len)
         };
+        super::name_span::SCANNED.with(|scanned| scanned.set(0));
         let (confined, spent) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
-            super::names_confined(&file, &mut reader, meter, &loader, tables, names)
+            let Some(span) = super::name_span::NameSpan::scan(names.to_vec(), meter) else {
+                return Ok(false);
+            };
+            super::names_confined(&file, &mut reader, meter, &loader, tables, &span)
         });
         self.spent.set(spent);
+        self.scanned
+            .set(super::name_span::SCANNED.with(std::cell::Cell::get));
         confined.unwrap()
     }
 }
@@ -345,7 +359,12 @@ fn learn_prefilter_bounds_the_symbol_walk() {
 /// The crafted worst case for the per-symbol check stays linear:
 /// 131072 symbols over a 1 MiB span whose only NUL is its last byte
 /// cost one step per table word, one per symbol and one for the span
-/// (exact spend, counted, not timed).
+/// (exact spend, counted, not timed). Independent of the meter, the
+/// reader returned exactly the tables and symbols once, and the span's
+/// iterators yielded each 5-byte window once forward and one byte
+/// backward: the symbol walk holds only the span's facts, so a
+/// per-symbol rescan cannot be written there (a compile error), and a
+/// re-read or an extra pass shows in these counts.
 #[test]
 fn learn_prefilter_name_check_is_linear_in_symbols() {
     let nchain = 1u32 << 17;
@@ -368,12 +387,66 @@ fn learn_prefilter_name_check_is_linear_in_symbols() {
             exhausted: false,
         }
     );
+    assert_eq!(image.read.get(), 8 + words * 4 + u64::from(nchain) * 24);
+    assert_eq!(image.scanned.get(), (names.len() - 4) as u64 + 1);
+}
+
+/// The span step is the first spend: refused, the check doubts before
+/// any scan or read. An oversized table doubts at its read cap before
+/// spending, so the open's meter is not exhausted by work never done.
+#[test]
+fn learn_prefilter_span_step_and_caps_come_before_work() {
+    let (span, spent) = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+        assert!(meter.spend_steps(1 << 20));
+        super::name_span::SCANNED.with(|scanned| scanned.set(0));
+        super::name_span::NameSpan::scan(NAMES.to_vec(), meter).is_some()
+    });
+    assert!(!span, "a refused span step doubts");
+    assert!(spent.exhausted);
+    assert_eq!(
+        super::name_span::SCANNED.with(std::cell::Cell::get),
+        0,
+        "no scan"
+    );
+    // The read cap is 2^17 symbols of 24 bytes = 786432 words.
+    let mut sysv_over = Image::new(0x2000);
+    sysv_over.words(SYSV as usize, &[786_433 - 4, 4]);
+    let mut gnu_over = Image::new(0x2000);
+    gnu_over.words(GNU as usize, &[786_433, 1, 0]);
+    let nchain = (1u32 << 17) + 1;
+    let mut symbols_over = Image::new(0x9_0000);
+    symbols_over.words(SYSV as usize, &[0, nchain]);
+    let table = 8 + u64::from(nchain) * 4;
+    for (name, case, tables, bytes, steps) in [
+        ("SysV table", &sysv_over, sysv(SYSV), 8, 1),
+        ("GNU buckets", &gnu_over, gnu(GNU), 16, 1),
+        (
+            "symbols",
+            &symbols_over,
+            sysv(SYSV),
+            table,
+            1 + u64::from(nchain),
+        ),
+    ] {
+        assert!(!case.confined(tables, NAMES), "{name} doubts");
+        assert_eq!(
+            case.spent.get(),
+            p11scope_manifest::elf::ProofSpend {
+                bytes,
+                steps,
+                exhausted: false,
+            },
+            "{name}"
+        );
+        assert_eq!(case.read.get(), bytes, "{name}");
+    }
 }
 
 /// Every spend site refuses on the open's shared account before the
-/// work it pays for: GNU buckets, the chain word, the symbols and the
-/// span scan, sized so each crosses the 1 << 20 allowance in turn
-/// after a full SysV table. The exact bytes read show where each
+/// work it pays for: GNU buckets, the chain word and the symbols, sized
+/// so each crosses the 1 << 20 allowance in turn after the span step
+/// and a full SysV table (the span step, the first spend, is pinned by
+/// `learn_prefilter_span_step_and_caps_come_before_work`). The exact bytes read show where each
 /// stopped; the twin spending exactly the allowance stays confined.
 #[test]
 fn learn_prefilter_doubts_on_a_refused_step() {
@@ -394,7 +467,7 @@ fn learn_prefilter_doubts_on_a_refused_step() {
         sysv_hash: Some(SYSV),
         gnu_hash: Some(gnu_at as u64),
     };
-    // Steps: SysV words + GNU buckets + 1 chain + 1 span + 4 symbols.
+    // Steps: 1 span + SysV words + GNU buckets + 1 chain + 4 symbols.
     let exact = ALLOWANCE - sysv_words - 6;
     // Bytes: both headers and the SysV table, then GNU buckets, the
     // chain word and the four symbols, as far as each case gets.
@@ -410,10 +483,10 @@ fn learn_prefilter_doubts_on_a_refused_step() {
         }
     );
     for (extra, site, bucket_bytes, chain_bytes) in [
-        (1, "span scan", true, 4),
-        (2, "symbols", true, 4),
-        (6, "chain word", true, 0),
-        (7, "GNU buckets", false, 0),
+        (1, "symbols", true, 4),
+        (4, "symbols", true, 4),
+        (5, "chain word", true, 0),
+        (6, "GNU buckets", false, 0),
     ] {
         let buckets = exact + extra;
         let refused = image(buckets);

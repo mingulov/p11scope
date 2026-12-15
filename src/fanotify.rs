@@ -400,11 +400,6 @@ fn elf_may_export_entry_points_with(
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     meter: &mut p11scope_manifest::elf::ProofMeter,
 ) -> Result<bool, String> {
-    const ENTRY_NAMES: [&[u8]; 3] = [
-        b"C_GetFunctionList",
-        b"C_GetInterface",
-        b"C_GetInterfaceList",
-    ];
     const EHDR_64: usize = 64;
     const PHDR_64: usize = 56;
     const DYNAMIC_ENTRY: usize = 16;
@@ -559,37 +554,111 @@ fn elf_may_export_entry_points_with(
     {
         return Ok(true);
     }
-    // Suffix-shared string tables store `C_GetFunctionList` inside a
-    // longer token (`PrefixC_GetFunctionList`): search at any offset,
-    // requiring only the trailing delimiter (NUL or the version `@`).
-    // A longer name that merely contains an entry name mid-word still
-    // passes this pre-test and is refused by the full parse; the
-    // pre-test must never refuse a real provider. One pass over the
-    // shared `C_Get` prefix: the drain runs this on every distinct
-    // ELF a busy system opens, so per-name rescans are too slow.
-    let mut start = 0;
-    while start + 5 <= names.len() {
-        let Some(relative) = names[start..]
-            .windows(5)
-            .position(|window| window == b"C_Get")
-        else {
-            break;
-        };
-        let at = start + relative;
-        for entry in ENTRY_NAMES {
-            if names[at..].starts_with(entry) {
-                match names.get(at + entry.len()) {
-                    None | Some(0) | Some(b'@') => return Ok(true),
-                    _ => {}
-                }
-            }
-        }
-        start = at + 1;
+    // The span is scanned once, here, and consumed: the symbol walk
+    // below sees only the facts, never the bytes, so it cannot rescan.
+    let Some(span) = name_span::NameSpan::scan(names, meter) else {
+        return Ok(true);
+    };
+    if span.holds_entry_name() {
+        return Ok(true);
     }
     // No entry name in the declared span is a negative only when every
     // name the loader can compare ends inside it: the loader never
     // checks `st_name` against `DT_STRSZ`, so a name past it resolves.
-    names_confined(file, reader, meter, &loader, tables, &names).map(|confined| !confined)
+    names_confined(file, reader, meter, &loader, tables, &span).map(|confined| !confined)
+}
+
+/// The declared string table's facts, computed by one bounded pass
+/// that consumes the bytes. Its own module, so nothing outside it can
+/// reach the span: the symbol walk is linear by construction.
+mod name_span {
+    const ENTRY_NAMES: [&[u8]; 3] = [
+        b"C_GetFunctionList",
+        b"C_GetInterface",
+        b"C_GetInterfaceList",
+    ];
+
+    /// What the pre-filter knows about the declared string table.
+    pub(super) struct NameSpan {
+        entry_name: bool,
+        last_nul: Option<usize>,
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        /// Span elements the construction's iterators yielded on this
+        /// thread (test-only, independent of the meter).
+        pub(super) static SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// One inspected span element (a 5-byte window forward, a byte
+    /// backward): counted in tests, nothing in a build.
+    #[inline(always)]
+    fn tick<T>(_: &T) {
+        #[cfg(test)]
+        SCANNED.with(|scanned| scanned.set(scanned.get() + 1));
+    }
+
+    impl NameSpan {
+        /// Spends one step, then scans `names` forward once for an
+        /// entry name and backward once for its last NUL. `None` when
+        /// the step is refused (doubt).
+        pub(super) fn scan(
+            names: Vec<u8>,
+            meter: &mut p11scope_manifest::elf::ProofMeter,
+        ) -> Option<Self> {
+            if !meter.spend_steps(1) {
+                return None;
+            }
+            let entry_name = entry_scan(&names);
+            let last_nul = names.iter().inspect(tick).rposition(|byte| *byte == 0);
+            Some(Self {
+                entry_name,
+                last_nul,
+            })
+        }
+
+        pub(super) fn holds_entry_name(&self) -> bool {
+            self.entry_name
+        }
+
+        /// Whether a name starting at `offset` is NUL-terminated inside
+        /// the span: a NUL sits in `[offset, len)` iff `offset <= last_nul`.
+        pub(super) fn terminates(&self, offset: usize) -> bool {
+            self.last_nul.is_some_and(|last| offset <= last)
+        }
+    }
+
+    /// Suffix-shared string tables store `C_GetFunctionList` inside a
+    /// longer token (`PrefixC_GetFunctionList`): search at any offset,
+    /// requiring only the trailing delimiter (NUL or the version `@`).
+    /// A longer name that merely contains an entry name mid-word still
+    /// passes this pre-test and is refused by the full parse; the
+    /// pre-test must never refuse a real provider. One pass over the
+    /// shared `C_Get` prefix: the drain runs this on every distinct
+    /// ELF a busy system opens, so per-name rescans are too slow.
+    fn entry_scan(names: &[u8]) -> bool {
+        let mut start = 0;
+        while start + 5 <= names.len() {
+            let Some(relative) = names[start..]
+                .windows(5)
+                .inspect(tick)
+                .position(|window| window == b"C_Get")
+            else {
+                break;
+            };
+            let at = start + relative;
+            for entry in ENTRY_NAMES {
+                if names[at..].starts_with(entry)
+                    && matches!(names.get(at + entry.len()), None | Some(0) | Some(b'@'))
+                {
+                    return true;
+                }
+            }
+            start = at + 1;
+        }
+        false
+    }
 }
 
 /// The dynamic symbol and hash tables the loader looks names up in.
@@ -605,23 +674,27 @@ struct SymbolTables {
 /// A missing table, an untranslatable or short read, a hash value
 /// outside its table, a bound crossed or a refused step answers
 /// `false` (doubt). Every present table is checked, whichever one a
-/// loader prefers. Linear: one reverse scan finds the span's last NUL,
-/// then each symbol is one comparison; reads charge their bytes and
-/// every table word, chain word and symbol spends one step, before
-/// the read or scan it pays for.
+/// loader prefers. Linear: `span` holds only the precomputed last NUL,
+/// so each symbol is one comparison. Each read's length is capped
+/// before it is issued and its moved bytes are charged when it
+/// returns; every table word, GNU bucket, chain word and symbol spends
+/// one step after the cap check and before the read it pays for.
 fn names_confined(
     file: &std::fs::File,
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     meter: &mut p11scope_manifest::elf::ProofMeter,
     loader: &p11scope_manifest::elf::LoaderView,
     tables: SymbolTables,
-    names: &[u8],
+    span: &name_span::NameSpan,
 ) -> Result<bool, String> {
     // `Elf64_Sym`: the loader ignores `DT_SYMENT`.
     const SYMBOL: u64 = 24;
     const MAX_SYMBOLS: u64 = 1 << 17;
     const MAX_CHAIN_RUN: u64 = 1024;
-    // Every read (tables and symbols) fits `MAX_SYMBOLS` symbols.
+    // Every read (tables and symbols) fits `MAX_SYMBOLS` symbols; a
+    // spend is only made for a read that fits, so an oversized table
+    // doubts without exhausting the meter.
+    let fits = |len: u64| len <= MAX_SYMBOLS * SYMBOL;
     let mut read = |meter: &mut p11scope_manifest::elf::ProofMeter,
                     vaddr: u64,
                     len: u64|
@@ -658,7 +731,7 @@ fn names_confined(
         // Buckets and chains hold symbol indices (0 ends a chain); the
         // loader follows them unchecked, so each must stay below `nchain`.
         let words = nbucket + nchain;
-        if !meter.spend_steps(words) {
+        if !fits(words * 4) || !meter.spend_steps(words) {
             return Ok(false);
         }
         let Some(table) = read(meter, hash.saturating_add(8), words * 4)? else {
@@ -676,7 +749,7 @@ fn names_confined(
         };
         let (nbuckets, symoffset, bloom) = (word(&head, 0), word(&head, 1), word(&head, 2));
         let buckets_at = hash.saturating_add(16 + bloom * 8);
-        if !meter.spend_steps(nbuckets) {
+        if !fits(nbuckets * 4) || !meter.spend_steps(nbuckets) {
             return Ok(false);
         }
         let Some(buckets) = read(meter, buckets_at, nbuckets * 4)? else {
@@ -713,30 +786,16 @@ fn names_confined(
         // No symbol is reachable, so no name can resolve.
         return Ok(true);
     }
-    if !meter.spend_steps(count) {
+    if !fits(count * SYMBOL) || !meter.spend_steps(count) {
         return Ok(false);
     }
-    // A name at `o` ends inside the span iff a NUL sits in `[o, len)`,
-    // i.e. `o <= last_nul`: one reverse scan, one step.
-    let Some(last_nul) = last_nul(names, meter) else {
-        return Ok(false);
-    };
     let Some(symbols) = read(meter, symtab, count * SYMBOL)? else {
         return Ok(false);
     };
     let (symbols, _) = symbols.as_chunks::<{ SYMBOL as usize }>();
     Ok(symbols.iter().all(|symbol| {
-        u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize <= last_nul
+        span.terminates(u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize)
     }))
-}
-
-/// The highest NUL index in `names`, found once (one step); `None`
-/// when the span holds no NUL or the step is refused.
-fn last_nul(names: &[u8], meter: &mut p11scope_manifest::elf::ProofMeter) -> Option<usize> {
-    if !meter.spend_steps(1) {
-        return None;
-    }
-    names.iter().rposition(|byte| *byte == 0)
 }
 
 /// Display spelling for a held event fd: its readlink at this instant.

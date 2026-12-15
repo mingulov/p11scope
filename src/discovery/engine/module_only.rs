@@ -489,6 +489,209 @@ mod tests {
         assert!(!plain.named_target_exited());
     }
 
+    fn tap_record(kind: u8, pid: u32, hook_ts_ns: u64) -> DiscoveryRecord {
+        let mut record = zeroed_record(kind, pid);
+        record.hook_ts_ns = hook_ts_ns;
+        record
+    }
+
+    fn taps(engine: &mut Engine) -> Vec<(u32, u64)> {
+        engine
+            .take_exit_taps(usize::MAX)
+            .into_iter()
+            .map(|tap| (tap.pid, tap.hook_ts_ns))
+            .collect()
+    }
+
+    /// Direct dispatch in module-only mode still taps leader exits for
+    /// the semantic retire path (exactly once per exit record, both
+    /// leader-exit kinds), while EXEC and unknown records tap nothing
+    /// and no discovery loss is filed.
+    #[test]
+    fn module_only_dispatch_taps_leader_exits_without_scanning() {
+        for kind in [DISCOVERY_KIND_LEADER_EXIT, DISCOVERY_KIND_LEADER_EXIT_MAPPINGS] {
+            let mut engine = module_only_engine();
+            let mut session = ScriptedSession::default();
+            let mut additions = true;
+            let mut pending = PendingViewRetirements::new();
+            let mut exec_refresh = BTreeSet::new();
+            let mut mismatches = Vec::new();
+            let outcome = engine
+                .dispatch_discovery_record(
+                    queued(tap_record(kind, 424_242, 777)),
+                    &mut session,
+                    &mut additions,
+                    &mut pending,
+                    &mut exec_refresh,
+                    &mut mismatches,
+                )
+                .unwrap();
+            assert!(outcome.required_complete());
+            assert_eq!(taps(&mut engine), vec![(424_242, 777)], "kind {kind}");
+            assert!(
+                engine.all_leader_exit_events.contains(&(424_242, 777)),
+                "kind {kind}: order ledger seeded"
+            );
+            assert_eq!(engine.pid_descendant_gaps, 0, "kind {kind}: no gap filing");
+            assert!(no_live_loss(&engine), "kind {kind}");
+            assert_eq!(engine.counters.scan_ms, 0);
+        }
+        for kind in [DISCOVERY_KIND_EXEC, 99] {
+            let mut engine = module_only_engine();
+            let mut session = ScriptedSession::default();
+            let mut additions = true;
+            let mut pending = PendingViewRetirements::new();
+            let mut exec_refresh = BTreeSet::new();
+            let mut mismatches = Vec::new();
+            engine
+                .dispatch_discovery_record(
+                    queued(tap_record(kind, 424_242, 777)),
+                    &mut session,
+                    &mut additions,
+                    &mut pending,
+                    &mut exec_refresh,
+                    &mut mismatches,
+                )
+                .unwrap();
+            assert!(taps(&mut engine).is_empty(), "kind {kind} taps nothing");
+            assert!(no_live_loss(&engine), "kind {kind}");
+        }
+    }
+
+    /// The record pass drops scannable records but taps every leader
+    /// exit in ring order, exactly once each.
+    #[test]
+    fn module_only_process_records_taps_leader_exits_in_order() {
+        let mut engine = module_only_engine();
+        let mut session = ScriptedSession::default();
+        let mut records = vec![
+            queued(tap_record(DISCOVERY_KIND_EXEC, 111, 10)),
+            queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 222, 20)),
+            queued(tap_record(99, 333, 30)),
+            queued(tap_record(DISCOVERY_KIND_LEADER_EXIT_MAPPINGS, 444, 40)),
+        ];
+        let mut pending = PendingViewRetirements::new();
+        let mut additions = true;
+        let mut collect =
+            |_session: &mut dyn EngineSession| -> Result<(Vec<DiscoveryRecord>, u64)> {
+                Ok((Vec::new(), 0))
+            };
+        let mut closure = PauseClosure::new(true);
+        let changed = engine
+            .process_discovery_records(
+                &mut session,
+                &mut records,
+                &mut pending,
+                &mut additions,
+                &mut collect,
+                &mut closure,
+            )
+            .unwrap();
+        assert!(!changed);
+        assert!(records.is_empty());
+        assert!(closure.required_complete());
+        assert_eq!(taps(&mut engine), vec![(222, 20), (444, 40)]);
+        assert_eq!(engine.pid_descendant_gaps, 0);
+        assert!(no_live_loss(&engine));
+        assert_eq!(engine.counters.scan_ms, 0);
+    }
+
+    /// The frame batch gate taps leader exits from both the retained
+    /// pending queue and the fresh batch, in queue order, before the
+    /// drop; loader work still clears and nothing scans.
+    #[test]
+    fn module_only_batch_taps_leader_exits_from_pending_and_fresh() {
+        let mut engine = module_only_engine();
+        engine
+            .pending_discovery_records
+            .push(queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 555, 50)));
+        let mut session = ScriptedSession::with_records([], 0);
+        let changed = engine
+            .apply_discovery_batch(
+                &mut session,
+                vec![tap_record(DISCOVERY_KIND_LEADER_EXIT_MAPPINGS, 666, 60)],
+                0,
+            )
+            .unwrap();
+        assert!(!changed);
+        assert_eq!(taps(&mut engine), vec![(555, 50), (666, 60)]);
+        assert_eq!(engine.pid_descendant_gaps, 0);
+        assert!(no_live_loss(&engine));
+        assert_eq!(engine.counters.scan_ms, 0);
+        assert_eq!(engine.inventory_passes, 0);
+    }
+
+    /// The backlog quantum stays a no-op in module-only mode: a pending
+    /// leader exit is neither pulled nor tapped there; the next frame
+    /// batch owns the tap.
+    #[test]
+    fn module_only_backlog_defers_leader_exit_tap_to_frame_batch() {
+        let mut engine = module_only_engine();
+        engine
+            .pending_discovery_records
+            .push(queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 777, 70)));
+        let mut session = ScriptedSession::with_records([tap_record(99, 1, 1)], 0);
+        let outcome = engine.service_backlog_quantum(&mut session).unwrap();
+        assert!(!outcome.changed && !outcome.progressed && !outcome.pending);
+        assert_eq!(engine.pending_discovery_records.len(), 1, "still pending");
+        assert!(taps(&mut engine).is_empty(), "backlog taps nothing");
+        let changed = engine.apply_discovery_batch(&mut session, Vec::new(), 0).unwrap();
+        assert!(!changed);
+        assert_eq!(taps(&mut engine), vec![(777, 70)], "frame batch taps it");
+    }
+
+    /// Every guard arm of the module-only exit poll: ordinary mode
+    /// never polls even with an exited matching view retained, a
+    /// non-`Pid` scope never polls, and a `Pid` scope naming another
+    /// pid never matches the exited view.
+    #[test]
+    fn module_only_named_target_exited_guards_mode_scope_and_pid() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut engines: Vec<Engine> = (0..3)
+            .map(|_| {
+                let mut engine = module_only_engine();
+                engine.views.push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+                engine
+            })
+            .collect();
+        engines[0].scope = Scope::Pid(pid);
+        let mut plain = Engine::empty();
+        plain.scope = Scope::Pid(pid);
+        plain
+            .views
+            .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+        assert!(!engines[0].named_target_exited(), "alive: no exit");
+        child.kill().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !engines[0].named_target_exited() {
+            assert!(std::time::Instant::now() < deadline, "exit never proven");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.wait();
+        assert!(
+            engines[0].named_target_exited(),
+            "module-only Pid scope polls the exited view"
+        );
+        assert!(
+            !plain.named_target_exited(),
+            "ordinary mode never polls, exited matching view retained"
+        );
+        engines[1].scope = Scope::System;
+        assert!(
+            !engines[1].named_target_exited(),
+            "non-Pid scope never polls"
+        );
+        engines[2].scope = Scope::Pid(pid + 1);
+        assert!(
+            !engines[2].named_target_exited(),
+            "another pid's scope never matches this view"
+        );
+    }
+
     /// Learned-file service never consumes the pending queue in
     /// module-only mode: no candidate is staged, pinned or attached.
     #[test]

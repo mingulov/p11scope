@@ -31,7 +31,7 @@ t deep-union shape=chain:5 files=none;.=10\n;d=11\n;d/d=12\n;d/d/d=13\n;d/d/d/d=
 t deep-limit shape=chain:70 files=*:13\n;.=10\n;d=11\n;d/d=12\n lim=depth:64 => p=I:DepthLimit:4 u=10@.,11@d,12@d/d,13@d/d/d un=4 dirs=65 members=4 path=4105 membytes=195 peak=68 treesh=e55e359f files=71
 t chain64-exact shape=chain:64 files=*:11\n => p=ok:1 u=11@. un=1 dirs=65 members=1 path=4096 membytes=195 peak=68 treesh=90dadc30 files=65
 t dirs-exact shape=flat:2 files=none;.=10\n;d0=11\n;d1=12\n lim=dirs:3 => p=ok:3 u=10@.,11@d0,12@d1 un=3 dirs=3 members=3 path=8 membytes=9 peak=5 treesh=07e80e37 files=3
-t dirs-refuse shape=flat:2 files=none;.=10\n;d0=11\n;d1=11\n lim=dirs:2 passes=2 => p=I:DirectoryLimit:2|I:Continuation:1 u=10@.,11@d0 un=2 dirs=1 members=1 path=4 membytes=3 peak=5 treesh=2970fe24 files=3
+t dirs-refuse shape=flat:2 files=none;.=10\n;d0=11\n;d1=11\n lim=dirs:2 passes=2 locset=11:d0,d1 => p=I:DirectoryLimit:2|I:Continuation:1 u=10@.,11@{d0,d1} un=2 dirs=1 members=1 path=4 membytes=3 peak=5 treesh=2970fe24 files=3
 t members-exact shape=flat:0 files=*:11\n12\n13\n lim=mem:3 => p=ok:3 u=11@.,12@.,13@. un=3 dirs=1 members=3 path=0 membytes=9 peak=4 treesh=ded514af files=1
 t members-resume shape=flat:0 files=*:11\n12\n13\n lim=mem:2 passes=2 => p=I:MemberLimit:2|I:Continuation:1 u=11@.,12@.,13@. un=3 dirs=1 members=1 path=0 membytes=0 peak=4 treesh=ded514af files=1
 t file-refuse shape=flat:0 files=*:11\n lim=file:3 => p=I:FileBytesLimit:1 u=11@. un=1 dirs=1 members=1 path=0 membytes=3 peak=4 treesh=ad16bcea files=1

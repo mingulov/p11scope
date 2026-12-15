@@ -16,6 +16,7 @@ use super::{Engine, EngineSession};
 use p11scope_ebpf_common::{MemberFileKey, MemberStop};
 use p11scope_manifest::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt as _;
 
 type ProviderRows = Vec<(MemberFileKey, crate::fanotify::LearnedCandidate)>;
 
@@ -545,8 +546,12 @@ fn open_exec_row(
     pid: u32,
     row: &ExecRow,
     deadline: std::time::Instant,
-) -> Result<std::fs::File, String> {
+) -> Result<(std::fs::File, std::fs::Metadata), String> {
     use std::os::unix::ffi::OsStrExt as _;
+    #[cfg(test)]
+    if let Some(injected) = super::tests::member_stop_charge::injected_open(row.key) {
+        return injected;
+    }
     if let Ok(file) = proc.open_mapped_file(row.start, row.end, deadline) {
         return opened_row_file(file, row, true);
     }
@@ -572,12 +577,11 @@ fn opened_row_file(
     file: std::fs::File,
     row: &ExecRow,
     through_map_files: bool,
-) -> Result<std::fs::File, String> {
-    use std::os::unix::fs::MetadataExt as _;
-    let ino = file
+) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    let meta = file
         .metadata()
-        .map_err(|error| format!("member file metadata: {error}"))?
-        .ino();
+        .map_err(|error| format!("member file metadata: {error}"))?;
+    let ino = meta.ino();
     let accepted = if row.stopping {
         // By path, the file maps printed: the stopped one only when
         // that is the kernel row's inode too.
@@ -586,7 +590,7 @@ fn opened_row_file(
         ino == row.maps_ino || (through_map_files && ino == row.key.ino)
     };
     if accepted {
-        Ok(file)
+        Ok((file, meta))
     } else {
         Err("the opened member file is no longer the mapped inode".into())
     }
@@ -927,7 +931,7 @@ impl Engine {
             self.note_first_use_gap(tgid, "a mapped file is FUSE-backed");
         }
         // A file not proven (the stopping file unmapped or unreadable, or
-        // a row the walk never reached) stays uncleared, so a later mapper
+        // a row the walk left unproven) stays uncleared, so a later mapper
         // stops and tries again. This member runs with it unproven, now or
         // after a hold for another provider: it may be a provider, so the
         // named first-use gap is filed.
@@ -1010,7 +1014,7 @@ impl Engine {
 
     /// Proves uncleared executable rows (non-providers to clear, providers
     /// staged); each open's meter charges the engine budget, a refused
-    /// charge stops the walk, and a row it never reaches sets the flag.
+    /// charge stops the walk, and a row unreached or unproven sets the flag.
     fn prove_member_rows(
         &mut self,
         pin: &crate::process::PidPin,
@@ -1031,7 +1035,7 @@ impl Engine {
                 break;
             }
             seen.insert(row.key);
-            let Ok(file) = open_exec_row(proc, pin.pid(), &row, deadline) else {
+            let Ok((file, meta)) = open_exec_row(proc, pin.pid(), &row, deadline) else {
                 continue;
             };
             let naming = || match pin.pidfd() {
@@ -1052,12 +1056,7 @@ impl Engine {
                     cleared.push(row.key);
                 }
                 Ok(Some((loader_exe, loader_unknown_reason))) => {
-                    let Ok((dev, ino)) = file.metadata().map(|meta| {
-                        use std::os::unix::fs::MetadataExt as _;
-                        (meta.dev(), meta.ino())
-                    }) else {
-                        continue;
-                    };
+                    let (dev, ino) = (meta.dev(), meta.ino());
                     let display_path = crate::fanotify::display_path_for(&file)
                         .unwrap_or_else(|| String::from_utf8_lossy(&row.path).into_owned());
                     providers.push((
@@ -1079,7 +1078,9 @@ impl Engine {
                 Err(_) => {}
             }
         }
-        (cleared, providers, unproven)
+        // Every reached row left unanswered (unopened, doubted) is unproven too.
+        let unanswered = seen.len() > cleared.len() + providers.len();
+        (cleared, providers, unproven || unanswered)
     }
 
     /// Whether a proven provider falls outside the capture's selection:

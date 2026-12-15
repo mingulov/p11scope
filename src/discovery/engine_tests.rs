@@ -23,7 +23,7 @@ mod exit_proof;
 #[path = "inventory_claims_tests.rs"]
 mod inventory_claims;
 #[path = "member_stop_charge_tests.rs"]
-mod member_stop_charge;
+pub(super) mod member_stop_charge;
 #[path = "tabled_readiness_tests.rs"]
 mod tabled_readiness;
 use crate::discovery::identity::test_fixture::{

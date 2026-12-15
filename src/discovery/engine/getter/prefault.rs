@@ -262,8 +262,7 @@ pub(crate) fn prefault_range_proven_any_with<F>(
 where
     F: FnMut(u64, u64) -> std::io::Result<FileIdentity>,
 {
-    identity_of(start, end)
-        .is_ok_and(|candidate| expected.iter().any(|identity| candidate == *identity))
+    identity_of(start, end).is_ok_and(|candidate| expected.contains(&candidate))
 }
 
 /// Reads every range in `CHUNK`-sized pieces through `read`. Before

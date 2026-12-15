@@ -2817,7 +2817,7 @@ mod wiring_tests {
                 "image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised)",
             ],
         );
-        for absent in ["after_raised = false", "(batch, _)"] {
+        for absent in ["after_raised = false", "(batch, _)", ".map(|"] {
             pinned_absent(
                 "src/attach/snapshot.rs",
                 "Session::semantic_receipt_state",

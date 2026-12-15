@@ -331,6 +331,63 @@ fn image_bank_harness_select_flip_closed_zero() {
     );
 }
 
+/// The proof-only bank query cover's trip causes: visits and
+/// deadline exhaustion record their own `IMG_FAIL_*` cause, the
+/// first recorded cause wins, and invalid/terminal shapes stay
+/// generic. Host-compiles the real `image_bank_proof.c` through
+/// `bank_query_tests.c`; the binary asserts the literal causes.
+#[test]
+fn image_bank_query_cover_trip_causes_are_host_pinned() {
+    let native = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/native");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/image-identity/bank_query_tests.c");
+    assert!(source.is_file(), "bank query fixture must exist");
+    let work = std::env::temp_dir().join(format!("p11scope-bank-query-{}", std::process::id()));
+    std::fs::create_dir_all(&work).expect("bank query work dir");
+    let binary = work.join("bank_query_tests");
+    let cwd = std::env::current_dir().expect("cwd");
+    let compiler = clang_resolve::resolve_executable_in(
+        "clang-18",
+        &std::env::var_os("PATH").unwrap_or_default(),
+        &cwd,
+    )
+    .expect("bank query fixture needs an executable clang-18 on PATH");
+    let compile = std::process::Command::new(&compiler)
+        .args([
+            "-O1",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unknown-attributes",
+        ])
+        .arg("-I")
+        .arg(&native)
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("spawn host cc for the bank query fixture");
+    assert!(
+        compile.status.success(),
+        "bank query fixture must compile -Werror-clean: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("run bank query fixture");
+    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+    assert!(
+        run.status.success(),
+        "bank query trip causes must hold:\n{stdout}\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        stdout.contains("bank query cover trip causes verified"),
+        "bank query scenarios must run, not just compile: {stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 /// F4 refusal order: a second leader entering on an already-used call id is
 /// refused without spending a ticket, admitting a call or installing a
 /// binding; the first call's binding is untouched and still completes.

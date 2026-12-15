@@ -622,6 +622,7 @@ fn live_scan_prepare<W, P, E>(
 /// The positive seal over one prepared live scan source: the
 /// source is constructed exactly from the prepared parts and
 /// the domain, slot and fence forward into the scan bracket.
+#[allow(clippy::too_many_arguments)] // One prepared source plus its seal values, forwarded exactly.
 fn scan_image_seal<'a, F: Fn() -> u64>(
     session: &'a mut super::Session,
     pin: &'a crate::process::PidPin,
@@ -647,6 +648,7 @@ fn scan_image_seal<'a, F: Fn() -> u64>(
 /// The absence seal over one prepared live scan source: the
 /// source is constructed exactly from the prepared parts and
 /// the domain, slot and fence forward into the absence bracket.
+#[allow(clippy::too_many_arguments)] // One prepared source plus its seal values, forwarded exactly.
 fn prove_image_absence_seal<'a, F: Fn() -> u64>(
     session: &'a mut super::Session,
     pin: &'a crate::process::PidPin,

@@ -77,18 +77,21 @@ Each machine-block row carries one token:
   target-root helpers, `identify`, the `inspect_file*` composition,
   self-mapping helpers) carry their real-owner token instead.
   Production-only tokens (`port-caller`, `different-shape`, `adopt`,
-  `donor-def`) in test context and test-only tokens (`test-caller`,
-  `test-only`, `donor-test`, `test-name`) in production context are
-  likewise red: dispositions are anchored by enclosing item, never by
-  line text alone.
+  `donor-def`, `compound-gated`) in test context and test-only tokens
+  (`test-caller`, `test-only`, `donor-test`, `test-name`) in
+  production context are likewise red: dispositions are anchored by
+  enclosing item, never by line text alone.
 - `donor-test`: the donors' own tests.
-- `compound-gated`: test-shaped code whose only gate is a compound
-  cfg (e.g. `#[cfg(all(test, ...))]`), which the scanner's closed
-  allowlist refuses, so the classifier context is production; the
-  token itself is context-free and records that refusal at the
-  site. No switchover action is taken on its word alone; retoken
-  to a `test-*` token only when the gate becomes an exact
-  allowlist shape.
+- `compound-gated` (P): test-shaped code whose only gate is a
+  compound cfg requiring `test` (e.g. `#[cfg(all(test, ...))]`), which
+  the scanner's closed allowlist refuses, so the classifier context
+  is production. The token is production-only and mechanically
+  checked: the row must sit in production context and name a proven
+  refusal — an enclosing item whose cfg stack requires `test`
+  positively, or a compound-gated inclusion edge reaching the file
+  — or the check is red. No switchover action is taken on its word
+  alone; retoken to a `test-*` token only when the gate becomes an
+  exact allowlist shape.
 - `procfs`: `/proc` opening/reading staying for the procfs lane
   (census, maps/mem/exe/mountinfo, task dirs, retained opens, metered
   primitives, doctor diagnostics).

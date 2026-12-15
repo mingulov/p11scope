@@ -651,8 +651,8 @@ static int pin_to_current_cpu(void)
 {
     int cpu = sched_getcpu();
     cpu_set_t set;
-    if (cpu < 0) {
-        cpu = 0;
+    if (cpu < 0 || cpu >= CPU_SETSIZE) {
+        return -1;
     }
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);

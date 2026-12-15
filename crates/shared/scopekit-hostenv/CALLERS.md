@@ -40,9 +40,12 @@ or owned elsewhere): generic directory verbs (`read_dir`,
 `getdents`, `openat`, `File::open`, `metadata`, `read_link`) are
 shared with other lanes' readers - hostenv's census sites co-occur
 with the bare-fd-path literal, `libc::dirfd`, or fn-name hits;
-message-text contents are covered by their matcher's row (decision
-points are all matched); `crates/ebpf` and `crates/ebpf-common`
-have no hostenv use. `tests/` is out of scope by brief (guards
+syntax tokens are matched in code only (string/comment contents
+blanked, format captures kept), so a token appearing only as
+message text rows nothing - the literal patterns (domain paths,
+`CapEff:` lines, env-var names, errno/refusal vocabulary) are the
+deliberate exception, matched as text by design; `crates/ebpf` and
+`crates/ebpf-common` have no hostenv use. `tests/` is out of scope by brief (guards
 and fixtures there touch hostenv vocabulary - e.g.
 `tests/architecture_guards.rs` pins the `setrlimit` sites,
 `tests/capture_stderr_delivery.rs` and
@@ -93,13 +96,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `crates/bpf-multi/src/lib.rs:842` | for errno in [0, libc::EINVAL, libc::EPERM, libc::EACCES, libc::EMFILE] { | fd-emfile | test |  |
 | `crates/bpf-multi/src/lib.rs:962` | Err::<Vec<(u64, u64)>, _>(os_error(libc::EMFILE)) | fd-emfile | test |  |
 | `crates/bpf-multi/src/lib.rs:1004` | return Err(os_error(libc::EMFILE)); | fd-emfile | test |  |
-| `crates/devtools/regroup/tests/common/mod.rs:38` | for entry in std::fs::read_dir(&dir).expect("readdir") { | close-readdir | test |  |
-| `crates/devtools/regroup/tests/roundtrip.rs:23` | for entry in std::fs::read_dir(&dir).expect("readdir") { | close-readdir | test |  |
 | `crates/discover/src/isolation.rs:1779` | fn prlimit64_on_other_pids_evaluates_to_eacces() { | rlimit-prlimit | test |  |
 | `crates/discover/src/isolation.rs:1787` | libc::SYS_prlimit64 as u32, | rlimit-prlimit | test |  |
-| `crates/discover/src/isolation.rs:1788` | "wrong number for prlimit64" | rlimit-prlimit | test |  |
-| `crates/discover/src/isolation.rs:1793` | "prlimit64 on self must stay allowed" | rlimit-prlimit | test |  |
-| `crates/discover/src/isolation.rs:1799` | "prlimit64 on pid {pid} escapes the fence" | rlimit-prlimit | test |  |
 | `crates/discover/src/main.rs:25` | fn active_caps() -> u64 { | cap-active | prod | STAYS (drop-verification policy: 4-set OR + fail-open differs from the observer's effective-set read) |
 | `crates/discover/src/main.rs:32` | let value = ["CapInh:", "CapPrm:", "CapEff:", "CapAmb:"] | cap-amb-line,cap-eff-line,cap-inh-line,cap-prm-line | prod | STAYS (drop-verification policy: 4-set OR + fail-open differs from the observer's effective-set read) |
 | `crates/discover/src/main.rs:103` | struct CapHeader { | cap-header | prod | STAYS (acknowledged: helper-local FFI layout) |
@@ -439,7 +437,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/tests.rs:9360` | "{failed_program} must stop after typed Aya EMFILE" | fd-emfile | test |  |
 | `src/attach/tests.rs:9466` | aya_attach_errno(libc::EMFILE), | fd-emfile | test |  |
 | `src/attach/tests.rs:9534` | bail!("diagnostic mentions EMFILE, but has no errno cause"); | fd-emfile | test |  |
-| `src/attach/tests.rs:10476` | let raise = chain.find("raise_nofile()").expect("raise site"); | fd-raise | test |  |
 | `src/capacity.rs:466` | occupancy_source: "history Registry limit (runtime RLIMIT_NOFILE-derived, capped)", | rlimit-nofile | prod | STAYS (message text; not a limit read) |
 | `src/capacity.rs:2729` | pub const T7_ENVELOPE_RESERVE_FDS: u64 = 64; | fd-t7-reserve | prod | STAYS (test-cell policy; takes served values) |
 | `src/capacity.rs:2746` | pub fn t7_boundary_preflight( | fd-t7-preflight | prod | STAYS (test-cell policy; takes served values) |
@@ -1196,7 +1193,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/sweep_attribution.rs:1553` | fn for_lease(self, lease: Option<&FdLease>) -> Option<&'p ProofStatPool> { | fd-lease,fd-lease-for,fd-lease-ident,fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
 | `src/discovery/sweep_attribution.rs:1554` | if lease.is_some_and(\|lease\| lease.immediate_io) { | fd-lease-ident | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
 | `src/discovery/sweep_attribution.rs:1562` | impl Drop for FdLease { | fd-lease | prod | PORTED (`lease::FdLease`; same expect text) |
-| `src/discovery/sweep_attribution.rs:1576` | .expect("a physical lease is returned once"); | fd-lease-ident | prod | PORTED (`lease::FdLease`; same expect text) |
 | `src/discovery/sweep_attribution.rs:1581` | pub(crate) struct IoResources { | fd-io-resources | prod | PORTED (`lease::IoResources::*`) |
 | `src/discovery/sweep_attribution.rs:1582` | owner: ReservationOwner, | fd-reservation | prod | PORTED (`lease::IoResources::*`) |
 | `src/discovery/sweep_attribution.rs:1586` | impl IoResources { | fd-io-resources | prod | PORTED (`lease::IoResources::*`) |
@@ -1545,7 +1541,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:576` | let mut tick = FdReserveTick::from_counts(0, 1000); | fd-tick,fd-tick-from | test |  |
 | `src/fd_budget.rs:577` | tick.note_opened_n(u64::MAX); | fd-tick-note-n | test |  |
 | `src/fd_budget.rs:579` | assert!(tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:593` | const TEST: &str = "fd_budget::tests::handle_table_inserted_rows_debit_the_fd_reserve"; | fd-path | test |  |
 | `src/fd_budget.rs:599` | current.rlim_max >= 512, | rlimit-max | test |  |
 | `src/fd_budget.rs:603` | let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512"); | fd-tick | test |  |
 | `src/fd_budget.rs:607` | crate::discovery::handle_table::HandleTable::new(MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles | test |  |
@@ -1555,7 +1550,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:645` | let open = open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-self-fd | test |  |
 | `src/fd_budget.rs:648` | open as u64 + FD_RESERVE <= 512 + 4, | fd-reserve-const | test |  |
 | `src/fd_budget.rs:649` | "held {open} fds against soft 512 with reserve {FD_RESERVE}: the estimate undercounted" | fd-reserve-const | test |  |
-| `src/fd_budget.rs:660` | const TEST: &str = "fd_budget::tests::reviewed_fd_snapshot_pidfd_only_views_hold_reserve"; | fd-path | test |  |
 | `src/fd_budget.rs:666` | current.rlim_max >= 512, | rlimit-max | test |  |
 | `src/fd_budget.rs:670` | let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512"); | fd-tick | test |  |
 | `src/fd_budget.rs:675` | if reserve_defers(Some(&tick)) { | fd-defers | test |  |
@@ -1712,11 +1706,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/inventory/setup.rs:1851` | crate::caps::drop_to_keep(keep) | cap-drop,caps-path | prod | SERVED (path swap) |
 | `src/inventory/terminal.rs:558` | reclaim_pass_heap(); | alloc-reclaim | prod | STAYS (same) |
 | `src/inventory/tests.rs:1347` | reason.contains(crate::userns::CAUSE_CODE), | userns-cause-code,userns-path | test | TEST (stays) |
-| `src/inventory/tests.rs:1678` | body.contains("post_setup_keep"), | cap-post-keep | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/inventory/tests.rs:1679` | "the native lane must shed via post_setup_keep after attach" | cap-post-keep | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/inventory/tests.rs:1682` | body.contains("drop_to_keep"), | cap-drop | test |  |
-| `src/inventory/tests.rs:1683` | "the shed must drop via drop_to_keep" | cap-drop | test |  |
-| `src/inventory/tests.rs:1703` | body.contains("post_setup_shed_needed"), | cap-post-needed | test |  |
 | `src/main.rs:23` | let _ = p11scope::allocator::apply_allocator_tuning(); | alloc-apply,alloc-path | prod | SERVED (path swap) |
 | `src/main.rs:128` | && let Some(effective) = p11scope::caps::read_effective() | cap-read-eff,caps-path | prod | SERVED (path swap) |
 | `src/main.rs:130` | p11scope::caps::set_invoking_effective(effective); | cap-set-invoking,caps-path | prod | STAYS (app startup wiring) |
@@ -1876,7 +1865,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/tests.rs:3196` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
 | `src/run/tests.rs:3198` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
 | `src/run/tests.rs:3206` | let code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
-| `src/run/tests.rs:3233` | "closer failed above the lowered limit: status {status:#x} (120 pins the child's own setrlimit)" | rlimit-set | test |  |
 | `src/run/tests.rs:3285` | rlim_cur: 0, | rlimit-cur | test |  |
 | `src/run/tests.rs:3286` | rlim_max: 0, | rlimit-max | test |  |
 | `src/run/tests.rs:3291` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
@@ -1888,7 +1876,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/tests.rs:3322` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
 | `src/run/tests.rs:3324` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
 | `src/run/tests.rs:3333` | let code = match close_sweep_range(target as u32, target as u32) { | close-sweep | test |  |
-| `src/run/tests.rs:3354` | "sweep failed: status {status:#x} (120 pins the child's own setrlimit)" | rlimit-set | test |  |
 | `src/run/tests.rs:3403` | rlim_cur: u64::from(edge), | rlimit-cur | test |  |
 | `src/run/tests.rs:3404` | rlim_max: u64::from(edge), | rlimit-max | test |  |
 | `src/run/tests.rs:3407` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
@@ -1896,10 +1883,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/tests.rs:3418` | const SELF_FD: &[u8; 14] = b"/proc/self/fd\\0"; | fd-self-fd | test |  |
 | `src/run/tests.rs:3423` | let dense = i32::from(probe < 0 && last_errno() == libc::EMFILE); | fd-emfile | test |  |
 | `src/run/tests.rs:3435` | code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
-| `src/run/tests.rs:3461` | "closer failed in a dense table: status {status:#x} (120 pins the child's own setrlimit)" | rlimit-set | test |  |
 | `src/run/tests.rs:3554` | k: libc::SYS_close_range as u32, | close-sys | test |  |
 | `src/run/tests.rs:3600` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
-| `src/run/tests.rs:13870` | code.matches("crate::inventory::reclaim_pass_heap").count(), | alloc-reclaim | test |  |
 | `src/run/tests.rs:17875` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
 | `src/scope/inventory_cgroup.rs:255` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:304` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |

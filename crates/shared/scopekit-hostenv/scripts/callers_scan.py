@@ -26,9 +26,14 @@ import subprocess
 #   bare-fd-path literal, `libc::dirfd`, or fn-name hits. (opendir,
 #   readdir and closedir ARE matched: production uses are the discover
 #   snapshot and the workload census only.)
-# - message-text contents (strerror tables, remedy prose): covered by
-#   their matcher's row; the decision points (comparisons, matchers,
-#   classifiers) are all matched.
+# - syntax-token patterns are attributed on the code-only line
+#   (string/comment contents blanked, format captures kept), so a
+#   token that appears only as message text (`.expect("readdir")`)
+#   rows nothing. The LITERAL_LABELS below are the deliberate
+#   exception: their match target is text content (paths handed to
+#   a reader, `CapEff:` lines, env-var names, errno vocabulary in
+#   refusal strings and `contains(..)` classifiers), so they are
+#   attributed on the raw line.
 # - `.opened`/`.label()`/`.as_bool()`/`.is_nested_proven()` bare methods:
 #   shared method names; defs are file-scoped, bare uses are outside
 #   the boundary unless they co-occur with a path hit (`userns::`).
@@ -289,6 +294,25 @@ COVER_PATTERNS = [
     ("rlimit-max", r"\brlim_max\b"),
 ]
 
+# Literal-class labels: attributed on the raw line because their
+# match target is text content by design (see the pattern header).
+# Everything else is a syntax token, attributed on the code-only
+# line (strings/comments blanked). The split is explicit here so a
+# string-only message mention can never masquerade as a call site
+# for a syntax label, and a deliberate literal site (the
+# `/proc/self/fd` path passed to `read_dir`) keeps its row.
+LITERAL_LABELS = frozenset({
+    # Domain literals read or matched as data.
+    "fd-self-fd", "cap-eff-line", "cap-prm-line", "cap-inh-line",
+    "cap-amb-line", "userns-link", "userns-shape", "label-attr",
+    # Refusal-message text and the classifiers matching it.
+    "fd-boundary-message", "fd-emfile", "fd-enfile", "rlimit-nofile",
+    # Doctor/watchdog diagnosis-message vocabulary (scoped patterns).
+    "cap-admin-doc", "cap-ptrace-wd", "cap-kill-wd",
+    # Environment-variable names handled as text.
+    "alloc-max", "alloc-test-var",
+})
+
 TEST_PATH = re.compile(r"test|/tests/|^tests/|d4_.*_cells\.rs$|test_subject\.rs$")
 
 
@@ -301,6 +325,105 @@ TEST_PATH = re.compile(r"test|/tests/|^tests/|d4_.*_cells\.rs$|test_subject\.rs$
 # (a #[cfg(test)] helper no longer swallows following top-level items),
 # the test blanket applies the same scope attribution as the production
 # side, and hygiene validates the committed manifest delta by content.
+_FORMAT_CAPTURE_RE = re.compile(r"\{(?:[A-Za-z0-9_]+)?(?::[^{}]{0,80})?\}")
+
+
+def blank_non_code(text):
+    """Blank comments and string/char literals, keeping offsets/newlines.
+
+    Format-string captures (`{IDENT}`, `{0}`, `{IDENT:spec}`) are
+    kept verbatim: they are real code references embedded in a
+    string, so a syntax token there is a code use, not message
+    text. Everything else inside a literal is blanked.
+    """
+    out = list(text)
+    n = len(text)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+
+    def blank_string(a, b):
+        i = a
+        while i < b:
+            c = text[i]
+            if c == "{":
+                if i + 1 < b and text[i + 1] == "{":
+                    blank(i, i + 2)
+                    i += 2
+                    continue
+                m = _FORMAT_CAPTURE_RE.match(text, i, b)
+                if m:
+                    i = m.end()
+                    continue
+                blank(i, i + 1)
+                i += 1
+                continue
+            if c == "}":
+                blank(i, i + 2 if i + 1 < b and text[i + 1] == "}" else i + 1)
+                i += 2 if i + 1 < b and text[i + 1] == "}" else 1
+                continue
+            if c != "\n":
+                out[i] = " "
+            i += 1
+
+    i = 0
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            j = text.find("\n", i)
+            blank(i, n if j < 0 else j)
+            i = n if j < 0 else j
+        elif c == "/" and nxt == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth:
+                if text[j] == "/" and j + 1 < n and text[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif text[j] == "*" and j + 1 < n and text[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif c == "r" and nxt in "#\"":
+            m = re.match(r'r#*"', text[i:])
+            if m:
+                close = '"' + "#" * (len(m.group(0)) - 2)
+                j = text.find(close, i + len(m.group(0)))
+                j = n if j < 0 else j + len(close)
+                blank_string(i, j)
+                i = j
+            else:
+                i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            blank_string(i, j)
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.|[^'\\])'", text[i:])
+            if m:
+                blank(i, i + len(m.group(0)))
+                i += len(m.group(0))
+            else:
+                i += 1
+        else:
+            i += 1
+    return "".join(out)
+
+
 def tokenize(text):
     i, n, line = 0, len(text), 0
     while i < n:
@@ -372,6 +495,7 @@ class FileModel:
         with open(os.path.join(root, path), encoding="utf-8", errors="replace") as fh:
             self.text = fh.read()
         self.lines = self.text.split("\n")
+        self.code_lines = blank_non_code(self.text).split("\n")
         toks = list(tokenize(self.text))
         self.depth_at = [0] * (len(self.lines) + 1)
         d, ti = 0, 0
@@ -551,7 +675,12 @@ def scan(root):
     coverage labels attributed to the line, klass is "prod" or
     "test" by the scanner's own test-span attribution (never a
     hand-written claim). Comments and `use` lines are noise, as in
-    the gate's original layers.
+    the gate's original layers. Syntax labels are attributed on
+    the code-only line (string/comment contents blanked, format
+    captures kept); LITERAL_LABELS are attributed on the raw line.
+    The universe is `src/` + `crates/` minus exactly
+    `crates/shared/` (post-filtered by prefix, so a `shared/`
+    directory anywhere else stays in scope).
     """
     models = {}
 
@@ -575,7 +704,7 @@ def scan(root):
         combined = "|".join(f"({e[1]})" for e in patterns)
         out = subprocess.run(
             ["grep", "-rn", "-E", combined, "--include=*.rs",
-             "--exclude-dir=shared", "src", "crates"],
+             "src", "crates"],
             cwd=root, capture_output=True, text=True,
         )
         # Exit 1 is "no matches" (valid); exit > 1 is a degraded scan
@@ -597,9 +726,17 @@ def scan(root):
 
     found = {}
     for patterns in (EXACT_PATTERNS, COVER_PATTERNS):
-        compiled = compile_patterns(patterns)
+        compiled_syntax = compile_patterns(
+            [e for e in patterns if e[0] not in LITERAL_LABELS])
+        compiled_literal = compile_patterns(
+            [e for e in patterns if e[0] in LITERAL_LABELS])
         for path, lno, text in run_grep(patterns):
-            labels = attribute_patterns(compiled, path, text)
+            if path == "crates/shared" or path.startswith("crates/shared/"):
+                continue
+            code_lines = model(path).code_lines
+            code_text = code_lines[lno - 1] if 1 <= lno <= len(code_lines) else text
+            labels = attribute_patterns(compiled_syntax, path, code_text)
+            labels += attribute_patterns(compiled_literal, path, text)
             if not labels:
                 continue
             if is_noise(path, lno, text):
@@ -768,7 +905,7 @@ def table_drift(committed_rows, hits):
         return True, []
     diff = list(difflib.unified_diff(
         committed, regenerated, fromfile="committed", tofile="regenerated",
-        lineterm="?"))
+        lineterm=""))
     return False, diff
 
 

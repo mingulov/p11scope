@@ -2572,6 +2572,35 @@ mod tests {
             !cell.contains("read_word"),
             "KEM aarch64 arm must perform no target read"
         );
+        // Image-bank observed IP: x86 reads `rip` directly (base
+        // text), aarch64 reads `pc` through the helper; the rip read
+        // must stay inside the not-aarch64 arm.
+        let bank = std::fs::read_to_string(root.join("../ebpf/src/image_bank_proof.rs"))
+            .expect("read image-bank proof source");
+        let bank_sysv_at = bank
+            .find("#[cfg(not(bpf_target_arch = \"aarch64\"))]")
+            .expect("SysV bank ip arm present");
+        let bank_arm_at = bank[bank_sysv_at..]
+            .find("#[cfg(bpf_target_arch = \"aarch64\")]")
+            .expect("aarch64 bank ip arm present")
+            + bank_sysv_at;
+        assert!(
+            bank[bank_sysv_at..bank_arm_at].contains("(*ctx.regs).rip"),
+            "SysV bank ip must keep the direct rip read"
+        );
+        let bank_arm_end = bank[bank_arm_at..]
+            .find("\n    };")
+            .expect("aarch64 bank ip arm ends")
+            + bank_arm_at;
+        let bank_arm = &bank[bank_arm_at..bank_arm_end];
+        assert!(
+            bank_arm.contains("regs_instruction_pointer(ctx)"),
+            "aarch64 bank ip must read pc through the helper"
+        );
+        assert!(
+            !bank_arm.contains(".rip") && !bank_arm.contains(".rsp"),
+            "aarch64 bank ip arm must not read x86 pt_regs fields"
+        );
     }
 
     #[test]

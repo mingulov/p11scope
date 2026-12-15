@@ -47,8 +47,9 @@ Fail-closed rules (a green run proves each, a miss is red):
   line that is exactly `#[cfg(test)]` on its own line above the
   item (or, for fns, exactly `#[test]`), items inside a module
   proven that way, files in a package-rooted Cargo `tests/` tree
-  (its parent holds a `[package]` Cargo.toml) or an explicit
-  `[[test]]` target, and files included only through proven test
+  (its parent holds a `[package]` Cargo.toml, manifests parsed
+  with tomllib) or an explicit manifest target, and files
+  included only through proven test
   modules (inline-module components resolved). Every other shape
   is   production context, so a disposition swapped between a
   production and a test site with identical line text is red. A
@@ -80,6 +81,27 @@ Bounded: one linear pass over ~1.3k Rust files, no network, no writes.
 import re
 import sys
 from pathlib import Path
+
+
+def _select_toml_parser():
+    try:
+        import tomllib
+    except ModuleNotFoundError as error:
+        if error.name != "tomllib":
+            raise
+        try:
+            import tomli as tomllib
+        except ModuleNotFoundError as error:
+            if error.name != "tomli":
+                raise
+            raise ImportError(
+                "Python TOML parser unavailable; use Python >=3.11 or "
+                "install distro package python3-tomli for Python 3.10"
+            ) from error
+    return tomllib
+
+
+tomllib = _select_toml_parser()
 
 CRATE_DIR = Path(__file__).resolve().parent.parent
 ROOT = CRATE_DIR.parent.parent.parent
@@ -234,6 +256,7 @@ CANARY_MISSES = [
 
 
 def self_test():
+    global _CARGO_EXPLICIT_ROOTS, _CARGO_TEST_SEEDS
     failures = []
     for line, rel, family in CANARY_HITS:
         if family not in hits_for_line(line, rel):
@@ -475,6 +498,11 @@ def self_test():
              ("src/bin/helper.rs", "src/bin/helper/mod.rs")),
             ("examples/demo.rs", "helper",
              ("examples/helper.rs", "examples/helper/mod.rs")),
+            ("benches/demo.rs", "helper",
+             ("benches/helper.rs", "benches/helper/mod.rs")),
+            ("src/x/benches/foo.rs", "bar",
+             ("src/x/benches/foo/bar.rs",
+              "src/x/benches/foo/bar/mod.rs")),
             ("main.rs", "x", ("x.rs", "x/mod.rs")),
             ("crates/x/tests/sub/file.rs", "y",
              ("crates/x/tests/sub/file/y.rs",
@@ -495,6 +523,57 @@ def self_test():
             failures.append(
                 "canary: mod candidates for %s mod %s wrong: %r"
                 % (rel, name, _mod_candidates(rel, name)))
+    # Explicit manifest target paths are crate roots wherever they
+    # live (a custom [[test]]/[[bin]] path resolves children beside
+    # the file, never under its stem), checked before any
+    # target-directory arm. Synthetic seed sets are installed only
+    # for these checks and restored exactly afterwards.
+    crate_root_fn = globals().get("_is_crate_root_with")
+    if crate_root_fn is None:
+        failures.append("canary: explicit-root predicate helper missing")
+    else:
+        for rel, roots_arg, explicit_arg, want_root in [
+                ("src/custom/it.rs", set(), {"src/custom/it.rs"}, True),
+                ("it.rs", set(), {"it.rs"}, True),
+                ("src/custom/tool.rs", set(), {"src/custom/tool.rs"},
+                 True),
+                ("src/custom/other.rs", set(), {"src/custom/it.rs"},
+                 False)]:
+            if crate_root_fn(rel, roots_arg, explicit_arg) != want_root:
+                failures.append(
+                    "canary: explicit crate root for %s classified"
+                    " wrong want %s" % (rel, want_root))
+    saved_seeds = _cargo_test_seed_sets()
+    saved_explicit_roots = globals().get("_CARGO_EXPLICIT_ROOTS")
+    explicit_checks = []
+    try:
+        _CARGO_TEST_SEEDS = ({"", "crates/x"}, {"src/explicit_custom.rs"})
+        _CARGO_EXPLICIT_ROOTS = {
+            "src/explicit_custom.rs", "crates/x/custom/it.rs",
+            "src/custom/it.rs", "src/custom/tool.rs"}
+        for rel, want_cands in [
+                ("src/explicit_custom.rs",
+                 ("src/helper.rs", "src/helper/mod.rs")),
+                ("crates/x/custom/it.rs",
+                 ("crates/x/custom/helper.rs",
+                  "crates/x/custom/helper/mod.rs")),
+                ("src/custom/it.rs",
+                 ("src/custom/helper.rs", "src/custom/helper/mod.rs")),
+                ("src/custom/tool.rs",
+                 ("src/custom/helper.rs", "src/custom/helper/mod.rs")),
+                ("src/custom/plain.rs",
+                 ("src/custom/plain/helper.rs",
+                  "src/custom/plain/helper/mod.rs"))]:
+            explicit_checks.append(
+                (rel, _mod_candidates(rel, "helper"), want_cands))
+    finally:
+        _CARGO_TEST_SEEDS = saved_seeds
+        _CARGO_EXPLICIT_ROOTS = saved_explicit_roots
+    for rel, got_cands, want_cands in explicit_checks:
+        if got_cands != want_cands:
+            failures.append(
+                "canary: explicit-target candidates for %s wrong: %r"
+                " want %r" % (rel, got_cands, want_cands))
     # Exact #[path] extraction: only a stripped #[path line counts.
     for fake_lines, want_path in [
             (['#[path = "sub/thing.rs"]', "mod thing;"], "sub/thing.rs"),
@@ -557,12 +636,15 @@ def self_test():
         failures.append(
             "canary: live seed proof wrong (roots %r explicit %r)"
             % (sorted(live_roots), sorted(live_explicit)))
-    # Manifest-parser guards (synthetic texts): [package] needs a
-    # name line in that section, autotests=false suppresses the
-    # root, [[test]] name defaults to tests/<name>.rs and path
-    # overrides it, section state scopes both checks, and skipped
-    # manifest dirs (excluded prefixes, target segments) seed
-    # nothing.
+    # Manifest-parser guards (synthetic texts, parsed with
+    # tomllib): [package] needs a string name in that table,
+    # autotests=false suppresses the root, [[test]] name defaults
+    # to tests/<name>.rs (package and repo root) and path overrides
+    # it (path-only included; a multiline-string path parses),
+    # table scope confines both checks, text inside a multiline
+    # string seeds nothing, invalid TOML seeds nothing, and
+    # skipped manifest dirs (excluded prefixes, target segments)
+    # seed nothing.
     for text, pkg_dir, want_root, want_files in [
             ('[package]\nname = "x"\n', "crates/x", True, set()),
             ('[package]\nversion = "0.1"\n', "crates/x", False, set()),
@@ -580,7 +662,18 @@ def self_test():
              'path = "custom/it.rs"\n',
              "", True, {"custom/it.rs"}),
             ('[package]\nname = "x"\n[[test]]\nname = "foo"\n[lib]\n',
-             "crates/x", True, {"crates/x/tests/foo.rs"})]:
+             "crates/x", True, {"crates/x/tests/foo.rs"}),
+            ('[package]\nname = "x"\n[[test]]\nname = "foo"\n',
+             "", True, {"tests/foo.rs"}),
+            ('[package]\nname = "x"\n[[test]]\npath = "custom/only.rs"\n',
+             "crates/x", True, {"crates/x/custom/only.rs"}),
+            ('[package]\nname = "x"\ndescription = """\n[[test]]\n'
+             'name = "ghost"\n"""\n',
+             "crates/x", True, set()),
+            ('[package]\nname = "x"\n[[test]]\nname = "foo"\n'
+             'path = """custom/it.rs"""\n',
+             "crates/x", True, {"crates/x/custom/it.rs"}),
+            ('[package\nname = "x"\n', "crates/x", False, set())]:
         got_root, got_files = _manifest_test_seeds(text, pkg_dir)
         if got_root != want_root or got_files != want_files:
             failures.append(
@@ -597,6 +690,36 @@ def self_test():
             failures.append(
                 "canary: manifest dir %r skipped=%s want %s"
                 % (pkg_dir, _manifest_dir_skipped(pkg_dir), want_skip))
+    # Explicit target paths for every target kind (path entries
+    # only; name-only defaults are covered by the directory arms):
+    # a [[test]]/[[bin]]/[[example]]/[[bench]] path file is a crate
+    # root, and text inside a multiline string is never a target.
+    paths_fn = globals().get("_manifest_explicit_target_paths")
+    if paths_fn is None:
+        failures.append("canary: explicit target paths helper missing")
+    else:
+        for text, pkg_dir, want_paths in [
+                ('[package]\nname = "x"\n[[test]]\npath = "src/custom/it.rs"\n'
+                 '[[bin]]\nname = "t"\npath = "src/custom/tool.rs"\n'
+                 '[[example]]\npath = "src/custom/demo.rs"\n'
+                 '[[bench]]\npath = "src/custom/benchy.rs"\n',
+                 "crates/x",
+                 {"crates/x/src/custom/it.rs",
+                  "crates/x/src/custom/tool.rs",
+                  "crates/x/src/custom/demo.rs",
+                  "crates/x/src/custom/benchy.rs"}),
+                ('[package]\nname = "x"\n[[bin]]\nname = "t"\n',
+                 "crates/x", set()),
+                ('[package]\nname = "x"\ndescription = """\n[[bin]]\n'
+                 'path = "evil.rs"\n"""\n',
+                 "crates/x", set()),
+                ('[package\nname = "x"\n', "crates/x", set())]:
+            if paths_fn(text, pkg_dir) != want_paths:
+                failures.append(
+                    "canary: explicit target paths for %r classified"
+                    " %r want %r"
+                    % (text, sorted(paths_fn(text, pkg_dir)),
+                       sorted(want_paths)))
     # Inline-module resolution: `mod semantic_validation;` inside
     # `mod custody_chain_tests {` in src/semantic_capture/tests.rs
     # resolves under tests/custody_chain_tests/, not beside the file.
@@ -1290,31 +1413,45 @@ _CRATE_ROOT_FILES = {"lib.rs", "main.rs", "mod.rs", "build.rs"}
 _CRATE_ROOT_DIRS = {"tests", "examples", "benches", "bin"}
 
 
-def _is_crate_root(rel):
-    """True when `rel` is a crate root for module resolution: a
-    lib/main/mod/build file, or an immediate file Cargo discovers
-    as a target root of a proven package — tests/*.rs seeds (same
+def _is_crate_root_with(rel, package_roots, explicit_files):
+    """Crate-root verdict for `rel` against proven seed sets: a
+    lib/main/mod/build file, or any explicit manifest target file
+    (a [[test]]/[[bin]]/[[example]]/[[bench]] `path`, or a [[test]]
+    name default proven in `explicit_files`) — checked before the
+    directory arms, since Cargo invokes such a file as a crate
+    root wherever it lives — or an immediate file Cargo discovers
+    as a target root of a proven package: tests/*.rs seeds (same
     predicate as _path_is_test_seed), examples/benches/*.rs at a
     package root, or src/bin/*.rs of a package root. An immediate
     file of any other tests/examples/benches/bin directory (src/
-    module trees above all) is an ordinary file module. Children
-    of a crate root resolve beside it; children of any other file
-    module resolve only under that file's stem directory — Rust
-    has no sibling fallback."""
+    module trees above all) is an ordinary file module."""
     parts = rel.split("/")
     if parts[-1] in _CRATE_ROOT_FILES:
+        return True
+    if rel in explicit_files:
         return True
     if len(parts) < 2 or not parts[-1].endswith(".rs"):
         return False
     if parts[-2] not in _CRATE_ROOT_DIRS:
         return False
-    roots, explicit = _cargo_test_seed_sets()
     if parts[-2] == "tests":
-        return _path_is_test_seed(rel, roots, explicit)
+        return _path_is_test_seed(rel, package_roots, explicit_files)
     if parts[-2] in ("examples", "benches"):
-        return "/".join(parts[:-2]) in roots
+        return "/".join(parts[:-2]) in package_roots
     return len(parts) >= 3 and parts[-3] == "src" \
-        and "/".join(parts[:-3]) in roots
+        and "/".join(parts[:-3]) in package_roots
+
+
+def _is_crate_root(rel):
+    """True when `rel` is a crate root for module resolution (see
+    `_is_crate_root_with`), proven from the live manifests:
+    explicit [[test]] files plus explicit target `path` files of
+    every target kind. Children of a crate root resolve beside
+    it; children of any other file module resolve only under
+    that file's stem directory — Rust has no sibling fallback."""
+    roots, explicit_tests = _cargo_test_seed_sets()
+    return _is_crate_root_with(
+        rel, roots, explicit_tests | _cargo_explicit_target_roots())
 
 
 def _mod_candidates(rel, name, inline=()):
@@ -1376,6 +1513,7 @@ def _local_test_regions(rel, lines, stripped=None):
 
 
 _CARGO_TEST_SEEDS = None
+_CARGO_EXPLICIT_ROOTS = None
 
 
 def _manifest_dir_skipped(pkg_dir):
@@ -1387,73 +1525,77 @@ def _manifest_dir_skipped(pkg_dir):
                for p in EXCLUDE_PREFIXES)
 
 
+def _parse_manifest(text):
+    """The manifest document via a real TOML parser (tomllib), or
+    None when the text is not valid TOML. String content (including
+    multiline strings) is never read as syntax, so a `[[test]]`
+    shape inside a description seeds nothing."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
 def _manifest_test_seeds(text, pkg_dir):
     """(is_package_root, explicit_test_files) for one manifest text
-    in pkg_dir, parsed line-wise by section: a package root needs
-    a name line inside [package] without autotests = false there;
-    a [[test]] block seeds its path (or tests/<name>.rs default)."""
+    in pkg_dir, parsed with tomllib: a package root needs a string
+    `name` in [package] without `autotests = false` there; each
+    [[test]] entry seeds its `path` when present (a path-only entry
+    included), else its name default tests/<name>.rs. Invalid TOML
+    seeds nothing (fail-closed toward production)."""
+    doc = _parse_manifest(text)
+    if doc is None:
+        return (False, set())
+    pkg = doc.get("package")
+    has_package = isinstance(pkg, dict) \
+        and isinstance(pkg.get("name"), str)
+    autotests_off = isinstance(pkg, dict) and pkg.get("autotests") is False
     explicit = set()
-    has_package = False
-    autotests_off = False
-    section = None
-    test_name = None
-    test_path = None
-    test_block = False
-
-    def flush_test():
-        if test_name is not None:
-            if test_path is not None:
-                tgt = ("%s/%s" % (pkg_dir, test_path)) if pkg_dir \
-                    else test_path
+    tests = doc.get("test")
+    if isinstance(tests, list):
+        for entry in tests:
+            if not isinstance(entry, dict):
+                continue
+            if "path" in entry:
+                if isinstance(entry["path"], str) and entry["path"]:
+                    tgt = ("%s/%s" % (pkg_dir, entry["path"])) if pkg_dir \
+                        else entry["path"]
+                    explicit.add(posix_norm(tgt))
+            elif isinstance(entry.get("name"), str) and entry["name"]:
+                tgt = ("%s/tests/%s.rs" % (pkg_dir, entry["name"])) \
+                    if pkg_dir else ("tests/%s.rs" % entry["name"])
                 explicit.add(posix_norm(tgt))
-            else:
-                tgt = ("%s/tests/%s.rs" % (pkg_dir, test_name)) \
-                    if pkg_dir else ("tests/%s.rs" % test_name)
-                explicit.add(posix_norm(tgt))
-
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line.startswith("["):
-            if test_block:
-                flush_test()
-                test_name = None
-                test_path = None
-                test_block = False
-            section = line.strip("[]").strip()
-            if section == "test":
-                test_block = True
-            continue
-        if section == "package":
-            if re.match(r"autotests\s*=\s*false\b", line):
-                autotests_off = True
-            elif re.match(r"name\s*=", line):
-                has_package = True
-        elif test_block:
-            m = re.match(r'name\s*=\s*"([^"]+)"', line)
-            if m:
-                test_name = m.group(1)
-            m = re.match(r'path\s*=\s*"([^"]+)"', line)
-            if m:
-                test_path = m.group(1)
-    if test_block:
-        flush_test()
     return (has_package and not autotests_off, explicit)
 
 
-def _cargo_test_seed_sets():
-    """(package_roots, explicit_test_files) proven from the Cargo
-    manifests in the scanned trees: a package root is a directory
-    whose Cargo.toml declares [package] without `autotests = false`
-    (its `tests/` tree then holds integration-test targets), and an
-    explicit `[[test]]` target with a `path` (or a `name`, whose
-    default path is tests/<name>.rs) is a seed wherever it lives.
-    A `tests` component under src/ is an ordinary module tree and
-    proves nothing on its own. Computed once."""
-    global _CARGO_TEST_SEEDS
-    if _CARGO_TEST_SEEDS is not None:
-        return _CARGO_TEST_SEEDS
-    roots = set()
-    explicit = set()
+def _manifest_explicit_target_paths(text, pkg_dir):
+    """Explicit target `path` files for [[test]]/[[bin]]/[[example]]/
+    [[bench]] entries in one manifest text (parsed with tomllib;
+    invalid TOML yields nothing). Name-only entries yield nothing:
+    their defaults are the package target-directory arms. Every
+    returned file is a Cargo-invoked crate root wherever it lives."""
+    doc = _parse_manifest(text)
+    if doc is None:
+        return set()
+    out = set()
+    for kind in ("test", "bin", "example", "bench"):
+        entries = doc.get(kind)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("path"), str) \
+                    and entry["path"]:
+                tgt = ("%s/%s" % (pkg_dir, entry["path"])) if pkg_dir \
+                    else entry["path"]
+                out.add(posix_norm(tgt))
+    return out
+
+
+def _iter_manifest_texts():
+    """(pkg_dir, text) per readable manifest in the scanned trees;
+    manifests in skipped dirs and unreadable manifests are omitted."""
     manifests = [ROOT / "Cargo.toml"]
     for tree in TREES:
         manifests.extend(sorted((ROOT / tree).rglob("Cargo.toml")))
@@ -1466,12 +1608,45 @@ def _cargo_test_seed_sets():
             text = manifest.read_text(encoding="utf-8", errors="strict")
         except (OSError, UnicodeError):
             continue
+        yield pkg_dir, text
+
+
+def _cargo_test_seed_sets():
+    """(package_roots, explicit_test_files) proven from the Cargo
+    manifests in the scanned trees: a package root is a directory
+    whose Cargo.toml declares [package] without `autotests = false`
+    (its `tests/` tree then holds integration-test targets), and an
+    explicit `[[test]]` target with a `path` (path-only included;
+    a `name` alone defaults to tests/<name>.rs) is a seed wherever
+    it lives. Manifests are parsed with tomllib, so string content
+    never seeds. A `tests` component under src/ is an ordinary
+    module tree and proves nothing on its own. Computed once."""
+    global _CARGO_TEST_SEEDS
+    if _CARGO_TEST_SEEDS is not None:
+        return _CARGO_TEST_SEEDS
+    roots = set()
+    explicit = set()
+    for pkg_dir, text in _iter_manifest_texts():
         is_root, found = _manifest_test_seeds(text, pkg_dir)
         explicit |= found
         if is_root:
             roots.add(pkg_dir)
     _CARGO_TEST_SEEDS = (roots, explicit)
     return _CARGO_TEST_SEEDS
+
+
+def _cargo_explicit_target_roots():
+    """Explicit target `path` files of every target kind proven
+    from the live manifests (see `_manifest_explicit_target_paths`):
+    Cargo invokes each as a crate root. Computed once."""
+    global _CARGO_EXPLICIT_ROOTS
+    if _CARGO_EXPLICIT_ROOTS is not None:
+        return _CARGO_EXPLICIT_ROOTS
+    roots = set()
+    for pkg_dir, text in _iter_manifest_texts():
+        roots |= _manifest_explicit_target_paths(text, pkg_dir)
+    _CARGO_EXPLICIT_ROOTS = roots
+    return _CARGO_EXPLICIT_ROOTS
 
 
 def _path_is_test_seed(rel, package_roots, explicit_files=()):

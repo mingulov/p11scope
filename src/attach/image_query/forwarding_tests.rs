@@ -153,6 +153,25 @@ fn finish_recorded_query_forwards_the_recorded_completion() {
     put_u64(&mut bytes, 104, 33_333);
     put_u32(&mut bytes, 112, 2);
     put_u32(&mut bytes, 116, 3);
+    let expected = || ImageQueryBatch {
+        domain,
+        images: BTreeMap::from([
+            (
+                50_501,
+                ImageIdentity {
+                    task_cookie: 50_501,
+                    exec_id: 1_001_001,
+                },
+            ),
+            (
+                77_777,
+                ImageIdentity {
+                    task_cookie: 77_777,
+                    exec_id: 2_002_002,
+                },
+            ),
+        ]),
+    };
     assert_eq!(
         finish_recorded_query(
             Ok::<QueryControl, u32>(clean),
@@ -163,26 +182,48 @@ fn finish_recorded_query_forwards_the_recorded_completion() {
             &requested,
             &bytes
         ),
-        Ok(ImageQueryBatch {
-            domain,
-            images: BTreeMap::from([
-                (
-                    50_501,
-                    ImageIdentity {
-                        task_cookie: 50_501,
-                        exec_id: 1_001_001,
-                    },
-                ),
-                (
-                    77_777,
-                    ImageIdentity {
-                        task_cookie: 77_777,
-                        exec_id: 2_002_002,
-                    },
-                ),
-            ]),
-        }),
+        Ok(expected()),
         "recorded clean completion parses to the exact batch"
+    );
+    // The exact lower accept boundary parses to the same batch,
+    // and one visit below it refuses before parsing. The
+    // far-from-boundary clean case above cannot distinguish
+    // `< pins + 1` from `< pins` or `< pins + 2`.
+    let boundary = QueryControl {
+        emitted: 2,
+        visits: 3,
+        ..recorded(0)
+    };
+    assert_eq!(
+        finish_recorded_query(
+            Ok::<QueryControl, u32>(boundary),
+            &control,
+            2,
+            domain,
+            generation,
+            &requested,
+            &bytes
+        ),
+        Ok(expected()),
+        "visits == pins + 1 is the exact accept boundary"
+    );
+    let under = QueryControl {
+        emitted: 2,
+        visits: 2,
+        ..recorded(0)
+    };
+    assert_eq!(
+        finish_recorded_query(
+            Ok::<QueryControl, u32>(under),
+            &control,
+            2,
+            domain,
+            generation,
+            &requested,
+            &bytes
+        ),
+        Err(Stream),
+        "visits == pins refuses before parsing"
     );
 }
 

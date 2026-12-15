@@ -809,6 +809,18 @@ fn completed_control_maps_budget_trips_to_deadline() {
         ..done(0)
     };
     assert_eq!(completed_query_refusal(&clean, &control, 2), Ok(()));
+    // Exact lower boundary: visits == pins + 1 accepts, pins refuses.
+    let mut boundary = done(0);
+    boundary.emitted = 2;
+    boundary.visits = 3;
+    assert_eq!(completed_query_refusal(&boundary, &control, 2), Ok(()));
+    let mut under = done(0);
+    under.emitted = 2;
+    under.visits = 2;
+    assert_eq!(
+        completed_query_refusal(&under, &control, 2),
+        Err(ImageQueryRefusal::Stream)
+    );
 }
 
 /// The cause decision table: only the two budget trips degrade
@@ -846,6 +858,13 @@ fn completed_control_echo_and_counter_matrix() {
         failed: 0,
     };
     assert_eq!(completed_query_refusal(&done(), &control, 2), Ok(()));
+    // Exact accept edges: visits == pins + 1 and == VISIT_LIMIT pass.
+    let mut boundary = done();
+    boundary.visits = 3;
+    assert_eq!(completed_query_refusal(&boundary, &control, 2), Ok(()));
+    let mut at_limit = done();
+    at_limit.visits = VISIT_LIMIT;
+    assert_eq!(completed_query_refusal(&at_limit, &control, 2), Ok(()));
     let each_echo = |mutate: fn(&mut QueryControl), case: &str| {
         let mut mismatched = done();
         mutate(&mut mismatched);
@@ -861,6 +880,7 @@ fn completed_control_echo_and_counter_matrix() {
     each_echo(|done| done.visit_limit += 1, "visit_limit");
     for (case, visits, emitted) in [
         ("under-emitted", 54_321, 0),
+        ("under-visited-boundary", 2, 2),
         ("under-visited", 1, 2),
         ("over-visited", VISIT_LIMIT + 1, 2),
     ] {

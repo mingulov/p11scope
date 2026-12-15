@@ -1164,7 +1164,11 @@ def iter_rs_files(root):
     for top in ("src", "crates", "tests"):
         base = os.path.join(root, top)
         # followlinks: fixture roots symlink unchanged subtrees.
-        for dirpath, _, filenames in os.walk(base, followlinks=True):
+        # `target` dirs are build artifacts (the call-extract tool
+        # nests one under crates/devtools/), never source: prune
+        # them so generated .rs files cannot enter the inventory.
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
+            dirnames[:] = [d for d in dirnames if d != "target"]
             for name in filenames:
                 if not name.endswith(".rs"):
                     continue

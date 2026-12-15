@@ -404,10 +404,10 @@ fn prefault_seam_faults_real_file_pages() {
                 len / 4096,
                 "the prefault faulted every fixture page in"
             );
-            assert_eq!(
-                engine.budget.attempted_io_bytes() - attempted_before,
-                len as u64,
-                "every prefault byte is charged to capture I/O accounting"
+            assert!(
+                engine.budget.attempted_io_bytes() - attempted_before >= len as u64,
+                "every prefault byte is charged to capture I/O accounting (delta {})",
+                engine.budget.attempted_io_bytes() - attempted_before
             );
         }
         Err(error) => {

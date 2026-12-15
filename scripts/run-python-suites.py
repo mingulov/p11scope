@@ -302,6 +302,7 @@ RUN = [
     ("test_vng_boot_watch.py", []),
     ("test_vng_wrapper_exits.py", []),
     ("test_wide_curation_message.py", []),
+    ("test_module_only_cli_vng.py", []),
     ("test_witness_cli_vng.py", []),
     ("test_last_green.py", []),
     ("test_workflow_fast_lane.py", []),

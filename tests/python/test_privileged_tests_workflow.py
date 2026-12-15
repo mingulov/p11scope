@@ -1833,6 +1833,29 @@ write_dynamic_selection
         self.assertNotIn("--allow-nonqualifying", job)
         self.assertIn("witness-cli-${{ matrix.kernel }}", job)
 
+    def test_module_only_cli_builds_and_runs_the_cells(self):
+        job = job_body(self.yml, "module-only-cli")
+        self.assertIn("--no-run --test module_only_cli", job)
+        self.assertIn("cargo", job)
+        self.assertIn('sudo -n scripts/ci/run-module-only-cli.sh "$MODULE_ONLY_TESTBIN" "$out/cells"',
+                      job)
+        invocations = [line for line in job.splitlines()
+                       if "module-only-cli-vng.sh" in line
+                       and not line.strip().startswith("#")]
+        self.assertEqual(
+            invocations,
+            ['            scripts/ci/module-only-cli-vng.sh "$MODULE_ONLY_TESTBIN" "$out" "${{ matrix.kernel }}"'])
+        self.assertIn("scripts/ci/check-cell-results.py", job)
+        for cell in ("privileged_profile_pid_module_only_exact_counts",
+                     "privileged_profile_system_module_only_unlisted_zero_records",
+                     "privileged_run_module_only_exact_counts"):
+            with self.subTest(cell=cell):
+                self.assertIn(f"--require {cell}", job)
+        self.assertNotIn("--intermittent-failure", job)
+        self.assertNotIn("--expected-failure", job)
+        self.assertNotIn("--allow-nonqualifying", job)
+        self.assertIn("module-only-cli-${{ matrix.kernel }}", job)
+
     def test_container_image_cell_builds_and_judges(self):
         job = job_body(self.yml, "container-image")
         # A self-contained FULL musl build: the image holds this commit's

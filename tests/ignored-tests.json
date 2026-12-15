@@ -2580,6 +2580,24 @@
       "cell": "known-failing"
     },
     {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_profile_pid_module_only_exact_counts",
+      "reason": "privileged: module-only profile --pid cell (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_profile_system_module_only_unlisted_zero_records",
+      "reason": "privileged: module-only profile --system unlisted-provider twin (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_run_module_only_exact_counts",
+      "reason": "privileged: module-only run cell (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
+      "cell": "live-kernel"
+    },
+    {
       "file": "tests/architecture_guards/reader_scan.rs",
       "path": "reader_scan::print_syn_inventory",
       "reason": "manual: reader-inventory Rust-row generator; run by hand with SYN_INVENTORY_BASE=<sha> --ignored --nocapture",

@@ -3804,19 +3804,10 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
                         }),
                 );
                 if invisible > 0 {
-                    let members = if invisible == 1 {
-                        "1 member is".to_string()
-                    } else {
-                        format!("{invisible} members are")
-                    };
-                    lost.push(Skipped {
-                        subject: label_dir.display().to_string(),
-                        reason: format!(
-                            "{members} listed as 0 in cgroup.procs: outside this observer's PID \
-                             namespace, so none of them was scanned; a provider only they map \
-                             is never discovered"
-                        ),
-                    });
+                    lost.push(
+                        skip_dedup::DeferralReason::InvisibleMembers { invisible }
+                            .skipped(&label_dir.display().to_string()),
+                    );
                 }
             }
             // Absent is not unreadable: a directory in the tree that is not a
@@ -4350,20 +4341,21 @@ pub(crate) fn select_excluding_given(
 /// `inventory --system` publish their own (C1b): past the cap they
 /// attribute unselected processes by exact maps identity, so their record
 /// says what remained unexamined instead.
-pub(crate) fn scan_cap_reason(total: usize, selected: usize, cap: usize, live: bool) -> String {
-    if live {
-        let noun = if selected == 1 {
-            "new candidate"
+pub(crate) fn scan_cap_deferral(
+    total: usize,
+    selected: usize,
+    cap: usize,
+    live: bool,
+) -> skip_dedup::DeferralReason {
+    skip_dedup::DeferralReason::ScanCap {
+        total,
+        selected,
+        limit: cap,
+        form: if live {
+            skip_dedup::ScanCapForm::Live
         } else {
-            "new candidates"
-        };
-        format!(
-            "{total} processes in scope; live discovery selected {selected} {noun} for deep scanning by provider rarity (limit {cap})"
-        )
-    } else {
-        format!(
-            "{total} processes in scope; discovery selected {selected} for deep scanning by provider rarity (limit {cap}); unselected processes may contain undiscovered providers"
-        )
+            skip_dedup::ScanCapForm::Initial
+        },
     }
 }
 
@@ -4467,10 +4459,11 @@ fn resolve_prearm_pieces(
         .unwrap_or_default()
 }
 
-/// Exact `(subject, reason)` identity of a scan gap. `record_object_skips`
-/// and `merge_current` share this shape so a tombstone one writes the other
+/// The dedup identity of a scan gap: subject plus reason shape (the
+/// exact text for non-enrolled reasons). `record_object_skips` and
+/// `merge_current` share this shape so a tombstone one writes the other
 /// reads; a drift between the two would resurrect retired gaps.
-fn scan_gap_key(skip: &Skipped) -> (String, String) {
+pub(crate) fn scan_gap_key(skip: &Skipped) -> (String, String) {
     skip_dedup::skipped_dedup_key(&skip.subject, &skip.reason)
 }
 
@@ -4478,7 +4471,7 @@ fn scan_gap_key(skip: &Skipped) -> (String, String) {
 /// `Evidence::verdict` already turns any skip into `PARTIAL`. Deduplicated:
 /// a `--cgroup` scans every process in the tree, and one provider ten of them
 /// map is one loss, not ten lines of the same one.
-fn record_object_skips(
+pub(crate) fn record_object_skips(
     plan: &mut plan::AttachPlan,
     skips: &[Skipped],
     tombstones: &mut BTreeSet<(String, String)>,

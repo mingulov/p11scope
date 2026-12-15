@@ -784,10 +784,10 @@ impl Engine {
         // The zero-cap short-circuit keeps its exact historical skip; the
         // scheduler publishes the ordinary/reconcile gaps itself.
         if over_cap && max_scan_pids == 0 {
-            skipped.push(Skipped {
-                subject: scope_label(&self.scope),
-                reason: scan_cap_reason(enumerated, 0, max_scan_pids, true),
-            });
+            skipped.push(
+                scan_cap_deferral(enumerated, 0, max_scan_pids, true)
+                    .skipped(&scope_label(&self.scope)),
+            );
         }
         // A complete /proc sweep is authoritative membership for system scope
         // exactly as a complete cgroup walk is for cgroup scope: a retained
@@ -1300,8 +1300,12 @@ impl Engine {
                 .len(),
             self.capture_facts.staged.is_none(),
         );
-        let first_counter_lens = (
-            self.counters.object_skips.len(),
+        // The fence compares the skip rows themselves, not their
+        // count: an upsert can replace a row's reason (newest count)
+        // without changing the length, and a reused candidate built
+        // from the older text must not survive that.
+        let first_counter_fence = (
+            self.counters.object_skips.clone(),
             self.counters.corroboration.len(),
             self.counters.manifest_fallbacks.len(),
         );
@@ -1588,10 +1592,10 @@ impl Engine {
                 self.capture_facts.staged.is_none(),
             ) == first_facts_fence
             && (
-                self.counters.object_skips.len(),
+                self.counters.object_skips.clone(),
                 self.counters.corroboration.len(),
                 self.counters.manifest_fallbacks.len(),
-            ) == first_counter_lens
+            ) == first_counter_fence
             && self.selection_claims.is_empty()
             && self.selection_tables.is_empty()
             && refreshed_scans_equal(&first_refreshed_scans, &refreshed_scans);

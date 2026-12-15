@@ -746,13 +746,12 @@ impl Engine {
                 let incomplete = error.downcast::<IncompleteTerminalDrain>()?;
                 let pulled = incomplete.records;
                 let pulled_malformed = incomplete.malformed;
-                self.mark_partial(
+                self.mark_deferral(
                     "live discovery transport",
-                    &format!(
-                        "discovery transport unavailable: dequeue failed after {} records ({} malformed); prefix applied",
-                        pulled.len(),
-                        pulled_malformed
-                    ),
+                    skip_dedup::DeferralReason::TransportUnavailable {
+                        records: pulled.len(),
+                        malformed: pulled_malformed,
+                    },
                 );
                 (pulled, pulled_malformed)
             }
@@ -2482,14 +2481,12 @@ impl CaptureFacts {
             history.losses.remove(&key);
             history.scan_gap_tombstones.insert(key);
         }
-        for skipped in &counters.object_skips {
-            let key = scan_gap_key(skipped);
-            if scan_gap_this_capture_attached(&plan.modules, skipped) {
-                history.scan_gap_tombstones.insert(key);
-            } else if !history.scan_gap_tombstones.contains(&key) {
-                history.losses.insert(key, skipped.clone());
-            }
-        }
+        skip_dedup::fold_counter_skips_into_losses(
+            &mut history.losses,
+            &mut history.scan_gap_tombstones,
+            &counters.object_skips,
+            &plan.modules,
+        );
         for (object, refused, refused_kind) in plan.refused_modules_typed() {
             let id = self.module_id_for_object(pinned, object)?;
             // A capacity lowering keeps its own high-water entry, never the

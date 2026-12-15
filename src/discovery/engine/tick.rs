@@ -200,13 +200,12 @@ impl Engine {
                     let incomplete = error.downcast::<IncompleteTerminalDrain>()?;
                     records.extend(incomplete.records);
                     malformed = malformed.saturating_add(incomplete.malformed);
-                    self.mark_partial(
+                    self.mark_deferral(
                         "live discovery transport",
-                        &format!(
-                            "discovery transport unavailable: dequeue failed after {} records ({} malformed); prefix applied",
-                            records.len(),
-                            malformed
-                        ),
+                        skip_dedup::DeferralReason::TransportUnavailable {
+                            records: records.len(),
+                            malformed,
+                        },
                     );
                     self.frame_fresh_blocked = false;
                     return Ok((records, malformed, false));
@@ -3267,14 +3266,13 @@ impl Engine {
                     let incomplete = error.downcast::<IncompleteTerminalDrain>()?;
                     let pulled = incomplete.records;
                     let pulled_malformed = incomplete.malformed;
-                    self.mark_partial(
-                            "live discovery transport",
-                            &format!(
-                                "discovery transport unavailable: dequeue failed after {} records ({} malformed); prefix applied",
-                                pulled.len(),
-                                pulled_malformed
-                            ),
-                        );
+                    self.mark_deferral(
+                        "live discovery transport",
+                        skip_dedup::DeferralReason::TransportUnavailable {
+                            records: pulled.len(),
+                            malformed: pulled_malformed,
+                        },
+                    );
                     (pulled, pulled_malformed)
                 }
             };

@@ -53310,25 +53310,25 @@ fn selection_prefers_ld_so_cache_transient_before_settled_group() {
 fn scan_cap_diagnostic_reports_actual_selection() {
     // Rare provider lives at the highest pid: selection is [9001], not [7].
     assert_eq!(
-        scan_cap_reason(3, 1, 1, false),
+        scan_cap_deferral(3, 1, 1, false).render(),
         "3 processes in scope; discovery selected 1 for deep scanning by provider rarity (limit 1); unselected processes may contain undiscovered providers"
     );
     // Grouped case: cap 2 yields one representative.
     assert_eq!(
-        scan_cap_reason(4, 1, 2, false),
+        scan_cap_deferral(4, 1, 2, false).render(),
         "4 processes in scope; discovery selected 1 for deep scanning by provider rarity (limit 2); unselected processes may contain undiscovered providers"
     );
     assert_eq!(
-        scan_cap_reason(3, 1, 2, true),
+        scan_cap_deferral(3, 1, 2, true).render(),
         "3 processes in scope; live discovery selected 1 new candidate for deep scanning by provider rarity (limit 2)"
     );
     assert_eq!(
-        scan_cap_reason(5, 0, 0, true),
+        scan_cap_deferral(5, 0, 0, true).render(),
         "5 processes in scope; live discovery selected 0 new candidates for deep scanning by provider rarity (limit 0)"
     );
     for reason in [
-        scan_cap_reason(3, 1, 1, false),
-        scan_cap_reason(3, 1, 2, true),
+        scan_cap_deferral(3, 1, 1, false).render(),
+        scan_cap_deferral(3, 1, 2, true).render(),
     ] {
         assert!(!reason.contains("first"), "no prefix claim: {reason}");
         assert!(!reason.contains("9001"), "no pid leaks: {reason}");

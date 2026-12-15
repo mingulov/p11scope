@@ -5,6 +5,65 @@
 use super::*;
 use crate::discovery::identity::FileIdentity;
 
+/// The gate inputs the prefault pass polls: the monotonic clock and
+/// the budget's deadline verdict. Production polls the real clock
+/// and the real budget; seam tests script both, so a deadline that
+/// expires mid-pass is exercised deterministically instead of by
+/// racing wall time.
+pub(crate) struct PrefaultGateSources<'a> {
+    pub(crate) now: &'a dyn Fn() -> Option<u64>,
+    pub(crate) budget_deadline_hit: &'a dyn Fn(&mut CaptureWorkBudget) -> bool,
+}
+
+impl PrefaultGateSources<'_> {
+    fn production() -> Self {
+        Self {
+            now: &crate::attach::monotonic_ns,
+            budget_deadline_hit: &|budget: &mut CaptureWorkBudget| {
+                budget.check_deadline_now().is_some()
+            },
+        }
+    }
+}
+
+/// Whether the frame is spent: an operator cancel (outside a
+/// collected finish) or the frame deadline reached, per the inputs.
+pub(crate) fn prefault_frame_spent(
+    deadline: Option<u64>,
+    cancelled: bool,
+    collected_finish: bool,
+    now: Option<u64>,
+) -> bool {
+    deadline.is_some_and(|deadline| {
+        (!collected_finish && cancelled) || now.is_some_and(|now| now >= deadline)
+    })
+}
+
+/// Whether custody work for the next range may proceed.
+pub(crate) fn prefault_custody_admitted(frame_spent: bool, budget_deadline_hit: bool) -> bool {
+    !frame_spent && !budget_deadline_hit
+}
+
+/// The byte cap for the next read chunk, or `None` to stop the pass:
+/// a spent frame, a hit budget deadline, or a spent capture I/O
+/// window stops it; a live window caps the chunk at its remainder
+/// (so no chunk overshoots the ceiling); no active window leaves
+/// the chunk uncapped (the recorded bytes still debit the total).
+pub(crate) fn prefault_chunk_cap(
+    frame_spent: bool,
+    budget_deadline_hit: bool,
+    window_remaining: Option<u64>,
+) -> Option<usize> {
+    if frame_spent || budget_deadline_hit {
+        return None;
+    }
+    match window_remaining {
+        Some(0) => None,
+        Some(left) => Some(usize::try_from(left).unwrap_or(usize::MAX)),
+        None => Some(usize::MAX),
+    }
+}
+
 impl Engine {
     /// Faults in the getter site objects' readable file-backed
     /// mappings of `view` before their getter hooks attach. The
@@ -22,19 +81,50 @@ impl Engine {
     /// never enter the proof: they render the superblock device, and a
     /// userspace `st_dev` word must never be decoded with the kernel
     /// layout — the two disagree off btrfs-shaped devices, which made
-    /// the earlier proof drop every range on typical hosts.
+    /// the earlier proof drop every range on typical hosts. Every
+    /// pinned object matching the range's maps key is a candidate:
+    /// two distinct files can share one maps key, so the proof tries
+    /// each until one matches. Each range is proven and then read
+    /// inside the same `with_filesystem` bracket, so the reads the
+    /// proof admits happen while the bracketed filesystem (and its
+    /// before/after identity checks) is live.
     ///
-    /// The read loop honours the live frame deadline and the capture
-    /// I/O ceiling per chunk and records every byte read. It does not
-    /// gate on the scan-window work charge: at attach time no scan is
-    /// active, so that charge refuses unconditionally there and would
-    /// silently disable the prefault exactly where it must run.
+    /// The frame deadline, the budget deadline, and the capture I/O
+    /// window gate every chunk; each chunk is capped at the window
+    /// remainder and charges one work unit per piece where the
+    /// budget policy admits it (the DetailedLegacy getter path
+    /// debits its work ceiling; an inventory policy without an
+    /// active scan cannot debit, and the prefault is not disabled
+    /// for that — its bytes still debit capture I/O). It does not
+    /// gate on the scan-window work charge: at attach time no scan
+    /// is active, so that charge refuses unconditionally there and
+    /// would silently disable the prefault exactly where it must run.
     pub(crate) fn prefault_manifest_getter_data(
         &mut self,
         view: ProcessViewId,
         sites: &[(PinnedObjectId, u64, String)],
     ) {
-        if self.frame_work_exhausted() {
+        self.prefault_manifest_getter_data_with(view, sites, &PrefaultGateSources::production());
+    }
+
+    pub(crate) fn prefault_manifest_getter_data_with(
+        &mut self,
+        view: ProcessViewId,
+        sites: &[(PinnedObjectId, u64, String)],
+        sources: &PrefaultGateSources<'_>,
+    ) {
+        let frame_deadline = self.frame_deadline_ns;
+        let collected_finish = self.collected_finish_actions.is_some();
+        let cancel_flag = self.cancel_flag.clone();
+        let cancelled = move || {
+            cancel_flag
+                .as_ref()
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        let frame_spent = |now: Option<u64>| {
+            prefault_frame_spent(frame_deadline, cancelled(), collected_finish, now)
+        };
+        if frame_spent((sources.now)()) {
             return;
         }
         let mut objects: Vec<PinnedObjectId> = sites.iter().map(|site| site.0).collect();
@@ -63,132 +153,129 @@ impl Engine {
                 expected.push((*object, mapped.identity));
             }
         }
-        ranges.retain(|(_, _, object)| expected.iter().any(|(id, _)| id == object));
+        ranges.retain(|(_, _, candidates)| {
+            candidates
+                .iter()
+                .any(|candidate| expected.iter().any(|(id, _)| id == candidate))
+        });
         if ranges.is_empty() {
             return;
         }
-        let frame_deadline = self.frame_deadline_ns;
-        let cancel_flag = self.cancel_flag.clone();
-        let collected_finish = self.collected_finish_actions.is_some();
-        let frame_spent = |deadline: Option<u64>, cancelled: bool| {
-            deadline.is_some_and(|deadline| {
-                (!collected_finish && cancelled)
-                    || crate::attach::monotonic_ns().is_some_and(|now| now >= deadline)
-            })
-        };
-        let cancelled = || {
-            cancel_flag
-                .as_ref()
-                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
-        };
-        let Ok((mem, plain)) =
-            self.views[position].with_filesystem(&mut self.budget, |fs, work| {
-                let mut plain: Vec<(u64, u64)> = Vec::new();
-                for (start, end, object) in &ranges {
-                    if frame_spent(frame_deadline, cancelled())
-                        || work.check_deadline_now().is_some()
-                    {
-                        break;
-                    }
-                    let Some((_, identity)) = expected.iter().find(|(id, _)| id == object) else {
-                        continue;
-                    };
-                    let identity = *identity;
-                    let proven =
-                        prefault_range_proven_with(*start, *end, &identity, &mut |s, e| {
-                            fs.mapped_file_metadata(s, e, work)
-                                .map(|metadata| FileIdentity::of(&metadata))
-                        });
-                    if proven {
-                        plain.push((*start, *end));
-                    }
+        let _ = self.views[position].with_filesystem(&mut self.budget, |fs, work| {
+            let work = std::cell::RefCell::new(work);
+            let mem = fs.open_memory().map_err(|e| e.to_string())?;
+            let mut proven_any = false;
+            for (start, end, candidates) in &ranges {
+                let custody_frame = frame_spent((sources.now)());
+                let custody_budget_hit = (sources.budget_deadline_hit)(&mut work.borrow_mut());
+                if !prefault_custody_admitted(custody_frame, custody_budget_hit) {
+                    break;
                 }
-                if plain.is_empty() {
-                    return Err("no prefault range proven".into());
+                // One work unit per range where the policy admits
+                // it (see the charge note above); never a gate here.
+                let _ = work.borrow_mut().charge(1);
+                let identities: Vec<FileIdentity> = candidates
+                    .iter()
+                    .filter_map(|candidate| {
+                        expected
+                            .iter()
+                            .find(|(id, _)| id == candidate)
+                            .map(|(_, identity)| *identity)
+                    })
+                    .collect();
+                let proven =
+                    prefault_range_proven_any_with(*start, *end, &identities, &mut |s, e| {
+                        fs.mapped_file_metadata(s, e, &mut work.borrow_mut())
+                            .map(|metadata| FileIdentity::of(&metadata))
+                    });
+                if !proven {
+                    continue;
                 }
-                Ok((fs.open_memory().map_err(|e| e.to_string())?, plain))
-            })
-        else {
-            return;
-        };
-        let budget = std::cell::RefCell::new(&mut self.budget);
-        let _ = prefault_read_ranges(
-            &plain,
-            &mut || {
-                if frame_spent(frame_deadline, cancelled()) {
-                    return false;
-                }
-                let mut budget = budget.borrow_mut();
-                if budget.check_deadline_now().is_some() {
-                    return false;
-                }
-                // A spent capture I/O window stops the pass; with no
-                // window active the recorded bytes still debit the
-                // capture total below.
-                !matches!(budget.remaining_window_io(), Ok(0))
-            },
-            &mut |addr, buf| match std::os::unix::fs::FileExt::read_at(&mem, buf, addr) {
-                Ok(read) => {
-                    budget.borrow_mut().record_io(read);
-                    Ok(read)
-                }
-                Err(error) => Err(error),
-            },
-        );
+                proven_any = true;
+                let _ = prefault_read_ranges(
+                    &[(*start, *end)],
+                    &mut || {
+                        let mut work = work.borrow_mut();
+                        let _ = work.charge(1);
+                        prefault_chunk_cap(
+                            frame_spent((sources.now)()),
+                            (sources.budget_deadline_hit)(&mut work),
+                            work.remaining_window_io().ok(),
+                        )
+                    },
+                    &mut |addr, buf| match std::os::unix::fs::FileExt::read_at(&mem, buf, addr) {
+                        Ok(read) => {
+                            work.borrow_mut().record_io(read);
+                            Ok(read)
+                        }
+                        Err(error) => Err(error),
+                    },
+                );
+            }
+            if !proven_any {
+                return Err("no prefault range proven".to_string());
+            }
+            Ok(())
+        });
     }
 }
 
 /// The readable, file-backed ranges of `maps` whose object key matches
-/// one of `objects` in `pinned`, in maps order, each with the first
-/// matching pinned object a later custody proof checks. Executable
-/// ranges are included: getter tables can sit in an RX segment, and
-/// the prefault bytes are discarded unread.
+/// one of `objects` in `pinned`, in maps order, each with every
+/// matching pinned object (in `objects` order) as a custody candidate.
+/// Executable ranges are included: getter tables can sit in an RX
+/// segment, and the prefault bytes are discarded unread.
 pub(crate) fn prefault_getter_ranges(
     maps: &[MapEntry],
     objects: &[PinnedObjectId],
     pinned: &PinnedObjects,
-) -> Vec<(u64, u64, PinnedObjectId)> {
+) -> Vec<(u64, u64, Vec<PinnedObjectId>)> {
     maps.iter()
         .filter(|entry| entry.permissions[0] == b'r' && entry.inode != 0 && entry.end > entry.start)
         .filter_map(|entry| {
-            objects
+            let candidates: Vec<PinnedObjectId> = objects
                 .iter()
-                .find(|object| {
+                .copied()
+                .filter(|object| {
                     pinned.object_matches_key(
-                        **object,
+                        *object,
                         entry.device.major,
                         entry.device.minor,
                         entry.inode,
                     )
                 })
-                .map(|object| (entry.start, entry.end, *object))
+                .collect();
+            (!candidates.is_empty()).then_some((entry.start, entry.end, candidates))
         })
         .collect()
 }
 
-/// Custody for one prefault range: the live kernel identity of the
-/// exact span equals the pinned object's kernel identity. A mismatch
-/// or an unreadable candidate skips the range — the prefault is
-/// best-effort, so skipping is the safe direction.
-pub(crate) fn prefault_range_proven_with<F>(
+/// Custody against every candidate identity for a maps-key collision:
+/// the span is proven when its live identity equals any candidate's.
+/// The span's identity is read once per proof attempt.
+pub(crate) fn prefault_range_proven_any_with<F>(
     start: u64,
     end: u64,
-    expected: &FileIdentity,
+    expected: &[FileIdentity],
     identity_of: &mut F,
 ) -> bool
 where
     F: FnMut(u64, u64) -> std::io::Result<FileIdentity>,
 {
-    identity_of(start, end).is_ok_and(|candidate| candidate == *expected)
+    identity_of(start, end)
+        .is_ok_and(|candidate| expected.iter().any(|identity| candidate == *identity))
 }
 
-/// Reads every range in `CHUNK`-sized pieces through `read`, charging
-/// one work unit per piece through `charge` before the read. Stops the
-/// whole pass when the charge is spent; a failed or empty read ends
-/// only its range. Returns the bytes attempted.
+/// Reads every range in `CHUNK`-sized pieces through `read`. Before
+/// each piece `charge` decides the pass: `None` stops the whole pass
+/// (a spent frame, budget deadline, or I/O window), `Some(cap)`
+/// admits one piece of at most `cap` bytes (the caller charges one
+/// work unit where its policy admits it and caps at the window
+/// remainder). A failed or empty read ends only its range. Returns
+/// the bytes attempted.
 pub(crate) fn prefault_read_ranges(
     ranges: &[(u64, u64)],
-    charge: &mut dyn FnMut() -> bool,
+    charge: &mut dyn FnMut() -> Option<usize>,
     read: &mut dyn FnMut(u64, &mut [u8]) -> std::io::Result<usize>,
 ) -> usize {
     const CHUNK: usize = 64 * 1024;
@@ -197,10 +284,15 @@ pub(crate) fn prefault_read_ranges(
     for &(start, end) in ranges {
         let mut addr = start;
         while addr < end {
-            if !charge() {
+            let Some(cap) = charge() else {
+                return total;
+            };
+            let want = usize::try_from((end - addr).min(CHUNK as u64))
+                .unwrap_or(CHUNK)
+                .min(cap);
+            if want == 0 {
                 return total;
             }
-            let want = usize::try_from((end - addr).min(CHUNK as u64)).unwrap_or(CHUNK);
             match read(addr, &mut buf[..want]) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {

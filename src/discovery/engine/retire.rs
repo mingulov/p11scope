@@ -475,16 +475,14 @@ impl Engine {
             self.mark_partial(HELD_BACK_SUBJECT, HELD_BACK_REASON);
         }
         if !deferred.is_empty() {
-            let pending = tried + deferred.len();
-            let noun = if pending == 1 { "process" } else { "processes" };
-            skipped.push(Skipped {
-                subject: "live discovery tick".into(),
-                reason: format!(
-                    "{pending} new {noun} pending; tick admitted {} for deep scanning (tick limit {})",
-                    new_views.len(),
-                    self.scheduler.max_new_views_per_tick()
-                ),
-            });
+            skipped.push(
+                skip_dedup::DeferralReason::NewcomerIsolation {
+                    pending: tried + deferred.len(),
+                    admitted: new_views.len(),
+                    limit: self.scheduler.max_new_views_per_tick(),
+                }
+                .skipped("live discovery tick"),
+            );
         }
         let candidate = if new_views.is_empty() && deferred.is_empty() {
             // Every newcomer was broken: the baseline is the final candidate.

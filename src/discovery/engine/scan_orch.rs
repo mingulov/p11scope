@@ -1187,13 +1187,12 @@ impl Engine {
             .exploratory_evictions
             .saturating_add(victims.len() as u64);
         let max_scan_pids = self.max_scan_pids;
-        let noun = if victims.len() == 1 { "view" } else { "views" };
-        self.mark_partial(
+        self.mark_deferral(
             "live discovery rotation",
-            &format!(
-                "exploratory rotation evicted {} provider-free process {noun} to reach unscanned processes (limit {max_scan_pids})",
-                victims.len()
-            ),
+            skip_dedup::DeferralReason::ExploratoryEviction {
+                evicted: victims.len(),
+                limit: max_scan_pids,
+            },
         );
     }
 
@@ -1293,12 +1292,14 @@ impl Engine {
                     .saturating_sub(retained)
                     .saturating_sub(fresh);
                 if deferred > 0 {
-                    self.mark_partial(
+                    self.mark_deferral(
                         &subject,
-                        &format!(
-                            "{} processes in scope; live discovery deferred {deferred} unscanned processes to the periodic reconciliation sweep (limit {max_scan_pids})",
-                            enumerated.len()
-                        ),
+                        skip_dedup::DeferralReason::ScanCap {
+                            total: enumerated.len(),
+                            selected: deferred,
+                            limit: max_scan_pids,
+                            form: skip_dedup::ScanCapForm::Deferred,
+                        },
                     );
                 }
                 (desired, false)
@@ -1363,22 +1364,15 @@ impl Engine {
                 desired.extend(selected.iter().copied());
                 desired.retain(|pid| !victim_pids.contains(pid));
                 let fresh = desired.iter().filter(|pid| !known.contains(pid)).count();
-                self.mark_partial(
+                self.mark_deferral(
                     &subject,
-                    &scan_cap_reason(enumerated.len(), fresh, max_scan_pids, true),
+                    scan_cap_deferral(enumerated.len(), fresh, max_scan_pids, true),
                 );
                 let cooling = self.scheduler.cooling_len();
                 if cooling > 0 {
-                    let (noun, verb) = if cooling == 1 {
-                        ("process", "is")
-                    } else {
-                        ("processes", "are")
-                    };
-                    self.mark_partial(
+                    self.mark_deferral(
                         "live discovery rotation",
-                        &format!(
-                            "{cooling} unscanned {noun} {verb} cooling down after exploratory rotation"
-                        ),
+                        skip_dedup::DeferralReason::CoolingRotation { cooling },
                     );
                 }
                 (desired, !victims.is_empty())
@@ -1459,20 +1453,23 @@ impl Engine {
         }
         let enumerated = pids.len();
         if attempted < enumerated {
-            let left = enumerated.saturating_sub(attempted);
             let tail = if clock_failed {
-                format!("wall clock unavailable, {left} deferred to the next sweep")
+                skip_dedup::ReconTail::ClockUnavailable
             } else if quantum_stopped {
-                format!("wall-time quantum exhausted, {left} deferred to the next sweep")
+                skip_dedup::ReconTail::QuantumExhausted
             } else {
-                format!("{left} deferred to the next sweep")
+                skip_dedup::ReconTail::Plain
             };
             let subject = scope_label(&self.scope);
-            self.mark_partial(
+            self.mark_deferral(
                 &subject,
-                &format!(
-                    "reconciliation sweep covered {read} of {enumerated} observed processes and revalidated {revalidated} retained generations; {tail}"
-                ),
+                skip_dedup::DeferralReason::Reconciliation {
+                    read,
+                    enumerated,
+                    revalidated,
+                    deferred: enumerated.saturating_sub(attempted),
+                    tail,
+                },
             );
         }
         // Cooling pids were read (and revalidated when retained) but sit
@@ -1812,12 +1809,12 @@ impl MapsSweep {
 
     pub(super) fn unavailable_skip(&self) -> Option<Skipped> {
         let unavailable = self.attempted() - self.read();
-        (unavailable != 0).then(|| Skipped {
-            subject: "process maps sweep".into(),
-            reason: format!(
-                "maps snapshots unavailable for {unavailable} of {} attempted processes; provider presence remains unknown",
-                self.attempted()
-            ),
+        (unavailable != 0).then(|| {
+            skip_dedup::DeferralReason::MapsSweepUnavailable {
+                unavailable,
+                attempted: self.attempted(),
+            }
+            .skipped("process maps sweep")
         })
     }
 

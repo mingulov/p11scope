@@ -78,11 +78,12 @@ pub(super) fn discover_plan(
     }
     let (pids, unlisted) = scope_pids(scope);
     attribution::note_all(&unlisted);
-    discovered.base_counters.object_skips.extend(unlisted);
+    for skip in unlisted {
+        skip_dedup::object_skips_upsert(&mut discovered.base_counters.object_skips, skip);
+    }
     // A confined observer reads almost nothing past here: sample once, warn
-    // once, and record the named gap first so the capture-startup line names
-    // the confinement instead of only the sweep that followed it.
-    // Unconfined hosts skip the sampling; a named pid never fills a sample.
+    // once, and record the named gap first so the startup line names the
+    // confinement. Unconfined hosts skip this; a named pid never fills a sample.
     if let Some(block) = crate::process_access::detect(&pids) {
         crate::process_access::warn_once(&block);
         let skipped = Skipped {
@@ -128,45 +129,47 @@ pub(super) fn discover_plan(
         .pass_owner_ref()
         .cursor()
         .tiers_for_selection(|pid| crate::process::process_start_time(pid).ok());
-    let (selected, over_cap_sweep): (Vec<u32>, Option<(SweepSnapshots, BTreeSet<u32>)>) =
-        if pids.len() > max_scan_pids {
-            let sweep_start = crate::attach::monotonic_ns();
-            let (sweep, sweep_unavailable, unavailable) =
-                sweep_process_maps(&pids, &mut discovered.budget).into_selection_with_unavailable();
-            discovered.stage_timings.span(
-                crate::timing::StageKind::Scan,
-                "sweep_process_maps",
-                sweep_start,
-                crate::attach::monotonic_ns(),
-            );
-            if let Some(skipped) = unavailable {
-                attribution::note(&skipped);
-                discovered.base_counters.object_skips.push(skipped);
-            }
-            let select_start = crate::attach::monotonic_ns();
-            let selected = select_excluding_kernel_threads(
-                &sweep,
-                &sweep_unavailable,
-                Path::new("/proc"),
-                max_scan_pids,
-                &mut discovered.budget,
-                &tiers,
-            );
-            discovered.stage_timings.span(
-                crate::timing::StageKind::Scan,
-                "select_deep_scan_candidates",
-                select_start,
-                crate::attach::monotonic_ns(),
-            );
-            // Recomputed for counts only (no double budget note): the
-            // selection above already counted these on the budget.
-            let excluded = kernel_thread_exclusions(&sweep, &sweep_unavailable, Path::new("/proc"));
-            let context = Some((sweep, excluded));
-            (selected, context)
-        } else {
-            discovered.budget.charge(tiers.identity_checks);
-            (tiers.order_under_cap(&pids), None)
-        };
+    let (selected, over_cap_sweep): (Vec<u32>, Option<(SweepSnapshots, BTreeSet<u32>)>) = if pids
+        .len()
+        > max_scan_pids
+    {
+        let sweep_start = crate::attach::monotonic_ns();
+        let (sweep, sweep_unavailable, unavailable) =
+            sweep_process_maps(&pids, &mut discovered.budget).into_selection_with_unavailable();
+        discovered.stage_timings.span(
+            crate::timing::StageKind::Scan,
+            "sweep_process_maps",
+            sweep_start,
+            crate::attach::monotonic_ns(),
+        );
+        if let Some(skipped) = unavailable {
+            attribution::note(&skipped);
+            skip_dedup::object_skips_upsert(&mut discovered.base_counters.object_skips, skipped);
+        }
+        let select_start = crate::attach::monotonic_ns();
+        let selected = select_excluding_kernel_threads(
+            &sweep,
+            &sweep_unavailable,
+            Path::new("/proc"),
+            max_scan_pids,
+            &mut discovered.budget,
+            &tiers,
+        );
+        discovered.stage_timings.span(
+            crate::timing::StageKind::Scan,
+            "select_deep_scan_candidates",
+            select_start,
+            crate::attach::monotonic_ns(),
+        );
+        // Recomputed for counts only (no double budget note): the
+        // selection above already counted these on the budget.
+        let excluded = kernel_thread_exclusions(&sweep, &sweep_unavailable, Path::new("/proc"));
+        let context = Some((sweep, excluded));
+        (selected, context)
+    } else {
+        discovered.budget.charge(tiers.identity_checks);
+        (tiers.order_under_cap(&pids), None)
+    };
     if let Some((sweep, excluded)) = &over_cap_sweep {
         // User processes only: kernel threads never consume slots and
         // never call providers, so a kthread-only overage (total past
@@ -175,14 +178,11 @@ pub(super) fn discover_plan(
         let eligible = sweep.len().saturating_sub(excluded.len());
         if eligible > max_scan_pids {
             // Published, not just noted: a provider mapped only by a process past the
-            // cap is undiscovered, unprobed, and has nothing else to show for it.
-            // Formed after selection so the counts describe the actual set.
-            let skipped = Skipped {
-                subject: scope_label(scope),
-                reason: scan_cap_reason(eligible, selected.len(), max_scan_pids, false),
-            };
+            // cap is undiscovered, unprobed, and has nothing else to show. Formed after selection.
+            let skipped = scan_cap_deferral(eligible, selected.len(), max_scan_pids, false)
+                .skipped(&scope_label(scope));
             attribution::note(&skipped);
-            discovered.base_counters.object_skips.push(skipped);
+            skip_dedup::object_skips_upsert(&mut discovered.base_counters.object_skips, skipped);
         }
     }
     // View-collapse fix1c, hardened by fix4: credited shapes of

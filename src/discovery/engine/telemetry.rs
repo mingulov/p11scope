@@ -861,9 +861,10 @@ impl Engine {
         self.latch_pinned_changed_between_builds_for_test = enabled;
     }
 
-    /// Records object skips into the capture counters exactly once each
-    /// (the merge's skip-recording side effect, shared by the full,
-    /// unchanged and reused candidate paths).
+    /// Records object skips into the capture counters, once per
+    /// dedup key and newest text per enrolled shape (the merge's
+    /// skip-recording side effect, shared by the full, unchanged
+    /// and reused candidate paths).
     pub(super) fn note_object_skips(&mut self, skipped: Vec<Skipped>) {
         attribution::note_all(&skipped);
         for skip in skipped {

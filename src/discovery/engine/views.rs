@@ -12,7 +12,6 @@ impl Engine {
             .iter()
             .any(|view| view.pid() == pid && view.still_the_same())
     }
-
     /// The pid-scope target's retained pin, when discovery kept the named
     /// view: the original generation's pin, so a pin-bound read brackets
     /// the exe link against pid reuse instead of trusting the number.
@@ -22,7 +21,6 @@ impl Engine {
             .find(|view| view.pid() == pid)
             .map(|view| view.retained_pin_arc().clone())
     }
-
     /// The admission rule this capture's plan keeps for its whole lifetime
     /// (GT-5). A named process, or a capture the operator aimed with
     /// `--module` (whose scan sees only the named objects), admits
@@ -35,7 +33,6 @@ impl Engine {
             plan::AdmissionScope::Shared
         }
     }
-
     /// Endpoints the same apply plans to attach fresh (`delta.new`).
     /// Replacements ride in the snapshot as attempts by original index and
     /// match by index, not by key: a same-index rebuild reuses the
@@ -48,20 +45,17 @@ impl Engine {
             .map(plan::AttachKey::of)
             .collect()
     }
-
     /// Whether the scope is the whole machine: only then does a pass see
     /// every process mapping an object.
     pub(crate) fn sees_whole_system(&self) -> bool {
         matches!(self.scope, Scope::System)
     }
-
     /// Scopes that admit process generations over time: cgroup membership and
     /// the whole machine both track an admission ledger and count descendant
     /// gaps. PID scope names one exact generation and never admits another.
     pub(super) fn admits_generations(&self) -> bool {
         matches!(self.scope, Scope::Cgroup { .. } | Scope::System)
     }
-
     /// What an admission-ledger loss is filed under: the cgroup subject, or
     /// the system subject for whole-machine scope.
     pub(super) fn ingress_subject(&self) -> &'static str {
@@ -70,7 +64,6 @@ impl Engine {
             _ => "cgroup ingress tracking",
         }
     }
-
     /// What an admission-removal loss is filed under.
     pub(super) fn admission_removal_subject(&self) -> &'static str {
         match self.scope {

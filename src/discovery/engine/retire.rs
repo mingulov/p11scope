@@ -11,7 +11,6 @@ impl Engine {
     pub fn expected_target_exit(&self) -> bool {
         self.expected_target_exit
     }
-
     /// Module-only `--pid` target-exit detection: with every discovery
     /// record dropped, retirement-driven exit arming can never fire, so
     /// the capture-end check polls the retained named view's pin
@@ -28,14 +27,12 @@ impl Engine {
             .iter()
             .any(|view| view.pid() == *pid && view.original_exited() == Ok(true))
     }
-
     /// True once the expected-target-exit wait tripped its no-progress
     /// bound: the target exited but its cleanup never drained. False on
     /// the ordinary all-clear path and when the wait never armed.
     pub fn expected_target_exit_tripped(&self) -> bool {
         self.expected_target_exit_tripped
     }
-
     /// Feeds the tracker's exit call tallies to the held exit-rescan
     /// records and settles each new record's coverage against what is
     /// attached now (a provider file with an attached table or slot).
@@ -64,7 +61,6 @@ impl Engine {
         ledger.note_tallies(tallies);
         ledger.settle_coverage(|key| plan_covers_file(plan, key), witnesses_complete);
     }
-
     /// A process held for its failed memory re-scan is decided when its
     /// view retires as an expected removal: exited (proven now) or left
     /// the scope alive (the latch stays).
@@ -77,7 +73,6 @@ impl Engine {
             proven,
         );
     }
-
     /// Capture end: one bounded final exit proof for every record still
     /// pending (its view never retired as an expected removal), then the
     /// final settle. A view still held proves through its pin; a view
@@ -102,18 +97,15 @@ impl Engine {
         });
         self.settle_exit_rescans(tallies);
     }
-
     /// The EVENTS ring lost records: every exit-rescan count reads
     /// unknown (a lost CALL reached no tally).
     pub(crate) fn forget_exit_rescan_counts(&mut self) {
         self.budget.exit_rescans_mut().forget_counts();
     }
-
     /// The owed exit-rescan records, as internal skips (pid order).
     pub(crate) fn exit_rescan_skips(&self) -> Vec<Skipped> {
         self.budget.exit_rescans().owed()
     }
-
     /// The public exit-rescan counts: proven-exited processes owed a
     /// record, and their captured calls (`None` when any count is unknown).
     pub(crate) fn exit_rescan_evidence(&self) -> render::ExitRescanEvidence {
@@ -160,7 +152,6 @@ impl Engine {
         }
         evidence
     }
-
     /// Distinct live attached counting endpoints retired mid-capture
     /// with possible loss (scope, never a missed-call count): repeated
     /// retire/re-attach cycles of one endpoint count it once, and a
@@ -168,19 +159,16 @@ impl Engine {
     pub(crate) fn coverage_retired_slots(&self) -> u64 {
         self.coverage_retire.retired_slots()
     }
-
     #[cfg(test)]
     pub(crate) fn coverage_retire_windows(
         &self,
     ) -> Vec<crate::discovery::coverage_retire::CoverageRetireWindowView> {
         self.coverage_retire.views()
     }
-
     #[cfg(test)]
     pub(crate) fn coverage_retire_parked(&self) -> BTreeSet<plan::ModuleId> {
         self.coverage_retire.parked_modules()
     }
-
     /// Snapshot the live attached cover `selected` is about to detach:
     /// one entry per session-proven attached committed slot, pairing the
     /// original index with the committed endpoint key and module ids.
@@ -278,7 +266,6 @@ impl Engine {
             },
         })
     }
-
     /// File the retired endpoints one open point covers. A proof-backed
     /// zero-mapper endpoint parks (no window, no row, no count: no
     /// process can call into it); every other endpoint opens its
@@ -321,7 +308,6 @@ impl Engine {
             crate::render::COVERAGE_RETIRED_REASON,
         );
     }
-
     /// A parked zero-mapper retire whose module is mapped again turns
     /// into a lossy window from its detach instant, so the new mapper's
     /// calls before the re-attach are disclosed. Mapped again means the
@@ -366,7 +352,6 @@ impl Engine {
         self.mark_coverage_retired();
         true
     }
-
     /// Close the open coverage-retire window of every module with live
     /// cover again (any plan slot of the module active). Windows are per
     /// module, so a partial revival closes only the revived module's
@@ -395,7 +380,6 @@ impl Engine {
             .collect();
         self.coverage_retire.close_revived(&active, now);
     }
-
     /// Per-process degradation for a failed first tick candidate: when the
     /// pass builds without this tick's newcomers (as a full rebuild, never
     /// the unchanged-tick fast path, so the baseline and the trials take
@@ -519,7 +503,6 @@ impl Engine {
             deferred,
         })
     }
-
     /// A retained generation changed under an operation that needed it. Loss —
     /// unless the retained original pin *proves* the process simply ended, the
     /// same authority `queue_retirement` and the live-record rule already use:
@@ -541,14 +524,12 @@ impl Engine {
         }
         self.mark_live_loss(subject, reason);
     }
-
     #[track_caller]
     pub(super) fn mark_live_loss(&mut self, subject: &str, reason: &str) {
         self.owned_initial_exec = None;
         self.invalidate_causal_timing();
         self.mark_partial(subject, reason);
     }
-
     /// The retirement justification for one view's committed pins
     /// (admission owner 3): liveness-derived, one place. `None`
     /// means the generation is unreadable — fail closed (keep pins
@@ -559,7 +540,6 @@ impl Engine {
         };
         classify_retirement(true, live.original_generation_state())
     }
-
     /// The ONE exit-proof decider for loader-work consequences: every
     /// loader scan/record failure settlement (catch-up arms, deferred
     /// fallback, announced/zero-state records, missing-mapping reject,

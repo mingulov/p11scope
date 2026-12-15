@@ -11,7 +11,6 @@ use super::*;
 pub fn capture(a: &CaptureArgs) -> Result<()> {
     capture_with_host(a, &crate::attach::require_multi_capable_host)
 }
-
 /// Attach-start context for every failure except the already-complete
 /// missing-process line, which passes through untouched.
 pub(super) fn attach_session_context(error: anyhow::Error) -> anyhow::Error {
@@ -21,7 +20,6 @@ pub(super) fn attach_session_context(error: anyhow::Error) -> anyhow::Error {
         error.context("starting attach session")
     }
 }
-
 /// The never-stop fallback when the named pid's view will not open but
 /// the pid may still be alive: name the cause and the degraded mode.
 /// States the fallback, never the outcome — a later failure can still
@@ -236,7 +234,6 @@ pub(super) fn capture_with_host(
     }
     Ok(())
 }
-
 /// A stop signal observed before the capture attached ends startup with an
 /// error naming it (M-1): nothing was captured, so there is no report to
 /// write, and returning drops the `-o` sink, which removes its temp file (or
@@ -249,7 +246,6 @@ pub(super) fn capture_with_host(
 pub(crate) struct StartupInterrupted {
     pub signal: libc::c_int,
 }
-
 impl std::fmt::Display for StartupInterrupted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -260,7 +256,6 @@ impl std::fmt::Display for StartupInterrupted {
         )
     }
 }
-
 impl std::error::Error for StartupInterrupted {}
 
 pub(super) fn refuse_if_interrupted_before_attach(stop: &SignalState) -> Result<()> {
@@ -269,7 +264,6 @@ pub(super) fn refuse_if_interrupted_before_attach(stop: &SignalState) -> Result<
         Some(signal) => Err(StartupInterrupted { signal }.into()),
     }
 }
-
 /// A stop observed at a named slow startup stage ends startup with
 /// the same named error: nothing was captured, so there is no report
 /// to write. Every stage maps to that one error and the ordering test
@@ -288,7 +282,6 @@ pub(super) fn refuse_if_interrupted_at_stage(
         | StartupStage::Discovery => refuse_if_interrupted_before_attach(stop),
     }
 }
-
 /// The no-duration notice (SYSPLAN residual F-17): "until interrupted" is
 /// only half the story — the event cap still applies, so the notice names
 /// the effective default rather than promising unbounded streaming.
@@ -299,7 +292,6 @@ pub(super) fn no_duration_notice() -> String {
          --max-events to change)"
     )
 }
-
 /// The profile counterpart: no event cap applies to an aggregate
 /// capture, so the notice only names the interrupt that ends it.
 pub(super) fn no_profile_duration_notice() -> String {
@@ -307,7 +299,6 @@ pub(super) fn no_profile_duration_notice() -> String {
      process exits"
         .to_string()
 }
-
 /// 7.10b widening: whether `--track-short-lived` actually arms the
 /// kernel exe-identity read for this capture. The read is granted on
 /// every Detailed (non-counter) lane and scope that publishes a hint:

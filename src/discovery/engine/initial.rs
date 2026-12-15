@@ -30,7 +30,6 @@ impl Engine {
     pub(crate) fn begin_teardown_pass(&mut self) {
         self.teardown_deferral = TeardownDeferralBudget::new();
     }
-
     /// Places one loader batch's count-only seeds, folding the cycle's
     /// required-complete: terminal and placed seeds keep it, a partial
     /// seed clears it and marks its named gap. The pause-completeness
@@ -452,14 +451,12 @@ impl Engine {
             .as_ref()
             .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
     }
-
     /// Marks the batches a pause cycle applies while the owned child is
     /// stopped: its records were held by that stop, and whatever they
     /// publish is attached before the child resumes.
     pub(crate) fn set_pause_owned_batch(&mut self, owned: bool) {
         self.pause_owned_batch = owned;
     }
-
     /// The capture's operator-stop flag: a live frame that sees it set
     /// defers its remaining work so the loop can end sooner (H-1).
     pub(crate) fn set_cancel_flag(&mut self, stop: crate::run::StopToken) {
@@ -493,7 +490,6 @@ impl Engine {
             }
         }
     }
-
     /// Grants this engine's retained views (current and later admitted)
     /// the right to park their mount-table reads across passes, charged
     /// to `reserver`'s pool. Transient views (watch scans, probationary
@@ -504,14 +500,12 @@ impl Engine {
         }
         self.mount_park_reserver = Some(reserver);
     }
-
     /// Whether the coordinator wired a mount-table park reserver into
     /// this engine (test seam for the N3 wiring).
     #[cfg(test)]
     pub(crate) fn mount_park_reserver_for_test(&self) -> bool {
         self.mount_park_reserver.is_some()
     }
-
     /// Performs the existing one-shot initial discovery pass.
     pub fn discover(
         args: &CaptureArgs,
@@ -520,7 +514,6 @@ impl Engine {
     ) -> Result<Self> {
         discover_plan(args, scope, named_view, None)
     }
-
     /// [`Self::discover`] with the operator stop flag: teardown waits break
     /// early when it is set, so Ctrl-C during a busy-host discovery pass
     /// does not wait out the deferral budget.
@@ -532,19 +525,15 @@ impl Engine {
     ) -> Result<Self> {
         discover_plan(args, scope, named_view, Some(cancel))
     }
-
     pub fn plan(&self) -> &plan::AttachPlan {
         &self.plan
     }
-
     pub fn pinned(&self) -> &PinnedObjects {
         &self.pinned
     }
-
     pub fn discovery(&self) -> &render::DiscoveryEvidence {
         &self.discovery
     }
-
     /// The capture's `--exclude-module` records and inputs, for inventory
     /// presentation (which renders from the coordinator, not from this
     /// engine's projected `DiscoveryEvidence`).
@@ -556,7 +545,6 @@ impl Engine {
     ) {
         (self.budget.excluded(), self.budget.excludes())
     }
-
     /// Set the capture's `--forwarding-module` inputs on the engine
     /// budget (inventory path; the capture path sets it in
     /// `discover_plan`).

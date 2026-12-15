@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/cli.rs
+//! split-from: src/lib.rs
 //!
 //! Startup validation for provider-selection flags: `--exclude-module`
 //! existence and include/exclude conflicts for `--module`,

@@ -44,7 +44,6 @@ fn write_executable_stub_via_waited_child(path: &std::path::Path, content: &[u8]
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("make stub executable");
     fs::remove_file(&staging).expect("remove executable-stub staging file");
 }
-
 #[test]
 fn owner_retry_boundaries_are_the_only_owner_exports_requested_by_the_build() {
     // Ordinary flavors keep these two literal owner exports. The private
@@ -65,7 +64,6 @@ fn owner_retry_boundaries_are_the_only_owner_exports_requested_by_the_build() {
         "ordinary owner exports must not add a pointer-taking transaction"
     );
 }
-
 #[test]
 fn ia32_argument_reader_is_the_exact_scalar_reader_export_requested_by_the_build() {
     let source = std::fs::read_to_string("build.rs").expect("read build script");
@@ -82,7 +80,6 @@ fn ia32_argument_reader_is_the_exact_scalar_reader_export_requested_by_the_build
         "no other pointer or reader boundary may cross the global ABI"
     );
 }
-
 static NATIVE_SUITE_GATE: Mutex<()> = Mutex::new(());
 
 /// Default for `P11SCOPE_TEST_TIME_SCALE`, matching the Python harnesses.
@@ -96,7 +93,6 @@ const DEFAULT_TEST_TIME_SCALE: f64 = 5.0;
 fn slack_timeout(seconds: u64) -> String {
     format!("{}s", slack_duration(seconds).as_secs())
 }
-
 /// The same SLACK scaling as [`slack_timeout`], as a whole-second
 /// [`std::time::Duration`] for in-process waits.
 fn slack_duration(seconds: u64) -> std::time::Duration {
@@ -112,7 +108,6 @@ fn slack_duration(seconds: u64) -> std::time::Duration {
     let scaled = (seconds as f64 * scale).ceil() as u64;
     std::time::Duration::from_secs(scaled)
 }
-
 /// SLACK hang guard for one runner subprocess (a whole native Python suite
 /// or a helper script): its expiry can only mean a hang.
 const RUNNER_DEADLINE_SECONDS: u64 = 120;
@@ -125,7 +120,6 @@ struct GroupChild {
     child: std::process::Child,
     reaped: bool,
 }
-
 impl Drop for GroupChild {
     fn drop(&mut self) {
         if !self.reaped {
@@ -136,7 +130,6 @@ impl Drop for GroupChild {
         }
     }
 }
-
 /// Live (non-zombie) members of process group `pgid` other than `leader`.
 fn group_survivors(pgid: u32, leader: u32) -> Vec<String> {
     let mut survivors = Vec::new();
@@ -165,7 +158,6 @@ fn group_survivors(pgid: u32, leader: u32) -> Vec<String> {
     }
     survivors
 }
-
 /// Run `program args` as its own process-group leader, with a null stdin
 /// (as `Command::output` gives) and a scaled deadline. On every exit path
 /// the whole group is SIGKILLed before the leader is reaped, so no
@@ -174,7 +166,6 @@ fn group_survivors(pgid: u32, leader: u32) -> Vec<String> {
 fn run_group(program: &str, args: &[&str]) -> std::process::Output {
     run_group_within(program, args, slack_duration(RUNNER_DEADLINE_SECONDS))
 }
-
 /// [`run_group`] with an explicit deadline.
 fn run_group_within(
     program: &str,
@@ -267,11 +258,9 @@ fn run_group_within(
         stderr,
     }
 }
-
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("reading {path}: {error}"))
 }
-
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     source
         .split_once(start)
@@ -281,7 +270,6 @@ fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing section end: {end}"))
         .0
 }
-
 fn contract_section<'a>(source: &'a str, start: &str, end: &str) -> Result<&'a str, String> {
     source
         .split_once(start)
@@ -291,7 +279,6 @@ fn contract_section<'a>(source: &'a str, start: &str, end: &str) -> Result<&'a s
         .map(|(section, _)| section)
         .ok_or_else(|| format!("missing contract section end: {end}"))
 }
-
 fn require_contract_marker(section: &str, marker: &str, contract: &str) -> Result<(), String> {
     if section.contains(marker) {
         Ok(())
@@ -299,7 +286,6 @@ fn require_contract_marker(section: &str, marker: &str, contract: &str) -> Resul
         Err(format!("{contract} missing {marker:?}"))
     }
 }
-
 fn require_before(source: &str, first: &str, second: &str, contract: &str) -> Result<(), String> {
     let first = source
         .find(first)
@@ -336,7 +322,6 @@ fn check_pause_route(
         Err("owned capability validation before load".into())
     }
 }
-
 fn check_preparation_order(body: &str) -> Result<(), String> {
     let ordered_steps = [
         "ValidatePolicy,",
@@ -360,7 +345,6 @@ fn check_preparation_order(body: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
 fn check_scheduling_absence(body: &str) -> Result<(), String> {
     if body.contains("attach(\"interface_list_worker\",") {
         return Err("interface-list worker must be loaded but never attached".into());
@@ -19501,6 +19485,8 @@ const KEYOPS_HELP: &[KeyopsHelpRow] = &[
 ",
             "--prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
 ",
+            "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
+",
             "--forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 ",
             "scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
@@ -19598,6 +19584,8 @@ const KEYOPS_HELP: &[KeyopsHelpRow] = &[
 ",
             "--prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
 ",
+            "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
+",
             "--forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 ",
             "scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
@@ -19680,6 +19668,8 @@ const KEYOPS_HELP: &[KeyopsHelpRow] = &[
             "--manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 ",
             "--prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
+",
+            "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files before the command runs and runs no mapping scan; the command is released only after those files attach. Unlisted providers are not observed.
 ",
             "--forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 ",
@@ -28353,7 +28343,14 @@ fn owner_ledger_mentions_are_all_classified() {
     let mut found_sent: std::collections::HashMap<(String, String), String> =
         std::collections::HashMap::new();
     for path in &files {
-        let text = read(path);
+        // `src/cli.rs` reads through the split-aware helper, exactly
+        // like the ledger generator: split children (test modules
+        // included) keep their sentences under the facade file.
+        let text = if path == "src/cli.rs" {
+            split_sources::read(path).to_string()
+        } else {
+            read(path)
+        };
         let segs = if path.ends_with(".rs") {
             owner_ledger_rs_segments(&text)
         } else {

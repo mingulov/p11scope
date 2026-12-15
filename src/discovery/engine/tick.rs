@@ -14,7 +14,6 @@ impl Engine {
             self.frame_deferrals = self.frame_deferrals.saturating_add(1);
         }
     }
-
     /// Runs one live discovery frame under its work budget (H-1).
     pub(super) fn with_live_frame<T>(
         &mut self,
@@ -39,7 +38,6 @@ impl Engine {
         self.frame_deferred = prior_deferred;
         result
     }
-
     /// Called when the terminal drain is done: deferred records it still
     /// left undispatched are the one deferral that is a loss (F4). The
     /// end-of-run newcomer sweep runs first, so a pending birth gaps even
@@ -62,7 +60,6 @@ impl Engine {
             &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
         );
     }
-
     /// Installs one ring triple when the produced snapshot advances, or
     /// retains the entire prior triple when any produced cell regresses.
     /// Returns whether the snapshot was accepted; callers file the
@@ -80,7 +77,6 @@ impl Engine {
         self.ring_positions = positions;
         true
     }
-
     /// The stashed ring triple as raw cross-check inputs: kernel
     /// submitted totals plus userspace consumed totals and queued
     /// remainders derived from ring positions. Shared by
@@ -113,7 +109,6 @@ impl Engine {
             },
         }
     }
-
     /// Capture end: a tick-quantum deferral whose every deferred pid was
     /// rescanned later postponed work that then completed, so its records
     /// are withdrawn. Any view still owed keeps every record.
@@ -133,7 +128,6 @@ impl Engine {
                 .remove(&scan_gap_key(&record));
         }
     }
-
     /// Whether a frame may skip the inventory sweep: no queued work, no
     /// refresh request, no staged facts, and a sweep-driven scope. Pid
     /// scope never defers — its per-tick sweep is the generation
@@ -157,7 +151,6 @@ impl Engine {
             && !self.learned_unapplied
             && self.pending_learned.is_empty()
     }
-
     /// One live frame's records: fresh pulls up to the shared allowance
     /// minus staged, Engine-held and already-pulled items, in collector
     /// quanta of at most `LIVE_DISCOVERY_DRAIN_QUANTUM`, stopping at the
@@ -224,7 +217,6 @@ impl Engine {
         self.frame_fresh_blocked = fresh_blocked;
         Ok((records, malformed, fresh_blocked))
     }
-
     /// One graph credit (§1.6, §1.9): takes the boxed graph, steps exactly
     /// one phase, and restores it on every path. A refused graph stays boxed
     /// at its phase; later credits report no work while the debt keeps
@@ -281,7 +273,6 @@ impl Engine {
             service
         }
     }
-
     /// One phase step: T4's Intake, T4a's Freeze..Plan, T4b's
     /// Handoff..Done with native success mapping. Facts content and
     /// Install steps 6-8 are T5's stubs.
@@ -350,7 +341,6 @@ impl Engine {
             GraphPhase::Done => GraphService::default(),
         }
     }
-
     /// Intake (§1.4): one intent per credit over `retirement_intents`.
     /// The cursor never wraps: an exhausted range finalizes to Freeze.
     pub(super) fn step_graph_intake(&mut self, graph: &mut CollectedGraph) -> GraphService {
@@ -424,7 +414,6 @@ impl Engine {
         self.settle_intake_ready(graph, view, ready);
         idle
     }
-
     /// Selection (§1.6): count through the after-cursors, reserve,
     /// then insert — one key per credit, retirements first, then rejected
     /// keys. An empty selection finishes at Done with no copy and no
@@ -523,7 +512,6 @@ impl Engine {
         }
         Self::graph_idle(true)
     }
-
     /// Pins (§1.6): one strided conservative copy credit. Ready advances
     /// to RawCopy; any refusal keeps the originals.
     pub(super) fn step_graph_pins(
@@ -551,7 +539,6 @@ impl Engine {
             }
         }
     }
-
     /// RawCopy (§1.6): surviving scanned rows (view not retired, key not
     /// rejected) are measured with `ScannedInputMeasure`, reserved, then
     /// cloned exact by `ScannedModuleCopy` into an exactly preallocated

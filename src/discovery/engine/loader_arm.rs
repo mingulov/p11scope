@@ -28,7 +28,6 @@ pub(super) enum OmissionBaseline {
         module: PinnedTimingKey,
     },
 }
-
 /// One Engine-minted exec rearm: a single refresh request's matched owner
 /// whose rescan re-accepted the same static targets, lowered into the
 /// existing detach/replace transaction because PID-bound links may be dead
@@ -57,7 +56,6 @@ pub(super) struct PreparedCompletedRearm {
     pub(super) serial: u64,
     pub(super) receipt: crate::attach::CompletedRearmReceipt,
 }
-
 /// Transient baseline for one loader transaction, never a second retained
 /// history cache. Only stationary accepted publication may seed/carry a plan.
 pub(super) struct LoaderPlanProof {
@@ -65,7 +63,6 @@ pub(super) struct LoaderPlanProof {
     pub(super) published_plan: plan::AttachPlan,
     pub(super) discovery: render::DiscoveryEvidence,
 }
-
 /// One pre-release attachment, activated by the owned executable's post-exec
 /// identity check. Clean, ordered lifecycle transport identifies its first
 /// EXEC; PID/executable identity alone never authorizes skipping a refresh.
@@ -80,7 +77,6 @@ pub(super) struct ScanView<'a> {
     pub(super) modules: Vec<&'a ScannedModule>,
     pub(super) agrees: bool,
 }
-
 /// Capture-local opened object and file offset for every entry the scan decoded.
 #[cfg(test)]
 pub(super) fn scanned_targets(
@@ -89,7 +85,6 @@ pub(super) fn scanned_targets(
 ) -> Option<BTreeSet<(PinnedObjectId, u64)>> {
     scanned_targets_without(modules, pinned, &BTreeSet::new())
 }
-
 /// Scans one process and pins every object the scan named. The scan's own skips and
 /// the pinning skips are printed rather than dropped: a module the observer could
 /// see but not read is exactly the gap an operator needs to know about.
@@ -121,7 +116,6 @@ pub(super) fn scan_and_pin(
     )
     .map(|(modules, pins, _)| (modules, pins))
 }
-
 /// Pin refusals that come from the target process's own namespace, root
 /// or mappings: the parts an exiting process tears down.
 pub(super) const ENDING_PIN_REFUSAL_PREFIXES: [&str; 7] = [
@@ -153,7 +147,6 @@ pub(super) fn skip_is_ending_refusal(skip: &Skipped) -> bool {
             .iter()
             .any(|prefix| skip.reason.starts_with(prefix))
 }
-
 /// Generation/exit wordings a memory scan files when its target group
 /// exits between two checks of the scan bracket: the `run_while_same`
 /// generation errors (`process.rs`) at the initial maps acquisition, the
@@ -184,7 +177,6 @@ pub(super) fn skip_is_mid_scan_exit_refusal(skip: &Skipped) -> bool {
             .iter()
             .any(|detail| skip.reason.contains(detail))
 }
-
 /// Whether the view's original thread group provably exited during its
 /// scan: the shared whole-group proof
 /// ([`process::whole_group_proven_exited`]), evaluated lazily and once
@@ -196,7 +188,6 @@ pub(super) fn skip_is_mid_scan_exit_refusal(skip: &Skipped) -> bool {
 pub(super) fn mid_scan_exit_proven(view: &ProcessView) -> bool {
     process::whole_group_proven_exited(view)
 }
-
 /// A teardown in flight: the leader is `PF_EXITING`-not-zombie, so the
 /// census is unproven now but will prove once the page teardown lands.
 /// Holds the scan's refusals and its mem-`gone` latch across one bounded
@@ -283,7 +274,6 @@ pub(super) fn teardown_wait_and_reprove(
     teardown.consume(start.elapsed());
     process::whole_group_proven_exited(view)
 }
-
 /// One scan plus its pins plus its shape proof: the modules, the pins,
 /// the completeness verdict, the negative examined-file evidence, and
 /// the provider `.so`-set of the scan's own initial maps.
@@ -301,7 +291,6 @@ pub(super) fn record_scan_skip(counters: &mut DiscoveryCounters, skipped: Skippe
     attribution::note(&skipped);
     counters.object_skips.push(skipped);
 }
-
 /// One pid's exact provider `.so`-set: the shape key selection groups
 /// by and shape coverage matches against. Shared by the sweep-time
 /// grouping above and the scan-time examination check below, so both
@@ -313,7 +302,6 @@ pub(super) fn shape_key(entries: &[MapEntry]) -> BTreeSet<ObjectKey> {
         .map(ObjectKey::of)
         .collect()
 }
-
 /// True when `{proc_root}/<pid>/maps` reads zero bytes: no user
 /// mappings. Fail-closed (false) on any open or read error.
 pub(super) fn maps_is_empty(proc_root: &Path, pid: u32) -> bool {
@@ -324,7 +312,6 @@ pub(super) fn maps_is_empty(proc_root: &Path, pid: u32) -> bool {
     let mut byte = [0u8; 1];
     matches!(std::io::Read::read(&mut file, &mut byte), Ok(0))
 }
-
 /// Freshness-tiered deep-scan selection for multi-pass inventory: groups
 /// holding at least one never-scanned pid come first (rarity-ordered),
 /// then all-scanned groups (rarity-ordered). A mixed group is represented
@@ -425,7 +412,6 @@ pub(super) fn read_cold_maps_snapshot(
         read_maps_or_refuse(maps, budget, crate::attach::monotonic_ns)
     })
 }
-
 /// A scan gap is contradicted only when the capture ends up attaching a full
 /// table for the same path. This covers a module that was not mapped and one
 /// that was mapped but empty in file-backed data; both can race a later load.
@@ -443,7 +429,6 @@ pub(super) fn scan_gap_this_capture_attached(
             module.path == skip.subject && module.tables.iter().any(|table| table.entries > 0)
         })
 }
-
 /// Whether every retained object `module` names — its own file and
 /// every table-entry target — still matches its pin. An object with
 /// no retained identity has nothing to disprove and passes: only an

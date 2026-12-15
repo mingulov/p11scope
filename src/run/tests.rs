@@ -25,7 +25,6 @@ static ACTUAL_SIGNAL_TEST: Mutex<()> = Mutex::new(());
 pub(crate) struct ActualSignalTestGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
 }
-
 impl ActualSignalTestGuard {
     pub(crate) fn hold() -> Self {
         let lock = ACTUAL_SIGNAL_TEST.lock().unwrap();
@@ -33,13 +32,11 @@ impl ActualSignalTestGuard {
         Self { _lock: lock }
     }
 }
-
 impl Drop for ActualSignalTestGuard {
     fn drop(&mut self) {
         super::SIGNAL_TEST_HOLDING.with(|held| held.set(false));
     }
 }
-
 /// Installing without the guard panics (the class guard
 /// fires before any registration, so no handler is installed).
 #[test]
@@ -49,7 +46,6 @@ fn installing_without_the_guard_panics() {
     }));
     assert!(result.is_err(), "unguarded install must panic");
 }
-
 /// Static call-graph guard for the stop-install class: every
 /// in-process caller of the installer — directly, through the
 /// public `run_owned`/`capture` entry points, or through a
@@ -247,7 +243,6 @@ fn installer_callers_hold_the_guard() {
         misses.join("\n")
     );
 }
-
 /// Lexer mode carried across lines: plain and raw strings
 /// span line breaks, and their contents must not read as code.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -256,7 +251,6 @@ enum StripMode {
     Str,
     RawStr(usize),
 }
-
 /// Strip line comments and string, raw-string and char literal
 /// contents, so needles in text do not read as calls. State
 /// carries across lines for multi-line literals.
@@ -344,7 +338,6 @@ fn strip_lines(lines: &[String]) -> Vec<String> {
         })
         .collect()
 }
-
 /// True for a call to the installer or one of the public entry
 /// points that reaches it. Definitions, methods (`.name(`) and
 /// associated functions (`Type::name(`) never match. A bare
@@ -357,7 +350,6 @@ fn is_installer_call(code: &str, file: &str, bare_capture: bool) -> bool {
         || is_entry_call(code, "capture_with_host", file, true)
         || is_entry_call(code, "capture", file, bare_capture)
 }
-
 /// True when `code` calls the free function or re-export `name`.
 /// An unqualified call counts only when `bare` holds; a
 /// path-qualified call counts for any lowercase root, except
@@ -405,13 +397,11 @@ fn is_entry_call(code: &str, name: &str, file: &str, bare: bool) -> bool {
     }
     false
 }
-
 /// True when `code` calls the helper `name` (same non-method,
 /// non-associated rule as entry points).
 fn is_name_call(code: &str, name: &str) -> bool {
     is_entry_call(code, name, "", true)
 }
-
 /// True when a `root::capture` path resolves to the installer:
 /// the crate or `run` roots anywhere, or `super` inside the
 /// `run` module tree (whose parent is `run` itself).
@@ -420,17 +410,14 @@ fn capture_root_ok(root: &str, file: &str) -> bool {
         || root == "run"
         || (root == "super" && (file == "src/run.rs" || file.starts_with("src/run/")))
 }
-
 /// True for a `fn` definition line (plain or simply qualified).
 fn is_fn_def(code: &str) -> bool {
     fn_name(code).is_some()
 }
-
 /// The defined name on a `fn` definition line, if any.
 fn fn_name(code: &str) -> Option<String> {
     crate::test_support::fn_prefix::fn_def_name(code)
 }
-
 /// The nearest enclosing `fn` at or above `line`, with its name
 /// and start line. Takes stripped code lines.
 fn enclosing_fn(code: &[String], line: usize) -> Option<(String, usize)> {
@@ -441,7 +428,6 @@ fn enclosing_fn(code: &[String], line: usize) -> Option<(String, usize)> {
     }
     None
 }
-
 /// CLI text: an all-clear newcomer-queue line stays off default
 /// stderr (statistics print under `-v` or
 /// `P11SCOPE_CAPTURE_DIAGNOSTICS=1`, per the documented stderr
@@ -458,7 +444,6 @@ fn timing_summaries_gate_all_clear_newcomer_by_default() {
         Vec::<&String>::new(),
     );
 }
-
 /// CLI text: a newcomer-queue line reporting drops is a real
 /// warning, so it stays on default stderr; diagnostics emit every
 /// timing line.
@@ -497,7 +482,6 @@ fn timing_summaries_keep_stalled_newcomer_queue_at_default() {
         Vec::<&String>::new(),
     );
 }
-
 /// CLI text: the newcomer-queue line names unknown drops beside
 /// known ones, so a line the gate keeps for unknown drops alone
 /// never reads "dropped 0". With no unknown drops the shape is
@@ -545,7 +529,6 @@ fn timing_summary_lines_show_unknown_drops() {
         "no unknown suffix without unknown drops: {known_only}"
     );
 }
-
 /// F7: `run --quiet` frames are header, totals and coverage only —
 /// no function table, no Evidence, no `-v` hint. Mirrors
 /// `render::tests::quiet_live_frame_keeps_header_totals_coverage_only`
@@ -600,7 +583,6 @@ fn run_quiet_frame_keeps_header_totals_coverage_only() {
     assert!(!out.contains("Evidence:"), "{out}");
     assert!(!out.contains(crate::cli::VERBOSE_HINT), "{out}");
 }
-
 /// The timing summary wraps to short prefixed stderr lines: every line
 /// stays greppable under `p11scope: timing:`, every token of the old
 /// single line survives, and the oracle's `pending N (oldest X)`
@@ -687,7 +669,6 @@ fn timing_summary_wraps_to_short_prefixed_lines() {
         assert!(joined.contains(token), "token survives the wrap: {token}");
     }
 }
-
 fn spawn(program: &str, args: &[&str]) -> OwnedChild {
     OwnedChild::spawn(
         OsString::from(program),
@@ -695,7 +676,6 @@ fn spawn(program: &str, args: &[&str]) -> OwnedChild {
     )
     .unwrap()
 }
-
 fn wait_for_session_leader(child: &OwnedChild) {
     let deadline = Instant::now() + Duration::from_secs(2);
     while unsafe { libc::getsid(child.pid() as libc::pid_t) } != child.pid() as libc::pid_t {
@@ -706,11 +686,9 @@ fn wait_for_session_leader(child: &OwnedChild) {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
-
 fn wait_until(predicate: impl FnMut() -> bool, message: &str) {
     wait_until_with_timeout(predicate, Duration::from_secs(2), message);
 }
-
 fn wait_until_with_timeout(mut predicate: impl FnMut() -> bool, timeout: Duration, message: &str) {
     let deadline = Instant::now() + timeout;
     while !predicate() {
@@ -718,7 +696,6 @@ fn wait_until_with_timeout(mut predicate: impl FnMut() -> bool, timeout: Duratio
         std::thread::sleep(Duration::from_millis(1));
     }
 }
-
 fn duplicate_fd(fd: BorrowedFd<'_>) -> OwnedFd {
     // SAFETY: F_DUPFD_CLOEXEC duplicates the retained live descriptor and
     // returns a separately owned descriptor on success.
@@ -731,7 +708,6 @@ fn duplicate_fd(fd: BorrowedFd<'_>) -> OwnedFd {
     // SAFETY: successful F_DUPFD_CLOEXEC returned a new owned descriptor.
     unsafe { OwnedFd::from_raw_fd(duplicate) }
 }
-
 fn original_child_is_stopped(pidfd: BorrowedFd<'_>) -> bool {
     // SAFETY: zeroed siginfo_t is the documented waitid output buffer.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };

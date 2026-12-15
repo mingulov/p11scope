@@ -3,7 +3,7 @@
 //! split-from: src/cli.rs
 //!
 //! `--module-only` argument rules: accepted on profile/trace/run,
-//! refused beside the exclusive selectors, and refused on run,
+//! refused beside the exclusive selectors, and refused on
 //! inventory, inspect and doctor with a named message.
 
 use super::*;

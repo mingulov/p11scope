@@ -1665,8 +1665,12 @@ jobs:
             ${{ github.workspace }}/legacy32-out/results.jsonl
             ${{ github.workspace }}/legacy32-out/legacy32/qual.log
             ${{ github.workspace }}/legacy32-out/legacy32/results.jsonl
+            ${{ github.workspace }}/legacy32-out/legacy32/system.json
+            ${{ github.workspace }}/legacy32-out/legacy32/profile-pid.json
             ${{ github.workspace }}/legacy32-out/stock/qual.log
             ${{ github.workspace }}/legacy32-out/stock/results.jsonl
+            ${{ github.workspace }}/legacy32-out/stock/system.json
+            ${{ github.workspace }}/legacy32-out/stock/profile-pid.json
           if-no-files-found: warn
           retention-days: 7
   # Dual-outcome integration tests as root with the positive branch

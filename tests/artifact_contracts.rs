@@ -6244,7 +6244,6 @@ import os
 import subprocess
 import sys
 
-
 def stat(pid):
     raw = open(f"/proc/{pid}/stat", "rb").read()
     _, separator, tail = raw.rpartition(b") ")

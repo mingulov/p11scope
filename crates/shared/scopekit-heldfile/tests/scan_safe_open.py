@@ -39,17 +39,23 @@ Fail-closed rules (a green run proves each, a miss is red):
   item cannot be resolved at all (unresolved is a refusal, never
   an acceptance).
 - Production-only disposition tokens (`port-caller`,
-  `different-shape`, `adopt`, `donor-def`) must not sit in test
-  context, and test-only tokens (`test-caller`, `test-only`,
-  `donor-test`, `test-name`) must not sit in production context,
-  where context is derived from the enclosing item under a closed
-  allowlist (see `_gate_kind`): an attribute line that is exactly
-  `#[cfg(test)]` on its own line above the item (or, for fns,
-  exactly `#[test]`), items inside a module proven that way, files
-  in a Cargo `tests` directory, and files included only through
-  proven test modules. Every other shape is production context, so
-  a disposition swapped between a production and a test site with
-  identical line text is red.
+  `different-shape`, `adopt`, `donor-def`, `compound-gated`) must
+  not sit in test context, and test-only tokens (`test-caller`,
+  `test-only`, `donor-test`, `test-name`) must not sit in
+  production context, where context is derived from the enclosing
+  item under a closed allowlist (see `_gate_kind`): an attribute
+  line that is exactly `#[cfg(test)]` on its own line above the
+  item (or, for fns, exactly `#[test]`), items inside a module
+  proven that way, files in a package-rooted Cargo `tests/` tree
+  (its parent holds a `[package]` Cargo.toml) or an explicit
+  `[[test]]` target, and files included only through proven test
+  modules (inline-module components resolved). Every other shape
+  is production context, so a disposition swapped between a
+  production and a test site with identical line text is red. A
+  `compound-gated` row additionally requires a proven compound
+  gate refusal at the site (an enclosing compound cfg naming
+  `test`, or a compound-gated inclusion edge) — it is not a
+  context-free escape.
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
@@ -497,23 +503,79 @@ def self_test():
     # src/**/tests/ module trees — proves nothing, and a tests.rs /
     # *_tests.rs filename alone proves nothing either. Such files are
     # test only through a proven inclusion edge.
+    seed_roots = {"", "crates/x", "crates/devtools/movecheck"}
     for rel, want_seed in [
             ("tests/foo.rs", True), ("crates/x/tests/foo.rs", True),
             ("crates/devtools/movecheck/tests/cli.rs", True),
+            ("crates/x/tests/sub/helper.rs", False),
             ("src/x/tests/foo.rs", False), ("src/x/tests.rs", False),
             ("src/x/foo_tests.rs", False), ("src/x.rs", False),
             ("src/semantic_capture/tests/custody_chain_tests/"
              "semantic_validation.rs", False)]:
-        if _path_is_test_seed(rel) != want_seed:
+        if _path_is_test_seed(rel, seed_roots, set()) != want_seed:
             failures.append(
                 "canary: seed shape %s classified %s want %s"
-                % (rel, _path_is_test_seed(rel), want_seed))
+                % (rel, _path_is_test_seed(rel, seed_roots, set()),
+                   want_seed))
+    if _path_is_test_seed("src/explicit_custom.rs", set(),
+                           {"src/explicit_custom.rs"}) is not True:
+        failures.append(
+            "canary: explicit [[test]] path target not a seed")
+    # Live manifest proof: the real package roots include the repo
+    # root and the nested package manifests, never a src/ directory;
+    # the custody-chain target is therefore no seed, and its test
+    # status must come from the proven inclusion chain below.
+    live_roots, live_explicit = _cargo_test_seed_sets()
+    custody_rel = ("src/semantic_capture/tests/custody_chain_tests/"
+                   "semantic_validation.rs")
+    if "" not in live_roots or "crates/manifest" not in live_roots \
+            or "crates/devtools/movecheck" not in live_roots \
+            or "src/semantic_capture" in live_roots \
+            or _path_is_test_seed(custody_rel, live_roots,
+                                  live_explicit):
+        failures.append(
+            "canary: live seed proof wrong (roots %r)" % sorted(live_roots))
+    # Inline-module resolution: `mod semantic_validation;` inside
+    # `mod custody_chain_tests {` in src/semantic_capture/tests.rs
+    # resolves under tests/custody_chain_tests/, not beside the file.
+    want_inline = ("src/semantic_capture/tests/custody_chain_tests/"
+                   "semantic_validation.rs",
+                   "src/semantic_capture/tests/custody_chain_tests/"
+                   "semantic_validation/mod.rs")
+    if _mod_candidates("src/semantic_capture/tests.rs",
+                       "semantic_validation",
+                       ("custody_chain_tests",)) != want_inline:
+        failures.append(
+            "canary: inline-module candidates for semantic_validation wrong")
     # compound-gated is a production-context token: it must sit in
     # production context (checked in main) and name a proven
     # compound-gate refusal, never escape the prod/test guard.
     if "compound-gated" not in PROD_ONLY_TOKENS:
         failures.append(
             "canary: compound-gated not in PROD_ONLY_TOKENS")
+    for rel, ln, want_ok, what in [
+            ("crates/manifest/src/identity.rs", 1001, True,
+             "identity compound mod tests row"),
+            ("src/attach/image_bank_proof.rs", 336, True,
+             "image_bank_proof compound inclusion row"),
+            ("src/process/view_filesystem.rs", 547, False,
+             "plain production row")]:
+        if (_disposition_context_violation(
+                rel, ln, file_lines(rel), "compound-gated") is None) \
+                != want_ok:
+            failures.append(
+                "canary: compound-gated disposition wrong for %s" % what)
+    fake_cg = ["#[cfg(test)]", "fn gated() {", "    let x = 1;", "}"]
+    if _disposition_context_violation(
+            "src/x.rs", 3, fake_cg, "compound-gated") is None:
+        failures.append(
+            "canary: compound-gated accepted in test context")
+    fake_cg2 = ["#[cfg(all(test, feature = \"x\"))]", "mod gated {",
+                "    fn inside() { let x = 1; }", "}"]
+    if _disposition_context_violation(
+            "src/x.rs", 3, fake_cg2, "compound-gated") is not None:
+        failures.append(
+            "canary: compound-gated refused under compound cfg")
     # Live inclusion pins: files reached only through exactly-gated
     # #[cfg(test)] module declarations are test context (the decl
     # resolves under the declaring file's stem directory), while a
@@ -529,7 +591,13 @@ def self_test():
             ("src/attach/inventory/activation/tests.rs", 1,
              True, "activation tests via cfg(test) decl"),
             ("src/attach/image_bank_proof.rs", 336,
-             False, "image_bank_proof via cfg(all(test, ..)) decl")]:
+             False, "image_bank_proof via cfg(all(test, ..)) decl"),
+            ("src/semantic_capture/tests/custody_chain_tests/"
+             "semantic_validation.rs", 134,
+             True, "custody semantic_validation via inline-mod edge"),
+            ("src/semantic_capture/tests/custody_chain_tests/"
+             "owner_admission.rs", 1,
+             True, "custody owner_admission via path edge")]:
         got_test = is_test_context(rel, ln, file_lines(rel))
         if got_test != want_test:
             failures.append(
@@ -640,7 +708,8 @@ PORTED_DONOR_ITEMS = {
 }
 
 # Disposition tokens restricted to one context (CALLERS.md legend marks):
-PROD_ONLY_TOKENS = {"port-caller", "different-shape", "adopt", "donor-def"}
+PROD_ONLY_TOKENS = {"port-caller", "different-shape", "adopt", "donor-def",
+                    "compound-gated"}
 TEST_ONLY_TOKENS = {"test-caller", "test-only", "donor-test", "test-name"}
 
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
@@ -874,6 +943,21 @@ MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0
 PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 CFG_TEST_LINE = "#[cfg(test)]"
 TEST_LINE = "#[test]"
+# Any cfg/cfg_attr attribute line, allowing legal whitespace
+# (`#[cfg (not(test))]`, `#[ cfg_attr(...)]`).
+CFG_LINE_RE = re.compile(r"^#\[\s*cfg(_attr)?\s*\(")
+
+
+def _cfg_requires_test(code):
+    """True when the stripped cfg attribute line requires `test` as
+    a positive conjunct/disjunct: #[cfg(all(test, ..))],
+    #[cfg(any(test, ..))] or #[cfg(test, ..)]. `not(test)` (in cfg
+    or cfg_attr) and feature-only gates do not count: their targets
+    are ordinary production inclusions, not refused test edges."""
+    if re.search(r"#\[\s*cfg\s*\(\s*test\s*[,)]", code):
+        return True
+    return bool(re.search(
+        r"#\[\s*cfg\s*\(\s*(?:all|any)\s*\([^()]*\btest\b", code))
 
 
 def _in_regions(regions, lineno):
@@ -915,8 +999,7 @@ def _gate_kind(lines, stripped, idx, allow_test_attr):
     grant: only the exact proven shapes count, everything else is
     production, fail-closed."""
     stack = [s for s, _raw in _attr_stack(lines, stripped, idx)]
-    if any(a.startswith(("#[cfg(", "#[cfg_attr("))
-           and a != CFG_TEST_LINE for a in stack):
+    if any(CFG_LINE_RE.match(a) and a != CFG_TEST_LINE for a in stack):
         return None
     if CFG_TEST_LINE in stack:
         return "cfg-test"
@@ -949,25 +1032,51 @@ def _path_attr_value(lines, stripped, idx):
     return None
 
 
-def _mod_candidates(rel, name):
-    """Rust module-file candidates for `mod name;` in `rel`, exact
-    order: for a file module (src/foo.rs) its stem directory first
-    (src/foo/name.rs), then the sibling directory; for mod.rs /
-    lib.rs / main.rs only the sibling directory. A same-named file
-    in both places resolves to the stem directory, never the
-    sibling."""
+_CRATE_ROOT_FILES = {"lib.rs", "main.rs", "mod.rs", "build.rs"}
+_CRATE_ROOT_DIRS = {"tests", "examples", "benches", "bin"}
+
+
+def _is_crate_root(rel):
+    """True when `rel` is a crate root for module resolution (the
+    rule in src/test_support/split_sources/modmap.rs): a lib/main/
+    mod/build file, or an immediate file in a bin/examples/benches/
+    tests target directory. Children of a crate root resolve beside
+    it; children of any other file module resolve only under that
+    file's stem directory — Rust has no sibling fallback."""
+    parts = rel.split("/")
+    if parts[-1] in _CRATE_ROOT_FILES:
+        return True
+    return len(parts) >= 2 and parts[-2] in _CRATE_ROOT_DIRS \
+        and parts[-1].endswith(".rs")
+
+
+def _mod_candidates(rel, name, inline=()):
+    """Rust module-file candidates for `mod name;` in `rel`,
+    optionally inside inline modules `inline` (outermost first):
+    the base directory is the file's own directory for a crate
+    root, else its stem directory, extended by each inline module
+    component. Exactly two candidates: <base>/name.rs and
+    <base>/name/mod.rs."""
     parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
     stem = rel.rsplit("/", 1)[-1].rsplit(".", 1)[0]
 
     def join(*parts):
         return "/".join(p for p in parts if p)
 
-    sibling = (join(parent, name + ".rs"), join(parent, name, "mod.rs"))
-    if stem in ("mod", "lib", "main"):
-        return sibling
-    stemdir = join(parent, stem)
-    return (join(stemdir, name + ".rs"),
-            join(stemdir, name, "mod.rs")) + sibling
+    base = parent if _is_crate_root(rel) else join(parent, stem)
+    if inline:
+        base = join(base, *inline)
+    return (join(base, name + ".rs"), join(base, name, "mod.rs"))
+
+
+def _inline_module_stack(lines, lineno):
+    """Inline `mod name { ... }` components enclosing the 1-indexed
+    `lineno`, outermost first. A file declaration (`mod name;`) has
+    a single-line span and never encloses anything."""
+    spans = [(s, e, n) for s, e, n, p in _cached_item_spans(lines)
+             if p == 2 and s < lineno <= e]
+    spans.sort(key=lambda t: (t[0], -t[1]))
+    return tuple(n for _s, _e, n in spans)
 
 
 
@@ -999,12 +1108,103 @@ def _local_test_regions(rel, lines, stripped=None):
     return regions
 
 
-def _path_is_test_seed(rel):
-    """Cargo test-directory seed: a `tests` path component (crate
-    integration-test trees compile only as tests). Filename shapes
-    (tests.rs, *_tests.rs) are not seeds; they are test only via a
-    proven inclusion edge."""
-    return "tests" in rel.split("/")[:-1]
+_CARGO_TEST_SEEDS = None
+
+
+def _cargo_test_seed_sets():
+    """(package_roots, explicit_test_files) proven from the Cargo
+    manifests in the scanned trees: a package root is a directory
+    whose Cargo.toml declares [package] without `autotests = false`
+    (its `tests/` tree then holds integration-test targets), and an
+    explicit `[[test]]` target with a `path` (or a `name`, whose
+    default path is tests/<name>.rs) is a seed wherever it lives.
+    A `tests` component under src/ is an ordinary module tree and
+    proves nothing on its own. Computed once."""
+    global _CARGO_TEST_SEEDS
+    if _CARGO_TEST_SEEDS is not None:
+        return _CARGO_TEST_SEEDS
+    roots = set()
+    explicit = set()
+    manifests = [ROOT / "Cargo.toml"]
+    for tree in TREES:
+        manifests.extend(sorted((ROOT / tree).rglob("Cargo.toml")))
+    for manifest in manifests:
+        rel_dir = manifest.parent.relative_to(ROOT).as_posix()
+        pkg_dir = "" if rel_dir == "." else rel_dir
+        if "target" in pkg_dir.split("/"):
+            continue
+        if any(("%s/" % pkg_dir).startswith(p) for p in EXCLUDE_PREFIXES):
+            continue
+        try:
+            text = manifest.read_text(encoding="utf-8", errors="strict")
+        except (OSError, UnicodeError):
+            continue
+        has_package = False
+        autotests_off = False
+        section = None
+        test_name = None
+        test_path = None
+        test_block = False
+
+        def flush_test():
+            if test_name is not None:
+                if test_path is not None:
+                    tgt = ("%s/%s" % (pkg_dir, test_path)) if pkg_dir \
+                        else test_path
+                    explicit.add(posix_norm(tgt))
+                else:
+                    tgt = ("%s/tests/%s.rs" % (pkg_dir, test_name)) \
+                        if pkg_dir else ("tests/%s.rs" % test_name)
+                    explicit.add(posix_norm(tgt))
+
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line.startswith("["):
+                if test_block:
+                    flush_test()
+                    test_name = None
+                    test_path = None
+                    test_block = False
+                section = line.strip("[]").strip()
+                if section == "test":
+                    test_block = True
+                continue
+            if section == "package":
+                if re.match(r"autotests\s*=\s*false\b", line):
+                    autotests_off = True
+                elif re.match(r"name\s*=", line):
+                    has_package = True
+            elif test_block:
+                m = re.match(r'name\s*=\s*"([^"]+)"', line)
+                if m:
+                    test_name = m.group(1)
+                m = re.match(r'path\s*=\s*"([^"]+)"', line)
+                if m:
+                    test_path = m.group(1)
+        if test_block:
+            flush_test()
+        if has_package and not autotests_off:
+            roots.add(pkg_dir)
+    _CARGO_TEST_SEEDS = (roots, explicit)
+    return _CARGO_TEST_SEEDS
+
+
+def _path_is_test_seed(rel, package_roots, explicit_files=()):
+    """Cargo integration-test target-root seed, proven from a
+    manifest: `rel` is an explicit [[test]] target file, or an
+    immediate file of the tests/ directory of a package root (a
+    directory holding a [package] Cargo.toml without
+    autotests=false) — Cargo auto-discovers exactly those files as
+    test-target crate roots. Deeper files under tests/ (helpers,
+    fixtures) are not targets and are test only via a proven
+    inclusion edge from a target. Any other `tests` path component
+    — under src/ above all — proves nothing; filename shapes
+    (tests.rs, *_tests.rs) are not seeds either."""
+    if rel in explicit_files:
+        return True
+    parts = rel.split("/")
+    return len(parts) >= 2 and parts[-2] == "tests" \
+        and "/".join(parts[:-2]) in package_roots
 
 
 def _close_test_files(all_files, decls, seeds):
@@ -1047,7 +1247,7 @@ def _close_test_files(all_files, decls, seeds):
         test_files = new_test
 
 
-_TEST_CONTEXT = None  # (test_files, regions_by_rel), computed once
+_TEST_CONTEXT = None  # (test_files, regions_by_rel, refused_gates), computed once
 
 
 def _compute_test_context():
@@ -1064,13 +1264,23 @@ def _compute_test_context():
     regions = {r: _local_test_regions(r, ls, stripped_all[r])
                for r, ls in all_lines.items()}
 
+    compound_gates = {}
+    plain_targets = set()
+
     def mod_decls(rel):
         """(target, fixed_test, parent_dependent) per `mod` declaration;
         fixed_test = an exact #[cfg(test)] line above the decl (the
         allowlist, #[test] never counts for a decl) or the decl sits
         inside a local test region; parent_dependent = target inherits
         the declaring file's context. The target resolves via an exact
-        #[path] line when present, else Rust stem-directory order."""
+        #[path] line when present, else Rust module resolution
+        including any enclosing inline-module path components. A
+        decl whose stack carries a cfg line requiring `test`
+        positively but not exactly #[cfg(test)] is a compound-gated
+        inclusion: its target is recorded in `compound_gates` with
+        the refusing gate line (a refused test edge under the
+        allowlist), never silently dropped. A decl with no cfg line
+        at all is a plain inclusion (`plain_targets`)."""
         lines = all_lines[rel]
         stripped = stripped_all[rel]
         out = []
@@ -1083,19 +1293,48 @@ def _compute_test_context():
             if path_val is not None:
                 tgt = posix_norm(parent + "/" + path_val) if parent else path_val
             else:
-                cands = _mod_candidates(rel, m.group(1))
+                inline = _inline_module_stack(lines, idx + 1)
+                cands = _mod_candidates(rel, m.group(1), inline)
                 tgt = posix_norm(
                     next((c for c in cands if c in all_lines), cands[0]))
             if tgt not in all_lines:
                 continue
             fixed = _fixed_edge(lines, stripped, idx, regions[rel])
             out.append((tgt, fixed, not fixed))
+            stack = [s for s, _raw in _attr_stack(lines, stripped, idx)]
+            gate = next((raw for s, raw in
+                         _attr_stack(lines, stripped, idx)
+                         if _cfg_requires_test(s)), None)
+            if gate is not None and not fixed:
+                compound_gates.setdefault(tgt, gate)
+            elif not any(CFG_LINE_RE.match(a) for a in stack):
+                plain_targets.add(tgt)
         return out
 
     decls = {r: mod_decls(r) for r in all_lines}
-    seeds = {r for r in all_lines if _path_is_test_seed(r)}
+    pkg_roots, explicit_tests = _cargo_test_seed_sets()
+    seeds = {r for r in all_lines
+             if _path_is_test_seed(r, pkg_roots, explicit_tests)}
     test_files = _close_test_files(all_lines, decls, seeds)
-    _TEST_CONTEXT = (test_files, regions)
+    # Files reached from a compound-gated inclusion (and their
+    # parent-dependent descendants) are the refused edges: test-shaped
+    # files the allowlist classifies as production, recorded with the
+    # refusing gate line. A file also reached by a plain (ungated)
+    # inclusion is an ordinary production inclusion and is struck.
+    # Recorded so a [compound-gated] row must name a proven refusal
+    # of this shape (or an enclosing compound cfg in its own file),
+    # never serve as a context-free escape.
+    refused_gates = {f: g for f, g in compound_gates.items()
+                     if f not in plain_targets}
+    stack = list(refused_gates)
+    while stack:
+        src = stack.pop()
+        for tgt, _fixed, parent_dep in decls.get(src, ()):
+            if parent_dep and tgt not in refused_gates \
+                    and tgt not in plain_targets:
+                refused_gates[tgt] = refused_gates[src]
+                stack.append(tgt)
+    _TEST_CONTEXT = (test_files, regions, refused_gates)
     return _TEST_CONTEXT
 
 
@@ -1113,10 +1352,59 @@ def posix_norm(p):
 
 
 def is_test_context(rel, lineno, lines):
-    test_files, regions = _compute_test_context()
+    test_files, regions, _refused = _compute_test_context()
     if rel in test_files:
         return True
     return _in_regions(regions.get(rel) or _local_test_regions(rel, lines), lineno)
+
+
+def _compound_gate_proven(rel, lineno, lines):
+    """The refusing compound gate for a [compound-gated] row at
+    rel:lineno, or None: either an enclosing item in this file whose
+    attribute stack carries a non-exact cfg/cfg_attr line naming
+    `test` (e.g. #[cfg(all(test, ..))] on the enclosing module), or
+    the file is reached through a compound-gated inclusion edge
+    (itself, or a parent-dependent descendant of such a target). A
+    plain production row proves neither and must not carry the
+    token."""
+    stripped = _strip_lines(lines)
+    for s, e, _n, _p in _cached_item_spans(lines):
+        if s <= lineno <= e:
+            for a, raw in _attr_stack(lines, stripped, s - 1):
+                if _cfg_requires_test(a):
+                    return raw
+    _t, _r, refused_gates = _compute_test_context()
+    if rel in refused_gates:
+        return refused_gates[rel]
+    return None
+
+
+def _disposition_context_violation(rel, lineno, lines, tok):
+    """None iff disposition `tok`'s context claim holds at
+    rel:lineno. Production-only tokens (including compound-gated)
+    must sit in production context; test-only tokens in test
+    context; compound-gated additionally requires a proven compound
+    gate refusal at the site."""
+    if tok in PROD_ONLY_TOKENS:
+        if is_test_context(rel, lineno, lines):
+            return ("%s:%d [%s] production-only token in test context "
+                    "(enclosing item %r)"
+                    % (rel, lineno, tok,
+                       enclosing_item(rel, lineno, lines)))
+        if tok == "compound-gated" \
+                and _compound_gate_proven(rel, lineno, lines) is None:
+            return ("%s:%d [compound-gated] no compound cfg gate proven "
+                    "(enclosing item %r)"
+                    % (rel, lineno,
+                       enclosing_item(rel, lineno, lines)))
+        return None
+    if tok in TEST_ONLY_TOKENS:
+        if not is_test_context(rel, lineno, lines):
+            return ("%s:%d [%s] test-only token in production context "
+                    "(enclosing item %r)"
+                    % (rel, lineno, tok,
+                       enclosing_item(rel, lineno, lines)))
+    return None
 
 
 _FILE_LINES = {}
@@ -1226,15 +1514,10 @@ def main(argv):
             continue
         rel, lineno_s = row.rsplit(":", 1)
         lineno = int(lineno_s)
-        in_test = is_test_context(rel, lineno, file_lines(rel))
-        if tok in PROD_ONLY_TOKENS and in_test:
-            context_bad.append(
-                "%s [%s] production-only token in test context (enclosing item %r)"
-                % (row, tok, enclosing_item(rel, lineno, file_lines(rel))))
-        elif tok in TEST_ONLY_TOKENS and not in_test:
-            context_bad.append(
-                "%s [%s] test-only token in production context (enclosing item %r)"
-                % (row, tok, enclosing_item(rel, lineno, file_lines(rel))))
+        violation = _disposition_context_violation(
+            rel, lineno, file_lines(rel), tok)
+        if violation is not None:
+            context_bad.append(violation)
     if context_bad:
         code = 1
         print("PROD/TEST disposition rows (%d):" % len(context_bad))

@@ -904,7 +904,12 @@ def self_test():
                  {"tests/seed.rs"}, set(), "ordinary edge from seed source"),
                 ([("src/a.rs", "src/b.rs", False),
                   ("src/b.rs", "src/a.rs", False)],
-                 set(), {"src/a.rs", "src/b.rs"}, "unseeded cycle")]:
+                 set(), {"src/a.rs", "src/b.rs"}, "unseeded cycle"),
+                ([("src/p.rs", "src/m.rs", True),
+                  ("src/q.rs", "src/m.rs", False),
+                  ("src/m.rs", "src/child.rs", False)],
+                 set(), {"src/m.rs", "src/child.rs"},
+                 "mixed incoming, ordinary child")]:
             if struck_fn(edges, seeds) != want_struck:
                 failures.append(
                     "canary: struck targets wrong for %s: %r want %r"

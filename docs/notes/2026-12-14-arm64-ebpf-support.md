@@ -134,7 +134,7 @@ evidence-atomic removals — each shown red against its named test.
 | HashMap geometry | `HASHMAP_CONTROL_GROUP_WIDTH` (`src/semantics_edge/resources.rs:147`), consumed in `promotion/capacity.rs:32` and `joint_grant_storage.rs:127` | Mirrors std hashbrown group selection per target (SSE2 16 on x86-64; NEON/generic-64 8 on aarch64); identical value on x86-64 | `promotion_capacity_actual_initial_map_layouts`, `promotion_capacity_actual_supported_history_map_layout`, `promotion_capacity_actual_admission_types_reserve_before_allocating`, `joint_grant_table_envelope_covers_actual_capacity_transitions` (exact-byte allocator probes; wrong width killed on either arch) |
 | HeldIo fixture ranges | Scripted scan prefix range, single- and double-mapped arms (`semantic_validation.rs:431,437`) | Non-executable prefix emitted only when the executable segment starts past file offset 0; x86 ranges byte-identical | `joint_machine_absence_before_appearance_publishes_first_joint` and the joint-machine one-original-incarnation asserts (empty-range mutant mints 2 partitions on aarch64 offset-0 layouts) |
 | Seed-table lookup | Four helper copies (`engine_tests.rs:29611, 96895, 97232, 97420`) | Address resolves only through a readable mapping (`permissions[0] == b'r'`), matching production; x86 resolves to the same mapping | `complete_initial_arming_closed_universe_admits_no_foreign_slot` (+2 siblings), `exhausted_selection_authority_keeps_a_readable_opaque_table_count_only` (guard-VMA-first mutant unreadable → 0 slots) |
-| Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact (file, line, column, token) correspondence; a shifted row fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; `transfer_defs` exact-pin +1 killed, `SPLIT_GUARDS` window kills beyond the window; see fix-round report) |
+| Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact `splits`/`transfer_defs` (file, line, column, token) pins; `SPLIT_GUARDS` rows are window searches (guard within N lines) whose exactness comes from the companion `splits` pin; a row shifted beyond its window fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; `transfer_defs` exact-pin +1 killed, `SPLIT_GUARDS` window kills beyond the window; see fix-round report) |
 | BPF reader admission | Map-definitions checker `inspect` arch allowance (`scripts/check-bpf-map-defs.py`) | `AARCH64_ARG_REGISTER_HELPERS` admitted only when `bpf_target_arch(elf) == "aarch64"`; an x86 object carrying an aarch64 reader is refused | `MapDefsTests.test_aarch64_reader_refused_in_x86_object`, driven by `tests/bpf_map_contracts.rs` (14-case pin); unconditional-admission mutant killed |
 
 x86 parity proof (same-path sequential builds at `66ca0b36a` and
@@ -188,7 +188,9 @@ sources at different paths legitimately differ there.
   attribution). For the `.rodata` subset the honest statement is
   narrower than "absent": nothing is misattributed and no wrong
   table data is emitted, but the scan can still finish with the
-  benign verified-absence skip (`no_function_table_found`) and a
+  benign verified-absence skip (`NO_TABLE_FOUND_MARKER`: "no
+  function table was found in its file-backed data",
+  `src/discovery/scan/decode.rs`) and a
   completed-scan status for a module whose readable file-backed data
   sits inside an RX mapping — absence of a table is then not proof
   that no const table exists there. Full parity needs an owner

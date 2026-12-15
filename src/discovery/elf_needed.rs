@@ -226,7 +226,7 @@ struct DepProof {
 /// snapshot, the candidate count each resolution chose from, and the
 /// effective watched-name list the name test used: a hit revalidates
 /// all of it, so a changed, removed or newly shadowed dependency
-/// refuses the hit instead of serving stale, subject to that same
+/// refuses the hit instead of serving stale, subject to that
 /// same-quantum window. Only completed
 /// non-`unknown` verdicts from a clean walk (no failed candidate
 /// attempts, no latched early verdict) are cached: `unknown` means

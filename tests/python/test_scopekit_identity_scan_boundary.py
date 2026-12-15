@@ -1735,7 +1735,7 @@ class ScanBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
             root = fixture_root(
                 Path(work),
-                ("scopekit-procfs", "src/maps.rs", code),
+                ("scopekit-identity2", "src/maps.rs", code),
             )
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
@@ -1751,7 +1751,7 @@ class ScanBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
             root = fixture_root(
                 Path(work),
-                ("scopekit-procfs", "src/maps.rs", deep),
+                ("scopekit-identity2", "src/maps.rs", deep),
             )
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)
@@ -1856,7 +1856,7 @@ class ScanBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="identity-import-") as work:
             root = fixture_root(
                 Path(work),
-                ("scopekit-procfs", "src/maps.rs", code),
+                ("scopekit-identity2", "src/maps.rs", code),
             )
             rc, out, err = run_checker(self.cc, root)
             self.assertEqual(rc, 1, out + err)

@@ -50,12 +50,16 @@ Fail-closed rules (a green run proves each, a miss is red):
   (its parent holds a `[package]` Cargo.toml) or an explicit
   `[[test]]` target, and files included only through proven test
   modules (inline-module components resolved). Every other shape
-  is production context, so a disposition swapped between a
+  is   production context, so a disposition swapped between a
   production and a test site with identical line text is red. A
   `compound-gated` row additionally requires a proven compound
   gate refusal at the site (an enclosing compound cfg requiring
   `test`, i.e. `all(test, ...)`, or a compound-gated inclusion
-  edge) — it is not a context-free escape.
+  edge) — and, for the inclusion path, every inclusion edge
+  reaching the file effectively test-requiring: any
+  production-capable inclusion (ungated, feature-only, `not(test)`,
+  `cfg_attr`, ...) strikes the proof. It is not a context-free
+  escape.
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
@@ -671,36 +675,38 @@ def self_test():
                 "src/x.rs", ln4, fake_cg4, "compound-gated") is None:
             failures.append(
                 "canary: compound-gated accepted under %s" % what)
-    # Direct predicate pins: requires-test is plain #[cfg(test)] or
-    # all(..) with test as a top-level conjunct; compound proof
-    # additionally needs another conjunct. Refuse everything else.
-    for code, want_req, want_comp in [
-            ("#[cfg(test)]", True, False),
-            ("#[ cfg ( test ) ]", True, False),
-            ("#[cfg(all(test, feature = \"x\"))]", True, True),
-            ("#[cfg(all(feature = \"x\", test))]", True, True),
-            ("#[cfg(all(test, not(feature = \"x\")))]", True, True),
-            ("#[cfg(all(test))]", True, False),
-            ("#[cfg(any(test, feature = \"x\"))]", False, False),
-            ("#[cfg(any(feature = \"x\", test))]", False, False),
-            ("#[cfg(not(test))]", False, False),
-            ("#[cfg(not(not(test)))]", False, False),
-            ("#[cfg(feature = \"x\", test)]", False, False),
-            ("#[cfg(test, feature = \"x\")]", False, False),
-            ("#[cfg_attr(test, allow(dead_code))]", False, False),
-            ("#[cfg_attr(not(test), allow(dead_code))]", False, False),
-            ("#[cfg(all(not(test), test))]", False, False),
+    # Direct predicate pins: compound proof needs all(..) with test
+    # as a top-level conjunct plus a non-empty other conjunct, in an
+    # attribute line anchored at its start. Refuse everything else.
+    for code, want_comp in [
+            ("#[cfg(test)]", False),
+            ("#[ cfg ( test ) ]", False),
+            ("#[cfg(all(test, feature = \"x\"))]", True),
+            ("#[cfg(all(feature = \"x\", test))]", True),
+            ("#[cfg(all(test, not(feature = \"x\")))]", True),
+            ("#[cfg(all(test))]", False),
+            ("#[cfg(any(test, feature = \"x\"))]", False),
+            ("#[cfg(any(feature = \"x\", test))]", False),
+            ("#[cfg(not(test))]", False),
+            ("#[cfg(not(not(test)))]", False),
+            ("#[cfg(feature = \"x\", test)]", False),
+            ("#[cfg(test, feature = \"x\")]", False),
+            ("#[cfg_attr(test, allow(dead_code))]", False),
+            ("#[cfg_attr(not(test), allow(dead_code))]", False),
+            ("#[cfg(all(not(test), test))]", False),
             ("#[cfg(all(any(test, feature = \"x\"), unix))]",
-             False, False),
-            ("#[doc(cfg(test))]", False, False)]:
-        if _cfg_requires_test(code) != want_req \
-                or _cfg_compound_requires_test(code) != want_comp:
+             False),
+            ("#[cfg(all(test,))]", False),
+            ("#[cfg(all(test, ))]", False),
+            ("#[cfg(all(, test))]", False),
+            ("#[allow(x)] #[cfg(all(test, feature = \"x\"))]",
+             False),
+            ("#[doc(cfg(test))]", False)]:
+        if _cfg_compound_requires_test(code) != want_comp:
             failures.append(
                 "canary: cfg predicates for %r classified"
-                " requires=%s compound=%s want %s/%s"
-                % (code, _cfg_requires_test(code),
-                   _cfg_compound_requires_test(code),
-                   want_req, want_comp))
+                " compound=%s want %s"
+                % (code, _cfg_compound_requires_test(code), want_comp))
     # Refused-gate propagation (synthetic): a compound target's
     # parent-dependent descendants inherit the refusal transitively
     # with the refusing gate line, unless also plain-included
@@ -733,6 +739,81 @@ def self_test():
         failures.append(
             "canary: plain direct target not struck: %r"
             % sorted(prop_direct))
+    # A struck descendant (also reached by a production-capable
+    # edge) is excluded at the propagation step, not only at the
+    # direct step, while its unstruck parent stays refused.
+    prop_struck_child = _refused_gates(
+        {"src/a.rs": gate_line}, {"src/plain.rs", "src/c.rs"}, prop_decls)
+    if set(prop_struck_child) != {"src/a.rs", "src/b.rs"}:
+        failures.append(
+            "canary: struck propagated descendant not excluded: %r"
+            % sorted(prop_struck_child))
+    # Production-capable striking: a target is struck iff ANY
+    # incoming inclusion edge is not effectively test-requiring.
+    # An edge (src, tgt, decl_test_requiring) counts test-requiring
+    # when its own gate is fixed/compound (True) or its source is
+    # itself test-only (a seed, or every incoming edge of the source
+    # effectively test-requiring). Dual inclusion through a
+    # production-capable edge (ungated, feature-only, not(test),
+    # cfg_attr, all(test) alone: decl flag False) strikes even when
+    # another edge is a proven compound gate.
+    struck_fn = globals().get("_production_capable_targets")
+    if struck_fn is None:
+        failures.append(
+            "canary: production-capable strike helper missing")
+    else:
+        for edges, seeds, want_struck, what in [
+                ([("src/p.rs", "src/f.rs", True)], set(), set(),
+                 "compound only"),
+                ([("src/p.rs", "src/f.rs", True), ("src/q.rs", "src/f.rs", False)],
+                 set(), {"src/f.rs"}, "compound + not(test) dual"),
+                ([("src/p.rs", "src/f.rs", True), ("src/q.rs", "src/f.rs", False)],
+                 set(), {"src/f.rs"}, "compound + feature-only dual"),
+                ([("src/p.rs", "src/f.rs", True), ("src/q.rs", "src/f.rs", False)],
+                 set(), {"src/f.rs"}, "compound + ungated dual"),
+                ([("src/p.rs", "src/f.rs", False)], set(), {"src/f.rs"},
+                 "production-capable only"),
+                ([("src/p.rs", "src/f.rs", True),
+                  ("src/m.rs", "src/child.rs", False),
+                  ("src/p.rs", "src/m.rs", True)],
+                 set(), set(), "ordinary edge from compound-only source"),
+                ([("tests/seed.rs", "src/child.rs", False)],
+                 {"tests/seed.rs"}, set(), "ordinary edge from seed source"),
+                ([("src/a.rs", "src/b.rs", False),
+                  ("src/b.rs", "src/a.rs", False)],
+                 set(), {"src/a.rs", "src/b.rs"}, "unseeded cycle")]:
+            if struck_fn(edges, seeds) != want_struck:
+                failures.append(
+                    "canary: struck targets wrong for %s: %r want %r"
+                    % (what, sorted(struck_fn(edges, seeds)),
+                       sorted(want_struck)))
+    # Decl-gate classification seam: only a compound all(test, ..)
+    # stack (and not a fixed edge) makes an inclusion test-requiring;
+    # not(test), feature-only, cfg_attr and all(test) alone do not.
+    gate_fn = globals().get("_decl_compound_gate")
+    if gate_fn is None:
+        failures.append("canary: decl compound-gate helper missing")
+    else:
+        for fake_lines, idx, want_gate, want_fixed, what in [
+                (["#[cfg(not(test))]", "mod f;"], 1, False, False,
+                 "cfg(not(test)) decl"),
+                (["#[cfg(feature = \"x\")]", "mod f;"], 1, False, False,
+                 "feature-only decl"),
+                (["#[cfg_attr(not(test), allow(x))]", "mod f;"], 1, False,
+                 False, "cfg_attr(not(test)) decl"),
+                (["#[cfg(all(test))]", "mod f;"], 1, False, False,
+                 "all(test) alone decl"),
+                (["mod f;"], 0, False, False, "ungated decl"),
+                (["#[cfg(all(test, feature = \"x\"))]", "mod f;"], 1, True,
+                 False, "compound decl")]:
+            got_gate = gate_fn(fake_lines, _strip_lines(fake_lines), idx)
+            got_fixed = _fixed_edge(
+                fake_lines, _strip_lines(fake_lines), idx, [])
+            if (got_gate is not None) != want_gate or got_fixed != want_fixed:
+                failures.append(
+                    "canary: decl gate for %s classified gate=%r fixed=%s"
+                    " want %s/%s" % (what, got_gate, got_fixed, want_gate,
+                                     want_fixed))
     # Live inclusion pins: files reached only through exactly-gated
     # #[cfg(test)] module declarations are test context (the decl
     # resolves under the declaring file's stem directory), while a
@@ -1105,32 +1186,20 @@ TEST_LINE = "#[test]"
 CFG_LINE_RE = re.compile(r"^#\[\s*cfg(_attr)?\s*\(")
 
 
-_CFG_EXACT_TEST_RE = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]")
-_CFG_ALL_TEST_RE = re.compile(r"#\[\s*cfg\s*\(\s*all\s*\([^()]*\btest\b")
 _CFG_COMPOUND_TEST_RES = (
-    re.compile(r"#\[\s*cfg\s*\(\s*all\s*\(\s*test\s*,"),
-    re.compile(r"#\[\s*cfg\s*\(\s*all\s*\([^()]*,\s*test\s*[,)]"),
+    re.compile(r"^#\[\s*cfg\s*\(\s*all\s*\(\s*test\s*,\s*[^,\s)]"),
+    re.compile(r"^#\[\s*cfg\s*\(\s*all\s*\(\s*[^(),\s][^()]*,\s*test\s*[,)]"),
 )
-
-
-def _cfg_requires_test(code):
-    """True iff the stripped cfg attribute line REQUIRES `test`, under
-    the closed allowlist: plain #[cfg(test)], or #[cfg(all(..))]
-    with `test` as a top-level conjunct (before any nested paren).
-    Everything else refuses: any(test, ..) is true in production
-    when another disjunct holds, #[cfg(test, ..)] is not a plain
-    gate, and not(..)/cfg_attr/feature-only shapes do not require
-    `test` (their targets are ordinary production inclusions)."""
-    return bool(_CFG_EXACT_TEST_RE.search(code)
-                or _CFG_ALL_TEST_RE.search(code))
 
 
 def _cfg_compound_requires_test(code):
     """True iff the stripped cfg attribute line is a COMPOUND gate
-    requiring `test`: #[cfg(all(..))] with `test` as a top-level
-    conjunct plus at least one other conjunct (a comma inside the
-    all(..)). Exact #[cfg(test)] and all(test) alone are plain
-    gates, not compound refusals, and never prove compound-gated."""
+    requiring `test`: an anchored #[cfg(all(..))] with `test` as a
+    top-level conjunct plus at least one non-empty other conjunct
+    (a trailing comma alone is not a conjunct). Exact #[cfg(test)]
+    and all(test) alone are plain gates, not compound refusals, and
+    never prove compound-gated; any(test, ..), not(..), cfg_attr,
+    feature-only and second-on-line shapes refuse."""
     return any(r.search(code) for r in _CFG_COMPOUND_TEST_RES)
 
 
@@ -1192,6 +1261,17 @@ def _fixed_edge(lines, stripped, idx, file_regions):
     declaration) or by sitting inside a proven local test region."""
     return _is_test_gated(lines, stripped, idx, False) \
         or _in_regions(file_regions, idx + 1)
+
+
+def _decl_compound_gate(lines, stripped, idx):
+    """The raw compound cfg line in the attribute stack above the
+    declaration at `idx`, or None. Only an anchored compound
+    #[cfg(all(test, ..))] line counts; not(test), feature-only,
+    cfg_attr, any(..) and all(test) alone return None."""
+    for s, raw in _attr_stack(lines, stripped, idx):
+        if _cfg_compound_requires_test(s):
+            return raw
+    return None
 
 
 def _path_attr_value(lines, stripped, idx):
@@ -1452,23 +1532,54 @@ def _close_test_files(all_files, decls, seeds):
         test_files = new_test
 
 
-def _refused_gates(compound_gates, plain_targets, decls):
+def _production_capable_targets(edges, seeds):
+    """Targets struck by a production-capable inclusion edge.
+
+    `edges` is (source, target, decl_test_requiring) per inclusion:
+    decl_test_requiring is True only for a fixed exact-test edge or
+    a compound all(test, ..) edge. An edge is *effectively*
+    test-requiring when its own gate requires test or its source is
+    itself test-only: a seed file, or a file whose every incoming
+    edge is effectively test-requiring (least fixpoint from the
+    seeds; a file with no incoming edge is never test-only). Every
+    other edge (ungated, feature-only, not(test), cfg_attr, any(..),
+    all(test) alone, malformed) is production-capable, and a target
+    with any such incoming edge is struck: compound proof requires
+    ALL inclusion edges reaching the file to be effectively
+    test-requiring."""
+    incoming = {}
+    for src, tgt, req in edges:
+        incoming.setdefault(tgt, []).append((src, req))
+    test_only = set(seeds)
+    changed = True
+    while changed:
+        changed = False
+        for tgt, inc in incoming.items():
+            if tgt not in test_only and inc and all(
+                    req or src in test_only for src, req in inc):
+                test_only.add(tgt)
+                changed = True
+    return {tgt for tgt, inc in incoming.items()
+            if any(not req and src not in test_only for src, req in inc)}
+
+
+def _refused_gates(compound_gates, struck_targets, decls):
     """Refused edges from compound-gated inclusions: each direct
-    compound target (struck when also plain-included) plus its
-    parent-dependent descendants, transitively, except any file
-    also plain-included (an ordinary production inclusion, never
-    a refusal) and except fixed-test edges (parent_dep False,
-    which propagate test context, not a refusal). Recorded so a
-    [compound-gated] row must name a proven refusal of this shape
-    (or an enclosing compound cfg in its own file)."""
+    compound target (struck when also reached by a
+    production-capable inclusion) plus its parent-dependent
+    descendants, transitively, except any struck file and except
+    fixed-test edges (parent_dep False, which propagate test
+    context, not a refusal). Recorded so a [compound-gated] row
+    must name a proven refusal of this shape (or an enclosing
+    compound cfg in its own file)."""
     refused = {f: g for f, g in compound_gates.items()
-               if f not in plain_targets}
+               if f not in struck_targets}
     stack = list(refused)
     while stack:
         src = stack.pop()
         for tgt, _fixed, parent_dep in decls.get(src, ()):
             if parent_dep and tgt not in refused \
-                    and tgt not in plain_targets:
+                    and tgt not in struck_targets:
                 refused[tgt] = refused[src]
                 stack.append(tgt)
     return refused
@@ -1492,7 +1603,7 @@ def _compute_test_context():
                for r, ls in all_lines.items()}
 
     compound_gates = {}
-    plain_targets = set()
+    edge_records = []
 
     def mod_decls(rel):
         """(target, fixed_test, parent_dependent) per `mod` declaration;
@@ -1506,8 +1617,12 @@ def _compute_test_context():
         `test` (#[cfg(all(test, ..))]) is a compound-gated
         inclusion: its target is recorded in `compound_gates` with
         the refusing gate line (a refused test edge under the
-        allowlist), never silently dropped. A decl with no cfg line
-        at all is a plain inclusion (`plain_targets`)."""
+        allowlist), never silently dropped. Every decl is also
+        recorded in `edge_records` as (source, target,
+        decl_test_requiring) with decl_test_requiring only for a
+        fixed or compound-gated edge; any other inclusion is
+        production-capable and strikes compound proof (see
+        `_production_capable_targets`)."""
         lines = all_lines[rel]
         stripped = stripped_all[rel]
         out = []
@@ -1528,14 +1643,11 @@ def _compute_test_context():
                 continue
             fixed = _fixed_edge(lines, stripped, idx, regions[rel])
             out.append((tgt, fixed, not fixed))
-            stack = [s for s, _raw in _attr_stack(lines, stripped, idx)]
-            gate = next((raw for s, raw in
-                         _attr_stack(lines, stripped, idx)
-                         if _cfg_compound_requires_test(s)), None)
-            if gate is not None and not fixed:
+            gate = _decl_compound_gate(lines, stripped, idx)
+            compound = gate is not None and not fixed
+            if compound:
                 compound_gates.setdefault(tgt, gate)
-            elif not any(CFG_LINE_RE.match(a) for a in stack):
-                plain_targets.add(tgt)
+            edge_records.append((rel, tgt, fixed or compound))
         return out
 
     decls = {r: mod_decls(r) for r in all_lines}
@@ -1546,12 +1658,16 @@ def _compute_test_context():
     # Files reached from a compound-gated inclusion (and their
     # parent-dependent descendants) are the refused edges: test-shaped
     # files the allowlist classifies as production, recorded with the
-    # refusing gate line. A file also reached by a plain (ungated)
-    # inclusion is an ordinary production inclusion and is struck.
-    # Recorded so a [compound-gated] row must name a proven refusal
-    # of this shape (or an enclosing compound cfg in its own file),
-    # never serve as a context-free escape.
-    refused_gates = _refused_gates(compound_gates, plain_targets, decls)
+    # refusing gate line. A file also reached by any
+    # production-capable inclusion (ungated, feature-only, not(test),
+    # cfg_attr, or any other edge not effectively test-requiring) is
+    # an ordinary production inclusion and is struck: proof requires
+    # every inclusion edge reaching the file to be effectively
+    # test-requiring. Recorded so a [compound-gated] row must name a
+    # proven refusal of this shape (or an enclosing compound cfg in
+    # its own file), never serve as a context-free escape.
+    struck = _production_capable_targets(edge_records, seeds)
+    refused_gates = _refused_gates(compound_gates, struck, decls)
     _TEST_CONTEXT = (test_files, regions, refused_gates)
     return _TEST_CONTEXT
 

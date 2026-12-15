@@ -89,9 +89,14 @@ Each machine-block row carries one token:
   checked: the row must sit in production context and name a proven
   refusal — an enclosing item whose cfg stack carries a compound
   cfg requiring `test` (`all(test, ...)`), or a compound-gated
-  inclusion edge reaching the file — or the check is red.
-  `any(test, ...)` never proves the token (it is true in production
-  when another disjunct holds), and neither does a plain
+  inclusion edge reaching the file — or the check is red. On the
+  inclusion path every inclusion edge reaching the file must be
+  effectively test-requiring (an exact `#[cfg(test)]`/fixed edge, a
+  compound edge, an edge from a file itself only so reachable, or
+  from a test seed); any production-capable inclusion (ungated,
+  feature-only, `not(test)`-gated, `cfg_attr`, ...) strikes the
+  proof. `any(test, ...)` never proves the token (it is true in
+  production when another disjunct holds), and neither does a plain
   `#[cfg(test)]` gate. No switchover action is taken on its word
   alone; retoken to a `test-*` token only when the gate becomes an
   exact allowlist shape.

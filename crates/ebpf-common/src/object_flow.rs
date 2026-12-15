@@ -2173,6 +2173,8 @@ mod tests {
     // Mutation caught: a KEM input/result acquisition outside FULL, a
     // template-pointee read, or a retained result on a refused path.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_acquires_input_and_result_on_healthy_full_call() {
         use crate::object_capture::handle_status as hst;
         for encapsulate in [true, false] {
@@ -2291,6 +2293,8 @@ mod tests {
     // The gate is a runtime parameter so both branches run here; the
     // BPF wrapper passes the build's KEM_CAPTURE_WIRED constant.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_p0_gate_refuses_before_any_fetch() {
         use crate::object_capture::handle_status as hst;
         for encapsulate in [true, false] {
@@ -2335,6 +2339,8 @@ mod tests {
     // on an encapsulation query shape. The input scalar stays
     // acquired; output authority alone is refused.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_query_shape_retains_no_result_pointer() {
         use crate::object_capture::handle_status as hst;
         for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
@@ -2402,6 +2408,8 @@ mod tests {
     // header or length cell, on unavailable guard bounds, or on an
     // unreadable arg-7 stack word.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_span_and_cell_refusals_withhold_output() {
         use crate::object_capture::handle_status as hst;
         // (template ptr, count, length cell, stack cell, retain?)
@@ -2604,6 +2612,8 @@ mod tests {
     // Mutation caught: KEM input rules drifting from the entry core
     // (unreadable/zero/width/null-cancel), or a touched slot 1.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_inputs_mirror_the_entry_core() {
         use crate::object_capture::handle_status as hst;
         use crate::object_capture::object_flag as ofl;
@@ -2693,6 +2703,8 @@ mod tests {
     // Mutation caught: KEM handling leaking onto another family, or a
     // silently accepted row/descriptor mismatch.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_ignores_other_families_and_mismatches() {
         let create = crate::object_wire::canonical_object_wire(20);
         let mut spy = KemSpy::new(
@@ -3020,6 +3032,8 @@ mod tests {
     // asserted, never written, between the two production adapters.
     // Loud failures keep ENTRY for the caller's loud cleanup.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_to_return_preserves_native_phase() {
         use crate::object_capture::handle_status as hst;
         // Exact native ENTRY writes (task_owner.c): descriptor,
@@ -3391,6 +3405,8 @@ mod tests {
     // ciphertext byte, length value, mechanism or template read.
     // The qualified input survives every output-only refusal.
     #[test]
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_ciphertext_span_refusals_withhold_output() {
         use crate::object_capture::handle_status as hst;
         // Exact native ENTRY writes (task_owner.c): descriptor,

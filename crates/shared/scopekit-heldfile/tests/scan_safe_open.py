@@ -643,6 +643,38 @@ def self_test():
                 % (code, _cfg_requires_test(code),
                    _cfg_compound_requires_test(code),
                    want_req, want_comp))
+    # Refused-gate propagation (synthetic): a compound target's
+    # parent-dependent descendants inherit the refusal transitively
+    # with the refusing gate line, unless also plain-included
+    # (struck, descendants not reached through it) or reached only
+    # by a fixed-test edge (no propagation).
+    gate_line = '#[cfg(all(test, feature = "x"))] mod a;'
+    prop_decls = {
+        "src/a.rs": [("src/b.rs", False, True),
+                     ("src/plain.rs", False, True),
+                     ("src/fixed.rs", True, False)],
+        "src/b.rs": [("src/c.rs", False, True)],
+        "src/fixed.rs": [("src/fixed_child.rs", False, True)],
+    }
+    prop = _refused_gates({"src/a.rs": gate_line}, {"src/plain.rs"},
+                          prop_decls)
+    if set(prop) != {"src/a.rs", "src/b.rs", "src/c.rs"} \
+            or prop.get("src/c.rs") != gate_line:
+        failures.append(
+            "canary: refused propagation wrong: %r" % sorted(prop))
+    prop_plain = _refused_gates(
+        {"src/a.rs": gate_line}, {"src/a.rs", "src/b.rs"}, prop_decls)
+    if set(prop_plain) != set():
+        failures.append(
+            "canary: plain-included descendant not struck: %r"
+            % sorted(prop_plain))
+    prop_direct = _refused_gates(
+        {"src/a.rs": gate_line, "src/b.rs": gate_line}, {"src/a.rs"},
+        {**prop_decls, "src/b.rs": [("src/c.rs", False, True)]})
+    if set(prop_direct) != {"src/b.rs", "src/c.rs"}:
+        failures.append(
+            "canary: plain direct target not struck: %r"
+            % sorted(prop_direct))
     # Live inclusion pins: files reached only through exactly-gated
     # #[cfg(test)] module declarations are test context (the decl
     # resolves under the declaring file's stem directory), while a
@@ -1331,6 +1363,28 @@ def _close_test_files(all_files, decls, seeds):
         test_files = new_test
 
 
+def _refused_gates(compound_gates, plain_targets, decls):
+    """Refused edges from compound-gated inclusions: each direct
+    compound target (struck when also plain-included) plus its
+    parent-dependent descendants, transitively, except any file
+    also plain-included (an ordinary production inclusion, never
+    a refusal) and except fixed-test edges (parent_dep False,
+    which propagate test context, not a refusal). Recorded so a
+    [compound-gated] row must name a proven refusal of this shape
+    (or an enclosing compound cfg in its own file)."""
+    refused = {f: g for f, g in compound_gates.items()
+               if f not in plain_targets}
+    stack = list(refused)
+    while stack:
+        src = stack.pop()
+        for tgt, _fixed, parent_dep in decls.get(src, ()):
+            if parent_dep and tgt not in refused \
+                    and tgt not in plain_targets:
+                refused[tgt] = refused[src]
+                stack.append(tgt)
+    return refused
+
+
 _TEST_CONTEXT = None  # (test_files, regions_by_rel, refused_gates), computed once
 
 
@@ -1408,16 +1462,7 @@ def _compute_test_context():
     # Recorded so a [compound-gated] row must name a proven refusal
     # of this shape (or an enclosing compound cfg in its own file),
     # never serve as a context-free escape.
-    refused_gates = {f: g for f, g in compound_gates.items()
-                     if f not in plain_targets}
-    stack = list(refused_gates)
-    while stack:
-        src = stack.pop()
-        for tgt, _fixed, parent_dep in decls.get(src, ()):
-            if parent_dep and tgt not in refused_gates \
-                    and tgt not in plain_targets:
-                refused_gates[tgt] = refused_gates[src]
-                stack.append(tgt)
+    refused_gates = _refused_gates(compound_gates, plain_targets, decls)
     _TEST_CONTEXT = (test_files, regions, refused_gates)
     return _TEST_CONTEXT
 

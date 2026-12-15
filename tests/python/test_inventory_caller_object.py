@@ -464,6 +464,10 @@ def check_entry_cases(body):
                     f"{root}: aarch64 ia32 root reached caller processing")
             require(machine.array("USAGE", 7) == bytes(8),
                     f"{root}: aarch64 ia32 refusal changed global use")
+            # The refusal is visible, not silent: the ABI-refusal
+            # evidence cell (EVIDENCE[8]) records exactly one refusal.
+            require(machine.array("EVIDENCE", 8) == struct.pack("<Q", 1),
+                    f"{root}: aarch64 ia32 refusal must write the ABI-refusal evidence")
             continue
         machine = EntryMachine(body)
         for image, tgid, endpoint in [((41, 9), 100, 7), ((41, 9), 100, 7),

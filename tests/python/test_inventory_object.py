@@ -226,13 +226,26 @@ class ActualInventoryTests(unittest.TestCase):
                 if symbol[0] not in {"p11_usage_entry_lp64", "p11_usage_entry_ia32"}:
                     continue
                 if checker.bpf_target_arch(elf) == "aarch64" and symbol[0].endswith("_ia32"):
-                    # Refuses by declared layout: no CAS may exist.
+                    # Refuses by declared layout: no CAS may exist, but
+                    # the refusal evidence write (an atomic add on the
+                    # EVIDENCE map) must exist exactly once.
                     section = elf.sections["uprobe"][1][symbol[4]:symbol[4] + symbol[5]]
                     found = [struct.unpack_from("<BBhi", section, at)
                              for at in range(0, len(section), 8)
                              if struct.unpack_from("<BBhi", section, at)[0] == 0xdb
                              and struct.unpack_from("<BBhi", section, at)[3] == 0xf1]
                     self.assertEqual(found, [], "aarch64 ia32 root must carry no CAS")
+                    relocs = relocations(elf)
+                    evidence_refs = [r for (sec, address), r in relocs.items()
+                                     if sec == symbol[3]
+                                     and symbol[4] <= address < symbol[4] + symbol[5]
+                                     and r[1][0] == "EVIDENCE"]
+                    evidence_atom = [at for at in range(0, len(section), 8)
+                                     if struct.unpack_from("<BBhi", section, at)[0] == 0xdb]
+                    self.assertEqual(len(evidence_refs), 1,
+                                     "aarch64 ia32 root must reference the EVIDENCE map once")
+                    self.assertEqual(len(evidence_atom), 1,
+                                     "aarch64 ia32 root must write the ABI-refusal evidence exactly once")
                     continue
                 roles, _, _, _ = self.usage_cas_roles(body, elf, symbol)
                 for label, offset, fmt, value in [

@@ -12,8 +12,12 @@ Run: python3 -I tests/python/test_python_suite_registry.py -v
 import contextlib
 import io
 import json
+import os
 import runpy
+import signal
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -208,6 +212,48 @@ class SuiteRegistryTests(unittest.TestCase):
         )
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("without driving it", problems[0])
+
+
+class SuiteTimeoutTests(unittest.TestCase):
+    """A hung suite is killed with its process group, not waited on."""
+
+    def test_a_fast_suite_passes_through(self):
+        returncode, timed_out = RUNNER["run_suite_process"](
+            [sys.executable, "-I", "-c", "raise SystemExit(0)"], 30)
+        self.assertEqual((returncode, timed_out), (0, False))
+
+    def test_a_hung_suite_times_out_and_its_grandchild_dies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = Path(tmp) / "grandchild.pid"
+            script = (
+                "import subprocess, sys, time\n"
+                "child = subprocess.Popen(['sleep', '30'])\n"
+                "open(sys.argv[1], 'w').write(str(child.pid))\n"
+                "time.sleep(30)\n"
+            )
+            start = time.monotonic()
+            returncode, timed_out = RUNNER["run_suite_process"](
+                [sys.executable, "-I", "-c", script, str(pidfile)], 2)
+            elapsed = time.monotonic() - start
+            self.assertTrue(timed_out)
+            self.assertEqual(returncode, 124)
+            self.assertLess(elapsed, 20)
+            grandchild = int(pidfile.read_text(encoding="utf-8"))
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(grandchild, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail(f"grandchild {grandchild} survived the timeout")
+            finally:
+                try:
+                    os.kill(grandchild, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 def shard_main(argv):

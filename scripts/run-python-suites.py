@@ -53,6 +53,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -884,6 +885,44 @@ def merge_typed_fragments(fragment_specs, output, host, runner="python-suite"):
     return process_problems
 
 
+# Per-suite bound: a suite that never exits fails (and is killed with
+# its whole process group) instead of holding the serial runner until
+# the job-level timeout. 900s sits above the slowest healthy suite
+# observed in CI (535s); P11SCOPE_PYTHON_SUITE_TIMEOUT overrides it.
+SUITE_TIMEOUT_SECONDS = 900
+
+
+def suite_timeout_seconds():
+    override = os.environ.get("P11SCOPE_PYTHON_SUITE_TIMEOUT")
+    if override is None:
+        return SUITE_TIMEOUT_SECONDS
+    seconds = int(override)
+    if seconds <= 0:
+        raise ValueError("P11SCOPE_PYTHON_SUITE_TIMEOUT must be positive")
+    return seconds
+
+
+def run_suite_process(command, timeout_seconds):
+    """Run one suite process bounded by timeout_seconds.
+
+    Returns (returncode, timed_out). On timeout the whole process
+    group is SIGKILLed (the suite runs in its own session), so
+    grandchildren a hung suite spawned cannot survive holding the
+    runner. A timed-out suite reports returncode 124.
+    """
+    proc = subprocess.Popen(
+        command, cwd=ROOT, env=os.environ.copy(), start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout_seconds), False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        return 124, True
+
+
 def run_suites(selected, entries=None):
     failed = []
     typed_output = os.environ.get("P11SCOPE_KNOWN_FAILING_RESULTS")
@@ -910,13 +949,19 @@ def run_suites(selected, entries=None):
                 ]
             else:
                 command = [sys.executable, "-I", f"{SUITE_DIR}/{name}", *args, "-v"]
-            result = subprocess.run(command, cwd=ROOT, env=os.environ.copy())
+            returncode, timed_out = run_suite_process(
+                command, suite_timeout_seconds())
             if typed:
-                fragments.append((fragment, name, list(args), result.returncode))
+                fragments.append((fragment, name, list(args), returncode))
             seconds = time.monotonic() - start
-            verdict = "PASS" if result.returncode == 0 else f"FAIL rc={result.returncode}"
+            if timed_out:
+                verdict = f"FAIL timeout after {seconds:.0f}s"
+            elif returncode == 0:
+                verdict = "PASS"
+            else:
+                verdict = f"FAIL rc={returncode}"
             print(f"=== {verdict} {label} ({seconds:.0f}s)", flush=True)
-            if result.returncode != 0:
+            if returncode != 0:
                 failed.append(label)
         if typed:
             if not typed_output or not typed_host:
@@ -927,11 +972,10 @@ def run_suites(selected, entries=None):
                                                      runner=typed_runner)
             if process_problems is None:
                 return [*failed, "typed-result output"]
-            checker = subprocess.run(
+            checker_returncode, _checker_timeout = run_suite_process(
                 [sys.executable, "-I", "scripts/check-known-failing.py", "--results", str(output)],
-                cwd=ROOT,
-            )
-            if checker.returncode != 0:
+                300)
+            if checker_returncode != 0:
                 return [*failed, "known-failing ledger judgment"]
             if process_problems:
                 return [*failed, *[f"{name} process-integrity" for _path, name, _args in process_problems]]

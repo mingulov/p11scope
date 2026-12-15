@@ -3475,6 +3475,14 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// lines):
 /// 155504 B, measured with this same lexer on the integrated source;
 /// the previous pin matches its parent.
+/// Re-baselined for the per-architecture argument mapping (the only
+/// BPF source changes since the pairing pin: the whole-function
+/// cfg-split `arg_u64` bodies with explicit cases 0..=6, the
+/// retention-only arg-7 register helper, and the aarch64 register
+/// input to the KEM adapter, plus their comment lines; the SysV
+/// bodies are the previous text verbatim, so x86 code sections are
+/// unchanged): 159224 B, measured with this same lexer on the
+/// integrated source; the previous pin matches its parent.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -3484,8 +3492,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            155504,
-            "71bf1b8b891be4b58892daba7f063e755da8ccaf4edf05b517c0e6b881291a3f"
+            159224,
+            "305ed434c56831bf57cc4a0d26cc6fc812cc2875be9fb4e0b92fb7f223ae102a"
         ),
         "stripped BPF dump must stay byte-identical"
     );

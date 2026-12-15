@@ -449,6 +449,11 @@ REQUIRED_GLOBAL_HELPERS = frozenset({
 })
 REQUIRED_GLOBAL_OWNER_HELPERS = frozenset({"p11_owner_lease", "p11_owner_refund"})
 REQUIRED_GLOBAL_SCALAR_HELPERS = frozenset({"p11_read_ia32_arg"})
+# aarch64 fixed-offset argument-register subprograms (one exported
+# noinline reader per register, x0..x7): present only in aarch64
+# objects, admitted as .text helpers like the other root subprograms.
+AARCH64_ARG_REGISTER_HELPERS = frozenset(
+    {f"p11_aarch64_arg_register{index}" for index in range(8)})
 OBJECT_CAPTURE_GLOBAL_HELPERS = frozenset({
     "p11_stable_cell", "p11_alias_scan", "p11_alias_capacity", "p11_request_cell",
 })
@@ -2287,8 +2292,9 @@ def inspect(path, allowed_text_globals=frozenset(), *, variant="default"):
                      frozenset() if inventory else REQUIRED_GLOBAL_HELPERS | REQUIRED_GLOBAL_EXEC_COOKIE_HELPERS | SELECTED_GLOBAL_HELPERS
                      | REQUIRED_GLOBAL_MARKER_HELPERS)
     return maps, classify(records, sections, allowed_text_globals | image_helpers
-                          | REQUIRED_GLOBAL_OWNER_HELPERS | REQUIRED_GLOBAL_SCALAR_HELPERS
-                          | REQUIRED_GLOBAL_EXEC_HELPERS | REQUIRED_GLOBAL_EXE_HELPERS
+                           | REQUIRED_GLOBAL_OWNER_HELPERS | REQUIRED_GLOBAL_SCALAR_HELPERS
+                           | AARCH64_ARG_REGISTER_HELPERS
+                           | REQUIRED_GLOBAL_EXEC_HELPERS | REQUIRED_GLOBAL_EXE_HELPERS
                           | (frozenset() if inventory else OBJECT_CAPTURE_GLOBAL_HELPERS)
                           | (JOURNAL_GLOBAL_OWNER_HELPERS | JOURNAL_GLOBAL_PRODUCERS
                              if journal else frozenset()),
@@ -2332,7 +2338,7 @@ def classify(records, sections, allowed_text_globals=frozenset(), *, inventory=F
         if bind != "GLOBAL" or visibility != "DEFAULT":
             raise RuntimeError(f"unclassified global function {name} in {location}")
         if name in (REQUIRED_GLOBAL_HELPERS | REQUIRED_GLOBAL_OWNER_HELPERS
-                    | REQUIRED_GLOBAL_SCALAR_HELPERS | REQUIRED_GLOBAL_EXEC_HELPERS
+                    | REQUIRED_GLOBAL_SCALAR_HELPERS | AARCH64_ARG_REGISTER_HELPERS | REQUIRED_GLOBAL_EXEC_HELPERS
                     | REQUIRED_GLOBAL_EXE_HELPERS | REQUIRED_GLOBAL_EXEC_COOKIE_HELPERS
                     | DIAGNOSTIC_GLOBAL_HELPERS | SELECTED_GLOBAL_HELPERS
                     | REQUIRED_GLOBAL_MARKER_HELPERS

@@ -422,13 +422,21 @@ impl HeldIo {
         }
         let page = endpoint.offset & !0xfff;
         let (base, local, global) = self.scan_input(endpoint.file_slot);
-        let mut ranges = vec![
-            MapRange::new(base, base + page, 0, false),
-            MapRange::new(base + page, base + page + 0x1000, page, true),
-        ];
+        // One mapping of the file: a non-executable prefix range only
+        // when the executable page starts past file offset 0. An
+        // executable segment at offset 0 (the aarch64 host provider
+        // layout) has no prefix; an empty prefix range would still
+        // carry file_offset 0 and mint a phantom second partition.
+        let mut ranges = Vec::new();
+        if page > 0 {
+            ranges.push(MapRange::new(base, base + page, 0, false));
+        }
+        ranges.push(MapRange::new(base + page, base + page + 0x1000, page, true));
         if self.double_mapped.contains(&endpoint.file_slot) {
             let second = base + DOUBLE_MAP_STRIDE;
-            ranges.push(MapRange::new(second, second + page, 0, false));
+            if page > 0 {
+                ranges.push(MapRange::new(second, second + page, 0, false));
+            }
             ranges.push(MapRange::new(
                 second + page,
                 second + page + 0x1000,

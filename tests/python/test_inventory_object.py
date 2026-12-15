@@ -126,19 +126,28 @@ class ActualInventoryTests(unittest.TestCase):
                  if symbol[0] in {"p11_usage_entry_lp64", "p11_usage_entry_ia32"}]
         self.assertEqual(len(roots), 2)
         section = elf.sections["uprobe"]
+        arch = checker.bpf_target_arch(elf)
         for root in roots:
             start = section[0][4] + root[4]
             # The exact kernel-stack opt-out (a tail call that never jumps)
             # sits between saving the context and the authorization call. The
             # usage entries load for uprobe-multi, so it goes through the
-            # never-populated STACK_GUARD, never TAIL_CALLS.
+            # never-populated STACK_GUARD, never TAIL_CALLS. On aarch64 the
+            # ia32 root refuses by declared layout before any authorization
+            # prefix exists: its opt-out is the first instruction block and
+            # the x86 prefix mutations below do not apply to it (the checker
+            # pins its refusal footprint instead).
+            aarch64_ia32 = arch == "aarch64" and root[0].endswith("_ia32")
+            opt_out_at = 0 if aarch64_ia32 else 1
             instructions = [struct.unpack_from("<BBhi", body, start + i * 8) for i in range(11)]
             relocation_of = (lambda i: next((r for (sec, address), r in relocations(elf).items()
                                             if sec == root[3] and address == root[4] + i * 8), None))
             self.assertTrue(checker.kernel_stack_opt_out_at(
-                instructions, 1, relocation_of, arrays=("STACK_GUARD",)))
+                instructions, opt_out_at, relocation_of, arrays=("STACK_GUARD",)))
             self.assertFalse(checker.kernel_stack_opt_out_at(
-                instructions, 1, relocation_of, arrays=("TAIL_CALLS",)))
+                instructions, opt_out_at, relocation_of, arrays=("TAIL_CALLS",)))
+            if aarch64_ia32:
+                continue
             start += 5 * 8
             prefix = [instructions[0]] + instructions[6:11]
             # Hand-checked actual lowering: returned Option discriminator,
@@ -216,6 +225,15 @@ class ActualInventoryTests(unittest.TestCase):
             for symbol in elf.symbols:
                 if symbol[0] not in {"p11_usage_entry_lp64", "p11_usage_entry_ia32"}:
                     continue
+                if checker.bpf_target_arch(elf) == "aarch64" and symbol[0].endswith("_ia32"):
+                    # Refuses by declared layout: no CAS may exist.
+                    section = elf.sections["uprobe"][1][symbol[4]:symbol[4] + symbol[5]]
+                    found = [struct.unpack_from("<BBhi", section, at)
+                             for at in range(0, len(section), 8)
+                             if struct.unpack_from("<BBhi", section, at)[0] == 0xdb
+                             and struct.unpack_from("<BBhi", section, at)[3] == 0xf1]
+                    self.assertEqual(found, [], "aarch64 ia32 root must carry no CAS")
+                    continue
                 roles, _, _, _ = self.usage_cas_roles(body, elf, symbol)
                 for label, offset, fmt, value in [
                     ("wrong-lookup-register", roles["lookup"] + 1, "B", 2),
@@ -245,6 +263,8 @@ class ActualInventoryTests(unittest.TestCase):
         for symbol in elf.symbols:
             if symbol[0] not in {"p11_usage_entry_lp64", "p11_usage_entry_ia32"}:
                 continue
+            if checker.bpf_target_arch(elf) == "aarch64" and symbol[0].endswith("_ia32"):
+                continue  # no CAS roles exist on the refusing ia32 root
             roles, pointer, live_pointer, early = self.usage_cas_roles(body, elf, symbol)
             replacement = body[roles["replacement"] + 1]
             r0_pointer = [(roles["pointer"] + 1, 0),

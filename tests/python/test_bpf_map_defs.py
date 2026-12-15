@@ -794,7 +794,15 @@ class MapDefsTests(unittest.TestCase):
                     destination = (section, at + (imm + 1) * 8)
                 if destination == target:
                     real_calls.append((row[4] + at, "B", 0xb7))
-        self.assertTrue(real_calls, "fixture must retain a real BPF-to-BPF reader call")
+        # Built-target call shape: reachable on x86-64 (cs-selected
+        # Ilp32 lane), present-but-uncalled on aarch64 (LP64 by
+        # construction; the checker pins exactly one of the two).
+        arch = checker.bpf_target_arch(elf)
+        if arch == "aarch64":
+            self.assertEqual(real_calls, [],
+                             "aarch64 fixture must have no BPF-to-BPF reader call")
+        else:
+            self.assertTrue(real_calls, "fixture must retain a real BPF-to-BPF reader call")
 
         edges = {key: set() for key in bodies}
         call_sites = []
@@ -835,7 +843,11 @@ class MapDefsTests(unittest.TestCase):
             for caller, destination, file_at, _ in call_sites
             if caller == root and destination in reaches_reader
         ]
-        self.assertTrue(remove_entry_calls, f"{root_name} must reach the ia32 reader")
+        if arch == "aarch64":
+            self.assertEqual(remove_entry_calls, [],
+                             f"{root_name} must not reach the ia32 reader on aarch64")
+        else:
+            self.assertTrue(remove_entry_calls, f"{root_name} must reach the ia32 reader")
 
         discovery_names = {
             "dl_debug_state", "function_list_entry", "function_list_return",
@@ -869,10 +881,24 @@ class MapDefsTests(unittest.TestCase):
                                          (text_row[4] + span_guard + 2, "h", 0)], "span"),
             "span_rejection_returns_payload": ([(text_row[4] + span_guard + 2, "h",
                                                   (payload - span_guard) // 8 - 1)], "span.*sentinel"),
-            "uncalled": (real_calls, "entry.*reachable"),
-            "unreachable_decoy": (remove_entry_calls, "entry.*reachable"),
-            "discovery_only": (remove_entry_calls + [discovery_call], "entry.*reachable"),
         }
+        if arch == "aarch64":
+            # Inverse killing mutant: retarget one existing local
+            # call onto the reader; the checker must refuse a
+            # reachable reader on aarch64.
+            wired = next(
+                (file_at + 4, "i", (symbol[4] - relocation[1][4]) // 8 - 1)
+                for _caller, _destination, file_at, relocation in call_sites
+                if relocation and relocation[0] == 10
+                and relocation[1][3] == symbol[3]
+            )
+            cases["wired_call"] = ([wired], "unreachable")
+        else:
+            cases.update({
+                "uncalled": (real_calls, "entry.*reachable"),
+                "unreachable_decoy": (remove_entry_calls, "entry.*reachable"),
+                "discovery_only": (remove_entry_calls + [discovery_call], "entry.*reachable"),
+            })
         for pc, reg in saved_copies:
             cases[f"saved_sentinel_narrowed_{pc}"] = (
                 [(text_row[4] + pc, "B", 0xbc)], "span.*sentinel")

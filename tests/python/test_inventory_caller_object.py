@@ -450,7 +450,21 @@ class EntryMachine:
 
 def check_entry_cases(body):
     """Closed cells: actual root routing; helper implementations are out of scope."""
+    # On aarch64 the ia32 root refuses by declared layout (LP64 by
+    # construction: no cs selector exists to drive an abi refusal),
+    # so the witness cells run on the lp64 root only and the ia32
+    # root is pinned to an exact no-processing refusal below.
+    arch = checker.bpf_target_arch(checker.Elf(body))
     for root in ("p11_usage_entry_lp64", "p11_usage_entry_ia32"):
+        if arch == "aarch64" and root.endswith("_ia32"):
+            machine = EntryMachine(body)
+            machine.run(root)
+            require(not machine.rows() and machine.identity_calls == 0
+                    and machine.insert_calls == 0,
+                    f"{root}: aarch64 ia32 root reached caller processing")
+            require(machine.array("USAGE", 7) == bytes(8),
+                    f"{root}: aarch64 ia32 refusal changed global use")
+            continue
         machine = EntryMachine(body)
         for image, tgid, endpoint in [((41, 9), 100, 7), ((41, 9), 100, 7),
                                       ((42, 9), 200, 7), ((41, 10), 100, 7),
@@ -469,9 +483,13 @@ def check_entry_cases(body):
             require(machine.array("USAGE", endpoint) == struct.pack("<Q", 1), "global use lost")
 
         cases = [("scope", {"scope": False}, None, None),
-                 ("abi", {"cs": 0x23 if root.endswith("lp64") else 0x33}, "EVIDENCE", 8),
-                 ("unknown-abi", {"cs": 0}, "EVIDENCE", 8),
-                 ("cookie-tag", {"cookie": 7}, "USAGE_EVIDENCE", 1),
+                 ("cookie-tag", {"cookie": 7}, "USAGE_EVIDENCE", 1)]
+        if arch != "aarch64":
+            # cs-driven ABI refusal exists only where a cs selector
+            # selects the layout (x86-64); aarch64 has none.
+            cases[1:1] = [("abi", {"cs": 0x23 if root.endswith("lp64") else 0x33}, "EVIDENCE", 8),
+                          ("unknown-abi", {"cs": 0}, "EVIDENCE", 8)]
+        cases += [
                  ("cookie-bound", {"cookie": (TAG << 32) | 10}, "USAGE_EVIDENCE", 1),
                  ("config", {}, "USAGE_EVIDENCE", 0),
                  ("empty-object", {}, "CALLER_EVIDENCE", 0),
@@ -572,6 +590,8 @@ class ActualCallerTests(unittest.TestCase):
     def test_actual_root_mutants_cannot_hide_new_callers_or_change_noexist(self):
         check_entry_cases(self.body)
         for root in ("p11_usage_entry_lp64", "p11_usage_entry_ia32"):
+            if checker.bpf_target_arch(checker.Elf(self.body)) == "aarch64" and root.endswith("_ia32"):
+                continue  # refusing root reaches no identity/insert to mutate
             machine = EntryMachine(self.body)
             machine.run(root)
             first = list(machine.trace)
@@ -601,6 +621,8 @@ class ActualCallerTests(unittest.TestCase):
 
     def test_actual_scope_branch_mutants_are_rejected(self):
         for root in ("p11_usage_entry_lp64", "p11_usage_entry_ia32"):
+            if checker.bpf_target_arch(checker.Elf(self.body)) == "aarch64" and root.endswith("_ia32"):
+                continue  # layout refusal dominates any scope-branch mutation
             machine = EntryMachine(self.body)
             machine.run(root, scope=False)
             branch = next(event for event in machine.trace if event[0] == "branch")
@@ -617,6 +639,11 @@ class ActualCallerTests(unittest.TestCase):
                     check_entry_cases(bytes(changed))
 
     def test_actual_abi_guard_mutants_are_rejected(self):
+        if checker.bpf_target_arch(checker.Elf(self.body)) == "aarch64":
+            # No cs selector exists on aarch64: probe_layout is LP64
+            # by construction, so there is no selector guard to
+            # mutate (the refusal is pinned in check_entry_cases).
+            self.skipTest("aarch64 has no cs ABI selector guard")
         for root in ("p11_usage_entry_lp64", "p11_usage_entry_ia32"):
             machine = EntryMachine(self.body)
             machine.run(root, cs=0)
@@ -677,11 +704,14 @@ class ActualCallerTests(unittest.TestCase):
                       if raw[offset] in (0xc3, 0xdb) and struct.unpack_from("<i", raw, offset + 4)[0] == 0x01]
         self.assertEqual(fetch_adds, [], "DR-57: fetch-and-use atomic add in the caller object")
         for root in ("p11_usage_entry_lp64", "p11_usage_entry_ia32"):
+            if checker.bpf_target_arch(elf) == "aarch64" and root.endswith("_ia32"):
+                continue  # refusing root: no count add may execute
             machine, sites = self.count_sites(root)
             code = machine.code_of(root)
             atomics = sorted((op, immediate) for op, _, _, immediate in code
                              if op & 7 == 3 and op & 0xe0 == 0xc0)
-            self.assertEqual(atomics, [(0xdb, 0x00)] * 3 + [(0xdb, 0xf1)], root)
+            expected_adds = 2 if checker.bpf_target_arch(elf) == "aarch64" else 3
+            self.assertEqual(atomics, [(0xdb, 0x00)] * expected_adds + [(0xdb, 0xf1)], root)
             count_adds = [pc for pc, (op, _, offset, immediate) in enumerate(code)
                           if (op, offset, immediate) == (0xdb, COUNT, 0x00)]
             self.assertEqual(sorted(sites), count_adds, f"{root}: an unexecuted or extra count add")
@@ -689,6 +719,8 @@ class ActualCallerTests(unittest.TestCase):
 
     def test_actual_count_mutants_are_rejected(self):
         for root in ("p11_usage_entry_lp64", "p11_usage_entry_ia32"):
+            if checker.bpf_target_arch(checker.Elf(self.body)) == "aarch64" and root.endswith("_ia32"):
+                continue  # refusing root executes no count add to mutate
             machine, sites = self.count_sites(root)
             base = machine.elf.sections["uprobe"][0][4] + machine.roots[root][4]
             for site, pc in zip(("hit", "race"), sites):

@@ -109105,7 +109105,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/exit_proof_tests.rs",
-            include_str!("exit_proof_tests.rs"),
+            crate::test_support::split_sources::read("src/discovery/exit_proof_tests.rs"),
         ),
         (
             "src/discovery/async_global_tests.rs",

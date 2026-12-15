@@ -2437,7 +2437,7 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
     vm.set("COUNTER_BANK_COMMIT", 7, struct.pack("<IIQ", 0, 1, BANK_GROWTH_CONFIG))
     vm.run("p11_bank_enter", (0, 9))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
-    check("high32_transaction_alias", vm)
+    check("high32_transaction_alias", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     for slot, first, end, transaction, fields in (
             (0, 0, 1, 0, {}), (0, 1, 2, 1, {}), (1, 0, 1, 2, {}),
@@ -2661,7 +2661,7 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     vm.set("COUNTER_BANK_COMMIT", 7, struct.pack("<IIQ", 0, 1, config))
     vm.run(timed_enter, (0, 9, 1000))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
-    check("high32_transaction_alias", vm)
+    check("high32_transaction_alias", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     for slot, first, end, transaction, fields in (
             (0, 0, 1, 0, {}), (0, 1, 2, 1, {}), (1, 0, 1, 2, {}),

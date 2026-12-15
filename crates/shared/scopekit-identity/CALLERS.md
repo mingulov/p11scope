@@ -157,22 +157,22 @@ spellings. Deliberately outside, with their owners:
 | `src/discovery/identity/file_proofs_identity.rs:94` | `stat_dev_pair` | `exact:libc-minor` | `dev::StatDev` | PORTED arithmetic | the glibc decode itself, ported verbatim |
 | `src/discovery/identity/file_proofs_identity.rs:167` | `filesystem_without_unique_inodes_metered` | `exact:stat_dev_pair` | `dev::StatDev` | SERVED | switch: StatDev::from_word(st_dev).decode() |
 | `src/discovery/identity/file_proofs_keys.rs:174` | `key_is_identity` | `exact:libc-makedev` | `dev::MapsDev` | SERVED fallible pair-to-word | switch: MapsDev::to_stat (Err maps to false); module file owns the bridge and the filesystem gate; the arms are fragment-mirrored (MIRRORS.fragments.toml) and retire to a named file-module seam at the switch |
-| `src/discovery/identity/file_proofs_open.rs:220` | `learned_retry_maps_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
-| `src/discovery/identity/file_proofs_open.rs:221` | `learned_retry_maps_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
+| `src/discovery/identity/file_proofs_open.rs:225` | `learned_retry_maps_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
+| `src/discovery/identity/file_proofs_open.rs:226` | `learned_retry_maps_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
 | `src/discovery/identity/file_proofs_keys.rs:811` | `pin_map_files_fallback` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
 | `src/discovery/identity/file_proofs_keys.rs:812` | `pin_map_files_fallback` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
-| `src/discovery/member_stop.rs:334` | `mount_types` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the decimal pair (mountinfo parse stays parser-side) |
-| `src/discovery/member_stop.rs:422` | `kernel_dev` | `exact:kernel_dev` | `dev::MapsDev` | PORTED kernel encode, second spelling | definition; provably identical to to_kdev; frozen copy in tests/differential_dev.rs |
-| `src/discovery/member_stop.rs:423` | `kernel_dev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
-| `src/discovery/member_stop.rs:484` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair (maps parse stays parser-side) |
-| `src/discovery/member_stop.rs:488` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair |
+| `src/discovery/member_stop.rs:328` | `mount_types` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the decimal pair (mountinfo parse stays parser-side) |
+| `src/discovery/member_stop.rs:416` | `kernel_dev` | `exact:kernel_dev` | `dev::MapsDev` | PORTED kernel encode, second spelling | definition; provably identical to to_kdev; frozen copy in tests/differential_dev.rs |
+| `src/discovery/member_stop.rs:417` | `kernel_dev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
+| `src/discovery/member_stop.rs:478` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair (maps parse stays parser-side) |
+| `src/discovery/member_stop.rs:482` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair |
 | `src/discovery/scan/witness.rs:781` | `opened_file_identity_guard` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
 | `src/discovery/scan/witness.rs:782` | `opened_file_identity_guard` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
-| `src/discovery/scan/acquire.rs:1271` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
-| `src/discovery/scan/acquire.rs:1272` | `restated_fd_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/scan/acquire.rs:1291` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/scan/acquire.rs:1292` | `restated_fd_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode |
 | `src/discovery/unbound_exe.rs:224` | `maps_identity_at` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: MapsDev{..}.to_kernel().word() (hex parse stays parser-side) |
-| `src/fanotify.rs:1654` | `mount_identity_of_fd` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
-| `src/fanotify.rs:1655` | `mount_identity_of_fd` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
+| `src/fanotify.rs:2038` | `mount_identity_of_fd` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
+| `src/fanotify.rs:2039` | `mount_identity_of_fd` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
 | `src/inventory/diff/input.rs:1245` | `parse_module` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: to_kernel on the structured pair |
 | `src/inventory/dashboard_run.rs:1896` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 | `src/inventory/present/rows.rs:441` | `unknown_exe_label` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |

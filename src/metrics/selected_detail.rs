@@ -39,8 +39,8 @@
 //! charge drop with the source.
 
 use super::counter_collector::{
-    COUNTER_LOSS_CELLS, CounterCollector, CounterDeltas, CounterLimits, CounterObservation,
-    CounterRead, ReadStage, counter_loss_cells,
+    CounterCollector, CounterDeltas, CounterLimits, CounterObservation, CounterRead, ReadStage,
+    counter_loss_cells,
 };
 use crate::attach::Session;
 use crate::attach::capture::NativeDomainId;
@@ -700,7 +700,9 @@ pub(super) fn accept_before_bracket(
 /// same-generation unhealthy or failed-rows acquisition latches the
 /// collector's sticky loss first (seq untouched), so a later healthy
 /// same-generation read stays mismatched; foreign and
-/// healthy-topology mismatches disclose without observing.
+/// healthy-topology mismatches disclose without observing. The
+/// no-baseline arm latches the same way; it skips only the interval
+/// comparison, which has no before vector to compare against.
 pub(super) fn accept_after_bracket(
     brackets: &mut BroadBracketCollector,
     source: Result<CounterRead, ReadStage>,
@@ -716,24 +718,30 @@ pub(super) fn accept_after_bracket(
             return AfterBracketAcceptance::Unavailable;
         }
     };
-    // The before vector is the installed baseline's loss cells. With
-    // no baseline there is no interval to compare: comparing the read
-    // against itself would masquerade as a clean window, so the
-    // acquisition mismatches on kernel evidence without observing
-    // (the driver accepts a before bracket before any close, so this
-    // is unreachable in production). Either side's unknown flag
-    // travels with its cells: unread evidence never compares equal
-    // as zeros.
+    // The before vector is the installed baseline's kernel evidence.
+    // With no baseline there is no interval to compare: comparing the
+    // read against itself would masquerade as a clean window, so the
+    // acquisition mismatches on kernel evidence (the driver accepts a
+    // before bracket before any close, so this is unreachable in
+    // production). The same-generation latch arm below still applies
+    // first, so a later healthy same-generation read stays
+    // unavailable instead of opening on a cleared collector; the
+    // latched observe installs no baseline (failed rows and health
+    // defects always latch in validation). Either side's unknown
+    // flag travels with its cells: unread evidence never compares
+    // equal as zeros.
     let Some(current) = brackets.collector.current() else {
+        let view = read.view();
+        if view.generation == generation
+            && (view.rows.is_err() || bracket_health_defect(view).is_some())
+        {
+            let _ = brackets.collector.observe(Ok(read));
+        }
         return AfterBracketAcceptance::Mismatched("kernel");
     };
     let before_kernel = current.view().kernel;
-    let (before, before_unknown) = (
-        counter_loss_cells(&before_kernel),
-        before_kernel.unknown_cells != 0,
-    );
     if let Some(reason) =
-        after_bracket_mismatch(&read, mode, generation, broad_plan, &before, before_unknown)
+        after_bracket_mismatch(&read, mode, generation, broad_plan, &before_kernel)
     {
         // Same-generation failed rows or unhealthy signals latch the
         // sticky state with the seq untouched; an interval loss
@@ -1109,17 +1117,16 @@ fn bracket_health_defect(
 /// the collecting path, or from the injected [`CloseBracket`] on the
 /// banks-level seam.
 fn bracket_loss_mismatch(
-    before: &[u64; COUNTER_LOSS_CELLS],
-    before_unknown: bool,
+    before_kernel: &super::KernelEvidence,
     view: super::counter_collector::CounterReadView<'_>,
 ) -> Option<&'static str> {
     // Two unread-evidence reads must not compare equal as zeros: an
     // unknown cell on either side of the window mismatches, even when
     // the counted cells agree.
-    if before_unknown || view.kernel.unknown_cells != 0 {
+    if before_kernel.unknown_cells != 0 || view.kernel.unknown_cells != 0 {
         return Some("kernel");
     }
-    if counter_loss_cells(&view.kernel) != *before {
+    if counter_loss_cells(&view.kernel) != counter_loss_cells(before_kernel) {
         return Some("kernel");
     }
     None
@@ -1362,8 +1369,10 @@ impl NativeActivationSource for GatedActivationSource {
 /// metrics code builds brackets, from live or injected reads.
 /// `before_kernel` is the before read's kernel evidence as one typed
 /// value: kernel loss compares the after read's cells against it (and
-/// its unknown flag), so unchanged cumulative counts match and an
-/// inconsistent cells/unknown pairing cannot be constructed.
+/// its unknown flag), so unchanged cumulative counts match. Carrying
+/// the pair as one value keeps them consistent at the production
+/// seams; `KernelEvidence` fields are public, so a test seam can
+/// still build a mixed value directly.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CloseBracket<'a> {
     seq_after: u64,
@@ -1588,8 +1597,7 @@ fn after_bracket_mismatch(
     mode: CounterMode,
     generation: NonZeroU64,
     broad_plan: &AttachPlan,
-    before: &[u64; COUNTER_LOSS_CELLS],
-    before_unknown: bool,
+    before_kernel: &super::KernelEvidence,
 ) -> Option<&'static str> {
     let view = read.view();
     if view.generation != generation {
@@ -1605,7 +1613,7 @@ fn after_bracket_mismatch(
     if let Some(reason) = bracket_health_defect(view) {
         return Some(reason);
     }
-    if let Some(reason) = bracket_loss_mismatch(before, before_unknown, view) {
+    if let Some(reason) = bracket_loss_mismatch(before_kernel, view) {
         return Some(reason);
     }
     if !bracket_rows_match_plan(rows, broad_plan) {
@@ -1628,14 +1636,12 @@ pub(super) fn verify_after_bracket(
     let Some(read) = bracket.read else {
         return CloseBracketVerdict::AfterUnavailable;
     };
-    let before = counter_loss_cells(&bracket.before_kernel);
     match after_bracket_mismatch(
         read,
         bracket.mode,
         generation,
         broad_plan,
-        &before,
-        bracket.before_kernel.unknown_cells != 0,
+        &bracket.before_kernel,
     ) {
         None => CloseBracketVerdict::Matched,
         Some(reason) => CloseBracketVerdict::Mismatched(reason),

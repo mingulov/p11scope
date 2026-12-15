@@ -340,6 +340,155 @@ fn selected_detail_after_bracket_without_baseline_mismatches_kernel() {
 }
 
 #[test]
+fn selected_detail_after_bracket_without_baseline_latches_sticky_loss() {
+    // No-baseline twin of the latch arm: a same-generation unhealthy
+    // or failed-rows after read latches the sticky loss even though
+    // there is no interval to compare, so a later healthy
+    // same-generation before bracket stays unavailable instead of
+    // opening on a cleared collector. A foreign-generation unhealthy
+    // read discloses without latching.
+    let pool = test_pool();
+    let scene = stage_two_providers(pool);
+    let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
+    {
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let bad = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 3, 5),
+            window_of(10, 20),
+            CounterHealth {
+                saturated: true,
+                contended: false,
+            },
+            KernelEvidence::default(),
+        );
+        assert_eq!(
+            accept_after_bracket(
+                &mut brackets,
+                Ok(bad),
+                &scene.plan,
+                CounterMode::Counts,
+                brgen,
+                &mut seq,
+            ),
+            AfterBracketAcceptance::Mismatched("kernel")
+        );
+        assert_eq!(seq, 0, "a latched baseline-less close assigns no seq");
+        assert!(brackets.collector.current().is_none());
+        let good = scripted_read(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 5, 7),
+            window_of(20, 30),
+        );
+        assert_eq!(
+            accept_before_bracket(&mut brackets, Ok(good), &scene.plan, brgen, &mut seq),
+            Err(SelectedDetailRefusal::BroadPlanTopology),
+            "the latched collector must refuse a healthy same-generation before bracket"
+        );
+        assert_eq!(seq, 0, "a refused before bracket assigns no seq");
+        assert!(brackets.collector.current().is_none());
+    }
+    {
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let storage =
+            ReadReservation::reserve(4, 0, &scene.pool.reserver()).expect("failed read reserves");
+        let failed = CounterRead::new(
+            brgen,
+            CounterMode::Counts,
+            window_of(10, 20),
+            Err(CounterIssue::Topology),
+            CounterHealth::default(),
+            KernelEvidence::default(),
+            storage,
+        )
+        .expect("failed read packs");
+        assert_eq!(
+            accept_after_bracket(
+                &mut brackets,
+                Ok(failed),
+                &scene.plan,
+                CounterMode::Counts,
+                brgen,
+                &mut seq,
+            ),
+            AfterBracketAcceptance::Mismatched("kernel")
+        );
+        assert_eq!(seq, 0, "a latched baseline-less close assigns no seq");
+        assert!(brackets.collector.current().is_none());
+        let good = scripted_read(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 5, 7),
+            window_of(20, 30),
+        );
+        assert_eq!(
+            accept_before_bracket(&mut brackets, Ok(good), &scene.plan, brgen, &mut seq),
+            Err(SelectedDetailRefusal::BroadPlanTopology),
+            "a failed-rows latch must refuse a healthy same-generation before bracket"
+        );
+        assert_eq!(seq, 0, "a refused before bracket assigns no seq");
+        assert!(brackets.collector.current().is_none());
+    }
+    {
+        let foreign = NonZeroU64::new(BROAD_GENERATION + 1).unwrap();
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        let bad = scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            foreign,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 3, 5),
+            window_of(10, 20),
+            CounterHealth {
+                saturated: true,
+                contended: false,
+            },
+            KernelEvidence::default(),
+        );
+        assert_eq!(
+            accept_after_bracket(
+                &mut brackets,
+                Ok(bad),
+                &scene.plan,
+                CounterMode::Counts,
+                brgen,
+                &mut seq,
+            ),
+            AfterBracketAcceptance::Mismatched("kernel")
+        );
+        assert_eq!(seq, 0, "a foreign baseline-less close assigns no seq");
+        let good = scripted_read(
+            &scene.pool,
+            &scene.plan,
+            brgen,
+            CounterMode::Counts,
+            &counts_for(&scene.plan, 5, 7),
+            window_of(20, 30),
+        );
+        accept_before_bracket(&mut brackets, Ok(good), &scene.plan, brgen, &mut seq)
+            .expect("a foreign unhealthy read must not latch the collector");
+        assert_eq!(
+            seq, 1,
+            "the healthy before bracket opens after a foreign read"
+        );
+    }
+}
+
+#[test]
 fn selected_detail_after_bracket_unknown_evidence_mismatches() {
     // Unread evidence on either side of the window mismatches,
     // even when the counted cells agree exactly: two

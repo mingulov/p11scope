@@ -3292,6 +3292,81 @@ class ScanErrorTests(unittest.TestCase):
             paths = {site[1] for sites in found.values() for site in sites}
             self.assertIn("foo::tests::child::nested_cell", paths)
 
+    def test_inline_nested_plain_child_scans_with_full_module_path(self):
+        # The non-#[path] twin of the test above: a plain
+        # `mod child;` inside an inline `mod tests { }` in a stem
+        # file lives at <stem>/<inline>/<name>.rs. Resolving it
+        # without the inline segment (the legacy base candidates)
+        # misses the file entirely, so the registered cell scans
+        # under no path at all.
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            (temp / "src/foo/tests").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[cfg(test)]\nmod tests {\n"
+                "    mod child;\n}\n",
+                encoding="utf-8")
+            (temp / "src/foo/tests/child.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn nested_cell() {}\n",
+                encoding="utf-8")
+            found, errors = CHECKER_MOD["scan_sources"](temp)
+            self.assertEqual(errors, [])
+            paths = {site[1] for sites in found.values() for site in sites}
+            self.assertIn("foo::tests::child::nested_cell", paths)
+
+    def test_inline_path_child_ignores_legacy_shadow(self):
+        # An inline #[path] child whose nested target is absent must
+        # not fall back to the legacy parent-relative file: that
+        # shadow is a file rustc never selects for the child, and
+        # scanning it under the child's path could green a
+        # registration the real child does not carry. With the
+        # nested target present it (not the shadow) is scanned.
+        for nested_present in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                temp = Path(tmp)
+                (temp / "src/foo/tests").mkdir(parents=True)
+                (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+                (temp / "src/foo.rs").write_text(
+                    "#[cfg(test)]\nmod tests {\n"
+                    "    #[path = \"child_tests.rs\"]\n"
+                    "    mod child;\n}\n",
+                    encoding="utf-8")
+                (temp / "src/child_tests.rs").write_text(
+                    "#[test]\n#[ignore = \"synthetic\"]\nfn shadow_cell() {}\n",
+                    encoding="utf-8")
+                if nested_present:
+                    (temp / "src/foo/tests/child_tests.rs").write_text(
+                        "#[test]\n#[ignore = \"synthetic\"]\nfn real_cell() {}\n",
+                        encoding="utf-8")
+                found, errors = CHECKER_MOD["scan_sources"](temp)
+                self.assertEqual(errors, [])
+                paths = {site[1] for sites in found.values() for site in sites}
+                self.assertNotIn("foo::tests::child::shadow_cell", paths)
+                if nested_present:
+                    self.assertIn("foo::tests::child::real_cell", paths)
+
+    def test_inline_plain_child_ignores_legacy_shadow(self):
+        # The plain-decl twin: with the nested target absent, the
+        # legacy base file (<stem>/<name>.rs) must not be scanned
+        # as the inline child.
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            (temp / "src").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[cfg(test)]\nmod tests {\n"
+                "    mod child;\n}\n",
+                encoding="utf-8")
+            (temp / "src/foo").mkdir()
+            (temp / "src/foo/child.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn shadow_cell() {}\n",
+                encoding="utf-8")
+            found, errors = CHECKER_MOD["scan_sources"](temp)
+            self.assertEqual(errors, [])
+            paths = {site[1] for sites in found.values() for site in sites}
+            self.assertNotIn("foo::tests::child::shadow_cell", paths)
+
     def test_undecodable_manifest_is_typed_unknown_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp, inventory = self.inventory_tree(tmp)
@@ -3338,6 +3413,12 @@ class InventoryScanSweepTests(unittest.TestCase):
             "inline-nested-path-drop": (
                 "            inline = inline_mods_at(stripped, match.start())",
                 "            inline = []"),
+            "inline-plain-child-drop": (
+                "c for c in child_candidates(path, name, inline) if c.is_file()",
+                "c for c in child_candidates(path, name) if c.is_file()"),
+            "inline-path-legacy-shadow": (
+                "if inline or nested_target.is_file()",
+                "if nested_target.is_file()"),
         }
         killed = 0
         failures = []
@@ -3460,6 +3541,43 @@ class InventoryScanSweepTests(unittest.TestCase):
                 site[1] for sites in _found.values() for site in sites}
             return ("foo::tests::child::nested_cell" in original_paths
                     and "foo::tests::child::nested_cell" not in mutant_paths)
+        if name == "inline-plain-child-drop":
+            (temp / "src/foo/tests").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[cfg(test)]\nmod tests {\n"
+                "    mod child;\n}\n",
+                encoding="utf-8")
+            (temp / "src/foo/tests/child.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn nested_cell() {}\n",
+                encoding="utf-8")
+            _found, original_errors = CHECKER_MOD["scan_sources"](temp)
+            original_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            _found, _mutant_errors = module["scan_sources"](temp)
+            mutant_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            return ("foo::tests::child::nested_cell" in original_paths
+                    and "foo::tests::child::nested_cell" not in mutant_paths)
+        if name == "inline-path-legacy-shadow":
+            (temp / "src/foo/tests").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[cfg(test)]\nmod tests {\n"
+                "    #[path = \"child_tests.rs\"]\n"
+                "    mod child;\n}\n",
+                encoding="utf-8")
+            (temp / "src/child_tests.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn shadow_cell() {}\n",
+                encoding="utf-8")
+            _found, original_errors = CHECKER_MOD["scan_sources"](temp)
+            original_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            _found, _mutant_errors = module["scan_sources"](temp)
+            mutant_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            return ("foo::tests::child::shadow_cell" not in original_paths
+                    and "foo::tests::child::shadow_cell" in mutant_paths)
         raise AssertionError(f"unknown scan mutant {name}")
 
 

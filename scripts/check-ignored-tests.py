@@ -331,20 +331,30 @@ def child_candidates(path, name, inline=()):
 
     Inline modules in the enclosing file (`mod tests { mod child; }`)
     add directory segments after the file stem, mirroring rustc's
-    `#[path]`/file lookup for inline modules.
+    `#[path]`/file lookup for inline modules. For an inline child
+    only the nested candidates are rustc's: the legacy parent/base
+    fallbacks name files rustc never selects for that module, and
+    scanning one as the child would attribute its sites to the
+    child's module path (a legacy-path shadow).
     """
     if path.stem in ("mod", "lib", "main"):
         base = path.parent
     else:
         base = path.parent / path.stem
     nested = base.joinpath(*inline) if inline else base
-    candidates = [
-        nested / f"{name}.rs",
-        nested / name / "mod.rs",
-        base / f"{name}.rs",
-        base / name / "mod.rs",
-        path.parent / f"{name}.rs",
-    ]
+    if inline:
+        candidates = [
+            nested / f"{name}.rs",
+            nested / name / "mod.rs",
+        ]
+    else:
+        candidates = [
+            nested / f"{name}.rs",
+            nested / name / "mod.rs",
+            base / f"{name}.rs",
+            base / name / "mod.rs",
+            path.parent / f"{name}.rs",
+        ]
     seen, unique = set(), []
     for cand in candidates:
         if cand not in seen:
@@ -390,7 +400,17 @@ def build_filemap(root):
                 nested = path.parent.joinpath(*(stem_dir + inline))
                 nested_target = nested / path_match.group(1)
                 legacy_target = path.parent / path_match.group(1)
-                target = nested_target if nested_target.is_file() else legacy_target
+                # An inline child's #[path] resolves only under the
+                # nested directory: falling back to the legacy
+                # parent-relative file would scan a shadow rustc
+                # never selects as that child. Non-inline decls keep
+                # the existence-first fallback (both spellings occur
+                # for file-stem parents in the tree).
+                target = (
+                    nested_target
+                    if inline or nested_target.is_file()
+                    else legacy_target
+                )
                 visit(target, prefix + inline + [name])
             else:
                 found = [

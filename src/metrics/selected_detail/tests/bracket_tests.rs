@@ -803,4 +803,3 @@ fn selected_detail_after_bracket_sticky_loss_persists() {
     assert_eq!((seq, receipt.seq), (3, 3));
     assert_eq!(receipt.generation, brgen8);
 }
-

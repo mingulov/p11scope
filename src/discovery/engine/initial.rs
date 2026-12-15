@@ -3,7 +3,6 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
-
 impl Engine {
     /// Starts one dispatch entry's shared teardown-deferral window.
     ///
@@ -54,7 +53,6 @@ impl Engine {
         }
         required_complete
     }
-
     pub(super) fn empty() -> Self {
         Self {
             return_probe_admission: None,
@@ -449,7 +447,6 @@ impl Engine {
             exit_taps_enabled: true,
         }
     }
-
     pub(super) fn cancellation_requested(&self) -> bool {
         self.cancel_flag
             .as_ref()
@@ -468,7 +465,6 @@ impl Engine {
     pub(crate) fn set_cancel_flag(&mut self, stop: crate::run::StopToken) {
         self.cancel_flag = Some(stop.into_inner());
     }
-
     pub(super) fn finish_start_capture_attempt<T>(
         &mut self,
         snapshot: StartPublicationSnapshot,
@@ -579,7 +575,6 @@ impl Engine {
     pub(crate) fn module_inputs(&self) -> &[std::path::PathBuf] {
         &self.module_hints
     }
-
     pub(crate) fn retain_return_probe_admission(
         &mut self,
         admission: crate::uretprobe_hazard::ReturnProbeAdmission,
@@ -596,7 +591,6 @@ impl Engine {
         self.note_graph_inputs_mutated();
         self.start_session_with(policy, None, None, ring_bytes, backend)
     }
-
     pub(crate) fn start_owned_session(
         &mut self,
         policy: CapturePolicy,
@@ -629,6 +623,21 @@ impl Engine {
         let initial_ids: Vec<ProcessViewId> = self.views.iter().map(ProcessView::id).collect();
         self.startup_arms_attempted.clear();
         let views = initial_ids.len() as u64;
+        if self.module_only_active() {
+            // Module-only attaches by pinned file identity, before any
+            // mapping: arming a retained view's loader would scan its
+            // mappings for a settlement this mode never performs, and
+            // arm contexts no live tick will service.
+            return (
+                None,
+                InitialArmCounts {
+                    views,
+                    gated: 0,
+                    attempted: 0,
+                    attached: 0,
+                },
+            );
+        }
         let mut stale = 0u64;
         let mut attached = 0u64;
         let arms_before = self.loader_arms;
@@ -827,7 +836,6 @@ impl Engine {
             "p11scope: post-ready arming window: initial loader arming finished {window_ms}ms after capturing:; calls made before a provider armed were not counted"
         )
     }
-
     pub(super) fn start_session_with(
         &mut self,
         policy: CapturePolicy,
@@ -1412,10 +1420,8 @@ pub(super) struct PinRejoin {
     pub(super) ns: u64,
     pub(super) timing: PinnedTimingKey,
 }
-
 pub(super) const OFFLINE_SELECTION_LOSS_REASON: &str =
     "offline interface selection helper reported incomplete evidence";
-
 impl CaptureFacts {
     pub(super) fn can_record_selection(&self, tuple: &LiveSelectionTuple) -> bool {
         let selections = &self.visible_history().selections;
@@ -1428,14 +1434,12 @@ impl CaptureFacts {
                 && known.authority == tuple.authority
         }) || selections.len() < MAX_LIVE_SELECTION_TUPLES
     }
-
     pub(super) fn can_record_selection_claim(&self, tuple: &LiveSelectionTuple) -> bool {
         self.can_record_selection(&LiveSelectionTuple {
             authority: SelectionAuthority::SelectionCountOnly,
             ..tuple.clone()
         })
     }
-
     pub(super) fn begin_stage(&mut self) -> Result<()> {
         if self.staged.is_some() {
             bail!("capture-fact transaction is already active");
@@ -1444,7 +1448,6 @@ impl CaptureFacts {
         self.staged_omissions = Some(self.pin_omission_windows.clone());
         Ok(())
     }
-
     pub(super) fn commit_stage(&mut self) -> Result<()> {
         self.history = self
             .staged
@@ -1453,7 +1456,6 @@ impl CaptureFacts {
         self.staged_omissions = None;
         Ok(())
     }
-
     pub(super) fn rollback_stage(&mut self) {
         self.staged = None;
         // Windows ride the same transaction as their skips: a failed
@@ -1464,11 +1466,9 @@ impl CaptureFacts {
             self.pin_omission_windows = saved;
         }
     }
-
     pub(super) fn visible_history(&self) -> &CaptureHistory {
         self.staged.as_ref().unwrap_or(&self.history)
     }
-
     pub(super) fn visible_history_mut(&mut self) -> &mut CaptureHistory {
         self.staged.as_mut().unwrap_or(&mut self.history)
     }

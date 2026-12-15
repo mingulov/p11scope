@@ -3,7 +3,6 @@
 //! split-from: src/render.rs
 
 use super::*;
-
 /// Which live-discovery strategy each exact bound context used (design §9.2).
 /// Only `debug_state_every_hit` leaves no completeness gap.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
@@ -12,7 +11,6 @@ pub struct LoaderStrategies {
     pub dlopen_return: u64,
     pub unavailable: u64,
 }
-
 /// One load kind's timing classification, per exact bound context (design
 /// §9.2). With the empty compiled-in catalog (D3 amendment §3) the catalog
 /// classes are never reachable: a context is `unproven` or `none`, both
@@ -36,7 +34,6 @@ impl LoaderTiming {
             .saturating_add(self.none)
     }
 }
-
 /// Whether an owned `run` could capture the child's initial provider set
 /// before its first constructor ran (design §9.2).
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
@@ -47,7 +44,6 @@ pub struct InitialSetCapture {
     /// `LoaderTiming::pause_protected`); not a gap.
     pub pause_protected: u64,
 }
-
 /// The whole public live-loader surface: finite aggregate counts, never a
 /// loader list, proof id, address, cookie, or process identity (design §9.2).
 /// Always present in a Slice 1b-2 document, all-zero when nothing live ran.
@@ -96,7 +92,6 @@ impl LoaderDiscovery {
             && self.state_read_failures == 0
     }
 }
-
 /// The render-ready facts the binary may see: everything the headings, the
 /// final frame, and the JSON document are built from. Sanitized by
 /// construction — no pins, process views, open files, timing keys, or
@@ -144,12 +139,10 @@ impl CaptureFacts {
     pub fn discovery(&self) -> &DiscoveryEvidence {
         &self.discovery
     }
-
     /// Function records decoded across every walked surface this capture saw.
     pub fn table_entries(&self) -> usize {
         self.table_entries
     }
-
     /// Attach slots allocated over the whole capture. Capture-lifetime
     /// history: it never shrinks, even once a target exits, an attach fails,
     /// or a generation is lost. See `active_slots` for what is active in the
@@ -157,7 +150,6 @@ impl CaptureFacts {
     pub fn slots(&self) -> usize {
         self.slots
     }
-
     /// The plan's active-slot count when this report is written (owner
     /// decision U-14) — not capture-lifetime history, and not a churn count.
     /// `slots - active_slots` mixes several causes (an ordinary target exit,
@@ -176,7 +168,6 @@ impl CaptureFacts {
     pub fn loader_discovery(&self) -> LoaderDiscovery {
         self.loader_discovery
     }
-
     /// The four §9.1 discovery loss counters, in schema order.
     pub fn discovery_losses(&self) -> [u64; 4] {
         [
@@ -186,12 +177,10 @@ impl CaptureFacts {
             self.discovery_truncated,
         ]
     }
-
     /// Raw per-ring cross-check inputs for the report's accounts.
     pub(crate) fn ring_readings(&self) -> crate::ring_accounting::RingReadings {
         self.ring_readings
     }
-
     /// Loader scans and loader rejects settled at a proven process
     /// exit: the exit-only subset of the truncation total. K0's
     /// window rule compares the total minus this count. In cgroup and
@@ -200,19 +189,16 @@ impl CaptureFacts {
     pub fn exit_ended_truncations(&self) -> u64 {
         self.exit_ended_truncations
     }
-
     /// The exit-only total above, split by route for the K0 debug
     /// line: [deferred-scan ends, loader rejects, zero-state ends].
     pub fn exit_ended_by_route(&self) -> [u64; 3] {
         self.exit_ended_by_route
     }
-
     /// Task-uprobe links that disappeared while their retained process group
     /// still had a live member, counted once per affected process view.
     pub fn task_uprobe_link_losses(&self) -> u64 {
         self.task_uprobe_link_losses
     }
-
     /// The one live-heading policy: every ordinary heading names the providers
     /// this capture accepted over its lifetime, never the currently active
     /// topology. A target that exited keeps its provider in the heading, so
@@ -251,7 +237,6 @@ impl CaptureFacts {
         }
     }
 }
-
 /// How the classic session attached its static probes (DR-CLASSIC-PID0),
 /// as the native inventory lane's `observation.attach` spells it.
 /// Profile and metrics lanes (`evidence.attach_backend`).
@@ -278,7 +263,6 @@ impl Default for AttachBackendEvidence {
         }
     }
 }
-
 /// Object-attribute capture availability: build scope, identical for
 /// every capture of this binary. Stubbed (P0)
 /// builds report `available: false` with the finite `not_enabled`
@@ -296,7 +280,6 @@ impl ObjectCaptureEvidence {
     /// The one P0 unavailability reason: the stub feature compiled
     /// attribute capture out.
     pub const NOT_ENABLED: &'static str = "not_enabled";
-
     /// Structured status for a build flavor: `stubbed` names the probed
     /// byte state, true when the embedded object's attribute capture is stubbed.
     pub const fn for_build(stubbed: bool) -> Self {
@@ -332,7 +315,6 @@ impl InterfaceSelection {
             };
         }
     }
-
     /// Every selection fact that bounds what was observed: nothing
     /// truncated, every provider covered, every standard export resolved,
     /// and no successful selection of a table the inventory does not hold.
@@ -355,7 +337,47 @@ impl InterfaceSelection {
                     && tuple.authority == SelectionAuthority::None)
             })
     }
-
+    /// `observation_complete` with the proven module-only carve: in
+    /// module-only mode an unresolved standard export forgives exactly
+    /// when its module record is pure-prearm (`sources == ["prearm"]`)
+    /// and carries no filed unproven-coverage gap — no scan ran to
+    /// resolve it, the same shape as the uncorroborated carve. Every
+    /// other selection fact still gates.
+    pub(super) fn observation_complete_for(&self, discovery: &DiscoveryEvidence) -> bool {
+        if self.observation_complete() {
+            return true;
+        }
+        if discovery.discovery_mode.as_deref() != Some("module-only") {
+            return false;
+        }
+        let proven_pure_prearm = |index: u32| {
+            discovery.modules.get(index as usize).is_some_and(|record| {
+                record.sources == ["prearm"]
+                    && !discovery.modules_skipped.iter().any(|skip| {
+                        skip.name == record.path
+                        && skip.reason
+                            == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
+                    })
+            })
+        };
+        !self.selection_truncated
+            && self
+                .providers
+                .iter()
+                .all(|provider| matches!(provider.coverage, "observed" | "absent_covered"))
+            && self.standard_exports.iter().all(|export| {
+                matches!(
+                    export.status,
+                    "present" | "legacy_absent" | "required_absent"
+                ) || proven_pure_prearm(export.module)
+            })
+            && self.tuples.iter().all(|tuple| {
+                !(tuple.rv == 0
+                    && tuple.result.is_some()
+                    && tuple.inventory_matches.is_empty()
+                    && tuple.authority == SelectionAuthority::None)
+            })
+    }
     /// A selection-only table was counted without inventory authority: its
     /// counts are exact, its semantic attribution is withheld.
     pub(super) fn has_count_only_authority(&self) -> bool {
@@ -405,7 +427,6 @@ pub struct SelectionTuple {
     pub authority: SelectionAuthority,
     pub count: u64,
 }
-
 /// The finite class of a returned interface flags word: `zero`,
 /// `fork_safe` (exactly `CKF_INTERFACE_FORK_SAFE`), or `other`. The kernel
 /// already reduces live results to this domain; the class is applied again
@@ -417,7 +438,6 @@ pub fn selection_result_flags_class(flags: u64) -> &'static str {
         _ => "other",
     }
 }
-
 pub(super) fn serialize_selection_result<S: serde::Serializer>(
     result: &Option<SelectionRequest>,
     serializer: S,
@@ -437,7 +457,6 @@ pub(super) fn serialize_selection_result<S: serde::Serializer>(
         })
         .serialize(serializer)
 }
-
 /// What discovery learned, carried into evidence (spec §4.8). Flattened into
 /// `evidence`, so a consumer reads `evidence.authority`, `evidence.discovery[]`
 /// and the counters as siblings of every other evidence field.
@@ -541,7 +560,6 @@ pub struct DiscoveryEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deep_scan_selection: Option<DeepScanSelection>,
 }
-
 /// Deep-scan selection counts over the cap: what the initial pass
 /// examined and what it left to same-shape sharing. All four are
 /// counts from the already-observed sweep, never new reads.
@@ -556,7 +574,6 @@ pub struct DeepScanSelection {
     /// Configured deep-scan cap (`--max-scan-pids`, default 1024).
     pub scan_cap: u64,
 }
-
 /// 6.14 Option A exit-time split of the novel unmatched-exit
 /// subpopulation: leaders for which the kernel recorded a localized
 /// mapping of a watched provider file at some point while watched
@@ -569,7 +586,6 @@ pub struct GapExitMappings {
     pub mapped: u64,
     pub unknown: u64,
 }
-
 /// One `--exclude-module` hit for the report: the file's target-view path,
 /// its fstat identity, and how many in-scope processes mapped it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -579,7 +595,6 @@ pub struct ExcludedOut {
     pub ino: u64,
     pub processes: usize,
 }
-
 /// Aggregate per-(pid, file) exclusion records into per-file report rows
 /// plus the inputs that matched nothing. Files group by (device, inode);
 /// processes counts distinct pids; rows sort by path for stable output.
@@ -621,7 +636,6 @@ pub(crate) fn aggregate_excluded(
         .collect();
     (excluded, unmatched)
 }
-
 /// Match `--forwarding-module` inputs against mapped modules at evidence
 /// assembly. Each module is `(id, path, dev, ino)` with `dev` as
 /// `(major, minor)`; `dev` is carried for shape stability and never
@@ -641,7 +655,6 @@ pub(crate) fn match_forwarding_inputs<Id: Copy + Ord>(
     match_forwarding_inputs_counted(declared, modules, || false)
         .expect("a never-abort scan always completes")
 }
-
 /// [`match_forwarding_inputs`] with pacing for fold planning: every
 /// declaration costs one unit, every filesystem stat one I/O unit
 /// and every module comparison one scan unit through `unit`, and a
@@ -725,7 +738,6 @@ pub(crate) fn match_forwarding_inputs_counted<Id: Copy + Ord>(
     ordered.dedup();
     Some((ordered, unmatched))
 }
-
 /// Match `--module` inputs against discovered modules at evidence
 /// assembly, mirroring the scan-time narrowing: a verbatim target-view
 /// path match counts even when the observer cannot open the input (the
@@ -766,7 +778,6 @@ pub(crate) fn match_module_inputs<Id>(
     }
     unmatched
 }
-
 impl Default for DiscoveryEvidence {
     fn default() -> Self {
         Self {
@@ -807,7 +818,6 @@ pub struct ManifestReplacement {
     pub ino: u64,
     pub sha256: String,
 }
-
 /// One object this capture pinned. `path` is the pathname the source that found
 /// it saw: for anything the memory scan found that is a path in the **target's**
 /// mount namespace, which the observer may be unable to open and which may name
@@ -831,7 +841,6 @@ pub struct ObjectSummary {
     /// Exact canonical ownership: `scan`, `manifest`, or both.
     pub sources: Vec<&'static str>,
 }
-
 /// Pre-arm watch state for one `--prearm-module` object (packet 6.13, merged
 /// D1 contract R2-D1-4). Finite vocabulary, serialized snake_case; stdout and
 /// docs say "armed (not yet mapped)" once armed, never "watched/observed"
@@ -853,7 +862,6 @@ pub enum PrearmWatchState {
     /// The watch ended; `until_ns`/`ended_by` say when and why.
     Ended,
 }
-
 /// Why a pre-arm watch ended (R2-D1-7). Set only when the end actually
 /// happened — never a static policy datum — and set exactly once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -874,7 +882,6 @@ pub enum PrearmWatchEnd {
     /// Scope membership went uncertain; same truncation as health loss.
     ScopeUncertain,
 }
-
 /// The uncertainty bracket of a retained-object change (R2-D1-8,
 /// `pinned_object_changed` in prose): the change landed after `last_ok_ns`
 /// and at or before `detected_ns`. A bracket, never a point instant, from
@@ -885,7 +892,6 @@ pub struct PrearmObjectChange {
     pub detected_ns: u64,
     pub previous_ino: u64,
 }
-
 /// The pre-arm watch interval on one discovery module record (R2-D1-4/5/7/8).
 /// Discovery emits only this; `attached_at_ns`/`unobserved_windows` merge
 /// later from real attach stamps at evidence assembly.
@@ -904,7 +910,6 @@ pub struct PrearmWatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed: Option<PrearmObjectChange>,
 }
-
 /// Why one interval went unobserved (R2-D1-5). Finite; every window carries
 /// conservative outer bounds, never a missed-call estimate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -928,7 +933,6 @@ pub enum UnobservedReason {
     /// down; the window itself never estimates missed calls.
     CoverageRetired,
 }
-
 /// One explicitly unobserved interval on a discovery module record. Key
 /// presence never proves exactness; only an explicitly empty list with an
 /// R2-D1-6 proof behind it reads as exact.
@@ -1112,7 +1116,6 @@ pub struct RingAccountingEvidence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub events: Option<RingAccountEvidence>,
 }
-
 impl RingAccountingEvidence {
     /// No ring has counters: the unknown account, for modes that drain
     /// no ring.
@@ -1159,7 +1162,6 @@ pub struct ExitRescanEvidence {
     pub list: Vec<ExitRescanEntry>,
     pub list_dropped: u64,
 }
-
 impl Default for ExitRescanEvidence {
     fn default() -> Self {
         Self {
@@ -1204,7 +1206,6 @@ pub(crate) const EXIT_RESCAN_EXECUTABLE_NOT_RETAINED: &str = "not_retained";
 /// `executable_unknown`: every sample of `/proc/<pid>/exe` while the
 /// group was live failed or lost its generation.
 pub(crate) const EXIT_RESCAN_EXECUTABLE_UNREADABLE: &str = "unreadable";
-
 /// The public reason of an exit-rescan record.
 pub(crate) const EXIT_RESCAN_PUBLIC_REASON: &str = "process exited during its memory re-scan";
 /// The public reason of a held process never proven exited by capture
@@ -1269,7 +1270,6 @@ pub(super) fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
         escape_controls(&executable)
     )
 }
-
 pub(super) const DISCOVERY_SUBJECT: &str = "discovery subject";
 /// Run-tree scope gaps file under this subject with finite reasons
 /// (schema v3): the survivor count rides in

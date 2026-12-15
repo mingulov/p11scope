@@ -862,7 +862,7 @@ empty list asserts only the pre-attach span; a later loss still discloses on
 
 ## Module-only discovery mode
 
-`--module-only <provider.so>` (profile/trace) pins exactly the listed
+`--module-only <provider.so>` (profile/trace/run) pins exactly the listed
 provider files and runs no automatic process scanning. The evidence
 carries the additive sibling key `discovery_mode: "module-only"` beside
 `scan_ms` (which reads `0`); the key is absent for ordinary scanning

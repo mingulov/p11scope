@@ -133,7 +133,7 @@ mod learn;
 mod loader;
 
 mod loader_arm;
-mod module_only;
+pub(crate) mod module_only;
 mod owned_watch;
 mod pressure;
 mod records;

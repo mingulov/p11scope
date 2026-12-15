@@ -12,7 +12,6 @@ use std::os::fd::{AsFd as _, BorrowedFd};
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
 static ACTUAL_SIGNAL_TEST: Mutex<()> = Mutex::new(());
 
 /// Class guard: whoever installs stop handlers (or dances
@@ -10555,6 +10554,7 @@ fn run_args(pause: cli::PausePolicy, command: &[&str]) -> RunArgs {
         exclude_modules: vec![],
         manifests: Vec::new(),
         prearm_modules: Vec::new(),
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: crate::discovery::hooks::HookRegistry::builtin(),
         metrics: false,

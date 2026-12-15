@@ -12,6 +12,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[cfg(test)]
 pub(crate) use crate::cli_validation::manifest_attested_paths;
 pub use crate::cli_validation::{
     validate_excludes, validate_forwarding, validate_manifest_excludes,
@@ -233,6 +234,9 @@ pub struct RunArgs {
     pub manifests: Vec<PathBuf>,
     /// `--prearm-module` inputs (packet 6.13); see `CaptureArgs`.
     pub prearm_modules: Vec<PathBuf>,
+    /// `--module-only` inputs; see `CaptureArgs`. The listed files pin
+    /// before the child is released; no mapping scan runs.
+    pub module_only: Vec<PathBuf>,
     /// `--forwarding-module` inputs; see `CaptureArgs`.
     pub forwarding_modules: Vec<PathBuf>,
     pub hooks: HookRegistry,
@@ -806,6 +810,7 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M, 4M with --mode metrics, which writes no per-call records; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
+--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files before the command runs and runs no mapping scan; the command is released only after those files attach. Unlisted providers are not observed.
 --forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
@@ -2451,10 +2456,15 @@ fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<RunArgs, CliErr
             "run requires a command: `p11scope run [options] -- CMD [ARGS...]`",
         ));
     }
-    if !common.module_only.is_empty() {
-        return Err(usage_err(
-            "--module-only is not supported on run (it is a profile/trace option)",
-        ));
+    if let Some(message) = crate::cli_validation::validate_module_only_capture(
+        &common.module_only,
+        &common.modules,
+        &common.prearm_modules,
+        &common.manifests,
+        common.max_scan_pids,
+        common.track_short_lived,
+    ) {
+        return Err(usage_err(message));
     }
     let kind = if trace { Kind::Trace } else { Kind::Profile };
     if kind == Kind::Profile && common.max_events.is_some() {
@@ -2476,6 +2486,7 @@ fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<RunArgs, CliErr
         exclude_modules: common.exclude_modules,
         manifests: common.manifests,
         prearm_modules: common.prearm_modules,
+        module_only: common.module_only,
         forwarding_modules: common.forwarding_modules,
         hooks: common.hooks,
         metrics,

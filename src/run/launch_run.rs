@@ -772,7 +772,7 @@ pub(super) fn run_owned_inner_with_host(
         exclude_modules: args.exclude_modules.clone(),
         manifests: args.manifests.clone(),
         prearm_modules: args.prearm_modules.clone(),
-        module_only: vec![],
+        module_only: args.module_only.clone(),
         forwarding_modules: args.forwarding_modules.clone(),
         hooks: args.hooks.clone(),
         scope: ScopeArg::Pid(pid),

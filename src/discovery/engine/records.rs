@@ -2706,9 +2706,13 @@ impl Engine {
             self.pending_loader_arm_scans.clear();
             self.held_records.clear();
             self.publish_batch_tail(false)?;
+            // Required-complete by definition: module-only owes no
+            // discovery work for any record (the pins attached before
+            // release), so an owned run's pause gate confirms on the
+            // armed pins instead of waiting for a scan that never runs.
             return Ok(DiscoveryBatchOutcome {
                 changed: false,
-                required_complete: false,
+                required_complete: true,
             });
         }
         let fallback_due: BTreeSet<_> = self.pending_loader_scans.keys().copied().collect();
@@ -3061,7 +3065,6 @@ pub(super) struct LoaderPlanCache {
     pub(super) counter_hint: bool,
     pub(super) plan: plan::AttachPlan,
 }
-
 pub(super) fn candidate_publication_disposition(
     retired: bool,
     publication: &Result<()>,
@@ -3118,7 +3121,6 @@ pub(super) struct CollectedFacts {
     /// index leases until their Reclaim step drains them.
     pub(super) live_storage: Vec<ResourceLease>,
 }
-
 impl CollectedFacts {
     pub(super) fn new() -> Self {
         Self {
@@ -3367,7 +3369,6 @@ pub(super) fn weakest_corroboration(left: Corroboration, right: Corroboration) -
         right
     }
 }
-
 pub(super) fn corroboration_corroborates(outcome: Corroboration) -> bool {
     matches!(outcome, Corroboration::Agreed | Corroboration::Conflict)
 }

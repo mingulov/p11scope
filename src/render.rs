@@ -19,13 +19,11 @@ use p11scope_manifest::manifest::{SelectionAuthority, SelectionRequest};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
-
 mod causes;
 mod discovery;
 mod json;
 mod live;
 mod verdict;
-
 pub(crate) use self::causes::*;
 pub use self::discovery::*;
 pub use self::json::*;
@@ -442,7 +440,6 @@ fn physical_gap_category_requires_exact_internal_subject_and_description() {
         }
     }
 }
-
 /// Run-tree gaps project under their own subject with their finite
 /// reason intact; anything else under the subject fails closed to the
 /// generic discovery skip instead of breaking the closed vocabulary.
@@ -563,7 +560,6 @@ fn pause_release_unproven_gap_histogram_names_the_row_with_its_count() {
         "{fragments:?}"
     );
 }
-
 /// Counting-coverage retirements project under their own subject with
 /// their finite reason intact; anything else under the subject fails
 /// closed to the generic discovery skip instead of breaking the closed
@@ -625,7 +621,6 @@ fn never_stop_gaps_project_to_finite_reasons_without_paths() {
         assert!(!json.contains("os error"), "{json}");
     }
 }
-
 /// Every `reason` enum the published v3 schema allows for a capture's
 /// `evidence.skipped` entries.
 #[cfg(test)]
@@ -661,7 +656,6 @@ fn schema_skip_reason_enums() -> Vec<Vec<String>> {
     walk(&schema, &mut out);
     out
 }
-
 /// The exit-rescan record projects to a reason every schema skip-reason
 /// enum names (contract pin for the new finite reason).
 #[cfg(test)]
@@ -682,7 +676,6 @@ fn exit_rescan_reason_is_a_schema_reason() {
         assert!(allowed.contains(&projected.reason), "{allowed:?}");
     }
 }
-
 /// A held process never proven exited by capture end projects to its
 /// own named schema reason (it still keeps the memory latch); a near
 /// miss of the engine reason stays generic.
@@ -713,7 +706,6 @@ fn exit_rescan_unproven_reason_is_a_named_schema_reason() {
     });
     assert_ne!(other_subject.reason, EXIT_RESCAN_UNPROVEN_PUBLIC_REASON);
 }
-
 /// Dropped inventory passes project to a reason the published schema
 /// and the release evidence checker accept (`discovery unavailable`),
 /// decided by the subject before any reason-text match, so an error
@@ -754,7 +746,6 @@ fn dropped_pass_gaps_project_to_a_schema_reason() {
         assert!(!json.contains("object"), "{json}");
     }
 }
-
 /// The metrics short-lived scope row projects to a reason the
 /// published schema accepts: producer, machine schema and release
 /// checker must agree on the finite row, so a reason the schema omits
@@ -778,7 +769,6 @@ fn metrics_scope_row_projects_to_a_schema_reason() {
         );
     }
 }
-
 impl Evidence {
     /// COMPLETE only when nothing was lost: every planned probe attached,
     /// nothing was skipped, no aliasing ambiguity, no call left in flight,
@@ -800,7 +790,6 @@ impl Evidence {
     pub fn verdict(&mut self) {
         self.verdict_with_selection(true);
     }
-
     pub(crate) fn verdict_with_selection(&mut self, include_selection: bool) {
         let classes = self.gap_classes(include_selection);
         let clean = classes.observation.causes.is_empty()
@@ -819,7 +808,6 @@ impl Evidence {
             };
         self.gap_classes = classes;
     }
-
     /// Every verdict gate, each in exactly one class (review answer (a)).
     /// `completeness` is `COMPLETE` only when all three cause lists are
     /// empty, so the gate stays exactly as strict as the single conjunction
@@ -829,6 +817,34 @@ impl Evidence {
     ///
     /// Classes are sticky exactly like their counters: the pipeline never
     /// resets one, so a later clean tick cannot subtract a loss.
+    /// Loader completeness with the proven module-only carve: when
+    /// every pure-prearm module is proven (no filed unproven-coverage
+    /// gap), loader hits gate nothing — listed files attached before
+    /// any hit could call them, and unlisted loads are outside the
+    /// mode by operator choice. Otherwise the ordinary rule applies.
+    fn loader_discovery_complete(&self) -> bool {
+        if self.loader_discovery.complete() {
+            return true;
+        }
+        if self.discovery.discovery_mode.as_deref() != Some("module-only") {
+            return false;
+        }
+        let mut proven_pure_prearm = false;
+        for module in &self.discovery.modules {
+            if module.sources != ["prearm"] {
+                continue;
+            }
+            if self.discovery.modules_skipped.iter().any(|skip| {
+                skip.name == module.path
+                    && skip.reason
+                        == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
+            }) {
+                return false;
+            }
+            proven_pure_prearm = true;
+        }
+        proven_pure_prearm
+    }
     pub(crate) fn gap_classes(&self, include_selection: bool) -> GapClasses {
         fn cause(causes: &mut Vec<&'static str>, name: &'static str, hit: bool) {
             if hit {
@@ -935,7 +951,7 @@ impl Evidence {
         );
         cause(o, "pause_partial", self.pause_partial > 0);
         cause(o, "pause_unavailable", self.pause_unavailable > 0);
-        cause(o, "loader_discovery", !self.loader_discovery.complete());
+        cause(o, "loader_discovery", !self.loader_discovery_complete());
         cause(
             o,
             "scheduling.terminal_drain_truncated",
@@ -957,11 +973,12 @@ impl Evidence {
             cause(
                 o,
                 "interface_selection",
-                !self.interface_selection.observation_complete(),
+                !self
+                    .interface_selection
+                    .observation_complete_for(&self.discovery),
             );
             cause(o, "multi_rebuild_gaps", self.multi_rebuild_gaps > 0);
         }
-
         let mut attribution = Vec::new();
         let a = &mut attribution;
         cause(
@@ -995,7 +1012,6 @@ impl Evidence {
                 self.interface_selection.has_count_only_authority(),
             );
         }
-
         let mut semantics = Vec::new();
         let s = &mut semantics;
         cause(
@@ -1046,7 +1062,6 @@ impl Evidence {
             "shape_decode_total_failures",
             self.shape_decode_total_failures > 0,
         );
-
         let semantics_status = if !semantics.is_empty() {
             "degraded"
         } else if self.slots == 0 || self.semantic_unverified_slots >= self.slots {
@@ -1084,7 +1099,6 @@ impl Evidence {
             stdout_data_sink: self.stdout_data_sink,
         }
     }
-
     /// Terminal settlement after the last accounting has landed (F-4):
     /// recompute from every final counter, then seal. Callers run it after
     /// the final scheduling snapshot, never before.
@@ -1092,7 +1106,6 @@ impl Evidence {
         self.verdict_with_selection(include_selection);
         self.mark_terminal_drain_unproven();
     }
-
     /// Records the terminal stop gate's outcome and derives the
     /// `drain_proven` latch from it — the latch's only setter. Run before
     /// the terminal seal: a post-Q flag or an unproven Q leaves the latch
@@ -1139,7 +1152,6 @@ pub(crate) mod tests {
         out.semantic_authorized = false;
         out
     }
-
     fn report(name: &str, calls: u64, in_flight: u64, aliased: bool) -> SlotReport {
         SlotReport {
             file_offset: 0,
@@ -1224,7 +1236,6 @@ pub(crate) mod tests {
         assert!(
             json(&[row.clone()], &evidence(), &capture)["functions"][0]["latency_ns"].is_null()
         );
-
         row.mode = CounterMode::Timestamps;
         row.total_ns = 0;
         row.max_ns = 0;
@@ -1235,7 +1246,6 @@ pub(crate) mod tests {
                 "total": 0, "max": 0,
             })
         );
-
         row.mode = CounterMode::Latency;
         row.buckets = [0; LATENCY_BUCKETS];
         row.buckets[0] = 25;
@@ -1462,7 +1472,6 @@ pub(crate) mod tests {
         assert_eq!(changed.counter_collection().unwrap()["status"], "fresh");
         assert_eq!(changed.counter_collection().unwrap()["discontinuity"], true);
     }
-
     fn ok_surface() -> crate::plan::SurfaceSummary {
         crate::plan::SurfaceSummary {
             source: "legacy_function_list".into(),
@@ -1471,7 +1480,6 @@ pub(crate) mod tests {
             functions: 68,
         }
     }
-
     pub(crate) fn evidence() -> Evidence {
         Evidence {
             table_entries: 68,
@@ -1586,7 +1594,6 @@ pub(crate) mod tests {
             completeness: "UNKNOWN",
         }
     }
-
     fn selection_tuple(rv: u64, result: bool, authority: SelectionAuthority) -> SelectionTuple {
         let request = SelectionRequest {
             name: p11scope_manifest::manifest::SelectionNameClass::ExactStandard,
@@ -1604,7 +1611,6 @@ pub(crate) mod tests {
             count: 1,
         }
     }
-
     fn exit_rescan_evidence(processes: u32, dropped: u64) -> ExitRescanEvidence {
         let list: Vec<ExitRescanEntry> = (0..processes)
             .map(|index| ExitRescanEntry {
@@ -1623,7 +1629,6 @@ pub(crate) mod tests {
             list_dropped: dropped,
         }
     }
-
     fn with_exit_rescans(rescans: ExitRescanEvidence) -> Evidence {
         let mut ev = evidence();
         ev.skipped = vec![capture_skipped_out(&Skipped {
@@ -1816,7 +1821,6 @@ pub(crate) mod tests {
             &state_fixture(),
             &capture_fixture(),
         );
-
         assert_eq!(profile["schema"], "p11scope/observed-profile/v3");
         assert_eq!(
             profile["evidence"]["interface_selection"],
@@ -1840,7 +1844,6 @@ pub(crate) mod tests {
         assert_eq!(profile["evidence"]["multi_rebuild_gaps"], 0);
         // Disarmed: the split key is absent, never null.
         assert!(profile["evidence"].get("gap_exe_hints").is_none());
-
         let metrics = json(&reports_fixture(), &ev, &capture_fixture());
         assert_eq!(metrics["schema"], "p11scope/observed-profile/v3-metrics");
         assert_eq!(
@@ -1902,7 +1905,6 @@ pub(crate) mod tests {
             profile["evidence"]["gap_exe_hints"]
         );
     }
-
     // 614b P2#5: the shares-unchanged twin over a nonzero observed
     // call/attribution surface. Both sides observe the same calls
     // through the semantic state machine and render the same slot
@@ -1912,7 +1914,6 @@ pub(crate) mod tests {
     #[test]
     fn profile_v3_gap_exe_hints_do_not_move_call_or_attribution_surfaces() {
         use p11scope_ebpf_common::shape;
-
         let observed_state = || {
             let mut state =
                 crate::semantics::State::with_policy(&init_plan(), CapturePolicy::Allowlisted);
@@ -1946,7 +1947,6 @@ pub(crate) mod tests {
             no_static_link_within_scope: 0,
             unknown: 1,
         });
-
         let plain = profile_json(
             &reports(),
             VersionedEvidence::wrap(&plain_ev),
@@ -1959,7 +1959,6 @@ pub(crate) mod tests {
             &observed_state(),
             &capture_fixture(),
         );
-
         // Both controls really carry calls and attribution, and only
         // the armed side carries a nonzero hint split.
         let total_calls: u64 = plain["functions"]
@@ -1975,7 +1974,6 @@ pub(crate) mod tests {
         assert!(plain["evidence"].get("gap_exe_hints").is_none());
         assert_eq!(armed["evidence"]["gap_exe_hints"]["links_provider"], 1);
         assert_eq!(armed["evidence"]["gap_exe_hints"]["unknown"], 1);
-
         // Call/attribution surfaces match exactly, field by field.
         for surface in ["functions", "mechanisms", "sessions", "logins", "cgroups"] {
             assert_eq!(armed[surface], plain[surface], "{surface} must not move");
@@ -1992,7 +1990,6 @@ pub(crate) mod tests {
             armed["evidence"]["pid_descendant_gaps"],
             plain["evidence"]["pid_descendant_gaps"]
         );
-
         // With the hint split removed, the whole documents are equal:
         // the hint evidence is the only difference anywhere.
         armed["evidence"]
@@ -2039,7 +2036,6 @@ pub(crate) mod tests {
         );
         assert!(profile["evidence"].get("gap_exit_mappings").is_none());
     }
-
     // The trace lane renders through the shared `versioned_evidence`
     // hoist, so an armed `Evidence` publishes the split key in a
     // trace terminal record too; 7.10b arms trace captures, so real
@@ -2065,14 +2061,12 @@ pub(crate) mod tests {
             "unarmed evidence omits the key in trace too"
         );
     }
-
     // The exit-mapping split is informational, never a call, share,
     // verdict, or completeness input: armed and plain renders of one
     // observed surface differ only in the split key itself.
     #[test]
     fn profile_v3_gap_exit_mappings_do_not_move_call_or_attribution_surfaces() {
         use p11scope_ebpf_common::shape;
-
         let observed_state = || {
             let mut state =
                 crate::semantics::State::with_policy(&init_plan(), CapturePolicy::Allowlisted);
@@ -2104,7 +2098,6 @@ pub(crate) mod tests {
             mapped: 1,
             unknown: 1,
         });
-
         let plain = profile_json(
             &reports(),
             VersionedEvidence::wrap(&plain_ev),
@@ -2117,7 +2110,6 @@ pub(crate) mod tests {
             &observed_state(),
             &capture_fixture(),
         );
-
         let total_calls: u64 = plain["functions"]
             .as_array()
             .unwrap()
@@ -2128,7 +2120,6 @@ pub(crate) mod tests {
         assert!(plain["evidence"].get("gap_exit_mappings").is_none());
         assert_eq!(armed["evidence"]["gap_exit_mappings"]["mapped"], 1);
         assert_eq!(armed["evidence"]["gap_exit_mappings"]["unknown"], 1);
-
         for surface in ["functions", "mechanisms", "sessions", "logins", "cgroups"] {
             assert_eq!(armed[surface], plain[surface], "{surface} must not move");
         }
@@ -2144,14 +2135,12 @@ pub(crate) mod tests {
             armed["evidence"]["pid_descendant_gaps"],
             plain["evidence"]["pid_descendant_gaps"]
         );
-
         armed["evidence"]
             .as_object_mut()
             .unwrap()
             .remove("gap_exit_mappings");
         assert_eq!(armed, plain);
     }
-
     // 7.10b: the metrics lane carries both armed gap splits in its
     // evidence object, with the same closed shapes the profile lane
     // publishes.
@@ -2189,7 +2178,6 @@ pub(crate) mod tests {
         assert!(plain["evidence"].get("gap_exe_hints").is_none());
         assert!(plain["evidence"].get("gap_exit_mappings").is_none());
     }
-
     // 7.10b: the profile lane carries the armed target-exec split
     // with the same STATIC HINT shape as the gap split.
     #[test]
@@ -2231,7 +2219,6 @@ pub(crate) mod tests {
         );
         assert!(plain["evidence"].get("target_exec_hints").is_none());
     }
-
     // 7.10b: the metrics lane carries the armed target-exec split,
     // with the same closed shape as the profile lane.
     #[test]
@@ -2258,7 +2245,6 @@ pub(crate) mod tests {
         let plain = json(&reports_fixture(), &evidence(), &capture_fixture());
         assert!(plain["evidence"].get("target_exec_hints").is_none());
     }
-
     // 7.10b: the trace lane renders through the shared
     // `versioned_evidence` hoist, so an armed `Evidence` publishes
     // the target key in a trace terminal record too.
@@ -2292,7 +2278,6 @@ pub(crate) mod tests {
             "unarmed evidence omits the key in trace too"
         );
     }
-
     // 7.10b twin: arming the gap splits in metrics never moves the
     // call or layer surfaces. The armed side must carry the keys
     // first (otherwise this passes by missing the feature), then
@@ -2349,14 +2334,12 @@ pub(crate) mod tests {
             .remove("gap_exit_mappings");
         assert_eq!(armed, plain);
     }
-
     // 7.10b twin: arming the target-exec split in profile never moves
     // the call or attribution surfaces. The armed side must carry the
     // key first, then every other surface must match exactly.
     #[test]
     fn profile_target_exec_hints_do_not_move_call_or_attribution_surfaces() {
         use p11scope_ebpf_common::shape;
-
         let observed_state = || {
             let mut state =
                 crate::semantics::State::with_policy(&init_plan(), CapturePolicy::Allowlisted);
@@ -2417,7 +2400,6 @@ pub(crate) mod tests {
             .remove("target_exec_hints");
         assert_eq!(armed, plain);
     }
-
     // B17 W2 RED: the v3 profile lane renders the ruled per-identity
     // disclosure key with the exact closed shape, without moving the
     // verdict: the disclosure is informational, never a PARTIAL cause.
@@ -2426,7 +2408,6 @@ pub(crate) mod tests {
     #[test]
     fn profile_v3_reload_disclosure_renders_exact_shape_and_holds_complete() {
         use crate::semantic_capture::ReloadNotExcludedIdentity;
-
         let mut ev = evidence();
         ev.drain_proven = true;
         ev.instance_reload_not_excluded = Some(InstanceReloadNotExcluded {
@@ -2463,7 +2444,6 @@ pub(crate) mod tests {
                 .is_none()
         );
     }
-
     // Settled transient pin omissions publish as notes with their proof
     // (identity, window, loss counts at both ends) without moving the
     // verdict in either lane; the key is absent when none settled.
@@ -2542,7 +2522,6 @@ pub(crate) mod tests {
             "absent when none settled"
         );
     }
-
     // B17 W2 control twin: without a producer the key is absent, never
     // zero or null.
     #[test]
@@ -2682,7 +2661,6 @@ pub(crate) mod tests {
             SelectionNameClass as Name, SelectionVersionClass as Version,
         };
         use std::collections::BTreeSet;
-
         let names = [
             Name::Null,
             Name::ExactStandard,
@@ -2790,7 +2768,6 @@ pub(crate) mod tests {
                 count: u64::MAX,
             },
         ]);
-
         let profile = profile_json(
             &reports_fixture(),
             VersionedEvidence::wrap(&ev),
@@ -2946,7 +2923,6 @@ pub(crate) mod tests {
         baseline.verdict_with_selection(false);
         let expected = baseline.completeness;
         let expected_json = json(&reports_fixture(), &baseline, &capture_fixture());
-
         baseline.interface_selection.selection_truncated = true;
         baseline
             .interface_selection
@@ -2967,7 +2943,6 @@ pub(crate) mod tests {
                 .get("interface_selection")
                 .is_none()
         );
-
         baseline.verdict_with_selection(true);
         assert_eq!(baseline.completeness, "PARTIAL");
     }
@@ -2991,7 +2966,6 @@ pub(crate) mod tests {
             "{:?}",
             quiet.gap_classes.observation.causes
         );
-
         let mut gapped = evidence();
         gapped.pid_descendant_gaps = 2;
         gapped.pid_descendant_gaps_admitted = 1;
@@ -3040,7 +3014,6 @@ pub(crate) mod tests {
             "the named row is not a skipped function: {line}"
         );
     }
-
     fn discovered_fixture() -> DiscoveredModule {
         let sha = "11".repeat(32);
         DiscoveredModule {
@@ -3245,7 +3218,6 @@ pub(crate) mod tests {
         assert!(base.get("interface_selection").is_none());
         assert!(base.get("attach_mechanisms").is_none());
     }
-
     fn reports_fixture() -> Vec<SlotReport> {
         let mut r = report("C_Sign", 1, 0, false);
         r.module = Some(crate::plan::ModuleId(0));
@@ -3264,9 +3236,7 @@ pub(crate) mod tests {
         c.path = "/opt/c.so".into();
         let mut report = report("C_Sign", 1, 0, false);
         report.module = Some(crate::plan::ModuleId(1));
-
         let out = functions_out(&[report], &[b, c], &std::collections::BTreeSet::new());
-
         assert_eq!(out[0].module.as_ref().unwrap().ino, 22);
     }
 
@@ -3393,7 +3363,6 @@ pub(crate) mod tests {
             "idle row must omit the claim: {}",
             profile["functions"][0]
         );
-
         let mut zeroed = report("C_Initialize", 0, 0, false);
         zeroed.rv_counts.insert(pkcs11_types::CkRv::OK.0, 0);
         let metrics = json(std::slice::from_ref(&zeroed), &ev, &capture_fixture());
@@ -3402,7 +3371,6 @@ pub(crate) mod tests {
             "zero-count RVs assert nothing observed: {}",
             metrics["functions"][0]
         );
-
         let lost = report("C_Initialize", 3, 0, false);
         let metrics = json(std::slice::from_ref(&lost), &ev, &capture_fixture());
         assert!(
@@ -3558,11 +3526,9 @@ pub(crate) mod tests {
             .count();
         assert_eq!(unmarked, 1, "only the in-flight row lacks a marker:\n{out}");
     }
-
     fn state_fixture() -> crate::semantics::State {
         crate::semantics::State::with_policy(&empty_plan(), CapturePolicy::Allowlisted)
     }
-
     fn capture_fixture() -> CaptureMeta<'static> {
         CaptureMeta {
             started: "t0",
@@ -3584,7 +3550,6 @@ pub(crate) mod tests {
     #[test]
     fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_metrics() {
         use crate::discovery::scan::Skipped;
-
         let skips = [
             Skipped {
                 subject: "/private/SUBJECT_PATH_SENTINEL".into(),
@@ -3615,7 +3580,6 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.skipped = skips.iter().map(capture_skipped_out).collect();
         ev.verdict();
-
         let profile = profile_json(
             &reports_fixture(),
             VersionedEvidence::wrap(&ev),
@@ -3637,7 +3601,6 @@ pub(crate) mod tests {
                 "physical identity is ambiguous; the collision group was not attached",
             ),
         ];
-
         for document in [profile, metrics] {
             let records = document["evidence"]["skipped"].as_array().unwrap();
             let actual: Vec<(&str, &str)> = records
@@ -3883,7 +3846,6 @@ pub(crate) mod tests {
         assert_eq!(ev.completeness, "COMPLETE");
         ev.mark_terminal_drain_unproven();
         assert_eq!(ev.verdict_detail, "clean_but_unproven");
-
         let mut ev = evidence();
         ev.skipped = vec![SkippedOut {
             name: "C_Sign".into(),
@@ -3898,7 +3860,6 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.semantic_unverified_slots = 1;
         ev.verdict();
-
         assert_eq!(ev.completeness, "PARTIAL");
         let output = live(
             &reports_fixture(),
@@ -3927,7 +3888,6 @@ pub(crate) mod tests {
         use crate::discovery::scan::{ScannedEntry, ScannedInterface, ScannedModule, ScannedTable};
         use crate::process::{MountNamespaceId, ProcessViewId};
         use p11scope_manifest::maps::{Device, ObjectKey};
-
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: 42,
@@ -4001,7 +3961,6 @@ pub(crate) mod tests {
                 }],
             },
         }]);
-
         assert_eq!(plan.slots.len(), 3);
         let names_of = |offset: u64| {
             plan.slots
@@ -4014,7 +3973,6 @@ pub(crate) mod tests {
         assert_eq!(names_of(0x10), ["unknown"]);
         assert_eq!(names_of(0x18), ["unknown"]);
         assert_eq!(names_of(0x20), ["C_Encrypt"]);
-
         let tables = &plan.modules[0].tables;
         assert_eq!(tables.len(), 2);
         assert_eq!(tables[0].file_offset, Some(0x100));
@@ -4023,7 +3981,6 @@ pub(crate) mod tests {
         assert_eq!(tables[1].file_offset, Some(0x200));
         assert_eq!(tables[1].entries, 1);
         assert_eq!(tables[1].linkage, "interface");
-
         // The null slot of the unlinked table stays a null fact without
         // claiming which function was null.
         assert!(
@@ -4033,7 +3990,6 @@ pub(crate) mod tests {
             "{:?}",
             plan.skipped
         );
-
         // Provenance reaches rendered evidence as JSON keys, not comments.
         let mut discovered = discovered_fixture();
         discovered.tables = tables.clone();
@@ -4052,7 +4008,6 @@ pub(crate) mod tests {
         use crate::process::{MountNamespaceId, ProcessViewId};
         use p11scope_ebpf_common::{Event, SlotSemantics, bucket_of, capture};
         use p11scope_manifest::maps::{Device, ObjectKey};
-
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: 42,
@@ -4149,7 +4104,6 @@ pub(crate) mod tests {
             .iter()
             .map(|event| tracer.on_event(event, &mut state))
             .collect();
-
         let mut report = report("C_OpenSession", 25, 0, false);
         report.semantic_authorized = false;
         report.module = Some(crate::plan::ModuleId(0));
@@ -4188,7 +4142,6 @@ pub(crate) mod tests {
             report.max_ns,
             events.iter().map(|event| event.duration_ns).max().unwrap()
         );
-
         let mut ev = evidence();
         ev.table_entries = plan.entries_seen;
         ev.slots = plan.slots.len();
@@ -4206,7 +4159,6 @@ pub(crate) mod tests {
         discovered.tables = plan.modules[0].tables.clone();
         discovered.interfaces = plan.modules[0].interfaces;
         ev.verdict();
-
         assert_eq!(
             state.cgroups()[&7].calls,
             report.calls,
@@ -4251,7 +4203,6 @@ pub(crate) mod tests {
             &state,
             &capture_fixture(),
         );
-
         assert_eq!(profile["evidence"]["completeness"], "PARTIAL");
         assert_eq!(
             profile["evidence"]["discovery"][0]["sources"],
@@ -4297,7 +4248,6 @@ pub(crate) mod tests {
         assert_eq!(profile["cgroups"][0]["calls"], 25);
         assert_eq!(profile["cgroups"][0]["errors"], 3);
         assert_eq!(profile["cgroups"][0]["mechanisms"], serde_json::json!([]));
-
         let rendered = format!("{profile}\n{}", lines.join("\n"));
         for value in [
             events[0].session,
@@ -4379,6 +4329,101 @@ pub(crate) mod tests {
         }
     }
 
+    /// Module-only interface carve: an unresolved standard export of a
+    /// proven pure-prearm module does not gate completeness; the same
+    /// export with the unproven-coverage gap filed does.
+    #[test]
+    fn module_only_interface_selection_carve_forgives_only_proven_pure_prearm() {
+        let mut module = discovered_fixture();
+        module.sources = vec!["prearm"];
+        module.tables = vec![];
+        let mut ev = evidence();
+        ev.discovery.modules = vec![module];
+        ev.discovery.discovery_mode = Some("module-only".to_string());
+        ev.interface_selection.standard_exports = vec![StandardExport {
+            module: 0,
+            status: "unresolved",
+        }];
+        ev.verdict();
+        assert_eq!(
+            ev.completeness, "COMPLETE",
+            "proven pure-prearm export forgives"
+        );
+        ev.discovery.modules_skipped.push(SkippedOut {
+            name: "/opt/p11.so".into(),
+            reason: crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON.into(),
+        });
+        ev.verdict();
+        assert_eq!(
+            ev.completeness, "PARTIAL",
+            "the filed gap un-proves the module"
+        );
+        let mut ev = evidence();
+        ev.discovery.modules = vec![discovered_fixture()];
+        ev.discovery.discovery_mode = Some("module-only".to_string());
+        ev.interface_selection.standard_exports = vec![StandardExport {
+            module: 0,
+            status: "unresolved",
+        }];
+        ev.verdict();
+        assert_eq!(
+            ev.completeness, "PARTIAL",
+            "a scan-sourced module never forgives"
+        );
+        let mut ev = evidence();
+        ev.discovery.modules = vec![{
+            let mut module = discovered_fixture();
+            module.sources = vec!["prearm"];
+            module
+        }];
+        ev.interface_selection.standard_exports = vec![StandardExport {
+            module: 0,
+            status: "unresolved",
+        }];
+        ev.verdict();
+        assert_eq!(ev.completeness, "PARTIAL", "no module-only mode, no carve");
+    }
+
+    /// Module-only loader carve: unaccounted loader hits gate nothing
+    /// when every pure-prearm module is proven; the filed unproven
+    /// gap (or no module-only mode) restores the ordinary gate.
+    #[test]
+    fn module_only_loader_carve_forgives_only_proven_pure_prearm() {
+        let mut module = discovered_fixture();
+        module.sources = vec!["prearm"];
+        module.tables = vec![];
+        let mut ev = evidence();
+        ev.discovery.modules = vec![module];
+        ev.discovery.discovery_mode = Some("module-only".to_string());
+        ev.loader_discovery.hits = 5;
+        ev.loader_discovery.initial_set_capture.none = 1;
+        ev.loader_discovery.initial_set_timing.unproven = 1;
+        ev.verdict();
+        assert_eq!(
+            ev.completeness, "COMPLETE",
+            "proven pure-prearm forgives loader hits"
+        );
+        ev.discovery.modules_skipped.push(SkippedOut {
+            name: "/opt/p11.so".into(),
+            reason: crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON.into(),
+        });
+        ev.verdict();
+        assert_eq!(
+            ev.completeness, "PARTIAL",
+            "the filed gap un-proves the module"
+        );
+        let mut ev = evidence();
+        ev.discovery.modules = vec![discovered_fixture()];
+        ev.discovery.discovery_mode = Some("module-only".to_string());
+        ev.loader_discovery.hits = 5;
+        ev.loader_discovery.initial_set_capture.none = 1;
+        ev.verdict();
+        assert_eq!(
+            ev.completeness, "PARTIAL",
+            "a scan-sourced module never forgives"
+        );
+    }
+
     #[test]
     fn manifest_object_fallback_renders_exact_bounded_path_free_partial_evidence() {
         let mut ev = evidence();
@@ -4394,7 +4439,6 @@ pub(crate) mod tests {
             },
         }];
         ev.verdict();
-
         let profile = profile_json(
             &reports_fixture(),
             VersionedEvidence::wrap(&ev),
@@ -4462,7 +4506,6 @@ pub(crate) mod tests {
     #[test]
     fn bounded_decode_omissions_render_finite_partial_evidence() {
         use crate::discovery::scan::{Skipped, WORK_CEILING_REASON};
-
         let reasons = [
             (
                 "capture table decode ceiling reached (512 candidates, 53248 entries); remaining \
@@ -4595,7 +4638,6 @@ pub(crate) mod tests {
         use crate::discovery::identity::PinnedObjectId;
         use crate::plan::{AttachKey, AttachPlan, ModuleSummary, SelectionTableTarget};
         use p11scope_manifest::maps::{Device, ObjectKey};
-
         let object = PinnedObjectId(7);
         let module = || ModuleSummary {
             id: ModuleId(0),
@@ -4629,13 +4671,11 @@ pub(crate) mod tests {
             .unwrap();
             plan
         };
-
         let mut plan = candidate("unknown", 0x10);
         plan.extend_exact(candidate("unknown", 0x20)).unwrap();
         plan.extend_exact(candidate("C_Login", 0x10)).unwrap();
         plan.extend_exact(candidate("unknown", 0x20)).unwrap();
         plan.extend_exact(candidate("unknown", 0x10)).unwrap();
-
         assert_eq!(plan.slots.len(), 5);
         let (retired, fresh) = (&plan.slots[0], &plan.slots[2]);
         assert_eq!(retired.names, ["unknown"]);
@@ -4664,7 +4704,6 @@ pub(crate) mod tests {
             plan.unnamed_reasons_of(retired_named).is_empty(),
             "a retired named hole reads no reason from its unknown same-key successor"
         );
-
         // Render level: the rows map names and reasons exactly like
         // the production SlotReport builders (metrics::slot_report and
         // the counter projection), which both delegate to
@@ -4945,7 +4984,6 @@ pub(crate) mod tests {
         let out = frame(|_| {}, false);
         assert!(out.trim_end().ends_with("-> COMPLETE"), "{out}");
     }
-
     fn ring_unexplained_fixture() -> (Evidence, Evidence) {
         let mut discovery = evidence();
         discovery.ring_accounting.discovery = Some(RingAccountEvidence {
@@ -7106,7 +7144,6 @@ pub(crate) mod tests {
         ];
         ev.verdict();
         assert_eq!(ev.completeness, "PARTIAL");
-
         let out = live(
             &[],
             &ev,
@@ -7118,7 +7155,6 @@ pub(crate) mod tests {
         assert!(out.contains("1 provider file not watched"), "{out}");
         assert!(out.contains("1 provider file partially covered"), "{out}");
         assert!(!out.contains("2 provider files not watched"), "{out}");
-
         let value = versioned_evidence(&ev);
         assert_eq!(value["modules_skipped"][1]["name"], "/opt/grown.so");
         assert_eq!(
@@ -9525,9 +9561,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         assert_eq!(ev.completeness, "COMPLETE");
-
         ev.mark_terminal_drain_unproven();
-
         assert_eq!(ev.completeness, "PARTIAL");
         assert_eq!(ev.in_flight_at_end, 0);
         assert_eq!(ev.event_loss, 0);
@@ -9544,14 +9578,12 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         assert_eq!(ev.completeness, "COMPLETE");
-
         ev.scheduling.sink_dropped_bytes = 1024;
         ev.scheduling.sink_timeouts = 1;
         ev.verdict();
         assert_eq!(ev.completeness, "COMPLETE", "display-only drops");
         assert_eq!(ev.scheduling.sink_dropped_bytes, 1024);
         assert_eq!(ev.scheduling.sink_timeouts, 1);
-
         ev.stdout_data_sink = true;
         ev.verdict();
         assert_eq!(ev.completeness, "PARTIAL");
@@ -9567,10 +9599,8 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         assert_eq!(ev.completeness, "COMPLETE");
-
         ev.scheduling.terminal_drain_truncated = true;
         ev.verdict();
-
         assert_eq!(ev.completeness, "PARTIAL");
     }
 
@@ -9582,7 +9612,6 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.scheduling.discovery_deferrals = 3;
         ev.verdict();
-
         assert_eq!(ev.completeness, "COMPLETE");
         assert!(ev.gap_classes.observation.causes.is_empty());
         let value = serde_json::to_value(&ev).unwrap();
@@ -9652,7 +9681,6 @@ pub(crate) mod tests {
         assert!(phase["loop_start_mono_ns"].is_null());
         assert!(phase["loop_end_mono_ns"].is_null());
         assert_eq!(phase["loop_end_reason"], LOOP_END_UNSTARTED);
-
         let stamped = PhaseMonoNs {
             attach_mono_ns: Some(100),
             loop_start_mono_ns: Some(200),
@@ -9811,7 +9839,6 @@ pub(crate) mod tests {
         assert!(out.contains("mode profile"));
         assert!(out.contains("approximation"));
     }
-
     fn mech_stat(calls: u64, errors: u64) -> crate::semantics::MechStat {
         crate::semantics::MechStat {
             calls,
@@ -10829,7 +10856,6 @@ pub(crate) mod tests {
             assert!(out.contains(fragment), "missing {fragment:?}: {out}");
         }
     }
-
     // Owner-approved 2026-09-27: a scanned [3,9] provider yields a
     // `known_prefix` surface — the scan's own `spans_for` label flows
     // into the report — and the verdict is PARTIAL with a disclosed
@@ -10866,7 +10892,6 @@ pub(crate) mod tests {
         assert!(out.contains("1 provider table incompletely read"), "{out}");
         assert!(!out.contains("unsupported function-table"), "{out}");
     }
-
     fn fedora_fixture_maps() -> Vec<p11scope_manifest::maps::MapEntry> {
         p11scope_manifest::maps::parse_maps(
             b"1000-3000 r-xp 00000000 08:01 7 /lib/provider.so\n\
@@ -10875,7 +10900,6 @@ pub(crate) mod tests {
         )
         .unwrap()
     }
-
     fn fedora_shaped_snapshot() -> Vec<u8> {
         let mut snapshot = vec![0u8; 8 + 104 * 8];
         snapshot[..8].copy_from_slice(&0x0203u64.to_le_bytes());
@@ -10889,14 +10913,12 @@ pub(crate) mod tests {
         }
         snapshot
     }
-
     fn decode_table_with_maps(
         snapshot: &[u8],
         maps: &[p11scope_manifest::maps::MapEntry],
     ) -> crate::discovery::scan::ScannedTable {
         use crate::discovery::scan::{CaptureWorkBudget, decode_exact_table};
         use p11scope_manifest::maps::MapIndex;
-
         let map_index = MapIndex::new(maps).unwrap();
         decode_exact_table(
             snapshot,
@@ -10909,7 +10931,6 @@ pub(crate) mod tests {
         .expect("budget must admit the table")
         .expect("the fixture table must decode")
     }
-
     fn decode_fedora_table(snapshot: &[u8]) -> crate::discovery::scan::ScannedTable {
         decode_table_with_maps(snapshot, &fedora_fixture_maps())
     }
@@ -10928,7 +10949,6 @@ pub(crate) mod tests {
         )
         .unwrap()
     }
-
     fn shaped_snapshot_with_tail(failure: u64) -> Vec<u8> {
         let mut snapshot = vec![0u8; 8 + 104 * 8];
         snapshot[..8].copy_from_slice(&0x0203u64.to_le_bytes());
@@ -10942,7 +10962,6 @@ pub(crate) mod tests {
         }
         snapshot
     }
-
     fn observation_for_decoded_table(
         snapshot: &[u8],
         exports: std::sync::Arc<[(String, u64)]>,
@@ -10957,7 +10976,6 @@ pub(crate) mod tests {
         );
         observation_for_table(table, exports, hook_exports, expect_walk, false, false)
     }
-
     fn observation_for_table(
         table: crate::discovery::scan::ScannedTable,
         exports: std::sync::Arc<[(String, u64)]>,
@@ -10971,7 +10989,6 @@ pub(crate) mod tests {
         use crate::plan::build_from_reconciled_modules;
         use crate::process::{MountNamespaceId, ProcessViewId};
         use p11scope_manifest::elf::ElfAbi;
-
         let key = table.entries[0].object;
         let object = PinnedObjectId(0);
         let entry_count = table.entries.len();
@@ -11015,7 +11032,6 @@ pub(crate) mod tests {
         ev.surfaces = plan.surfaces.clone();
         ev.gap_classes(true)
     }
-
     fn fedora_exports_without_interface_getters() -> std::sync::Arc<[(String, u64)]> {
         (0..68)
             .map(|ordinal| {
@@ -11109,7 +11125,6 @@ pub(crate) mod tests {
             classes.observation.causes
         );
     }
-
     fn extension_failure_at_92_snapshot() -> Vec<u8> {
         let mut snapshot = vec![0u8; 8 + 104 * 8];
         snapshot[..8].copy_from_slice(&0x0203u64.to_le_bytes());
@@ -11123,7 +11138,6 @@ pub(crate) mod tests {
         }
         snapshot
     }
-
     fn extension_failure_at_68_snapshot() -> Vec<u8> {
         let mut snapshot = vec![0u8; 8 + 104 * 8];
         snapshot[..8].copy_from_slice(&0x0203u64.to_le_bytes());
@@ -11322,7 +11336,6 @@ pub(crate) mod tests {
     #[test]
     fn fedora_shape_with_an_unpinned_entry_stays_lossy() {
         use crate::discovery::scan::Skipped;
-
         // A stripped-provider shape: one entry could not be pinned (its
         // target lies in an object reconciliation could not open), so it
         // moved to `unpinned` under its ordinal label while the witness
@@ -11435,7 +11448,6 @@ pub(crate) mod tests {
         use crate::process::{MountNamespaceId, ProcessViewId};
         use p11scope_manifest::elf::ElfAbi;
         use p11scope_manifest::maps::MapIndex;
-
         let maps = fedora_fixture_maps();
         let map_index = MapIndex::new(&maps).unwrap();
         let mut snapshot = vec![0u8; 8 + 104 * 8];
@@ -11541,7 +11553,6 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.unregistered_mechanisms = 2;
         ev.verdict();
-
         assert_eq!(ev.completeness, "PARTIAL");
         let out = live_scoped_with_verbosity(
             &[],
@@ -11563,7 +11574,6 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.mechanism_id_overflow = 2;
         ev.verdict();
-
         assert_eq!(ev.completeness, "PARTIAL");
         let out = live_scoped_with_verbosity(
             &[],
@@ -11645,7 +11655,6 @@ pub(crate) mod tests {
             assert!(out.contains(&format!("privacy={label}")), "{out}");
         }
     }
-
     fn empty_plan() -> crate::plan::AttachPlan {
         crate::plan::AttachPlan::from_slots(vec![])
     }
@@ -11660,7 +11669,6 @@ pub(crate) mod tests {
         );
         let capture = capture_fixture();
         let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
-
         assert_eq!(v["schema"], "p11scope/observed-profile/v3");
         assert_eq!(v["capture"]["privacy_mode"], "allowlisted");
         for section in [
@@ -12527,12 +12535,10 @@ pub(crate) mod tests {
             u64::MAX,
             shape::RSA_PKCS_PSS,
         )]));
-
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
         let value = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
-
         assert_eq!(value["mechanisms"][0]["mechanism"], u64::MAX);
         assert_eq!(
             value["mechanisms"][0]["mechanism_hex"],
@@ -12557,7 +12563,6 @@ pub(crate) mod tests {
     /// it, and the display-only vendor table lists no name for it, so
     /// it always publishes by number with a null name.
     const UNREGISTERED_SENTINEL: u64 = 0xCE53_43A9;
-
     fn profile_mechanisms(state: &crate::semantics::State) -> serde_json::Value {
         let mut ev = evidence();
         ev.verdict();
@@ -12577,7 +12582,6 @@ pub(crate) mod tests {
         second.duration_ns = 200;
         state.observe(&first);
         state.observe(&second);
-
         let mechanisms = profile_mechanisms(&state);
         assert_eq!(mechanisms.as_array().unwrap().len(), 1);
         let row = &mechanisms[0];
@@ -12595,7 +12599,6 @@ pub(crate) mod tests {
             crate::attach::CapturePolicy::Allowlisted,
         );
         state.observe(&init_event(0, 0x0D, shape::NONE, 0, 0, 0));
-
         let mechanisms = profile_mechanisms(&state);
         assert_eq!(mechanisms.as_array().unwrap().len(), 1);
         let row = &mechanisms[0];
@@ -12617,7 +12620,6 @@ pub(crate) mod tests {
         let mut unknown = init_event(0, 0xFFFF, shape::NONE, 0, 0, 0);
         unknown.capture |= p11scope_ebpf_common::capture::MECHANISM_UNREGISTERED;
         state.observe(&unknown);
-
         let mechanisms = profile_mechanisms(&state);
         let rows = mechanisms.as_array().unwrap();
         assert_eq!(rows.len(), 3);
@@ -12652,7 +12654,6 @@ pub(crate) mod tests {
         state.observe(&flagged(0, 0xCE53_4351));
         state.observe(&flagged(0, 0x8000_0001));
         state.observe(&flagged(0, UNREGISTERED_SENTINEL));
-
         let mechanisms = profile_mechanisms(&state);
         let rows = mechanisms.as_array().unwrap();
         assert_eq!(rows.len(), 4);
@@ -12804,7 +12805,6 @@ pub(crate) mod tests {
         state.observe(&sign_op_event_at(3, 0));
         state.observe(&init_event(1, 0x1087, shape_none, 0, 0, 0));
         state.observe(&sign_op_event_at(3, 0));
-
         let mut mod1 = discovered_fixture();
         mod1.id = crate::plan::ModuleId(1);
         mod1.dev = (8, 2);

@@ -184,6 +184,9 @@ fn run() -> Result<i32> {
                 .and_then(|()| cli::validate_prearm_excludes(&a.prearm_modules, &a.exclude_modules))
                 .and_then(|()| cli::validate_manifest_excludes(&a.manifests, &a.exclude_modules))
                 .and_then(|()| cli::validate_forwarding(&a.forwarding_modules, &a.exclude_modules))
+                .and_then(|()| {
+                    cli::validate_module_only_excludes(&a.module_only, &a.exclude_modules)
+                })
             {
                 let _ = p11scope::try_stderr_line(&format!(
                     "{message}\n{}",

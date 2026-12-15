@@ -171,11 +171,30 @@ fn module_only_refuses_beside_track_short_lived() {
 }
 
 #[test]
-fn module_only_refused_on_run() {
-    let message = usage_message(&["run", "--module-only", "/opt/p.so", "--", "true"]);
+fn module_only_parses_on_run() {
+    let Command::Run(a) =
+        parse(argv(&["run", "--module-only", "/opt/p.so", "--", "true"])).unwrap()
+    else {
+        panic!("run must parse");
+    };
+    assert_eq!(a.module_only, vec![PathBuf::from("/opt/p.so")]);
+    assert!(a.prearm_modules.is_empty());
+}
+
+#[test]
+fn module_only_refuses_beside_module_on_run() {
+    let message = usage_message(&[
+        "run",
+        "--module",
+        "/opt/q.so",
+        "--module-only",
+        "/opt/p.so",
+        "--",
+        "true",
+    ]);
     assert_eq!(
         message,
-        "--module-only is not supported on run (it is a profile/trace option)"
+        "--module-only cannot be combined with --module (module-only lists the exact provider files to observe; --module only narrows a scan)"
     );
 }
 

@@ -43,6 +43,7 @@ fn run_args(command: &[&str]) -> RunArgs {
         exclude_modules: vec![],
         manifests: Vec::new(),
         prearm_modules: Vec::new(),
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         metrics: false,

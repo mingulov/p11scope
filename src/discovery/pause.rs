@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) use crate::events::DiscoveryItem;
 use crate::run::OwnedChild;
 use crate::{
     attach,
@@ -17,8 +18,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-
-pub(crate) use crate::events::DiscoveryItem;
 
 /// The fixed causal deadline: a stop's cycle must finish within this long of
 /// its hook. Crate-visible so the run loop's gate tests measure against it.
@@ -11227,6 +11226,7 @@ mod tests {
             exclude_modules: vec![],
             manifests: Vec::new(),
             prearm_modules,
+            module_only: vec![],
             forwarding_modules: Vec::new(),
             hooks: crate::discovery::hooks::HookRegistry::builtin(),
             metrics: false,

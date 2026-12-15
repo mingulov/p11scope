@@ -60,7 +60,6 @@ use p11scope_manifest::maps::{Device, ObjectKey, parse_maps};
 use std::cell::Cell;
 use std::io::Write as _;
 use std::path::PathBuf;
-
 /// Task 11 fix round 2 (csf_ce5962b root closure): the live per-record
 /// snapshot read charges the capture budget and honors the installed
 /// batch deadline on the real `/proc` path, refusing before a byte is read.
@@ -338,7 +337,6 @@ fn malformed_dequeues(count: usize) -> Vec<Result<Option<crate::events::Discover
         .map(|_| Ok(Some(crate::events::DiscoveryItem::Malformed)))
         .collect()
 }
-
 /// One record past the quantum, then a dequeue that must never be reached:
 /// a producer that keeps the live ring nonempty must not keep the shared
 /// collector from returning to its caller's deadline and signal checks.
@@ -371,7 +369,6 @@ fn live_collector_stops_at_its_quantum_with_the_backlog_still_queued() {
         "the record past the quantum and the sentinel stay queued"
     );
 }
-
 /// The generic tick route applies its frame's exact prefix — up to
 /// `LIVE_DISCOVERY_FRAME_QUANTA` quanta — and returns; the backlog waits on
 /// the ring for the next tick, behind the run loop's duration/signal checks,
@@ -395,7 +392,6 @@ fn the_live_drain_applies_the_quantum_prefix_and_leaves_the_backlog_queued() {
     assert_eq!(engine.malformed_discovery, frame as u64 + 1);
     assert!(session.dequeues.is_empty());
 }
-
 /// The shallow predicate is the exact deferral contract: a quiet
 /// non-pid engine may skip the inventory sweep, while pending work, a
 /// refresh request, staged facts, or pid scope always forces the full
@@ -7013,7 +7009,6 @@ fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
         "a later definitive whole-group exit remains ordinary retirement"
     );
     assert_eq!(losses, 1);
-
     let unresolved = ProcessViewId(24);
     pending.insert(unresolved);
     assert_eq!(
@@ -7048,7 +7043,6 @@ fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
     record.pid_tgid = u64::from(pid) << 32;
     record.hook_ts_ns = admitted;
     let mut pending_views = PendingViewRetirements::new();
-
     assert_eq!(
         engine.dispatch_lifecycle_record(
             &mut ScriptedSession::default(),
@@ -7077,7 +7071,6 @@ fn leader_exit_dispatch_is_two_phase_and_uses_the_admitted_view() {
     );
     assert_eq!(engine.task_uprobe_link_losses, 1);
 }
-
 fn exit_record_for(pid: u32, hook_ts_ns: u64) -> DiscoveryRecord {
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -7244,12 +7237,10 @@ fn cgroup_ingress_admission_and_delayed_exit_are_generation_bounded() {
     engine.views.push(first);
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
-
     let second = ProcessView::open(ProcessViewId(32), pid).unwrap();
     engine.views.push(second);
     engine.record_cgroup_view_admissions([ProcessViewId(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-
     // A delayed exit for the first generation arrives after that view was
     // retired; its admission timestamp still authenticates it exactly once.
     engine.views.retain(|view| view.id() != ProcessViewId(31));
@@ -7260,7 +7251,6 @@ fn cgroup_ingress_admission_and_delayed_exit_are_generation_bounded() {
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &delayed, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-
     let mut short_lived: DiscoveryRecord = unsafe { std::mem::zeroed() };
     short_lived.kind = DISCOVERY_KIND_LEADER_EXIT;
     short_lived.pid_tgid = u64::from(pid.saturating_add(1)) << 32;
@@ -7352,19 +7342,16 @@ fn descendant_gap_admissions_split_from_never_observed() {
     engine.seed_initial_cgroup_views();
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 0);
-
     // A fresh mid-run admission gaps admitted.
     let second = ProcessView::open(ProcessViewId(32), pid).unwrap();
     engine.views.push(second);
     engine.record_cgroup_view_admissions([ProcessViewId(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
-
     // Re-recording the same admission never double-counts either side.
     engine.record_cgroup_view_admissions([ProcessViewId(32)]);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
-
     // An unmatched exit gaps the total alone: never observed.
     let mut short_lived: DiscoveryRecord = unsafe { std::mem::zeroed() };
     short_lived.kind = DISCOVERY_KIND_LEADER_EXIT;
@@ -7374,13 +7361,11 @@ fn descendant_gap_admissions_split_from_never_observed() {
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &short_lived, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 2);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
-
     // A pruned newcomer gaps the total alone: never observed.
     engine.mark_newcomer_arrival(4242, Some(100));
     engine.close_pruned_newcomer_gaps(&BTreeSet::new());
     assert_eq!(engine.pid_descendant_gaps(), 3);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
-
     // PID scope admits nothing: both sides read zero.
     engine.scope = Scope::Pid(pid);
     assert_eq!(engine.pid_descendant_gaps(), 0);
@@ -7658,7 +7643,6 @@ fn write_proc_stat_fixture(
 #[test]
 fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
@@ -7694,7 +7678,6 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
 #[test]
 fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
@@ -7729,7 +7712,6 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
 #[test]
 fn tick_still_marks_running_newcomer_without_view() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     let pid = child.pid();
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
     let procdir = tempfile::tempdir().expect("fixture proc root");
@@ -7776,7 +7758,6 @@ fn tick_still_marks_unreadable_pid_without_view() {
 #[test]
 fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let (mut engine, scope_dir) = engine_over_cgroup_naming(&[pid]);
@@ -7850,7 +7831,6 @@ fn initial_kthread_seed_honours_engine_proc_root() {
         !engine.known_kernel_threads.contains_key(&4242),
         "empty proc_root must not seed any kthread"
     );
-
     let procdir = tempfile::tempdir().expect("fixture proc root");
     write_proc_stat_fixture(procdir.path(), 4242, "S", 4194304 | 0x200000, 1, 100);
     std::fs::write(procdir.path().join("4242").join("maps"), "").expect("empty maps");
@@ -7891,7 +7871,6 @@ fn unseeded_unknown_exit_still_gaps() {
 #[test]
 fn tick_still_marks_reused_pid_with_pending_view() {
     let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
@@ -8038,10 +8017,8 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
         );
     }
     let first = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(first.pid());
     let second = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(second.pid());
     let pid_a = first.pid();
     let pid_b = second.pid();
@@ -8152,7 +8129,6 @@ fn test_empty_proc_root() -> PathBuf {
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
-
 fn system_generation_engine() -> Engine {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
@@ -8186,7 +8162,6 @@ fn history_memory_lens_moves_with_recorded_sets() {
     ] {
         assert_eq!(row.len, 0);
     }
-
     // Real mutators: a publication decodes two occurrences, and a
     // selection loss records one loss row.
     let (mut published, mut raw) = retained_publication_engine(210, 1);
@@ -8196,7 +8171,6 @@ fn history_memory_lens_moves_with_recorded_sets() {
     assert_eq!(published.memory_history_lens().rows.decoded.len, 2);
     insert_selection_loss(&mut published.capture_facts.history, "test loss");
     assert_eq!(published.memory_history_lens().rows.losses.len, 1);
-
     // Direct mapping pins for the remaining sets.
     let history = &mut engine.capture_facts.history;
     history.modules.insert(
@@ -8349,7 +8323,6 @@ fn history_memory_lens_moves_with_recorded_sets() {
         },
         vec![surface],
     );
-
     let lens = engine.memory_history_lens();
     assert_eq!(lens.rows.modules.len, 1);
     assert_eq!(lens.rows.decoded.len, 1);
@@ -8389,7 +8362,6 @@ fn cgroup_exit_between_walk_and_mark_counts_one_gap() {
         1,
         "an exit between the walk and the stamp is the marked generation"
     );
-
     // Same race, with the exit drained before the mark is taken.
     let mut engine = cgroup_generation_engine();
     walk_scope(&mut engine, &[], 100);
@@ -8587,7 +8559,6 @@ fn cgroup_same_pid_unseen_generation_after_closed_interval_counts_once() {
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 0);
-
     exit.hook_ts_ns = admitted.saturating_add(1);
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
@@ -8616,9 +8587,7 @@ fn cgroup_live_sibling_exec_refreshes_after_leader_interval_closed() {
     exec.pid_tgid = u64::from(pid) << 32;
     exec.hook_ts_ns = admitted.saturating_add(1);
     let mut pending = PendingViewRetirements::new();
-
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exec, &mut pending);
-
     assert_eq!(
         pending.get(&ProcessViewId(34)),
         Some(&RetirementCause::ExecRefresh)
@@ -8641,13 +8610,11 @@ fn cgroup_exec_reopens_before_same_batch_leader_exit() {
     exec.pid_tgid = u64::from(pid) << 32;
     exec.hook_ts_ns = admitted.saturating_add(1);
     let mut session = ScriptedSession::default();
-
     let mut exit = exec;
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.hook_ts_ns = admitted.saturating_add(2);
     apply_ordinary_batch(&mut engine, &mut session, vec![exec, exit])
         .expect("same-batch exec and exit remain processable");
-
     assert_eq!(
         engine.admitted_cgroup_views[&ProcessViewId(38)].closed_ns,
         Some(admitted.saturating_add(2))
@@ -8670,16 +8637,13 @@ fn a_view_retired_after_its_group_exited_is_not_a_link_loss() {
     // link -- so an ordinary target exit was published as a capture gap
     // that never happened.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(40), child.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(40), None);
     child.close();
-
     engine.settle_leader_exits_at_removal([ProcessViewId(40)]);
-
     assert!(
         engine.pending_leader_exit_views.is_empty(),
         "retirement must settle the assessment while the pidfd can still answer it"
@@ -8688,7 +8652,6 @@ fn a_view_retired_after_its_group_exited_is_not_a_link_loss() {
         engine.task_uprobe_link_losses, 0,
         "a whole-group exit is the ordinary end of a capture, not a lost link"
     );
-
     // The fail-closed path is untouched: an assessment that never became
     // answerable is still counted at capture end.
     engine.queue_leader_exit_assessment(ProcessViewId(41), None);
@@ -8706,15 +8669,12 @@ fn a_view_retired_while_its_group_lives_is_still_a_link_loss() {
     // leader exited and the thread group did not: the link that probe
     // held is genuinely gone and the gap is real.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(42), child.pid()).unwrap();
     let mut engine = Engine::empty();
     engine.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(42), None);
-
     engine.settle_leader_exits_at_removal([ProcessViewId(42)]);
-
     assert!(engine.pending_leader_exit_views.is_empty());
     assert_eq!(engine.task_uprobe_link_losses, 1);
     child.close();
@@ -8728,7 +8688,6 @@ fn terminal_drain_withdraws_a_counted_loss_whose_group_exited() {
     // the terminal re-poll withdraws the transient instead of publishing
     // a gap that never happened.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(60), child.pid()).unwrap();
     let view_exit_ns = view.admitted_ns();
@@ -8749,11 +8708,8 @@ fn terminal_drain_withdraws_a_counted_loss_whose_group_exited() {
     assert_eq!(assessment, LeaderExitAssessment::LinkLoss);
     assert_eq!(engine.task_uprobe_link_losses, 1);
     child.close();
-
     assert_eq!(engine.views[0].original_exited(), Ok(true));
-
     engine.settle_terminal_drain();
-
     assert_eq!(
         engine.task_uprobe_link_losses, 0,
         "a group that provably exited by capture end left no surviving member"
@@ -51849,6 +51805,33 @@ fn module_only_rebuild_carves_pure_prearm_uncorroborated_counter() {
     assert_eq!(engine.counters.uncorroborated, 0);
 }
 
+/// The semantic carve forgives unverified slots of proven pure-prearm
+/// modules in module-only mode only; a filed unproven gap or a
+/// non-module-only capture keeps the ordinary count.
+#[test]
+fn module_only_semantic_carve_forgives_only_proven_pure_prearm_slots() {
+    let count = super::module_only::semantic_unverified_slots_module_only;
+    let mut plan = plan_with(2, 0);
+    plan.modules[0].source = "prearm";
+    for slot in &mut plan.slots {
+        slot.semantic_authorized = false;
+    }
+    assert_eq!(plan.semantic_unverified_slot_count(), 2);
+    let mut engine = Engine::empty();
+    assert_eq!(count(&engine, &plan), 2, "no module-only mode, no carve");
+    engine.module_only = vec![PathBuf::from("/opt/p11.so")];
+    assert_eq!(count(&engine, &plan), 0, "proven pure-prearm slots forgive");
+    plan.modules_skipped.push(Skipped {
+        subject: "/opt/p11.so".into(),
+        reason: super::module_only::MODULE_ONLY_UNPROVEN_REASON.into(),
+    });
+    assert_eq!(
+        count(&engine, &plan),
+        2,
+        "the filed gap un-proves the module"
+    );
+}
+
 /// Module-only discovery pins the listed file and scans nothing: no
 /// enumeration, no views, `scan_ms` stays exactly zero.
 #[test]
@@ -51973,6 +51956,15 @@ fn module_only_batch_drops_records_and_loader_work() {
     assert!(engine.views.is_empty());
     assert_eq!(engine.counters.scan_ms, 0);
     assert_eq!(engine.inventory_passes, 0);
+    let mut collect = Engine::collect_discovery_records;
+    let outcome = engine
+        .apply_discovery_batch_with(&mut session, Vec::new(), 0, true, false, &mut collect, None)
+        .unwrap();
+    assert!(
+        outcome.required_complete,
+        "module-only owes no discovery work for a dropped record"
+    );
+    assert!(!outcome.changed);
 }
 
 /// Projection stamps the additive `discovery_mode` key exactly in

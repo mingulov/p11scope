@@ -42,7 +42,45 @@ impl Engine {
 /// coverage module-only capture cannot prove. Carried in
 /// `discovery.modules_skipped`, it forces `PARTIAL` until a proof or a
 /// clean never-mapped watch covers the module.
-pub(super) const MODULE_ONLY_UNPROVEN_REASON: &str = "module-only capture: pre-attach coverage of this listed provider is unproven (no ordering-evidence proof and no clean never-mapped watch); calls before its probes attached may be missed";
+pub(crate) const MODULE_ONLY_UNPROVEN_REASON: &str = "module-only capture: pre-attach coverage of this listed provider is unproven (no ordering-evidence proof and no clean never-mapped watch); calls before its probes attached may be missed";
+
+/// The unverified-slot count with the proven-module carve: in
+/// module-only mode, unverified slots of a pure-prearm module with no
+/// filed unproven-coverage gap do not count (their names are proved
+/// from the pinned file's exports; no scan ran to authorize them
+/// semantically, exactly the uncorroborated carve's shape). Unproven
+/// modules and every non-module-only capture keep the ordinary count.
+pub(crate) fn semantic_unverified_slots_module_only(
+    engine: &Engine,
+    plan: &plan::AttachPlan,
+) -> usize {
+    let total = plan.semantic_unverified_slot_count();
+    if !engine.module_only_active() {
+        return total;
+    }
+    let unproven: std::collections::BTreeSet<&str> = plan
+        .modules_skipped
+        .iter()
+        .filter(|skip| skip.reason == MODULE_ONLY_UNPROVEN_REASON)
+        .map(|skip| skip.subject.as_str())
+        .collect();
+    let forgiven = plan
+        .slots
+        .iter()
+        .filter(|slot| {
+            (!slot.semantic_authorized || (slot.descriptor_index == 0 && !slot.semantic_ambiguous))
+                && slot.module_ids.iter().any(|id| {
+                    plan.modules
+                        .iter()
+                        .find(|module| module.id == *id)
+                        .is_some_and(|module| {
+                            module.source == "prearm" && !unproven.contains(module.path.as_str())
+                        })
+                })
+        })
+        .count();
+    total.saturating_sub(forgiven)
+}
 
 /// `uncorroborated_count` with the module-only carve: pure-prearm
 /// modules (`source == "prearm"` exactly) never count, because no scan
@@ -153,15 +191,22 @@ pub(super) fn pin_module_only(
         "p11scope: discovery: module-only, {} file(s); processes are not scanned",
         a.module_only.len()
     );
-    if let Scope::Pid(pid) = scope {
-        match named_view {
-            Some(view) if view.pid() == *pid => discovered.views.push(view),
-            Some(_) => {
+    match named_view {
+        Some(view) => {
+            if let Scope::Pid(pid) = scope
+                && view.pid() != *pid
+            {
                 return Err(anyhow!(
                     "named process view was not retained from scope resolution"
                 ));
             }
-            None => {
+            // Retained for path resolution (and, on the owned-run
+            // cgroup scope, as the started command's own view): pin
+            // resolution reads it, nothing scans it.
+            discovered.views.push(view);
+        }
+        None => {
+            if let Scope::Pid(pid) = scope {
                 if crate::process::generation_gone(*pid) {
                     let skipped = Skipped {
                         subject: "process view".into(),

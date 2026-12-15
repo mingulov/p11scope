@@ -698,7 +698,10 @@ pub(crate) fn evidence_for(
             .collect(),
         discovery_retry_classes: engine.discovery_retry_classes(),
         pin_omission_notes: engine.settled_pin_omission_notes().to_vec(),
-        semantic_unverified_slots: plan.semantic_unverified_slot_count(),
+        semantic_unverified_slots:
+            crate::discovery::engine::module_only::semantic_unverified_slots_module_only(
+                engine, plan,
+            ),
         in_flight_at_end: reports.iter().map(|r| r.in_flight).sum(),
         surfaces: plan.surfaces.clone(),
         vendor_interfaces: plan.vendor_interfaces,

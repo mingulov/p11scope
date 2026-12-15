@@ -851,16 +851,19 @@ ends at scope end. See the [inventory v1 schema](schema/inventory-v1.md).
 
 ### Observing only listed providers with `--module-only`
 
-Repeatable `--module-only <provider.so>` (profile and trace) turns
-discovery scanning off entirely: exactly the listed provider files are
-pinned before startup, and no process is enumerated or scanned
-(`scan_ms` reads `0`). File probes on a listed inode fire for any
-process that maps it — including processes started after the capture —
-under the command's usual scope (`--system`, `--pid` or `--cgroup`),
-so a workload that loads a listed file mid-capture is covered; a
-provider that is never listed is never observed. The startup line
-names the mode (`discovery: module-only, N file(s); processes are not
-scanned`) and the report carries `discovery_mode: "module-only"`.
+Repeatable `--module-only <provider.so>` (profile, trace and run)
+turns discovery scanning off entirely: exactly the listed provider
+files are pinned before startup, and no process is enumerated or
+scanned (`scan_ms` reads `0`). File probes on a listed inode fire for
+any process that maps it — including processes started after the
+capture — under the command's usual scope (`--system`, `--pid` or
+`--cgroup`), so a workload that loads a listed file mid-capture is
+covered; a provider that is never listed is never observed. Under
+`run`, the listed files pin and attach before the started command is
+released from its start pause, and no settlement scan of the child's
+mappings runs. The startup line names the mode (`discovery:
+module-only, N file(s); processes are not scanned`) and the report
+carries `discovery_mode: "module-only"`.
 
 The boundary is the listed inode, nothing wider: a same-path copy
 under another mount or inode (an overlay copy-up, another mount
@@ -876,7 +879,7 @@ capture reads `PARTIAL`.
 
 `--module-only` is refused beside `--module`, `--prearm-module`,
 `--manifest`, `--max-scan-pids` and `--track-short-lived`, and on
-`run`, `inventory` and `inspect`. It combines
+`inventory` and `inspect`. It combines
 with `--exclude-module` (a listed file matched by an exclusion is
 refused) and `--forwarding-module`.
 

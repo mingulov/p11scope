@@ -821,7 +821,6 @@ fn witness_clear_path_emits_no_sentinel_or_reason() {
         }
     }
 }
-
 /// The module-only unproven-coverage gaps filed on `engine`, exact.
 fn module_only_unproven_gaps(engine: &Engine) -> Vec<crate::render::SkippedOut> {
     engine
@@ -832,7 +831,6 @@ fn module_only_unproven_gaps(engine: &Engine) -> Vec<crate::render::SkippedOut> 
         .cloned()
         .collect()
 }
-
 /// The mapped fixture's plan carries scan corroboration the module-only
 /// lane never performs; normalize plan and records to the production
 /// module-only shape (`sources == ["prearm"]`, no loader mapping, never
@@ -847,7 +845,6 @@ fn as_pure_prearm(engine: &mut Engine) {
         record.first_loaded_by = None;
     }
 }
-
 /// Plan-only normalization (records keep their scan shape and windows):
 /// the unproved-mapped twin exercises the non-empty-window branch.
 fn as_pure_prearm_plan(engine: &mut Engine) {
@@ -856,7 +853,6 @@ fn as_pure_prearm_plan(engine: &mut Engine) {
         module.corroborated = false;
     }
 }
-
 /// The rebuild carve leaves the uncorroborated counter at zero before
 /// terminal proof filing; simulate that state so the filing's
 /// restore-under-no-proof is the only mover.
@@ -864,7 +860,6 @@ fn carved_uncorroborated(engine: &mut Engine) {
     engine.counters.uncorroborated = 0;
     engine.discovery.uncorroborated = 0;
 }
-
 #[test]
 fn module_only_proved_by_ordering_proof_files_no_gap() {
     let (fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
@@ -881,7 +876,6 @@ fn module_only_proved_by_ordering_proof_files_no_gap() {
     assert_eq!(engine.counters.uncorroborated, 0, "proved stays carved");
     assert_eq!(engine.discovery.uncorroborated, 0);
 }
-
 #[test]
 fn module_only_unproved_mapped_module_files_named_partial_gap() {
     let (fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
@@ -905,7 +899,6 @@ fn module_only_unproved_mapped_module_files_named_partial_gap() {
     );
     assert_eq!(engine.discovery.uncorroborated, 1);
 }
-
 /// The production module-only mapped-at-start shape: the listed file was
 /// already mapped when the capture began, assembly suppresses the base
 /// window (no scan source), no ordering proof exists, and the module was

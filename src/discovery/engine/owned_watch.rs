@@ -97,6 +97,12 @@ impl Engine {
     /// gap proof, so members the watch never proves keep their honest
     /// descendant gaps. Kernel threads never join the rotation.
     pub(crate) fn owned_tree_watch(&mut self, now_ns: Option<u64>) {
+        if self.module_only_active() {
+            // Module-only never walks the run tree: no scope enumeration,
+            // no member scan, no learned staging. The listed inodes are
+            // already pinned and attached before release.
+            return;
+        }
         if self.owned_run_pid.is_none() || !matches!(self.scope, Scope::Cgroup { .. }) {
             return;
         }

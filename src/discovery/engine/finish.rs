@@ -983,7 +983,7 @@ impl Engine {
             &first_stamps,
             &proofs,
         );
-        super::module_only::file_unproven_module_only_gaps(self, used);
+        super::module_only::file_unproven_module_only_gaps(self);
         self.publish_terminal_learned_records();
         if !self.prearm.is_empty() {
             // Retire after assembly: deactivation unresolves declared keys,

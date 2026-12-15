@@ -337,46 +337,12 @@ impl InterfaceSelection {
                     && tuple.authority == SelectionAuthority::None)
             })
     }
-    /// `observation_complete` with the proven module-only carve: in
-    /// module-only mode an unresolved standard export forgives exactly
-    /// when its module record is pure-prearm (`sources == ["prearm"]`)
-    /// and carries no filed unproven-coverage gap — no scan ran to
-    /// resolve it, the same shape as the uncorroborated carve. Every
-    /// other selection fact still gates.
-    pub(super) fn observation_complete_for(&self, discovery: &DiscoveryEvidence) -> bool {
-        if self.observation_complete() {
-            return true;
-        }
-        if discovery.discovery_mode.as_deref() != Some("module-only") {
-            return false;
-        }
-        let proven_pure_prearm = |index: u32| {
-            discovery.modules.get(index as usize).is_some_and(|record| {
-                record.sources == ["prearm"]
-                    && !discovery.modules_skipped.iter().any(|skip| {
-                        skip.name == record.path
-                        && skip.reason
-                            == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
-                    })
-            })
-        };
-        !self.selection_truncated
-            && self
-                .providers
-                .iter()
-                .all(|provider| matches!(provider.coverage, "observed" | "absent_covered"))
-            && self.standard_exports.iter().all(|export| {
-                matches!(
-                    export.status,
-                    "present" | "legacy_absent" | "required_absent"
-                ) || proven_pure_prearm(export.module)
-            })
-            && self.tuples.iter().all(|tuple| {
-                !(tuple.rv == 0
-                    && tuple.result.is_some()
-                    && tuple.inventory_matches.is_empty()
-                    && tuple.authority == SelectionAuthority::None)
-            })
+    /// `observation_complete` for the verdict, discovery included for
+    /// call-site stability: module-only has NO interface-selection
+    /// carve — unresolved exports and uncovered providers gate every
+    /// mode, proven or not.
+    pub(super) fn observation_complete_for(&self, _discovery: &DiscoveryEvidence) -> bool {
+        self.observation_complete()
     }
     /// A selection-only table was counted without inventory authority: its
     /// counts are exact, its semantic attribution is withheld.

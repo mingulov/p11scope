@@ -1674,6 +1674,10 @@ impl Engine {
     /// every carrier, and its skips file here as the named gap (the
     /// replay builds no tick `skipped` vec to carry them).
     pub(super) fn freshen_newcomer_marks(&mut self) {
+        if self.module_only_active() {
+            // Module-only never walks the scope for newcomer marks.
+            return;
+        }
         if !matches!(self.scope, Scope::Cgroup { .. }) {
             return;
         }

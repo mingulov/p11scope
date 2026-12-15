@@ -2641,6 +2641,12 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<OwnedLoaderPrearmOutcome> {
+        if self.module_only_active() {
+            // Module-only skips initial-set loader arming entirely: no
+            // PT_INTERP pin, no loader context, no settlement scan. The
+            // armed pins release the child on their own proof.
+            return Ok(OwnedLoaderPrearmOutcome::Unavailable);
+        }
         // May mutate loader contexts below; selection retainment re-derives.
         self.plan_rebuild_stable = false;
         let Some(prepared_executable) = child.prepared_executable() else {
@@ -3022,6 +3028,12 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<bool> {
+        if self.module_only_active() {
+            // Module-only arms no loader on any view (initial, refreshed
+            // or revalidated): arming scans the view's mappings for a
+            // settlement this mode never performs.
+            return Ok(false);
+        }
         // Ownership-gated arming (Package C): loader contexts are finite
         // slot IDs (256 live; freed slots recycle under pressure with
         // fresh incarnations, see

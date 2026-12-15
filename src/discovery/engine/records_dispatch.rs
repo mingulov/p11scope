@@ -184,6 +184,15 @@ impl Engine {
         exec_refresh_views: &mut BTreeSet<ProcessViewId>,
         deferred_mismatches: &mut Vec<ProcessViewId>,
     ) -> Result<DiscoveryRecordOutcome> {
+        if self.module_only_active() {
+            // Central module-only gate: every dispatch entry (frame,
+            // backlog, collected-finish, terminal, owned revalidate)
+            // funnels through here or `process_discovery_records`;
+            // dropping the record is the mode's whole live-discovery
+            // policy. File uprobes on the listed inodes already cover
+            // every later mapper through EVENTS alone.
+            return Ok(DiscoveryRecordOutcome::applied(false, true));
+        }
         let record = queued.record;
         self.note_group_record(&record);
         match record.kind {
@@ -365,6 +374,13 @@ impl Engine {
         collect: &mut DiscoveryCollector<'_>,
         closure: &mut PauseClosure,
     ) -> Result<bool> {
+        if self.module_only_active() {
+            // Central module-only gate (see `dispatch_discovery_record`):
+            // drop the pass's records without dispatching, pulling or
+            // failing the closure — module-only owes no discovery work.
+            records.clear();
+            return Ok(false);
+        }
         self.note_discovery_held_high_water(records.len());
         if self.pending_global_retirement.is_some() {
             // Re-park before H5 selects or rules out any pressure request.

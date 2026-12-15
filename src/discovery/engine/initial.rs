@@ -982,12 +982,15 @@ impl Engine {
                 )?,
                 OwnedLoaderPrearmOutcome::Armed
             );
-            // One initial-set context per owned run, armed or not.
-            if let Some(view) = self
-                .views
-                .iter()
-                .find(|view| view.pid() == child.pid())
-                .map(ProcessView::id)
+            // One initial-set context per owned run, armed or not —
+            // except module-only, which never arms the owned loader and
+            // records no initial-set context for it.
+            if !self.module_only_active()
+                && let Some(view) = self
+                    .views
+                    .iter()
+                    .find(|view| view.pid() == child.pid())
+                    .map(ProcessView::id)
             {
                 self.record_loader_arm(view, true);
             }
@@ -997,8 +1000,8 @@ impl Engine {
             // named nothing that was unavailable.
             let arming_counts = InitialArmCounts {
                 views: 1,
-                gated: 0,
-                attempted: 1,
+                gated: u64::from(self.module_only_active()),
+                attempted: u64::from(!self.module_only_active()),
                 attached: u64::from(owned_prearmed),
             };
             if crate::run::capture_diagnostics_on() {

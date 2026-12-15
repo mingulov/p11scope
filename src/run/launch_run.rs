@@ -627,6 +627,12 @@ pub(super) fn start_run_member_stops_with(
     engine: &mut Engine,
     start: impl FnOnce() -> anyhow::Result<crate::attach::member_stop::MemberStopHooks>,
 ) -> Option<crate::attach::member_stop::MemberStopHooks> {
+    if engine.module_only_active() {
+        // Module-only starts no member-stop hooks: descendants are never
+        // stopped, scanned or staged for learning. No unavailable gap
+        // files — the mode, not a load failure, is the reason.
+        return None;
+    }
     match start() {
         Ok(hooks) => Some(hooks),
         Err(error) => {

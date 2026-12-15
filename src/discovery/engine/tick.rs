@@ -3202,6 +3202,16 @@ impl Engine {
         &mut self,
         session: &mut dyn EngineSession,
     ) -> Result<BacklogOutcome> {
+        if self.module_only_active() {
+            // Module-only backlog service is a quiet no-op: nothing is
+            // pulled, dispatched or scanned between frames. The next
+            // frame batch drains and drops whatever staged instead.
+            return Ok(BacklogOutcome {
+                changed: false,
+                progressed: false,
+                pending: false,
+            });
+        }
         // The backlog quantum owns its pass budget like a batch: its record
         // dispatch scans loader views, so a quantum after a spent tick files
         // false loud gaps without this reset.

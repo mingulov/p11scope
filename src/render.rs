@@ -818,13 +818,23 @@ impl Evidence {
     /// Classes are sticky exactly like their counters: the pipeline never
     /// resets one, so a later clean tick cannot subtract a loss.
     /// Loader completeness with the proven module-only carve: when
-    /// every pure-prearm module is proven (no filed unproven-coverage
-    /// gap), loader hits gate nothing — listed files attached before
-    /// any hit could call them, and unlisted loads are outside the
-    /// mode by operator choice. Otherwise the ordinary rule applies.
+    /// every module is a proven pure-prearm module (no filed
+    /// unproven-coverage gap, no other source), the scan-dependent
+    /// parts — loader hits and initial-set timing/capture — gate
+    /// nothing: listed files attached before any hit could call them,
+    /// and unlisted loads are outside the mode by operator choice.
+    /// Non-scan loader evidence failures (`dlopen_return`, unavailable
+    /// strategies, `state_read_failures`) always gate.
     fn loader_discovery_complete(&self) -> bool {
         if self.loader_discovery.complete() {
             return true;
+        }
+        let loader = &self.loader_discovery;
+        if loader.strategies.dlopen_return != 0
+            || loader.strategies.unavailable != 0
+            || loader.state_read_failures != 0
+        {
+            return false;
         }
         if self.discovery.discovery_mode.as_deref() != Some("module-only") {
             return false;
@@ -832,7 +842,7 @@ impl Evidence {
         let mut proven_pure_prearm = false;
         for module in &self.discovery.modules {
             if module.sources != ["prearm"] {
-                continue;
+                return false;
             }
             if self.discovery.modules_skipped.iter().any(|skip| {
                 skip.name == module.path
@@ -2916,7 +2926,6 @@ pub(crate) mod tests {
             "profile and terminal trace must serialize identical selection evidence"
         );
     }
-
     #[test]
     fn metrics_completeness_ignores_hidden_selection_state() {
         let mut baseline = evidence();
@@ -2946,7 +2955,6 @@ pub(crate) mod tests {
         baseline.verdict_with_selection(true);
         assert_eq!(baseline.completeness, "PARTIAL");
     }
-
     /// v0.7.2 metrics disclosure: a metrics run with short-lived
     /// descendant gaps must not read as COMPLETE — the metrics
     /// verdict gates on the gap count (selection state stays
@@ -2986,7 +2994,6 @@ pub(crate) mod tests {
             "{line}"
         );
     }
-
     /// v0.7.2 metrics disclosure: the metrics short-lived scope row
     /// names itself in the default CLI coverage line with its count,
     /// beside the gap split — never silent, never a bare count.
@@ -3057,7 +3064,6 @@ pub(crate) mod tests {
             skipped: vec![],
         }
     }
-
     /// A learned module carries who loaded it first and how many loads ran
     /// before staging: exe path plus the missed-load count, no pid, no
     /// address, no file bytes.
@@ -3103,7 +3109,6 @@ pub(crate) mod tests {
             "ordinary modules carry no key"
         );
     }
-
     /// Learned gaps project under their own subject with their eight
     /// finite reasons; anything else under the subject still redacts to
     /// the generic discovery pair, and no path, pid, or executable ever
@@ -3147,7 +3152,6 @@ pub(crate) mod tests {
             assert!(!json.contains("os error"), "{json}");
         }
     }
-
     /// v0.7.2 metrics disclosure: the metrics short-lived scope row
     /// projects under its own subject with its one finite reason;
     /// anything else under the subject still redacts to the generic
@@ -3183,7 +3187,6 @@ pub(crate) mod tests {
         assert_eq!(smuggled.name, "C_Sign");
         assert_eq!(smuggled.reason, ENTRY_UNAVAILABLE);
     }
-
     /// v0.7.2 metrics disclosure: the metrics-lane evidence base
     /// carries the in-engine descendant-gap, rebuild-gap,
     /// member-stop and learned-file counts, mirroring the profile
@@ -3223,7 +3226,6 @@ pub(crate) mod tests {
         r.module = Some(crate::plan::ModuleId(0));
         vec![r]
     }
-
     #[test]
     fn functions_out_attributes_a_holey_stable_module_id_to_its_module() {
         let mut b = discovered_fixture();
@@ -3239,7 +3241,6 @@ pub(crate) mod tests {
         let out = functions_out(&[report], &[b, c], &std::collections::BTreeSet::new());
         assert_eq!(out[0].module.as_ref().unwrap().ino, 22);
     }
-
     /// WU-15 round 2: an Initialize row whose completed calls all returned
     /// CKR_OK reports `ok` with the potential-provider likelihood.
     #[test]
@@ -3259,7 +3260,6 @@ pub(crate) mod tests {
             serde_json::json!({"outcome": "ok", "potential_provider": true})
         );
     }
-
     /// The ALREADY class is its own outcome, and it still evidences a
     /// responding Cryptoki: the likelihood is present.
     #[test]
@@ -3280,7 +3280,6 @@ pub(crate) mod tests {
             serde_json::json!({"outcome": "already_initialized", "potential_provider": true})
         );
     }
-
     /// Error-only rows report `error` with no likelihood key: one error RV,
     /// two distinct error RVs (still one class, never `mixed`), and a
     /// PENDING-only row (a non-success return for a synchronous lifecycle
@@ -3310,7 +3309,6 @@ pub(crate) mod tests {
             );
         }
     }
-
     /// More than one outcome class over the row's completed calls is
     /// `mixed`. Every mixed pair contains `ok` or `already_initialized`
     /// (a lone `error` class cannot mix with itself), so the likelihood
@@ -3342,7 +3340,6 @@ pub(crate) mod tests {
             );
         }
     }
-
     /// No completed-call evidence, no claim: an idle row, a row whose only
     /// RV entry carries a zero count, and a row with lost RV detail
     /// (`calls > 0` but empty `rv_counts`) all omit the object. The claim
@@ -3379,7 +3376,6 @@ pub(crate) mod tests {
             metrics["functions"][0]
         );
     }
-
     /// Only rows that name exactly `C_Initialize` carry the claim, however
     /// successful their own calls were.
     #[test]
@@ -3402,7 +3398,6 @@ pub(crate) mod tests {
             );
         }
     }
-
     /// The claim renders identically in the metrics lane and under every
     /// counter mode: one shared row builder feeds both lanes, and the
     /// counter mode only selects the timing shape beside it.
@@ -3436,7 +3431,6 @@ pub(crate) mod tests {
             );
         }
     }
-
     /// The claim is row-scoped: an aliased row that names `C_Initialize`
     /// among its names reports the row's own outcomes (aliased counts are
     /// never split into guessed per-name shares).
@@ -3802,7 +3796,6 @@ pub(crate) mod tests {
         let reasons = verdict_reasons(&plain, false);
         assert!(!reasons.contains("only this container"), "{reasons}");
     }
-
     /// M1 (review): an initial observer reading another namespace's /proc
     /// (`nsenter -m` without `-p`) is the cause `proc_namespace_mismatch`;
     /// a nested observer on a stale host /proc carries both causes.
@@ -3832,7 +3825,6 @@ pub(crate) mod tests {
             assert!(verdict_reasons(&ev, false).contains("process numbering is foreign"));
         }
     }
-
     /// A NULL function-table entry cannot be called, so no call is missed
     /// through it: the published skip is a fact, not an observation gap.
     #[test]
@@ -3854,7 +3846,6 @@ pub(crate) mod tests {
         ev.verdict();
         assert_eq!(ev.verdict_detail, "concrete_gap");
     }
-
     #[test]
     fn unverified_semantic_authority_alone_forces_partial() {
         let mut ev = evidence();
@@ -3876,7 +3867,6 @@ pub(crate) mod tests {
             "{output}"
         );
     }
-
     /// Task 1.3 mislabel guard: an admitted scan table carries (file_offset,
     /// entry count, linkage kind) from plan into evidence, and a heuristic
     /// table with no linkage is named `unknown` — never the PKCS#11 label its
@@ -4000,7 +3990,6 @@ pub(crate) mod tests {
         assert_eq!(value["tables"][1]["file_offset"], 0x200);
         assert_eq!(value["tables"][1]["linkage"], "interface");
     }
-
     #[test]
     fn scan_only_count_only_event_keeps_aggregate_output_and_no_semantic_payload() {
         use crate::discovery::identity::ReconciledModule;
@@ -4270,7 +4259,6 @@ pub(crate) mod tests {
             }
         }
     }
-
     #[test]
     fn a_capture_that_discovered_nothing_is_never_complete() {
         let mut ev = evidence();
@@ -4281,7 +4269,6 @@ pub(crate) mod tests {
             "no modules => nothing was observed"
         );
     }
-
     /// The sibling of the rule above: a module was discovered, but nothing in it
     /// could be attached. No attach failed (none was attempted) and a scan that
     /// decoded no table produces no skips either.
@@ -4297,7 +4284,6 @@ pub(crate) mod tests {
             "no slots => nothing was observed"
         );
     }
-
     #[test]
     fn discovery_gaps_each_force_partial() {
         for mutate in [
@@ -4328,7 +4314,6 @@ pub(crate) mod tests {
             assert_eq!(ev.completeness, "PARTIAL");
         }
     }
-
     /// Proven pure-prearm module-only shape: one prearm-sourced module,
     /// mode stamped, no filed gap.
     fn module_only_proved_evidence() -> Evidence {
@@ -4447,7 +4432,6 @@ pub(crate) mod tests {
         ev.verdict();
         assert_eq!(ev.completeness, "PARTIAL", "no mode, no carve");
     }
-
     #[test]
     fn manifest_object_fallback_renders_exact_bounded_path_free_partial_evidence() {
         let mut ev = evidence();
@@ -4487,7 +4471,6 @@ pub(crate) mod tests {
         assert!(!rendered.contains("/private/"));
         assert!(!rendered.contains("\"pid\":"));
     }
-
     #[test]
     fn p2_bracket_refusals_remain_distinct_finite_partial_evidence() {
         let mut ev = evidence();
@@ -4526,7 +4509,6 @@ pub(crate) mod tests {
             assert!(!document.to_string().contains("PRIVATE_"));
         }
     }
-
     #[test]
     fn bounded_decode_omissions_render_finite_partial_evidence() {
         use crate::discovery::scan::{Skipped, WORK_CEILING_REASON};
@@ -4570,7 +4552,6 @@ pub(crate) mod tests {
             assert!(!profile.to_string().contains("/private/provider.so"));
         }
     }
-
     #[test]
     fn v3_json_publishes_modules_and_per_function_module_identity() {
         let v = profile_json(
@@ -4598,7 +4579,6 @@ pub(crate) mod tests {
         );
         assert_eq!(v["functions"][0]["module_ambiguous"], false);
     }
-
     /// A target two modules both hand out is counted, never attributed: guessing
     /// an owner would attribute one provider's calls to another.
     #[test]
@@ -4621,7 +4601,6 @@ pub(crate) mod tests {
         assert_eq!(v["evidence"]["module_ambiguous"], 1);
         assert_eq!(v["evidence"]["completeness"], "PARTIAL");
     }
-
     #[test]
     fn unknown_rows_carry_reasons_and_named_rows_omit_them() {
         // Unknown stays unknown only with a named reason; named rows omit
@@ -4645,7 +4624,6 @@ pub(crate) mod tests {
             v["functions"][1]
         );
     }
-
     #[test]
     fn retire_rename_cycles_keep_reasons_on_unknown_rows_only() {
         // Extend surgery can leave a retired unknown slot and a fresh
@@ -4773,7 +4751,6 @@ pub(crate) mod tests {
             v["functions"][3]
         );
     }
-
     #[test]
     fn interface_name_bytes_never_reach_capture_output() {
         // inspect may show names; capture output may not (spec §4.3, allowlist v1).
@@ -4814,7 +4791,6 @@ pub(crate) mod tests {
         );
         assert_eq!(v["evidence"]["discovery"][0]["interfaces"], 3);
     }
-
     /// The copy-up layer marker travels only on the lower file's module
     /// row: ordinary rows keep their exact key set, and the marked row
     /// carries the finite `pre_copy_up` value.
@@ -4831,7 +4807,6 @@ pub(crate) mod tests {
         let value = serde_json::to_value(&marked).unwrap();
         assert_eq!(value["layer"], "pre_copy_up", "{value}");
     }
-
     /// Under `-v`, function rows attributed to the lower file's module
     /// carry "(file before copy-up)" so two rows sharing one merge path
     /// stay distinguishable; concise shows the same counts unmarked.
@@ -4887,7 +4862,6 @@ pub(crate) mod tests {
             "concise keeps both counts: {concise}"
         );
     }
-
     /// F-13: the evidence line names why a verdict is PARTIAL, from the
     /// same classes the verdict uses — including gates that used to have no
     /// fragment (an unprotected live window) and the terminal seal alone.

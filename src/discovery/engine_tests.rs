@@ -22021,7 +22021,6 @@ fn armed_seed_route(
     record.hook_ts_ns = engine.views[0].admitted_ns();
     (fixture, engine, context, record, session)
 }
-
 #[test]
 fn loader_readiness_requires_committed_attachment_and_exact_session_link() {
     let (_fixture, mut engine, context, _record, mut session) = armed_seed_route(0);
@@ -22064,7 +22063,6 @@ fn loader_readiness_requires_committed_attachment_and_exact_session_link() {
     );
     assert_eq!(engine.active_loader_hook_count(&session), 0);
 }
-
 #[test]
 fn loader_readiness_prepared_context_with_installed_link_is_not_committed() {
     let (_fixture, mut engine, context, _record, mut session) = armed_seed_route(0);
@@ -22092,7 +22090,6 @@ fn loader_readiness_prepared_context_with_installed_link_is_not_committed() {
     engine.loader_registry.mark_attached(pending).unwrap();
     assert_eq!(engine.active_loader_hook_count(&session), 1);
 }
-
 #[test]
 fn loader_readiness_refuses_retiring_gone_or_unowned_views() {
     let (mut fixture, mut engine, context, _record, session) = armed_seed_route(0);
@@ -22131,7 +22128,6 @@ fn loader_readiness_refuses_retiring_gone_or_unowned_views() {
     );
     assert_eq!(engine.active_loader_hook_count(&session), 0);
 }
-
 #[test]
 fn loader_readiness_counts_two_independent_current_contexts() {
     let (mut fixture, mut engine, first, _record, mut session) = armed_seed_route(0);
@@ -22153,7 +22149,6 @@ fn loader_readiness_counts_two_independent_current_contexts() {
     engine.loader_registry.tombstone(first).unwrap();
     assert_eq!(engine.active_loader_hook_count(&session), 1);
 }
-
 #[test]
 fn loader_readiness_revalidates_the_current_held_loader_mapping() {
     let (_fixture, mut engine, original, _record, mut session) = armed_seed_route(0);
@@ -22187,7 +22182,6 @@ fn loader_readiness_revalidates_the_current_held_loader_mapping() {
         engine.loader_registry.tombstone(context).unwrap();
     }
 }
-
 #[test]
 fn loader_readiness_rechecks_original_pin_after_current_locator() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -22233,7 +22227,6 @@ fn loader_readiness_rechecks_original_pin_after_current_locator() {
         "matching new locator snapshots cannot replace the original pin"
     );
 }
-
 /// Real direct-ELF child, pre-exec loader pin and post-exec identity check;
 /// only kernel link installation and ring delivery use the scripted seam.
 fn mapped_loader_record(engine: &mut Engine, context: LoaderContextId) -> DiscoveryRecord {
@@ -22264,7 +22257,6 @@ fn mapped_loader_record(engine: &mut Engine, context: LoaderContextId) -> Discov
     record.hook_ts_ns = crate::attach::monotonic_ns().unwrap();
     record
 }
-
 fn owned_prearmed_seed_route(
     revalidate: bool,
 ) -> (
@@ -22332,7 +22324,6 @@ fn owned_prearmed_seed_route(
     }
     (fixture, child, engine, context, exec, session)
 }
-
 /// The owned pre-exec loader arming accepts a run cgroup scope naming
 /// the held child, exactly as it accepts the exact PID scope: the
 /// barrier-held child is discovered, armed, and never released here
@@ -22377,7 +22368,6 @@ fn owned_loader_prearm_arms_beside_a_run_cgroup_naming_the_child() {
         OwnedLoaderPrearmOutcome::Armed
     ));
 }
-
 /// Module-only skips owned initial-set loader arming entirely: no
 /// loader context binds, no dynamic-loader attach runs, and no
 /// initial-set partial gap files (the mode simply never arms it).
@@ -22433,7 +22423,6 @@ fn module_only_owned_prearm_never_arms_loader() {
         engine.counters.object_skips
     );
 }
-
 #[test]
 fn engine_retains_pid_reports_live_views_only() {
     let mut engine = Engine::empty();
@@ -22451,7 +22440,6 @@ fn engine_retains_pid_reports_live_views_only() {
     );
     assert!(!engine.retains_pid(u32::MAX), "no view, no retention");
     let sleeper = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(sleeper.pid());
     let stale_pid = sleeper.pid();
     engine
@@ -22459,13 +22447,11 @@ fn engine_retains_pid_reports_live_views_only() {
         .push(ProcessView::open(ProcessViewId(1), stale_pid).expect("sleeper view opens"));
     assert!(engine.retains_pid(stale_pid), "a live view retains its pid");
     sleeper.close();
-
     assert!(
         !engine.retains_pid(stale_pid),
         "a reaped view retains nothing"
     );
 }
-
 #[test]
 fn engine_pid_target_pin_returns_the_named_view_pin() {
     let mut engine = Engine::empty();
@@ -22488,7 +22474,6 @@ fn engine_pid_target_pin_returns_the_named_view_pin() {
     );
     assert!(engine.pid_target_pin(u32::MAX).is_none(), "no view, no pin");
 }
-
 #[test]
 fn loader_arming_gate_spares_the_owned_run_child_under_tree_scope() {
     let mut engine = Engine::empty();
@@ -22526,13 +22511,11 @@ fn loader_arming_gate_spares_the_owned_run_child_under_tree_scope() {
     sleeper.kill().expect("kill sleeper");
     sleeper.wait().expect("reap sleeper");
 }
-
 #[test]
 fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
     let me = std::process::id();
     let sleeper = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-
     std::fs::write(
         dir.path().join("cgroup.procs"),
         format!("{me}\n{}\n", sleeper.pid()),
@@ -51465,7 +51448,6 @@ fn p2_refuse_then_exit(
     );
     result
 }
-
 #[test]
 fn p2_refusal_occurrences_survive_history_and_sanitized_duplicates() {
     let (result, mut counters) = Engine::scan_retained_view_with(p2_refuse_then_exit);
@@ -51519,7 +51501,6 @@ fn p2_refusal_occurrences_survive_history_and_sanitized_duplicates() {
         ])
     );
 }
-
 #[test]
 fn p2_absorbed_refusal_survives_later_inventory_failure() {
     let (result, counters) = Engine::scan_retained_view_with(p2_refuse_then_exit);
@@ -51536,7 +51517,6 @@ fn p2_absorbed_refusal_survives_later_inventory_failure() {
         "absorbed acquisition loss depended on candidate success"
     );
 }
-
 #[test]
 fn p2_refusal_saved_before_pinning_failure() {
     let mut counters = DiscoveryCounters::default();
@@ -51550,7 +51530,6 @@ fn p2_refusal_saved_before_pinning_failure() {
         counters.object_skips
     );
 }
-
 #[test]
 fn p2_retained_scan_error_keeps_counters_and_survives_attachment() {
     let (result, counters) = Engine::scan_retained_view_with(p2_refuse_then_exit);
@@ -51595,7 +51574,6 @@ fn p2_retained_scan_error_keeps_counters_and_survives_attachment() {
         );
     }
 }
-
 #[test]
 fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
     let (modules, _) = pinned_owned_fixture();
@@ -51624,7 +51602,6 @@ fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
         std::slice::from_ref(&expected),
         "the scan reports the exact loss"
     );
-
     let (reconciled, _, _) = reconcile_scanned_modules(&modules, &mut pinned);
     let mut plan = plan::build_from_reconciled_modules(&reconciled);
     assert!(
@@ -51632,14 +51609,12 @@ fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
         "the module published no table, so nothing else records the loss: {:?}",
         plan.skipped
     );
-
     let mut tombstones = BTreeSet::new();
     record_object_skips(&mut plan, &skips, &mut tombstones);
     assert_eq!(
         plan.skipped, skips,
         "the actual skip is transferred exactly"
     );
-
     // A cgroup scans many processes mapping the same provider; one loss is
     // one line however many processes hit it — and two *different* losses
     // are still two, which a dedupe that collapsed by subject would lose.
@@ -51661,7 +51636,6 @@ fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
     // doubled skip while keeping the distinct loss.
     assert_eq!(plan.skipped, [other, expected]);
 }
-
 fn plan_with(slots: usize, refused: usize) -> plan::AttachPlan {
     let mut plan = plan::AttachPlan::from_slots(
         (0..slots)
@@ -51705,7 +51679,6 @@ fn plan_with(slots: usize, refused: usize) -> plan::AttachPlan {
     plan.entries_seen = slots;
     plan
 }
-
 fn plan_with_pins(slots: usize, refused: usize) -> (plan::AttachPlan, PinnedObjects) {
     let (_, pins) = pinned_owned_fixture();
     let pin = pins.pinned().next().unwrap();
@@ -51719,7 +51692,6 @@ fn plan_with_pins(slots: usize, refused: usize) -> (plan::AttachPlan, PinnedObje
     plan.modules[0].path = pin.path.to_string();
     (plan, pins)
 }
-
 /// One provider over the slot ceiling must not cost the capture the other
 /// providers could still have shared: the refusal is evidence (and forces
 /// PARTIAL), not an abort. It stays an error only when nothing is left.
@@ -51735,7 +51707,6 @@ fn a_partial_capacity_refusal_is_reported_and_only_an_empty_one_is_fatal() {
     let error = refusal_error(&plan_with(0, 1)).expect("a refusal with nothing left is fatal");
     assert!(error.contains("nothing to attach"), "{error}");
     assert!(error.contains("/opt/big0.so"), "{error}");
-
     // …and the refusal reaches evidence, which is what makes reporting it
     // instead of aborting honest: `render::Evidence::verdict` turns a
     // non-empty `modules_skipped` into PARTIAL (see `render`'s own tests).
@@ -51755,7 +51726,6 @@ fn a_partial_capacity_refusal_is_reported_and_only_an_empty_one_is_fatal() {
         evidence.modules_skipped[0]
     );
 }
-
 /// A manifest ignored as stale is the one §4.12 outcome with no module of
 /// its own in the plan — and the one most likely to be covering a provider
 /// the scan cannot read, which is then observed by nobody.
@@ -51778,7 +51748,6 @@ fn an_ignored_stale_manifest_is_counted_as_uncorroborated() {
     assert_eq!(uncorroborated_count(&plan, 0, 0), 0);
     assert_eq!(uncorroborated_count(&plan, 0, 1), 1);
 }
-
 /// The module-only carve excludes exactly the pure-prearm modules from
 /// the uncorroborated counter; combined sources and the mismatch /
 /// fallback terms still count.
@@ -51803,7 +51772,6 @@ fn module_only_carve_excludes_only_pure_prearm_from_uncorroborated() {
     plan.modules[0].corroborated = true;
     assert_eq!(carve(&plan, 0, 0), 0);
 }
-
 /// Integrated carve: a module-only discover plans an uncorroborated
 /// pure-prearm module while the capture counter reads exactly zero.
 #[test]
@@ -51826,7 +51794,6 @@ fn module_only_rebuild_carves_pure_prearm_uncorroborated_counter() {
     assert_eq!(uncorroborated_count(&engine.plan, 0, 0), 1);
     assert_eq!(engine.counters.uncorroborated, 0);
 }
-
 /// Module-only has NO semantic carve: seal publishes the plan's honest
 /// unverified-slot count (pure-prearm slots stay unverified and gate
 /// attribution). Pin the seal expression and the helper's absence so
@@ -51848,7 +51815,6 @@ fn module_only_semantic_slots_stay_unverified_at_seal() {
     let module_only_source = include_str!("engine/module_only.rs");
     assert!(!module_only_source.contains("fn semantic_unverified_slots_module_only"));
 }
-
 /// Module-only discovery pins the listed file and scans nothing: no
 /// enumeration, no views, `scan_ms` stays exactly zero.
 #[test]
@@ -51881,7 +51847,6 @@ fn module_only_discover_pins_without_scanning() {
             .collect::<Vec<_>>()
     );
 }
-
 /// A missing `--module-only` path is a named gap (never-stop, like a
 /// pre-arm pin failure), and the worker's flag-naming reason carries
 /// the operator's `--module-only` name, never `--prearm-module`.
@@ -51905,7 +51870,6 @@ fn module_only_discover_gaps_bad_pin_naming_module_only() {
     );
     assert!(!skip.reason.contains("--prearm-module"), "{}", skip.reason);
 }
-
 /// A trusted-input refusal fails startup naming `--module-only`,
 /// never `--prearm-module`: 513 listed files exceed the shared
 /// object ceiling before any pin is filed.
@@ -51924,7 +51888,6 @@ fn module_only_discover_refuses_fatal_pin_naming_module_only() {
     );
     assert!(!text.contains("--prearm-module inputs"), "{text}");
 }
-
 /// The inventory tick is the second live gate: in module-only mode it
 /// returns before any scope walk (the pass counter never moves).
 #[test]
@@ -51948,7 +51911,6 @@ fn module_only_refresh_inventory_never_walks_scope() {
     assert_eq!(engine.inventory_passes, 0, "no scope walk ran");
     assert!(engine.views.is_empty());
 }
-
 /// The batch gate drains and drops discovery records in module-only
 /// mode: pending loader work is cleared, nothing is scanned or admitted.
 #[test]
@@ -51983,7 +51945,6 @@ fn module_only_batch_drops_records_and_loader_work() {
     );
     assert!(!outcome.changed);
 }
-
 /// Initial loader arming is skipped in module-only mode: the retained
 /// view is never scanned for a settlement the mode never performs.
 #[test]
@@ -52005,7 +51966,6 @@ fn module_only_arm_initial_views_never_arms() {
     assert_eq!(counts.attempted, 0);
     assert_eq!(engine.loader_arms, 0);
 }
-
 /// File learning never arms in module-only mode, and stays silent:
 /// no learner and no learned-skip gap (staging is off by design).
 #[test]
@@ -52025,7 +51985,6 @@ fn module_only_start_file_learning_never_arms() {
         engine.counters.object_skips
     );
 }
-
 /// Projection stamps the additive `discovery_mode` key exactly in
 /// module-only mode; ordinary captures never serialize the key.
 #[test]
@@ -52044,7 +52003,6 @@ fn module_only_projection_stamps_discovery_mode() {
     let value = serde_json::to_value(&engine.discovery).unwrap();
     assert_eq!(value["discovery_mode"], "module-only");
 }
-
 /// Both §4.12 outcomes that attach a union mark the module corroborated, so
 /// without the outcome itself an agreement and a conflict are the same
 /// record — and `discovery_conflicts` would have nothing explaining it.
@@ -52083,7 +52041,6 @@ fn the_module_record_says_which_corroboration_outcome_it_got() {
     assert_eq!(evidence.modules[0].corroboration, vec!["single_source"]);
     assert_eq!(evidence.modules[0].sources, vec!["scan"]);
 }
-
 #[test]
 fn late_collision_invalidates_fallback_evidence_without_discovery_evidence_panic() {
     let (plan, pins) = plan_with_pins(1, 0);
@@ -52099,7 +52056,6 @@ fn late_collision_invalidates_fallback_evidence_without_discovery_evidence_panic
             required_targets: BTreeMap::new(),
         },
     });
-
     let (evidence, _) = discovery_evidence(
         &plan,
         &pins,
@@ -52107,13 +52063,11 @@ fn late_collision_invalidates_fallback_evidence_without_discovery_evidence_panic
         &crate::prearm_module::PrearmState::empty(),
         &BTreeMap::new(),
     );
-
     assert!(
         evidence.manifest_object_fallbacks.is_empty(),
         "a fallback whose exact replacement was rejected must not survive"
     );
 }
-
 /// A manifest records the `{device, inode}` its provider had on the host it was
 /// made on. Inode reuse after a rebuild is enough for that pair to collide with a
 /// *live* pin of an unrelated file — and the by-key lookup in `Session::start` is
@@ -111897,7 +111851,6 @@ fn stop_then_read_sites_settle_before_sigstop() {
         assert!(!source.contains(&banned), "{what} is back: {banned:?}");
     }
 }
-
 /// Needle: the teardown cancel guard pins all three joints. Limits (see
 /// the fix3 report): with cancel pre-latched, EITHER the pre-set skip OR
 /// an in-loop break observes it, so no behavioral test through the scan
@@ -111949,7 +111902,6 @@ fn teardown_cancel_guard_needles() {
         "both in-loop cancelled() breaks stay"
     );
 }
-
 /// Stops `pid` with SIGSTOP and waits until every task reports `T`.
 fn stop_member_for_test(pid: u32) {
     assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
@@ -111962,7 +111914,6 @@ fn stop_member_for_test(pid: u32) {
     }
     panic!("member {pid} never stopped");
 }
-
 /// Whether `pid` runs again (no task in `T`) within a bounded wait.
 fn member_resumed_for_test(pid: u32) -> bool {
     for _ in 0..500 {
@@ -111974,7 +111925,6 @@ fn member_resumed_for_test(pid: u32) -> bool {
     }
     false
 }
-
 /// The kernel identity (maps `dev` as `MKDEV`, inode) of the first
 /// executable row naming `path` in `pid`'s maps.
 fn member_exec_key_for_test(
@@ -111997,7 +111947,6 @@ fn member_exec_key_for_test(
     }
     panic!("{wanted} has no executable row in {pid}'s maps");
 }
-
 /// The exact range of the first executable row naming `path` in `pid`'s
 /// maps: the mapping a kernel row names.
 fn member_exec_range_for_test(pid: u32, path: &std::path::Path) -> (u64, u64) {
@@ -112015,7 +111964,6 @@ fn member_exec_range_for_test(pid: u32, path: &std::path::Path) -> (u64, u64) {
     }
     panic!("{wanted} has no executable row in {pid}'s maps");
 }
-
 /// A kernel row for `key`, stopped by `pid`'s mapping of `path`.
 fn member_stop_row(
     pid: u32,
@@ -112030,7 +111978,6 @@ fn member_stop_row(
         vm_end,
     }
 }
-
 /// Budgets widened so a loaded host never ends an intake early: a
 /// hold's assertions must not depend on the machine's speed.
 fn member_stop_engine() -> Engine {
@@ -112040,7 +111987,6 @@ fn member_stop_engine() -> Engine {
     engine.member_stops.member_budget = Some(std::time::Duration::from_secs(30));
     engine
 }
-
 /// A scripted session whose attaches stamp their slots, as the real
 /// session's per-slot completion does: a hold counts its provider attached
 /// only from such stamps.
@@ -112049,14 +111995,12 @@ fn attaching_session() -> ScriptedSession {
     session.stamp_attached_slots = Some(5);
     session
 }
-
 /// A member stopped at a file that is no PKCS#11 provider resumes in the
 /// same pass, and every executable file it maps (the stopping file and
 /// its neighbors) is cleared, so no later mapper stops on them.
 #[test]
 fn member_stop_clears_non_provider_files_and_resumes_at_once() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     let pid = child.pid();
     // Settle the exec before stopping: SIGSTOP freezes the child wherever
     // it lands, and the exe link alone is not readiness.
@@ -112087,7 +112031,6 @@ fn member_stop_clears_non_provider_files_and_resumes_at_once() {
         "no gap row for a non-provider"
     );
 }
-
 /// Module-only never services member stops: the stop hooks never start,
 /// so no stop-table row is read and no member is stopped or scanned.
 #[test]
@@ -112104,7 +112047,6 @@ fn module_only_member_stops_never_service() {
     );
     assert_eq!(engine.member_stops.stats.stopped, 0);
 }
-
 /// On overlayfs the hook keys the backing file (its own superblock
 /// device) while `maps` prints the overlay device: the stopping file is
 /// cleared under the kernel's key, so its next mapper does not stop on it.
@@ -112112,7 +112054,6 @@ fn module_only_member_stops_never_service() {
 #[test]
 fn member_stop_clears_the_kernel_key_when_maps_show_another_device() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     let pid = child.pid();
     // Settle the exec before stopping: SIGSTOP freezes the child wherever
     // it lands, and the exe link alone is not readiness.
@@ -112137,7 +112078,6 @@ fn member_stop_clears_the_kernel_key_when_maps_show_another_device() {
     assert!(io.cleared.contains(&maps_key), "its maps key clears too");
     assert!(member_resumed_for_test(pid), "the member runs again");
 }
-
 /// Twin: the overlay's backing inode number differs from the one `maps`
 /// prints as well. The kernel row's range still names the stopping
 /// mapping, but neither open reaches the kernel row's inode here (by
@@ -112147,7 +112087,6 @@ fn member_stop_clears_the_kernel_key_when_maps_show_another_device() {
 #[test]
 fn member_stop_leaves_an_overlay_inode_mismatch_unproven() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     let pid = child.pid();
     // Settle the exec before stopping: SIGSTOP freezes the child wherever
     // it lands, and the exe link alone is not readiness.
@@ -112173,14 +112112,12 @@ fn member_stop_leaves_an_overlay_inode_mismatch_unproven() {
     assert!(files_the_first_use_row(&engine));
     assert!(member_resumed_for_test(pid), "the member runs again");
 }
-
 /// A row whose tgid now names a process outside the run tree (the
 /// stopped member exited and its number was reused) is withdrawn without
 /// reading, clearing or signalling that process.
 #[test]
 fn member_stop_leaves_a_process_outside_the_run_tree_untouched() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     let pid = child.pid();
     // Settle the exec before stopping: SIGSTOP freezes the child wherever
     // it lands, and the exe link alone is not readiness.
@@ -112203,7 +112140,6 @@ fn member_stop_leaves_a_process_outside_the_run_tree_untouched() {
         "the process is never signalled"
     );
 }
-
 /// A held member's bound is enforced even while the pending table cannot
 /// be read: the failed read never skips the hold resolution.
 #[test]
@@ -112233,14 +112169,12 @@ fn member_stop_bound_resumes_a_held_member_while_the_table_is_unreadable() {
     assert!(!engine.member_stops_held(), "the bound still ends the hold");
     assert!(member_resumed_for_test(pid), "the member runs again");
 }
-
 /// A pin without signal authority (no pidfd) never withdraws the row
 /// it cannot resume: a fresh pin of the same process resumes it, and a
 /// pin whose process cannot be re-proven keeps the row for a later pass.
 #[test]
 fn member_stop_resume_keeps_the_row_without_signal_authority() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     let pid = child.pid();
     // Settle the exec before stopping: SIGSTOP freezes the child wherever
     // it lands, and the exe link alone is not readiness.
@@ -112269,7 +112203,6 @@ fn member_stop_resume_keeps_the_row_without_signal_authority() {
     assert_eq!(io.withdrawn, vec![pid]);
     assert!(member_resumed_for_test(pid));
 }
-
 /// A stopped `sleep` with its pending row stamped after its birth on the
 /// hook's clock: the process its row names. Settled before the stop: the
 /// no-grace release paths read each member's maps before its resume, and
@@ -112291,7 +112224,6 @@ fn stopped_member_with_row(io: &mut ScriptedMemberStops) -> (ParkedSleep, u32, u
     );
     (child, pid, stop_ns)
 }
-
 /// Whether `pid` is still stopped after a short wait (nobody resumed it).
 fn member_still_stopped_for_test(pid: u32) -> bool {
     std::thread::sleep(std::time::Duration::from_millis(40));
@@ -112300,7 +112232,6 @@ fn member_still_stopped_for_test(pid: u32) -> bool {
         .values()
         .all(|state| *state == b'T')
 }
-
 fn files_the_first_use_row(engine: &Engine) -> bool {
     engine
         .counters
@@ -112371,7 +112302,6 @@ fn member_stop_unverified_member_resumes_at_the_bound() {
 #[test]
 fn member_stop_bound_never_signals_a_process_born_after_the_stop() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     let pid = child.pid();
     // Settle the exec before stopping: SIGSTOP freezes the child wherever
     // it lands, and the exe link alone is not readiness.

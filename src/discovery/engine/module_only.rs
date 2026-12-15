@@ -40,47 +40,9 @@ impl Engine {
 
 /// The named cause filed for a listed provider whose pre-attach
 /// coverage module-only capture cannot prove. Carried in
-/// `discovery.modules_skipped`, it forces `PARTIAL` until a proof or a
-/// clean never-mapped watch covers the module.
-pub(crate) const MODULE_ONLY_UNPROVEN_REASON: &str = "module-only capture: pre-attach coverage of this listed provider is unproven (no ordering-evidence proof and no clean never-mapped watch); calls before its probes attached may be missed";
-
-/// The unverified-slot count with the proven-module carve: in
-/// module-only mode, unverified slots of a pure-prearm module with no
-/// filed unproven-coverage gap do not count (their names are proved
-/// from the pinned file's exports; no scan ran to authorize them
-/// semantically, exactly the uncorroborated carve's shape). Unproven
-/// modules and every non-module-only capture keep the ordinary count.
-pub(crate) fn semantic_unverified_slots_module_only(
-    engine: &Engine,
-    plan: &plan::AttachPlan,
-) -> usize {
-    let total = plan.semantic_unverified_slot_count();
-    if !engine.module_only_active() {
-        return total;
-    }
-    let unproven: std::collections::BTreeSet<&str> = plan
-        .modules_skipped
-        .iter()
-        .filter(|skip| skip.reason == MODULE_ONLY_UNPROVEN_REASON)
-        .map(|skip| skip.subject.as_str())
-        .collect();
-    let forgiven = plan
-        .slots
-        .iter()
-        .filter(|slot| {
-            (!slot.semantic_authorized || (slot.descriptor_index == 0 && !slot.semantic_ambiguous))
-                && slot.module_ids.iter().any(|id| {
-                    plan.modules
-                        .iter()
-                        .find(|module| module.id == *id)
-                        .is_some_and(|module| {
-                            module.source == "prearm" && !unproven.contains(module.path.as_str())
-                        })
-                })
-        })
-        .count();
-    total.saturating_sub(forgiven)
-}
+/// `discovery.modules_skipped`, it forces `PARTIAL` until an
+/// R2-D1-6 ordering proof or pause-gate proof covers the module.
+pub(crate) const MODULE_ONLY_UNPROVEN_REASON: &str = "module-only capture: pre-attach coverage of this listed provider is unproven (no witness-ordering or pause-gate proof); calls before its probes attached may be missed";
 
 /// `uncorroborated_count` with the module-only carve: pure-prearm
 /// modules (`source == "prearm"` exactly) never count, because no scan
@@ -106,64 +68,51 @@ pub(super) fn uncorroborated_count_module_only(
 
 /// Terminal proof-aware gap filing for module-only captures, run after
 /// evidence assembly in `finish_prearm_capture`. A pure-prearm module
-/// is proven only by an R2-D1-6 proof (its assembled
-/// `unobserved_windows` is the explicitly empty list) or by a clean
-/// never-mapped watch: no window, an attached declared set, a watch
-/// that ended by scope end or stop with no object change, no scan or
-/// loader ever mapped it, and no call was ever observed through it.
-/// Anything else files one named `modules_skipped` gap, so unproven
-/// pre-attach coverage reads `PARTIAL` instead of inheriting the
-/// carve-out's silence.
-pub(super) fn file_unproven_module_only_gaps(
-    engine: &mut Engine,
-    used: &std::collections::BTreeSet<plan::ModuleId>,
-) {
+/// is proven only by a real attach proof: an R2-D1-6 witness ordering
+/// proof or a pause-gate proof, both of which assembly publishes as
+/// the explicitly empty `unobserved_windows` list. A missing window
+/// is never a proof in this mode: no scan ran to establish
+/// never-mapped, and a witness that found the file mapped suppresses
+/// the base window exactly like a clean one. Anything unproven files
+/// one named `modules_skipped` gap and restores the modules' share of
+/// the uncorroborated count the rebuild carved wholesale, so unproven
+/// pre-attach coverage reads `PARTIAL` under both named causes.
+pub(super) fn file_unproven_module_only_gaps(engine: &mut Engine) {
     if !engine.module_only_active() {
         return;
     }
     // Collect first: the filing mutates `discovery`/`plan` below.
-    let mut subjects: Vec<String> = Vec::new();
+    let mut subjects: Vec<(String, bool)> = Vec::new();
     for module in &engine.plan.modules {
         if module.source != "prearm" {
             continue;
         }
-        let record = engine
+        let proven = engine
             .discovery
             .modules
             .iter()
-            .find(|record| record.id == module.id);
-        let proven = record.is_some_and(|record| {
-            let proof_empty = record
-                .unobserved_windows
-                .as_ref()
-                .is_some_and(Vec::is_empty);
-            let mapped = record.sources.contains(&"scan") || record.first_loaded_by.is_some();
-            let clean_watch = record.watch.as_ref().is_some_and(|watch| {
-                watch.changed.is_none()
-                    && matches!(
-                        watch.ended_by,
-                        Some(crate::render::PrearmWatchEnd::ScopeEnd)
-                            | Some(crate::render::PrearmWatchEnd::Stop)
-                    )
+            .find(|record| record.id == module.id)
+            .is_some_and(|record| {
+                record
+                    .unobserved_windows
+                    .as_ref()
+                    .is_some_and(Vec::is_empty)
             });
-            let never_mapped_clean = record.unobserved_windows.is_none()
-                && clean_watch
-                && !mapped
-                && !used.contains(&module.id)
-                && matches!(record.attached_at_ns, Some(Some(_)));
-            proof_empty || never_mapped_clean
-        });
         if !proven {
-            subjects.push(module.path.clone());
+            subjects.push((module.path.clone(), !module.corroborated));
         }
     }
-    for subject in subjects {
+    for (subject, restore_uncorroborated) in subjects {
         let gap = Skipped {
             subject: subject.clone(),
             reason: MODULE_ONLY_UNPROVEN_REASON.into(),
         };
         if !engine.plan.modules_skipped.contains(&gap) {
             engine.plan.modules_skipped.push(gap.clone());
+            if restore_uncorroborated {
+                engine.counters.uncorroborated = engine.counters.uncorroborated.saturating_add(1);
+                engine.discovery.uncorroborated = engine.discovery.uncorroborated.saturating_add(1);
+            }
         }
         let rendered = crate::render::SkippedOut {
             name: gap.subject.clone(),
@@ -501,6 +450,7 @@ mod tests {
         let mut engine = module_only_engine();
         let dir = tempfile::tempdir().unwrap();
         engine.scope = crate::scope::cgroup(dir.path()).unwrap();
+        engine.last_scope_walk_complete = false;
         engine.freshen_newcomer_marks();
         assert!(!engine.last_scope_walk_complete, "no scope walk ran");
         assert!(engine.counters.object_skips.is_empty());

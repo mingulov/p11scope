@@ -57,7 +57,6 @@ pub(crate) trait MemberStopIo {
     /// `/proc/<tgid>/cgroup` read alone.
     fn tgid_in_run_tree(&mut self, tgid: u32) -> Result<bool, String>;
 }
-
 /// The longest a member stays stopped for one provider attach, counted
 /// from the kernel's stop. Past it the member resumes unprotected and the
 /// first-use row is filed: a stuck attach never wedges the run
@@ -94,7 +93,6 @@ struct HoldState {
     attached: bool,
     refused: bool,
 }
-
 /// One stopped member waiting for its providers' attach.
 pub(crate) struct HeldMember {
     pin: crate::process::PidPin,
@@ -105,7 +103,6 @@ pub(crate) struct HeldMember {
     providers: Vec<(u64, u64)>,
     since_ns: u64,
 }
-
 /// Engine-side state of the first-map stop.
 #[derive(Default)]
 pub(crate) struct MemberStopState {
@@ -160,7 +157,6 @@ pub(crate) struct MemberStopState {
     pub(crate) overlay_devs: Option<BTreeSet<u64>>,
     pub(crate) stats: MemberStopStats,
 }
-
 impl MemberStopState {
     /// Records a provider identity staged by a stop, bounded: past the
     /// cap an identity is not retained and the overflow counts. Its
@@ -173,7 +169,6 @@ impl MemberStopState {
             self.stats.stop_staged_overflow = self.stats.stop_staged_overflow.saturating_add(1);
         }
     }
-
     /// Records a refused staging (bounded like the settled set: past the
     /// cap a refused identity is not retained and counted, and its hold
     /// ends at the bound instead). Re-recording a retained identity is
@@ -185,7 +180,6 @@ impl MemberStopState {
             self.stats.refused_overflow = self.stats.refused_overflow.saturating_add(1);
         }
     }
-
     /// Records the maps key a staged identity pinned under. Every staging
     /// records, held or not: the intake and the drain race to queue first,
     /// so conditioning on the stop mark would miss drain-first holds, and
@@ -203,7 +197,6 @@ impl MemberStopState {
         }
     }
 }
-
 /// Service totals, for the diagnostic summary and the tests.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MemberStopStats {
@@ -245,7 +238,6 @@ pub(crate) struct MemberStopStats {
     /// invocation because no grace period was proven.
     pub(crate) unsettled_reads: u64,
 }
-
 /// Backstop coverage from the service totals: `(attached, unattached)`.
 ///
 /// `attached` counts provider mappers held until their probes attached.
@@ -290,7 +282,6 @@ pub(crate) fn member_stop_coverage(stats: &MemberStopStats) -> (u64, u64) {
         .saturating_add(unreadable);
     (attached_resumes, unattached)
 }
-
 /// One executable file row of a member's maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ExecRow {
@@ -721,6 +712,17 @@ impl Engine {
         session: &mut dyn EngineSession,
         now_ns: Option<u64>,
     ) {
+        if self.module_only_active() {
+            // Module-only never starts the stop hooks, so no member is
+            // ever stopped or scanned here. Resume-only defense: a held
+            // member (impossible when hooks never started) drains
+            // without intake, maps reads or staging.
+            self.member_stops.disabled = true;
+            if !self.member_stops.held.is_empty() || !self.member_stops.retrying.is_empty() {
+                self.drain_after_guard_loss(io, now_ns.or_else(crate::attach::monotonic_ns));
+            }
+            return;
+        }
         if self.member_stops.disabled {
             self.drain_after_guard_loss(io, now_ns.or_else(crate::attach::monotonic_ns));
             return;
@@ -1134,7 +1136,6 @@ impl Engine {
         )
         .is_some()
     }
-
     fn clear_member_file(&mut self, io: &mut dyn MemberStopIo, key: MemberFileKey) {
         if io.clear(key).is_ok() {
             self.member_stops.stats.cleared_files =
@@ -1161,7 +1162,6 @@ impl Engine {
     fn resume_member(io: &mut dyn MemberStopIo, pin: &crate::process::PidPin) -> bool {
         Self::resume_member_with(io, pin, &mut |pin| pin.send_signal(libc::SIGCONT))
     }
-
     fn resume_member_with(
         io: &mut dyn MemberStopIo,
         pin: &crate::process::PidPin,
@@ -1553,7 +1553,6 @@ impl Engine {
             self.resume_pending_after_guard_loss(io, tgid, since_ns);
         }
     }
-
     fn resume_pending_after_guard_loss(
         &mut self,
         io: &mut dyn MemberStopIo,
@@ -1828,7 +1827,6 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     /// Backstop coverage classifies every service total: attached
     /// holds prove coverage, every unattached end counts (each filed
     /// its first-use row), and every other end is neutral. The table

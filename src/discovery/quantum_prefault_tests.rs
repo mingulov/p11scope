@@ -122,6 +122,55 @@ fn prefault_ranges_select_only_matching_readable_file_mappings() {
     );
 }
 
+/// Maps-key collision at the selection level: a witness-proven
+/// copy-up pair shares one maps key, and the range keeps BOTH
+/// objects as custody candidates — truncating to the first would
+/// silently skip a file custody might have proven. (The
+/// second-matches proof itself is pinned at the identity level by
+/// `prefault_custody_compares_kernel_identities_not_maps_devices`.)
+#[test]
+fn prefault_ranges_keep_every_same_key_copy_up_candidate() {
+    use crate::discovery::identity::test_fixture::{mark_pre_copy_up, pin_set, repath_single_pin};
+    let key = ObjectKey {
+        device: Device {
+            major: 0,
+            minor: 140,
+        },
+        inode: 100,
+    };
+    let merge = "/merged/libsofthsm2.so";
+    let mut upper = pin_set(&[(key, "sha-u", 1)], false);
+    let mut lower = pin_set(&[(key, "sha-l", 2)], false);
+    mark_pre_copy_up(&mut lower);
+    repath_single_pin(&mut upper, merge);
+    repath_single_pin(&mut lower, merge);
+    let mut pins = crate::discovery::identity::PinnedObjects::empty();
+    assert!(pins.absorb(upper).is_empty());
+    assert!(pins.absorb(lower).is_empty());
+    assert_eq!(pins.pinned().count(), 2);
+    let upper_id = pins.pinned().find(|pin| pin.sha256 == "sha-u").unwrap().id;
+    let lower_id = pins.pinned().find(|pin| pin.sha256 == "sha-l").unwrap().id;
+    let maps = vec![MapEntry {
+        start: 0x1000,
+        end: 0x2000,
+        file_offset: 0,
+        permissions: *b"r--p",
+        device: key.device,
+        inode: key.inode,
+        raw_path: None,
+    }];
+    let ranges = crate::discovery::engine::getter::prefault::prefault_getter_ranges(
+        &maps,
+        &[upper_id, lower_id],
+        &pins,
+    );
+    assert_eq!(
+        ranges,
+        vec![(0x1000, 0x2000, vec![upper_id, lower_id])],
+        "both same-key objects stay candidates for custody"
+    );
+}
+
 #[test]
 fn prefault_read_ranges_chunks_charges_and_skips_failed_ranges() {
     let ranges = [(0x1000u64, 0x1000 + 0x18000), (0x90000, 0x90000 + 0x8000)];
@@ -526,6 +575,11 @@ fn deferral_reasons_round_trip_and_merge_count_variants() {
         ),
         (
             "scope",
+            scan_cap_deferral(30, 2, 4, true),
+            scan_cap_deferral(41, 4, 4, true),
+        ),
+        (
+            "scope",
             R::ScanCap {
                 total: 7,
                 selected: 3,
@@ -594,6 +648,14 @@ fn deferral_reasons_round_trip_and_merge_count_variants() {
             "count variants merge: {first:?} / {second:?}"
         );
     }
+    assert_eq!(
+        dedup_key("scope", &scan_cap_deferral(30, 2, 4, true).render()),
+        (
+            "scope".to_string(),
+            "# process in scope; live discovery selected # new candidate for deep scanning by provider rarity (limit #)".to_string()
+        ),
+        "the live scan-cap variants merge under their literal shape template"
+    );
     let canonicals = canonical_deferrals();
     assert_eq!(canonicals.len(), 12, "one canonical filing per shape");
     for (index, reason) in canonicals.iter().enumerate() {
@@ -617,6 +679,36 @@ fn deferral_reasons_round_trip_and_merge_count_variants() {
         ),
         "non-enrolled per-object reasons stay exact"
     );
+    // The retire family against the count-free quantum reason: the
+    // retire render keys by its shape template while the quantum
+    // reason (deliberately non-enrolled) keys by its exact text, so
+    // the two never merge. The quantum literal is anchored to
+    // production by `quantum_deferral_records_dedupe_across_deferred_counts`,
+    // which matches the same text through the real tick path.
+    let retire = R::NewcomerIsolation {
+        pending: 3,
+        admitted: 2,
+        limit: 4,
+    };
+    let quantum = "tick deep-scan quantum exhausted; refreshed views deferred to the next tick";
+    assert_ne!(
+        dedup_key("scope", &retire.render()),
+        dedup_key("scope", quantum),
+        "the retire family stays distinct from the count-free quantum reason"
+    );
+    assert_eq!(
+        dedup_key("scope", &retire.render()),
+        (
+            "scope".to_string(),
+            "# new process pending; tick admitted # for deep scanning (tick limit #)".to_string()
+        ),
+        "the retire render keys by its literal shape template"
+    );
+    assert_eq!(
+        R::recognize(quantum),
+        None,
+        "the quantum reason stays non-enrolled"
+    );
 }
 
 /// Filing each enrolled family twice with different counts through
@@ -625,11 +717,18 @@ fn deferral_reasons_round_trip_and_merge_count_variants() {
 #[test]
 fn counted_deferral_sites_dedupe_at_the_owner() {
     let mut engine = Engine::empty();
-    let filings: &[(&str, R, R)] = &[
+    // Each filing carries the literal text both variants must render:
+    // comparing the owner's row against `second.render()` would test
+    // the formatter against itself, so a swapped or dropped count
+    // would stay green. These literals are transcribed from the
+    // pre-typed producer formats, not from `render()`.
+    let filings: &[(&str, R, R, &str, &str)] = &[
         (
             "live discovery rotation",
             R::CoolingRotation { cooling: 3 },
             R::CoolingRotation { cooling: 1 },
+            "3 unscanned processes are cooling down after exploratory rotation",
+            "1 unscanned process is cooling down after exploratory rotation",
         ),
         (
             "live discovery rotation",
@@ -641,6 +740,8 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
                 evicted: 3,
                 limit: 2,
             },
+            "exploratory rotation evicted 1 provider-free process view to reach unscanned processes (limit 2)",
+            "exploratory rotation evicted 3 provider-free process views to reach unscanned processes (limit 2)",
         ),
         (
             "live discovery transport",
@@ -652,6 +753,8 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
                 records: 9,
                 malformed: 1,
             },
+            "discovery transport unavailable: dequeue failed after 5 records (2 malformed); prefix applied",
+            "discovery transport unavailable: dequeue failed after 9 records (1 malformed); prefix applied",
         ),
         (
             "process maps sweep",
@@ -663,6 +766,8 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
                 unavailable: 5,
                 attempted: 9,
             },
+            "maps snapshots unavailable for 2 of 9 attempted processes; provider presence remains unknown",
+            "maps snapshots unavailable for 5 of 9 attempted processes; provider presence remains unknown",
         ),
         (
             "scope",
@@ -680,6 +785,8 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
                 deferred: 6,
                 tail: ReconTail::Plain,
             },
+            "reconciliation sweep covered 9 of 10 observed processes and revalidated 2 retained generations; 1 deferred to the next sweep",
+            "reconciliation sweep covered 4 of 10 observed processes and revalidated 0 retained generations; 6 deferred to the next sweep",
         ),
         (
             "scope",
@@ -697,6 +804,8 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
                 deferred: 6,
                 tail: ReconTail::ClockUnavailable,
             },
+            "reconciliation sweep covered 9 of 10 observed processes and revalidated 2 retained generations; wall clock unavailable, 1 deferred to the next sweep",
+            "reconciliation sweep covered 4 of 10 observed processes and revalidated 2 retained generations; wall clock unavailable, 6 deferred to the next sweep",
         ),
         (
             "scope",
@@ -714,16 +823,22 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
                 deferred: 6,
                 tail: ReconTail::QuantumExhausted,
             },
+            "reconciliation sweep covered 9 of 10 observed processes and revalidated 2 retained generations; wall-time quantum exhausted, 1 deferred to the next sweep",
+            "reconciliation sweep covered 4 of 10 observed processes and revalidated 2 retained generations; wall-time quantum exhausted, 6 deferred to the next sweep",
         ),
         (
             "scope",
             scan_cap_deferral(30, 2, 4, false),
             scan_cap_deferral(41, 3, 9, false),
+            "30 processes in scope; discovery selected 2 for deep scanning by provider rarity (limit 4); unselected processes may contain undiscovered providers",
+            "41 processes in scope; discovery selected 3 for deep scanning by provider rarity (limit 9); unselected processes may contain undiscovered providers",
         ),
         (
             "scope",
             scan_cap_deferral(30, 2, 4, true),
             scan_cap_deferral(30, 1, 4, true),
+            "30 processes in scope; live discovery selected 2 new candidates for deep scanning by provider rarity (limit 4)",
+            "30 processes in scope; live discovery selected 1 new candidate for deep scanning by provider rarity (limit 4)",
         ),
         (
             "scope",
@@ -739,9 +854,11 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
                 limit: 8,
                 form: ScanCapForm::Deferred,
             },
+            "7 processes in scope; live discovery deferred 3 unscanned processes to the periodic reconciliation sweep (limit 4)",
+            "9 processes in scope; live discovery deferred 5 unscanned processes to the periodic reconciliation sweep (limit 8)",
         ),
     ];
-    for (subject, first, second) in filings {
+    for (subject, first, second, _, _) in filings {
         engine.mark_deferral(subject, *first);
         engine.mark_deferral(subject, *second);
     }
@@ -779,14 +896,39 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
         );
         rows[0].reason.clone()
     };
-    for (subject, _first, second) in filings {
+    for (subject, first, second, expected_first, expected_newest) in filings {
+        assert_eq!(
+            first.render(),
+            *expected_first,
+            "first render is literal for {subject}/{:?}",
+            first.shape()
+        );
+        assert_eq!(
+            second.render(),
+            *expected_newest,
+            "newest render is literal for {subject}/{:?}",
+            second.shape()
+        );
         assert_eq!(
             newest(subject, second.shape()),
-            second.render(),
+            *expected_newest,
             "newest text carried for {subject}/{:?}",
             second.shape()
         );
     }
+    assert_eq!(
+        R::NewcomerIsolation {
+            pending: 3,
+            admitted: 2,
+            limit: 4,
+        }
+        .render(),
+        "3 new processes pending; tick admitted 2 for deep scanning (tick limit 4)"
+    );
+    assert_eq!(
+        R::InvisibleMembers { invisible: 1 }.render(),
+        "1 member is listed as 0 in cgroup.procs: outside this observer's PID namespace, so none of them was scanned; a provider only they map is never discovered"
+    );
     assert_eq!(
         newest("live discovery tick", DeferralShape::NewcomerIsolation),
         "5 new processes pending; tick admitted 4 for deep scanning (tick limit 4)"
@@ -819,7 +961,13 @@ fn deferral_upserts_reach_plan_and_losses_with_newest_text() {
     record_object_skips(&mut plan, std::slice::from_ref(&second), &mut tombstones);
     assert_eq!(plan.skipped.len(), 1, "one plan row: {:?}", plan.skipped);
     assert_eq!(
-        plan.skipped[0].reason, second.reason,
+        first.reason,
+        "maps snapshots unavailable for 2 of 9 attempted processes; provider presence remains unknown",
+        "the older variant renders its literal counts"
+    );
+    assert_eq!(
+        plan.skipped[0].reason,
+        "maps snapshots unavailable for 5 of 9 attempted processes; provider presence remains unknown",
         "plan carries newest text"
     );
     let mut losses = BTreeMap::new();
@@ -834,7 +982,7 @@ fn deferral_upserts_reach_plan_and_losses_with_newest_text() {
     assert_eq!(losses.len(), 1, "one losses row: {losses:?}");
     assert_eq!(
         losses.values().next().expect("the folded loss").reason,
-        second.reason,
+        "maps snapshots unavailable for 5 of 9 attempted processes; provider presence remains unknown",
         "losses carry newest text"
     );
 }

@@ -105471,7 +105471,7 @@ fn queued_retirement_postpones_only_ending_cleanup_exactly() {
 fn quantum_deferral_records_stand_only_while_a_rescan_is_owed() {
     let record = Skipped {
         subject: "live discovery tick".into(),
-        reason: "tick deep-scan quantum exhausted; 2 refreshed views deferred to the next tick"
+        reason: "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
             .into(),
     };
     let seed = |engine: &mut Engine, owed: &[ProcessViewId]| {

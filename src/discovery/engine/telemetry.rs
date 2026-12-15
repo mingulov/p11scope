@@ -206,7 +206,7 @@ impl Engine {
             reason: reason.into(),
         };
         attribution::note(&skipped);
-        if !self.counters.object_skips.contains(&skipped) {
+        if !skip_dedup::object_skips_contains(&self.counters.object_skips, &skipped) {
             self.counters.object_skips.push(skipped);
         }
         // The batch-tail merge folds `object_skips` into the published
@@ -869,7 +869,7 @@ impl Engine {
     pub(super) fn note_object_skips(&mut self, skipped: Vec<Skipped>) {
         attribution::note_all(&skipped);
         for skip in skipped {
-            if !self.counters.object_skips.contains(&skip) {
+            if !skip_dedup::object_skips_contains(&self.counters.object_skips, &skip) {
                 self.counters.object_skips.push(skip);
                 self.note_facts_mutated();
             }

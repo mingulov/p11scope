@@ -3,17 +3,33 @@
 //! split-from: src/discovery/engine/getter.rs
 
 use super::*;
+use crate::discovery::identity::FileIdentity;
 
 impl Engine {
-    /// Faults in the getter site objects' readable, non-executable,
-    /// file-backed mappings of `view` before their getter hooks attach.
-    /// The getter-return probes read the returned tables with nofault
+    /// Faults in the getter site objects' readable file-backed
+    /// mappings of `view` before their getter hooks attach. The
+    /// getter-return probes read the returned tables with nofault
     /// bounded reads, which fail on pages the target never touched; a
     /// faulting read here makes those pages resident first. Best-effort
     /// only: it never blocks or fails the attach, files no gap of its
     /// own, and its bytes are discarded unread — a page that stays
     /// non-resident still reports through the ordinary bounded-read gap.
-    pub(super) fn prefault_manifest_getter_data(
+    ///
+    /// Custody is kernel identity against kernel identity: a range is
+    /// read only when the target `map_files` identity of its exact span
+    /// (read through the view's bracketed filesystem) equals the pinned
+    /// object's own held-fd self-mapping identity. Maps device numbers
+    /// never enter the proof: they render the superblock device, and a
+    /// userspace `st_dev` word must never be decoded with the kernel
+    /// layout — the two disagree off btrfs-shaped devices, which made
+    /// the earlier proof drop every range on typical hosts.
+    ///
+    /// The read loop honours the live frame deadline and the capture
+    /// I/O ceiling per chunk and records every byte read. It does not
+    /// gate on the scan-window work charge: at attach time no scan is
+    /// active, so that charge refuses unconditionally there and would
+    /// silently disable the prefault exactly where it must run.
+    pub(crate) fn prefault_manifest_getter_data(
         &mut self,
         view: ProcessViewId,
         sites: &[(PinnedObjectId, u64, String)],
@@ -40,73 +56,130 @@ impl Engine {
         let Ok(maps) = Self::read_maps(&self.views[position], &mut self.budget) else {
             return;
         };
-        let pid = self.views[position].pid();
         let mut ranges = prefault_getter_ranges(&maps, &objects, &self.pinned);
-        ranges.retain(|(start, end, device, inode)| {
-            self.budget.charge(1) && prefault_range_proven(pid, *start, *end, *device, *inode)
-        });
+        let mut expected: Vec<(PinnedObjectId, FileIdentity)> = Vec::new();
+        for object in &objects {
+            if let Ok(mapped) = self.pinned.object_mapped_identity(*object) {
+                expected.push((*object, mapped.identity));
+            }
+        }
+        ranges.retain(|(_, _, object)| expected.iter().any(|(id, _)| id == object));
         if ranges.is_empty() {
             return;
         }
-        let plain: Vec<(u64, u64)> = ranges
-            .iter()
-            .map(|(start, end, _, _)| (*start, *end))
-            .collect();
-        let Ok(Ok(mem)) = self.views[position]
-            .with_filesystem(&mut self.budget, |filesystem, _| {
-                Ok(filesystem.open_memory())
+        let frame_deadline = self.frame_deadline_ns;
+        let cancel_flag = self.cancel_flag.clone();
+        let collected_finish = self.collected_finish_actions.is_some();
+        let frame_spent = |deadline: Option<u64>, cancelled: bool| {
+            deadline.is_some_and(|deadline| {
+                (!collected_finish && cancelled)
+                    || crate::attach::monotonic_ns().is_some_and(|now| now >= deadline)
+            })
+        };
+        let cancelled = || {
+            cancel_flag
+                .as_ref()
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        let Ok((mem, plain)) =
+            self.views[position].with_filesystem(&mut self.budget, |fs, work| {
+                let mut plain: Vec<(u64, u64)> = Vec::new();
+                for (start, end, object) in &ranges {
+                    if frame_spent(frame_deadline, cancelled())
+                        || work.check_deadline_now().is_some()
+                    {
+                        break;
+                    }
+                    let Some((_, identity)) = expected.iter().find(|(id, _)| id == object) else {
+                        continue;
+                    };
+                    let identity = *identity;
+                    let proven =
+                        prefault_range_proven_with(*start, *end, &identity, &mut |s, e| {
+                            fs.mapped_file_metadata(s, e, work)
+                                .map(|metadata| FileIdentity::of(&metadata))
+                        });
+                    if proven {
+                        plain.push((*start, *end));
+                    }
+                }
+                if plain.is_empty() {
+                    return Err("no prefault range proven".into());
+                }
+                Ok((fs.open_memory().map_err(|e| e.to_string())?, plain))
             })
         else {
             return;
         };
+        let budget = std::cell::RefCell::new(&mut self.budget);
         let _ = prefault_read_ranges(
             &plain,
-            &mut || self.budget.charge(1) && self.budget.check_deadline_now().is_none(),
-            &mut |addr, buf| std::os::unix::fs::FileExt::read_at(&mem, buf, addr),
+            &mut || {
+                if frame_spent(frame_deadline, cancelled()) {
+                    return false;
+                }
+                let mut budget = budget.borrow_mut();
+                if budget.check_deadline_now().is_some() {
+                    return false;
+                }
+                // A spent capture I/O window stops the pass; with no
+                // window active the recorded bytes still debit the
+                // capture total below.
+                !matches!(budget.remaining_window_io(), Ok(0))
+            },
+            &mut |addr, buf| match std::os::unix::fs::FileExt::read_at(&mem, buf, addr) {
+                Ok(read) => {
+                    budget.borrow_mut().record_io(read);
+                    Ok(read)
+                }
+                Err(error) => Err(error),
+            },
         );
     }
 }
 
-/// The readable, non-executable, file-backed ranges of `maps` whose
-/// object key matches one of `objects` in `pinned`, in maps order, each
-/// with the maps-rendered device and inode a later custody proof checks.
+/// The readable, file-backed ranges of `maps` whose object key matches
+/// one of `objects` in `pinned`, in maps order, each with the first
+/// matching pinned object a later custody proof checks. Executable
+/// ranges are included: getter tables can sit in an RX segment, and
+/// the prefault bytes are discarded unread.
 pub(crate) fn prefault_getter_ranges(
     maps: &[MapEntry],
     objects: &[PinnedObjectId],
     pinned: &PinnedObjects,
-) -> Vec<(u64, u64, Device, u64)> {
+) -> Vec<(u64, u64, PinnedObjectId)> {
     maps.iter()
-        .filter(|entry| {
-            entry.permissions[0] == b'r'
-                && entry.permissions[2] != b'x'
-                && entry.inode != 0
-                && entry.end > entry.start
+        .filter(|entry| entry.permissions[0] == b'r' && entry.inode != 0 && entry.end > entry.start)
+        .filter_map(|entry| {
+            objects
+                .iter()
+                .find(|object| {
+                    pinned.object_matches_key(
+                        **object,
+                        entry.device.major,
+                        entry.device.minor,
+                        entry.inode,
+                    )
+                })
+                .map(|object| (entry.start, entry.end, *object))
         })
-        .filter(|entry| {
-            objects.iter().any(|object| {
-                pinned.object_matches_key(
-                    *object,
-                    entry.device.major,
-                    entry.device.minor,
-                    entry.inode,
-                )
-            })
-        })
-        .map(|entry| (entry.start, entry.end, entry.device, entry.inode))
         .collect()
 }
 
-/// Custody for one prefault range: the live `map_files` entry for the
-/// exact address span still names the mapped file the maps snapshot
-/// showed. A mismatch or an unreadable entry skips the range — the
-/// prefault is best-effort, so skipping is the safe direction.
-fn prefault_range_proven(pid: u32, start: u64, end: u64, device: Device, inode: u64) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    let path = format!("/proc/{pid}/map_files/{start:x}-{end:x}");
-    let Ok(metadata) = std::fs::metadata(&path) else {
-        return false;
-    };
-    metadata.ino() == inode && Device::from_kdev(metadata.dev()) == device
+/// Custody for one prefault range: the live kernel identity of the
+/// exact span equals the pinned object's kernel identity. A mismatch
+/// or an unreadable candidate skips the range — the prefault is
+/// best-effort, so skipping is the safe direction.
+pub(crate) fn prefault_range_proven_with<F>(
+    start: u64,
+    end: u64,
+    expected: &FileIdentity,
+    identity_of: &mut F,
+) -> bool
+where
+    F: FnMut(u64, u64) -> std::io::Result<FileIdentity>,
+{
+    identity_of(start, end).is_ok_and(|candidate| candidate == *expected)
 }
 
 /// Reads every range in `CHUNK`-sized pieces through `read`, charging

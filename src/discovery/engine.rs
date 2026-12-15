@@ -126,7 +126,6 @@ mod finish;
 mod getter;
 mod graph;
 mod initial;
-
 mod initial_plan;
 mod leader_exit;
 mod learn;
@@ -143,6 +142,7 @@ mod refresh;
 mod retire;
 mod scan_orch;
 mod selection;
+pub(crate) mod skip_dedup;
 mod telemetry;
 mod tick;
 mod trace;
@@ -4471,7 +4471,7 @@ fn resolve_prearm_pieces(
 /// and `merge_current` share this shape so a tombstone one writes the other
 /// reads; a drift between the two would resurrect retired gaps.
 fn scan_gap_key(skip: &Skipped) -> (String, String) {
-    (skip.subject.clone(), skip.reason.clone())
+    skip_dedup::skipped_dedup_key(&skip.subject, &skip.reason)
 }
 
 /// Folds the scan's own object-level losses into the plan's skip list, where

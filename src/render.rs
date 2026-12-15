@@ -34,7 +34,6 @@ pub use self::verdict::*;
 pub(crate) fn exit_rescan_entry_line_for_test(entry: &ExitRescanEntry) -> String {
     exit_rescan_entry_line(entry)
 }
-
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Evidence {
     /// Function records discovery decoded across every walked surface, whether
@@ -398,7 +397,6 @@ pub struct Evidence {
     pub p11scope_env: Vec<EnvEvidence>,
     pub completeness: &'static str,
 }
-
 #[cfg(test)]
 #[test]
 fn physical_gap_category_requires_exact_internal_subject_and_description() {
@@ -475,7 +473,6 @@ fn run_tree_gaps_project_under_their_own_subject_with_finite_reasons() {
         assert!(!json.contains("permission denied"), "{json}");
     }
 }
-
 #[test]
 fn pause_arm_and_member_stop_gaps_project_named_without_target_data() {
     for (subject, reason) in [
@@ -513,7 +510,6 @@ fn pause_arm_and_member_stop_gaps_project_named_without_target_data() {
         assert!(!json.contains("os error 1"), "{json}");
     }
 }
-
 #[test]
 fn pause_release_unproven_gap_projects_named_and_redacts_cross_subject() {
     let projected = capture_skipped_out(&Skipped {
@@ -543,7 +539,6 @@ fn pause_release_unproven_gap_projects_named_and_redacts_cross_subject() {
         assert!(!json.contains("os error 3"), "{json}");
     }
 }
-
 #[test]
 fn pause_release_unproven_gap_histogram_names_the_row_with_its_count() {
     let mut ev = tests::evidence();
@@ -589,7 +584,6 @@ fn coverage_retired_gaps_project_under_their_own_subject_with_finite_reason() {
         assert!(!json.contains("secret"), "{json}");
     }
 }
-
 #[cfg(test)]
 #[test]
 fn never_stop_gaps_project_to_finite_reasons_without_paths() {
@@ -1149,7 +1143,6 @@ impl Evidence {
         self.completeness = "PARTIAL";
     }
 }
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1187,7 +1180,6 @@ pub(crate) mod tests {
             rv_counts: Default::default(),
         }
     }
-
     #[test]
     fn counter_modes_render_their_timing_availability() {
         use p11scope_ebpf_common::bucket_of;
@@ -1233,7 +1225,6 @@ pub(crate) mod tests {
             );
         }
     }
-
     #[test]
     fn counter_timing_ignores_unavailable_fields_and_preserves_measured_zero() {
         use p11scope_ebpf_common::bucket_of;
@@ -1270,7 +1261,6 @@ pub(crate) mod tests {
             })
         );
     }
-
     #[test]
     fn human_counter_percentiles_follow_capability_with_poisoned_buckets() {
         use p11scope_ebpf_common::bucket_of;
@@ -1306,7 +1296,6 @@ pub(crate) mod tests {
             );
         }
     }
-
     #[test]
     fn protected_counter_snapshot_adapters_preserve_legacy_outputs() {
         for profile in [false, true] {
@@ -1361,7 +1350,6 @@ pub(crate) mod tests {
             );
         }
     }
-
     #[test]
     fn protected_counter_snapshot_metadata_uses_actual_modes_and_aggregate_totals() {
         let mut detail =
@@ -1423,7 +1411,6 @@ pub(crate) mod tests {
             }
         }
     }
-
     #[test]
     fn protected_counter_failures_and_discontinuity_cannot_render_complete() {
         for fault in [
@@ -1824,7 +1811,6 @@ pub(crate) mod tests {
         assert!(!line.contains("discovery step"), "{line}");
         assert!(!line.contains("4100"), "{line}");
     }
-
     #[test]
     fn profile_v3_selection_contract_is_exact() {
         let ev = evidence();
@@ -1883,7 +1869,6 @@ pub(crate) mod tests {
             assert_eq!(metrics["evidence"][field], 0, "{field}");
         }
     }
-
     #[test]
     fn profile_v3_gap_exe_hints_split_is_exact_when_armed() {
         let mut ev = evidence();
@@ -2011,7 +1996,6 @@ pub(crate) mod tests {
             .remove("gap_exe_hints");
         assert_eq!(armed, plain);
     }
-
     #[test]
     fn profile_v3_gap_exit_mappings_split_is_exact_when_armed() {
         let mut ev = evidence();
@@ -2037,7 +2021,6 @@ pub(crate) mod tests {
             profile["evidence"]["gap_exit_mappings"]
         );
     }
-
     #[test]
     fn profile_v3_gap_exit_mappings_absent_unless_armed() {
         let ev = evidence();
@@ -2552,7 +2535,6 @@ pub(crate) mod tests {
                 .is_none()
         );
     }
-
     #[test]
     fn metrics_serializes_actual_attach_backend_metadata() {
         let pid_fallback = crate::attach::select_session_backend(
@@ -2667,7 +2649,6 @@ pub(crate) mod tests {
             "output evidence never re-reads the global cache"
         );
     }
-
     #[test]
     fn profile_v3_selection_variants_have_exact_inner_shapes() {
         use p11scope_manifest::manifest::{
@@ -3543,7 +3524,6 @@ pub(crate) mod tests {
             drain_interval_ms: 1000,
         }
     }
-
     #[test]
     fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_metrics() {
         use crate::discovery::scan::Skipped;
@@ -3631,7 +3611,6 @@ pub(crate) mod tests {
             }
         }
     }
-
     #[test]
     fn clean_capture_is_complete() {
         let mut ev = evidence();
@@ -4957,7 +4936,6 @@ pub(crate) mod tests {
         );
         assert!(!quiet.contains("sessions:"), "{quiet}");
     }
-
     #[test]
     fn live_view_names_why_the_verdict_is_partial() {
         let frame = |mutate: fn(&mut Evidence), seal: bool| {
@@ -5106,7 +5084,6 @@ pub(crate) mod tests {
             assert!(out.contains("unexplained"), "{out}");
         }
     }
-
     #[test]
     fn live_view_shows_every_discovery_gap_behind_a_partial_verdict() {
         let mut ev = evidence();
@@ -8943,7 +8920,6 @@ pub(crate) mod tests {
             "{text}"
         );
     }
-
     #[test]
     fn slot_sizing_json_reports_the_downsize_or_stays_absent() {
         // The 512 build never downsizes, so it renders a synthetic
@@ -8975,7 +8951,6 @@ pub(crate) mod tests {
         let json = serde_json::to_value(&plain).unwrap();
         assert!(json.get("slot_sizing").is_none());
     }
-
     #[test]
     fn aggregate_excluded_groups_by_file_and_names_unmatched_inputs() {
         use crate::discovery::scan::ExcludedRecord;
@@ -9012,7 +8987,6 @@ pub(crate) mod tests {
         assert_eq!(excluded[1].processes, 1);
         assert_eq!(unmatched, vec!["nope.so".to_string()]);
     }
-
     #[test]
     fn forwarding_match_path_matches_by_path_and_inode() {
         use std::os::unix::fs::MetadataExt as _;
@@ -9042,7 +9016,6 @@ pub(crate) mod tests {
         assert!(matched.is_empty());
         assert_eq!(unmatched.len(), 1);
     }
-
     #[test]
     fn forwarding_match_path_ignores_maps_device_numbers() {
         // Regression: the module side renders a maps/mountinfo device while
@@ -9071,7 +9044,6 @@ pub(crate) mod tests {
             "path+inode match leaves none: {unmatched:?}"
         );
     }
-
     #[test]
     fn forwarding_match_path_rotation_breaks_the_inode_link() {
         // Same path spelling, but the file on disk rotated after
@@ -9095,7 +9067,6 @@ pub(crate) mod tests {
         assert!(matched.is_empty());
         assert_eq!(unmatched.len(), 1);
     }
-
     #[test]
     fn forwarding_match_deleted_input_stays_unmatched() {
         // Fail closed: a declared path that no longer resolves at report
@@ -9114,7 +9085,6 @@ pub(crate) mod tests {
         assert!(matched.is_empty(), "deleted input matches nothing");
         assert_eq!(unmatched, vec![spelling]);
     }
-
     #[test]
     fn forwarding_match_bare_name_matches_every_basename() {
         use std::path::PathBuf;
@@ -9130,7 +9100,6 @@ pub(crate) mod tests {
         assert_eq!(matched, vec![ModuleId(3), ModuleId(4)]);
         assert_eq!(unmatched, vec!["nope.so".to_string()]);
     }
-
     #[test]
     fn forwarding_match_nothing_declared_matches_nothing() {
         let modules = vec![(ModuleId(3), "/opt/liba.so".into(), (8, 1), 100)];
@@ -9279,7 +9248,6 @@ pub(crate) mod tests {
             "verbatim path match counts: {unmatched:?}"
         );
     }
-
     #[test]
     fn module_match_nothing_declared_matches_nothing() {
         let modules = vec![(7u32, "/opt/liba.so".to_string(), (8, 1), 100u64)];
@@ -9559,7 +9527,6 @@ pub(crate) mod tests {
         );
         assert!(text.contains("and 1 more"), "{text}");
     }
-
     #[test]
     fn provider_change_forces_partial_and_is_shown_live() {
         let mut ev = evidence();
@@ -9585,7 +9552,6 @@ pub(crate) mod tests {
             serde_json::Value::Bool(true)
         );
     }
-
     #[test]
     fn unproven_terminal_drain_forces_partial_without_fabricating_a_gap() {
         let mut ev = evidence();

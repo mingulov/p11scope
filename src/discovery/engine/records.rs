@@ -438,7 +438,6 @@ impl Engine {
         }
         outcome
     }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_candidate_inner(
         &mut self,
@@ -2174,7 +2173,6 @@ impl Engine {
         }
         outcome.selection_authorized &= outcome.disposition == ApplyDisposition::Accepted;
     }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_unowned_publication(
         &mut self,
@@ -2358,7 +2356,6 @@ impl Engine {
         *DISABLED.get_or_init(|| std::env::var_os("P11SCOPE_DISABLE_PUBLISH_DEFERRAL").is_some())
             || self.disable_publish_deferral_for_test
     }
-
     #[cfg(test)]
     pub(crate) fn set_disable_publish_deferral_for_test(&mut self, disabled: bool) {
         self.disable_publish_deferral_for_test = disabled;
@@ -2376,7 +2373,6 @@ impl Engine {
             *ENABLED.get_or_init(|| std::env::var_os("P11SCOPE_ENABLE_CANDIDATE_REUSE").is_some())
         })
     }
-
     #[cfg(test)]
     pub(crate) fn set_enable_candidate_reuse_for_test(&mut self, enabled: bool) {
         self.candidate_reuse_for_test = Some(enabled);
@@ -2603,7 +2599,6 @@ impl Engine {
         )
         .map(|outcome| outcome.changed)
     }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_discovery_batch_with(
         &mut self,
@@ -2918,7 +2913,6 @@ impl Engine {
         })
     }
 }
-
 #[cfg(test)]
 impl Engine {
     /// The deadline most recently installed into the capture work budget by a
@@ -2926,7 +2920,6 @@ impl Engine {
     pub(crate) fn installed_budget_deadline_for_test(&self) -> Option<u64> {
         self.budget.pass_owner_ref().installed_deadline_for_test()
     }
-
     #[cfg(test)]
     pub(crate) fn malformed_discovery_for_test(&self) -> u64 {
         self.malformed_discovery
@@ -3193,7 +3186,6 @@ pub(super) fn prepend_queued_records(
     front.append(queue);
     *queue = front;
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SurfaceRequirement {
     pub(super) version: (u8, u8),

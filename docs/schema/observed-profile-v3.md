@@ -860,6 +860,23 @@ nor does inventory; the window stays wherever any condition refuses. The
 empty list asserts only the pre-attach span; a later loss still discloses on
 `watch` (`ended_by: health_loss`) without reopening it.
 
+## Module-only discovery mode
+
+`--module-only <provider.so>` (profile/trace) pins exactly the listed
+provider files and runs no automatic process scanning. The evidence
+carries the additive sibling key `discovery_mode: "module-only"` beside
+`scan_ms` (which reads `0`); the key is absent for ordinary scanning
+captures. Only the listed inodes are observed: a same-path copy under
+another mount or inode, a function resolved through a runtime table or
+getter rather than the file's proved exports, and every unlisted
+provider are outside the capture and stay unknown, not zero. Listed
+modules keep the literal `uncorroborated` corroboration label (no scan
+ran), but pure-prearm modules do not count toward
+`discovery_uncorroborated` in this mode. A listed module without an
+R2-D1-6 ordering-evidence proof or a clean never-mapped watch instead
+files one named `modules_skipped` gap at capture end, so unproven
+pre-attach coverage still reads `PARTIAL`.
+
 ## Copy-up layer marker on `evidence.discovery[]`
 
 When a capture observes an overlayfs copy-up pair — the same merged path

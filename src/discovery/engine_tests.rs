@@ -6769,7 +6769,6 @@ fn interface_truncation_is_recorded_once_for_a_17_entry_invocation() {
             record
         })
         .collect();
-
     assert_eq!(
         records
             .iter()
@@ -6788,7 +6787,6 @@ fn causal_gap_stays_none_after_loss_then_later_record() {
     timings.observe(&module, 20);
     timings.complete(&module, 50);
     assert_eq!(timings.gap_ns(&module), None);
-
     let mut intact = CausalTimings::default();
     intact.observe(&module, 20);
     intact.observe(&module, 40);
@@ -6805,7 +6803,6 @@ fn causal_timing_does_not_follow_a_reused_candidate_module_id() {
     let first = timing_key(0);
     let second = timing_key(1);
     assert_ne!(first, second);
-
     let mut timings = CausalTimings::default();
     timings.observe(&first, 10);
     timings.lose(&first);
@@ -6813,7 +6810,6 @@ fn causal_timing_does_not_follow_a_reused_candidate_module_id() {
     timings.complete(&second, 30);
     timings.observe(&first, 40);
     timings.complete(&first, 50);
-
     assert_eq!(timings.gap_ns(&second), Some(10));
     assert_eq!(
         timings.gap_ns(&first),
@@ -6831,11 +6827,9 @@ fn live_overlay_peer_keeps_one_stable_slot_without_new_attach_work() {
     own_all_raws(&mut second_pins);
     let skipped = candidate_pins.absorb(second_pins);
     candidate_pins.prove_scanned_entries_for_test(&[first.clone(), second.clone()]);
-
     let candidate = engine
         .live_candidate(candidate_pins, vec![first.clone(), second.clone()], skipped)
         .unwrap();
-
     assert_eq!(
         candidate
             .pinned
@@ -6861,7 +6855,6 @@ fn same_key_overlay_uncertainty_keeps_causal_timing_null() {
     engine.timings.observe(&kept_timing, 10);
     engine.timings.complete(&kept_timing, 20);
     assert_eq!(engine.timings.gap_ns(&kept_timing), Some(10));
-
     // The peer from another mount table is another overlay instance (another
     // file); the same file would take the same-open-file path with no skip.
     let dir = tempfile::tempdir().unwrap();
@@ -6876,7 +6869,6 @@ fn same_key_overlay_uncertainty_keeps_causal_timing_null() {
     let mut candidate_pins = engine.pinned.clone();
     let skipped = candidate_pins.absorb(incoming);
     assert_eq!(skipped.len(), 1, "the accepted heuristic stays explicit");
-
     let candidate = engine
         .live_candidate(candidate_pins, vec![module.clone()], skipped)
         .unwrap();
@@ -6885,7 +6877,6 @@ fn same_key_overlay_uncertainty_keeps_causal_timing_null() {
     engine.complete_causal_timing(&observed, Some(40));
     engine.timings.observe(&incoming_timing, 35);
     engine.timings.complete(&incoming_timing, 45);
-
     assert_eq!(engine.timings.gap_ns(&kept_timing), None);
     assert_eq!(engine.timings.gap_ns(&incoming_timing), None);
 }
@@ -6898,7 +6889,6 @@ fn causal_completion_tracks_the_last_new_required_attachment() {
     timings.complete(&module, 12);
     timings.observe(&module, 20);
     timings.complete(&module, 25);
-
     assert_eq!(
         timings.gap_ns(&module),
         Some(15),
@@ -6917,14 +6907,12 @@ fn accepted_causal_observation_is_independent_from_candidate_work() {
     let candidate = engine
         .live_candidate(engine.pinned.clone(), raw_modules.clone(), Vec::new())
         .unwrap();
-
     assert!(candidate.delta.new.is_empty());
     assert!(candidate.delta.replace.is_empty());
     let observed = candidate_timing_keys(&candidate, &raw_modules);
     assert_eq!(observed.len(), 1, "the stable duplicate still has an owner");
     engine.observe_causal_timing(&observed, 10);
     assert_eq!(engine.timings.gap_ns(observed.first().unwrap()), None);
-
     engine.observe_causal_timing(&observed, 30);
     engine.record_apply_timing(&ApplyOutcome {
         static_completions: vec![(observed.clone(), Some(40))],
@@ -6952,7 +6940,6 @@ fn each_module_uses_its_own_immediate_attach_completion() {
     engine.timings.observe(&second, 10);
     engine.complete_causal_timing(&[first.clone()].into_iter().collect(), Some(20));
     engine.complete_causal_timing(&[second.clone()].into_iter().collect(), Some(35));
-
     assert_eq!(engine.timings.gap_ns(&first), Some(10));
     assert_eq!(engine.timings.gap_ns(&second), Some(25));
 }
@@ -6962,7 +6949,6 @@ fn generation_precheck_reports_exact_missing_view_ids() {
     let current = ProcessView::open(ProcessViewId(2), std::process::id()).unwrap();
     let expected: BTreeSet<_> = [ProcessViewId(9)].into_iter().collect();
     let requested: BTreeSet<_> = [current.id(), ProcessViewId(9)].into_iter().collect();
-
     assert_eq!(
         stale_process_views(&[current], &[], &requested),
         expected,
@@ -6975,7 +6961,6 @@ fn lifecycle_records_bind_once_to_the_admitted_process_view() {
     let view = ProcessView::open(ProcessViewId(12), std::process::id()).unwrap();
     let admitted = view.admitted_ns();
     let pid = view.pid();
-
     assert_eq!(
         lifecycle_retirement(
             &[view],
@@ -6986,7 +6971,6 @@ fn lifecycle_records_bind_once_to_the_admitted_process_view() {
         None,
         "a delayed record from before this retained generation cannot retire it"
     );
-
     let view = ProcessView::open(ProcessViewId(13), std::process::id()).unwrap();
     assert_eq!(
         lifecycle_retirement(&[view], pid, u64::MAX, DISCOVERY_KIND_EXEC),
@@ -7005,7 +6989,6 @@ fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
     let mut pending = [view].into_iter().collect();
     let mut counted = BTreeSet::new();
     let mut losses = 0;
-
     assert_eq!(
         settle_leader_exit_view(&mut pending, &mut counted, &mut losses, view, Ok(false),),
         LeaderExitAssessment::LinkLoss
@@ -7016,7 +6999,6 @@ fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
         LeaderExitAssessment::AlreadySettled
     );
     assert_eq!(losses, 1, "repeated leader records cannot double count");
-
     let clean = ProcessViewId(23);
     pending.insert(clean);
     assert_eq!(
@@ -7024,7 +7006,6 @@ fn leader_exit_assessment_settles_once_and_terminalizes_pending_views() {
         LeaderExitAssessment::WholeGroupExit
     );
     assert_eq!(losses, 1, "ordinary whole-group exit is not a link loss");
-
     pending.insert(view);
     assert_eq!(
         settle_leader_exit_view(&mut pending, &mut counted, &mut losses, view, Ok(true),),
@@ -51992,6 +51973,25 @@ fn module_only_batch_drops_records_and_loader_work() {
     assert!(engine.views.is_empty());
     assert_eq!(engine.counters.scan_ms, 0);
     assert_eq!(engine.inventory_passes, 0);
+}
+
+/// Projection stamps the additive `discovery_mode` key exactly in
+/// module-only mode; ordinary captures never serialize the key.
+#[test]
+fn module_only_projection_stamps_discovery_mode() {
+    let mut engine = Engine::empty();
+    engine.project_capture_facts();
+    assert_eq!(engine.discovery.discovery_mode, None);
+    let value = serde_json::to_value(&engine.discovery).unwrap();
+    assert_eq!(value.get("discovery_mode"), None);
+    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.project_capture_facts();
+    assert_eq!(
+        engine.discovery.discovery_mode.as_deref(),
+        Some("module-only")
+    );
+    let value = serde_json::to_value(&engine.discovery).unwrap();
+    assert_eq!(value["discovery_mode"], "module-only");
 }
 
 /// Both §4.12 outcomes that attach a union mark the module corroborated, so

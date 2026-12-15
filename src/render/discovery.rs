@@ -27,7 +27,6 @@ pub struct LoaderTiming {
     pub none: u64,
     pub pause_protected: u64,
 }
-
 impl LoaderTiming {
     /// Every classification except `qualified_pre_constructor` and
     /// `pause_protected` is a gap.
@@ -72,7 +71,6 @@ pub struct LoaderDiscovery {
     /// second public copy of it.
     pub state_read_failures: u64,
 }
-
 impl LoaderDiscovery {
     /// True when nothing live discovery did leaves a completeness gap:
     /// only `debug_state_every_hit`, `qualified_pre_constructor`,
@@ -141,7 +139,6 @@ pub struct CaptureFacts {
     pub(crate) exit_ended_by_route: [u64; 3],
     pub(crate) task_uprobe_link_losses: u64,
 }
-
 impl CaptureFacts {
     /// Everything discovery accepted over the whole capture, already sanitized.
     pub fn discovery(&self) -> &DiscoveryEvidence {
@@ -272,7 +269,6 @@ pub struct AttachBackendEvidence {
     /// `None` under cgroup and system scope.
     pub scope_filter: Option<&'static str>,
 }
-
 impl Default for AttachBackendEvidence {
     fn default() -> Self {
         Self {
@@ -296,7 +292,6 @@ pub struct ObjectCaptureEvidence {
     /// Finite machine reason when unavailable, else `None`.
     pub reason: Option<&'static str>,
 }
-
 impl ObjectCaptureEvidence {
     /// The one P0 unavailability reason: the stub feature compiled
     /// attribute capture out.
@@ -327,7 +322,6 @@ pub struct InterfaceSelection {
     pub tuples: Vec<SelectionTuple>,
     pub selection_truncated: bool,
 }
-
 impl InterfaceSelection {
     pub(crate) fn mark_descendant_gap(&mut self) {
         for provider in &mut self.providers {
@@ -489,6 +483,11 @@ pub struct DiscoveryEvidence {
     /// `Some("ptrace")` when the memory scan could not run.
     pub scan_unavailable: Option<String>,
     pub scan_ms: u64,
+    /// Discovery mode: `"module-only"` when the capture pinned exactly
+    /// the operator-listed provider files and ran no process scan.
+    /// Absent (never null) for ordinary scanning captures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_mode: Option<String>,
     /// Files skipped by `--exclude-module`, one record per distinct file
     /// (device + inode) with the number of in-scope processes that mapped
     /// it. A declared operator choice, never a loss: excluded files get no
@@ -781,6 +780,7 @@ impl Default for DiscoveryEvidence {
             manifest_object_fallbacks: Vec::new(),
             scan_unavailable: None,
             scan_ms: 0,
+            discovery_mode: None,
             excluded_modules: Vec::new(),
             unmatched_excludes: Vec::new(),
             forwarding_declared: Vec::new(),

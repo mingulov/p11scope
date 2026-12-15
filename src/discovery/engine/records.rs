@@ -3,7 +3,6 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
-
 impl Engine {
     pub fn capture_facts(&self) -> render::CaptureFacts {
         // One accumulator, each source feeding it once (design §9.1).
@@ -374,6 +373,8 @@ impl Engine {
                 .collect();
             render::match_module_inputs(&self.module_hints, &module_keys)
         };
+        self.discovery.discovery_mode =
+            self.module_only_active().then(|| "module-only".to_string());
         self.stage_timings.span(
             crate::timing::StageKind::Projection,
             "project_facts",
@@ -3041,7 +3042,6 @@ pub(super) fn merge_discovered_module(
         retained.first_loaded_by = incoming.first_loaded_by;
     }
 }
-
 pub(super) struct PendingEndedPidRetirement {
     pub(super) owner: ProcessView,
     pub(super) proof: crate::attach::EndedPidRetirement,
@@ -3055,7 +3055,6 @@ pub(crate) struct CapturedCandidateForTest {
     pub(crate) pinned: PinnedObjects,
     pub(crate) modules: Vec<ReconciledModule>,
 }
-
 pub(super) struct LoaderPlanCache {
     pub(super) revision: u64,
     pub(super) broad_admit: bool,

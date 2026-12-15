@@ -849,6 +849,37 @@ reports one interval row per input in the top-level `prearm[]` section
 `unobserved_windows`); a never-mapped input carries a bounded watch that
 ends at scope end. See the [inventory v1 schema](schema/inventory-v1.md).
 
+### Observing only listed providers with `--module-only`
+
+Repeatable `--module-only <provider.so>` (profile and trace) turns
+discovery scanning off entirely: exactly the listed provider files are
+pinned before startup, and no process is enumerated or scanned
+(`scan_ms` reads `0`). File probes on a listed inode fire for any
+process that maps it — including processes started after the capture —
+under the command's usual scope (`--system`, `--pid` or `--cgroup`),
+so a workload that loads a listed file mid-capture is covered; a
+provider that is never listed is never observed. The startup line
+names the mode (`discovery: module-only, N file(s); processes are not
+scanned`) and the report carries `discovery_mode: "module-only"`.
+
+The boundary is the listed inode, nothing wider: a same-path copy
+under another mount or inode (an overlay copy-up, another mount
+namespace), functions resolved through a runtime-built table or getter
+rather than the file's proved exports, and every unlisted provider
+stay outside the capture and read as unknown, never as zero calls.
+Per-module records keep the literal `uncorroborated` label (no scan
+ran); pure-prearm modules do not count toward
+`discovery_uncorroborated`, but a listed module whose pre-attach
+coverage is unproven — no ordering-evidence proof and no clean
+never-mapped watch — files a named `modules_skipped` gap and the
+capture reads `PARTIAL`.
+
+`--module-only` is refused beside `--module`, `--prearm-module`,
+`--manifest`, `--max-scan-pids` and `--track-short-lived`, and on
+`run`, `inventory` and `inspect`. It combines
+with `--exclude-module` (a listed file matched by an exclusion is
+refused) and `--forwarding-module`.
+
 ### Attaching to an existing Kubernetes pod
 
 `scripts/attach-pod.sh` resolves a pod/container to its host cgroup and runs the

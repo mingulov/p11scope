@@ -2,19 +2,34 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The hot primitives never allocate: `io()`, `try_unit`,
 //! `try_units`, `spend_after` and the readouts run under a counting
-//! allocator. This binary holds a single test, so no other test
-//! thread allocates inside the measurement window.
+//! allocator scoped to the measured thread. This binary holds a
+//! single test; other threads' allocations (harness, profiler
+//! runtime) are outside the window by construction, while any
+//! allocation the hot primitives make on this thread still counts.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Counting;
 
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
 
+thread_local! {
+    /// Set only on the measured test thread, only around the window.
+    /// The counter is thread-scoped: allocations by other threads
+    /// (the harness, the coverage profiler runtime) are not the hot
+    /// primitives' and must not fail the measurement. Const init
+    /// keeps the flag itself allocation-free on every thread.
+    static MEASURED: Cell<bool> = const { Cell::new(false) };
+}
+
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::SeqCst);
+        let measured = MEASURED.try_with(|flag| flag.get()).unwrap_or(false);
+        if measured {
+            ALLOCS.fetch_add(1, Ordering::SeqCst);
+        }
         unsafe { System.alloc(layout) }
     }
 
@@ -47,6 +62,7 @@ fn hot_primitives_never_allocate() {
     let _ = black_box(timed.available());
     let _ = black_box(small.io().is_ok());
 
+    MEASURED.with(|flag| flag.set(true));
     let before = ALLOCS.load(Ordering::SeqCst);
     let mut checksum = 0u64;
     for _ in 0..10_000 {
@@ -67,6 +83,7 @@ fn hot_primitives_never_allocate() {
         checksum += u64::from(black_box(spent.available()));
     }
     let after = ALLOCS.load(Ordering::SeqCst);
+    MEASURED.with(|flag| flag.set(false));
     assert_eq!(after, before, "the hot primitives allocated");
     assert_ne!(black_box(checksum), 0, "the loop ran");
     assert_eq!(timed.deadline(), Some(start + Duration::from_secs(3600)));

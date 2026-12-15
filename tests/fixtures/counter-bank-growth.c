@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
-/* LP64-only owned fixture, built twice: -DCOUNTER_BANK_GROWTH_PROVIDER gives
- * the provider; otherwise build the dlopen/pthread driver with -ldl -pthread.
+/* LP64-only owned fixture, built three ways: -DCOUNTER_BANK_GROWTH_PROVIDER
+ * gives the provider, -DCPU_FAIL_INTERPOSER gives the LD_PRELOAD CPU-failure
+ * harness, otherwise build the dlopen/pthread driver with -ldl -pthread.
  * Symbols counter_bank_growth_e0000..e1fff are 8192 separate function bodies.
  * The host must also verify their distinct executable ELF file offsets.
  *
@@ -54,6 +55,7 @@ struct cbg_call {
 _Static_assert(sizeof(unsigned long) == 8 && sizeof(void *) == 8, "LP64 fixture");
 _Static_assert(sizeof(struct cbg_call) == 24, "provider/driver private call ABI");
 
+#ifndef CPU_FAIL_INTERPOSER
 static int exact_byte(int fd, unsigned char expected, int write_byte)
 {
     unsigned char byte = expected;
@@ -63,6 +65,7 @@ static int exact_byte(int fd, unsigned char expected, int write_byte)
     } while (done < 0 && errno == EINTR);
     return done == 1 && byte == expected ? 0 : -1;
 }
+#endif
 
 #ifdef COUNTER_BANK_GROWTH_PROVIDER
 
@@ -117,6 +120,48 @@ static unsigned long endpoint_body(unsigned int index, struct cbg_call *call)
     CBG_BYTE(M, hi3, f)
 CBG_PAGE(CBG_DEFINE, 0)
 CBG_PAGE(CBG_DEFINE, 1)
+
+#elif defined(CPU_FAIL_INTERPOSER)
+/* LD_PRELOAD harness for the driver's fail-closed CPU pin: with
+ * P11_CPU_FAIL=getcpu, sched_getcpu() fails; with
+ * P11_CPU_FAIL=affinity, sched_setaffinity() fails; otherwise calls
+ * pass through to libc. The build-counter-fixtures smoke asserts
+ * the growth driver exits 2 under each forced failure (before it
+ * ever dlopens the provider), so reverting either refusal clause
+ * in pin_to_current_cpu() fails that smoke. */
+#include <dlfcn.h>
+#include <sched.h>
+
+static int cpu_fail_is(const char *mode)
+{
+    const char *env = getenv("P11_CPU_FAIL");
+    return env != NULL && !strcmp(env, mode);
+}
+
+int sched_getcpu(void)
+{
+    static int (*real)(void);
+    if (cpu_fail_is("getcpu")) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!real)
+        real = (int (*)(void))dlsym(RTLD_NEXT, "sched_getcpu");
+    return real ? real() : -1;
+}
+
+int sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *set)
+{
+    static int (*real)(pid_t, size_t, const cpu_set_t *);
+    if (cpu_fail_is("affinity")) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!real)
+        real = (int (*)(pid_t, size_t, const cpu_set_t *))dlsym(
+            RTLD_NEXT, "sched_setaffinity");
+    return real ? real(pid, size, set) : -1;
+}
 
 #else
 #include <dlfcn.h>

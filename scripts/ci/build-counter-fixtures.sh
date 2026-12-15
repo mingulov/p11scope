@@ -12,8 +12,11 @@
 # providers and -ldl -lpthread for the drivers) into OUTDIR as:
 #   counter-bank-provider.so counter-bank-driver
 #   counter-bank-growth-provider.so counter-bank-growth-driver
+#   cpu-fail-interposer.so (LD_PRELOAD harness for the growth pin)
 # then smoke-tests both drivers (the bank READY/HELD/HOT/DONE protocol
-# and the growth --self-test). Needs only cc (apt: gcc).
+# and the growth --self-test) and asserts the growth driver exits 2
+# under each forced CPU failure from the interposer. Needs only cc
+# (apt: gcc).
 # --self-test builds to a temporary dir and verifies the four outputs.
 #
 # Exit codes: 0 built and smoke-tested; 77 cc is missing (the last
@@ -42,7 +45,8 @@ self_test() {
         exit 1
     fi
     for f in counter-bank-provider.so counter-bank-driver \
-        counter-bank-growth-provider.so counter-bank-growth-driver; do
+        counter-bank-growth-provider.so counter-bank-growth-driver \
+        cpu-fail-interposer.so; do
         [ -s "$work/$f" ] || {
             echo "self-test FAIL: missing $f" >&2
             exit 1
@@ -93,6 +97,8 @@ build counter-banks.c counter-bank-driver -ldl -lpthread
 build counter-bank-growth.c counter-bank-growth-provider.so \
     -fPIC -shared -DCOUNTER_BANK_GROWTH_PROVIDER
 build counter-bank-growth.c counter-bank-growth-driver -ldl -lpthread
+build counter-bank-growth.c cpu-fail-interposer.so \
+    -fPIC -shared -DCPU_FAIL_INTERPOSER -ldl
 
 echo "smoke: counter-bank-driver protocol"
 # No `-q`: under pipefail an early-exiting grep SIGPIPEs the driver and
@@ -109,4 +115,15 @@ if ! "$outdir/counter-bank-growth-driver" --self-test \
     echo "$PROG: counter-bank-growth-driver --self-test failed" >&2
     exit 1
 fi
+echo "smoke: growth driver refuses forced CPU pin failures"
+for mode in getcpu affinity; do
+    rc=0
+    P11_CPU_FAIL=$mode LD_PRELOAD="$outdir/cpu-fail-interposer.so" \
+        "$outdir/counter-bank-growth-driver" --self-test \
+        "$outdir/counter-bank-growth-provider.so" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne 2 ]; then
+        echo "$PROG: growth driver under forced $mode failure exited $rc, expected 2" >&2
+        exit 1
+    fi
+done
 echo "fixtures ready in $outdir"

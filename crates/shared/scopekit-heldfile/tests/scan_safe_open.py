@@ -528,13 +528,58 @@ def self_test():
     live_roots, live_explicit = _cargo_test_seed_sets()
     custody_rel = ("src/semantic_capture/tests/custody_chain_tests/"
                    "semantic_validation.rs")
-    if "" not in live_roots or "crates/manifest" not in live_roots \
-            or "crates/devtools/movecheck" not in live_roots \
-            or "src/semantic_capture" in live_roots \
+    want_roots = {"", "crates/bpf-multi", "crates/devtools/cutscan",
+                  "crates/devtools/movecheck", "crates/devtools/regroup",
+                  "crates/discover", "crates/ebpf", "crates/ebpf-common",
+                  "crates/manifest"}
+    want_explicit = {"crates/manifest/tests/elf.rs",
+                     "crates/manifest/tests/identity.rs"}
+    if live_roots != want_roots or live_explicit != want_explicit \
             or _path_is_test_seed(custody_rel, live_roots,
                                   live_explicit):
         failures.append(
-            "canary: live seed proof wrong (roots %r)" % sorted(live_roots))
+            "canary: live seed proof wrong (roots %r explicit %r)"
+            % (sorted(live_roots), sorted(live_explicit)))
+    # Manifest-parser guards (synthetic texts): [package] needs a
+    # name line in that section, autotests=false suppresses the
+    # root, [[test]] name defaults to tests/<name>.rs and path
+    # overrides it, section state scopes both checks, and skipped
+    # manifest dirs (excluded prefixes, target segments) seed
+    # nothing.
+    for text, pkg_dir, want_root, want_files in [
+            ('[package]\nname = "x"\n', "crates/x", True, set()),
+            ('[package]\nversion = "0.1"\n', "crates/x", False, set()),
+            ('[dependencies]\nname = "x"\n', "crates/x", False, set()),
+            ('[package]\nname = "x"\nautotests = false\n',
+             "crates/x", False, set()),
+            ('[package]\nname = "x"\n[dependencies]\n'
+             'autotests = false\n', "crates/x", True, set()),
+            ('[package]\nname = "x"\n\n[[test]]\nname = "foo"\n',
+             "crates/x", True, {"crates/x/tests/foo.rs"}),
+            ('[package]\nname = "x"\n[[test]]\nname = "foo"\n'
+             'path = "custom/it.rs"\n',
+             "crates/x", True, {"crates/x/custom/it.rs"}),
+            ('[package]\nname = "x"\n[[test]]\nname = "foo"\n'
+             'path = "custom/it.rs"\n',
+             "", True, {"custom/it.rs"}),
+            ('[package]\nname = "x"\n[[test]]\nname = "foo"\n[lib]\n',
+             "crates/x", True, {"crates/x/tests/foo.rs"})]:
+        got_root, got_files = _manifest_test_seeds(text, pkg_dir)
+        if got_root != want_root or got_files != want_files:
+            failures.append(
+                "canary: manifest seeds for %r (%s) classified"
+                " root=%s files=%r want %s/%r"
+                % (text, pkg_dir, got_root, sorted(got_files),
+                   want_root, sorted(want_files)))
+    for pkg_dir, want_skip in [
+            ("crates/shared/scopekit-heldfile", True),
+            ("crates/x/target/debug", True),
+            ("crates/manifest", False), ("", False),
+            ("src/targets", False)]:
+        if _manifest_dir_skipped(pkg_dir) != want_skip:
+            failures.append(
+                "canary: manifest dir %r skipped=%s want %s"
+                % (pkg_dir, _manifest_dir_skipped(pkg_dir), want_skip))
     # Inline-module resolution: `mod semantic_validation;` inside
     # `mod custody_chain_tests {` in src/semantic_capture/tests.rs
     # resolves under tests/custody_chain_tests/, not beside the file.
@@ -1227,6 +1272,68 @@ def _local_test_regions(rel, lines, stripped=None):
 _CARGO_TEST_SEEDS = None
 
 
+def _manifest_dir_skipped(pkg_dir):
+    """True when manifests under pkg_dir seed nothing: a target/
+    build segment anywhere in the path, or an excluded prefix."""
+    if "target" in pkg_dir.split("/"):
+        return True
+    return any(("%s/" % pkg_dir).startswith(p)
+               for p in EXCLUDE_PREFIXES)
+
+
+def _manifest_test_seeds(text, pkg_dir):
+    """(is_package_root, explicit_test_files) for one manifest text
+    in pkg_dir, parsed line-wise by section: a package root needs
+    a name line inside [package] without autotests = false there;
+    a [[test]] block seeds its path (or tests/<name>.rs default)."""
+    explicit = set()
+    has_package = False
+    autotests_off = False
+    section = None
+    test_name = None
+    test_path = None
+    test_block = False
+
+    def flush_test():
+        if test_name is not None:
+            if test_path is not None:
+                tgt = ("%s/%s" % (pkg_dir, test_path)) if pkg_dir \
+                    else test_path
+                explicit.add(posix_norm(tgt))
+            else:
+                tgt = ("%s/tests/%s.rs" % (pkg_dir, test_name)) \
+                    if pkg_dir else ("tests/%s.rs" % test_name)
+                explicit.add(posix_norm(tgt))
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            if test_block:
+                flush_test()
+                test_name = None
+                test_path = None
+                test_block = False
+            section = line.strip("[]").strip()
+            if section == "test":
+                test_block = True
+            continue
+        if section == "package":
+            if re.match(r"autotests\s*=\s*false\b", line):
+                autotests_off = True
+            elif re.match(r"name\s*=", line):
+                has_package = True
+        elif test_block:
+            m = re.match(r'name\s*=\s*"([^"]+)"', line)
+            if m:
+                test_name = m.group(1)
+            m = re.match(r'path\s*=\s*"([^"]+)"', line)
+            if m:
+                test_path = m.group(1)
+    if test_block:
+        flush_test()
+    return (has_package and not autotests_off, explicit)
+
+
 def _cargo_test_seed_sets():
     """(package_roots, explicit_test_files) proven from the Cargo
     manifests in the scanned trees: a package root is a directory
@@ -1247,59 +1354,15 @@ def _cargo_test_seed_sets():
     for manifest in manifests:
         rel_dir = manifest.parent.relative_to(ROOT).as_posix()
         pkg_dir = "" if rel_dir == "." else rel_dir
-        if "target" in pkg_dir.split("/"):
-            continue
-        if any(("%s/" % pkg_dir).startswith(p) for p in EXCLUDE_PREFIXES):
+        if _manifest_dir_skipped(pkg_dir):
             continue
         try:
             text = manifest.read_text(encoding="utf-8", errors="strict")
         except (OSError, UnicodeError):
             continue
-        has_package = False
-        autotests_off = False
-        section = None
-        test_name = None
-        test_path = None
-        test_block = False
-
-        def flush_test():
-            if test_name is not None:
-                if test_path is not None:
-                    tgt = ("%s/%s" % (pkg_dir, test_path)) if pkg_dir \
-                        else test_path
-                    explicit.add(posix_norm(tgt))
-                else:
-                    tgt = ("%s/tests/%s.rs" % (pkg_dir, test_name)) \
-                        if pkg_dir else ("tests/%s.rs" % test_name)
-                    explicit.add(posix_norm(tgt))
-
-        for raw in text.splitlines():
-            line = raw.strip()
-            if line.startswith("["):
-                if test_block:
-                    flush_test()
-                    test_name = None
-                    test_path = None
-                    test_block = False
-                section = line.strip("[]").strip()
-                if section == "test":
-                    test_block = True
-                continue
-            if section == "package":
-                if re.match(r"autotests\s*=\s*false\b", line):
-                    autotests_off = True
-                elif re.match(r"name\s*=", line):
-                    has_package = True
-            elif test_block:
-                m = re.match(r'name\s*=\s*"([^"]+)"', line)
-                if m:
-                    test_name = m.group(1)
-                m = re.match(r'path\s*=\s*"([^"]+)"', line)
-                if m:
-                    test_path = m.group(1)
-        if test_block:
-            flush_test()
-        if has_package and not autotests_off:
+        is_root, found = _manifest_test_seeds(text, pkg_dir)
+        explicit |= found
+        if is_root:
             roots.add(pkg_dir)
     _CARGO_TEST_SEEDS = (roots, explicit)
     return _CARGO_TEST_SEEDS

@@ -996,15 +996,17 @@ fn build_variant_with_proof(
     // `HOST` by default, which binds x86 layouts under an aarch64 kernel
     // when cross-building. Name the target explicitly for every BPF
     // crate (a dependency's cfg does not reach p11scope's own crates).
-    append_flag("--check-cfg=cfg(bpf_target_arch, values(\"x86_64\", \"aarch64\"))");
+    // Only an aarch64 observer target needs the naming: an x86-64
+    // target keeps the exact base invocation (no cfg flag, no env),
+    // so its object fingerprints and code are unchanged.
     let bpf_host_arch: Option<&'static str> =
         match env::var("CARGO_CFG_TARGET_ARCH").ok().as_deref() {
-            Some("x86_64") => Some("x86_64"),
             Some("aarch64") => Some("aarch64"),
             _ => None,
         };
-    if let Some(arch) = bpf_host_arch {
-        append_flag(&format!("--cfg=bpf_target_arch=\"{arch}\""));
+    if bpf_host_arch.is_some() {
+        append_flag("--check-cfg=cfg(bpf_target_arch, values(\"x86_64\", \"aarch64\"))");
+        append_flag("--cfg=bpf_target_arch=\"aarch64\"");
     }
     // Native task storage and typed tracepoint require BTF/CO-RE in every build.
     for flag in [
@@ -1228,8 +1230,8 @@ fn build_variant_with_proof(
         }
     );
     cmd.env("CARGO_ENCODED_RUSTFLAGS", flags);
-    if let Some(arch) = bpf_host_arch {
-        cmd.env("AYA_BPF_TARGET_ARCH", arch);
+    if bpf_host_arch.is_some() {
+        cmd.env("AYA_BPF_TARGET_ARCH", "aarch64");
     }
     // Coverage instrumentation is host-only, and it arrives on three
     // channels: plain RUSTFLAGS, the encoded var above, and (for

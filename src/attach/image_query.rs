@@ -3048,5 +3048,8 @@ mod absence_tests;
 #[path = "image_query/forwarding_tests.rs"]
 mod forwarding_tests;
 #[cfg(test)]
+#[path = "image_query/parse_tests.rs"]
+mod parse_tests;
+#[cfg(test)]
 #[path = "image_query/scan_tests.rs"]
 mod scan_tests;

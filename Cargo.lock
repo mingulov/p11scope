@@ -912,13 +912,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "scopekit-uprobe-multi"
-version = "0.0.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "scopekit-identity"
 version = "0.0.0"
 dependencies = [
@@ -928,6 +921,13 @@ dependencies = [
 
 [[package]]
 name = "scopekit-procfs"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "scopekit-uprobe-multi"
 version = "0.0.0"
 dependencies = [
  "libc",

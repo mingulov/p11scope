@@ -766,7 +766,8 @@ impl DiscoveryScheduler {
     /// start `begin_deep_scan_tick` recorded. Outside a tick (no deadline)
     /// this is a no-op; a failed tick-start clock keeps the expired
     /// deadline, so nothing runs blind.
-    pub(crate) fn extend_tick_deadline_for_admissions(&mut self) {
+    pub(crate) fn extend_tick_deadline_for_admissions(&mut self, now_ns: Option<u64>) {
+        let _ = now_ns;
         if self.tick_deadline_ns.is_some()
             && let Some(start) = self.last_tick_start_ns
         {
@@ -1526,6 +1527,34 @@ mod tests {
         assert!(
             scheduler.tick_expired(Some(u64::MAX)),
             "a clock failure at install defers the whole phase"
+        );
+    }
+
+    /// Admissions get their own quantum measured from the admissions
+    /// phase start: a refreshed phase that overran the tick-start
+    /// deadline (one stalled scan) must not leave every newcomer
+    /// unattempted for the whole tick.
+    #[test]
+    fn admissions_deadline_rebases_at_phase_start_after_refresh_overrun() {
+        let mut scheduler = DiscoveryScheduler::new();
+        scheduler.set_tick_quantum_ns_for_test(100);
+        scheduler.begin_deep_scan_tick(Some(1_000));
+        assert!(scheduler.tick_expired(Some(1_250)), "the refreshed phase overran");
+        scheduler.extend_tick_deadline_for_admissions(Some(1_250));
+        assert!(
+            !scheduler.tick_expired(Some(1_250)),
+            "admissions open at their phase start"
+        );
+        assert!(!scheduler.tick_expired(Some(1_349)));
+        assert!(
+            scheduler.tick_expired(Some(1_350)),
+            "one quantum bounds the admissions phase"
+        );
+        scheduler.begin_deep_scan_tick(Some(1_000));
+        scheduler.extend_tick_deadline_for_admissions(None);
+        assert!(
+            scheduler.tick_expired(Some(1_250)),
+            "a failed clock keeps the phase stopped, never unbounded"
         );
     }
 

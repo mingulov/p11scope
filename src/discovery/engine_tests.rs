@@ -60215,7 +60215,7 @@ fn refresh_tick_bounds_new_admissions_with_explicit_deferral() {
         engine.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery tick"
                 && skip.reason
-                    == "5 new processes pending; tick admitted 2 for deep scanning (tick limit 2)"
+                    == "new processes pending beyond the tick admission limit; deferred to the next tick"
         }),
         "the deferral is exact: {:?}",
         engine.counters.object_skips
@@ -60326,7 +60326,7 @@ fn refresh_tick_deep_scan_quantum_defers_with_evidence() {
         engine.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery tick"
                 && skip.reason
-                    == "tick deep-scan quantum exhausted; 1 refreshed view deferred to the next tick"
+                    == "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
         }),
         "the refreshed deferral is exact: {:?}",
         engine.counters.object_skips
@@ -60348,6 +60348,51 @@ fn refresh_tick_deep_scan_quantum_defers_with_evidence() {
         engine.refresh_queue.is_empty(),
         "served requests clear: {:?}",
         engine.refresh_queue
+    );
+}
+
+/// Two quantum-exhausted ticks deferring different refreshed counts file
+/// one deferral record, not one per tick: the reason carries no count,
+/// so the exact-text dedup in the skip filing merges them instead of
+/// accumulating a row per exhausted tick for the whole capture.
+#[test]
+fn quantum_deferral_records_dedupe_across_deferred_counts() {
+    let first = e06_spawn_sleeps(1);
+    let kept_pid = first[0].pid();
+    let scope_dir = tempfile::tempdir().expect("a scope directory");
+    e06_write_listing(scope_dir.path(), &[kept_pid]);
+    let scope = crate::scope::cgroup(scope_dir.path()).expect("open scope directory");
+    let args = e06_cgroup_args(scope_dir.path(), vec![], None);
+    let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
+    engine.request_refresh(kept_pid, None);
+    engine.scheduler.set_tick_quantum_ns_for_test(0);
+    refresh_inventory_once(&mut engine);
+
+    let second = e06_spawn_sleeps(1);
+    let second_pid = second[0].pid();
+    e06_write_listing(scope_dir.path(), &[kept_pid, second_pid]);
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    refresh_inventory_once(&mut engine);
+    assert_eq!(engine.views.len(), 2, "the second view admits once unblocked");
+
+    engine.request_refresh(kept_pid, None);
+    engine.request_refresh(second_pid, None);
+    engine.scheduler.set_tick_quantum_ns_for_test(0);
+    refresh_inventory_once(&mut engine);
+    let filed = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| {
+            skip.subject == "live discovery tick"
+                && skip.reason
+                    == "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
+        })
+        .count();
+    assert_eq!(
+        filed, 1,
+        "one deferral record across both ticks: {:?}",
+        engine.counters.object_skips
     );
 }
 

@@ -1455,7 +1455,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
         engine.counters.object_skips.iter().any(|skip| {
             skip.subject == "live discovery tick"
                 && skip.reason
-                    == "80 new processes pending; tick admitted 64 for deep scanning (tick limit 64)"
+                    == "new processes pending beyond the tick admission limit; deferred to the next tick"
         }),
         "the deferral is exact: {:?}",
         engine.counters.object_skips

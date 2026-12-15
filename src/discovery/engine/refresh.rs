@@ -1093,7 +1093,7 @@ impl Engine {
             );
             // Admissions keep their own quantum: a rescan phase that spent
             // the first quantum must not leave every newcomer unattempted.
-            self.scheduler.extend_tick_deadline_for_admissions();
+            self.scheduler.extend_tick_deadline_for_admissions(tick_now());
             let admission =
                 self.admit_inventory_new_views(admitted, &ledger, max_scan_pids, &mut *tick_now);
             (refresh, admission)

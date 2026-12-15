@@ -17,7 +17,7 @@ use crate::elf::{
 };
 use crate::elf_hash::HashReads;
 use crate::ranged::{
-    RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable, loader_view,
+    RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
 };
 use object::elf;
 
@@ -158,7 +158,7 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 /// match cap faults past it while the walk continues. Truncated
 /// spans fault up front: found positives stay sound, misses doubt.
 pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::elf::ExportWalk {
-    let loader = loader_view(&ranged.loads);
+    let loader = ranged.loader_view();
     let mut found = Vec::new();
     let mut definitions = Vec::new();
     let mut uncovered = false;
@@ -231,7 +231,7 @@ pub(crate) fn ranged_defined_symbol(
     name: &str,
 ) -> Result<Option<SymbolFact>, String> {
     let stride = if ranged.class64 { 24 } else { 16 };
-    let loader = loader_view(&ranged.loads);
+    let loader = ranged.loader_view();
     let mut found = None;
     for (table, strings) in [
         (&ranged.dynsym, &ranged.dynstr),
@@ -318,7 +318,7 @@ pub(crate) fn ranged_defined_symbol_virtual_address(
 fn ranged_symbol_view_inputs(
     ranged: &RangedElf,
 ) -> (crate::loader_view::LoaderView, SymbolViewSpans) {
-    let loads = loader_view(&ranged.loads);
+    let loads = ranged.loader_view();
     let span_of = |wanted: u32| {
         ranged
             .sections
@@ -495,7 +495,7 @@ pub(crate) fn needed_libraries_in_ranged(
             // `[DT_STRTAB, + DT_STRSZ)` through the one loader view, which
             // must land the whole range exactly on them.
             Some(tags)
-                if loader_view(&ranged.loads).file_offset(tags.strtab, tags.strsz)
+                if ranged.loader_view().file_offset(tags.strtab, tags.strsz)
                     == Some(ranged.dynstr_span.0) =>
             {
                 let Ok(strsz) = usize::try_from(tags.strsz) else {

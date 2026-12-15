@@ -376,7 +376,7 @@ pub(crate) fn raw_scan_facts_from_ranged(
     wanted: &[&str],
 ) -> Result<RawScanElfFacts, String> {
     let ranged = &proof.ranged;
-    if !crate::ranged::loader_view(&ranged.loads).is_plain() {
+    if !ranged.loader_view().is_plain() {
         return Err(LOADER_LAYOUT_REFUSAL.to_string());
     }
     let mut ranges = Vec::new();

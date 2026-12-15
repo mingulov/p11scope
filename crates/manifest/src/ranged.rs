@@ -76,11 +76,22 @@ pub(crate) struct RangedLoad {
     pub flags: u32,
 }
 
+impl RangedElf {
+    /// The one loader view of this file: its loads and its
+    /// `PT_DYNAMIC` count (see [`loader_view`]).
+    pub(crate) fn loader_view(&self) -> crate::loader_view::LoaderView {
+        loader_view(&self.loads, self.dynamic_count)
+    }
+}
+
 /// The one loader view over ranged loads (see
-/// [`crate::loader_view::LoaderView`]). A file with a second
-/// `PT_DYNAMIC` never yields a [`RangedElf`]: the fetch's
-/// dynamic-segment check counts them and refuses.
-pub(crate) fn loader_view(loads: &[RangedLoad]) -> crate::loader_view::LoaderView {
+/// [`crate::loader_view::LoaderView`]). The `PT_DYNAMIC` count is a
+/// required argument, so no view of a ranged file can drop it: more
+/// than one makes every translation doubt.
+pub(crate) fn loader_view(
+    loads: &[RangedLoad],
+    dynamic_count: usize,
+) -> crate::loader_view::LoaderView {
     crate::loader_view::LoaderView::new(
         loads
             .iter()
@@ -93,6 +104,7 @@ pub(crate) fn loader_view(loads: &[RangedLoad]) -> crate::loader_view::LoaderVie
             })
             .collect(),
     )
+    .dynamic_segments(dynamic_count)
 }
 
 /// Fetch completeness of one symbol/string table: absent tables walk
@@ -112,6 +124,9 @@ pub(crate) struct RangedElf {
     pub class64: bool,
     pub abi: ElfAbi,
     pub loads: Vec<RangedLoad>,
+    /// How many `PT_DYNAMIC` headers the file has; every view of it
+    /// goes through [`RangedElf::loader_view`], which applies it.
+    pub dynamic_count: usize,
     pub sections: Vec<RangedSection>,
     pub dynamic_bytes: Vec<u8>,
     /// A `PT_DYNAMIC` segment is present (even an empty one): the
@@ -496,9 +511,7 @@ fn fetch_ranged_elf_inner(
     // different array than the fetched bytes. Refuse the fetch so
     // no ranged consumer can certify the decoy view.
     if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
-        && !loader_view(&loads)
-            .dynamic_segments(dynamic_count)
-            .dynamic_segment_agrees(vaddr, offset, filesz)
+        && !loader_view(&loads, dynamic_count).dynamic_segment_agrees(vaddr, offset, filesz)
     {
         return Err(
             "the dynamic segment's loader address disagrees with its file range; scattered proof unproven"
@@ -662,6 +675,7 @@ fn fetch_ranged_elf_inner(
         class64,
         abi,
         loads,
+        dynamic_count,
         sections,
         dynamic_bytes,
         has_dynamic_segment: dynamic_range.is_some(),

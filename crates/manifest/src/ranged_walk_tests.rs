@@ -252,6 +252,8 @@ enum Shift {
     NoLoad,
     Section,
     PastLoad,
+    /// A second `PT_DYNAMIC`: the file's own view doubts every range.
+    SecondDynamic,
 }
 
 #[test]
@@ -269,6 +271,7 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
         RangedElf {
             class64: true,
             abi: ElfAbi::Lp64,
+            dynamic_count: 1,
             // One load maps the strings at their own file offset, so
             // the loader view lands `[DT_STRTAB, + DT_STRSZ)` on them.
             loads: vec![RangedLoad {
@@ -325,13 +328,20 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     assert!(error.contains("disagree"), "decoys refuse: {error}");
     // Ruling (b): strings the loader view does not land
     // `[DT_STRTAB, + DT_STRSZ)` on refuse even under a caller-asserted
-    // agreement — no load, a moved section, or a range past the load.
-    for shift in [Shift::NoLoad, Shift::Section, Shift::PastLoad] {
+    // agreement — no load, a moved section, a range past the load, or a
+    // second `PT_DYNAMIC` carried by the `RangedElf` itself.
+    for shift in [
+        Shift::NoLoad,
+        Shift::Section,
+        Shift::PastLoad,
+        Shift::SecondDynamic,
+    ] {
         let mut moved = ranged(dynamic.clone(), dynstr.clone());
         match shift {
             Shift::NoLoad => moved.loads.clear(),
             Shift::Section => moved.dynstr_span.0 += 1,
             Shift::PastLoad => moved.loads[0].filesz = 0x1000 + 4,
+            Shift::SecondDynamic => moved.dynamic_count = 2,
         }
         let error = needed_libraries_in_ranged(&moved, true).unwrap_err();
         assert_eq!(error, "invalid DT_NEEDED string", "{shift:?}");
@@ -525,6 +535,7 @@ fn ranged_export_walk_floods_past_the_per_name_bound() {
         let ranged = RangedElf {
             class64: true,
             abi: ElfAbi::Lp64,
+            dynamic_count: 1,
             loads: vec![RangedLoad {
                 vaddr: 0,
                 offset: 0,
@@ -583,6 +594,7 @@ fn ranged_export_walk_separates_ifunc_from_definitions() {
     let ranged = RangedElf {
         class64: true,
         abi: ElfAbi::Lp64,
+        dynamic_count: 1,
         loads: vec![RangedLoad {
             vaddr: 0,
             offset: 0,

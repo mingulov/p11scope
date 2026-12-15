@@ -878,7 +878,7 @@ fn module_only_unproved_mapped_module_files_named_partial_gap() {
 fn module_only_clean_never_mapped_watch_files_no_gap() {
     let fixture = DiscoveryLifecycleFixture::start();
     let provider = fixture.provider_path().to_path_buf();
-    let mut engine = discover_prearm_never_mapped(&fixture, &[provider.clone()], false);
+    let mut engine = discover_prearm_never_mapped(&fixture, std::slice::from_ref(&provider), false);
     engine.module_only = vec![provider];
     let mut session = ScriptedSession::default();
     stamp_all_slots(&engine, &mut session, 900);
@@ -892,7 +892,7 @@ fn module_only_clean_never_mapped_watch_files_no_gap() {
 fn module_only_never_mapped_but_used_files_named_partial_gap() {
     let fixture = DiscoveryLifecycleFixture::start();
     let provider = fixture.provider_path().to_path_buf();
-    let mut engine = discover_prearm_never_mapped(&fixture, &[provider.clone()], false);
+    let mut engine = discover_prearm_never_mapped(&fixture, std::slice::from_ref(&provider), false);
     engine.module_only = vec![provider];
     let mut session = ScriptedSession::default();
     stamp_all_slots(&engine, &mut session, 900);

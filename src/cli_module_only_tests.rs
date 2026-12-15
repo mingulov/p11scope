@@ -240,9 +240,10 @@ fn validate_module_only_excludes_refuses_conflicts() {
     assert!(message.contains("--module-only"), "{message}");
     assert!(message.contains("both included and excluded"), "{message}");
     let message =
-        validate_module_only_excludes(&[real.clone()], &[PathBuf::from("p.so")]).unwrap_err();
+        validate_module_only_excludes(std::slice::from_ref(&real), &[PathBuf::from("p.so")])
+            .unwrap_err();
     assert!(message.contains("--module-only"), "{message}");
     assert!(message.contains("(file name)"), "{message}");
-    assert!(validate_module_only_excludes(&[], &[real.clone()]).is_ok());
+    assert!(validate_module_only_excludes(&[], std::slice::from_ref(&real)).is_ok());
     assert!(validate_module_only_excludes(&[real], &[PathBuf::from("other.so")]).is_ok());
 }

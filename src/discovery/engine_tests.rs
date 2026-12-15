@@ -51893,7 +51893,7 @@ fn module_only_refresh_inventory_never_walks_scope() {
         &mut PauseClosure::new(true),
         &mut tick_now,
     );
-    assert_eq!(outcome.unwrap(), false);
+    assert!(!outcome.unwrap());
     assert_eq!(engine.inventory_passes, 0, "no scope walk ran");
     assert!(engine.views.is_empty());
 }

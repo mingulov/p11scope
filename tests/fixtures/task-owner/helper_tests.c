@@ -3213,6 +3213,38 @@ static void bank_timing_start_admission_refusal_counts_per_item(void)
     assert(!bank_health_cells[0] && !bank_health_cells[1]);
 }
 
+/* An entry in the attach-to-commit window (links live, route row
+ * present, commit row absent) counts one per-item start loss: the call
+ * is never entered or admitted and no fault latches. Its return after
+ * the commit lands (never admitted) adds nothing. */
+static void bank_timing_inactive_entry_counts_start_loss(void)
+{
+    reset(); object_setup();
+    scrub_start_on_delete = 1;
+    u32 slot = 7;
+    struct bank_route meta = {
+        .transaction = 1, .first = 0, .end = 512,
+        .bank = 0, .cell = slot, .inner_id = 1, .reserved_zero = 0,
+    };
+    assert(!update(&COUNTER_BANK_META, &slot, &meta, 1));
+    bank_inners[0].live = 1;
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(bank_cell(7)->entered == 0);
+    assert(bank_cell(7)->returned == 0);
+    assert(bank_fault_cell == 0);
+    assert(evidence_cells[BANK_EVIDENCE_START_INSERT_FAILURES] == 1);
+    struct owner_start_key key = start_key(7);
+    assert(!p11_owner_start_get(&key, 0));
+    u64 transaction = 1;
+    struct bank_commit commit = { .first = 0, .end = 512, .configuration = BANK_CONFIG };
+    assert(!update(&COUNTER_BANK_COMMIT, &transaction, &commit, 1));
+    assert(!p11_bank_complete_timed(7, pid_tgid(), 0, 1, 2000));
+    assert(bank_cell(7)->entered == 0 && bank_cell(7)->returned == 0);
+    assert(bank_fault_cell == 0);
+    assert(evidence_cells[BANK_EVIDENCE_START_INSERT_FAILURES] == 1);
+    assert(!bank_health_cells[0] && !bank_health_cells[1]);
+}
+
 /* A START custody removal failure at return counts one unmatched return
  * without faulting the bank: the call read as entered, never latched. */
 static void bank_timing_start_remove_failure_counts_unmatched(void)
@@ -3752,6 +3784,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[1], "bank_timing_unaccounted_scope_loss_counts_unmatched")) bank_timing_unaccounted_scope_loss_counts_unmatched();
         else if (!strcmp(argv[1], "bank_timing_start_admission_refusal_counts_per_item")) bank_timing_start_admission_refusal_counts_per_item();
         else if (!strcmp(argv[1], "bank_timing_start_remove_failure_counts_unmatched")) bank_timing_start_remove_failure_counts_unmatched();
+        else if (!strcmp(argv[1], "bank_timing_inactive_entry_counts_start_loss")) bank_timing_inactive_entry_counts_start_loss();
 #endif
         else assert(0);
     } else {

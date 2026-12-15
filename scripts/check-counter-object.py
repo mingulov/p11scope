@@ -2214,10 +2214,10 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 1)
     vm.run("p11_bank_enter", (0, 9))
-    check("inactive_entry", vm, zeros, 0)
+    check("inactive_entry_counts_start_loss", vm, zeros, 0, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<QQ", 1, BANK_CONFIG))
     vm.run("p11_bank_complete", (0, 9, 0x100000001, 1))
-    check("precommit_return_after_commit", vm, zeros, 0)
+    check("precommit_return_after_commit", vm, zeros, 0, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     vm.start(1)
     vm.run("p11_bank_complete", (0, 9, 0, 1))
@@ -2367,16 +2367,17 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 1)
     vm.run("p11_bank_enter", (0, 9))
-    check("inactive_entry", vm)
+    check("inactive_entry_counts_start_loss", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<IIQ", 0, 1, BANK_GROWTH_CONFIG))
     vm.run("p11_bank_complete", (0, 9, 0x100000001, 1))
-    check("precommit_return_after_commit", vm)
+    check("precommit_return_after_commit", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 2)
     vm.run("p11_bank_enter", (0, 9))
     vm.run("p11_bank_enter", (1, 9))
-    check("inactive_cell_beside_published_cell", vm, {0: (1, 0, 0)}, debt=1)
+    check("inactive_cell_beside_published_cell", vm, {0: (1, 0, 0)}, debt=1,
+          evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 2, struct.pack("<IIQ", 1, 2, BANK_GROWTH_CONFIG))
     vm.run("p11_bank_complete", (1, 9, 0, 1))  # never admitted before commit
     vm.run("p11_bank_enter", (1, 9))
@@ -2384,7 +2385,8 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     vm.run("p11_bank_complete", (1, 9, U64_MAX, 1))
     check("old_bank_keeps_original_transaction", vm,
-          {0: (1, 1, 0), 1: (1, 1, 1)}, rv={(0, 0): 1, (1, U64_MAX): 1})
+          {0: (1, 1, 0), 1: (1, 1, 1)}, rv={(0, 0): 1, (1, U64_MAX): 1},
+          evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     vm = new_vm()
     transaction = 0x100000010
@@ -2583,16 +2585,17 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 1)
     vm.run(timed_enter, (0, 9, 1000))
-    check("inactive_entry", vm)
+    check("inactive_entry_counts_start_loss", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<IIQ", 0, 1, config))
     vm.run(timed_complete, (0, 9, 0x100000001, 1, 2000))
-    check("precommit_return_after_commit", vm)
+    check("precommit_return_after_commit", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 2)
     vm.run(timed_enter, (0, 9, 1000))
     vm.run(timed_enter, (1, 9, 1000))
-    check("inactive_cell_beside_published_cell", vm, {0: (1, 0, 0)}, debt=1)
+    check("inactive_cell_beside_published_cell", vm, {0: (1, 0, 0)}, debt=1,
+          evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 2, struct.pack("<IIQ", 1, 2, config))
     vm.run(timed_complete, (1, 9, 0, 1, 2000))  # never admitted before commit
     vm.run(timed_enter, (1, 9, 1500))
@@ -2603,7 +2606,7 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
           {0: (1, 1, 0), 1: (1, 1, 1)},
           {0: (1000, 1000), 1: (1000, 1000)},
           {(0, melted): 1, (1, melted): 1} if mode == "latency" else {},
-          rv={(0, 0): 1, (1, U64_MAX): 1})
+          rv={(0, 0): 1, (1, U64_MAX): 1}, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     vm = new_vm()
     transaction = 0x100000010

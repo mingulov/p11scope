@@ -1657,12 +1657,13 @@ fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
             // Only `Err` is unreadable (doubt) — a large provider is
             // never refused for its size.
             // The open's one meter is charged to the pass on every arm.
-            let (result, charge) = p11scope_manifest::elf::ProofMeter::run(&mut budget, |m| {
+            // The charge's refusal is left to the budget's latch: this
+            // proof is already complete, and the latched stop refuses the
+            // next object's open, which ends the check as unavailable.
+            let (result, _) = p11scope_manifest::elf::ProofMeter::run(&mut budget, |m| {
                 p11scope_manifest::elf::read_export_facts(&file, &wanted, m)
             });
             let (_, exports, charged) = result.map_err(|_| "executable identity unreadable")?;
-            // A refused charge ends the check like any spent budget.
-            charge.map_err(|_| "executable identity unavailable")?;
             budget.record_io(usize::try_from(charged).unwrap_or(usize::MAX));
             if !exports.is_empty() {
                 providers += 1;

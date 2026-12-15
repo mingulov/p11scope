@@ -2702,6 +2702,12 @@ impl Engine {
             // dropped. No record processing, loader scan, scope walk or
             // newcomer admission runs; file uprobes on the listed inodes
             // already cover every later mapper through EVENTS alone.
+            // Leader exits are lifecycle transport, not a scan: tap
+            // them (pending queue first, then fresh, in queue order)
+            // for the semantic retire path before the drop.
+            for queued in &queued {
+                self.note_module_only_leader_exit(&queued.record);
+            }
             self.pending_loader_scans.clear();
             self.pending_loader_arm_scans.clear();
             self.held_records.clear();

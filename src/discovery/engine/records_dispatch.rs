@@ -175,6 +175,26 @@ impl Engine {
         })
     }
 
+    /// Module-only lifecycle intake: the tap head of
+    /// `dispatch_lifecycle_record`, run before every module-only drop.
+    /// Leader-exit taps retire semantic process state (open sessions
+    /// count closed at exit, per-process rows sweep, a reused pid's
+    /// successor is never matched to the dead generation), so the
+    /// scan gates stop SCANNING, never this retirement. No view
+    /// routing, admission, or unmatched-exit gap accounting runs:
+    /// `pid_descendant_gaps` and view retirements stay ordinary-mode
+    /// discovery work the mode never performs.
+    pub(super) fn note_module_only_leader_exit(&mut self, record: &DiscoveryRecord) {
+        if matches!(
+            record.kind,
+            DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+        ) {
+            let pid = (record.pid_tgid >> 32) as u32;
+            self.record_all_leader_exit(pid, record.hook_ts_ns);
+            self.note_exit_tap(pid, record.hook_ts_ns);
+        }
+    }
+
     pub(super) fn dispatch_discovery_record(
         &mut self,
         queued: QueuedDiscoveryRecord,
@@ -190,7 +210,11 @@ impl Engine {
             // funnels through here or `process_discovery_records`;
             // dropping the record is the mode's whole live-discovery
             // policy. File uprobes on the listed inodes already cover
-            // every later mapper through EVENTS alone.
+            // every later mapper through EVENTS alone. Leader exits
+            // are lifecycle transport, not a scan: tap them for the
+            // semantic retire path before the drop (see
+            // `note_module_only_leader_exit`).
+            self.note_module_only_leader_exit(&queued.record);
             return Ok(DiscoveryRecordOutcome::applied(false, true));
         }
         let record = queued.record;
@@ -376,8 +400,12 @@ impl Engine {
     ) -> Result<bool> {
         if self.module_only_active() {
             // Central module-only gate (see `dispatch_discovery_record`):
-            // drop the pass's records without dispatching, pulling or
-            // failing the closure — module-only owes no discovery work.
+            // tap leader exits for semantic retirement, then drop the
+            // pass's records without dispatching, pulling or failing
+            // the closure — module-only owes no discovery work.
+            for queued in records.iter() {
+                self.note_module_only_leader_exit(&queued.record);
+            }
             records.clear();
             return Ok(false);
         }

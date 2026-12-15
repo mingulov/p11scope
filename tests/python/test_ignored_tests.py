@@ -3443,8 +3443,8 @@ class InventoryScanSweepTests(unittest.TestCase):
                 "c for c in child_candidates(path, name, inline) if c.is_file()",
                 "c for c in child_candidates(path, name) if c.is_file()"),
             "inline-path-legacy-shadow": (
-                "if inline or nested_target.is_file()",
-                "if nested_target.is_file()"),
+                "nested_target if inline else legacy_target",
+                "legacy_target if inline else legacy_target"),
             "noninline-path-nested-shadow": (
                 "if inline else legacy_target",
                 "if inline or nested_target.is_file() else legacy_target"),

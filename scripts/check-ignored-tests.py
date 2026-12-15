@@ -400,17 +400,15 @@ def build_filemap(root):
                 nested = path.parent.joinpath(*(stem_dir + inline))
                 nested_target = nested / path_match.group(1)
                 legacy_target = path.parent / path_match.group(1)
-                # An inline child's #[path] resolves only under the
-                # nested directory: falling back to the legacy
-                # parent-relative file would scan a shadow rustc
-                # never selects as that child. Non-inline decls keep
-                # the existence-first fallback (both spellings occur
-                # for file-stem parents in the tree).
-                target = (
-                    nested_target
-                    if inline or nested_target.is_file()
-                    else legacy_target
-                )
+                # #[path] resolution is context-deterministic, with
+                # no existence fallback either way: an inline child
+                # resolves only under the nested directory (the
+                # legacy parent-relative file is a shadow rustc
+                # never selects), and a non-inline decl resolves
+                # only relative to the directory containing this
+                # source file (a nested <stem>/ file is likewise a
+                # shadow). Existence must never choose the target.
+                target = nested_target if inline else legacy_target
                 visit(target, prefix + inline + [name])
             else:
                 found = [

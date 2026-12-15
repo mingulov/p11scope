@@ -17,6 +17,8 @@ use p11scope_ebpf_common::{MemberFileKey, MemberStop};
 use p11scope_manifest::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
 
+type ProviderRows = Vec<(MemberFileKey, crate::fanotify::LearnedCandidate)>;
+
 /// The kernel half the service drives: the pending rows, the clearance
 /// table, the counters and the end-of-capture switch. A trait so the
 /// engine tests drive the service with real stopped processes and a
@@ -1012,18 +1014,13 @@ impl Engine {
 
     /// Proves every uncleared executable row: non-providers come back as
     /// keys to clear, providers as staged learned candidates.
-    #[allow(clippy::type_complexity)]
     fn prove_member_rows(
         &self,
         pin: &crate::process::PidPin,
         proc: &crate::process::ProcPin<'_>,
         rows: Vec<ExecRow>,
         deadline: std::time::Instant,
-    ) -> (
-        Vec<MemberFileKey>,
-        Vec<(MemberFileKey, crate::fanotify::LearnedCandidate)>,
-        (u64, u64),
-    ) {
+    ) -> (Vec<MemberFileKey>, ProviderRows, (u64, u64)) {
         let mut seen = BTreeSet::new();
         let mut cleared = Vec::new();
         let mut providers = Vec::new();

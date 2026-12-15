@@ -304,21 +304,31 @@ impl ImageQueryOwner {
         check_deadline(deadline)?;
         let iterator = super::identity_iter::iter_create(link.as_fd())
             .map_err(|_| ImageQueryRefusal::Stream)?;
-        match read_iterator(iterator.as_fd(), deadline, max_bytes) {
-            Ok(bytes) => Ok(bytes),
-            Err(ImageQueryRefusal::Stream) => Err(read_error_refusal(ebpf, control)),
-            Err(other) => Err(other),
-        }
+        read_error_outcome(
+            read_iterator(iterator.as_fd(), deadline, max_bytes),
+            control,
+            || recorded_control(ebpf),
+        )
     }
 }
 
-/// Attribute an iterator read error through the control block the
-/// kernel just wrote: a recorded deadline/visit trip is per-item
-/// budget exhaustion; anything else stays Stream. Only the echoes
-/// are validated here: a failed run's visit/emitted counters are
-/// partial by construction.
-fn read_error_refusal(ebpf: &aya::Ebpf, control: &QueryControl) -> ImageQueryRefusal {
-    trip_refusal_for(recorded_control(ebpf).as_ref(), control)
+/// The production completion of one iterator read (`run` calls
+/// this with the live control read): a `Stream` read error is
+/// attributed through the control block the kernel just wrote —
+/// a recorded deadline/visit trip is per-item budget exhaustion,
+/// anything else stays Stream — and the recorded control is read
+/// only on that path. Only the echoes are validated there: a
+/// failed run's visit/emitted counters are partial by construction.
+fn read_error_outcome<T>(
+    result: Result<T, ImageQueryRefusal>,
+    control: &QueryControl,
+    recorded: impl FnOnce() -> Option<QueryControl>,
+) -> Result<T, ImageQueryRefusal> {
+    match result {
+        Ok(bytes) => Ok(bytes),
+        Err(ImageQueryRefusal::Stream) => Err(trip_refusal_for(recorded().as_ref(), control)),
+        Err(other) => Err(other),
+    }
 }
 
 /// The control block's current contents, when it can be read at all.
@@ -358,11 +368,30 @@ pub(super) fn check_deadline(deadline: Instant) -> Result<(), ImageQueryRefusal>
 /// userspace sample can express it: refuse instead of bricking or
 /// silently disabling the in-kernel deadline.
 pub(super) fn conservative_deadline(deadline: Instant) -> Result<u64, ImageQueryRefusal> {
-    conservative_deadline_with(
-        deadline,
-        super::clock_origins_comparable(),
-        super::monotonic_ns(),
-    )
+    conservative_deadline_with(deadline, comparable_clock_origins(), super::monotonic_ns())
+}
+
+#[cfg(test)]
+thread_local! {
+    static COMPARABLE_CLOCK_OVERRIDE: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The comparability verdict the deadline wrapper samples.
+/// Production reads the live time-namespace files; tests may
+/// script the verdict for this thread only (a nonzero-offset
+/// time namespace cannot be fabricated in-process).
+fn comparable_clock_origins() -> bool {
+    #[cfg(test)]
+    if let Some(verdict) = COMPARABLE_CLOCK_OVERRIDE.with(|cell| cell.get()) {
+        return verdict;
+    }
+    super::clock_origins_comparable()
+}
+
+#[cfg(test)]
+fn set_comparable_clock_origins_for_test(verdict: Option<bool>) {
+    COMPARABLE_CLOCK_OVERRIDE.with(|cell| cell.set(verdict));
 }
 
 fn conservative_deadline_with(
@@ -536,7 +565,6 @@ impl super::Session {
                     .ok_or(ImageQueryRefusal::Coverage)?
                     .query(&mut session.ebpf, pins, window)
             },
-            |session| session.audit_image_continuity_raised(),
             |_| check_deadline(window.deadline()),
         )
     }
@@ -630,21 +658,22 @@ fn query_raised_union(pre: bool, post: bool) -> bool {
 
 /// The bracket protocol behind [`Session::query_images_raised`],
 /// over injectable steps so the wiring itself is unit-testable:
-/// budget, pre-audit, query, post-audit, budget. A pre-audit or
-/// budget refusal runs nothing further; the post-audit runs even
-/// when the query refused (and its own refusal wins); the raised
-/// flag is the union of both audits.
+/// budget, audit, query, audit, budget — one audit step serves
+/// both sides, so the post-audit cannot be dropped or replaced
+/// independently of the pre-audit. A first-audit or budget
+/// refusal runs nothing further; the second audit runs even when
+/// the query refused (and its own refusal wins); the raised flag
+/// is the union of both audits.
 fn bracketed_query<T, Batch>(
     session: &mut T,
-    pre: impl FnOnce(&mut T) -> Result<bool, ImageQueryRefusal>,
+    mut audit: impl FnMut(&mut T) -> Result<bool, ImageQueryRefusal>,
     run: impl FnOnce(&mut T) -> Result<Batch, ImageQueryRefusal>,
-    post: impl FnOnce(&mut T) -> Result<bool, ImageQueryRefusal>,
     budget: impl Fn(&mut T) -> Result<(), ImageQueryRefusal>,
 ) -> Result<(Batch, bool), ImageQueryRefusal> {
     budget(session)?;
-    let pre_raised = pre(session)?;
+    let pre_raised = audit(session)?;
     let result = run(session);
-    let post_raised = post(session)?;
+    let post_raised = audit(session)?;
     budget(session)?;
     let batch = result?;
     Ok((batch, query_raised_union(pre_raised, post_raised)))
@@ -668,6 +697,43 @@ fn live_query_image(
         .copied()
         .ok_or(ImageQueryRefusal::Unknown)?;
     Ok((image, raised))
+}
+
+/// The raised-aware query route the live scan draws on, behind a
+/// seam a scripted source can serve in tests: the production
+/// implementation is the session's own raised query.
+trait RaisedImageQuery {
+    fn raised_query(
+        &mut self,
+        pins: &[&crate::process::PidPin],
+        window: ReadWindow,
+    ) -> Result<(ImageQueryBatch, bool), ImageQueryRefusal>;
+    fn query_domain(&self) -> Option<NativeDomainId>;
+}
+
+impl RaisedImageQuery for super::Session {
+    fn raised_query(
+        &mut self,
+        pins: &[&crate::process::PidPin],
+        window: ReadWindow,
+    ) -> Result<(ImageQueryBatch, bool), ImageQueryRefusal> {
+        self.query_images_raised(pins, window)
+    }
+    fn query_domain(&self) -> Option<NativeDomainId> {
+        self.native_domain()
+    }
+}
+
+/// The live scan's one query, for any [`RaisedImageQuery`]: the
+/// raised flag from that query reaches the scan bracket
+/// unchanged (never the flag-discarding one-shot route).
+fn live_scan_query<S: RaisedImageQuery>(
+    source: &mut S,
+    pin: &crate::process::PidPin,
+    window: ReadWindow,
+) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
+    let (batch, raised) = source.raised_query(&[pin], window)?;
+    live_query_image(batch, raised, source.query_domain())
 }
 
 struct LiveImageScan<'a, F> {
@@ -696,8 +762,7 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
         Ok(raised)
     }
     fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
-        let (batch, raised) = self.session.query_images_raised(&[self.pin], self.window)?;
-        live_query_image(batch, raised, self.session.native_domain())
+        live_scan_query(self.session, self.pin, self.window)
     }
     fn epochs(&mut self) -> Result<CompleteEpochs, ImageQueryRefusal> {
         self.budget()?;
@@ -1291,6 +1356,21 @@ pub(crate) struct CompleteEpochs {
     pub(crate) fault: u64,
     pub(crate) sticky: u64,
     pub(crate) record_flags: u64,
+}
+
+/// The receipt bracket's stale-bracket decision (the snapshot
+/// receipt reader routes its final check through this): the two
+/// epoch reads disagree, the bracketed images disagree, or the
+/// after-query audit raised — epoch reads taken before that
+/// raise cannot seal the receipt.
+pub(crate) fn receipt_is_stale(
+    first: &CompleteEpochs,
+    second: &CompleteEpochs,
+    before_image: ImageIdentity,
+    after_image: ImageIdentity,
+    after_raised: bool,
+) -> bool {
+    first != second || before_image != after_image || after_raised
 }
 
 /// Constructor remains private to the acquisition owner. Consumers must
@@ -1897,19 +1977,17 @@ mod wiring_tests {
             query: Result<Batch, ImageQueryRefusal>,
             post: Result<bool, ImageQueryRefusal>,
         ) -> Result<(Batch, bool), ImageQueryRefusal> {
+            use std::collections::VecDeque;
+            let audits = RefCell::new(VecDeque::from([pre, post]));
             bracketed_query(
                 script,
                 |s| {
-                    s.note("pre");
-                    pre
+                    s.note("audit");
+                    audits.borrow_mut().pop_front().unwrap()
                 },
                 |s| {
                     s.note("run");
                     query
-                },
-                |s| {
-                    s.note("post");
-                    post
                 },
                 |s| {
                     s.note("budget");
@@ -1930,32 +2008,35 @@ mod wiring_tests {
             );
             assert_eq!(
                 script.order(),
-                ["budget", "pre", "run", "post", "budget"],
+                ["budget", "audit", "run", "audit", "budget"],
                 "both audits and both budget checks run"
             );
         }
-        // Pre-audit refusal: nothing else runs.
+        // First-audit refusal: nothing else runs.
         let mut script = Script::new();
         assert_eq!(
             run(&mut script, Err(Stream), Ok(7), Ok(false)).err(),
             Some(Stream)
         );
-        assert_eq!(script.order(), ["budget", "pre"]);
-        // Query refusal: the post-audit still runs, then the
+        assert_eq!(script.order(), ["budget", "audit"]);
+        // Query refusal: the second audit still runs, then the
         // query's refusal propagates.
         let mut script = Script::new();
         assert_eq!(
             run(&mut script, Ok(false), Err(Deadline), Ok(true)).err(),
             Some(Deadline)
         );
-        assert_eq!(script.order(), ["budget", "pre", "run", "post", "budget"]);
-        // Post-audit refusal wins over the query's refusal.
+        assert_eq!(
+            script.order(),
+            ["budget", "audit", "run", "audit", "budget"]
+        );
+        // Second-audit refusal wins over the query's refusal.
         let mut script = Script::new();
         assert_eq!(
             run(&mut script, Ok(false), Err(Deadline), Err(Custody)).err(),
             Some(Custody)
         );
-        assert_eq!(script.order(), ["budget", "pre", "run", "post"]);
+        assert_eq!(script.order(), ["budget", "audit", "run", "audit"]);
     }
 
     /// The live scan source's query extraction: the session's
@@ -1998,15 +2079,212 @@ mod wiring_tests {
         );
     }
 
+    /// The `run()` read-error dispatch: a Stream read is
+    /// attributed through the recorded control the kernel wrote
+    /// (read exactly once, only on that path); echo-matching
+    /// visit/deadline trips degrade to Deadline, every other
+    /// recorded shape stays Stream, and non-Stream errors and
+    /// successes pass through without reading the control.
+    #[test]
+    fn read_error_outcome_attributes_stream_through_recorded_control() {
+        use ImageQueryRefusal::{Custody, Deadline, Stream};
+        use std::cell::Cell;
+        let control = QueryControl {
+            generation: 3,
+            deadline_ns: 100,
+            visit_limit: 8,
+            count: 1,
+            ..Default::default()
+        };
+        let done = |failed: u64| QueryControl {
+            generation: 3,
+            deadline_ns: 100,
+            visit_limit: 8,
+            count: 1,
+            visits: 1,
+            emitted: 0,
+            failed,
+        };
+        let reads = Cell::new(0usize);
+        let stream_case = |recorded: Option<QueryControl>| {
+            reads.set(0);
+            let outcome = read_error_outcome(Err::<u32, _>(Stream), &control, || {
+                reads.set(reads.get() + 1);
+                recorded
+            });
+            (outcome.err(), reads.get())
+        };
+        assert_eq!(stream_case(Some(done(2))), (Some(Deadline), 1));
+        assert_eq!(stream_case(Some(done(3))), (Some(Deadline), 1));
+        assert_eq!(stream_case(Some(done(1))), (Some(Stream), 1));
+        assert_eq!(stream_case(Some(done(0))), (Some(Stream), 1));
+        assert_eq!(stream_case(Some(done(99))), (Some(Stream), 1));
+        assert_eq!(stream_case(None), (Some(Stream), 1));
+        let mut stale = done(3);
+        stale.visit_limit = 9;
+        assert_eq!(stream_case(Some(stale)), (Some(Stream), 1));
+        reads.set(0);
+        assert_eq!(
+            read_error_outcome(Ok(7u32), &control, || {
+                reads.set(reads.get() + 1);
+                Some(done(3))
+            }),
+            Ok(7)
+        );
+        assert_eq!(reads.get(), 0, "success never reads the control");
+        assert_eq!(
+            read_error_outcome(Err::<u32, _>(Custody), &control, || {
+                reads.set(reads.get() + 1);
+                Some(done(3))
+            })
+            .err(),
+            Some(Custody)
+        );
+        assert_eq!(reads.get(), 0, "non-Stream errors never read the control");
+    }
+
+    /// The receipt bracket's stale decision: unchanged epochs and
+    /// images seal only when the after-query audit did not raise.
+    #[test]
+    fn receipt_is_stale_decision_table() {
+        let epochs = CompleteEpochs {
+            local: 1,
+            global: 2,
+            fault: 3,
+            sticky: 4,
+            record_flags: 5,
+        };
+        let moved = CompleteEpochs { fault: 9, ..epochs };
+        let image = ImageIdentity {
+            task_cookie: 5,
+            exec_id: 9,
+        };
+        let other = ImageIdentity {
+            task_cookie: 5,
+            exec_id: 10,
+        };
+        assert!(!receipt_is_stale(&epochs, &epochs, image, image, false));
+        assert!(receipt_is_stale(&moved, &epochs, image, image, false));
+        assert!(receipt_is_stale(&epochs, &epochs, image, other, false));
+        assert!(
+            receipt_is_stale(&epochs, &epochs, image, image, true),
+            "after-query raise stales an otherwise unchanged bracket"
+        );
+    }
+
+    /// The live scan's query route over a scripted raised source:
+    /// the source's raised flag reaches the bracket unchanged and
+    /// exactly the scanned pin is queried.
+    #[test]
+    fn live_scan_query_passes_raised_through() {
+        use std::cell::Cell;
+        struct Fake {
+            domain: Option<NativeDomainId>,
+            batch: Option<ImageQueryBatch>,
+            raised: bool,
+            calls: Cell<usize>,
+            pins: Cell<usize>,
+        }
+        impl RaisedImageQuery for Fake {
+            fn raised_query(
+                &mut self,
+                pins: &[&crate::process::PidPin],
+                _window: ReadWindow,
+            ) -> Result<(ImageQueryBatch, bool), ImageQueryRefusal> {
+                self.calls.set(self.calls.get() + 1);
+                self.pins.set(pins.len());
+                Ok((self.batch.take().unwrap(), self.raised))
+            }
+            fn query_domain(&self) -> Option<NativeDomainId> {
+                self.domain
+            }
+        }
+        let domain = NativeDomainId::mint();
+        let image = ImageIdentity {
+            task_cookie: 5,
+            exec_id: 9,
+        };
+        let batch = || ImageQueryBatch {
+            domain,
+            images: BTreeMap::from([(5, image)]),
+        };
+        let pin = crate::process::PidPin::open(std::process::id()).unwrap();
+        let window =
+            ReadWindow::new(16_384, Instant::now() + std::time::Duration::from_secs(60)).unwrap();
+        let mut fake = Fake {
+            domain: Some(domain),
+            batch: Some(batch()),
+            raised: true,
+            calls: Cell::new(0),
+            pins: Cell::new(0),
+        };
+        assert_eq!(
+            live_scan_query(&mut fake, &pin, window),
+            Ok((image, true)),
+            "the raised flag reaches the scan bracket unchanged"
+        );
+        assert_eq!((fake.calls.get(), fake.pins.get()), (1, 1));
+        let mut fake = Fake {
+            domain: Some(domain),
+            batch: Some(batch()),
+            raised: false,
+            calls: Cell::new(0),
+            pins: Cell::new(0),
+        };
+        assert_eq!(live_scan_query(&mut fake, &pin, window), Ok((image, false)));
+        let mut fake = Fake {
+            domain: Some(NativeDomainId::mint()),
+            batch: Some(batch()),
+            raised: true,
+            calls: Cell::new(0),
+            pins: Cell::new(0),
+        };
+        assert_eq!(
+            live_scan_query(&mut fake, &pin, window),
+            Err(ImageQueryRefusal::Stream),
+            "foreign domain refuses through the live route"
+        );
+    }
+
+    /// The production deadline wrapper honours a scripted
+    /// incomparable verdict on any host: no budget is expressed
+    /// from an unrelated clock origin.
+    #[test]
+    fn conservative_deadline_wrapper_honours_incomparable_origins() {
+        let future = Instant::now() + std::time::Duration::from_secs(60);
+        set_comparable_clock_origins_for_test(Some(false));
+        let refused = conservative_deadline(future);
+        set_comparable_clock_origins_for_test(None);
+        assert_eq!(refused.err(), Some(ImageQueryRefusal::Deadline));
+        set_comparable_clock_origins_for_test(Some(true));
+        let before = super::super::monotonic_ns().unwrap_or(0);
+        let budgeted = conservative_deadline(future);
+        set_comparable_clock_origins_for_test(None);
+        assert!(
+            budgeted.unwrap() >= before,
+            "comparable origins budget from the live clock"
+        );
+    }
+
     /// The production deadline wrapper samples the real clock
     /// under the real comparability verdict: on a comparable host
-    /// a live budget budgets at or after the sample.
+    /// a live budget budgets at or after the sample; on a
+    /// time-namespace-shifted host the wrapper refuses Deadline
+    /// instead — that refusal is the documented behaviour there.
     #[test]
     fn conservative_deadline_wrapper_budgets_live_clock() {
         let future = Instant::now() + std::time::Duration::from_secs(60);
-        let before = super::super::monotonic_ns().unwrap_or(0);
-        let budgeted = conservative_deadline(future).unwrap();
-        assert!(budgeted >= before, "budget extends the sampled clock");
+        if super::super::clock_origins_comparable() {
+            let before = super::super::monotonic_ns().unwrap_or(0);
+            let budgeted = conservative_deadline(future).unwrap();
+            assert!(budgeted >= before, "budget extends the sampled clock");
+        } else {
+            assert_eq!(
+                conservative_deadline(future).err(),
+                Some(ImageQueryRefusal::Deadline),
+                "incomparable origins refuse rather than budget cross-clock"
+            );
+        }
         assert_eq!(
             conservative_deadline(Instant::now()).err(),
             Some(ImageQueryRefusal::Deadline),

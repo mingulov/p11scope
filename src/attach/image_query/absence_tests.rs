@@ -268,6 +268,26 @@ fn absence_seal_finds_calibration_keyed_provider_present() {
 }
 
 #[test]
+fn parse_absence_maps_refuses_truncated_listing() {
+    // A listing without its final newline is a truncated read:
+    // the shared parser would accept the last unterminated line,
+    // so the absence path refuses it as Stream itself.
+    let complete = b"7f000000-7f001000 r--p 00000000 00:00 0\n";
+    let truncated = &complete[..complete.len() - 1];
+    assert_eq!(
+        parse_absence_maps(truncated, ABSENCE_MAPS_ROWS).err(),
+        Some(ImageQueryRefusal::Stream)
+    );
+    assert_eq!(
+        parse_absence_maps(complete, ABSENCE_MAPS_ROWS)
+            .map(|entries| entries.len())
+            .ok(),
+        Some(1),
+        "newline-terminated twin parses"
+    );
+}
+
+#[test]
 fn absence_seal_rejects_empty_unstable_and_fence() {
     // C1a(b): the negative seal keeps every bracket — an empty
     // listing is a corrupt read (never a witness), moved epochs

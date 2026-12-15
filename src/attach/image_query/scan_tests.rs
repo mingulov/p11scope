@@ -60,6 +60,58 @@ fn absence_query_envelope_covers_complete_maps_and_refuses_before_parse() {
     assert_eq!((peak.live_bytes, peak.live_blocks), (0, 0));
 }
 
+/// The envelope is an exact charge, recomputed here from the
+/// geometry the production function documents — including the
+/// three page charges for the deadline wrapper's time-namespace
+/// reads (two `read_link` path buffers, one `read_to_string`).
+/// Dropping or resizing any term moves the total and fails here,
+/// even where measured allocations would still fit underneath.
+#[test]
+fn absence_query_envelope_exact_charge_includes_timns_reads() {
+    use crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING as PAD;
+    fn growth<T>(count: usize) -> usize {
+        count * 3 * size_of::<T>() + 2 * PAD
+    }
+    fn tree_node<K, V>() -> usize {
+        11 * (size_of::<K>() + size_of::<V>()) + 15 * size_of::<usize>() + PAD
+    }
+    let (keys, target, sides) = (1usize, 1024usize, 30usize);
+    let maps = growth::<u8>(ABSENCE_MAPS_BYTES)
+        + growth::<p11scope_manifest::maps::MapEntry>(ABSENCE_MAPS_ROWS)
+        + ABSENCE_MAPS_BYTES
+        + ABSENCE_MAPS_ROWS * PAD;
+    let ranges = ABSENCE_MAPS_ROWS * 6 * size_of::<MapRange>() + 6 * PAD;
+    let watched = keys * size_of::<p11scope_manifest::maps::ObjectKey>() + PAD + target;
+    let readback = sides
+        * (4 * size_of::<super::super::StaticEndpoint>()
+            + tree_node::<super::super::StaticEndpoint, ()>())
+        + 4 * PAD
+        + growth::<p11scope_ebpf_common::SlotSemantics>(crate::kinds::DESCRIPTORS.len());
+    let timns_reads = growth::<u8>(4096) + growth::<u8>(4096) + growth::<u8>(4096);
+    let native = timns_reads
+        + growth::<u64>(QUERY_LIMIT)
+        + growth::<u64>(1)
+        + growth::<u8>(2 * ROW_LEN)
+        + tree_node::<u64, ImageIdentity>()
+        + tree_node::<u64, ()>()
+        + growth::<u8>(4096) * 2
+        + growth::<(&'static str, super::super::instance::HookStats)>(
+            super::super::instance::INSTANCE_PROGRAMS.len(),
+        )
+        + super::super::instance::INSTANCE_PROGRAMS.len() * tree_node::<&'static str, ()>();
+    let expected = maps + ranges + watched + readback + native;
+    assert_eq!(
+        absence_query_storage_bytes(keys, target, sides),
+        Some(expected),
+        "envelope charges every documented term, timns reads included"
+    );
+    assert_eq!(
+        absence_query_storage_bytes(keys, target, sides).unwrap() - timns_reads,
+        maps + ranges + watched + readback + (native - timns_reads),
+        "timns component is exactly the three page charges"
+    );
+}
+
 pub(super) fn domain() -> NativeDomainId {
     NativeDomainId::mint()
 }

@@ -1104,25 +1104,22 @@ impl Session {
         }
         let target = self.semantic_receipt_target(slot)?;
         let window = capture::ReadWindow::new(16_384, deadline).map_err(|_| Refusal::Deadline)?;
+        // before-query raised discarded: it predates both epoch reads
+        // below, and is reflected in the fault cell they seal.
         let before = self
             .query_images(&[pin], window)
             .map_err(semantic_receipt_query_refusal)?;
         let before_image = before.image(image.task_cookie).ok_or(Refusal::Epoch)?;
         budget()?;
+        let pidfd = pin.pidfd().map_err(|_| Refusal::Custody)?;
         let first = self
             .instance_maps()
-            .complete_epochs(
-                pin.pidfd().map_err(|_| Refusal::Custody)?,
-                endpoint.file_slot,
-            )
+            .complete_epochs(pidfd, endpoint.file_slot)
             .map_err(|_| Refusal::Audit)?;
         budget()?;
         let second = self
             .instance_maps()
-            .complete_epochs(
-                pin.pidfd().map_err(|_| Refusal::Custody)?,
-                endpoint.file_slot,
-            )
+            .complete_epochs(pidfd, endpoint.file_slot)
             .map_err(|_| Refusal::Audit)?;
         let (after, after_raised) = self
             .query_images_raised(&[pin], window)
@@ -1139,7 +1136,7 @@ impl Session {
         {
             return Err(Refusal::Attachment);
         }
-        if first != second || before_image != after_image || after_raised {
+        if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) {
             return Err(Refusal::Epoch);
         }
         Ok((after_image, second, current_target))

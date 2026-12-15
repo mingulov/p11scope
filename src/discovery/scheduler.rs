@@ -757,19 +757,21 @@ impl DiscoveryScheduler {
         self.prev_tick_start_ns
     }
 
-    /// Give the admission phase its own quantum measured from the
-    /// admissions phase start, when refreshed rescans ran first: rescans
-    /// stay bounded by the first quantum (they stop at the original
-    /// deadline), and admissions then run for one full quantum of their
-    /// own, so a costly or stalled rescan phase can no longer consume
-    /// the whole tick and leave every newcomer unattempted. Outside a
-    /// tick (no deadline) this is a no-op; a failed clock at either end
-    /// keeps the expired deadline, so nothing runs blind.
-    pub(crate) fn extend_tick_deadline_for_admissions(&mut self, now_ns: Option<u64>) {
+    /// Extend the tick deadline by one more quantum for the admission
+    /// phase when refreshed rescans ran first: rescans stay bounded by the
+    /// first quantum (they stop at the original deadline), and admissions
+    /// then get their own full quantum measured from the tick start, so a
+    /// costly rescan phase can no longer consume the whole tick and leave
+    /// every newcomer unattempted. No clock read: derived from the tick
+    /// start `begin_deep_scan_tick` recorded. Outside a tick (no deadline)
+    /// this is a no-op; a failed tick-start clock keeps the expired
+    /// deadline, so nothing runs blind.
+    pub(crate) fn extend_tick_deadline_for_admissions(&mut self) {
         if self.tick_deadline_ns.is_some()
-            && let Some(now) = now_ns
+            && let Some(start) = self.last_tick_start_ns
         {
-            self.tick_deadline_ns = Some(now.saturating_add(self.tick_quantum_ns));
+            self.tick_deadline_ns =
+                Some(start.saturating_add(self.tick_quantum_ns.saturating_mul(2)));
         }
     }
 
@@ -1527,33 +1529,34 @@ mod tests {
         );
     }
 
-    /// Admissions get their own quantum measured from the admissions
-    /// phase start: a refreshed phase that overran the tick-start
-    /// deadline (one stalled scan) must not leave every newcomer
-    /// unattempted for the whole tick.
+    /// The admissions extension bounds the whole tick at two quanta
+    /// from the tick start: rescans stop at the first quantum, then
+    /// admissions run to the doubled deadline. Outside a tick it is a
+    /// no-op, and a failed tick-start clock keeps the expired deadline.
     #[test]
-    fn admissions_deadline_rebases_at_phase_start_after_refresh_overrun() {
+    fn admissions_extension_bounds_the_tick_at_two_quanta() {
         let mut scheduler = DiscoveryScheduler::new();
         scheduler.set_tick_quantum_ns_for_test(100);
-        scheduler.begin_deep_scan_tick(Some(1_000));
+        scheduler.extend_tick_deadline_for_admissions();
         assert!(
-            scheduler.tick_expired(Some(1_250)),
-            "the refreshed phase overran"
-        );
-        scheduler.extend_tick_deadline_for_admissions(Some(1_250));
-        assert!(
-            !scheduler.tick_expired(Some(1_250)),
-            "admissions open at their phase start"
-        );
-        assert!(!scheduler.tick_expired(Some(1_349)));
-        assert!(
-            scheduler.tick_expired(Some(1_350)),
-            "one quantum bounds the admissions phase"
+            !scheduler.tick_expired(Some(u64::MAX)),
+            "outside a tick there is no deadline to extend"
         );
         scheduler.begin_deep_scan_tick(Some(1_000));
-        scheduler.extend_tick_deadline_for_admissions(None);
         assert!(
-            scheduler.tick_expired(Some(1_250)),
+            scheduler.tick_expired(Some(1_100)),
+            "rescans stop at one quantum"
+        );
+        scheduler.extend_tick_deadline_for_admissions();
+        assert!(!scheduler.tick_expired(Some(1_199)));
+        assert!(
+            scheduler.tick_expired(Some(1_200)),
+            "admissions stop at two quanta"
+        );
+        scheduler.begin_deep_scan_tick(None);
+        scheduler.extend_tick_deadline_for_admissions();
+        assert!(
+            scheduler.tick_expired(Some(u64::MAX)),
             "a failed clock keeps the phase stopped, never unbounded"
         );
     }

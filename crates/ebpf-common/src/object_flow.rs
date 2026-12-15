@@ -31,15 +31,14 @@ use crate::object_capture::{
     DeriveEntry, GetEntryVerdict, ReturnAuthority, CKR_BUFFER_TOO_SMALL, CKR_OK,
 };
 use crate::object_policy::ScalarDeriveMechanism;
-#[allow(unexpected_cfgs)]
-#[cfg(bpf_target_arch = "aarch64")]
-use crate::object_wire::descriptor_takes_arg7_result;
+#[cfg(not(bpf_target_arch = "aarch64"))]
+use crate::object_wire::object_result_arg7_address;
 use crate::object_wire::{
-    object_result_arg7_address, ObjectAttributeListWire, ObjectCallWire, ObjectDescriptorWire,
-    ObjectStart, OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE,
-    OBJECT_ACTION_FIND, OBJECT_ACTION_GET, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE,
-    OBJECT_ATTR_LIST_UNINSPECTED, OBJECT_DERIVE_UNAVAILABLE, OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE,
-    OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64,
+    ObjectAttributeListWire, ObjectCallWire, ObjectDescriptorWire, ObjectStart,
+    OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE, OBJECT_ACTION_FIND,
+    OBJECT_ACTION_GET, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE, OBJECT_ATTR_LIST_UNINSPECTED,
+    OBJECT_DERIVE_UNAVAILABLE, OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE, OBJECT_GUARD_SCALAR_DERIVE,
+    OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64,
 };
 use crate::{
     target_word_end, CallStart, Event, ImageIdentity, InstanceContinuity, LinuxLayout, ARG_NONE,
@@ -564,6 +563,7 @@ pub const KEM_CAPTURE_WIRED: bool = !cfg!(feature = "stub-object-attributes");
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 #[allow(unexpected_cfgs)]
+#[allow(unused_mut)]
 pub fn adapter_kem_entry(
     side: Option<&mut ObjectStart>,
     descriptor: u32,
@@ -662,6 +662,7 @@ pub fn adapter_kem_entry(
     #[cfg(bpf_target_arch = "aarch64")]
     let cell = match _arg7_register {
         Some(value) => {
+            use crate::object_wire::descriptor_takes_arg7_result;
             if !descriptor_takes_arg7_result(row) {
                 return false;
             }
@@ -2174,7 +2175,6 @@ mod tests {
     // template-pointee read, or a retained result on a refused path.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_acquires_input_and_result_on_healthy_full_call() {
         use crate::object_capture::handle_status as hst;
         for encapsulate in [true, false] {
@@ -2245,7 +2245,6 @@ mod tests {
     // `kem_entry_acquires_input_and_result_on_healthy_full_call`.
     #[test]
     #[cfg(bpf_target_arch = "aarch64")]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_retains_arg7_register_without_target_read() {
         for encapsulate in [true, false] {
             let cell = 0x7000u64;
@@ -2294,7 +2293,6 @@ mod tests {
     // BPF wrapper passes the build's KEM_CAPTURE_WIRED constant.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_p0_gate_refuses_before_any_fetch() {
         use crate::object_capture::handle_status as hst;
         for encapsulate in [true, false] {
@@ -2340,7 +2338,6 @@ mod tests {
     // acquired; output authority alone is refused.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_query_shape_retains_no_result_pointer() {
         use crate::object_capture::handle_status as hst;
         for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
@@ -2409,7 +2406,6 @@ mod tests {
     // unreadable arg-7 stack word.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_span_and_cell_refusals_withhold_output() {
         use crate::object_capture::handle_status as hst;
         // (template ptr, count, length cell, stack cell, retain?)
@@ -2613,7 +2609,6 @@ mod tests {
     // (unreadable/zero/width/null-cancel), or a touched slot 1.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_inputs_mirror_the_entry_core() {
         use crate::object_capture::handle_status as hst;
         use crate::object_capture::object_flag as ofl;
@@ -2704,7 +2699,6 @@ mod tests {
     // silently accepted row/descriptor mismatch.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_ignores_other_families_and_mismatches() {
         let create = crate::object_wire::canonical_object_wire(20);
         let mut spy = KemSpy::new(
@@ -3033,7 +3027,6 @@ mod tests {
     // Loud failures keep ENTRY for the caller's loud cleanup.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_to_return_preserves_native_phase() {
         use crate::object_capture::handle_status as hst;
         // Exact native ENTRY writes (task_owner.c): descriptor,
@@ -3406,7 +3399,6 @@ mod tests {
     // The qualified input survives every output-only refusal.
     #[test]
     #[cfg(not(bpf_target_arch = "aarch64"))]
-    #[allow(unexpected_cfgs)]
     fn kem_entry_ciphertext_span_refusals_withhold_output() {
         use crate::object_capture::handle_status as hst;
         // Exact native ENTRY writes (task_owner.c): descriptor,

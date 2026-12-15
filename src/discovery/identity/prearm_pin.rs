@@ -507,10 +507,13 @@ pub(super) fn prove_prearm_requests_in_views(
             }
         }
         // R2-D1-2(b): only defined exports proved executable in held bytes
-        // lower pre-mapping; the rest wait for scan corroboration.
+        // lower pre-mapping; the rest wait for scan corroboration. Ruling
+        // (c): only `STT_FUNC` definitions qualify — an IFUNC entry's
+        // offset names its resolver, never a pre-arm attach target (its
+        // presence still counts through `exports`, ruling D).
         let mut proved_exports = Vec::new();
         let mut non_executable = Vec::new();
-        for (name, offset) in &inspected.exports {
+        for (name, offset) in &inspected.definition_exports {
             if inspected.contains_executable_offset(*offset) {
                 proved_exports.push((name.clone(), *offset));
             } else {
@@ -628,3 +631,6 @@ pub(crate) fn pin_prearm_requests_in_views_with_budget(
     )?;
     Ok(file_prearm_proved_objects(proved, &mut filing))
 }
+
+#[cfg(test)]
+mod ifunc_tests;

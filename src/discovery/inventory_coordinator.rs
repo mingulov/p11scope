@@ -6167,7 +6167,7 @@ pub(crate) mod tests {
 
     /// Pre-arm activation fixture: a real provider .so exporting two
     /// standard-name functions (proved) and defining one standard-name data
-    /// word (not executable: disclosed, never attached pre-mapping).
+    /// word (no export under ruling A: in neither list, never attached).
     fn prearm_provider_with_proved_exports(dir: &std::path::Path, name: &str) -> PathBuf {
         let src = dir.join(format!("{name}.c"));
         std::fs::write(

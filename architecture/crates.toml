@@ -68,6 +68,24 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [[crate]]
+name = "scopekit-heldfile"
+path = "crates/shared/scopekit-heldfile"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
+name = "scopekit-identity"
+path = "crates/shared/scopekit-identity"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
+name = "scopekit-uprobe-multi"
+path = "crates/shared/scopekit-uprobe-multi"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
 name = "p11scope-regroup"
 path = "crates/devtools/regroup"
 license = "GPL-3.0-or-later"
@@ -101,4 +119,14 @@ kind = "normal"
 [[edge]]
 from = "scopekit-hostenv"
 to = "p11scope"
+kind = "dev"
+
+[[edge]]
+from = "scopekit-heldfile"
+to = "p11scope-manifest"
+kind = "dev"
+
+[[edge]]
+from = "scopekit-identity"
+to = "p11scope-manifest"
 kind = "dev"

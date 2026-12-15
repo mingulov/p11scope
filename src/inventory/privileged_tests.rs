@@ -135,20 +135,25 @@ impl Workload {
             .die_with_parent()
             .spawn()
             .context("spawning the ledger")?;
-        let process = LedgerProcess { child, out };
+        let process = LedgerProcess {
+            child: RefCell::new(child),
+            out,
+        };
         process.wait_for("READY ", Duration::from_secs(30))?;
         Ok(process)
     }
 }
 
 struct LedgerProcess {
-    child: Child,
+    // Interior mutability so `wait_for(&self)` can poll exit status:
+    // retirement's stop closure must stay `Fn` while driving commands.
+    child: RefCell<Child>,
     out: PathBuf,
 }
 
 impl LedgerProcess {
     fn pid(&self) -> u32 {
-        self.child.id()
+        self.child.borrow().id()
     }
 
     fn has(&self, prefix: &str) -> bool {
@@ -163,38 +168,67 @@ impl LedgerProcess {
             .unwrap_or_default()
     }
 
+    /// The ledger's stderr tail (its stdout sibling `<cell>.err` /
+    /// `workload.err`), for a failure message.
+    fn err_lines(&self) -> Vec<String> {
+        let err = self.out.with_extension("err");
+        std::fs::read_to_string(err)
+            .map(|text| {
+                let lines: Vec<String> = text.lines().map(String::from).collect();
+                let start = lines.len().saturating_sub(8);
+                lines.into_iter().skip(start).collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn wait_for(&self, prefix: &str, budget: Duration) -> Result<()> {
         let deadline = Instant::now() + budget;
-        while !self.has(prefix) {
+        loop {
+            if self.has(prefix) {
+                return Ok(());
+            }
+            // A workload that already exited will never print the ack:
+            // fail fast with its status and stderr instead of burning
+            // the whole budget and reporting a bare timeout.
+            if let Some(status) = self.child.borrow_mut().try_wait()? {
+                anyhow::bail!(
+                    "ledger {} exited with {status} before printing {prefix:?}; \
+                     stdout excerpt: {:?}; stderr tail: {:?}",
+                    self.out.display(),
+                    self.lines(),
+                    self.err_lines()
+                );
+            }
             ensure!(
                 Instant::now() < deadline,
-                "ledger {} never printed {prefix:?}",
-                self.out.display()
+                "ledger {} never printed {prefix:?}; stderr tail: {:?}",
+                self.out.display(),
+                self.err_lines()
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        Ok(())
     }
 }
 
 impl Drop for LedgerProcess {
     fn drop(&mut self) {
-        if let Ok(Some(_)) = self.child.try_wait() {
+        if let Ok(Some(_)) = self.child.borrow_mut().try_wait() {
             return;
         }
         // SIGTERM lets a --hold ledger tear its session down; then reap.
+        let pid = self.child.borrow().id();
         unsafe {
-            libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM);
+            libc::kill(pid as libc::pid_t, libc::SIGTERM);
         }
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            if let Ok(Some(_)) = self.child.try_wait() {
+            if let Ok(Some(_)) = self.child.borrow_mut().try_wait() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.child.borrow_mut().kill();
+        let _ = self.child.borrow_mut().wait();
     }
 }
 
@@ -1281,7 +1315,10 @@ impl DemotionWorkload {
             .stderr(std::fs::File::create(dir.path().join("workload.err"))?)
             .die_with_parent()
             .spawn()?;
-        let process = LedgerProcess { child, out };
+        let process = LedgerProcess {
+            child: RefCell::new(child),
+            out,
+        };
         process.wait_for("{\"event\":\"prepared\"", Duration::from_secs(5))?;
         let control = std::fs::OpenOptions::new()
             .write(true)
@@ -1359,8 +1396,11 @@ fn check_demotion_ledger(ledger: &[serde_json::Value]) -> Result<()> {
         ensure!(
             call["entered"] == true
                 && call["completed"] == true
+                // Equal stamps are legal: the call returned inside one
+                // CLOCK_MONOTONIC quantum on a coarse-clock host. Only a
+                // backwards pair (impossible for a monotonic clock) fails.
                 && matches!((call["before_call_ns"].as_u64(), call["after_return_ns"].as_u64()),
-                    (Some(before), Some(after)) if after > before),
+                    (Some(before), Some(after)) if after >= before),
             "incomplete call: {call}"
         );
         ensure!(
@@ -1385,9 +1425,47 @@ fn check_demotion_ledger(ledger: &[serde_json::Value]) -> Result<()> {
     Ok(())
 }
 
+/// One CLOCK_MONOTONIC quantum can cover a whole call on a coarse-clock
+/// host, so equal before/after stamps are a legal completed call; a
+/// backwards pair still refuses. The phase/sequence/return shape mirrors
+/// `demotion-ledger.c` exactly, so only the stamp relation varies.
+#[test]
+fn demotion_ledger_tolerates_equal_call_timestamps() {
+    let ledger = |before: u64, after: u64| -> Vec<serde_json::Value> {
+        let phases = [("a", 5_u64), ("shared", 2), ("fence", 1), ("proof", 2)];
+        let mut rows = Vec::new();
+        let mut sequence = 0_u64;
+        for (phase, count) in phases {
+            for _ in 0..count {
+                sequence += 1;
+                rows.push(serde_json::json!({
+                    "kind": "call",
+                    "sequence": sequence,
+                    "phase": phase,
+                    "entered": true,
+                    "completed": true,
+                    "before_call_ns": before,
+                    "after_return_ns": after,
+                    "return_status": 0,
+                }));
+            }
+        }
+        rows.push(serde_json::json!({
+            "kind": "complete", "complete": true, "calls": 10,
+        }));
+        rows
+    };
+    // Equal stamps inside one clock quantum: the whole ledger validates.
+    assert!(check_demotion_ledger(&ledger(1_000, 1_000)).is_ok());
+    // Strictly increasing stamps still validate (the fine-clock case).
+    assert!(check_demotion_ledger(&ledger(1_000, 1_001)).is_ok());
+    // A backwards pair is impossible for a monotonic clock and refuses.
+    assert!(check_demotion_ledger(&ledger(1_001, 1_000)).is_err());
+}
+
 #[test]
 fn demotion_fixture_records_phased_calls() -> Result<()> {
-    let mut workload = DemotionWorkload::spawn()?;
+    let workload = DemotionWorkload::spawn()?;
     for (command, ack) in [
         ("ready", "a-done"),
         ("load-b", "b-ready"),
@@ -1400,7 +1478,7 @@ fn demotion_fixture_records_phased_calls() -> Result<()> {
         workload.command(command, ack)?;
     }
     ensure!(
-        workload.process.child.wait()?.success(),
+        workload.process.child.borrow_mut().wait()?.success(),
         "workload exit failed"
     );
     let ledger = workload.calls()?;
@@ -1447,7 +1525,7 @@ fn demotion_edge<'a>(
 #[ignore = "root-owned live BPF lane; real provider retirement recovers B and exports diagnostics"]
 fn privileged_native_lane_pid_provider_retirement_diagnostics_lp64() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let mut workload = DemotionWorkload::spawn()?;
+    let workload = DemotionWorkload::spawn()?;
     let pid = workload.process.pid();
     workload.check_mapping("provider-A.so")?;
     workload.check_mapping("libdemotion-common.so")?;
@@ -1615,7 +1693,7 @@ fn privileged_native_lane_pid_provider_retirement_diagnostics_lp64() -> Result<(
     );
     workload.command("stop", "done")?;
     ensure!(
-        workload.process.child.wait()?.success(),
+        workload.process.child.borrow_mut().wait()?.success(),
         "workload exit failed"
     );
     let ledger = workload.calls()?;
@@ -4739,7 +4817,10 @@ impl JointWorkload {
         }
         command.die_with_parent();
         let child = command.spawn().context("spawning live-joint")?;
-        let process = LedgerProcess { child, out };
+        let process = LedgerProcess {
+            child: RefCell::new(child),
+            out,
+        };
         process.wait_for("READY ", Duration::from_secs(30))?;
         Ok(process)
     }

@@ -154,7 +154,9 @@ def capture(binary, prebuilt, directory, source_revision):
         rows = [json.loads(line) for line in read_bounded(ledger).splitlines()]
         native = LEDGER['check_ledger'](rows, nonce, caller.pid, prebuilt / 'workload', prebuilt / 'libdemotion-common.so')
         captured = [row for row in rows if row.get('kind') == 'call' and row.get('phase') == 'a']
-        if (len(captured) != 5 or any(not armed_ns <= row['before_call_ns'] < row['after_return_ns'] <= stop_ns
+        # Equal before/after stamps are legal within one CLOCK_MONOTONIC
+        # quantum on coarse-clock hosts; the armed/stop window stays strict.
+        if (len(captured) != 5 or any(not armed_ns <= row['before_call_ns'] <= row['after_return_ns'] <= stop_ns
                                      for row in captured)):
             raise ValueError('independent native calls differ from actual capture window')
         payload = read_bounded(snapshot)

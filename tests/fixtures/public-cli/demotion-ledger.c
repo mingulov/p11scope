@@ -268,7 +268,10 @@ static int invoke(Initialize fn,unsigned count,unsigned alias,int error_last,con
         }
         calls++;
         if(row("{\"kind\":\"call\",\"sequence\":%" PRIu64 ",\"caller_identity\":1,\"target_identity\":1,\"function\":\"C_Initialize\"," PHASE_FIELD "\"alias\":%u,\"before_call_ns\":%" PRIu64 ",\"after_return_ns\":%" PRIu64 ",\"entered\":true,\"completed\":true,\"return_status\":%lu}",calls,PHASE_VALUE alias,before,after,rv))return -1;
-        if(after<=before||!alive())return -1;
+        /* Equal stamps are legal: the call returns inside one
+         * CLOCK_MONOTONIC quantum on coarse-clock hosts. Only a
+         * backwards pair (impossible for a monotonic clock) fails. */
+        if(after<before||!alive())return -1;
     }
     return 0;
 }

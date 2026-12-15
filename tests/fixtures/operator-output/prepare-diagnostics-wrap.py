@@ -91,7 +91,9 @@ def check_ledger(rows, acks, nonce, pid, directory, counted, shared, probe=False
     previous = identity['ready_ns']
     for index, row in enumerate(calls, 1):
         if (row['sequence'] != index or row['return_status'] != 0
-                or not previous <= row['before_call_ns'] < row['after_return_ns']):
+                # Equal before/after stamps are legal within one
+                # CLOCK_MONOTONIC quantum on coarse-clock hosts.
+                or not previous <= row['before_call_ns'] <= row['after_return_ns']):
             raise ValueError('native call sequence/return/clock interval differs')
         previous = row['after_return_ns']
     terminal = rows[-1]

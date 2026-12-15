@@ -414,7 +414,9 @@ class NativeWrapControls(unittest.TestCase):
                     elif mutation == 'return':
                         shared[0]['return_status'] = 1
                     elif mutation == 'clock':
-                        shared[0]['after_return_ns'] = shared[0]['before_call_ns']
+                        # Equal stamps are legal within one CLOCK_MONOTONIC
+                        # quantum; only a backwards pair is clock-invalid.
+                        shared[0]['after_return_ns'] = shared[0]['before_call_ns'] - 1
                     elif mutation == 'early_ack':
                         ack['t'] = shared[-1]['after_return_ns'] - 1
                     elif mutation == 'late_ack':
@@ -499,7 +501,9 @@ class NativeWrapControls(unittest.TestCase):
                     elif change == 'wrongslot':
                         calls[0]['slot'] = 99
                     elif change == 'clock':
-                        calls[0]['after_return_ns'] = calls[0]['before_call_ns']
+                        # Equal stamps are legal within one CLOCK_MONOTONIC
+                        # quantum; only a backwards pair is clock-invalid.
+                        calls[0]['after_return_ns'] = calls[0]['before_call_ns'] - 1
                     elif change == 'return':
                         calls[0]['return_status'] = 7
                     elif change == 'target':

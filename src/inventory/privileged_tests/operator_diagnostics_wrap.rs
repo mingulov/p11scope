@@ -140,7 +140,10 @@ impl WrapWorkload {
             .stderr(std::fs::File::create(dir.path().join("workload.err"))?)
             .die_with_parent()
             .spawn()?;
-        let process = LedgerProcess { child, out };
+        let process = LedgerProcess {
+            child: RefCell::new(child),
+            out,
+        };
         process.wait_for("{\"event\":\"prepared\",", Duration::from_secs(5))?;
         let control = std::fs::OpenOptions::new()
             .write(true)
@@ -184,7 +187,10 @@ impl WrapWorkload {
             .stderr(std::fs::File::create(dir.path().join("workload.err"))?)
             .die_with_parent()
             .spawn()?;
-        let process = LedgerProcess { child, out };
+        let process = LedgerProcess {
+            child: RefCell::new(child),
+            out,
+        };
         process.wait_for("{\"event\":\"prepared\",", Duration::from_secs(5))?;
         let control = std::fs::OpenOptions::new()
             .write(true)
@@ -2673,7 +2679,7 @@ fn run_wrap_cell(
 ) -> Result<(serde_json::Value, u64)> {
     let counted = schedule.counted;
     let shared = schedule.shared;
-    let mut workload = WrapWorkload::spawn_schedule(schedule)?;
+    let workload = WrapWorkload::spawn_schedule(schedule)?;
     workload.check_providers('A')?;
     workload.check_commons()?;
     let events = workload.dir.path().join("events.jsonl");
@@ -2951,7 +2957,7 @@ fn run_wrap_cell(
         state.get()
     );
     workload.command("stop", "done", 0)?;
-    ensure!(workload.process.child.wait()?.success());
+    ensure!(workload.process.child.borrow_mut().wait()?.success());
     check_native_ledger_schedule(&workload, counted, shared)?;
     // The `ended` row is the run's last write, so it always sits in the
     // live file (rotations only move earlier rows aside).
@@ -3722,7 +3728,7 @@ fn run_transition_pilot(schedule: &WrapSchedule) -> Result<PilotReport> {
     match outcome.borrow_mut().take() {
         Some(PilotOutcome::ProofReached) => {
             workload.command("stop", "done", 0)?;
-            ensure!(workload.process.child.wait()?.success());
+            ensure!(workload.process.child.borrow_mut().wait()?.success());
             check_native_ledger_schedule(&workload, counted, shared)?;
             // The `ended` row is the run's last write, so it always sits
             // in the live file (rotations only move earlier rows aside).
@@ -3945,7 +3951,7 @@ fn pilot_cancel_workload(workload: &mut WrapWorkload) -> String {
     let term = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
     let mut waited = None;
     for _ in 0..100 {
-        match workload.process.child.try_wait() {
+        match workload.process.child.borrow_mut().try_wait() {
             Ok(Some(status)) => {
                 waited = Some(format!("{status}"));
                 break;
@@ -3958,10 +3964,10 @@ fn pilot_cancel_workload(workload: &mut WrapWorkload) -> String {
         }
     }
     if waited.is_none() {
-        let _ = workload.process.child.kill();
+        let _ = workload.process.child.borrow_mut().kill();
         waited = Some(format!(
             "SIGKILL fallback: {:?}",
-            workload.process.child.wait()
+            workload.process.child.borrow_mut().wait()
         ));
     }
     format!(
@@ -5307,7 +5313,7 @@ fn check_startup_probe_records(
 #[test]
 #[ignore = "root-owned BPF lane; source-matched prebuilt3-round probe, bounded90s"]
 fn privileged_native_lane_pid_diagnostics_three_round_startup_probe_lp64() -> Result<()> {
-    let mut workload = WrapWorkload::spawn_profile(true)?;
+    let workload = WrapWorkload::spawn_profile(true)?;
     workload.check_providers('A')?;
     workload.check_commons()?;
     let pid = workload.process.pid();
@@ -5471,7 +5477,7 @@ fn privileged_native_lane_pid_diagnostics_three_round_startup_probe_lp64() -> Re
         "short probe failed without complete actual milestones"
     );
     workload.command("stop", "done", 0)?;
-    ensure!(workload.process.child.wait()?.success());
+    ensure!(workload.process.child.borrow_mut().wait()?.success());
     check_native_schedule(&workload, &[("a", 3)])?;
     let ledger = jsonl_records(&workload.dir.path().join("calls.jsonl"))?;
     let mut intervals = Vec::new();

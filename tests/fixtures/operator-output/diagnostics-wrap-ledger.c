@@ -104,7 +104,9 @@ static int wrap_calls(Provider *providers,const char *phase,unsigned round) {
         CK_RV (*body)(void)=(CK_RV (*)(void))providers[index].table->slot[FIRST_SLOT+index];
         uint64_t before,after; if(clock_ns(&before))return -1;
         CK_RV rv=body(); calls++;
-        if(clock_ns(&after)||after<=before)return -1;
+        /* Equal stamps are legal within one CLOCK_MONOTONIC quantum
+         * on coarse-clock hosts; only a backwards pair fails. */
+        if(clock_ns(&after)||after<before)return -1;
         if(wrap_row("{\"kind\":\"call\",\"sequence\":%" PRIu64 ",\"phase\":\"%s\",\"round\":%u,\"slot\":%u,\"before_call_ns\":%" PRIu64 ",\"after_return_ns\":%" PRIu64 ",\"return_status\":%lu}",
                     calls,phase,round,FIRST_SLOT+index,before,after,rv)||rv)return -1;
     }

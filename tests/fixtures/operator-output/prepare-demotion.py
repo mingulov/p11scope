@@ -47,7 +47,9 @@ def check_ledger(rows, nonce, pid, workload, common):
     for sequence, row in enumerate(calls, 1):
         if (row['sequence'] != sequence or row['function'] != 'C_Initialize'
                 or row['entered'] is not True or row['completed'] is not True
-                or not previous <= row['before_call_ns'] < row['after_return_ns']
+                # Equal before/after stamps are legal within one
+                # CLOCK_MONOTONIC quantum on coarse-clock hosts.
+                or not previous <= row['before_call_ns'] <= row['after_return_ns']
                 or row['return_status'] not in (0, 7)):
             raise ValueError('native call lacks exact sequence/function/return/monotonic completion')
         previous = row['after_return_ns']

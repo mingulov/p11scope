@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-2.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Name the BPF target cfg for host builds so a native aarch64 host
 //! compiles the same `bpf_target_arch` arms the BPF objects use (the
 //! parent build passes the cfg explicitly only to the child BPF

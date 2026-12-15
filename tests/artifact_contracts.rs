@@ -35640,7 +35640,7 @@ fn license_expected_header(path: &str) -> Option<&'static str> {
         if path.starts_with("crates/ebpf/src/") {
             return Some("//! SPDX-License-Identifier: GPL-2.0-only");
         }
-        if path.starts_with("crates/ebpf-common/src/") {
+        if path.starts_with("crates/ebpf-common/src/") || path == "crates/ebpf-common/build.rs" {
             return Some("//! SPDX-License-Identifier: GPL-2.0-or-later");
         }
         return Some("//! SPDX-License-Identifier: GPL-3.0-or-later");

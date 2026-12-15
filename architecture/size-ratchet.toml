@@ -86,7 +86,7 @@ max_lines = 5147
 
 [[file]]
 path = "src/attach/instance_tests.rs"
-max_lines = 5729
+max_lines = 5748
 
 [[file]]
 path = "src/attach/inventory.rs"
@@ -214,15 +214,15 @@ max_lines = 2564
 
 [[file]]
 path = "src/discovery/d4_ext4_cells.rs"
-max_lines = 2152
+max_lines = 2143
 
 [[file]]
 path = "src/discovery/d4_overlay_cells.rs"
-max_lines = 6267
+max_lines = 6238
 
 [[file]]
 path = "src/discovery/d4_zombie_cells.rs"
-max_lines = 3742
+max_lines = 3739
 
 [[file]]
 path = "src/discovery/demotion_retirement_tests.rs"
@@ -278,7 +278,7 @@ max_lines = 2095
 
 [[file]]
 path = "src/discovery/inventory_coordinator.rs"
-max_lines = 49194
+max_lines = 48835
 
 [[file]]
 path = "src/discovery/inventory_coordinator/publication.rs"
@@ -314,7 +314,7 @@ max_lines = 2541
 
 [[file]]
 path = "src/discovery/kernel_identity_tests.rs"
-max_lines = 8850
+max_lines = 9089
 
 [[file]]
 path = "src/discovery/loader.rs"
@@ -386,7 +386,7 @@ max_lines = 2660
 
 [[file]]
 path = "src/discovery/sweep_attribution_tests.rs"
-max_lines = 8915
+max_lines = 8909
 
 [[file]]
 path = "src/discovery/unbound_exe.rs"
@@ -574,7 +574,7 @@ max_lines = 3474
 
 [[file]]
 path = "src/manifest_getter_privileged_tests.rs"
-max_lines = 1230
+max_lines = 1195
 
 [[file]]
 path = "src/memory_counters.rs"

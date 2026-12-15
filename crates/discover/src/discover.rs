@@ -92,6 +92,8 @@ fn sibling_is_usable(dir_canonical: Option<&Path>, candidate: &Path) -> bool {
 /// still fails the retry with an accurate diagnosis. Only the preload cap
 /// below aborts the fallback; the caller then keeps the original loader
 /// diagnosis.
+mod siblings;
+
 fn preload_sibling_dependencies(module_path: &Path) -> Result<Vec<Library>, String> {
     let dir = module_path
         .parent()
@@ -105,40 +107,21 @@ fn preload_sibling_dependencies(module_path: &Path) -> Result<Vec<Library>, Stri
     let mut loaded: BTreeSet<PathBuf> = BTreeSet::new();
     let mut failed: BTreeSet<PathBuf> = BTreeSet::new();
     let mut to_parse = vec![module_path.to_path_buf()];
-    // One meter for the whole sibling parse: every file's agreement
-    // proof spends from it, so the siblings share one per-open
-    // allowance; once it is spent no further sibling is parsed (the
-    // loads already queued still retry, and the original loader
-    // diagnosis stands for the rest).
+    // One meter for the whole sibling parse (see `siblings`): once it
+    // is spent no further sibling is parsed (the loads already queued
+    // still retry, and the original loader diagnosis stands).
     let siblings = |meter: &mut p11scope_manifest::elf::ProofMeter| loop {
-        while let Some(next) = to_parse.pop() {
-            if meter.exhausted() {
-                break;
-            }
-            if !parsed.insert(next.clone()) {
-                continue;
-            }
-            let Ok(file) = std::fs::File::open(&next) else {
-                continue;
-            };
-            let Ok(needed) = p11scope_manifest::elf::needed_libraries(&file, meter) else {
-                continue;
-            };
-            for name in needed {
-                if !is_bare_library_name(&name) {
-                    continue;
-                }
-                let candidate = dir.join(&name);
-                if candidate == *module_path || loaded.contains(&candidate) {
-                    continue;
-                }
-                if !sibling_is_usable(dir_canonical.as_deref(), &candidate) {
-                    continue;
-                }
+        siblings::parse_queued(&mut to_parse, &mut parsed, meter, |name| {
+            let candidate = dir.join(name);
+            let admitted = is_bare_library_name(name)
+                && candidate != *module_path
+                && !loaded.contains(&candidate)
+                && sibling_is_usable(dir_canonical.as_deref(), &candidate);
+            admitted.then(|| {
                 failed.insert(candidate.clone());
-                to_parse.push(candidate);
-            }
-        }
+                candidate
+            })
+        });
         // Retry every failure: a sibling unloadable for a missing
         // same-directory dependency may load now that its dependency did.
         // Each round that continues loads at least one new sibling, and

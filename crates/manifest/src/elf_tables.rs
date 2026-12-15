@@ -5,8 +5,8 @@
 //! symbol/entry file-offset queries. [`crate::elf`] re-exports the
 //! public surface so callers keep their paths.
 use crate::elf::{
-    ElfSnapshot, MAX_PROGRAM_TABLE_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts, file_offset,
-    parse, raw_scan_facts_from_bytes_with_names,
+    ElfSnapshot, MAX_PROGRAM_TABLE_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts, parse,
+    raw_scan_facts_from_bytes_with_names,
 };
 use crate::io_capped::loop_read_capped_at;
 use object::Object as _;
@@ -922,7 +922,8 @@ pub fn symbol_file_offset_bounded(
 pub fn entry_file_offset(file: &std::fs::File) -> Result<Option<u64>, String> {
     let snapshot = ElfSnapshot::read_retained(file)?;
     let object = parse(&snapshot.data)?;
-    Ok(file_offset(&object, object.entry()))
+    let loader = crate::loader_view::LoaderView::of_object(&object);
+    Ok(loader.file_offset(object.entry(), 1))
 }
 
 #[cfg(test)]

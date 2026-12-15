@@ -311,6 +311,19 @@ fn executable_load(bytes: &[u8]) -> (usize, u64, u64, u64) {
     (at, vaddr, off, filesz)
 }
 
+/// The program-header entry offset and vaddr of the PT_LOAD with the
+/// highest address in an in-memory ELF64 image.
+fn last_load(bytes: &[u8]) -> (usize, u64) {
+    let start = le_u64(bytes, 0x20) as usize;
+    let count = usize::from(le_u16(bytes, 0x38));
+    (0..count)
+        .map(|index| start + index * 56)
+        .filter(|at| u32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap()) == elf::PT_LOAD)
+        .map(|at| (at, le_u64(bytes, at + 16)))
+        .max_by_key(|(_, vaddr)| *vaddr)
+        .expect("a load segment")
+}
+
 #[test]
 fn unwind_table_fde_flood_refuses_loudly() {
     use p11scope_manifest::identity::inspect_file;
@@ -405,8 +418,13 @@ fn symbol_table_flood_refuses_loudly() {
     let d = tmp("elf-symtab-flood");
     let provider = cc_so(&d, "provider", provider_source());
     let original = std::fs::read(&provider).unwrap();
-    let (load_at, load_vaddr, _, _) = executable_load(&original);
+    // The last LOAD (highest address) widens without overlapping any
+    // other load — an overlap would leave the layout outside the one
+    // loader view's plain case and resolve nothing — and turns
+    // executable so the flood resolves as function starts.
+    let (load_at, load_vaddr) = last_load(&original);
     let mut hostile = original.clone();
+    hostile[load_at + 4] |= elf::PF_X as u8;
 
     // Five million defined STT_FUNC symbols after the old end of
     // file; the symbol-table header is repointed at them. Values are

@@ -12,7 +12,8 @@ use crate::elf::{
     exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
 use crate::elf_hash::ProofMeter;
-use crate::elf_snapshot::{classified_validated_object, executable_file_offset, file_offset};
+use crate::elf_snapshot::classified_validated_object;
+use crate::loader_view::LoaderView;
 use crate::ranged::{fetch_ranged_elf_with_proof, ranged_exports_authoritative};
 use object::ObjectSection as _;
 use object::read::elf::SectionHeader as _;
@@ -67,6 +68,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
         return ExportWalk::default();
     };
     let stride = if class64 { 24 } else { 16 };
+    let loader = LoaderView::of_object(object);
     let mut raws = raw.chunks_exact(stride).skip(1);
     let mut found = Vec::new();
     let mut definitions = Vec::new();
@@ -116,7 +118,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
                 uncovered = true;
             }
             crate::ranged_walk::WhitelistClass::Count => {
-                if let Some(offset) = file_offset(object, symbol.address()) {
+                if let Some(offset) = loader.file_offset(symbol.address(), 1) {
                     let twins = twins.entry(name).or_insert(0);
                     *twins += 1;
                     if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
@@ -168,6 +170,7 @@ pub(crate) fn exports_matching_in_object(object: &object::File<'_>, wanted: &[&s
 /// real objects are thousands, so only crafted floods refuse — a
 /// silent capped prefix would read as complete coverage. No I/O.
 pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Result<Vec<u64>, String> {
+    let loader = LoaderView::of_object(object);
     let mut starts = Vec::new();
     for symbol in object.dynamic_symbols().chain(object.symbols()) {
         if starts.len() >= MAX_FUNCTION_STARTS {
@@ -176,14 +179,15 @@ pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Result<Vec
         if !symbol.is_definition() || symbol.kind() != SymbolKind::Text {
             continue;
         }
-        if let Some(offset) = executable_file_offset(object, symbol.address()) {
+        if let Some(offset) = loader.executable_file_offset(symbol.address()) {
             starts.push(offset);
         }
     }
     if let Some(section) = object.section_by_name(".eh_frame_hdr")
         && let Ok(data) = section.data()
     {
-        let (fde_starts, fde_capped) = eh_frame_hdr_starts(object, section.address(), data);
+        let (fde_starts, fde_capped) =
+            eh_frame_hdr_starts(object, &loader, section.address(), data);
         let room = MAX_FUNCTION_STARTS.saturating_sub(starts.len());
         if fde_capped || fde_starts.len() > room {
             return Err(FUNCTION_STARTS_REFUSAL.to_string());
@@ -208,6 +212,7 @@ pub(crate) fn function_starts_in_object(object: &object::File<'_>) -> Result<Vec
 /// instead of keeping a silent prefix.
 fn eh_frame_hdr_starts(
     object: &object::File<'_>,
+    loader: &LoaderView,
     section_address: u64,
     data: &[u8],
 ) -> (Vec<u64>, bool /* capped */) {
@@ -258,7 +263,7 @@ fn eh_frame_hdr_starts(
             break;
         };
         pos = next;
-        if let Some(offset) = executable_file_offset(object, location) {
+        if let Some(offset) = loader.executable_file_offset(location) {
             starts.push(offset);
         }
     }

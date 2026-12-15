@@ -247,6 +247,13 @@ fn ranged_fetch_reads_positioned_never_a_mapping() {
 /// DT_NEEDED names resolve against the agreed strings with the
 /// contiguous caps and messages; disagreement and over-cap
 /// tables refuse instead of naming decoy libraries.
+#[derive(Debug, Clone, Copy)]
+enum Shift {
+    NoLoad,
+    Section,
+    PastLoad,
+}
+
 #[test]
 fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     fn ranged(dynamic: Vec<u8>, dynstr: Vec<u8>) -> RangedElf {
@@ -258,10 +265,19 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
         with_tags.extend(entry(5, 0x2000));
         with_tags.extend(entry(10, dynstr.len() as u64));
         with_tags.extend(dynamic);
+        let dynstr_span = (0x2000, dynstr.len() as u64);
         RangedElf {
             class64: true,
             abi: ElfAbi::Lp64,
-            loads: Vec::new(),
+            // One load maps the strings at their own file offset, so
+            // the loader view lands `[DT_STRTAB, + DT_STRSZ)` on them.
+            loads: vec![RangedLoad {
+                vaddr: 0x1000,
+                offset: 0x1000,
+                filesz: 0x1_0000,
+                memsz: 0x1_0000,
+                flags: 4,
+            }],
             sections: Vec::new(),
             dynamic_bytes: with_tags,
             has_dynamic_segment: true,
@@ -270,7 +286,7 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
             dynsym_span: (0, 0),
             dynsym_table: RangedTable::Absent,
             dynstr,
-            dynstr_span: (0, 0),
+            dynstr_span,
             dynstr_table: RangedTable::Complete,
             symtab: Vec::new(),
             symtab_table: RangedTable::Absent,
@@ -307,6 +323,19 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     let error =
         needed_libraries_in_ranged(&ranged(dynamic.clone(), dynstr.clone()), false).unwrap_err();
     assert!(error.contains("disagree"), "decoys refuse: {error}");
+    // Ruling (b): strings the loader view does not land
+    // `[DT_STRTAB, + DT_STRSZ)` on refuse even under a caller-asserted
+    // agreement — no load, a moved section, or a range past the load.
+    for shift in [Shift::NoLoad, Shift::Section, Shift::PastLoad] {
+        let mut moved = ranged(dynamic.clone(), dynstr.clone());
+        match shift {
+            Shift::NoLoad => moved.loads.clear(),
+            Shift::Section => moved.dynstr_span.0 += 1,
+            Shift::PastLoad => moved.loads[0].filesz = 0x1000 + 4,
+        }
+        let error = needed_libraries_in_ranged(&moved, true).unwrap_err();
+        assert_eq!(error, "invalid DT_NEEDED string", "{shift:?}");
+    }
     // Unparseable tags refuse even under a caller-asserted
     // agreement: no fallback widens strings to the section span.
     let mut tagless = ranged(dynamic.clone(), dynstr.clone());

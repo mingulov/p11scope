@@ -1,0 +1,127 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The one loader view: where the dynamic loader reads a file's bytes.
+//! Every dynamic-section, string-table, hash, symbol and function-start
+//! read that stands for loader memory maps its virtual address to a file
+//! offset here and nowhere else, so the `DT_NEEDED` walk, the export
+//! proof and the contiguous, scattered and ranged paths cannot diverge.
+
+/// One `PT_LOAD` as the loader maps it: `filesz` file bytes from
+/// `offset` at `vaddr`, zero-filled to `memsz`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LoadSegment {
+    pub vaddr: u64,
+    pub offset: u64,
+    pub filesz: u64,
+    pub memsz: u64,
+    pub executable: bool,
+}
+
+impl LoadSegment {
+    /// The file-backed memory `[vaddr, vaddr + min(filesz, memsz))`:
+    /// past it the loader reads zero fill (or nothing), never the
+    /// file's bytes.
+    fn file_backed_end(&self) -> Option<u64> {
+        self.vaddr.checked_add(self.filesz.min(self.memsz))
+    }
+}
+
+/// The loader's view of one file's `PT_LOAD` segments. Only a plain
+/// layout translates: no load's memory range wraps and no two loads'
+/// memory ranges overlap. Linkers never emit overlaps; the loader maps
+/// segments in program order without rejecting them, so under an
+/// overlap the bytes the loader reads are not the bytes at the earlier
+/// segment's `p_offset` — every translation doubts instead of modelling
+/// which mapping wins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoaderView {
+    loads: Vec<LoadSegment>,
+    plain: bool,
+}
+
+impl LoaderView {
+    pub(crate) fn new(loads: Vec<LoadSegment>) -> Self {
+        let plain = plain_layout(&loads);
+        Self { loads, plain }
+    }
+
+    /// The view of a parsed object's `PT_LOAD` segments (`object`
+    /// lists exactly those as its segments).
+    pub(crate) fn of_object(object: &object::File<'_>) -> Self {
+        use object::{Object as _, ObjectSegment as _};
+        Self::new(
+            object
+                .segments()
+                .map(|segment| {
+                    let (offset, filesz) = segment.file_range();
+                    LoadSegment {
+                        vaddr: segment.address(),
+                        offset,
+                        filesz,
+                        memsz: segment.size(),
+                        executable: segment.permissions().executable(),
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// The load holding `[addr, addr + len)` (one byte when `len` is
+    /// zero) in its file-backed memory, with the extent's file offset
+    /// `p_offset + (addr - p_vaddr)`. `None` when the layout is not
+    /// plain, no load holds the start, or the extent crosses the
+    /// holding load's file-backed edge (it would read zero fill or a
+    /// neighbour's bytes, never one file range).
+    pub(crate) fn segment(&self, addr: u64, len: u64) -> Option<(LoadSegment, u64)> {
+        if !self.plain {
+            return None;
+        }
+        let end = addr.checked_add(len.max(1))?;
+        self.loads.iter().find_map(|load| {
+            let relative = addr.checked_sub(load.vaddr)?;
+            if end > load.file_backed_end()? {
+                return None;
+            }
+            Some((*load, load.offset.checked_add(relative)?))
+        })
+    }
+
+    /// The file offset of `[addr, addr + len)` as the loader reads it
+    /// (see [`Self::segment`]).
+    pub(crate) fn file_offset(&self, addr: u64, len: u64) -> Option<u64> {
+        self.segment(addr, len).map(|(_, offset)| offset)
+    }
+
+    /// [`Self::file_offset`] of one byte inside a `PF_X` load: a
+    /// function-entry proof never resolves through a data segment.
+    pub(crate) fn executable_file_offset(&self, addr: u64) -> Option<u64> {
+        self.segment(addr, 1)
+            .filter(|(load, _)| load.executable)
+            .map(|(_, offset)| offset)
+    }
+
+    /// Whether the `PT_DYNAMIC` array the loader reads at `vaddr`
+    /// (`filesz` bytes) is exactly the bytes at `offset`: the whole
+    /// extent must translate through one load to that offset.
+    pub(crate) fn dynamic_segment_agrees(&self, vaddr: u64, offset: u64, filesz: u64) -> bool {
+        self.file_offset(vaddr, filesz) == Some(offset)
+    }
+}
+
+/// No load's memory range `[vaddr, vaddr + max(filesz, memsz))`
+/// overflows and no two of them overlap.
+fn plain_layout(loads: &[LoadSegment]) -> bool {
+    let mut ranges = Vec::with_capacity(loads.len());
+    for load in loads {
+        let Some(end) = load.vaddr.checked_add(load.filesz.max(load.memsz)) else {
+            return false;
+        };
+        ranges.push((load.vaddr, end));
+    }
+    ranges.sort_unstable();
+    ranges.windows(2).all(|pair| pair[1].0 >= pair[0].1)
+}
+
+#[cfg(test)]
+#[path = "loader_view_tests.rs"]
+mod tests;

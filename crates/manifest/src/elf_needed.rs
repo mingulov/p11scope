@@ -123,15 +123,18 @@ fn needed_libraries_loader_view(
         ($elf:expr) => {{
             let elf = $elf;
             let endian = elf.endian();
-            let mut loads: Vec<(u64, u64, u64)> = Vec::new();
+            let mut loads = Vec::new();
             let mut dynamic_range = None;
             for header in elf.elf_program_headers() {
                 let (offset, filesz) = header.file_range(endian);
                 match header.p_type(endian) {
-                    elf::PT_LOAD => {
-                        let vaddr: u64 = header.p_vaddr(endian).into();
-                        loads.push((vaddr, offset, filesz));
-                    }
+                    elf::PT_LOAD => loads.push(crate::loader_view::LoadSegment {
+                        vaddr: header.p_vaddr(endian).into(),
+                        offset,
+                        filesz,
+                        memsz: header.p_memsz(endian).into(),
+                        executable: header.p_flags(endian) & elf::PF_X != 0,
+                    }),
                     elf::PT_DYNAMIC if dynamic_range.is_none() => {
                         let vaddr: u64 = header.p_vaddr(endian).into();
                         dynamic_range = Some((offset, vaddr, filesz));
@@ -145,9 +148,8 @@ fn needed_libraries_loader_view(
             // The loader reads the array at `p_vaddr` through the
             // loads, never at `p_offset`: a segment whose address
             // does not land on its file range names a decoy array.
-            if !crate::elf_agreement::loader_dynamic_segment_agrees(
-                &loads, dyn_vaddr, dyn_off, dyn_filesz,
-            ) {
+            let loader = crate::loader_view::LoaderView::new(loads);
+            if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_off, dyn_filesz) {
                 return Err(
                     "the section and dynamic-segment views disagree; needed libraries are unproven"
                         .to_string(),
@@ -171,8 +173,10 @@ fn needed_libraries_loader_view(
                         .to_string(),
                 );
             };
-            let Some(strtab_off) = crate::elf_agreement::translate_load_addr(&loads, tags.strtab)
-            else {
+            // The loader's whole string range `[DT_STRTAB, + DT_STRSZ)`
+            // translates through one load, so every name byte read
+            // below is a byte the loader reads.
+            let Some(strtab_off) = loader.file_offset(tags.strtab, tags.strsz) else {
                 return Err("invalid DT_NEEDED string".to_string());
             };
             let (Ok(strtab_off), Ok(strsz)) =

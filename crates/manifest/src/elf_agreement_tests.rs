@@ -4,6 +4,23 @@
 //! doubts, 32-bit layouts and GNU hash covered.
 use super::*;
 
+/// A plain loader view over `(vaddr, file_off, filesz)` loads
+/// (memory size equal to the file size, not executable).
+fn view(loads: &[(u64, u64, u64)]) -> LoaderView {
+    LoaderView::new(
+        loads
+            .iter()
+            .map(|&(vaddr, offset, filesz)| LoadSegment {
+                vaddr,
+                offset,
+                filesz,
+                memsz: filesz,
+                executable: false,
+            })
+            .collect(),
+    )
+}
+
 fn dyn64(entries: &[(i64, u64)]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for (tag, value) in entries {
@@ -34,7 +51,7 @@ fn dyn32(entries: &[(i64, u64)]) -> Vec<u8> {
 
 #[test]
 fn section_and_dynamic_views_agree_on_matching_tables() {
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -74,7 +91,7 @@ fn section_and_dynamic_views_agree_on_matching_tables() {
 
 #[test]
 fn agreement_doubts_every_mismatch_shape() {
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let table = [1u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
     let read_at = |off: u64, len: usize| {
         let base = off.checked_sub(0x3000)?;
@@ -209,7 +226,7 @@ fn agreement_doubts_every_mismatch_shape() {
 
 #[test]
 fn agreement_covers_32_bit_layouts_and_gnu_hash() {
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn32(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -292,7 +309,7 @@ fn agreement_doubts_a_first_run_only_section_over_multibucket_gnu_hash() {
     // overflows the first-run span (4 symbols), so the views
     // doubt; a first-run count would agree and clear a miss the
     // loader resolves.
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -350,7 +367,7 @@ fn agreement_requires_the_chosen_count_to_match() {
     // the agreed count is the chosen table's alone. Three symbols
     // fit the valid SysV table yet doubt against the GNU count of
     // six, and the unchosen SysV count never bounds or clears.
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -458,7 +475,7 @@ fn resolution_uses_only_the_chosen_agreed_table() {
             .get(table.1 as usize..table.1 as usize + len)
             .map(<[u8]>::to_vec)
     };
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -469,7 +486,7 @@ fn resolution_uses_only_the_chosen_agreed_table() {
         (0, 0),
     ]);
     let views = |hash: Option<(u64, u64)>, gnu_hash: Option<(u64, u64)>| SymbolViews {
-        loads: &loads,
+        loader: &loads,
         spans: SymbolViewSpans {
             dynsym: (0x1000, dynsym.len() as u64),
             strtab: (0x2000, dynstr.len() as u64),
@@ -532,7 +549,7 @@ fn resolution_parses_once_per_proof_not_per_name() {
             .get(off as usize..off as usize + len)
             .map(<[u8]>::to_vec)
     };
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -542,7 +559,7 @@ fn resolution_parses_once_per_proof_not_per_name() {
         (0, 0),
     ]);
     let views = SymbolViews {
-        loads: &loads,
+        loader: &loads,
         spans: SymbolViewSpans {
             dynsym: (0x1000, dynsym.len() as u64),
             strtab: (0x2000, dynstr.len() as u64),
@@ -579,7 +596,7 @@ fn unterminated_dynamic_arrays_prove_nothing() {
     // No DT_NULL terminator: the tag parser refuses, so both the
     // extent agreement and the resolution proof doubt even with
     // agreeing spans.
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -591,7 +608,7 @@ fn unterminated_dynamic_arrays_prove_nothing() {
     let dynsym = vec![0u8; 48];
     let dynstr = b"\0x\0\0\0\0\0\0".to_vec();
     let views = SymbolViews {
-        loads: &loads,
+        loader: &loads,
         spans: SymbolViewSpans {
             dynsym: (0x1000, 48),
             strtab: (0x2000, 8),
@@ -628,7 +645,7 @@ fn string_sizes_past_the_section_span_doubt() {
     // DT_STRSZ runs past the section string span while every other
     // view agrees and the GNU table resolves "wanted": both the
     // extent agreement and the resolution proof still doubt.
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -674,7 +691,7 @@ fn string_sizes_past_the_section_span_doubt() {
         &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let views = SymbolViews {
-        loads: &loads,
+        loader: &loads,
         spans: spans(),
         dynamic: dynamic.as_slice(),
         class64: true,
@@ -720,7 +737,7 @@ fn string_size_short_of_the_section_span_doubts() {
     // span (108) and the wanted name sits in the slack past
     // DT_STRSZ, where the loader reads zeros. Both proofs doubt;
     // the equal-size control agrees and resolves.
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let spans = SymbolViewSpans {
         dynsym: (0x1000, 48),
         strtab: (0x2000, 108),
@@ -770,7 +787,7 @@ fn string_size_short_of_the_section_span_doubts() {
         &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let views = SymbolViews {
-        loads: &loads,
+        loader: &loads,
         spans,
         dynamic: slack.as_slice(),
         class64: true,
@@ -806,7 +823,7 @@ fn agreement_requires_the_dynsym_count_to_match_the_table() {
     // Fix4 ruling A: the section count must AGREE with the chosen
     // table's count, not merely cover it. SysV count 3 over a
     // four-symbol section doubts; the three-symbol control agrees.
-    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -862,7 +879,7 @@ fn agreement_doubts_a_hash_table_crossing_the_load_edge() {
     // Same shape as the matching-tables positive, with the load
     // cut 16 bytes into the hash span: symtab/strtab stay inside,
     // only the hash tail crosses the memory edge.
-    let loads = [(0x400_000u64, 0u64, 0x3010u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x3010u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -924,7 +941,7 @@ fn resolution_doubts_a_hash_table_crossing_the_load_edge() {
         gnu.get(base as usize..base as usize + len)
             .map(<[u8]>::to_vec)
     };
-    let loads = [(0x400_000u64, 0u64, 0x3010u64)];
+    let loads = view(&[(0x400_000u64, 0u64, 0x3010u64)]);
     let dynamic = dyn64(&[
         (elf::DT_SYMTAB, 0x401_000),
         (elf::DT_STRTAB, 0x402_000),
@@ -934,7 +951,7 @@ fn resolution_doubts_a_hash_table_crossing_the_load_edge() {
         (0, 0),
     ]);
     let views = SymbolViews {
-        loads: &loads,
+        loader: &loads,
         spans: SymbolViewSpans {
             dynsym: (0x1000, dynsym.len() as u64),
             strtab: (0x2000, dynstr.len() as u64),
@@ -947,9 +964,9 @@ fn resolution_doubts_a_hash_table_crossing_the_load_edge() {
         dynstr: dynstr.as_slice(),
     };
     // Positive control: the same table inside the load resolves.
-    let full = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let full = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);
     let mut control = views;
-    control.loads = &full;
+    control.loader = &full;
     assert!(found_names_resolve(
         &control,
         &["wanted"],

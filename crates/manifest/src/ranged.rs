@@ -65,8 +65,8 @@ pub(crate) struct RangedSection {
 }
 
 /// One parsed program header load: original addresses and file
-/// ranges, in program order (translation takes the first containing
-/// segment, exactly like the contiguous path).
+/// ranges, in program order. Every translation goes through
+/// [`loader_view`], the same view as the contiguous path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RangedLoad {
     pub vaddr: u64,
@@ -74,6 +74,23 @@ pub(crate) struct RangedLoad {
     pub filesz: u64,
     pub memsz: u64,
     pub flags: u32,
+}
+
+/// The one loader view over ranged loads (see
+/// [`crate::loader_view::LoaderView`]).
+pub(crate) fn loader_view(loads: &[RangedLoad]) -> crate::loader_view::LoaderView {
+    crate::loader_view::LoaderView::new(
+        loads
+            .iter()
+            .map(|load| crate::loader_view::LoadSegment {
+                vaddr: load.vaddr,
+                offset: load.offset,
+                filesz: load.filesz,
+                memsz: load.memsz,
+                executable: load.flags & elf::PF_X != 0,
+            })
+            .collect(),
+    )
 }
 
 /// Fetch completeness of one symbol/string table: absent tables walk
@@ -473,11 +490,7 @@ fn fetch_ranged_elf_inner(
     // different array than the fetched bytes. Refuse the fetch so
     // no ranged consumer can certify the decoy view.
     if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr) {
-        let triples: Vec<(u64, u64, u64)> = loads
-            .iter()
-            .map(|load| (load.vaddr, load.offset, load.filesz))
-            .collect();
-        if !crate::elf_agreement::loader_dynamic_segment_agrees(&triples, vaddr, offset, filesz) {
+        if !loader_view(&loads).dynamic_segment_agrees(vaddr, offset, filesz) {
             return Err(
                 "the dynamic segment's loader address disagrees with its file range; scattered proof unproven"
                     .to_string(),

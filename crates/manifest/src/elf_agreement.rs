@@ -11,13 +11,14 @@ use crate::elf_hash::{
     parse_sysv_table, sysv_count_from_parsed, sysv_resolve_from_parsed,
 };
 use crate::elf_tables::elf_header_layout;
+use crate::loader_view::{LoadSegment, LoaderView};
 use object::elf;
 
 /// Whether the section view and the dynamic-segment view of the
 /// dynamic symbols are the same table: the section-driven walk sees
 /// every symbol the loader could resolve, so its miss is a certain
-/// negative. `loads` are the `PT_LOAD` `(vaddr, file_off, filesz)`
-/// triples for address translation, `spans` the section file ranges
+/// negative. `loader` is the one [`LoaderView`] every address
+/// translates through, `spans` the section file ranges
 /// (`dynamic` is the `PT_DYNAMIC` array bytes; each hash table must
 /// start its section exactly, and the count stays inside the
 /// section's end), and `src` reads hash bytes by file offset through
@@ -121,53 +122,6 @@ pub(crate) fn parse_dynamic_tags(dynamic: &[u8], class64: bool) -> Option<Dynami
     })
 }
 
-/// Whether `[addr, addr + len)` lies inside one load's file-backed
-/// memory (`vaddr..vaddr + filesz`): the loader reads file bytes
-/// only there — past `filesz` it reads loader zeros, never the
-/// file's words, so a structure crossing the edge is outside the
-/// plain case however valid its section bytes are.
-fn load_contains(loads: &[(u64, u64, u64)], addr: u64, len: u64) -> bool {
-    if len == 0 {
-        return true;
-    }
-    let Some(end) = addr.checked_add(len) else {
-        return false;
-    };
-    loads.iter().any(|(vaddr, _, filesz)| {
-        addr >= *vaddr && vaddr.checked_add(*filesz).is_some_and(|limit| end <= limit)
-    })
-}
-
-/// A loader virtual address to its file offset through the `PT_LOAD`
-/// `(vaddr, file_off, filesz)` triples: inside a segment's file
-/// range, else the address names no proven byte. The loader maps
-/// segments in program order over one reservation, so where
-/// ranges overlap the last segment's bytes are the ones resident:
-/// the last containing segment wins, matching the mapping.
-pub(crate) fn translate_load_addr(loads: &[(u64, u64, u64)], addr: u64) -> Option<u64> {
-    loads.iter().rev().find_map(|(vaddr, off, filesz)| {
-        addr.checked_sub(*vaddr)
-            .filter(|relative| *relative < *filesz)
-            .and_then(|relative| off.checked_add(relative))
-    })
-}
-
-/// The one loader-view check for a `PT_DYNAMIC` segment: the
-/// loader reads the dynamic array at `p_vaddr` mapped through the
-/// `PT_LOAD`s, never at `p_offset` directly. The segment's address
-/// must land exactly on its file range and the whole
-/// `[p_vaddr, p_vaddr + p_filesz)` extent must lie inside one
-/// load's file-backed memory — otherwise the bytes at `p_offset`
-/// are not the array the loader reads.
-pub(crate) fn loader_dynamic_segment_agrees(
-    loads: &[(u64, u64, u64)],
-    vaddr: u64,
-    offset: u64,
-    filesz: u64,
-) -> bool {
-    translate_load_addr(loads, vaddr) == Some(offset) && load_contains(loads, vaddr, filesz)
-}
-
 /// Whether the section view agrees with the loader view on the
 /// symbol tables: symbol/string starts and string size match, the
 /// stride matches, and the ONE hash table the loader reads (GNU
@@ -179,7 +133,7 @@ pub(crate) fn loader_dynamic_segment_agrees(
 /// parses once and the count walk spends from the proof's shared
 /// [`ProofMeter`]; exhaustion doubts.
 pub(crate) fn dynamic_symbol_views_agree(
-    loads: &[(u64, u64, u64)],
+    loader: &LoaderView,
     spans: SymbolViewSpans,
     dynamic: &[u8],
     class64: bool,
@@ -203,8 +157,13 @@ pub(crate) fn dynamic_symbol_views_agree(
         gnu_hash,
         syment,
     } = tags;
-    let translate = |addr: u64| translate_load_addr(loads, addr);
-    let (Some(symtab_off), Some(strtab_off)) = (translate(symtab), translate(strtab)) else {
+    // Every loader-visible extent the proof reads translates through
+    // the one loader view, whole: the symbol table, the loader's
+    // string range, and (below) the chosen hash span.
+    let (Some(symtab_off), Some(strtab_off)) = (
+        loader.file_offset(symtab, dynsym_span.1),
+        loader.file_offset(strtab, strsz),
+    ) else {
         return false;
     };
     if symtab_off != dynsym_span.0 || strtab_off != strtab_span.0 {
@@ -225,24 +184,18 @@ pub(crate) fn dynamic_symbol_views_agree(
     if syment.is_some_and(|syment| syment != stride) {
         return false;
     }
-    // Every loader-visible extent the proof reads must lie inside
-    // one load's file-backed memory, not just start there: the
-    // symbol table, the loader's string range, and (below) the
-    // chosen hash span.
-    if !load_contains(loads, symtab, dynsym_span.1) || !load_contains(loads, strtab, strsz) {
-        return false;
-    }
     // The loader reads GNU when its tag is present, else SysV:
     // exactly that table must agree and validate. The unchosen
     // table is never consulted, however valid or broken.
     let count: u64 = match (gnu_hash, hash) {
         (Some(tag), _) => {
-            let (Some(span), Some(hash_off)) = (gnu_span, translate(tag)) else {
+            let Some(span) = gnu_span else {
                 return false;
             };
-            if hash_off != span.0 || !load_contains(loads, tag, span.1) {
+            if loader.file_offset(tag, span.1) != Some(span.0) {
                 return false;
             }
+            let hash_off = span.0;
             let Some(hash_end) = span.0.checked_add(span.1) else {
                 return false;
             };
@@ -255,12 +208,13 @@ pub(crate) fn dynamic_symbol_views_agree(
             count
         }
         (None, Some(tag)) => {
-            let (Some(span), Some(hash_off)) = (hash_span, translate(tag)) else {
+            let Some(span) = hash_span else {
                 return false;
             };
-            if hash_off != span.0 || !load_contains(loads, tag, span.1) {
+            if loader.file_offset(tag, span.1) != Some(span.0) {
                 return false;
             }
+            let hash_off = span.0;
             let Some(hash_end) = span.0.checked_add(span.1) else {
                 return false;
             };
@@ -284,11 +238,11 @@ pub(crate) fn dynamic_symbol_views_agree(
 }
 
 /// The shared inputs both hash-agreement proofs read: the
-/// loader's triples, the section spans, the dynamic array, and the
+/// loader view, the section spans, the dynamic array, and the
 /// proven symbol bytes (a retained slice or the fetched ranges).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SymbolViews<'a> {
-    pub loads: &'a [(u64, u64, u64)],
+    pub loader: &'a LoaderView,
     pub spans: SymbolViewSpans,
     pub dynamic: &'a [u8],
     pub class64: bool,
@@ -324,7 +278,7 @@ pub(crate) fn found_names_resolve(
         return true;
     }
     let SymbolViews {
-        loads,
+        loader,
         spans,
         dynamic,
         class64,
@@ -341,9 +295,10 @@ pub(crate) fn found_names_resolve(
     let Some(tags) = parse_dynamic_tags(dynamic, class64) else {
         return false;
     };
-    let translate = |addr: u64| translate_load_addr(loads, addr);
-    let (Some(symtab_off), Some(strtab_off)) = (translate(tags.symtab), translate(tags.strtab))
-    else {
+    let (Some(symtab_off), Some(strtab_off)) = (
+        loader.file_offset(tags.symtab, dynsym_span.1),
+        loader.file_offset(tags.strtab, tags.strsz),
+    ) else {
         return false;
     };
     if symtab_off != dynsym_span.0 || strtab_off != strtab_span.0 {
@@ -361,17 +316,11 @@ pub(crate) fn found_names_resolve(
     if tags.syment.is_some_and(|syment| syment != stride) {
         return false;
     }
-    if !load_contains(loads, tags.symtab, dynsym_span.1)
-        || !load_contains(loads, tags.strtab, tags.strsz)
-    {
-        return false;
-    }
     let form_span = |tag: Option<u64>, span: Option<(u64, u64)>| {
         let (Some(addr), Some(span)) = (tag, span) else {
             return None;
         };
-        let off = translate(addr)?;
-        if off != span.0 || !load_contains(loads, addr, span.1) {
+        if loader.file_offset(addr, span.1)? != span.0 {
             return None;
         }
         let end = span.0.checked_add(span.1)?;
@@ -422,7 +371,7 @@ pub(crate) enum PrefixSymbolShape<'a> {
     NoSectionView { has_dynamic_segment: bool },
     /// A full section view over a live dynamic segment.
     SectionView {
-        loads: Vec<(u64, u64, u64)>,
+        loader: LoaderView,
         spans: SymbolViewSpans,
         dynamic: &'a [u8],
         class64: bool,
@@ -512,10 +461,10 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     }
     // Program field offsets are class-shaped (the 32-bit header
     // orders offset before flags, the 64-bit one after).
-    let (o_p_offset, o_p_vaddr, o_p_filesz) = if wide {
-        (8usize, 16usize, 32usize)
+    let (o_p_flags, o_p_offset, o_p_vaddr, o_p_filesz, o_p_memsz) = if wide {
+        (4usize, 8usize, 16usize, 32usize, 40usize)
     } else {
-        (4usize, 8usize, 16usize)
+        (24usize, 4usize, 8usize, 16usize, 20usize)
     };
     let phdr_field = |at: usize, field: usize| -> Option<u64> {
         let bytes = data.get(at + field..at + field + layout.w_size)?;
@@ -533,14 +482,24 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
             .get(at..at + 4)
             .map(|tag| u32::from_le_bytes(tag.try_into().unwrap()))?;
         if tag == elf::PT_LOAD {
-            let (Some(offset), Some(vaddr), Some(filesz)) = (
+            let (Some(offset), Some(vaddr), Some(filesz), Some(memsz)) = (
                 phdr_field(at, o_p_offset),
                 phdr_field(at, o_p_vaddr),
                 phdr_field(at, o_p_filesz),
+                phdr_field(at, o_p_memsz),
             ) else {
                 return None;
             };
-            loads.push((vaddr, offset, filesz));
+            let flags = data
+                .get(at + o_p_flags..at + o_p_flags + 4)
+                .map(|flags| u32::from_le_bytes(flags.try_into().unwrap()))?;
+            loads.push(LoadSegment {
+                vaddr,
+                offset,
+                filesz,
+                memsz,
+                executable: flags & elf::PF_X != 0,
+            });
         } else if tag == elf::PT_DYNAMIC {
             has_dynamic_segment = true;
             if dynamic_range.is_none() {
@@ -561,8 +520,9 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     // whose address does not land exactly on its file range inside
     // one load names a different array than the bytes sliced here:
     // doubt as a sectionless dynamic file (miss unproven).
+    let loader = LoaderView::new(loads);
     if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
-        && !loader_dynamic_segment_agrees(&loads, vaddr, offset, filesz)
+        && !loader.dynamic_segment_agrees(vaddr, offset, filesz)
     {
         return Some(PrefixSymbolShape::NoSectionView {
             has_dynamic_segment: true,
@@ -672,7 +632,7 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
         return None;
     };
     Some(PrefixSymbolShape::SectionView {
-        loads,
+        loader,
         spans: SymbolViewSpans {
             dynsym: dynsym_span,
             strtab: strtab_span,
@@ -719,13 +679,13 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8], meter: &mut ProofMeter) -
             has_dynamic_segment,
         }) => !has_dynamic_segment,
         Some(PrefixSymbolShape::SectionView {
-            loads,
+            loader,
             spans,
             dynamic,
             class64,
             ..
         }) => dynamic_symbol_views_agree(
-            &loads,
+            &loader,
             spans,
             dynamic,
             class64,
@@ -751,7 +711,7 @@ pub(crate) fn found_exports_resolve_within_prefix(
     }
     match prefix_symbol_shape(data) {
         Some(PrefixSymbolShape::SectionView {
-            loads,
+            loader,
             spans,
             dynamic,
             class64,
@@ -759,7 +719,7 @@ pub(crate) fn found_exports_resolve_within_prefix(
             dynstr,
         }) => {
             let views = SymbolViews {
-                loads: &loads,
+                loader: &loader,
                 spans,
                 dynamic,
                 class64,

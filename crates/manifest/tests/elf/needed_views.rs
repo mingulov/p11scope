@@ -372,3 +372,48 @@ fn contiguous_needed_ignores_entries_after_dt_null() {
         "only the pre-NULL entry names a library"
     );
 }
+
+/// Devin F2, ruling (b): a later `PT_LOAD` over the middle of the
+/// dynamic array (file-backed, or zero fill) makes the loader read
+/// other bytes there than the array at `p_offset`. The one loader
+/// view doubts every translation under an overlap, so both arms
+/// refuse by name and the export proof stays unproven, never naming
+/// or certifying the decoy array. (The unpatched fixture names the
+/// library on both arms: `contiguous_needed_agreed_view_names_the_library`
+/// and `ranged_needed_ignores_entries_after_dt_null`.)
+#[test]
+fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
+    let d = tmp("elf-needed-overlap");
+    for (shape, filesz) in [("file", 0x20u64), ("zero-fill", 0)] {
+        for ranged in [false, true] {
+            let name = format!("needed-overlap-{shape}-{ranged}.so");
+            let path = write_needed_views(&d, &name, "libsection.so", false);
+            // Program header 3 (GNU_RELRO) becomes a later PT_LOAD
+            // whose memory starts 0x40 into the dynamic array.
+            let mut phdr = vec![0u8; 56];
+            put32(&mut phdr, 0, 1);
+            put32(&mut phdr, 4, 4);
+            put64(&mut phdr, 8, 0x2700);
+            put64(&mut phdr, 16, 0x400_000 + 0x2040);
+            put64(&mut phdr, 24, 0x400_000 + 0x2040);
+            put64(&mut phdr, 32, filesz);
+            put64(&mut phdr, 40, 0x20);
+            put64(&mut phdr, 48, 8);
+            patch_bytes(&path, &[(64 + 3 * 56, &phdr)]);
+            if ranged {
+                let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+                file.set_len(129 * 1024 * 1024).unwrap();
+            }
+            let file = std::fs::File::open(&path).unwrap();
+            let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
+            let want = if ranged { "loader address" } else { "disagree" };
+            assert!(error.contains(want), "{shape} ranged={ranged}: {error}");
+            if !ranged {
+                let (_, authoritative) =
+                    metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m))
+                        .unwrap();
+                assert!(!authoritative, "{shape}: the export proof doubts");
+            }
+        }
+    }
+}

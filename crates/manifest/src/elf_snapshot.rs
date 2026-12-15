@@ -147,41 +147,6 @@ pub(crate) fn classified_validated_object(
     Ok((object, abi, executable_ranges))
 }
 
-pub(crate) fn file_offset(object: &object::File<'_>, address: u64) -> Option<u64> {
-    translate_file_offset(object, address, false)
-}
-
-/// `file_offset` restricted to executable segments: a function-entry
-/// proof must resolve through a `PF_X` segment, so an address in a
-/// data segment (a decoy symbol, a corrupt unwind entry) translates
-/// to no file offset and contributes no proof. Data lookups keep the
-/// unrestricted `file_offset` above.
-pub(crate) fn executable_file_offset(object: &object::File<'_>, address: u64) -> Option<u64> {
-    translate_file_offset(object, address, true)
-}
-
-fn translate_file_offset(
-    object: &object::File<'_>,
-    address: u64,
-    executable_only: bool,
-) -> Option<u64> {
-    object.segments().find_map(|segment| {
-        if executable_only && !segment.permissions().executable() {
-            return None;
-        }
-        let start = segment.address();
-        let end = start.checked_add(segment.size())?;
-        if !(start..end).contains(&address) {
-            return None;
-        }
-        let (file_start, file_size) = segment.file_range();
-        let delta = address - start;
-        (delta < file_size)
-            .then(|| file_start.checked_add(delta))
-            .flatten()
-    })
-}
-
 pub(crate) fn load_memory_contains(object: &object::File<'_>, address: u64, end: u64) -> bool {
     macro_rules! contains {
         ($elf:expr) => {{
@@ -419,12 +384,13 @@ impl ElfSnapshot {
 
     pub fn defined_symbol(&self, name: &str) -> Result<Option<SymbolFact>, String> {
         let object = parse(&self.data)?;
+        let loader = crate::loader_view::LoaderView::of_object(&object);
         let mut found = None;
         for symbol in object.dynamic_symbols().chain(object.symbols()) {
             if symbol.name() != Ok(name) || !symbol.is_definition() {
                 continue;
             }
-            let Some(file_offset) = file_offset(&object, symbol.address()) else {
+            let Some(file_offset) = loader.file_offset(symbol.address(), 1) else {
                 continue;
             };
             let fact = SymbolFact {

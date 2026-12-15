@@ -22,6 +22,8 @@ pub(crate) mod elf_snapshot;
 pub(crate) mod elf_tables;
 pub mod identity;
 pub mod io_capped;
+#[cfg(feature = "identify")]
+pub(crate) mod loader_view;
 pub mod manifest;
 #[cfg(feature = "identify")]
 pub mod maps;

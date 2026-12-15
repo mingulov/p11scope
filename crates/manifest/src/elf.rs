@@ -37,7 +37,7 @@ pub use crate::elf_rawscan::{
 };
 pub use crate::elf_snapshot::classified_object;
 pub(crate) use crate::elf_snapshot::{
-    classified_validated_object, file_offset, parse, validated_segment_ranges,
+    classified_validated_object, parse, validated_segment_ranges,
 };
 
 pub(crate) const MAX_INTERPRETER_BYTES: usize = 4096;

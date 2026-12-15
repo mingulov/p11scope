@@ -17,7 +17,7 @@ use crate::elf::{
 };
 use crate::elf_hash::HashReads;
 use crate::ranged::{
-    RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
+    RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable, loader_view,
 };
 use object::elf;
 
@@ -139,22 +139,6 @@ fn ranged_name(name_off: u32, strings: &[u8]) -> Result<&str, ()> {
     std::str::from_utf8(&strings[at..at + end]).map_err(|_| ())
 }
 
-/// `file_offset` over ranged loads: the last segment in program
-/// order whose memory range contains the address with the delta
-/// inside its file range (the loader maps segments in order, so
-/// the last mapping wins an overlap — the same rule as
-/// [`crate::elf_agreement::translate_load_addr`]).
-fn ranged_file_offset(loads: &[RangedLoad], address: u64) -> Option<u64> {
-    loads.iter().rev().find_map(|load| {
-        let end = load.vaddr.checked_add(load.memsz)?;
-        if !(load.vaddr..end).contains(&address) {
-            return None;
-        }
-        let delta = address - load.vaddr;
-        (delta < load.filesz).then(|| load.offset.checked_add(delta))?
-    })
-}
-
 /// `load_memory_contains` over ranged loads: a PT_LOAD memory range
 /// covering the whole `[address, end)`.
 fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> bool {
@@ -174,6 +158,7 @@ fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> 
 /// match cap faults past it while the walk continues. Truncated
 /// spans fault up front: found positives stay sound, misses doubt.
 pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::elf::ExportWalk {
+    let loader = loader_view(&ranged.loads);
     let mut found = Vec::new();
     let mut definitions = Vec::new();
     let mut uncovered = false;
@@ -204,7 +189,7 @@ pub(crate) fn ranged_export_walk(ranged: &RangedElf, wanted: &[&str]) -> crate::
                 uncovered = true;
             }
             WhitelistClass::Count => {
-                if let Some(offset) = ranged_file_offset(&ranged.loads, symbol.value) {
+                if let Some(offset) = loader.file_offset(symbol.value, 1) {
                     let twins = twins.entry(name).or_insert(0);
                     *twins += 1;
                     if *twins > MAX_EXPORT_DUPLICATES_PER_NAME {
@@ -246,6 +231,7 @@ pub(crate) fn ranged_defined_symbol(
     name: &str,
 ) -> Result<Option<SymbolFact>, String> {
     let stride = if ranged.class64 { 24 } else { 16 };
+    let loader = loader_view(&ranged.loads);
     let mut found = None;
     for (table, strings) in [
         (&ranged.dynsym, &ranged.dynstr),
@@ -260,7 +246,7 @@ pub(crate) fn ranged_defined_symbol(
             {
                 continue;
             }
-            let Some(file_offset) = ranged_file_offset(&ranged.loads, symbol.value) else {
+            let Some(file_offset) = loader.file_offset(symbol.value, 1) else {
                 continue;
             };
             let fact = SymbolFact {
@@ -326,15 +312,13 @@ pub(crate) fn ranged_defined_symbol_virtual_address(
     Ok(found)
 }
 
-/// The loader triples and section spans the ranged agreement
+/// The loader view and section spans the ranged agreement
 /// proofs share: one view feeds the extent proof and the resolution
 /// proof, so the two verdicts can never read different tables.
-fn ranged_symbol_view_inputs(ranged: &RangedElf) -> (Vec<(u64, u64, u64)>, SymbolViewSpans) {
-    let loads: Vec<(u64, u64, u64)> = ranged
-        .loads
-        .iter()
-        .map(|load| (load.vaddr, load.offset, load.filesz))
-        .collect();
+fn ranged_symbol_view_inputs(
+    ranged: &RangedElf,
+) -> (crate::loader_view::LoaderView, SymbolViewSpans) {
+    let loads = loader_view(&ranged.loads);
     let span_of = |wanted: u32| {
         ranged
             .sections
@@ -406,7 +390,7 @@ pub(crate) fn ranged_found_exports_resolve(
         return false;
     }
     let views = SymbolViews {
-        loads: &loads,
+        loader: &loads,
         spans,
         dynamic: &ranged.dynamic_bytes,
         class64: ranged.class64,
@@ -507,7 +491,13 @@ pub(crate) fn needed_libraries_in_ranged(
     // widen the range to the section span.
     let loader_strings =
         match crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64) {
-            Some(tags) => {
+            // The fetched strings are the section's; the loader reads
+            // `[DT_STRTAB, + DT_STRSZ)` through the one loader view, which
+            // must land the whole range exactly on them.
+            Some(tags)
+                if loader_view(&ranged.loads).file_offset(tags.strtab, tags.strsz)
+                    == Some(ranged.dynstr_span.0) =>
+            {
                 let Ok(strsz) = usize::try_from(tags.strsz) else {
                     return Err("invalid DT_NEEDED string".to_string());
                 };
@@ -516,7 +506,7 @@ pub(crate) fn needed_libraries_in_ranged(
                 }
                 &ranged.dynstr[..strsz]
             }
-            None => return Err("invalid DT_NEEDED string".to_string()),
+            _ => return Err("invalid DT_NEEDED string".to_string()),
         };
     let entry_size = if ranged.class64 { 16usize } else { 8usize };
     if !ranged.dynamic_bytes.len().is_multiple_of(entry_size) {

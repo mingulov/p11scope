@@ -3066,5 +3066,8 @@ mod wiring_tests {
 #[path = "image_query/absence_tests.rs"]
 mod absence_tests;
 #[cfg(test)]
+#[path = "image_query/forwarding_tests.rs"]
+mod forwarding_tests;
+#[cfg(test)]
 #[path = "image_query/scan_tests.rs"]
 mod scan_tests;

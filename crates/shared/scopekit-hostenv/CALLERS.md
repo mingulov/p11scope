@@ -801,7 +801,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine/initial_plan.rs:514` | tick.note_opened_n(discovered.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
 | `src/discovery/engine/initial_plan.rs:1639` | mut reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/engine/initial_plan.rs:1873` | tick.note_mount_table_park(mount_parked_before, view.has_parked_mount_table()); | fd-tick-park | prod | SERVED (path swap) |
-| `src/discovery/engine/learn.rs:1728` | .any(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED); | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/learn.rs:1758` | .any(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED); | fd-budget-reason,fd-path | prod | STAYS (message text) |
 | `src/discovery/engine/scan_orch.rs:80` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/engine/scan_orch.rs:1698` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/engine/telemetry.rs:839` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
@@ -821,78 +821,78 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine/views.rs:2644` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
 | `src/discovery/engine/views.rs:2663` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
 | `src/discovery/engine/views.rs:2664` | tick.note_opened_n(self.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
-| `src/discovery/engine_tests.rs:49891` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:49900` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:49903` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:50073` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:50079` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:50082` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:52689` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:64399` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64423` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64471` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64490` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64932` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:64942` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:64945` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:65001` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
-| `src/discovery/engine_tests.rs:88203` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
-| `src/discovery/engine_tests.rs:103027` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103028` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103123` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103141` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103191` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103222` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103223` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103426` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103493` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103647` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:49897` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:49906` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:49909` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:50079` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:50085` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:50088` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:52699` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:64409` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64433` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:64481` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64500` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:64942` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:64952` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:64955` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:65011` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
+| `src/discovery/engine_tests.rs:88213` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
+| `src/discovery/engine_tests.rs:103186` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103187` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103282` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103300` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103350` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103381` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103382` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103585` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103652` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103806` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
 | `src/discovery/handle_table.rs:292` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:294` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:452` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:486` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:490` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/identity.rs:1035` | reserve: Option<&crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20460` | current.rlim_max >= 64, | rlimit-max | test |  |
-| `src/discovery/identity.rs:20522` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20561` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/identity.rs:20568` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - HEADROOM as u64; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/identity.rs:20571` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/identity.rs:20584` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20586` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
-| `src/discovery/identity.rs:20621` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
-| `src/discovery/identity.rs:20643` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20686` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/identity.rs:20692` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/identity.rs:20695` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/identity.rs:20708` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20710` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
-| `src/discovery/identity.rs:20769` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/identity.rs:20773` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 2; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/identity.rs:20776` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/identity.rs:20789` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20841` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/identity.rs:20850` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/identity.rs:20863` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20865` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
-| `src/discovery/identity.rs:20902` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
-| `src/discovery/identity.rs:20913` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20944` | current.rlim_max >= 2048, | rlimit-max | test |  |
-| `src/discovery/identity.rs:20949` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/identity.rs:20951` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
-| `src/discovery/identity.rs:20954` | let mut table = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:20966` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES, | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:20971` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES, | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:20980` | PINS - crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES, | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:21001` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES as u64, | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:21276` | current.rlim_max >= 2048, | rlimit-max | test |  |
-| `src/discovery/identity.rs:21280` | let mut table = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:21335` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:21353` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:21357` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES as u64 | fd-max-handles,fd-path | test |  |
-| `src/discovery/identity.rs:21611` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_TRUSTED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/identity.rs:21885` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
-| `src/discovery/identity.rs:21921` | PinOutcome::for_open_object_error(&live, object(Some(libc::EMFILE))), | fd-emfile | test |  |
+| `src/discovery/identity.rs:20528` | current.rlim_max >= 64, | rlimit-max | test |  |
+| `src/discovery/identity.rs:20590` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:20629` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/identity.rs:20636` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - HEADROOM as u64; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/identity.rs:20639` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/identity.rs:20652` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:20654` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
+| `src/discovery/identity.rs:20689` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
+| `src/discovery/identity.rs:20711` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:20754` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/identity.rs:20760` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/identity.rs:20763` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/identity.rs:20776` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:20778` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
+| `src/discovery/identity.rs:20837` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/identity.rs:20841` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 2; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/identity.rs:20844` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/identity.rs:20857` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:20909` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/identity.rs:20918` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/identity.rs:20931` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:20933` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
+| `src/discovery/identity.rs:20970` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
+| `src/discovery/identity.rs:20981` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:21012` | current.rlim_max >= 2048, | rlimit-max | test |  |
+| `src/discovery/identity.rs:21017` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/identity.rs:21019` | !crate::fd_budget::reserve_defers(Some(&tick)), | fd-defers,fd-path | test |  |
+| `src/discovery/identity.rs:21022` | let mut table = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21034` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES, | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21039` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES, | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21048` | PINS - crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES, | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21069` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES as u64, | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21344` | current.rlim_max >= 2048, | rlimit-max | test |  |
+| `src/discovery/identity.rs:21348` | let mut table = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21403` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21421` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21425` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES as u64 | fd-max-handles,fd-path | test |  |
+| `src/discovery/identity.rs:21679` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_TRUSTED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/identity.rs:21953` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
+| `src/discovery/identity.rs:21989` | PinOutcome::for_open_object_error(&live, object(Some(libc::EMFILE))), | fd-emfile | test |  |
 | `src/discovery/identity/file_proofs_keys.rs:88` | pub _lease: crate::discovery::sweep_attribution::FdLease, | fd-lease | prod | STAYS (lease holder) |
 | `src/discovery/identity/file_proofs_keys.rs:370` | crate::caps::note_lacking(&crate::caps::MAP_FILES_BITS); | cap-map-bits,cap-note-lacking,caps-path | prod | STAYS (app glue) |
 | `src/discovery/identity/file_proofs_keys.rs:720` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
@@ -1104,9 +1104,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/retained_member_tests.rs:1074` | assert_eq!(err, FD_RESOURCE_REASON); | fd-resource-reason | test |  |
 | `src/discovery/retained_member_tests.rs:1329` | let tight = ReservationOwner::new(SegmentPolicy::from_headroom(9, 1, 1)); | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
 | `src/discovery/retained_member_tests.rs:1340` | assert_eq!(err, FD_RESOURCE_REASON); | fd-resource-reason | test |  |
-| `src/discovery/scan/bracket.rs:955` | crate::caps::note_lacking(&crate::caps::TARGET_READ_BITS); | cap-note-lacking,cap-target-bits,caps-path | prod | STAYS (app glue) |
-| `src/discovery/scan/tests.rs:478` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 2); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/scan/tests.rs:14740` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(64, 0, 0), 64); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/scan/bracket.rs:940` | crate::caps::note_lacking(&crate::caps::TARGET_READ_BITS); | cap-note-lacking,cap-target-bits,caps-path | prod | STAYS (app glue) |
+| `src/discovery/scan/tests.rs:494` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 2); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/scan/tests.rs:14741` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(64, 0, 0), 64); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
 | `src/discovery/scan/witness.rs:885` | crate::caps::note_lacking(&crate::caps::MAP_FILES_BITS); | cap-map-bits,cap-note-lacking,caps-path | prod | STAYS (app glue) |
 | `src/discovery/sweep_attribution.rs:1206` | pub(crate) struct SegmentPolicy { | fd-segment-policy | prod | STAYS (sweep policy) |
 | `src/discovery/sweep_attribution.rs:1213` | const FD_RESERVE: usize = 64; | fd-reserve-const | prod | STAYS (reserve/policy constants and message text; the app maps `LeaseError` to the reason and passes `IMMEDIATE_FDS` into `LeasePolicy`) |
@@ -1335,102 +1335,82 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:1161` | " (sufficient: CAP_SYS_ADMIN covers BPF, perf and checkpoint/restore; \\ | cap-admin-doc | prod | STAYS (message text) |
 | `src/doctor.rs:1174` | .map(\|cap\| crate::caps::needs_line(cap)) | cap-needs,caps-path | prod | STAYS (doctor rows) |
 | `src/doctor.rs:1293` | &crate::caps::current_binary(), | cap-current-bin,caps-path | prod | STAYS (doctor rows) |
-| `src/doctor.rs:1839` | name == crate::process_access::CHECK_NAME | label-check-name,label-path | prod | STAYS (doctor/gap vocabulary) |
-| `src/doctor.rs:2076` | crate::render::escape_controls(&crate::caps::current_binary()), | cap-current-bin,caps-path | prod | STAYS (doctor rows) |
-| `src/doctor.rs:2184` | crate::userns::NEXT_STEP.to_string() | userns-next,userns-path | prod | STAYS (message text) |
-| `src/doctor.rs:2263` | return crate::process_access::FIX.into(); | label-fix,label-path | prod | STAYS (doctor/gap vocabulary) |
-| `src/doctor.rs:2372` | let _ = writeln!(out, "cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | prod | STAYS (message text) |
-| `src/doctor.rs:3077` | crate::caps::read_effective().unwrap_or(0), | cap-read-eff,caps-path | test | TEST (expected-detail helper in doctor tests) |
-| `src/doctor.rs:3078` | &crate::caps::current_binary(), | cap-current-bin,caps-path | test | TEST (expected-detail helper in doctor tests) |
-| `src/doctor.rs:3079` | crate::userns::in_init_user_ns(), | userns-init,userns-path | test | TEST (expected-detail helper in doctor tests) |
-| `src/doctor.rs:3153` | Some(libc::EMFILE), | fd-emfile | test |  |
-| `src/doctor.rs:3416` | status: Status::Warn("4 - uprobes need CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:3652` | decode_caps(mask), | cap-decode | test |  |
-| `src/doctor.rs:3653` | vec!["CAP_BPF", "CAP_DAC_READ_SEARCH", "CAP_SYS_PTRACE"] | cap-ptrace-wd | test |  |
-| `src/doctor.rs:3655` | assert!(CAP_BITS.contains(&(2, "CAP_DAC_READ_SEARCH"))); | cap-bits-table | test |  |
-| `src/doctor.rs:3656` | assert!(!CAP_BITS.iter().any(\|(_, name)\| *name == "CAP_SYS_RESOURCE")); | cap-bits-table | test |  |
-| `src/doctor.rs:3657` | assert!(decode_caps(0).is_empty()); | cap-decode | test |  |
-| `src/doctor.rs:3659` | assert!(decode_caps(1u64 << 12).is_empty()); | cap-decode | test |  |
-| `src/doctor.rs:4714` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:4722` | line.contains("file learning unavailable (needs CAP_SYS_ADMIN)"), | cap-admin-doc | test |  |
-| `src/doctor.rs:4730` | status: Status::Ok("CAP_SYS_ADMIN held".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:4747` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:4826` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/doctor.rs:5336` | "CAP_SYS_ADMIN lifts perf_event_paranoid: {:?}", | cap-admin-doc | test |  |
-| `src/doctor.rs:5342` | detail.contains("this process has CAP_SYS_ADMIN"), | cap-admin-doc | test |  |
-| `src/doctor.rs:5352` | "same-uid non-descendants need CAP_SYS_PTRACE", | cap-ptrace-wd | test |  |
-| `src/doctor.rs:5354` | capability: "CAP_SYS_PTRACE", | cap-ptrace-wd | test |  |
-| `src/doctor.rs:5385` | "paranoid {value:?} without CAP_SYS_ADMIN must warn: {:?}", | cap-admin-doc | test |  |
-| `src/doctor.rs:5400` | "CAP_SYS_ADMIN lifts paranoid {value:?}: {:?}", | cap-admin-doc | test |  |
-| `src/doctor.rs:5404` | assert!(detail.contains("CAP_SYS_ADMIN"), "{detail}"); | cap-admin-doc | test |  |
-| `src/doctor.rs:5541` | detail.contains("uprobes need CAP_SYS_ADMIN on this host"), | cap-admin-doc | test |  |
-| `src/doctor.rs:5554` | "CAP_SYS_ADMIN still lifts paranoid below 6.9" | cap-admin-doc | test |  |
-| `src/doctor.rs:5864` | status: Status::Warn("1 - needs CAP_SYS_PTRACE".into()), | cap-ptrace-wd | test |  |
-| `src/doctor.rs:6045` | detected.push(user_namespace_check(&ObserverUserNs::Nested)); | userns-enum | test |  |
-| `src/doctor.rs:6047` | let cause = format!("cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | test |  |
-| `src/doctor.rs:6065` | next.contains(crate::userns::NEXT_STEP), | userns-next,userns-path | test |  |
-| `src/doctor.rs:6078` | assert!(verbose.contains(crate::userns::CAUSE_LINE), "{verbose}"); | userns-cause-line,userns-path | test |  |
-| `src/doctor.rs:6084` | (ObserverUserNs::Initial, false), | userns-enum | test |  |
-| `src/doctor.rs:6085` | (ObserverUserNs::Unknown("probe withheld".to_string()), true), | userns-enum | test |  |
-| `src/doctor.rs:6111` | let checks = vec![user_namespace_check(&ObserverUserNs::Nested)]; | userns-enum | test |  |
-| `src/doctor.rs:6114` | text.contains(&format!("cause: {}", crate::userns::CAUSE_LINE)), | userns-cause-line,userns-path | test |  |
-| `src/doctor.rs:6122` | assert!(next.contains(crate::userns::NEXT_STEP), "{text}"); | userns-next,userns-path | test |  |
-| `src/doctor.rs:6133` | for cap in &crate::caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:6134` | assert!(detail.contains(&crate::caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
-| `src/doctor.rs:6156` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6157` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6158` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6174` | let cap = caps::MINIMAL_LIVE | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:6178` | caps::needs_line(cap) | cap-needs,caps-path | test |  |
-| `src/doctor.rs:6181` | capabilities_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6186` | detail.contains(&needs(caps::CAP_DAC_READ_SEARCH_BIT)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6190` | detail.contains(&needs(caps::CAP_SYS_PTRACE_BIT)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6203` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6212` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:6218` | assert!(detail.contains(&caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
-| `src/doctor.rs:6219` | for other in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:6221` | assert!(!detail.contains(&caps::needs_line(other)), "{detail}"); | cap-needs,caps-path | test |  |
-| `src/doctor.rs:6233` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
-| `src/doctor.rs:6235` | setcap_status(Ok(caps::minimal_live_mask()), binary, Some(true)), | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6245` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
-| `src/doctor.rs:6262` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6263` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6264` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6267` | Status::Ok(caps::setcap_command(binary)) | cap-setcap,caps-path | test |  |
-| `src/doctor.rs:6270` | setcap_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), binary, Some(true)) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6275` | detail.contains("CAP_DAC_READ_SEARCH, CAP_SYS_PTRACE"), | cap-ptrace-wd | test |  |
-| `src/doctor.rs:6298` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6305` | let admin = (1u64 << crate::caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6306` | \| (1u64 << crate::caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6307` | \| (1u64 << crate::caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6320` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6369` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6373` | file_learning_status(Ok(caps::minimal_live_mask()), Some(true)), | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6374` | Status::NotApplicable("needs CAP_SYS_ADMIN".into()) | cap-admin-doc | test |  |
-| `src/doctor.rs:6390` | let covered = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6391` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6392` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6425` | for mask in [0, crate::caps::minimal_live_mask(), u64::MAX] { | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6431` | assert!(detail.contains(crate::userns::NEXT_STEP), "{detail}"); | userns-next,userns-path | test | TEST (stays) |
-| `src/doctor.rs:6449` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(false)), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6453` | file_learning_status(Ok(caps::minimal_live_mask()), Some(false)), | cap-minimal-mask,caps-path | test |  |
-| `src/doctor.rs:6454` | Status::NotApplicable("needs CAP_SYS_ADMIN".into()) | cap-admin-doc | test |  |
-| `src/doctor.rs:6457` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), None), | cap-bit,caps-path | test |  |
-| `src/doctor.rs:6474` | status: Status::NotApplicable("needs CAP_SYS_ADMIN".into()), | cap-admin-doc | test |  |
-| `src/doctor.rs:6484` | status: Status::Fail(crate::userns::CAUSE_LINE.to_string()), | userns-cause-line,userns-path | test | TEST (stays) |
-| `src/doctor.rs:6600` | let _guard = crate::caps::snapshot_test_guard(); | cap-snapshot-guard,caps-path | test |  |
-| `src/doctor.rs:6601` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
-| `src/doctor.rs:6602` | crate::caps::set_invoking_effective(0xdeadbeef); | cap-set-invoking,caps-path | test |  |
-| `src/doctor.rs:6603` | assert_eq!(read_cap_eff(), Ok(0xdeadbeef)); | cap-read-doctor | test |  |
-| `src/doctor.rs:6604` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
-| `src/doctor.rs:6605` | assert_ne!(read_cap_eff().ok(), Some(0xdeadbeef)); | cap-read-doctor | test |  |
-| `src/fanotify.rs:7190` | if let Ok(entries) = std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test | TEST (stays) |
-| `src/fanotify.rs:7519` | libc::EMFILE, | fd-emfile | test | TEST (row in a test table) |
-| `src/fanotify.rs:7524` | libc::ENFILE, | fd-enfile | test |  |
-| `src/fanotify.rs:9218` | rlim_cur: 0, | rlimit-cur | test | TEST (stays) |
-| `src/fanotify.rs:9219` | rlim_max: 0, | rlimit-max | test | TEST (inline spans) |
-| `src/fanotify.rs:9222` | let floor: libc::c_int = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 { | rlimit-get,rlimit-nofile | test |  |
-| `src/fanotify.rs:9225` | 1024u64.min(lim.rlim_cur.saturating_sub(16)) as libc::c_int | rlimit-cur | test |  |
+| `src/doctor.rs:1861` | name == crate::process_access::CHECK_NAME | label-check-name,label-path | prod | STAYS (doctor/gap vocabulary) |
+| `src/doctor.rs:2098` | crate::render::escape_controls(&crate::caps::current_binary()), | cap-current-bin,caps-path | prod | STAYS (doctor rows) |
+| `src/doctor.rs:2206` | crate::userns::NEXT_STEP.to_string() | userns-next,userns-path | prod | STAYS (message text) |
+| `src/doctor.rs:2285` | return crate::process_access::FIX.into(); | label-fix,label-path | prod | STAYS (doctor/gap vocabulary) |
+| `src/doctor.rs:2394` | let _ = writeln!(out, "cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | prod | STAYS (message text) |
+| `src/doctor/tests.rs:32` | crate::caps::read_effective().unwrap_or(0), | cap-read-eff,caps-path | test |  |
+| `src/doctor/tests.rs:33` | &crate::caps::current_binary(), | cap-current-bin,caps-path | test |  |
+| `src/doctor/tests.rs:34` | crate::userns::in_init_user_ns(), | userns-init,userns-path | test |  |
+| `src/doctor/tests/lanes.rs:127` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
+| `src/doctor/tests/output.rs:352` | detected.push(user_namespace_check(&ObserverUserNs::Nested)); | userns-enum | test |  |
+| `src/doctor/tests/output.rs:354` | let cause = format!("cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | test |  |
+| `src/doctor/tests/output.rs:372` | next.contains(crate::userns::NEXT_STEP), | userns-next,userns-path | test |  |
+| `src/doctor/tests/output.rs:385` | assert!(verbose.contains(crate::userns::CAUSE_LINE), "{verbose}"); | userns-cause-line,userns-path | test |  |
+| `src/doctor/tests/output.rs:391` | (ObserverUserNs::Initial, false), | userns-enum | test |  |
+| `src/doctor/tests/output.rs:392` | (ObserverUserNs::Unknown("probe withheld".to_string()), true), | userns-enum | test |  |
+| `src/doctor/tests/output.rs:417` | let checks = vec![user_namespace_check(&ObserverUserNs::Nested)]; | userns-enum | test |  |
+| `src/doctor/tests/output.rs:420` | text.contains(&format!("cause: {}", crate::userns::CAUSE_LINE)), | userns-cause-line,userns-path | test |  |
+| `src/doctor/tests/output.rs:428` | assert!(next.contains(crate::userns::NEXT_STEP), "{text}"); | userns-next,userns-path | test |  |
+| `src/doctor/tests/output.rs:438` | for cap in &crate::caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor/tests/output.rs:439` | assert!(detail.contains(&crate::caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
+| `src/doctor/tests/output.rs:460` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:461` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:462` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:477` | let cap = caps::MINIMAL_LIVE | cap-minimal,caps-path | test |  |
+| `src/doctor/tests/output.rs:481` | caps::needs_line(cap) | cap-needs,caps-path | test |  |
+| `src/doctor/tests/output.rs:483` | let Status::Warn(detail) = capabilities_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:488` | detail.contains(&needs(caps::CAP_DAC_READ_SEARCH_BIT)), | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:492` | detail.contains(&needs(caps::CAP_SYS_PTRACE_BIT)), | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:504` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
+| `src/doctor/tests/output.rs:513` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor/tests/output.rs:518` | assert!(detail.contains(&caps::needs_line(cap)), "{detail}"); | cap-needs,caps-path | test |  |
+| `src/doctor/tests/output.rs:519` | for other in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor/tests/output.rs:521` | assert!(!detail.contains(&caps::needs_line(other)), "{detail}"); | cap-needs,caps-path | test |  |
+| `src/doctor/tests/output.rs:532` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
+| `src/doctor/tests/output.rs:534` | setcap_status(Ok(caps::minimal_live_mask()), binary, Some(true)), | cap-minimal-mask,caps-path | test |  |
+| `src/doctor/tests/output.rs:544` | for cap in &caps::MINIMAL_LIVE { | cap-minimal,caps-path | test |  |
+| `src/doctor/tests/output.rs:560` | let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:561` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:562` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:565` | Status::Ok(caps::setcap_command(binary)) | cap-setcap,caps-path | test |  |
+| `src/doctor/tests/output.rs:568` | setcap_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), binary, Some(true)) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:595` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
+| `src/doctor/tests/output.rs:602` | let admin = (1u64 << crate::caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:603` | \| (1u64 << crate::caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:604` | \| (1u64 << crate::caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:616` | container_flags_status(Ok(crate::caps::minimal_live_mask()), Some(true)) | cap-minimal-mask,caps-path | test |  |
+| `src/doctor/tests/output.rs:662` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(true)), | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:666` | file_learning_status(Ok(caps::minimal_live_mask()), Some(true)), | cap-minimal-mask,caps-path | test |  |
+| `src/doctor/tests/output.rs:682` | let covered = (1u64 << caps::CAP_SYS_ADMIN_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:683` | \| (1u64 << caps::CAP_DAC_READ_SEARCH_BIT) | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:684` | \| (1u64 << caps::CAP_SYS_PTRACE_BIT); | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:716` | for mask in [0, crate::caps::minimal_live_mask(), u64::MAX] { | cap-minimal-mask,caps-path | test |  |
+| `src/doctor/tests/output.rs:721` | assert!(detail.contains(crate::userns::NEXT_STEP), "{detail}"); | userns-next,userns-path | test |  |
+| `src/doctor/tests/output.rs:738` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), Some(false)), | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:742` | file_learning_status(Ok(caps::minimal_live_mask()), Some(false)), | cap-minimal-mask,caps-path | test |  |
+| `src/doctor/tests/output.rs:746` | file_learning_status(Ok(1u64 << caps::CAP_SYS_ADMIN_BIT), None), | cap-bit,caps-path | test |  |
+| `src/doctor/tests/output.rs:772` | status: Status::Fail(crate::userns::CAUSE_LINE.to_string()), | userns-cause-line,userns-path | test |  |
+| `src/doctor/tests/output.rs:884` | let _guard = crate::caps::snapshot_test_guard(); | cap-snapshot-guard,caps-path | test |  |
+| `src/doctor/tests/output.rs:885` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
+| `src/doctor/tests/output.rs:886` | crate::caps::set_invoking_effective(0xdeadbeef); | cap-set-invoking,caps-path | test |  |
+| `src/doctor/tests/output.rs:887` | assert_eq!(read_cap_eff(), Ok(0xdeadbeef)); | cap-read-doctor | test |  |
+| `src/doctor/tests/output.rs:888` | crate::caps::clear_invoking_effective_for_test(); | cap-clear-invoking,caps-path | test |  |
+| `src/doctor/tests/output.rs:889` | assert_ne!(read_cap_eff().ok(), Some(0xdeadbeef)); | cap-read-doctor | test |  |
+| `src/doctor/tests/report.rs:355` | Some(libc::EMFILE), | fd-emfile | test |  |
+| `src/doctor/tests/report.rs:838` | decode_caps(mask), | cap-decode | test |  |
+| `src/doctor/tests/report.rs:841` | assert!(CAP_BITS.contains(&(2, "CAP_DAC_READ_SEARCH"))); | cap-bits-table | test |  |
+| `src/doctor/tests/report.rs:842` | assert!(!CAP_BITS.iter().any(\|(_, name)\| *name == "CAP_SYS_RESOURCE")); | cap-bits-table | test |  |
+| `src/doctor/tests/report.rs:843` | assert!(decode_caps(0).is_empty()); | cap-decode | test |  |
+| `src/doctor/tests/report.rs:845` | assert!(decode_caps(1u64 << 12).is_empty()); | cap-decode | test |  |
+| `src/fanotify/tests.rs:198` | if let Ok(entries) = std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test |  |
+| `src/fanotify/tests.rs:260` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/fanotify/tests.rs:261` | rlim_max: 0, | rlimit-max | test |  |
+| `src/fanotify/tests.rs:264` | let floor: libc::c_int = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 { | rlimit-get,rlimit-nofile | test |  |
+| `src/fanotify/tests.rs:267` | 1024u64.min(lim.rlim_cur.saturating_sub(16)) as libc::c_int | rlimit-cur | test |  |
+| `src/fanotify/tests/drain.rs:859` | libc::EMFILE, | fd-emfile | test |  |
+| `src/fanotify/tests/drain.rs:864` | libc::ENFILE, | fd-enfile | test |  |
 | `src/fd_budget.rs:18` | pub(crate) const FD_RESERVE: u64 = 128; | fd-reserve-const | prod | STAYS (reserve constant in the app) |
 | `src/fd_budget.rs:28` | pub(crate) const MAX_CONCURRENT_LIBRARY_HANDLES: usize = 1000; | fd-max-handles | prod | STAYS (reserve constant) |
 | `src/fd_budget.rs:33` | pub(crate) fn library_handle_budget_exhausted(held: usize, cap: usize) -> bool { | fd-handle-exhausted | prod | PORTED (`fd::library_handle_budget_exhausted`) |
@@ -1880,7 +1860,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/tests.rs:3435` | code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
 | `src/run/tests.rs:3554` | k: libc::SYS_close_range as u32, | close-sys | test |  |
 | `src/run/tests.rs:3600` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
-| `src/run/tests.rs:17875` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
+| `src/run/tests.rs:17953` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
 | `src/scope/inventory_cgroup.rs:303` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:352` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:1027` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |

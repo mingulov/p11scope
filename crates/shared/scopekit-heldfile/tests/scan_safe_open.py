@@ -576,6 +576,17 @@ def self_test():
             "src/x.rs", 3, fake_cg2, "compound-gated") is not None:
         failures.append(
             "canary: compound-gated refused under compound cfg")
+    for fake_cg3, what in [
+            (["#[cfg(feature = \"x\")]", "mod gated {",
+              "    fn inside() { let x = 1; }", "}"],
+             "feature-only cfg"),
+            (["#[cfg_attr(not(test), allow(dead_code))]", "mod gated {",
+              "    fn inside() { let x = 1; }", "}"],
+             "cfg_attr(not(test))")]:
+        if _disposition_context_violation(
+                "src/x.rs", 3, fake_cg3, "compound-gated") is None:
+            failures.append(
+                "canary: compound-gated accepted under %s" % what)
     # Live inclusion pins: files reached only through exactly-gated
     # #[cfg(test)] module declarations are test context (the decl
     # resolves under the declaring file's stem directory), while a

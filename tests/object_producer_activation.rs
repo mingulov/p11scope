@@ -3492,8 +3492,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            159224,
-            "305ed434c56831bf57cc4a0d26cc6fc812cc2875be9fb4e0b92fb7f223ae102a"
+            159305,
+            "a62e8003f5581a81eca2d0f7cfcc341a2fa26201898760cadc567cf1c4b499a5"
         ),
         "stripped BPF dump must stay byte-identical"
     );

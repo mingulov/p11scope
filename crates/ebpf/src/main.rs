@@ -160,11 +160,14 @@ use p11scope_ebpf_common::{
     interface_continuation_next, interface_continuation_pack, interface_continuation_unpack,
     interface_flags_class, lifecycle, normalize_target_word, read_ia32_arg_with,
     return_allows_mechanism, semantic_flags, shape, stop_gate_admit_with,
-    target_stack_arg_address, target_word_end, valid_config, valid_loader_cookie, WordReader,
+    target_word_end, valid_config, valid_loader_cookie, WordReader,
 };
 // The CS-based layout selector exists only on the x86 BPF builds.
 #[cfg(not(bpf_target_arch = "aarch64"))]
 use p11scope_ebpf_common::target_layout_from_cs;
+// The SysV stack-arg cell computation likewise (arg 6 on x86).
+#[cfg(not(bpf_target_arch = "aarch64"))]
+use p11scope_ebpf_common::target_stack_arg_address;
 #[cfg(feature = "unsafe-unvalidated-metadata")]
 use p11scope_ebpf_common::{
     EVIDENCE_TEMPLATE_TAIL_FAILURES, FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA, MAX_ATTRS,
@@ -2984,10 +2987,11 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
 /// Deliberately not an `arg_u64` case: arg 7 is a result pointer
 /// resolved by the retention readers (mirroring the SysV stack-cell
 /// readers), never a descriptor-requested fetched argument.
+#[cfg(not(feature = "inventory-only"))]
 #[cfg(bpf_target_arch = "aarch64")]
 #[inline(always)]
 fn arg7_register_value(ctx: &ProbeContext) -> Option<u64> {
-    ctx.arg::<u64>(7).ok()
+    ctx.arg::<u64>(7)
 }
 
 #[unsafe(no_mangle)]
@@ -3793,7 +3797,7 @@ fn object_entry_kem(
 fn result_arg7_value(
     ctx: &ProbeContext,
     row: &ObjectDescriptorWire,
-    layout: LinuxLayout,
+    _layout: LinuxLayout,
 ) -> Option<u64> {
     if !descriptor_takes_arg7_result(row) {
         return None;

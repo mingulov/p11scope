@@ -27,7 +27,10 @@
  * HELD acknowledges the provider body, not a kernel START observation; only
  * the host can verify actual START, attachment, health and collected counts.
  * EOF, malformed input or ABORT cancels the held pipe/join and exits nonzero.
- * There are no sleeps, timed releases, subprocesses or PKCS#11 payloads. */
+ * There are no sleeps, timed releases, subprocesses or PKCS#11 payloads.
+ * The driver pins itself to its starting CPU (the held thread inherits
+ * the mask), so every completion lands in that one CPU's RV pool copy;
+ * refusing to pin exits nonzero instead of running unpinned. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <inttypes.h>
@@ -120,6 +123,7 @@ CBG_PAGE(CBG_DEFINE, 1)
 #include <fcntl.h>
 #include <link.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -637,10 +641,29 @@ fail:
     return NULL;
 }
 
+/* Pin the driver (and, by inheritance, the held-call thread it creates)
+ * to the CPU it started on. RV_COUNTS is a PerCpuHash with one
+ * 65,536-entry pool per CPU; pinning makes the workload's completions
+ * land in exactly one pool copy, so pool-exhaustion cells derive their
+ * expected failures from the ledger instead of from thread placement.
+ * Refuse to run unpinned rather than completing calls on unknown CPUs. */
+static int pin_to_current_cpu(void)
+{
+    int cpu = sched_getcpu();
+    cpu_set_t set;
+    if (cpu < 0) {
+        cpu = 0;
+    }
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    return sched_setaffinity(0, sizeof(set), &set) == 0 ? 0 : -1;
+}
+
 int main(int argc, char **argv)
 {
     bool test = argc == 3 && !strcmp(argv[1], "--self-test");
-    if ((!test && argc != 2) || signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+    if ((!test && argc != 2) || signal(SIGPIPE, SIG_IGN) == SIG_ERR ||
+        pin_to_current_cpu() != 0)
         return 2;
     void *provider = dlopen(argv[test ? 2 : 1], RTLD_NOW | RTLD_LOCAL);
     if (!provider)

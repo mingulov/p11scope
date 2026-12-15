@@ -142,8 +142,12 @@ fn counter_native_health_loss_matrix_keeps_rows_through_acquire() {
 
 /// Bank RV pool the growth object publishes: mirrors
 /// `COUNTER_RV_KEY_POOL` and the `("RV_COUNTS", (5, 16, 8, 65536,
-/// 0))` object shape the attach tests pin. Sequential inserts land
-/// the first pool keys; every later distinct key fails per item.
+/// 0))` object shape the attach tests pin. RV_COUNTS is a
+/// `PerCpuHash`: every CPU owns a 65,536-entry copy and a completion
+/// inserts into the copy of the CPU it runs on. The growth fixture
+/// pins its driver (and held thread) to one CPU, so exactly one copy
+/// is in play here: sequential inserts land the first pool keys and
+/// every later distinct key fails per item, on that one copy.
 const GROWTH_RV_POOL: u64 = 65536;
 
 /// Distinct (slot, return-value) bank keys the driver ledger claims:
@@ -158,28 +162,47 @@ fn growth_distinct_rv_keys(ledger: &GrowthLedger) -> u64 {
 
 /// The RV keys a lossy read reports for one row: the full ledger
 /// map while the pool still fits every distinct key, otherwise the
-/// map minus the hot-range tail the full pool refused. Inserts are
-/// sequential and the pool never evicts, so the landed hot keys are
-/// exactly the range head; every other pair landed before the hot
-/// range ran (RUN/STEP kinds) or reuses a landed key.
+/// map minus the keys the full pool refused — the hot-range tail
+/// and any later refused keys (the RELEASE key). Inserts are
+/// sequential on the one pinned CPU copy and the pool never evicts,
+/// so the landed hot keys are exactly the range head; every other
+/// pair landed before the hot range ran (RUN/STEP kinds) or reuses
+/// a landed key.
 fn growth_reported_rv_counts(ledger: &GrowthLedger, index: usize) -> BTreeMap<u64, u64> {
     let full = ledger.rv_counts(index);
-    let Some(hot) = ledger.hot.filter(|hot| hot.index == index) else {
-        return full;
+    let mut landed = match ledger.hot.filter(|hot| hot.index == index) {
+        Some(hot) => {
+            let distinct = growth_distinct_rv_keys(ledger);
+            if distinct <= GROWTH_RV_POOL {
+                full
+            } else {
+                // Pool slots hold landed keys only: a refused key
+                // (the RELEASE key on another row) attempted a slot
+                // it never took, so it must not shrink the hot head.
+                let refused_elsewhere = ledger
+                    .refused_keys
+                    .iter()
+                    .filter(|(refused_index, _)| *refused_index != hot.index)
+                    .count() as u64;
+                let nonhot = distinct - hot.completed - refused_elsewhere;
+                assert!(nonhot < GROWTH_RV_POOL, "pre-hot keys fit the RV pool");
+                let landed_hot = GROWTH_RV_POOL - nonhot;
+                let head_end = hot.first.checked_add(landed_hot).unwrap();
+                assert!(
+                    head_end <= hot.first.checked_add(hot.completed).unwrap(),
+                    "the landed head stays inside the hot range"
+                );
+                full.into_iter().filter(|(rv, _)| *rv < head_end).collect()
+            }
+        }
+        None => full,
     };
-    let distinct = growth_distinct_rv_keys(ledger);
-    if distinct <= GROWTH_RV_POOL {
-        return full;
+    for (refused_index, rv) in &ledger.refused_keys {
+        if *refused_index == index {
+            landed.remove(rv);
+        }
     }
-    let nonhot = distinct - hot.completed;
-    assert!(nonhot < GROWTH_RV_POOL, "pre-hot keys fit the RV pool");
-    let landed_hot = GROWTH_RV_POOL - nonhot;
-    let head_end = hot.first.checked_add(landed_hot).unwrap();
-    assert!(
-        head_end <= hot.first.checked_add(hot.completed).unwrap(),
-        "the landed head stays inside the hot range"
-    );
-    full.into_iter().filter(|(rv, _)| *rv < head_end).collect()
+    landed
 }
 
 #[test]
@@ -207,6 +230,23 @@ fn growth_rv_pool_accounting_derives_failures_from_ledger() {
     assert!(!reported.contains_key(&(first + 65536)));
     assert!(reported.contains_key(&GROWTH_RVS[(GROWTH_ENDPOINTS - 1) % 3]));
     assert_eq!(growth_reported_rv_counts(&ledger, 0), ledger.rv_counts(0));
+    // RELEASE stage: the new (0, 0x204) key attempts the full pool
+    // and is refused. The failure count derives from attempted
+    // distinct keys (one more), while row 0's reported map excludes
+    // the refused key, and the hot head is unchanged because the
+    // refused key never occupied a pool slot.
+    ledger.call(0, 0x204);
+    ledger.refused_keys.push((0, 0x204));
+    assert_eq!(growth_distinct_rv_keys(&ledger), 8192 + 65537 + 1);
+    assert_eq!(
+        growth_distinct_rv_keys(&ledger) - GROWTH_RV_POOL,
+        8194,
+        "attempted distinct minus the pool derives both stages of failures"
+    );
+    let row0 = growth_reported_rv_counts(&ledger, 0);
+    assert!(!row0.contains_key(&0x204), "refused RELEASE key never lands");
+    assert_eq!(row0.get(&GROWTH_RVS[0]), Some(&1));
+    assert_eq!(growth_reported_rv_counts(&ledger, GROWTH_ENDPOINTS - 1), reported);
 }
 
 #[test]
@@ -384,8 +424,9 @@ fn counter_fatal_faults_route_bank_routing_with_rv_bit_only_exhaustion() {
 
 /// RV-exhaustion loss driver (design §6.1): full 8192-endpoint
 /// staging, then one 65537-key hot range overfills the 65536-key
-/// RV pool. Expected failures derive from the verified driver
-/// ledger, never from the read.
+/// RV pool (one pinned-CPU copy: the fixture pins its driver, so
+/// every completion lands in that copy). Expected failures derive
+/// from the verified driver ledger, never from the read.
 fn native_rv_exhaustion_keeps_counting(mode: CounterMode) {
     let backend = crate::attach::AttachBackend::Singles;
     let final_count = GROWTH_ENDPOINTS;
@@ -453,9 +494,12 @@ fn native_rv_exhaustion_keeps_counting(mode: CounterMode) {
         run.expected.call(index, GROWTH_RVS[index % 3]);
     }
     run.checkpoint_with_kernel(exhausted, true);
-    // RELEASE inserts the one new (0, 0x204) key into the full
+    // RELEASE attempts the one new (0, 0x204) key against the full
     // pool: exactly one more per-item failure, derived from the
-    // release ledger rather than asserted as a constant.
+    // release ledger rather than asserted as a constant. The key
+    // never lands (`finish_with_kernel` records it refused), so row
+    // 0's reported map excludes it while the failure count includes
+    // its attempt.
     let mut released_ledger = run.expected.clone();
     released_ledger.rows[0].returned += 1;
     released_ledger.rows[0].rvs[1] += 1;
@@ -653,6 +697,10 @@ impl NativeGrowthRun {
         self.fixture.expect("RELEASED 0 0000000000000204");
         self.expected.rows[0].returned += 1;
         self.expected.rows[0].rvs[1] += 1;
+        // The pool is full (pinned single CPU copy): the new
+        // (0, 0x204) key is refused per item, so it counts one more
+        // failure and never lands in row 0's reported map.
+        self.expected.refused_keys.push((0, 0x204));
         self.checkpoint_with_kernel(release_kernel, expect_rv_lower_bound);
         let count = self.history.slots.len();
         assert!(

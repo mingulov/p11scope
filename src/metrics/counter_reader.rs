@@ -3257,6 +3257,11 @@ mod tests {
     struct GrowthLedger {
         rows: Vec<GrowthLedgerRow>,
         hot: Option<GrowthHotRange>,
+        /// (index, rv) keys the kernel refused to store because the
+        /// single pinned-CPU RV pool copy was already full. Oracle-only
+        /// metadata: the fixture ledger never carries it, so row
+        /// equality against the fixture stays on the rows themselves.
+        refused_keys: Vec<(usize, u64)>,
     }
 
     impl GrowthLedger {
@@ -3264,6 +3269,7 @@ mod tests {
             Self {
                 rows: vec![GrowthLedgerRow::default(); GROWTH_ENDPOINTS],
                 hot: None,
+                refused_keys: Vec::new(),
             }
         }
 

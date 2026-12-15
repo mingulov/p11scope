@@ -126,6 +126,7 @@ fn prefault_fixture_engine_len(
 fn prefault_fixture_second_mapping(
     path: &std::path::Path,
     len: usize,
+    offset: usize,
 ) -> (usize, *mut libc::c_void) {
     let held = std::fs::File::open(path).expect("open the fixture file");
     let base = unsafe {
@@ -135,7 +136,7 @@ fn prefault_fixture_second_mapping(
             libc::PROT_READ,
             libc::MAP_PRIVATE,
             held.as_raw_fd(),
-            0,
+            offset as i64,
         )
     };
     assert_ne!(base, libc::MAP_FAILED, "mmap the second fixture file");
@@ -200,9 +201,10 @@ fn prefault_seam_faults_real_file_pages() {
         "every prefault byte is charged to capture I/O accounting (delta {delta}, maps baseline {baseline})"
     );
     let work_delta = engine.budget.work_units_count() - work_before;
-    assert!(
-        work_delta >= 3,
-        "one work unit per range (1) and per chunk (2) on the DetailedLegacy path, got {work_delta}"
+    eprintln!("prefault seam: io_delta={delta} baseline={baseline} work_delta={work_delta}");
+    assert_eq!(
+        work_delta, 12,
+        "one work unit per range (1) and per chunk (2) on the DetailedLegacy path, plus the fixture's own 9; got {work_delta}"
     );
     let _ = std::fs::metadata(&path).expect("fixture metadata").ino();
     // SAFETY: exactly the fixture mapping made above, unmapped once.
@@ -310,6 +312,11 @@ fn prefault_scripted_run(
         &[(object, 0, "C_GetFunctionList".into())],
         &sources,
     );
+    eprintln!(
+        "scripted gates: now_calls={} budget_calls={}",
+        now_calls.get(),
+        budget_calls.get()
+    );
 }
 
 const SCRIPTED_FRAME_DEADLINE: u64 = 1_000_000_000_000;
@@ -319,7 +326,7 @@ const SCRIPTED_FRAME_DEADLINE: u64 = 1_000_000_000_000;
 #[test]
 #[ignore = "privileged: map_files custody and /proc/pid/mem prefault seam"]
 fn prefault_seam_frame_gate_stops_the_second_chunk() {
-    let (_dir, path, _file) = prefault_fixture_file_len(128 * 1024);
+    let (_dir, path, _file) = prefault_fixture_file_len(192 * 1024);
     let (mut engine, view_id, object, addr, len, base) = prefault_fixture_engine(&path);
     prefault_assert_privileged_custody(addr, len, object, &engine);
     assert_eq!(
@@ -328,16 +335,23 @@ fn prefault_seam_frame_gate_stops_the_second_chunk() {
         "no pages resident before"
     );
     engine.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
+    let attempted_before = engine.budget.attempted_io_bytes();
     prefault_scripted_run(&mut engine, view_id, object, Some(3), None);
     assert_eq!(
         resident_page_count(addr, 64 * 1024),
         16,
         "the first chunk faulted in before the frame expired"
     );
+    // Residency past the read span is fault-around/readahead, not
+    // evidence of reads; the recorded bytes are the exact observable.
+    let delta = engine.budget.attempted_io_bytes() - attempted_before;
+    let baseline_before = engine.budget.attempted_io_bytes();
+    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let baseline = engine.budget.attempted_io_bytes() - baseline_before;
     assert_eq!(
-        resident_page_count(addr + 64 * 1024, 64 * 1024),
-        0,
-        "the per-chunk frame gate stopped the second chunk"
+        delta.saturating_sub(baseline),
+        64 * 1024,
+        "only the first chunk was read: the per-chunk frame gate stopped the pass"
     );
     // SAFETY: exactly the fixture mapping made above, unmapped once.
     unsafe { libc::munmap(base, len) };
@@ -350,10 +364,21 @@ fn prefault_seam_frame_gate_stops_the_second_chunk() {
 fn prefault_two_range_gate_run(
     spent_at_now_call: Option<usize>,
     hit_at_budget_call: Option<usize>,
-) -> (usize, usize, usize, *mut libc::c_void, *mut libc::c_void) {
-    let (_dir, path, _file) = prefault_fixture_file();
-    let (mut engine, view_id, object, addr, len, base) = prefault_fixture_engine(&path);
-    let (addr2, base2) = prefault_fixture_second_mapping(&path, len);
+) -> (
+    usize,
+    usize,
+    usize,
+    *mut libc::c_void,
+    *mut libc::c_void,
+    u64,
+) {
+    // Disjoint file pages (second mapping at offset 128 KiB): the
+    // two ranges share no page-cache pages and their file offsets
+    // are not contiguous, so the kernel cannot merge the VMAs.
+    let (_dir, path, _file) = prefault_fixture_file_len(192 * 1024);
+    let (mut engine, view_id, object, addr, len, base) =
+        prefault_fixture_engine_len(&path, 64 * 1024);
+    let (addr2, base2) = prefault_fixture_second_mapping(&path, 64 * 1024, 128 * 1024);
     prefault_assert_privileged_custody(addr, len, object, &engine);
     assert_eq!(
         resident_page_count(addr, len),
@@ -366,6 +391,7 @@ fn prefault_two_range_gate_run(
         "no pages resident before"
     );
     engine.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
+    let attempted_before = engine.budget.attempted_io_bytes();
     prefault_scripted_run(
         &mut engine,
         view_id,
@@ -373,10 +399,15 @@ fn prefault_two_range_gate_run(
         spent_at_now_call,
         hit_at_budget_call,
     );
+    let delta = engine.budget.attempted_io_bytes() - attempted_before;
+    let baseline_before = engine.budget.attempted_io_bytes();
+    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let baseline = engine.budget.attempted_io_bytes() - baseline_before;
+    let file_bytes = delta.saturating_sub(baseline);
     if addr < addr2 {
-        (addr, addr2, len, base, base2)
+        (addr, addr2, len, base, base2, file_bytes)
     } else {
-        (addr2, addr, len, base2, base)
+        (addr2, addr, len, base2, base, file_bytes)
     }
 }
 
@@ -387,16 +418,17 @@ fn prefault_two_range_gate_run(
 #[test]
 #[ignore = "privileged: map_files custody and /proc/pid/mem prefault seam"]
 fn prefault_seam_frame_gate_stops_custody_at_the_second_range() {
-    let (first, second, len, base1, base2) = prefault_two_range_gate_run(Some(3), None);
+    let (first, _second, len, base1, base2, file_bytes) =
+        prefault_two_range_gate_run(Some(3), None);
     assert_eq!(
         resident_page_count(first, len),
         len / 4096,
         "first range in"
     );
     assert_eq!(
-        resident_page_count(second, len),
-        0,
-        "custody frame gate stopped r2"
+        file_bytes,
+        64 * 1024,
+        "only the first range was read: the custody frame gate stopped r2"
     );
     // SAFETY: exactly the two fixture mappings, once each.
     unsafe { libc::munmap(base1, len) };
@@ -409,16 +441,17 @@ fn prefault_seam_frame_gate_stops_custody_at_the_second_range() {
 #[test]
 #[ignore = "privileged: map_files custody and /proc/pid/mem prefault seam"]
 fn prefault_seam_budget_deadline_stops_custody_at_the_second_range() {
-    let (first, second, len, base1, base2) = prefault_two_range_gate_run(None, Some(2));
+    let (first, _second, len, base1, base2, file_bytes) =
+        prefault_two_range_gate_run(None, Some(2));
     assert_eq!(
         resident_page_count(first, len),
         len / 4096,
         "first range in"
     );
     assert_eq!(
-        resident_page_count(second, len),
-        0,
-        "custody budget gate stopped r2"
+        file_bytes,
+        64 * 1024,
+        "only the first range was read: the custody budget gate stopped r2"
     );
     // SAFETY: exactly the two fixture mappings, once each.
     unsafe { libc::munmap(base1, len) };
@@ -430,7 +463,7 @@ fn prefault_seam_budget_deadline_stops_custody_at_the_second_range() {
 #[test]
 #[ignore = "privileged: map_files custody and /proc/pid/mem prefault seam"]
 fn prefault_seam_budget_deadline_stops_the_second_chunk() {
-    let (_dir, path, _file) = prefault_fixture_file_len(128 * 1024);
+    let (_dir, path, _file) = prefault_fixture_file_len(192 * 1024);
     let (mut engine, view_id, object, addr, len, base) = prefault_fixture_engine(&path);
     prefault_assert_privileged_custody(addr, len, object, &engine);
     assert_eq!(
@@ -439,12 +472,17 @@ fn prefault_seam_budget_deadline_stops_the_second_chunk() {
         "no pages resident before"
     );
     engine.frame_deadline_ns = Some(SCRIPTED_FRAME_DEADLINE);
+    let attempted_before = engine.budget.attempted_io_bytes();
     prefault_scripted_run(&mut engine, view_id, object, None, Some(2));
     assert_eq!(resident_page_count(addr, 64 * 1024), 16, "first chunk read");
+    let delta = engine.budget.attempted_io_bytes() - attempted_before;
+    let baseline_before = engine.budget.attempted_io_bytes();
+    let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+    let baseline = engine.budget.attempted_io_bytes() - baseline_before;
     assert_eq!(
-        resident_page_count(addr + 64 * 1024, 64 * 1024),
-        0,
-        "per-chunk budget gate stopped chunk two"
+        delta.saturating_sub(baseline),
+        64 * 1024,
+        "only the first chunk was read: the per-chunk budget gate stopped the pass"
     );
     // SAFETY: exactly the fixture mapping made above, unmapped once.
     unsafe { libc::munmap(base, len) };
@@ -456,7 +494,7 @@ fn prefault_seam_budget_deadline_stops_the_second_chunk() {
 #[test]
 #[ignore = "privileged: map_files custody and /proc/pid/mem prefault seam"]
 fn prefault_seam_spent_window_stops_the_pass() {
-    let (_dir, path, _file) = prefault_fixture_file_len(128 * 1024);
+    let (_dir, path, _file) = prefault_fixture_file_len(256 * 1024);
     let (mut engine, view_id, object, addr, len, base) = prefault_fixture_engine(&path);
     prefault_assert_privileged_custody(addr, len, object, &engine);
     assert_eq!(
@@ -486,16 +524,18 @@ fn prefault_seam_spent_window_stops_the_pass() {
         leave,
         "exactly one internal maps read plus half a chunk of window remains"
     );
+    let attempted_before = engine.budget.attempted_io_bytes();
     engine.prefault_manifest_getter_data(view_id, &[(object, 0, "C_GetFunctionList".into())]);
     assert_eq!(
         resident_page_count(addr, 32 * 1024),
         8,
         "the first chunk was capped at the window remainder"
     );
+    let delta = engine.budget.attempted_io_bytes() - attempted_before;
     assert_eq!(
-        resident_page_count(addr + 32 * 1024, len - 32 * 1024),
-        0,
-        "the spent window stopped the pass"
+        delta - maps_cost,
+        32 * 1024,
+        "exactly the capped chunk was read: the spent window stopped the pass"
     );
     // SAFETY: exactly the fixture mapping made above, unmapped once.
     unsafe { libc::munmap(base, len) };

@@ -31,7 +31,11 @@ host. The blockers were all in p11scope code around that machinery:
   compile time.
 - The uretprobe hazard self-probe knew only the x86-64 audit token, so
   every live capture failed closed with `KernelVerdict::Unknown` on
-  aarch64. (`__NR_uretprobe` is 335 on both x86-64 and asm-generic.)
+  aarch64. (`__NR_uretprobe` is 335 on x86-64 only; there is no
+  uretprobe syscall on aarch64 — asm-generic reserves 295-402
+  unassigned and the arm64 trampoline is breakpoint-based — so the
+  aarch64 filter names an intentionally unallocated sentinel and
+  the `Clean` verdict rests on the absent mechanism.)
 - The discover helper's seccomp fence used literal x86-64 syscall
   numbers and refused other architectures outright.
 - The identity-iterator arena hard-coded a 4 KiB page granule on both
@@ -48,17 +52,23 @@ Preserve x86_64 behavior byte-for-byte where possible; add aarch64 as a
 second cfg branch at each seam:
 
 1. `build.rs` derives the BPF architecture from
-   `CARGO_CFG_TARGET_ARCH` (the observer target, not the build host)
-   and passes `--cfg bpf_target_arch="…"` plus `AYA_BPF_TARGET_ARCH` to
-   every BPF crate. Cross-builds from an x86 host for an aarch64 target
-   therefore bind aarch64 register layouts explicitly.
+   `CARGO_CFG_TARGET_ARCH` (the observer target, not the build host).
+   Only an aarch64 observer target gets `--cfg bpf_target_arch="aarch64"`
+   plus `AYA_BPF_TARGET_ARCH` (cross-builds from an x86 host therefore
+   bind aarch64 register layouts explicitly); an x86-64 target keeps
+   the exact base invocation, so its fingerprints and code are
+   unchanged.
 2. BPF programs: `probe_layout` returns LP64 unconditionally on
    aarch64 (no 32-bit compat lane is admitted there; ia32 entry
    programs refuse through the existing declared-layout check).
-   `stack_pointer`/`instruction_pointer` helpers hide the field names.
-   `arg_u64` uses registers 0-7 and stack slots from arg 8 on aarch64.
-   The arg-7 result value comes from `x7` through a new explicit
-   adapter input instead of a stack-cell read.
+   `arg_u64` keeps explicit cases 0..=6 on both architectures
+   (privacy allowlist v1): registers 0..=5 common, arg 6 register
+   on aarch64 / stack on SysV, arguments 8+ refused (no modeled
+   descriptor). The arg-7 result value comes from `x7` through a
+   dedicated retention helper (`arg7_register_value`, never an
+   `arg_u64` case) and the KEM adapter input, instead of a
+   stack-cell read. The x86 bodies are whole-function cfg splits
+   with base-verbatim text so x86 codegen is unchanged.
 3. Userspace: admit `EM_AARCH64` as LP64 alongside `EM_X86_64`; derive
    the `eh_frame` address width from the ELF class. Widen the
    `resources.rs` target guard to aarch64 (its layout asserts are
@@ -68,14 +78,51 @@ second cfg branch at each seam:
    asm-generic headers; syscalls with no aarch64 existence are denied
    by an unreachable number and documented).
 4. Arena pages: userspace derives the granule from
-   `sysconf(_SC_PAGESIZE)` with stride `2 * granule`. The BPF side
-   derives stride and page from the installed config
-   (`arena_len / slots`), failing closed on shapes it cannot prove,
-   so no wire layout changes.
+   `sysconf(_SC_PAGESIZE)` with stride `2 * granule`, resolved in
+   the parent before any fork that maps pages. `validate_arena_config`
+   requires `arena_len == slots * anchor_stride()` for a nonzero
+   slot count, so the aarch64 BPF derivation (`arena_len / slots`)
+   cannot mis-attribute a roomy reservation; the x86 BPF object
+   keeps the compile-time 8192/4096 constants (build define gate in
+   `build_identity_object`). No wire layout changes.
 5. Tests and tooling: widen x86-only test gates that are
    architecture-parameterizable (pidfd denial), add aarch64 SoftHSM
    probe paths, teach the live-evidence checker `EM_AARCH64`, and add
    aarch64 triples to the cargo-deny graphs.
+
+## Site table (review fix round)
+
+Each repeated architecture class, its guard, and the test that fails
+if the guard is removed. Mutation sweep over these checks: 8/8
+killed (validator exactness, header stride pin, derived page floor,
+constant page geometry, aarch64 KEM retention, arg-mapping pin,
+uretprobe number pin, pre-fork granule pin).
+
+| Class | Site | Guard | Killing test |
+|---|---|---|---|
+| Register/stack args | `arg_u64` x86/aarch64 bodies (`crates/ebpf/src/main.rs`) | Whole-function cfg split; cases 0..=6 only | `tests::bpf_arg_mapping_matches_allowlist_cases` (ebpf-common) |
+| Register/stack args | `arg7_register_value` + KEM adapter `Some` arm (`crates/ebpf/src/main.rs`, `object_flow.rs`) | x7 retention, no target read | `kem_entry_retains_arg7_register_without_target_read` (aarch64-cfg build) |
+| Register/stack args | `object_entry_results` arg-7 branch | SysV stack cell / aarch64 x7 split | x86 object code-section identity (below); stub-path adapter tests |
+| Register/stack args | `probe_layout` / `ret_probe_layout` | LP64-only aarch64 arm; ia32 refuses via declared-layout check | Manifest admission tests; x86 object identity |
+| Syscall numbers | `NR_URETPROBE` (`src/uretprobe_hazard.rs`) | 335 x86 sentinel; unallocated on aarch64, documented absent mechanism | `the_uretprobe_deny_number_is_pinned_per_arch` |
+| Syscall numbers | Discover seccomp tables (`crates/discover/src/isolation.rs`) | Per-arch constants; absent syscalls deny by unreachable number | Filter-evaluation tests vs libc constants |
+| Syscall numbers | Audit tokens (`AUDIT_ARCH_NATIVE` sites) | Per-arch token constants | Seccomp structure tests |
+| Struct layouts | ELF admission (`crates/manifest/src/elf.rs`), `eh_frame` width | (64, X86_64\|Aarch64) LP64 only; class-derived width | Synthetic EM_AARCH64 + foreign-arch refusal tests |
+| Struct layouts | `IdentityConfig` / record ABI (`vma_identity.h` ↔ `records.rs`) | Size/offset pins, header decimal pins (8192/4096) | `c_header_records_match` |
+| Page size | Arena validator (`validate_arena_config`) | Exact `slots * anchor_stride()` for slots > 0 | `validate_arena_config_rejects_nonsense` (roomy/doubled refusals) |
+| Page size | Identity BPF derivation (`vma_identity.c`, aarch64 define) | Divisibility + page floor/power-of-two guards → BAD_SHAPE | Derived harness scenarios (`anchor_host_harness_derived_stride_behavior`) |
+| Page size | Identity BPF constants (x86) | Compile-time 8192/4096; no runtime division | Harness constant scenarios + x86 object identity |
+| Page size | Probe child mapping (`probe.rs`) | Granule resolved pre-fork, passed as a plain local | `probe_child_uses_prefork_granule` |
+| Page size | Instance/prearm calibration, unbound-exe mapping | Shared `sysconf` granule rule (≥4096, power of two) | Calibration cells (live); x86 object identity |
+
+x86 parity proof (same-path sequential builds at `66ca0b36a` and the
+fix-round HEAD, section comparison excluding debug/BTF/relocation/
+symbol sections): all ten objects' code sections byte-identical —
+counts/latency/timestamps bank-growth-v2, journal-v1, detailed,
+identity, inventory, inventory-callers, member-stop, prearm-witness.
+Cross-path builds are not used for this proof: the journal object's
+block placement is crate-fingerprint sensitive, and identical
+sources at different paths legitimately differ there.
 
 ## Non-goals and follow-ups
 
@@ -83,8 +130,10 @@ second cfg branch at each seam:
   stay x86_64-only; native source builds are the supported ARM64 lane.
 - 32-bit ARM compat (`EM_ARM`) admission: refused, as before for
   foreign architectures. Needs its own compat argument convention.
-- 16 KiB/64 KiB page kernels: made correct by construction (item 4)
-  but only 4 KiB is live-verified on the development host.
+- 16 KiB/64 KiB page kernels: the arena geometry and the
+  instance/prearm calibration mappings derive the granule instead of
+  assuming 4 KiB, and the host harness exercises a simulated 16 KiB
+  derived shape; only 4 KiB is live-verified on a real kernel.
 - aarch64 naked-clone fixture workers in the sweep-attribution tests:
   the x86-64 workers stay x86-64-only and refuse honestly elsewhere.
 - CI aarch64 jobs: the cfg mechanism enables them; adding runners is
@@ -121,6 +170,18 @@ Passed:
   workload itself exits 1 because SoftHSM initialized as root fails
   with `CKR_GENERAL_ERROR`; the observer recorded all three calls
   complete, matching `pkcs11-tool`'s own output).
+
+Fix-round verification (x86-64 host, base `66ca0b36a`):
+
+- Host harness: `anchor_host_harness_replay_and_arena_behavior`,
+  `member_run_host_harness_target_gate_behavior`, and the new
+  `anchor_host_harness_derived_stride_behavior` all pass in both
+  geometries (`harness all` → `ALL PASS`).
+- x86 BPF parity: same-path sequential builds; every object's code
+  sections byte-identical to base (see the site-table section).
+- aarch64-cfg host build of `p11scope-ebpf-common` tests
+  (`RUSTFLAGS='--cfg bpf_target_arch="aarch64"'`): the register
+  retention test passes; SysV stack-path tests are cfg-gated out.
 
 Not green, honestly:
 

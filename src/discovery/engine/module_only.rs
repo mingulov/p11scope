@@ -715,7 +715,7 @@ mod tests {
         let mut state = State::new(&plan);
         let mut tracker =
             crate::process::Tracker::with_membership(1, 64, 64, Box::new(NoMembership));
-        let mut feed = |state: &mut State,
+        let feed = |state: &mut State,
                         tracker: &mut crate::process::Tracker,
                         ev: &p11scope_ebpf_common::Event| {
             let pid = (ev.pid_tgid >> 32) as u32;

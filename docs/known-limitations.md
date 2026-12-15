@@ -1755,11 +1755,13 @@ the host possible-CPU count and refuse with `counter-memory-limit`
 past the per-capture kernel-map memory cap on hosts with many CPUs.
 Each CPU has its own 65,536-entry return-value pool, and
 saturation is reported in the collection health. A lost call
-start (including a call in the attach-to-commit staging window), a lost
-return, or a lost RV insert counts per call under its named cause while
-counter reads stay fresh; a lost start or return leaves that call showing
-as in flight on its endpoint, while a lost RV insert still completes the
-call. One bank's unreadable cell
+start, a lost return, or a lost RV insert counts per call under its named
+cause while counter reads stay fresh; a lost start after the call has
+entered (a refused START insert) or a lost return leaves that call
+showing as in flight on its endpoint, while a lost RV insert still
+completes the call. A call lost in the attach-to-commit staging window,
+before it entered, never appears on its endpoint: it is counted in the
+start-loss evidence with no in-flight row. One bank's unreadable cell
 gaps only its slots with a `bank_gaps` count, and a health or kernel read
 failure degrades the evidence with a named flag. A gap read publishes the
 last good values (stale) until the next exact read telescopes, except the

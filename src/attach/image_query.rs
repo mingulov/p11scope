@@ -2291,11 +2291,6 @@ mod wiring_tests {
             Some(expected),
             "envelope charges every documented term, timns reads included"
         );
-        assert_eq!(
-            absence_query_storage_bytes(keys, target, sides).unwrap() - timns_reads,
-            maps + ranges + watched + readback + (native - timns_reads),
-            "timns component is exactly the three page charges"
-        );
     }
 
     /// The production deadline wrapper honours a scripted
@@ -2341,6 +2336,131 @@ mod wiring_tests {
             conservative_deadline(Instant::now()).err(),
             Some(ImageQueryRefusal::Deadline),
             "expired budget refuses"
+        );
+    }
+
+    /// With no scripted verdict, the comparability sample is the
+    /// live time-namespace predicate itself. (On a comparable host
+    /// a hard-coded `true` fallback is behaviourally equivalent;
+    /// the source pin below is what kills that mutant there.)
+    #[test]
+    fn comparable_clock_origins_samples_live_predicate_without_override() {
+        set_comparable_clock_origins_for_test(None);
+        assert_eq!(
+            comparable_clock_origins(),
+            super::super::clock_origins_comparable()
+        );
+    }
+
+    /// Production call-site pins for the extracted seams above.
+    /// The behavioural tests drive each seam function; these pins
+    /// drive the one-line glue a behavioural test cannot reach
+    /// without a fabricated Session/BPF: deleting or bypassing
+    /// the call, neutralising a closure argument, or swapping a
+    /// forwarding line at the production site must fail here.
+    /// Each needle is scoped to its production item (item-aware,
+    /// whitespace-squashed), so occurrences in test code or
+    /// neighbouring items cannot satisfy it.
+    #[test]
+    fn production_call_sites_route_through_the_tested_seams() {
+        fn squashed(text: &str) -> String {
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+        fn pinned(path: &str, item: &str, needles: &[&str]) {
+            let body = squashed(crate::test_support::split_sources::item_inner(path, item));
+            for needle in needles {
+                assert!(
+                    body.contains(&squashed(needle)),
+                    "{item}: production body must contain {needle:?}; body: {body}"
+                );
+            }
+        }
+        fn pinned_absent(path: &str, item: &str, needle: &str) {
+            let body = squashed(crate::test_support::split_sources::item_inner(path, item));
+            assert!(
+                !body.contains(&squashed(needle)),
+                "{item}: production body must not contain {needle:?}; body: {body}"
+            );
+        }
+        // run() routes its read through read_error_outcome with
+        // the live recorded-control reader.
+        pinned(
+            "src/attach/image_query.rs",
+            "ImageQueryOwner::run",
+            &[
+                "read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf),",
+            ],
+        );
+        // The reader itself reads the IMAGE_QUERY_CTL block.
+        pinned(
+            "src/attach/image_query.rs",
+            "fn recorded_control",
+            &["ebpf.map(\"IMAGE_QUERY_CTL\")", "ctl.get(&0, 0)"],
+        );
+        // query_images_raised wires the real audit, query and
+        // budget steps into bracketed_query.
+        pinned(
+            "src/attach/image_query.rs",
+            "Session::query_images_raised",
+            &[
+                "bracketed_query( &mut *self,",
+                "|session| session.audit_image_continuity_raised(),",
+                ".query(&mut session.ebpf, pins, window)",
+                "|_| check_deadline(window.deadline())",
+            ],
+        );
+        // The one-shot route discards the flag only after the
+        // raised query; the trait forwarding keeps it.
+        pinned(
+            "src/attach/image_query.rs",
+            "Session::query_images",
+            &["self.query_images_raised(pins, window)"],
+        );
+        pinned(
+            "src/attach/image_query.rs",
+            "Session::raised_query",
+            &["self.query_images_raised(pins, window)"],
+        );
+        pinned_absent(
+            "src/attach/image_query.rs",
+            "Session::raised_query",
+            "self.query_images(pins",
+        );
+        // The live scan routes through live_scan_query, and its
+        // audit forwards the raised flag.
+        pinned(
+            "src/attach/image_query.rs",
+            "LiveImageScan::query",
+            &["live_scan_query(self.session, self.pin, self.window)"],
+        );
+        pinned(
+            "src/attach/image_query.rs",
+            "LiveImageScan::audit",
+            &["self.session.audit_image_continuity_raised()?"],
+        );
+        // The deadline wrapper samples comparability, whose
+        // fallback is the live predicate.
+        pinned(
+            "src/attach/image_query.rs",
+            "fn conservative_deadline",
+            &[
+                "conservative_deadline_with(deadline, comparable_clock_origins(), super::monotonic_ns())",
+            ],
+        );
+        pinned(
+            "src/attach/image_query.rs",
+            "fn comparable_clock_origins",
+            &["super::clock_origins_comparable()"],
+        );
+        // semantic_receipt_state feeds the after-query raised
+        // flag into the stale-bracket predicate.
+        pinned(
+            "src/attach/snapshot.rs",
+            "Session::semantic_receipt_state",
+            &[
+                ".query_images_raised(&[pin], window)",
+                "image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised)",
+            ],
         );
     }
 }

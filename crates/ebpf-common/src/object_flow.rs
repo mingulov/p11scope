@@ -3569,9 +3569,13 @@ mod tests {
     // KEM_CAPTURE_WIRED constant, never a literal: FULL builds
     // acquire exactly; P0 builds acquire nothing. Runs in both
     // configurations (the P0 cell runs this selector plus the
-    // finite controls, never the FULL positives).
+    // finite controls, never the FULL positives). Only the FULL
+    // iteration is SysV-shaped (its spy models the stack cell and
+    // the register arm retains through x7 instead), so on aarch64
+    // the FULL iterations skip while the P0 iterations still run:
+    // the P0 gate keeps aarch64 coverage instead of losing the
+    // whole test to a blanket cfg.
     #[test]
-    #[cfg(not(bpf_target_arch = "aarch64"))]
     fn kem_build_flavor_precedes_acquisition() {
         let p0 = cfg!(feature = "stub-object-attributes");
         assert_eq!(KEM_CAPTURE_WIRED, !p0, "flavor constant matches the build");
@@ -3581,6 +3585,11 @@ mod tests {
             (false, LinuxLayout::Lp64),
             (false, LinuxLayout::Ilp32),
         ] {
+            if !p0 && cfg!(bpf_target_arch = "aarch64") {
+                // FULL SysV-shaped cell (stack arg 7): covered on
+                // aarch64 by kem_entry_retains_arg7_register_.
+                continue;
+            }
             let row = kem_row(encapsulate);
             let descriptor = kem_descriptor(encapsulate);
             let mut spy = KemSpy::new(

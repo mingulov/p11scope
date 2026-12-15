@@ -13,6 +13,8 @@ pub(crate) mod elf_exports;
 #[cfg(feature = "identify")]
 pub(crate) mod elf_hash;
 #[cfg(feature = "identify")]
+pub(crate) mod elf_needed;
+#[cfg(feature = "identify")]
 pub(crate) mod elf_rawscan;
 #[cfg(feature = "identify")]
 pub(crate) mod elf_snapshot;

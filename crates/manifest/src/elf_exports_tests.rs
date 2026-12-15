@@ -13,6 +13,7 @@ use super::*;
 fn fact_queries_parse_from_reads_never_a_mapping() {
     let source = concat!(
         include_str!("elf_exports.rs"),
+        include_str!("elf_needed.rs"),
         include_str!("elf_rawscan.rs")
     );
     // Match a top-level definition (line start, possibly after

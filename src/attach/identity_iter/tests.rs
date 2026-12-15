@@ -5331,17 +5331,17 @@ fn wronly_anchor_fds_refuse_reads_with_eperm() {
             ),
         }
     }
-    // Non-vacuity control: the readable `config` ARRAY (key 4, value
-    // 32, one entry) answers the same calls.
+    // Non-vacuity control: the readable `config` ARRAY (key 4, one entry) answers the same
+    // calls. The kernel copies the whole `IdentityConfig` (40 bytes): never a shorter buffer.
     let config = loaded_map_fd(&loaded.ebpf, "config");
     let key = [0u8; 4];
-    let mut value = [0u8; 32];
+    let mut value = [0u8; size_of::<IdentityConfig>()];
     raw_map_lookup(config, &key, &mut value).expect("readable-map lookup succeeds");
     let mut next = [0xFFu8; 4];
     raw_map_next_key(config, None, &mut next).expect("readable-map next-key succeeds");
     assert_eq!(next, [0, 0, 0, 0], "the first (only) config key is 0");
     let mut batch_keys = [0u8; 4];
-    let mut batch_values = [0u8; 32];
+    let mut batch_values = [0u8; size_of::<IdentityConfig>()];
     let filled = raw_map_lookup_batch(config, &mut batch_keys, &mut batch_values)
         .expect("readable-map batch lookup succeeds");
     assert_eq!(filled, 1, "the one config entry is returned");

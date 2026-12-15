@@ -9010,6 +9010,27 @@ fn member_stop_start_refusal_files_the_named_gap_without_counts() {
     assert_eq!(engine.object_skips_for_test().len(), 1);
 }
 
+/// Module-only never starts the run-tree member-stop hooks: the start
+/// closure never runs and no unavailable gap files (the mode, not a
+/// load failure, is the reason).
+#[test]
+fn module_only_member_stop_start_never_runs() {
+    let mut engine = crate::discovery::engine::Engine::empty_for_test();
+    engine.set_module_only_for_test(vec![std::path::PathBuf::from("/opt/p.so")]);
+    let started = std::cell::Cell::new(false);
+    let out = start_run_member_stops_with(&mut engine, || {
+        started.set(true);
+        Err(anyhow::anyhow!("must never run in module-only mode"))
+    });
+    assert!(out.is_none());
+    assert!(!started.get(), "member-stop hooks never started");
+    assert!(
+        engine.object_skips_for_test().is_empty(),
+        "no unavailable gap: {:?}",
+        engine.object_skips_for_test()
+    );
+}
+
 /// U-19: the live discovery-noise summary is flushed on every
 /// `run_loop` exit, including a failed or second-signal-abandoned
 /// capture: no `?` may return between the capture call and the flush.

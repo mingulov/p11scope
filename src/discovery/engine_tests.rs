@@ -22378,6 +22378,62 @@ fn owned_loader_prearm_arms_beside_a_run_cgroup_naming_the_child() {
     ));
 }
 
+/// Module-only skips owned initial-set loader arming entirely: no
+/// loader context binds, no dynamic-loader attach runs, and no
+/// initial-set partial gap files (the mode simply never arms it).
+#[test]
+fn module_only_owned_prearm_never_arms_loader() {
+    let (fixture, _, _, _) = loaded_seed_provider();
+    let child = OwnedChild::spawn(
+        fixture._dir.path().join("seed-runner").into_os_string(),
+        vec![
+            fixture
+                ._dir
+                .path()
+                .join("seed-provider.so")
+                .into_os_string(),
+        ],
+    )
+    .unwrap();
+    let mut engine = Engine::empty();
+    engine.scope = Scope::Pid(child.pid());
+    engine.next_view_id = 1;
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+    engine.module_only = vec![fixture._dir.path().join("seed-provider.so")];
+    let mut session = ScriptedSession::default();
+    session.dynamic_loader_reports_added = true;
+    let outcome = engine
+        .arm_owned_loader_before_release(
+            &child,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        matches!(outcome, OwnedLoaderPrearmOutcome::Unavailable),
+        "module-only declines without arming"
+    );
+    assert!(
+        engine
+            .loader_registry
+            .ids_for_view(ProcessViewId(0))
+            .is_empty(),
+        "no loader context armed"
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .all(|skip| skip.subject != "owned initial-set discovery"),
+        "skipped by mode, not a partial gap: {:?}",
+        engine.counters.object_skips
+    );
+}
+
 #[test]
 fn engine_retains_pid_reports_live_views_only() {
     let mut engine = Engine::empty();
@@ -51771,31 +51827,26 @@ fn module_only_rebuild_carves_pure_prearm_uncorroborated_counter() {
     assert_eq!(engine.counters.uncorroborated, 0);
 }
 
-/// The semantic carve forgives unverified slots of proven pure-prearm
-/// modules in module-only mode only; a filed unproven gap or a
-/// non-module-only capture keeps the ordinary count.
+/// Module-only has NO semantic carve: seal publishes the plan's honest
+/// unverified-slot count (pure-prearm slots stay unverified and gate
+/// attribution). Pin the seal expression and the helper's absence so
+/// re-adding a carve fails here.
 #[test]
-fn module_only_semantic_carve_forgives_only_proven_pure_prearm_slots() {
-    let count = super::module_only::semantic_unverified_slots_module_only;
+fn module_only_semantic_slots_stay_unverified_at_seal() {
     let mut plan = plan_with(2, 0);
     plan.modules[0].source = "prearm";
     for slot in &mut plan.slots {
         slot.semantic_authorized = false;
     }
     assert_eq!(plan.semantic_unverified_slot_count(), 2);
-    let mut engine = Engine::empty();
-    assert_eq!(count(&engine, &plan), 2, "no module-only mode, no carve");
-    engine.module_only = vec![PathBuf::from("/opt/p11.so")];
-    assert_eq!(count(&engine, &plan), 0, "proven pure-prearm slots forgive");
-    plan.modules_skipped.push(Skipped {
-        subject: "/opt/p11.so".into(),
-        reason: super::module_only::MODULE_ONLY_UNPROVEN_REASON.into(),
-    });
-    assert_eq!(
-        count(&engine, &plan),
-        2,
-        "the filed gap un-proves the module"
+    let seal_source = include_str!("../run/seal.rs");
+    assert!(
+        seal_source.contains("plan.semantic_unverified_slot_count()"),
+        "seal publishes the honest count"
     );
+    assert!(!seal_source.contains("semantic_unverified_slots_module_only"));
+    let module_only_source = include_str!("engine/module_only.rs");
+    assert!(!module_only_source.contains("fn semantic_unverified_slots_module_only"));
 }
 
 /// Module-only discovery pins the listed file and scans nothing: no
@@ -112035,6 +112086,23 @@ fn member_stop_clears_non_provider_files_and_resumes_at_once() {
         engine.counters.object_skips.is_empty(),
         "no gap row for a non-provider"
     );
+}
+
+/// Module-only never services member stops: the stop hooks never start,
+/// so no stop-table row is read and no member is stopped or scanned.
+#[test]
+fn module_only_member_stops_never_service() {
+    let mut engine = member_stop_engine();
+    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    let mut io = ScriptedMemberStops::default();
+    let mut session = ScriptedSession::default();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    assert!(
+        io.calls.is_empty(),
+        "no stop-table read ran: {:?}",
+        io.calls
+    );
+    assert_eq!(engine.member_stops.stats.stopped, 0);
 }
 
 /// On overlayfs the hook keys the backing file (its own superblock

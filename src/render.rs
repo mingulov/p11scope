@@ -4329,99 +4329,123 @@ pub(crate) mod tests {
         }
     }
 
-    /// Module-only interface carve: an unresolved standard export of a
-    /// proven pure-prearm module does not gate completeness; the same
-    /// export with the unproven-coverage gap filed does.
-    #[test]
-    fn module_only_interface_selection_carve_forgives_only_proven_pure_prearm() {
+    /// Proven pure-prearm module-only shape: one prearm-sourced module,
+    /// mode stamped, no filed gap.
+    fn module_only_proved_evidence() -> Evidence {
         let mut module = discovered_fixture();
         module.sources = vec!["prearm"];
         module.tables = vec![];
         let mut ev = evidence();
         ev.discovery.modules = vec![module];
         ev.discovery.discovery_mode = Some("module-only".to_string());
-        ev.interface_selection.standard_exports = vec![StandardExport {
-            module: 0,
-            status: "unresolved",
-        }];
-        ev.verdict();
-        assert_eq!(
-            ev.completeness, "COMPLETE",
-            "proven pure-prearm export forgives"
-        );
-        ev.discovery.modules_skipped.push(SkippedOut {
-            name: "/opt/p11.so".into(),
-            reason: crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON.into(),
-        });
-        ev.verdict();
-        assert_eq!(
-            ev.completeness, "PARTIAL",
-            "the filed gap un-proves the module"
-        );
-        let mut ev = evidence();
-        ev.discovery.modules = vec![discovered_fixture()];
-        ev.discovery.discovery_mode = Some("module-only".to_string());
-        ev.interface_selection.standard_exports = vec![StandardExport {
-            module: 0,
-            status: "unresolved",
-        }];
-        ev.verdict();
-        assert_eq!(
-            ev.completeness, "PARTIAL",
-            "a scan-sourced module never forgives"
-        );
-        let mut ev = evidence();
-        ev.discovery.modules = vec![{
-            let mut module = discovered_fixture();
-            module.sources = vec!["prearm"];
-            module
-        }];
-        ev.interface_selection.standard_exports = vec![StandardExport {
-            module: 0,
-            status: "unresolved",
-        }];
-        ev.verdict();
-        assert_eq!(ev.completeness, "PARTIAL", "no module-only mode, no carve");
+        ev
     }
-
-    /// Module-only loader carve: unaccounted loader hits gate nothing
-    /// when every pure-prearm module is proven; the filed unproven
-    /// gap (or no module-only mode) restores the ordinary gate.
+    /// Interface selection has NO module-only carve: an unresolved
+    /// standard export gates even for a proven pure-prearm module.
     #[test]
-    fn module_only_loader_carve_forgives_only_proven_pure_prearm() {
-        let mut module = discovered_fixture();
-        module.sources = vec!["prearm"];
-        module.tables = vec![];
-        let mut ev = evidence();
-        ev.discovery.modules = vec![module];
-        ev.discovery.discovery_mode = Some("module-only".to_string());
-        ev.loader_discovery.hits = 5;
-        ev.loader_discovery.initial_set_capture.none = 1;
-        ev.loader_discovery.initial_set_timing.unproven = 1;
+    fn module_only_interface_selection_has_no_carve() {
+        let mut ev = module_only_proved_evidence();
+        ev.interface_selection.standard_exports = vec![StandardExport {
+            module: 0,
+            status: "unresolved",
+        }];
         ev.verdict();
-        assert_eq!(
-            ev.completeness, "COMPLETE",
-            "proven pure-prearm forgives loader hits"
+        assert_eq!(ev.completeness, "PARTIAL", "proven export still gates");
+        assert!(
+            ev.gap_classes
+                .observation
+                .causes
+                .contains(&"interface_selection"),
+            "{:?}",
+            ev.gap_classes.observation.causes
         );
+    }
+    /// Semantic-unverified slots have NO module-only carve: the honest
+    /// count gates attribution even for a proven pure-prearm module.
+    #[test]
+    fn module_only_semantic_unverified_slots_still_gate() {
+        let mut ev = module_only_proved_evidence();
+        ev.semantic_unverified_slots = 2;
+        ev.verdict();
+        assert_eq!(ev.completeness, "PARTIAL");
+        assert!(
+            ev.gap_classes
+                .attribution
+                .causes
+                .contains(&"semantic_unverified_slots")
+        );
+    }
+    /// Global loss counters have NO module-only verdict carve: a
+    /// per-module attach proof cannot prove a global loss hid nothing.
+    #[test]
+    fn module_only_proved_shape_keeps_global_loss_causes() {
+        let mut mutations: Vec<fn(&mut Evidence)> = vec![
+            |e: &mut Evidence| e.discovery.scan_unavailable = Some("ptrace".into()),
+            |e: &mut Evidence| e.discovery_ring_loss = 1,
+            |e: &mut Evidence| e.pid_descendant_gaps = 1,
+            |e: &mut Evidence| e.unprotected_live_windows = 1,
+        ];
+        for mutate in mutations.drain(..) {
+            let mut ev = module_only_proved_evidence();
+            mutate(&mut ev);
+            ev.verdict();
+            assert_eq!(ev.completeness, "PARTIAL", "global loss still gates");
+        }
+    }
+    /// The loader carve forgives only scan-dependent parts (hits and
+    /// initial-set timing/capture) for proven pure-prearm modules;
+    /// non-scan loader evidence failures always gate.
+    #[test]
+    fn module_only_loader_carve_forgives_only_scan_dependent_parts() {
+        let scan_incomplete = |ev: &mut Evidence| {
+            ev.loader_discovery.hits = 5;
+            ev.loader_discovery.initial_set_capture.none = 1;
+            ev.loader_discovery.initial_set_timing.unproven = 1;
+        };
+        let mut ev = module_only_proved_evidence();
+        scan_incomplete(&mut ev);
+        ev.verdict();
+        assert_eq!(ev.completeness, "COMPLETE", "proved forgives scan parts");
         ev.discovery.modules_skipped.push(SkippedOut {
             name: "/opt/p11.so".into(),
             reason: crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON.into(),
         });
         ev.verdict();
-        assert_eq!(
-            ev.completeness, "PARTIAL",
-            "the filed gap un-proves the module"
-        );
+        assert_eq!(ev.completeness, "PARTIAL", "the filed gap un-proves");
+        let mut failures: Vec<fn(&mut Evidence)> = vec![
+            |e: &mut Evidence| e.loader_discovery.state_read_failures = 1,
+            |e: &mut Evidence| e.loader_discovery.strategies.unavailable = 1,
+            |e: &mut Evidence| e.loader_discovery.strategies.dlopen_return = 1,
+        ];
+        for fail in failures.drain(..) {
+            let mut ev = module_only_proved_evidence();
+            scan_incomplete(&mut ev);
+            fail(&mut ev);
+            ev.verdict();
+            assert_eq!(ev.completeness, "PARTIAL", "loader evidence still gates");
+            assert!(
+                ev.gap_classes
+                    .observation
+                    .causes
+                    .contains(&"loader_discovery")
+            );
+        }
         let mut ev = evidence();
         ev.discovery.modules = vec![discovered_fixture()];
         ev.discovery.discovery_mode = Some("module-only".to_string());
-        ev.loader_discovery.hits = 5;
-        ev.loader_discovery.initial_set_capture.none = 1;
+        scan_incomplete(&mut ev);
         ev.verdict();
-        assert_eq!(
-            ev.completeness, "PARTIAL",
-            "a scan-sourced module never forgives"
-        );
+        assert_eq!(ev.completeness, "PARTIAL", "scan-sourced never forgives");
+        let mut ev = module_only_proved_evidence();
+        ev.discovery.modules.push(discovered_fixture());
+        scan_incomplete(&mut ev);
+        ev.verdict();
+        assert_eq!(ev.completeness, "PARTIAL", "a non-prearm module blocks");
+        let mut ev = module_only_proved_evidence();
+        ev.discovery.discovery_mode = None;
+        scan_incomplete(&mut ev);
+        ev.verdict();
+        assert_eq!(ev.completeness, "PARTIAL", "no mode, no carve");
     }
 
     #[test]

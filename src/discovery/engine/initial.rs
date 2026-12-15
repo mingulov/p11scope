@@ -1372,6 +1372,12 @@ impl Engine {
     pub(crate) fn empty_for_test() -> Self {
         Self::empty()
     }
+
+    /// Puts a blank engine into module-only mode for cross-module tests
+    /// that cannot name the private field.
+    pub(crate) fn set_module_only_for_test(&mut self, files: Vec<PathBuf>) {
+        self.module_only = files;
+    }
 }
 
 /// Named gap for the startup initial loader arming (T3): every completion

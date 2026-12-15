@@ -329,3 +329,180 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     discovered.counters.report(&discovered.plan);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovery::engine::session_fixture::ScriptedSession;
+    use std::cell::Cell;
+    use std::collections::BTreeSet;
+
+    fn zeroed_record(kind: u8, pid: u32) -> DiscoveryRecord {
+        let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+        record.kind = kind;
+        record.pid_tgid = u64::from(pid) << 32;
+        record
+    }
+
+    fn queued(record: DiscoveryRecord) -> QueuedDiscoveryRecord {
+        QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        }
+    }
+
+    fn module_only_engine() -> Engine {
+        let mut engine = Engine::empty();
+        engine.module_only = vec![PathBuf::from("/opt/p.so")];
+        engine.scope = Scope::System;
+        engine
+    }
+
+    fn no_live_loss(engine: &Engine) -> bool {
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .all(|skip| skip.subject != "live discovery record")
+    }
+
+    /// The terminal dispatch entry drops records in module-only mode:
+    /// no handler runs, no live-loss gap files, required-complete holds.
+    #[test]
+    fn module_only_dispatch_drops_record_without_live_loss() {
+        let mut engine = module_only_engine();
+        let mut session = ScriptedSession::default();
+        let mut additions = true;
+        let mut pending = PendingViewRetirements::new();
+        let mut exec_refresh = BTreeSet::new();
+        let mut mismatches = Vec::new();
+        let outcome = engine
+            .dispatch_discovery_record(
+                queued(zeroed_record(99, 424_242)),
+                &mut session,
+                &mut additions,
+                &mut pending,
+                &mut exec_refresh,
+                &mut mismatches,
+            )
+            .unwrap();
+        assert!(!outcome.changed());
+        assert!(outcome.required_complete());
+        assert!(no_live_loss(&engine), "no handler ran");
+        assert_eq!(engine.counters.scan_ms, 0);
+    }
+
+    /// The central record-pass entry drops its records in module-only
+    /// mode: nothing dispatches, no nested pull is collected, and the
+    /// pause closure is never failed.
+    #[test]
+    fn module_only_process_records_drops_without_dispatch_or_collect() {
+        let mut engine = module_only_engine();
+        let mut session = ScriptedSession::default();
+        let mut records = vec![queued(zeroed_record(99, 424_242))];
+        let mut pending = PendingViewRetirements::new();
+        let mut additions = true;
+        let pulls = Cell::new(0u32);
+        let mut collect =
+            |_session: &mut dyn EngineSession| -> Result<(Vec<DiscoveryRecord>, u64)> {
+                pulls.set(pulls.get() + 1);
+                Ok((Vec::new(), 0))
+            };
+        let mut closure = PauseClosure::new(true);
+        let changed = engine
+            .process_discovery_records(
+                &mut session,
+                &mut records,
+                &mut pending,
+                &mut additions,
+                &mut collect,
+                &mut closure,
+            )
+            .unwrap();
+        assert!(!changed);
+        assert!(records.is_empty(), "records dropped, never re-parked");
+        assert!(closure.required_complete());
+        assert_eq!(pulls.get(), 0, "no nested pull ran");
+        assert!(no_live_loss(&engine), "no handler ran");
+    }
+
+    /// The owned-tree watch never walks the scope in module-only mode:
+    /// no enumeration time is even stamped.
+    #[test]
+    fn module_only_owned_tree_watch_never_walks_scope() {
+        let mut engine = module_only_engine();
+        let dir = tempfile::tempdir().unwrap();
+        engine.scope = crate::scope::cgroup(dir.path()).unwrap();
+        engine.owned_run_pid = Some(424_242);
+        engine.owned_tree_watch(Some(1_000_000_000));
+        assert_eq!(engine.owned_watch_last_ns, None, "watch never ran");
+        assert!(engine.owned_watch_unproven.is_empty());
+        assert!(engine.owned_watch_seen.is_empty());
+    }
+
+    /// The between-frames backlog quantum never pulls or consumes
+    /// records in module-only mode; the frame batch owns the drop.
+    #[test]
+    fn module_only_backlog_quantum_never_consumes_records() {
+        let mut engine = module_only_engine();
+        engine
+            .pending_discovery_records
+            .push(queued(zeroed_record(99, 424_242)));
+        let mut session = ScriptedSession::with_records([zeroed_record(99, 424_242)], 0);
+        let outcome = engine.service_backlog_quantum(&mut session).unwrap();
+        assert!(!outcome.changed && !outcome.progressed && !outcome.pending);
+        assert_eq!(
+            engine.pending_discovery_records.len(),
+            1,
+            "pending record untouched"
+        );
+        assert_eq!(session.dequeues.len(), 1, "ring never pulled");
+        assert!(no_live_loss(&engine), "no dispatch ran");
+    }
+
+    /// Loader arming attempts never start in module-only mode: the arm
+    /// counter does not move and no context binds.
+    #[test]
+    fn module_only_arm_loader_never_attempts() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        let mut engine = module_only_engine();
+        engine.scope = Scope::Pid(pid);
+        engine.views.push(view);
+        let mut session = ScriptedSession::default();
+        let armed = engine
+            .arm_loader_or_partial(
+                0,
+                &mut session,
+                &mut true,
+                &mut PendingViewRetirements::new(),
+            )
+            .unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!armed);
+        assert_eq!(engine.loader_arms, 0, "arm never attempted");
+        assert!(
+            engine
+                .loader_registry
+                .ids_for_view(ProcessViewId(0))
+                .is_empty()
+        );
+    }
+
+    /// The newcomer-mark scope walk never runs in module-only mode.
+    #[test]
+    fn module_only_freshen_newcomer_marks_never_walks() {
+        let mut engine = module_only_engine();
+        let dir = tempfile::tempdir().unwrap();
+        engine.scope = crate::scope::cgroup(dir.path()).unwrap();
+        engine.freshen_newcomer_marks();
+        assert!(!engine.last_scope_walk_complete, "no scope walk ran");
+        assert!(engine.counters.object_skips.is_empty());
+    }
+}

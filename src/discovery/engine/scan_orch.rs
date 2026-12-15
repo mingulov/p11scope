@@ -710,13 +710,10 @@ impl Engine {
                         deferred_pids.insert(view.pid());
                     }
                 }
-                let left = ordered.len() - index;
-                let noun = if left == 1 { "view" } else { "views" };
                 let record = Skipped {
                     subject: "live discovery tick".into(),
-                    reason: format!(
-                        "tick deep-scan quantum exhausted; {left} refreshed {noun} deferred to the next tick"
-                    ),
+                    reason: "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
+                        .into(),
                 };
                 // Fold owed views that are no longer retained: they can
                 // never be rescanned.

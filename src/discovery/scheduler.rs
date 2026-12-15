@@ -757,22 +757,19 @@ impl DiscoveryScheduler {
         self.prev_tick_start_ns
     }
 
-    /// Extend the tick deadline by one more quantum for the admission
-    /// phase when refreshed rescans ran first: rescans stay bounded by the
-    /// first quantum (they stop at the original deadline), and admissions
-    /// then get their own full quantum measured from the tick start, so a
-    /// costly rescan phase can no longer consume the whole tick and leave
-    /// every newcomer unattempted. No clock read: derived from the tick
-    /// start `begin_deep_scan_tick` recorded. Outside a tick (no deadline)
-    /// this is a no-op; a failed tick-start clock keeps the expired
-    /// deadline, so nothing runs blind.
+    /// Give the admission phase its own quantum measured from the
+    /// admissions phase start, when refreshed rescans ran first: rescans
+    /// stay bounded by the first quantum (they stop at the original
+    /// deadline), and admissions then run for one full quantum of their
+    /// own, so a costly or stalled rescan phase can no longer consume
+    /// the whole tick and leave every newcomer unattempted. Outside a
+    /// tick (no deadline) this is a no-op; a failed clock at either end
+    /// keeps the expired deadline, so nothing runs blind.
     pub(crate) fn extend_tick_deadline_for_admissions(&mut self, now_ns: Option<u64>) {
-        let _ = now_ns;
         if self.tick_deadline_ns.is_some()
-            && let Some(start) = self.last_tick_start_ns
+            && let Some(now) = now_ns
         {
-            self.tick_deadline_ns =
-                Some(start.saturating_add(self.tick_quantum_ns.saturating_mul(2)));
+            self.tick_deadline_ns = Some(now.saturating_add(self.tick_quantum_ns));
         }
     }
 

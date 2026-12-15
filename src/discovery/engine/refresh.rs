@@ -1056,14 +1056,10 @@ impl Engine {
         }
         failed_refresh_pids.extend(deferred.iter().copied());
         if !deferred.is_empty() {
-            let pending = admitted.len() + deferred.len();
-            let noun = if pending == 1 { "process" } else { "processes" };
             skipped.push(Skipped {
                 subject: "live discovery tick".into(),
-                reason: format!(
-                    "{pending} new {noun} pending; tick admitted {} for deep scanning (tick limit {max_new_views})",
-                    admitted.len()
-                ),
+                reason: "new processes pending beyond the tick admission limit; deferred to the next tick"
+                    .into(),
             });
         }
         let newcomers_first = self

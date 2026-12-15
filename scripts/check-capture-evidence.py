@@ -296,6 +296,7 @@ METRICS_V3_FIELDS = {
     "pid_descendant_gaps_admitted",
     "member_stop_attached", "member_stop_unattached",
     "learned_staged_files", "learned_event_loss", "learned_cap_skipped",
+    "learned_proof_gaps",
 }
 PROFILE_V3_FIELDS = PROFILE_ONLY_V3_FIELDS | METRICS_V3_FIELDS
 ATTACH_BACKEND_KEYS = {"selection", "fallback", "scope_filter"}
@@ -1712,6 +1713,28 @@ LEARNED_NOTE_UNPINNED_REASON = (
     "no live pin remains for a learned note key; "
     "the note is listed without file details"
 )
+LEARNED_PROOF_PAST_RETENTION_REASON = (
+    "a provider file's tables extended past the proof's byte "
+    "retention, so its exports could not be established; "
+    "it was not learned"
+)
+LEARNED_PROOF_SCATTERED_REASON = (
+    "a provider file's section and dynamic-segment views "
+    "disagreed, so its exports could not be established; "
+    "it was not learned"
+)
+LEARNED_PROOF_WITNESS_REASON = (
+    "a provider file's exports witness faulted mid-walk, "
+    "so its exports could not be established; it was not learned"
+)
+LEARNED_PROOF_REFUSED_REASON = (
+    "a provider file refused examination, so its exports "
+    "could not be established; it was not learned"
+)
+LEARNED_PROOF_BUDGET_REASON = (
+    "a provider file exhausted the hash-work budget, "
+    "so its exports could not be established; it was not learned"
+)
 LEARNED_SKIP_REASONS = {
     LEARNED_FIRST_RUN_REASON,
     LEARNED_OVERFLOW_REASON,
@@ -1726,6 +1749,11 @@ LEARNED_SKIP_REASONS = {
     LEARNED_UNJOINED_REASON,
     LEARNED_NOTE_AMBIGUOUS_REASON,
     LEARNED_NOTE_UNPINNED_REASON,
+    LEARNED_PROOF_PAST_RETENTION_REASON,
+    LEARNED_PROOF_SCATTERED_REASON,
+    LEARNED_PROOF_WITNESS_REASON,
+    LEARNED_PROOF_REFUSED_REASON,
+    LEARNED_PROOF_BUDGET_REASON,
 }
 # Metrics short-lived scope (v0.7.2 disclosure): a metrics-lane
 # capture that lost short-lived processes files one fixed row under
@@ -2626,6 +2654,7 @@ _U64_CEILING_PATHS = (
     ('evidence', 'in_flight_at_end'),
     ('evidence', 'learned_cap_skipped'),
     ('evidence', 'learned_event_loss'),
+    ('evidence', 'learned_proof_gaps'),
     ('evidence', 'learned_staged_files'),
     ('evidence', 'malformed_records'),
     ('evidence', 'mechanism_id_overflow'),
@@ -3384,6 +3413,7 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     require(not missing, f"missing profile-v3 evidence: {sorted(missing)}")
     for field in (
         "learned_staged_files", "learned_event_loss", "learned_cap_skipped",
+        "learned_proof_gaps",
     ):
         uint(evidence[field], U64_MAX, field)
     selection = evidence["interface_selection"]
@@ -4576,7 +4606,7 @@ def exact_metrics_gap_counts(evidence, *, run=False):
                   "pid_descendant_gaps_admitted",
                   "member_stop_attached", "member_stop_unattached",
                   "learned_staged_files", "learned_event_loss",
-                  "learned_cap_skipped"):
+                  "learned_cap_skipped", "learned_proof_gaps"):
         uint(evidence[field], U64_MAX, field)
     require(
         evidence["pid_descendant_gaps_admitted"] <= evidence["pid_descendant_gaps"],
@@ -4585,7 +4615,7 @@ def exact_metrics_gap_counts(evidence, *, run=False):
     )
     if not run:
         for field in ("learned_staged_files", "learned_event_loss",
-                      "learned_cap_skipped"):
+                      "learned_cap_skipped", "learned_proof_gaps"):
             require(exact_equal(evidence[field], 0),
                     f"non-owned metrics learned count is nonzero: {field}")
     if evidence["pid_descendant_gaps"] != 0:
@@ -8208,6 +8238,7 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
         evidence.setdefault("learned_staged_files", 0)
         evidence.setdefault("learned_event_loss", 0)
         evidence.setdefault("learned_cap_skipped", 0)
+        evidence.setdefault("learned_proof_gaps", 0)
     elif schema in (METRICS_SCHEMA, HISTORICAL_METRICS_SCHEMA):
         if schema == METRICS_SCHEMA:
             # v0.7.2 metrics disclosure: current metrics documents
@@ -13137,6 +13168,7 @@ def self_test():
         lambda d: d["evidence"].update(learned_staged_files=1),
         lambda d: d["evidence"].update(learned_event_loss=1),
         lambda d: d["evidence"].update(learned_cap_skipped=1),
+        lambda d: d["evidence"].update(learned_proof_gaps=1),
         lambda d: d["evidence"].update(pid_descendant_gaps_admitted=3),
         lambda d: d["evidence"].update(pid_descendant_gaps_admitted=True),
         lambda d: d["evidence"].update(pid_descendant_gaps="2"),
@@ -13166,8 +13198,8 @@ def self_test():
     owned_learned = settled_metrics(2, [])
     owned_learned["evidence"].update(
         learned_staged_files=2, learned_event_loss=1,
-        learned_cap_skipped=0, child_still_running=False,
-        run_tree_handed_back=0)
+        learned_cap_skipped=0, learned_proof_gaps=1,
+        child_still_running=False, run_tree_handed_back=0)
     owned_learned = settle_fixture_verdict(owned_learned)
     owned_learned["evidence"]["completeness"] = "PARTIAL"
     exact_metrics_schema(owned_learned, run=True)

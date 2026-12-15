@@ -1631,7 +1631,9 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and type(evidence.get("learned_event_loss", 0)) is int
         and evidence.get("learned_event_loss", 0) == 0
         and type(evidence.get("learned_cap_skipped", 0)) is int
-        and evidence.get("learned_cap_skipped", 0) == 0)
+        and evidence.get("learned_cap_skipped", 0) == 0
+        and type(evidence.get("learned_proof_gaps", 0)) is int
+        and evidence.get("learned_proof_gaps", 0) == 0)
     # No R1 arm (v0.7.2 retire-window lane, audits F1/H1): a
     # proof-backed exit that leaves zero mappers files no coverage
     # retirement, so mt-system reads exact again. A capture that still

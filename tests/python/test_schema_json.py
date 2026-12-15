@@ -45,7 +45,7 @@ def evidence_schema():
 VERSION_TOLERANT_BASE_FIELDS = frozenset({"coverage_retired_slots"})
 VERSION_TOLERANT_SHARED_FIELDS = frozenset({
     "member_stop_attached", "member_stop_unattached",
-    "pid_descendant_gaps_admitted",
+    "pid_descendant_gaps_admitted", "learned_proof_gaps",
 })
 
 
@@ -1481,7 +1481,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         learned counts from policy-independent run-tree learning.
         """
         for field in ("learned_staged_files", "learned_event_loss",
-                      "learned_cap_skipped"):
+                      "learned_cap_skipped", "learned_proof_gaps"):
             with self.subTest(field=field):
                 doc = self.metrics_document()
                 doc["evidence"][field] = 1
@@ -1535,8 +1535,8 @@ class SchemaOracleAgreement(unittest.TestCase):
         owned_learned = settled(2, [])
         owned_learned["evidence"].update(
             learned_staged_files=2, learned_event_loss=1,
-            learned_cap_skipped=0, child_still_running=False,
-            run_tree_handed_back=0)
+            learned_cap_skipped=0, learned_proof_gaps=1,
+            child_still_running=False, run_tree_handed_back=0)
         owned_learned = CHECKER["settle_fixture_verdict"](owned_learned)
         owned_learned["evidence"]["completeness"] = "PARTIAL"
         CHECKER["exact_metrics_schema"](owned_learned, run=True)

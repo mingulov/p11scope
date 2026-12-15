@@ -197,7 +197,7 @@ def mt_report_template():
             "pid_descendant_gaps_admitted": 0,
             "member_stop_attached": 0, "member_stop_unattached": 0,
             "learned_staged_files": 0, "learned_event_loss": 0,
-            "learned_cap_skipped": 0,
+            "learned_cap_skipped": 0, "learned_proof_gaps": 0,
         },
     }
     mod = runpy.run_path(str(ORACLE))

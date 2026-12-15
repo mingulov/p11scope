@@ -94,6 +94,11 @@ PRODUCER_CONSTANTS = (
     "LEARNED_UNJOINED_REASON",
     "LEARNED_NOTE_AMBIGUOUS_REASON",
     "LEARNED_NOTE_UNPINNED_REASON",
+    "LEARNED_PROOF_PAST_RETENTION_REASON",
+    "LEARNED_PROOF_SCATTERED_REASON",
+    "LEARNED_PROOF_WITNESS_REASON",
+    "LEARNED_PROOF_REFUSED_REASON",
+    "LEARNED_PROOF_BUDGET_REASON",
     # Metrics short-lived scope (v0.7.2 disclosure): the one finite
     # reason a metrics-lane capture files when it loses short-lived
     # processes, under its own subject.
@@ -165,7 +170,7 @@ def producer_reasons():
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
     twenty-two discovery reasons; the run-tree scope renders one of its three
     reasons under its own subject, the learned-file scope renders one
-    of its thirteen reasons under its own subject, the metrics
+    of its eighteen reasons under its own subject, the metrics
     short-lived scope renders its one reason under its own subject,
     counting coverage renders its one reason, owned pause renders its
     two reasons, the member-stop scope renders its one reason, and
@@ -222,6 +227,11 @@ def producer_reasons():
         const["LEARNED_UNJOINED_REASON"],
         const["LEARNED_NOTE_AMBIGUOUS_REASON"],
         const["LEARNED_NOTE_UNPINNED_REASON"],
+        const["LEARNED_PROOF_PAST_RETENTION_REASON"],
+        const["LEARNED_PROOF_SCATTERED_REASON"],
+        const["LEARNED_PROOF_WITNESS_REASON"],
+        const["LEARNED_PROOF_REFUSED_REASON"],
+        const["LEARNED_PROOF_BUDGET_REASON"],
     }
     metrics = {const["METRICS_SHORT_LIVED_REASON"]}
     coverage = {const["COVERAGE_RETIRED_REASON"]}
@@ -240,7 +250,7 @@ def producer_reasons():
         len(entry) == 2
         and len(discovery) == 22
         and len(run_tree) == 3
-        and len(learned) == 13
+        and len(learned) == 18
         and len(metrics) == 1
         and len(coverage) == 1
         and len(pause) == 2

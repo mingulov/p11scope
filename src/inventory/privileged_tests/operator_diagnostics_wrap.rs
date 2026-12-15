@@ -100,6 +100,21 @@ fn schedule_args(schedule: &WrapSchedule) -> Result<Vec<String>> {
     ])
 }
 
+/// One native call window: previous call's return, this call's
+/// entry and return stamps in program order. Equal stamps are legal
+/// inside one CLOCK_MONOTONIC quantum on coarse-clock hosts; only a
+/// backwards step refuses.
+fn wrap_call_window_ok(previous: u64, before: u64, after: u64) -> bool {
+    previous <= before && before <= after
+}
+
+/// Consecutive read/call succession: the prior interval's post stamp
+/// does not postdate the next interval's pre stamp. Touching
+/// (`previous_post == next_pre`) is neither overlap nor reverse.
+fn sequential_read_ok(previous_post: u64, next_pre: u64) -> bool {
+    previous_post <= next_pre
+}
+
 struct WrapWorkload {
     process: LedgerProcess,
     control: std::fs::File,
@@ -1399,7 +1414,7 @@ fn check_shared_pair_dispositions(
                 .get(&absolute)
                 .context("pair lacks an issued shared unit")?;
             ensure!(
-                last_post < *pre,
+                sequential_read_ok(last_post, *pre),
                 "shared original reads overlap or reverse on pair {index}"
             );
             last_post = *post;
@@ -1408,7 +1423,7 @@ fn check_shared_pair_dispositions(
         let (proof, baseline_pre, baseline_post) =
             proofs[index].context("pair lacks its B proof")?;
         ensure!(
-            last_post < fence.0
+            sequential_read_ok(last_post, fence.0)
                 && fence.1 < proof.0
                 && baseline_pre == Some(fence.0)
                 && baseline_post == Some(fence.1),
@@ -1640,7 +1655,7 @@ fn check_native_schedule(workload: &WrapWorkload, schedule: &[(&str, u64)]) -> R
                 );
                 let before = call["before_call_ns"].as_u64().context("native entry")?;
                 let after = call["after_return_ns"].as_u64().context("native return")?;
-                ensure!(previous <= before && before < after && call["return_status"] == 0);
+                ensure!(wrap_call_window_ok(previous, before, after) && call["return_status"] == 0);
                 previous = after;
             }
             let ack: Vec<_> = acknowledgements
@@ -2018,7 +2033,8 @@ fn check_retained_shared_suffix(
             let pre = row["pre"].as_u64().context("shared PRE")?;
             let post = row["post"].as_u64().context("shared POST")?;
             ensure!(
-                pre <= post && previous_post.is_none_or(|previous| previous < pre),
+                pre <= post
+                    && previous_post.is_none_or(|previous| sequential_read_ok(previous, pre)),
                 "retained shared read intervals overlap/reverse"
             );
             previous_post = Some(post);
@@ -2053,9 +2069,9 @@ fn check_retained_shared_suffix(
             .collect();
         ensure!(
             fences.len() == 1
-                && fences[0]["pre"]
-                    .as_u64()
-                    .is_some_and(|pre| previous_post.is_some_and(|post| post < pre)),
+                && fences[0]["pre"].as_u64().is_some_and(
+                    |pre| previous_post.is_some_and(|post| sequential_read_ok(post, pre))
+                ),
             "shared suffix must precede its own unique terminal fence"
         );
     }
@@ -5118,7 +5134,7 @@ fn check_startup_probe_records(
             );
             if index + 1 < calls.len() {
                 ensure!(
-                    post < calls[index + 1].0,
+                    sequential_read_ok(post, calls[index + 1].0),
                     "next issued round must follow actual prior read"
                 );
             }
@@ -8638,4 +8654,18 @@ fn operator_diagnostics_wrap_twin_system_scope_round_trip() -> Result<()> {
     ensure!(system.inspect_scope() == InspectScope::System);
     ensure!(system.diagnostics_pid_filter().is_none());
     Ok(())
+}
+
+#[test]
+fn wrap_stamps_tolerate_equality() {
+    // One CLOCK_MONOTONIC quantum can cover a whole call and can
+    // separate two consecutive reads by nothing: equality is legal
+    // in both shapes; backwards refuses in each clause.
+    assert!(wrap_call_window_ok(100, 100, 100));
+    assert!(wrap_call_window_ok(99, 100, 101));
+    assert!(!wrap_call_window_ok(101, 100, 101));
+    assert!(!wrap_call_window_ok(100, 101, 100));
+    assert!(sequential_read_ok(100, 100));
+    assert!(sequential_read_ok(100, 101));
+    assert!(!sequential_read_ok(101, 100));
 }

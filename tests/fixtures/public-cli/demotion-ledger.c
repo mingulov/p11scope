@@ -266,6 +266,10 @@ static int invoke(Initialize fn,unsigned count,unsigned alias,int error_last,con
             (void)row("{\"kind\":\"call\",\"sequence\":%" PRIu64 ",\"caller_identity\":1,\"target_identity\":1,\"function\":\"C_Initialize\"," PHASE_FIELD "\"alias\":%u,\"before_call_ns\":%" PRIu64 ",\"after_return_ns\":null,\"entered\":true,\"completed\":false,\"return_status\":null}",calls,PHASE_VALUE alias,before);
             return -1;
         }
+        /* Deterministic coarse-clock injection for tests only: force
+         * the equal-stamp case a fine clock cannot reach. Never set
+         * in live cells. */
+        if(getenv("P11SCOPE_EQUAL_STAMPS")&&getenv("P11SCOPE_EQUAL_STAMPS")[0]=='1')after=before;
         calls++;
         if(row("{\"kind\":\"call\",\"sequence\":%" PRIu64 ",\"caller_identity\":1,\"target_identity\":1,\"function\":\"C_Initialize\"," PHASE_FIELD "\"alias\":%u,\"before_call_ns\":%" PRIu64 ",\"after_return_ns\":%" PRIu64 ",\"entered\":true,\"completed\":true,\"return_status\":%lu}",calls,PHASE_VALUE alias,before,after,rv))return -1;
         /* Equal stamps are legal: the call returns inside one

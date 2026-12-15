@@ -190,7 +190,14 @@ impl LedgerProcess {
             // A workload that already exited will never print the ack:
             // fail fast with its status and stderr instead of burning
             // the whole budget and reporting a bare timeout.
-            if let Some(status) = self.child.borrow_mut().try_wait()? {
+            let exited = self.child.borrow_mut().try_wait()?;
+            if let Some(status) = exited {
+                // The ack can land between the has() poll above and
+                // this try_wait (print, then immediate exit): re-read
+                // before failing a test that already printed it.
+                if self.has(prefix) {
+                    return Ok(());
+                }
                 anyhow::bail!(
                     "ledger {} exited with {status} before printing {prefix:?}; \
                      stdout excerpt: {:?}; stderr tail: {:?}",
@@ -702,18 +709,18 @@ fn privileged_native_lane_pid_lp64() -> Result<()> {
     let began = probe.activation_began_ns.context("no activation")?;
     let coverage_ns = probe.exec_coverage_ns.context("no exec coverage stamp")?;
     ensure!(
-        coverage_ns > began,
+        stamp_not_after(began, coverage_ns),
         "exec coverage {coverage_ns} not after activation began {began}"
     );
     ensure!(probe.reads.len() >= 4, "{:?}", probe.reads);
     for read in &probe.reads {
         ensure!(
-            read.before_ns < read.rows_read_ns
+            stamp_not_after(read.before_ns, read.rows_read_ns)
                 && read.rows_read_ns <= read.after_ns
-                && read.health_read_ns < read.rows_read_ns
+                && stamp_not_after(read.health_read_ns, read.rows_read_ns)
                 && read
                     .max_recorded_ns
-                    .is_none_or(|recorded| recorded < read.rows_read_ns),
+                    .is_none_or(|recorded| stamp_not_after(recorded, read.rows_read_ns)),
             "rows_read_ns is not stamped after the sweep: {read:?}"
         );
     }
@@ -1257,6 +1264,16 @@ fn demotion_prebuilt_refuses_relative_missing_symlink_and_nonregular_inputs() ->
 
 impl DemotionWorkload {
     fn spawn() -> Result<Self> {
+        Self::spawn_inner(false)
+    }
+
+    /// Deterministic equal-stamp run: the fixture forces
+    /// after == before at every call under `P11SCOPE_EQUAL_STAMPS=1`.
+    fn spawn_equal_stamps() -> Result<Self> {
+        Self::spawn_inner(true)
+    }
+
+    fn spawn_inner(equal_stamps: bool) -> Result<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let dir = tempfile::tempdir()?;
         if let Some(prebuilt) = std::env::var_os("P11SCOPE_DEMOTION_PREBUILT_DIR") {
@@ -1301,7 +1318,11 @@ impl DemotionWorkload {
             "creating the owned control FIFO failed"
         );
         let out = dir.path().join("workload.out");
-        let child = Command::new(dir.path().join("workload"))
+        let mut workload_command = Command::new(dir.path().join("workload"));
+        if equal_stamps {
+            workload_command.env("P11SCOPE_EQUAL_STAMPS", "1");
+        }
+        let child = workload_command
             .args([
                 dir.path().join("provider-A.so"),
                 dir.path().join("provider-B.so"),
@@ -1461,6 +1482,61 @@ fn demotion_ledger_tolerates_equal_call_timestamps() {
     assert!(check_demotion_ledger(&ledger(1_000, 1_001)).is_ok());
     // A backwards pair is impossible for a monotonic clock and refuses.
     assert!(check_demotion_ledger(&ledger(1_001, 1_000)).is_err());
+}
+
+/// True when `earlier` does not postdate `later`. Sequential
+/// CLOCK_MONOTONIC stamps sampled in program order can land inside
+/// one clock quantum on a coarse-clock host, so equal stamps are
+/// legal and only a backwards pair refuses.
+fn stamp_not_after(earlier: u64, later: u64) -> bool {
+    earlier <= later
+}
+
+/// Sequential stamps sampled in program order can land inside one
+/// CLOCK_MONOTONIC quantum on a coarse-clock host, so equality is
+/// legal; only a backwards pair refuses.
+#[test]
+fn sequential_stamps_tolerate_equality() {
+    assert!(stamp_not_after(100, 100));
+    assert!(stamp_not_after(100, 101));
+    assert!(!stamp_not_after(101, 100));
+}
+
+/// The demotion fixture under deterministic equal-stamp injection
+/// (`P11SCOPE_EQUAL_STAMPS=1` forces after == before at every call):
+/// the whole phased ledger records and validates on a fine-clock
+/// host too, which the natural clock cannot reach deterministically.
+#[test]
+fn demotion_fixture_tolerates_equal_call_timestamps() -> Result<()> {
+    let workload = DemotionWorkload::spawn_equal_stamps()?;
+    for (command, ack) in [
+        ("ready", "a-done"),
+        ("load-b", "b-ready"),
+        ("shared", "shared-done"),
+        ("unload-a", "a-unmapped"),
+        ("fence", "fence-done"),
+        ("proof", "final-calls"),
+        ("stop", "done"),
+    ] {
+        workload.command(command, ack)?;
+    }
+    ensure!(
+        workload.process.child.borrow_mut().wait()?.success(),
+        "equal-stamp workload exit failed"
+    );
+    let ledger = workload.calls()?;
+    ensure!(
+        ledger
+            .iter()
+            .filter(|row| row["kind"] == "call")
+            .all(|row| {
+                row["before_call_ns"].as_u64() == row["after_return_ns"].as_u64()
+                    && row["before_call_ns"].as_u64().is_some()
+            }),
+        "injection did not produce equal call stamps"
+    );
+    check_demotion_ledger(&ledger)?;
+    Ok(())
 }
 
 #[test]
@@ -1819,7 +1895,7 @@ fn privileged_native_lane_pid_provider_retirement_diagnostics_lp64() -> Result<(
                 .as_u64()
                 .is_some_and(|pre| fence_read["post"]
                     .as_u64()
-                    .is_some_and(|post| pre > 0 && post > pre)),
+                    .is_some_and(|post| pre > 0 && stamp_not_after(pre, post))),
         "the selected fence read lacks its actual origin/bracket: {fence_read}"
     );
     ensure!(
@@ -8008,7 +8084,7 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     let t_enter = ledger_stamp(&process_a.out, "HELD ")?;
     let t_exit = ledger_stamp(&process_a.out, "RETURNED ")?;
     ensure!(
-        t_enter < q1_end_ns && q1_end_ns < t_exit,
+        stamp_not_after(t_enter, q1_end_ns) && stamp_not_after(q1_end_ns, t_exit),
         "the hold genuinely spans q1: enter {t_enter} q1-end {q1_end_ns} exit {t_exit}"
     );
     let (a_by_fn, a_total, a_bad) = ledger_calls(&process_a.out)?;
@@ -10131,7 +10207,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     let h_enter = ledger_stamp(&process_h.out, "HELD ")?;
     let h_exit = ledger_stamp(&process_h.out, "RETURNED ")?;
     ensure!(
-        h_enter < q1_end_ns && q1_end_ns < h_exit,
+        stamp_not_after(h_enter, q1_end_ns) && stamp_not_after(q1_end_ns, h_exit),
         "H's hold genuinely spans q1"
     );
     let (h_by_fn, h_total, h_bad) = ledger_calls(&process_h.out)?;
@@ -10462,7 +10538,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     let s_enter = ledger_stamp(&process_s.out, "HELD ")?;
     let s_exit = ledger_stamp(&process_s.out, "RETURNED ")?;
     ensure!(
-        s_enter < attach_ns && attach_ns < s_exit,
+        stamp_not_after(s_enter, attach_ns) && stamp_not_after(attach_ns, s_exit),
         "S's entries predate attach and its return postdates it: {s_enter} {attach_ns} {s_exit}"
     );
     let (_, s_total, s_bad) = ledger_calls(&process_s.out)?;

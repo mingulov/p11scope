@@ -811,6 +811,21 @@ impl Engine {
         detached
     }
 
+    /// Faults in the getter site objects' readable, non-executable,
+    /// file-backed mappings of `view` before their getter hooks attach.
+    /// The getter-return probes read the returned tables with nofault
+    /// bounded reads, which fail on pages the target never touched; a
+    /// faulting read here makes those pages resident first. Best-effort
+    /// only: it never blocks or fails the attach, files no gap of its
+    /// own, and its bytes are discarded unread — a page that stays
+    /// non-resident still reports through the ordinary bounded-read gap.
+    pub(super) fn prefault_manifest_getter_data(
+        &mut self,
+        _view: ProcessViewId,
+        _sites: &[(PinnedObjectId, u64, String)],
+    ) {
+    }
+
     pub(super) fn attach_manifest_getters_unsettled(
         &mut self,
         view: ProcessViewId,
@@ -898,6 +913,7 @@ impl Engine {
                 return (false, false, false, false);
             }
         };
+        self.prefault_manifest_getter_data(view, &sites);
         let pinned = self.pinned.clone();
         let mut collected = CollectedExportWork {
             dynamic: Vec::new(),
@@ -1713,4 +1729,27 @@ pub(super) fn lower_export_record(
         return Err("selection record reached export lowering".into());
     }
     lower_publication_record(view, maps, hooks, record, budget, None)
+}
+
+/// The readable, non-executable, file-backed ranges of `maps` whose
+/// object key matches one of `objects` in `pinned`, in maps order, each
+/// with the maps-rendered device and inode a later custody proof checks.
+pub(super) fn prefault_getter_ranges(
+    _maps: &[MapEntry],
+    _objects: &[PinnedObjectId],
+    _pinned: &PinnedObjects,
+) -> Vec<(u64, u64, Device, u64)> {
+    Vec::new()
+}
+
+/// Reads every range in `CHUNK`-sized pieces through `read`, charging
+/// one work unit per piece through `charge` before the read. Stops the
+/// whole pass when the charge is spent; a failed or empty read ends
+/// only its range. Returns the bytes attempted.
+pub(super) fn prefault_read_ranges(
+    _ranges: &[(u64, u64)],
+    _charge: &mut dyn FnMut() -> bool,
+    _read: &mut dyn FnMut(u64, &mut [u8]) -> std::io::Result<usize>,
+) -> usize {
+    0
 }

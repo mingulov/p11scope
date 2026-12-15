@@ -24211,6 +24211,7 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
         exports: vec![("C_GetFunctionList".to_string(), 0x100)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let stored_ns = crate::attach::monotonic_ns().expect("monotonic clock reads");

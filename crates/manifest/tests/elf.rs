@@ -1,9 +1,10 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use object::elf;
+use object::{Object as _, ObjectSection as _, ObjectSegment as _};
 use p11scope_manifest::elf::{
     ElfAbi, ElfSnapshot, entry_file_offset, exports_matching, needed_libraries, read_export_facts,
-    read_export_facts_bounded, symbol_file_offset,
+    read_export_facts_bounded, read_raw_scan_facts_bounded, symbol_file_offset,
 };
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
@@ -2512,4 +2513,286 @@ fn function_starts_exclude_data_segment_function_symbols() {
         "a data-segment STT_FUNC (and its FDE) proves no function start: {data_off:#x} in {:?}",
         inspected.function_starts
     );
+}
+
+/// Minimal ELF64 whose layout mimics one linker shape: `rx_rodata`
+/// merges `.rodata` into the executable LOAD (the default aarch64
+/// link), otherwise `.rodata` sits in its own read-only LOAD (the
+/// x86-64 separate-code link). A NOTE header rides in the
+/// rodata-carrying LOAD so stripped files keep loader truth about
+/// data in RX. `with_sections` keeps or drops the section table.
+fn rx_shape_elf(rx_rodata: bool, with_sections: bool) -> Vec<u8> {
+    let loads: &[(u32, &str)] = if rx_rodata {
+        &[(elf::PF_R | elf::PF_X, "rx")]
+    } else {
+        &[(elf::PF_R | elf::PF_X, "rx"), (elf::PF_R, "r")]
+    };
+    let phnum = loads.len() + 1; // plus the NOTE header
+    let phoff = 64usize;
+    let text_off = phoff + phnum * 56;
+    let rodata_off = text_off + 16;
+    let note_off = rodata_off + 16;
+    let shstr: &[u8] = b"\0.text\0.rodata\0.shstrtab\0";
+    let shstr_off = note_off + 16;
+    let shoff = (shstr_off + shstr.len()).next_multiple_of(8);
+    let shnum = if with_sections { 4 } else { 0 };
+    let len = shoff + shnum * 64;
+    let mut bytes = vec![0u8; len];
+    // ELF header.
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+    bytes[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    bytes[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[0x20..0x28].copy_from_slice(&(phoff as u64).to_le_bytes());
+    bytes[0x28..0x30]
+        .copy_from_slice(&(if with_sections { shoff as u64 } else { 0 }).to_le_bytes());
+    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&(phnum as u16).to_le_bytes());
+    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+    bytes[60..62].copy_from_slice(&(shnum as u16).to_le_bytes());
+    bytes[62..64].copy_from_slice(&(if with_sections { 3u16 } else { 0 }).to_le_bytes());
+    // Program headers: LOADs first, then NOTE.
+    let mut ph = phoff;
+    let mut put_ph = |kind: u32, flags: u32, offset: usize, filesz: usize| {
+        bytes[ph..ph + 4].copy_from_slice(&kind.to_le_bytes());
+        bytes[ph + 4..ph + 8].copy_from_slice(&flags.to_le_bytes());
+        bytes[ph + 8..ph + 16].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 16..ph + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 24..ph + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 32..ph + 40].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 40..ph + 48].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 48..ph + 56].copy_from_slice(&1u64.to_le_bytes());
+        ph += 56;
+    };
+    if rx_rodata {
+        put_ph(elf::PT_LOAD, loads[0].0, 0, note_off + 16);
+    } else {
+        put_ph(elf::PT_LOAD, loads[0].0, 0, rodata_off);
+        put_ph(elf::PT_LOAD, loads[1].0, rodata_off, 32);
+    }
+    put_ph(elf::PT_NOTE, elf::PF_R, note_off, 16);
+    // Section contents.
+    bytes[text_off..text_off + 16].copy_from_slice(&[0x90; 16]);
+    bytes[rodata_off..rodata_off + 16].copy_from_slice(b"const-table-byte");
+    bytes[note_off..note_off + 4].copy_from_slice(&4u32.to_le_bytes());
+    bytes[shstr_off..shstr_off + shstr.len()].copy_from_slice(shstr);
+    // Section headers: null, .text, .rodata, .shstrtab.
+    if with_sections {
+        let mut sh = shoff;
+        let mut put_sh = |name: u32, kind: u32, flags: u64, offset: usize, size: usize| {
+            bytes[sh..sh + 4].copy_from_slice(&name.to_le_bytes());
+            bytes[sh + 4..sh + 8].copy_from_slice(&kind.to_le_bytes());
+            bytes[sh + 8..sh + 16].copy_from_slice(&flags.to_le_bytes());
+            bytes[sh + 16..sh + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+            bytes[sh + 24..sh + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+            bytes[sh + 32..sh + 40].copy_from_slice(&(size as u64).to_le_bytes());
+            sh += 64;
+        };
+        put_sh(0, 0, 0, 0, 0);
+        put_sh(
+            1,
+            elf::SHT_PROGBITS,
+            (elf::SHF_ALLOC | elf::SHF_EXECINSTR) as u64,
+            text_off,
+            16,
+        );
+        put_sh(7, elf::SHT_PROGBITS, elf::SHF_ALLOC as u64, rodata_off, 16);
+        put_sh(15, elf::SHT_STRTAB, 0, shstr_off, shstr.len());
+    }
+    bytes
+}
+
+/// `.rodata` ending exactly where the executable LOAD begins:
+/// touching half-open ranges share no byte, so this shape must not
+/// report unscanned data (it pins the touch-at-start boundary the
+/// way the separate-code shape pins touch-at-end).
+fn rodata_touching_rx_elf() -> Vec<u8> {
+    let phoff = 64usize;
+    let rodata_off = phoff + 2 * 56;
+    let text_off = rodata_off + 16;
+    let shstr: &[u8] = b"\0.text\0.rodata\0.shstrtab\0";
+    let shstr_off = text_off + 16;
+    let shoff = (shstr_off + shstr.len()).next_multiple_of(8);
+    let mut bytes = vec![0u8; shoff + 4 * 64];
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+    bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[0x20..0x28].copy_from_slice(&(phoff as u64).to_le_bytes());
+    bytes[0x28..0x30].copy_from_slice(&(shoff as u64).to_le_bytes());
+    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&2u16.to_le_bytes());
+    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+    bytes[60..62].copy_from_slice(&4u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&3u16.to_le_bytes());
+    let mut ph = phoff;
+    let mut put_ph = |kind: u32, flags: u32, offset: usize, filesz: usize| {
+        bytes[ph..ph + 4].copy_from_slice(&kind.to_le_bytes());
+        bytes[ph + 4..ph + 8].copy_from_slice(&flags.to_le_bytes());
+        bytes[ph + 8..ph + 16].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 16..ph + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 24..ph + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 32..ph + 40].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 40..ph + 48].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 48..ph + 56].copy_from_slice(&1u64.to_le_bytes());
+        ph += 56;
+    };
+    put_ph(elf::PT_LOAD, elf::PF_R, 0, text_off);
+    put_ph(elf::PT_LOAD, elf::PF_R | elf::PF_X, text_off, 16);
+    bytes[rodata_off..rodata_off + 16].copy_from_slice(b"const-table-byte");
+    bytes[text_off..text_off + 16].copy_from_slice(&[0x90; 16]);
+    bytes[shstr_off..shstr_off + shstr.len()].copy_from_slice(shstr);
+    let mut sh = shoff;
+    let mut put_sh = |name: u32, kind: u32, flags: u64, offset: usize, size: usize| {
+        bytes[sh..sh + 4].copy_from_slice(&name.to_le_bytes());
+        bytes[sh + 4..sh + 8].copy_from_slice(&kind.to_le_bytes());
+        bytes[sh + 8..sh + 16].copy_from_slice(&flags.to_le_bytes());
+        bytes[sh + 16..sh + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[sh + 24..sh + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[sh + 32..sh + 40].copy_from_slice(&(size as u64).to_le_bytes());
+        sh += 64;
+    };
+    put_sh(0, 0, 0, 0, 0);
+    put_sh(
+        1,
+        elf::SHT_PROGBITS,
+        (elf::SHF_ALLOC | elf::SHF_EXECINSTR) as u64,
+        text_off,
+        16,
+    );
+    put_sh(7, elf::SHT_PROGBITS, elf::SHF_ALLOC as u64, rodata_off, 16);
+    put_sh(15, elf::SHT_STRTAB, 0, shstr_off, shstr.len());
+    bytes
+}
+
+fn rx_shape_holds_data(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    assert_eq!(facts.abi, ElfAbi::Lp64);
+    assert!(facts.exports.is_empty());
+    facts.executable_segment_holds_data
+}
+
+#[test]
+fn executable_segment_holding_rodata_is_detected() {
+    let d = tmp("elf-rx-data-shapes");
+    // ARM link shape: `.rodata` merged into the executable LOAD.
+    assert!(
+        rx_shape_holds_data(&d, "arm-shape.so", &rx_shape_elf(true, true)),
+        "a .rodata section inside RX file bytes must report unscanned data"
+    );
+    // x86-64 separate-code shape: `.rodata` in its own read-only LOAD.
+    assert!(
+        !rx_shape_holds_data(&d, "x86-shape.so", &rx_shape_elf(false, true)),
+        "pure-code RX must not report unscanned data"
+    );
+    // Stripped ARM shape: no sections, but the NOTE header inside the
+    // executable LOAD proves data there from loader truth.
+    assert!(
+        rx_shape_holds_data(&d, "arm-stripped.so", &rx_shape_elf(true, false)),
+        "a NOTE header inside RX file bytes must report unscanned data"
+    );
+    // Stripped x86 shape: NOTE rides the read-only LOAD instead.
+    assert!(
+        !rx_shape_holds_data(&d, "x86-stripped.so", &rx_shape_elf(false, false)),
+        "no data header inside RX file bytes must not report unscanned data"
+    );
+    // Touch-at-start shape: `.rodata` ends exactly where the
+    // executable LOAD begins — touching is not overlapping.
+    assert!(
+        !rx_shape_holds_data(&d, "touching.so", &rodata_touching_rx_elf()),
+        "a .rodata section merely touching RX must not report unscanned data"
+    );
+    // Header-only file (the scan-fixture shape): no segments at all.
+    let mut header = vec![0u8; 64];
+    header[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+    header[16..18].copy_from_slice(&3u16.to_le_bytes());
+    header[18..20].copy_from_slice(&62u16.to_le_bytes());
+    header[20..24].copy_from_slice(&1u32.to_le_bytes());
+    header[52..54].copy_from_slice(&64u16.to_le_bytes());
+    header[54..56].copy_from_slice(&56u16.to_le_bytes());
+    header[58..60].copy_from_slice(&64u16.to_le_bytes());
+    assert!(
+        !rx_shape_holds_data(&d, "header-only.so", &header),
+        "a file with no program headers holds no RX data"
+    );
+}
+
+#[test]
+fn executable_segment_detector_agrees_with_a_toolchain_layout() {
+    let d = tmp("elf-rx-data-toolchain");
+    let so = cc_so(
+        &d,
+        "const-table",
+        "const unsigned long const_table[4] = { 2, 40, 1, 3 };\n\\
+         unsigned long read_table(void) { return const_table[1]; }\n",
+    );
+    let bytes = std::fs::read(&so).unwrap();
+    let object = object::File::parse(&*bytes).unwrap();
+    // The LOAD covering `.rodata`, from the toolchain's own tables.
+    let rodata = object
+        .sections()
+        .find(|section| section.name() == Ok(".rodata"))
+        .map(|section| section.file_range().unwrap());
+    let (load_flags, rodata_in_rx) = match rodata {
+        Some((start, len)) => {
+            let mut found = None;
+            for segment in object.segments() {
+                let (offset, size) = segment.file_range();
+                if offset <= start && start + len <= offset + size {
+                    found = Some(segment.permissions().executable());
+                    break;
+                }
+            }
+            (found, found == Some(true))
+        }
+        None => (None, false),
+    };
+    assert!(
+        load_flags.is_some() || rodata.is_none(),
+        "the toolchain .rodata must sit in a LOAD when present"
+    );
+    let path = d.join("layout.so");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = p11scope_manifest::identity::open_object(&path).unwrap();
+    let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    assert_eq!(
+        facts.executable_segment_holds_data, rodata_in_rx,
+        "the detector must agree with the toolchain layout (rodata {rodata:?} in RX: {rodata_in_rx})"
+    );
+    // Forcing the rodata LOAD executable must report RX data on any host.
+    if let Some((start, len)) = rodata {
+        let mut patched = bytes.clone();
+        let e_phoff = le_u64(&patched, 0x20) as usize;
+        let e_phentsize = le_u16(&patched, 0x36) as usize;
+        let e_phnum = le_u16(&patched, 0x38) as usize;
+        let mut forced = false;
+        for index in 0..e_phnum {
+            let base = e_phoff + index * e_phentsize;
+            let p_type = u32::from_le_bytes(patched[base..base + 4].try_into().unwrap());
+            if p_type != elf::PT_LOAD {
+                continue;
+            }
+            let p_offset = le_u64(&patched, base + 8);
+            let p_filesz = le_u64(&patched, base + 32);
+            if p_offset <= start && start + len <= p_offset + p_filesz {
+                let flags = u32::from_le_bytes(patched[base + 4..base + 8].try_into().unwrap());
+                patched[base + 4..base + 8].copy_from_slice(&(flags | elf::PF_X).to_le_bytes());
+                forced = true;
+            }
+        }
+        assert!(forced, "a LOAD must cover .rodata");
+        let forced_path = d.join("layout-rx.so");
+        std::fs::write(&forced_path, &patched).unwrap();
+        let forced_file = p11scope_manifest::identity::open_object(&forced_path).unwrap();
+        let forced_facts = read_raw_scan_facts_bounded(&forced_file, &[], u64::MAX).unwrap();
+        assert!(
+            forced_facts.executable_segment_holds_data,
+            "an RX-forced .rodata LOAD must report unscanned data"
+        );
+    }
 }

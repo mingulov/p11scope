@@ -60,77 +60,85 @@ pub(super) fn read_raw_scan_facts_budgeted(
     wanted: &[&str],
     budget: &mut CaptureWorkBudget,
 ) -> Result<ElfExportFacts, String> {
-    let (abi, exports, excluded_anchor_ranges, work_rest, getter_present, witness_fault) =
-        if budget.retained_mapped_identity(file).is_some() {
-            let snapshot = read_elf_snapshot(file, budget)?;
-            // The snapshot read charged the bytes incrementally; spend
-            // the table entries before the parse and the remainder after.
-            let pre_entries = snapshot.table_bounds().table_entries();
-            if pre_entries > 0 {
-                budget.spend(pre_entries).map_err(str::to_string)?;
-            }
-            let facts = snapshot.raw_scan_facts(wanted)?;
-            (
-                facts.abi,
-                facts.exports,
-                facts.excluded_anchor_ranges,
-                facts.work_units.saturating_sub(pre_entries),
-                facts.getter_present,
-                facts.witness_fault,
-            )
-        } else {
-            // Both policies bound the tables before the parse and debit
-            // the remainder after; no whole-file gate is introduced for
-            // sparse objects.
-            if matches!(budget.policy(), DiscoveryPolicy::Inventory(_))
-                && !budget.pass_owner_ref().has_active_scan()
-            {
-                return Err("read failed: inventory discovery requires an active scan".into());
-            }
-            // The header probe refuses over-cap header tables with the named
-            // gap before any mapping, charging only the probe bytes it read.
-            // Spans are only sized there; they refuse here, against the whole
-            // production window the walk would be charged to — never a fixed
-            // per-span cap, and never the remaining bytes (a refusal cached
-            // under a drained window would skip a real file later). The
-            // refusal charges only the probe and caches per object, so a
-            // later object in the same pass still scans.
-            let (gated, probe_bytes) = p11scope_manifest::elf::read_table_bounds(file);
-            let bounds = match gated {
-                Ok(bounds) => bounds,
-                Err(reason) => {
-                    budget.record_io(usize::try_from(probe_bytes).unwrap_or(usize::MAX));
-                    return Err(reason);
-                }
-            };
-            let window_bytes = match budget.policy() {
-                DiscoveryPolicy::Inventory(_) => INVENTORY_WINDOW_IO_BYTES,
-                DiscoveryPolicy::DetailedLegacy => DETAILED_CAPTURE_IO_BYTES,
-            };
-            if let Some(reason) = bounds.span_refusal(window_bytes) {
+    let (
+        abi,
+        exports,
+        excluded_anchor_ranges,
+        work_rest,
+        getter_present,
+        witness_fault,
+        executable_segment_holds_data,
+    ) = if budget.retained_mapped_identity(file).is_some() {
+        let snapshot = read_elf_snapshot(file, budget)?;
+        // The snapshot read charged the bytes incrementally; spend
+        // the table entries before the parse and the remainder after.
+        let pre_entries = snapshot.table_bounds().table_entries();
+        if pre_entries > 0 {
+            budget.spend(pre_entries).map_err(str::to_string)?;
+        }
+        let facts = snapshot.raw_scan_facts(wanted)?;
+        (
+            facts.abi,
+            facts.exports,
+            facts.excluded_anchor_ranges,
+            facts.work_units.saturating_sub(pre_entries),
+            facts.getter_present,
+            facts.witness_fault,
+            facts.executable_segment_holds_data,
+        )
+    } else {
+        // Both policies bound the tables before the parse and debit
+        // the remainder after; no whole-file gate is introduced for
+        // sparse objects.
+        if matches!(budget.policy(), DiscoveryPolicy::Inventory(_))
+            && !budget.pass_owner_ref().has_active_scan()
+        {
+            return Err("read failed: inventory discovery requires an active scan".into());
+        }
+        // The header probe refuses over-cap header tables with the named
+        // gap before any mapping, charging only the probe bytes it read.
+        // Spans are only sized there; they refuse here, against the whole
+        // production window the walk would be charged to — never a fixed
+        // per-span cap, and never the remaining bytes (a refusal cached
+        // under a drained window would skip a real file later). The
+        // refusal charges only the probe and caches per object, so a
+        // later object in the same pass still scans.
+        let (gated, probe_bytes) = p11scope_manifest::elf::read_table_bounds(file);
+        let bounds = match gated {
+            Ok(bounds) => bounds,
+            Err(reason) => {
                 budget.record_io(usize::try_from(probe_bytes).unwrap_or(usize::MAX));
                 return Err(reason);
             }
-            let pre_bytes = bounds.table_bytes();
-            if pre_bytes > 0 {
-                debit_window_io(budget, pre_bytes)?;
-            }
-            let pre_entries = bounds.table_entries();
-            if pre_entries > 0 {
-                budget.spend(pre_entries).map_err(str::to_string)?;
-            }
-            let facts =
-                p11scope_manifest::elf::read_raw_scan_facts_bounded(file, wanted, u64::MAX)?;
-            debit_window_io(budget, facts.structural_bytes.saturating_sub(pre_bytes))?;
-            (
-                facts.abi,
-                facts.exports,
-                facts.excluded_anchor_ranges,
-                facts.work_units.saturating_sub(pre_entries),
-                facts.getter_present,
-                facts.witness_fault,
-            )
         };
+        let window_bytes = match budget.policy() {
+            DiscoveryPolicy::Inventory(_) => INVENTORY_WINDOW_IO_BYTES,
+            DiscoveryPolicy::DetailedLegacy => DETAILED_CAPTURE_IO_BYTES,
+        };
+        if let Some(reason) = bounds.span_refusal(window_bytes) {
+            budget.record_io(usize::try_from(probe_bytes).unwrap_or(usize::MAX));
+            return Err(reason);
+        }
+        let pre_bytes = bounds.table_bytes();
+        if pre_bytes > 0 {
+            debit_window_io(budget, pre_bytes)?;
+        }
+        let pre_entries = bounds.table_entries();
+        if pre_entries > 0 {
+            budget.spend(pre_entries).map_err(str::to_string)?;
+        }
+        let facts = p11scope_manifest::elf::read_raw_scan_facts_bounded(file, wanted, u64::MAX)?;
+        debit_window_io(budget, facts.structural_bytes.saturating_sub(pre_bytes))?;
+        (
+            facts.abi,
+            facts.exports,
+            facts.excluded_anchor_ranges,
+            facts.work_units.saturating_sub(pre_entries),
+            facts.getter_present,
+            facts.witness_fault,
+            facts.executable_segment_holds_data,
+        )
+    };
     budget.spend(work_rest).map_err(str::to_string)?;
     if let Some(reason) = budget.check_deadline_now() {
         return Err(reason.into());
@@ -140,6 +148,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         exports,
         getter_present,
         witness_fault,
+        executable_segment_holds_data,
         excluded_anchor_ranges,
     })
 }
@@ -519,6 +528,10 @@ pub(crate) struct ElfExportFacts {
     /// Sticky: the exports walk skipped a symbol, so `exports` may be
     /// incomplete (see `RawScanElfFacts`).
     pub(crate) witness_fault: bool,
+    /// An executable LOAD segment holds file-backed data the sweep
+    /// never examines (see `RawScanElfFacts`): a no-table verdict for
+    /// this file must file a coverage gap, never verified absence.
+    pub(crate) executable_segment_holds_data: bool,
     pub(crate) excluded_anchor_ranges: Vec<(u64, u64)>,
 }
 

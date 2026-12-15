@@ -50,6 +50,34 @@ pub(crate) fn no_table_found_reason(module_path: &str, hinted: bool) -> String {
     )
 }
 
+/// Stable marker for the executable-segment-data coverage gap: file-backed
+/// data the sweep never examines, so a no-table verdict over the swept
+/// mappings is unproven there. This marker is deliberately outside the
+/// verified-absence vocabulary above — `scan_skip_truncates` fails closed
+/// on it — and a pin test names it among the truncating reasons.
+pub(crate) const RX_RESIDENT_DATA_MARKER: &str =
+    "file-backed data inside an executable segment was not scanned";
+
+/// Skip reason for a module whose file keeps readable data inside an
+/// executable segment (`.rodata` in the executable LOAD on the default
+/// aarch64 link): the memory sweep reads non-executable mappings only,
+/// so that data is never examined and its absence is unproven. A named,
+/// counted coverage gap, never verified absence. One line;
+/// `module_path` is the skipped module's own path.
+pub(crate) fn rx_resident_data_reason(module_path: &str, hinted: bool) -> String {
+    let named = if hinted {
+        "matched a --module hint; "
+    } else {
+        ""
+    };
+    let quoted = shell_quote_module_path(module_path);
+    format!(
+        "{named}{RX_RESIDENT_DATA_MARKER}; a const table there is outside the memory scan's reach; \
+         to observe it, run p11scope-discover --module {quoted} -o <manifest.json> and pass \
+         --manifest <manifest.json>"
+    )
+}
+
 pub(crate) const HINT_NOT_MAPPED_REASON: &str = "not mapped in the target";
 
 pub(crate) const NO_ABSOLUTE_PATHNAME_REASON: &str = "no absolute pathname in /proc/<pid>/maps";

@@ -1522,6 +1522,7 @@ pub(super) fn scan_view_examined_mode(
             exports,
             getter_present,
             witness_fault,
+            executable_segment_holds_data,
             excluded_anchor_ranges,
         } = facts;
         let layout = target_layout(abi);
@@ -2385,12 +2386,25 @@ pub(super) fn scan_view_examined_mode(
                 && !row_suppressed
                 && (data.is_empty() || snapshot_bytes > 0 || tables_reprove_below.is_none())
             {
-                // A getter manifest's program object with no file-backed
-                // table is no loss: its getter hooks publish a runtime
-                // table, and an unreturned getter names its own cause.
+                // An executable segment holding file-backed data the
+                // sweep never examines (`.rodata` in the executable LOAD
+                // on the default aarch64 link): absence over the swept
+                // mappings proves nothing about that data, so the module
+                // files a named coverage gap instead of the benign
+                // verified-absence row. The gap reason truncates (fail
+                // closed), withholding `tables_scan_finished`.
+                let reason = if executable_segment_holds_data {
+                    rx_resident_data_reason(&module.path, hinted)
+                } else {
+                    // A getter manifest's program object with no
+                    // file-backed table is no loss: its getter hooks
+                    // publish a runtime table, and an unreturned getter
+                    // names its own cause.
+                    no_table_found_reason(&module.path, hinted)
+                };
                 skipped.push(Skipped {
                     subject: module.path.clone(),
-                    reason: no_table_found_reason(&module.path, hinted),
+                    reason,
                 });
             }
         }

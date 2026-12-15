@@ -673,6 +673,14 @@ pub struct RawScanElfFacts {
     /// (unreadable name) or translate (a wanted definition outside every
     /// segment), so `exports` may be incomplete.
     pub witness_fault: bool,
+    /// An executable LOAD segment holds file-backed data the memory
+    /// sweep never examines: an allocated non-code section (`.rodata`
+    /// on the default aarch64 link) or, when the section table is
+    /// absent, a data-naming program header overlaps executable file
+    /// bytes. The sweep reads non-executable mappings only, so a
+    /// no-table verdict over the swept mappings proves nothing about
+    /// that data and must file a coverage gap, never verified absence.
+    pub executable_segment_holds_data: bool,
     pub excluded_anchor_ranges: Vec<(u64, u64)>,
     pub structural_bytes: u64,
     pub work_units: u64,
@@ -1117,10 +1125,42 @@ fn subtract_raw_zero_fill_projections(
     retained
 }
 
+/// Program-header types whose bytes are file-backed data, never
+/// code: the loader maps whatever file range they name, so one
+/// overlapping an executable LOAD proves that segment holds data even
+/// when the section table is stripped away.
+fn data_segment_type(kind: u32) -> bool {
+    matches!(
+        kind,
+        elf::PT_PHDR
+            | elf::PT_INTERP
+            | elf::PT_DYNAMIC
+            | elf::PT_NOTE
+            | elf::PT_TLS
+            | elf::PT_GNU_EH_FRAME
+            | elf::PT_GNU_PROPERTY
+    )
+}
+
+/// Whether a non-empty file range overlaps an executable LOAD's file
+/// range: those bytes are mapped executable, so the memory sweep —
+/// which reads non-executable mappings only — never examines them.
+/// `exec` holds merged (sorted disjoint) ranges, so one indexed probe
+/// decides; untrusted tables never cause a sections-by-programs walk.
+fn overlaps_executable(exec: &[(u64, u64)], start: u64, end: u64) -> bool {
+    if start >= end {
+        return false;
+    }
+    let next = exec.partition_point(|(_, exec_end)| *exec_end <= start);
+    exec.get(next)
+        .is_some_and(|(exec_start, _)| *exec_start < end)
+}
+
 fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfFacts, String> {
-    let (object, abi, _) = classified_validated_object(data)?;
+    let (object, abi, mut executable_ranges) = classified_validated_object(data)?;
     let mut ranges = Vec::new();
     let mut work_units = 0u64;
+    merge_raw_metadata_ranges(&mut executable_ranges, &mut work_units);
     macro_rules! collect {
         ($elf:expr) => {{
             let elf = $elf;
@@ -1259,12 +1299,72 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
         object::File::Elf64(elf) => collect!(elf),
         _ => unreachable!("classified ELF"),
     };
+    // Whether executable file bytes hold allocated non-code sections
+    // (`.rodata` on the default aarch64 link) or, for stripped files,
+    // data-naming program headers: either proves the sweep — which
+    // reads non-executable mappings only — leaves file-backed data
+    // unexamined. File ranges alone decide (the loader maps the whole
+    // LOAD range regardless of section addresses); corrupt or
+    // out-of-extent entries prove nothing and are skipped like the
+    // anchor walk above. The existing parser handles ELF32/64.
+    macro_rules! executable_holds_data {
+        ($elf:expr) => {{
+            let elf = $elf;
+            let endian = elf.endian();
+            let sections = elf.elf_section_table();
+            let programs = elf.elf_program_headers();
+            work_units = work_units.saturating_add((sections.len() + programs.len()) as u64);
+            let mut holds = false;
+            for section in sections.iter() {
+                work_units = work_units.saturating_add(1);
+                let flags: u64 = section.sh_flags(endian).into();
+                if flags & u64::from(elf::SHF_ALLOC) == 0
+                    || flags & u64::from(elf::SHF_EXECINSTR) != 0
+                {
+                    continue;
+                }
+                if let Some((start, len)) = section.file_range(endian)
+                    && let Some(end) = start.checked_add(len)
+                    && start < end
+                    && end <= data.len() as u64
+                    && overlaps_executable(&executable_ranges, start, end)
+                {
+                    holds = true;
+                    break;
+                }
+            }
+            if !holds {
+                for program in programs {
+                    work_units = work_units.saturating_add(1);
+                    if !data_segment_type(program.p_type(endian)) {
+                        continue;
+                    }
+                    let (start, size) = program.file_range(endian);
+                    if let Some(end) = start.checked_add(size)
+                        && start < end
+                        && end <= data.len() as u64
+                        && overlaps_executable(&executable_ranges, start, end)
+                    {
+                        holds = true;
+                        break;
+                    }
+                }
+            }
+            holds
+        }};
+    }
+    let executable_segment_holds_data = match &object {
+        object::File::Elf32(elf) => executable_holds_data!(elf),
+        object::File::Elf64(elf) => executable_holds_data!(elf),
+        _ => unreachable!("classified ELF"),
+    };
     let walk = exports_matching_in_object(&object, wanted);
     Ok(RawScanElfFacts {
         abi,
         exports: walk.exports,
         getter_present: walk.getter_present,
         witness_fault: walk.witness_fault,
+        executable_segment_holds_data,
         excluded_anchor_ranges: ranges,
         // export_table_bytes already includes the ELF/program headers.
         structural_bytes: export_table_bytes(&object, data.len() as u64)

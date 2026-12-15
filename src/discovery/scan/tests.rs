@@ -8690,6 +8690,148 @@ fn zero_byte_snapshot_of_a_live_process_keeps_the_read_wording() {
     );
 }
 
+/// Minimal ELF64 in one of two linker shapes: `rx_rodata` merges
+/// `.rodata` into the executable LOAD (the default aarch64 link),
+/// otherwise `.rodata` sits in its own read-only LOAD (x86-64
+/// separate-code). A NOTE header rides in the rodata-carrying LOAD.
+/// Constants are raw ELF values (the unit tests do not link the
+/// manifest crate's `object` dependency).
+fn rx_shaped_provider_elf(rx_rodata: bool) -> Vec<u8> {
+    const PT_LOAD: u32 = 1;
+    const PT_NOTE: u32 = 4;
+    const PF_X: u32 = 1;
+    const PF_R: u32 = 4;
+    const SHT_PROGBITS: u32 = 1;
+    const SHT_STRTAB: u32 = 3;
+    const SHF_ALLOC: u64 = 2;
+    const SHF_EXECINSTR: u64 = 4;
+    let phnum = if rx_rodata { 2 } else { 3 };
+    let phoff = 64usize;
+    let text_off = phoff + phnum * 56;
+    let rodata_off = text_off + 16;
+    let note_off = rodata_off + 16;
+    let shstr: &[u8] = b"\0.text\0.rodata\0.shstrtab\0";
+    let shstr_off = note_off + 16;
+    let shoff = (shstr_off + shstr.len()).next_multiple_of(8);
+    let mut bytes = vec![0u8; shoff + 4 * 64];
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+    bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[0x20..0x28].copy_from_slice(&(phoff as u64).to_le_bytes());
+    bytes[0x28..0x30].copy_from_slice(&(shoff as u64).to_le_bytes());
+    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&(phnum as u16).to_le_bytes());
+    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+    bytes[60..62].copy_from_slice(&4u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&3u16.to_le_bytes());
+    let mut ph = phoff;
+    let mut put_ph = |kind: u32, flags: u32, offset: usize, filesz: usize| {
+        bytes[ph..ph + 4].copy_from_slice(&kind.to_le_bytes());
+        bytes[ph + 4..ph + 8].copy_from_slice(&flags.to_le_bytes());
+        bytes[ph + 8..ph + 16].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 16..ph + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 24..ph + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 32..ph + 40].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 40..ph + 48].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 48..ph + 56].copy_from_slice(&1u64.to_le_bytes());
+        ph += 56;
+    };
+    if rx_rodata {
+        put_ph(PT_LOAD, PF_R | PF_X, 0, note_off + 16);
+    } else {
+        put_ph(PT_LOAD, PF_R | PF_X, 0, rodata_off);
+        put_ph(PT_LOAD, PF_R, rodata_off, 32);
+    }
+    put_ph(PT_NOTE, PF_R, note_off, 16);
+    bytes[text_off..text_off + 16].copy_from_slice(&[0x90; 16]);
+    bytes[rodata_off..rodata_off + 16].copy_from_slice(b"const-table-byte");
+    bytes[note_off..note_off + 4].copy_from_slice(&4u32.to_le_bytes());
+    bytes[shstr_off..shstr_off + shstr.len()].copy_from_slice(shstr);
+    let mut sh = shoff;
+    let mut put_sh = |name: u32, kind: u32, flags: u64, offset: usize, size: usize| {
+        bytes[sh..sh + 4].copy_from_slice(&name.to_le_bytes());
+        bytes[sh + 4..sh + 8].copy_from_slice(&kind.to_le_bytes());
+        bytes[sh + 8..sh + 16].copy_from_slice(&flags.to_le_bytes());
+        bytes[sh + 16..sh + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[sh + 24..sh + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[sh + 32..sh + 40].copy_from_slice(&(size as u64).to_le_bytes());
+        sh += 64;
+    };
+    put_sh(0, 0, 0, 0, 0);
+    put_sh(1, SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, text_off, 16);
+    put_sh(7, SHT_PROGBITS, SHF_ALLOC, rodata_off, 16);
+    put_sh(15, SHT_STRTAB, 0, shstr_off, shstr.len());
+    bytes
+}
+
+/// ARM link shape (`.rodata` merged into the executable LOAD): the
+/// sweep never examines that data, so the table-less module files the
+/// named not-scanned gap — never verified absence — and the scan does
+/// not finish for it.
+#[test]
+fn rx_resident_rodata_files_a_coverage_gap_not_verified_absence() {
+    let mut f = BracketFixture::new(8, false);
+    std::fs::write(&f.path, rx_shaped_provider_elf(true)).unwrap();
+    let outcome = f
+        .run(&mut CaptureWorkBudget::default())
+        .expect("an RX-rodata scan completes");
+    let rows: Vec<_> = outcome
+        .skipped()
+        .iter()
+        .filter(|skip| skip.subject == f.path.to_string_lossy())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|skip| skip.reason.contains(RX_RESIDENT_DATA_MARKER)),
+        "the RX-rodata module must file the not-scanned gap: {:?}",
+        outcome.skipped()
+    );
+    assert!(
+        rows.iter()
+            .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+        "the RX-rodata module must never claim verified absence: {rows:?}"
+    );
+    let module = outcome
+        .modules()
+        .iter()
+        .find(|module| module.path == f.path.to_string_lossy())
+        .expect("the provider module publishes");
+    assert!(
+        !module.tables_scan_finished,
+        "the gap withholds scan-finished"
+    );
+    assert!(module.tables_decode_stopped, "the gap marks decode stopped");
+}
+
+/// x86-64 separate-code twin (`.rodata` in its own read-only LOAD):
+/// pure-code RX keeps the benign verified-absence row.
+#[test]
+fn separate_rodata_keeps_verified_absence() {
+    let mut f = BracketFixture::new(8, false);
+    std::fs::write(&f.path, rx_shaped_provider_elf(false)).unwrap();
+    let outcome = f
+        .run(&mut CaptureWorkBudget::default())
+        .expect("a separate-rodata scan completes");
+    let rows: Vec<_> = outcome
+        .skipped()
+        .iter()
+        .filter(|skip| skip.subject == f.path.to_string_lossy())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+        "the separate-rodata module keeps its no-table row: {:?}",
+        outcome.skipped()
+    );
+    assert!(
+        rows.iter()
+            .all(|skip| !skip.reason.contains(RX_RESIDENT_DATA_MARKER)),
+        "the separate-rodata module files no RX-data gap: {rows:?}"
+    );
+}
+
 /// No-table suppression, data-empty arm: a module with only executable
 /// mappings (no data pages to snapshot) keeps its no-table row — there
 /// are no per-mapping rows to carry the gap.
@@ -12478,6 +12620,8 @@ fn scan_skip_truncation_classifier_marks_only_verified_absence_benign() {
     let table_reason = budget.table_exhaustion_reason().unwrap();
     let interface_reason = budget.interface_exhaustion_reason().unwrap();
     let undecoded_reason = undecoded_file_reason(&budget);
+    let rx_gap = rx_resident_data_reason("/opt/p11.so", false);
+    let rx_gap_hinted = rx_resident_data_reason("/opt/p11.so", true);
     let truncating = [
         IO_CEILING_REASON,
         WORK_CEILING_REASON,
@@ -12506,6 +12650,11 @@ fn scan_skip_truncation_classifier_marks_only_verified_absence_benign() {
         // its constant is gone; fail-closed coverage stays via the
         // unknown-reason entry below.
         "some future reason",
+        // Executable-segment-data gap: unscanned file-backed data is
+        // unknown, never verified absence.
+        RX_RESIDENT_DATA_MARKER,
+        rx_gap.as_str(),
+        rx_gap_hinted.as_str(),
     ];
     for reason in truncating {
         assert!(
@@ -12543,6 +12692,38 @@ fn replaced_provider_reason_stays_neutral_and_truncating() {
     assert!(
         scan_skip_truncates(REPLACED_PROVIDER_REASON),
         "the neutral wording must still truncate coverage"
+    );
+}
+
+/// The executable-segment-data gap reason stays a named truncating
+/// gap: byte-exact marker, one line, quoting like its sibling, and
+/// never the verified-absence marker.
+#[test]
+fn rx_resident_data_reason_names_a_truncating_gap() {
+    assert_eq!(
+        RX_RESIDENT_DATA_MARKER,
+        "file-backed data inside an executable segment was not scanned"
+    );
+    for hinted in [false, true] {
+        let reason = rx_resident_data_reason("/opt/p11.so", hinted);
+        assert!(
+            reason.contains(RX_RESIDENT_DATA_MARKER),
+            "{reason:?} must carry the gap marker"
+        );
+        assert!(
+            !reason.contains(NO_TABLE_FOUND_MARKER),
+            "{reason:?} must never read as verified absence"
+        );
+        assert!(!reason.contains('\n'), "{reason:?} must stay one line");
+        assert!(
+            scan_skip_truncates(&reason),
+            "{reason:?} must truncate the scan it came from"
+        );
+    }
+    let spaced = rx_resident_data_reason("/opt/my providers/p11.so", false);
+    assert!(
+        spaced.contains("--module '/opt/my providers/p11.so' -o"),
+        "{spaced:?} must quote a path with spaces"
     );
 }
 
@@ -13192,6 +13373,7 @@ fn inventory_runtime_interface_and_cache_bounds_are_independent_and_exact() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_elf_export_facts(key(1), facts.clone()));
@@ -13231,6 +13413,7 @@ fn capture_file_caches_refuse_past_entry_ceilings() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(key(0), inspected.clone()));
@@ -13276,6 +13459,7 @@ fn capture_file_caches_refuse_past_byte_ceiling() {
         exports,
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     for i in 0..200 {
@@ -13359,6 +13543,7 @@ fn btrfs_equal_pin_twins_never_share_an_inspection() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(twin_a, inspected));
@@ -13402,6 +13587,7 @@ fn same_file_inspection_is_reused_from_cache() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(key, inspected.clone()));
@@ -13427,6 +13613,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let exact_bytes = export_cache_bytes(&key, &exact);
@@ -13445,6 +13632,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
         exports: vec![("C_GetFunctionList_".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     assert_eq!(export_cache_bytes(&key, &one_over), exact_bytes + 1);
@@ -13483,6 +13671,7 @@ fn inventory_loader_cache_bounds_are_separate_and_exact() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_elf_export_facts(export_key(1), exports.clone()));
@@ -14314,6 +14503,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let loader_facts = LoaderElfFacts {
@@ -14458,6 +14648,7 @@ fn preopen_facts_carry_across_take_install_with_exact_bytes() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -14923,6 +15114,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
                     exports: Vec::new(),
                     getter_present: false,
                     witness_fault: false,
+                    executable_segment_holds_data: false,
                     excluded_anchor_ranges: Vec::new(),
                 },
                 stored_ns: now_ns,
@@ -15022,6 +15214,7 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
                     exports: Vec::new(),
                     getter_present: false,
                     witness_fault: false,
+                    executable_segment_holds_data: false,
                     excluded_anchor_ranges: Vec::new(),
                 },
                 stored_ns: now_ns,
@@ -15440,6 +15633,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
         exports: Vec::new(),
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let mut budget = CaptureWorkBudget::default();
@@ -15530,6 +15724,7 @@ fn inventory_carried_cold_entries_are_reclaimed_before_a_live_entry() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -15581,6 +15776,7 @@ fn inventory_refused_byte_ceiling_insertion_keeps_carried_entries() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -15645,6 +15841,7 @@ fn inventory_byte_ceiling_evicts_until_the_insertion_fits() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -21203,6 +21400,7 @@ fn budgets_without_carried_facts_refuse_without_an_eviction_scan() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
+        executable_segment_holds_data: false,
         excluded_anchor_ranges: Vec::new(),
     };
 

@@ -3535,9 +3535,15 @@ def _check_demotion_segment(receipt, inventory, ledger, manifest):
             uncertainties.append("incomplete_ledger")
         if not call["entered"] or call["before_call_ns"] == 0:
             uncertainties.append("incomplete_ledger")
-    if not tail["complete"] or manifest["ready_ns"] == 0 or not calls or manifest["ready_ns"] >= min(c["before_call_ns"] for c in calls):
+    # ready_ns is sampled in the workload before its first call and
+    # completed_ns after its last call (final-read pre is ack/exit
+    # synchronized), so equality inside one CLOCK_MONOTONIC quantum
+    # is legal; only a strictly backwards boundary is uncertainty.
+    # Count attribution below stays strict: an interval touching a
+    # read boundary is ambiguous, not a prefix.
+    if not tail["complete"] or manifest["ready_ns"] == 0 or not calls or manifest["ready_ns"] > min(c["before_call_ns"] for c in calls):
         uncertainties.append("unproven_readiness")
-    if any(c["completed"] and c["after_return_ns"] >= manifest["completed_ns"] for c in calls) or manifest["completed_ns"] >= final_read["pre_ns"]:
+    if any(c["completed"] and c["after_return_ns"] > manifest["completed_ns"] for c in calls) or manifest["completed_ns"] > final_read["pre_ns"]:
         uncertainties.append("incomplete_ledger")
     clocks = manifest["clock"]
     namespaces = [clocks.get("time_namespace"), clocks.get("observer_time_namespace"), head.get("time_namespace")]
@@ -4061,7 +4067,21 @@ def demotion_self_test():
         case("equal-clock-boundary", "nonqualifying", "ambiguous_baseline_interval",
              lambda r, i, l, m: l[2].update(after_return_ns=100))
         case("unready-prefix", "nonqualifying", "unproven_readiness",
+             lambda r, i, l, m: (l[0].update(ready_ns=80), m.update(ready_ns=80)))
+        # Equal boundary stamps are legal where the stamps are sampled
+        # sequentially in one workload (ready before the first call,
+        # completed after the last call) or synchronized by the final
+        # ack: one CLOCK_MONOTONIC quantum can cover both readings.
+        case("equal-ready-boundary", "pass", "qualified",
              lambda r, i, l, m: (l[0].update(ready_ns=79), m.update(ready_ns=79)))
+        case("equal-completed-boundary", "pass", "qualified",
+             lambda r, i, l, m: (l[-1].update(completed_ns=151), m.update(completed_ns=151)))
+        case("completed-at-final-read", "pass", "qualified",
+             lambda r, i, l, m: (l[-1].update(completed_ns=160), m.update(completed_ns=160)))
+        case("completed-before-last-return", "nonqualifying", "incomplete_ledger",
+             lambda r, i, l, m: (l[-1].update(completed_ns=150), m.update(completed_ns=150)))
+        case("completed-after-final-read", "nonqualifying", "incomplete_ledger",
+             lambda r, i, l, m: (l[-1].update(completed_ns=161), m.update(completed_ns=161)))
         case("time-namespace-mismatch", "fail", "clock_namespace_mismatch",
              lambda r, i, l, m: m["clock"].update(observer_time_namespace="time:[2]"))
         case("multiple-endpoints", "nonqualifying", "unsupported_topology",

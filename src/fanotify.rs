@@ -278,6 +278,7 @@ pub(crate) type LoaderNaming = (Option<String>, Option<&'static str>);
 /// whatever `name_loader` returned; `Err` an I/O failure or an
 /// unproven partial proof, which the caller parks only when the file
 /// sat still under it (a racing file retries on the next open).
+#[cfg(test)]
 pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
@@ -285,7 +286,7 @@ pub(crate) fn prove_with_loader(
     prove_with_loader_metered(file, name_loader).0
 }
 
-/// [`prove_with_loader`] with the proof spend on every arm:
+/// `prove_with_loader` with the proof spend on every arm:
 /// `(result, hash bytes, hash steps)` from the bounded inspection,
 /// so per-event proof work charges the caller's accounting instead
 /// of minting a free allowance per open.

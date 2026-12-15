@@ -1012,6 +1012,7 @@ impl Engine {
 
     /// Proves every uncleared executable row: non-providers come back as
     /// keys to clear, providers as staged learned candidates.
+    #[allow(clippy::type_complexity)]
     fn prove_member_rows(
         &self,
         pin: &crate::process::PidPin,

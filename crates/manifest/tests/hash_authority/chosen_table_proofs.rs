@@ -746,8 +746,6 @@ fn write_gnu_hostile_cc(dir: &Path) -> PathBuf {
     let symoffset = le_u32(&bytes, gnu_off + 4);
     let bloom_words = le_u32(&bytes, gnu_off + 8) as usize;
     let nbuckets = le_u32(&bytes, gnu_off) as usize;
-    let buckets = gnu_off + 16 + bloom_words * 8;
-    let chain = buckets + nbuckets * 4;
     assert!(symoffset >= 1, "the provider heads a real chain");
     // Relocate the table past EOF under the last load: extending
     // the section in place would read the following sections'
@@ -830,7 +828,7 @@ fn exhaustion_named_and_metered_on_every_arm() {
         "the raw-scan refusal names exhaustion: {raw_error}"
     );
     assert!(
-        raw_steps >= 1_000_000 && raw_steps <= (1 << 20),
+        (1_000_000..=(1 << 20)).contains(&raw_steps),
         "raw-scan spend shares the one cap: {raw_steps}"
     );
     assert_eq!(
@@ -839,7 +837,7 @@ fn exhaustion_named_and_metered_on_every_arm() {
         "exhaustion files under its own typed gap"
     );
     assert!(
-        bounded.hash_steps >= 1_000_000 && bounded.hash_steps <= (1 << 20),
+        (1_000_000..=(1 << 20)).contains(&bounded.hash_steps),
         "the contiguous spend is metered within one cap: {}",
         bounded.hash_steps
     );

@@ -198,8 +198,8 @@ fn checker_sees_past_cfg_test_fn_span() {
     two_commit_fixture(&root, &[("src/sw.rs", src)], &[]);
     let (ok, text) = run_checker(&root, false);
     assert!(
-        !ok && text.contains("MISSING row for src/sw.rs:8 [fd-lease]"),
-        "struct past a cfg(test) fn must stay a production hit, got:\n{text}"
+        !ok && text.contains("generated CALLERS table drift") && text.contains("src/sw.rs:8"),
+        "struct past a cfg(test) fn must stay a production hit the empty table misses, got:\n{text}"
     );
 }
 
@@ -266,46 +266,122 @@ fn checker_lane_flag_accepts_pristine_lane_tree() {
     );
 }
 
+fn generator_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("scripts")
+        .join("generate-callers.py")
+}
+
+fn run_generator(root: &Path) -> (bool, String) {
+    let output = Command::new("python3")
+        .arg(generator_path())
+        .arg(root)
+        .env("LC_ALL", "C")
+        .output()
+        .expect("python3 runs the generator script");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.success(), text)
+}
+
 #[test]
-fn checker_rejects_stale_labelled_anchor() {
-    // A labelled pair row (`path:line` `ident`, with nothing else in
-    // the site cell) pins the line to the named item: the correct
-    // anchor passes, a blank-line anchor and a wrong-function anchor
-    // both fail even though the path exists, the line is in range,
-    // and the line sits in a test span.
+fn checker_rejects_stale_generated_anchor() {
+    // The generated table is exact-equality checked against a fresh
+    // scanner regeneration: the generated anchor passes, and every
+    // tamper of the mechanical cells fails with a diff - a stale
+    // anchor shifted onto a neighbouring code line in the same
+    // test span (the group-row shape the old gate false-greened),
+    // an edited call text, a blank-line anchor and a plain-comment
+    // anchor. The blank/comment cases assert the universal
+    // line-content messages specifically, so deleting that layer
+    // fails this control even though equality would also fail.
+    // Editing only the Notes prose column stays green: the gate
+    // does not parse it.
     let root = scratch_root("anchor");
     let _cleanup = Cleanup { root: root.clone() };
     std::fs::write(
         root.join("src/foo_tests.rs"),
-        "fn labelled_fn() {}\n\nfn other_fn() {}\n",
+        "fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } }\n\
+         \n\
+         // getrlimit mention in a plain comment\n\
+         fn other_fn() { let _ = 1; }\n",
     )
     .expect("scratch source writes");
-    let write_inventory = |line: u32| {
-        std::fs::write(
-            root.join("crates/shared/scopekit-hostenv/CALLERS.md"),
-            format!(
-                "# scratch inventory\n\nBase: `0000000`.\n\n## 1. Scratch\n\n\
-                 | Site | Reads/parses | Disposition |\n\
-                 |------|--------------|-------------|\n\
-                 | `src/foo_tests.rs:{line}` `labelled_fn` | scratch | TEST (stays) |\n"
-            ),
-        )
-        .expect("scratch CALLERS.md writes");
-    };
-    write_inventory(1);
+    std::fs::write(
+        root.join("crates/shared/scopekit-hostenv/CALLERS.md"),
+        "# scratch inventory\n\nBase: `0000000`.\n",
+    )
+    .expect("scratch CALLERS.md writes");
+    let (gen_ok, gen_text) = run_generator(&root);
+    assert!(
+        gen_ok,
+        "generator must build the scratch table, got:\n{gen_text}"
+    );
+    let callers = root.join("crates/shared/scopekit-hostenv/CALLERS.md");
+    let committed = std::fs::read_to_string(&callers).expect("generated CALLERS.md reads");
+    assert!(
+        committed.contains("`src/foo_tests.rs:1`"),
+        "generated row must cite the getrlimit line, got:\n{committed}"
+    );
     let (ok, text) = run_checker(&root, false);
     assert!(
         ok && text.contains("OK: inventory closed"),
-        "the true anchor must pass, got:\n{text}"
+        "the generated table must pass, got:\n{text}"
     );
-    for stale in [2_u32, 3] {
-        write_inventory(stale);
+    let tamper = |from: &str, to: &str, needle: &str, what: &str| {
+        assert!(committed.contains(from), "tamper source {from:?} present");
+        std::fs::write(&callers, committed.replace(from, to)).expect("tampered CALLERS.md writes");
         let (ok, text) = run_checker(&root, false);
         assert!(
-            !ok && text.contains("does not contain labelled item `labelled_fn`"),
-            "stale anchor at line {stale} must fail the line-content pin, got:\n{text}"
+            !ok && text.contains(needle),
+            "{what} must fail with {needle:?}, got:\n{text}"
         );
-    }
+        std::fs::write(&callers, &committed).expect("restored CALLERS.md writes");
+    };
+    // Stale anchor on the neighbouring code line, still in the test
+    // span: only the equality diff catches this shape.
+    tamper(
+        "`src/foo_tests.rs:1`",
+        "`src/foo_tests.rs:4`",
+        "generated CALLERS table drift",
+        "stale neighbouring-line anchor",
+    );
+    tamper(
+        "libc::getrlimit(0, std::ptr::null_mut())",
+        "libc::getrlimit(9, std::ptr::null_mut())",
+        "generated CALLERS table drift",
+        "edited call text",
+    );
+    // Universal blank/comment layer, on non-labelled generated rows.
+    tamper(
+        "`src/foo_tests.rs:1`",
+        "`src/foo_tests.rs:2`",
+        "cited line is blank",
+        "blank-line anchor",
+    );
+    tamper(
+        "`src/foo_tests.rs:1`",
+        "`src/foo_tests.rs:3`",
+        "cited line is a plain comment",
+        "plain-comment anchor",
+    );
+    // Prose-only edit: the Notes column is not parsed by the gate.
+    std::fs::write(
+        &callers,
+        committed.replace(
+            "`src/foo_tests.rs:1` | fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } } | rlimit-get | test |  |",
+            "`src/foo_tests.rs:1` | fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } } | rlimit-get | test | hand prose |",
+        ),
+    )
+    .expect("notes-tampered CALLERS.md writes");
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "a Notes-only edit must stay green (gate does not parse prose), got:\n{text}"
+    );
 }
 
 struct Cleanup {

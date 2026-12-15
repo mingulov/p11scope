@@ -9,6 +9,7 @@ regeneration script), so the two can never disagree about what a
 hit is. Pattern comments below record what is deliberately not
 matched and which layer catches those sites instead.
 """
+import difflib
 import os
 import re
 import subprocess
@@ -488,3 +489,263 @@ class FileModel:
         if best:
             return f"{best[0]}:{best[1]}-{best[2]}"
         return f"<top>:{lno}"
+
+
+# ---------------------------------------------------------------------------
+# Generated CALLERS table: scan, render, parse.
+#
+# The committed table between GENERATED_BEGIN/GENERATED_END is a
+# mechanical rendering of `scan(root)`: one row per attributed hit
+# line, sorted by (path, line), carrying the site, the call text,
+# the battery labels and the scanner's production/test class. The
+# gate (`check-callers.py`) is exact equality of the committed
+# mechanical cells against a fresh regeneration, so a hand-edited
+# or stale anchor - a wrong line, wrong call text, a missing or an
+# extra row - fails with a diff instead of being validated claim by
+# claim. The trailing Notes column is hand-written prose (former
+# disposition text, carried across regenerations by
+# `generate-callers.py`); the gate does not parse it.
+# ---------------------------------------------------------------------------
+GENERATED_BEGIN = "<!-- generated:begin -->"
+GENERATED_END = "<!-- generated:end -->"
+TABLE_HEADER = "| Site | Call | Battery labels | Class | Notes |"
+TABLE_SEPARATOR = "|------|------|---------------|-------|-------|"
+
+
+def canonical_call(text):
+    """Call text as rendered: stripped, tabs folded to single spaces."""
+    return text.strip().replace("\t", " ")
+
+
+def scan(root):
+    """Every attributed battery hit line in the tree, sorted.
+
+    Returns [(path, line, call_text, labels, klass)] with one entry
+    per hit line: labels is the sorted union of the exact and
+    coverage labels attributed to the line, klass is "prod" or
+    "test" by the scanner's own test-span attribution (never a
+    hand-written claim). Comments and `use` lines are noise, as in
+    the gate's original layers.
+    """
+    models = {}
+
+    def model(path):
+        if path not in models:
+            models[path] = FileModel(root, path)
+        return models[path]
+
+    def is_noise(path, lno, text):
+        if text.strip().startswith("//"):
+            return True
+        try:
+            spans = model(path).use_spans
+        except OSError:
+            spans = []
+        return any(s <= lno <= e for s, e in spans)
+
+    def attribute(patterns, path, text):
+        labels = []
+        for entry in patterns:
+            scope = entry[2] if len(entry) > 2 else None
+            if scope is not None and not re.search(scope, path):
+                continue
+            try:
+                if re.search(entry[1], text):
+                    labels.append(entry[0])
+            except re.error:
+                pass
+        return labels
+
+    def run_grep(patterns):
+        # Plain groups: valid in both ERE (grep) and Python re.
+        # `(?:...)` is NOT valid ERE and silently degrades matching.
+        combined = "|".join(f"({e[1]})" for e in patterns)
+        out = subprocess.run(
+            ["grep", "-rn", "-E", combined, "--include=*.rs",
+             "--exclude-dir=shared", "src", "crates"],
+            cwd=root, capture_output=True, text=True,
+        )
+        hits = []
+        for mline in out.stdout.splitlines():
+            parts = mline.split(":", 2)
+            if len(parts) < 3:
+                continue
+            hits.append((parts[0], int(parts[1]), parts[2]))
+        return hits
+
+    found = {}
+    for patterns in (EXACT_PATTERNS, COVER_PATTERNS):
+        for path, lno, text in run_grep(patterns):
+            labels = attribute(patterns, path, text)
+            if not labels:
+                continue
+            if is_noise(path, lno, text):
+                continue
+            klass = "test" if model(path).is_test_line(lno) else "prod"
+            key = (path, lno)
+            if key in found:
+                _t, merged, _k = found[key]
+                found[key] = (text, sorted(set(merged) | set(labels)), klass)
+            else:
+                found[key] = (text, sorted(set(labels)), klass)
+    return [
+        (path, lno, canonical_call(text), labels, klass)
+        for (path, lno), (text, labels, klass) in sorted(found.items())
+    ]
+
+
+def escape_cell(text):
+    return text.replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
+
+
+def unescape_cell(text):
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text) and text[i + 1] in "\\|":
+            out.append(text[i + 1])
+            i += 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def split_row(line):
+    """Split a table row on unescaped pipes; cells keep their escapes."""
+    cells, buf, i = [], [], 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and i + 1 < len(line):
+            buf.append(line[i:i + 2])
+            i += 2
+        elif c == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+            i += 1
+        else:
+            buf.append(c)
+            i += 1
+    cells.append("".join(buf).strip())
+    # Outer pipes yield empty edge cells.
+    if cells and cells[0] == "":
+        cells = cells[1:]
+    if cells and cells[-1] == "":
+        cells = cells[:-1]
+    return cells
+
+
+def render_mechanical(path, lno, call, labels, klass):
+    return (f"| `{path}:{lno}` | {escape_cell(call)} | "
+            f"{','.join(labels)} | {klass} |")
+
+
+def render_row(path, lno, call, labels, klass, notes=""):
+    return (f"| `{path}:{lno}` | {escape_cell(call)} | "
+            f"{','.join(labels)} | {klass} | {escape_cell(notes)} |")
+
+
+def _site_re():
+    return re.compile(r"^`((?:src|crates|tests)/[^*?\s]+\.rs):(\d+)`$")
+
+
+def parse_generated(text):
+    """Parse the generated region of CALLERS.md.
+
+    Returns (rows, errors): rows are dicts with rowno/path/line/call/
+    battery/klass/notes (call and notes unescaped; battery and klass
+    raw cell text). An absent region parses as zero rows (the
+    equality check then fails iff the scanner finds hits); a
+    malformed region is an error, never a silent empty table.
+    """
+    lines = text.split("\n")
+    begins = [i for i, l in enumerate(lines) if l.strip() == GENERATED_BEGIN]
+    ends = [i for i, l in enumerate(lines) if l.strip() == GENERATED_END]
+    if not begins and not ends:
+        return [], []
+    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
+        return [], ["generated region markers are malformed "
+                    "(need exactly one begin before one end)"]
+    rows, errors = [], []
+    body = lines[begins[0] + 1:ends[0]]
+    seen_header = False
+    for off, line in enumerate(body):
+        rowno = begins[0] + 2 + off
+        if not line.strip():
+            continue
+        if not seen_header:
+            if line.strip() != TABLE_HEADER:
+                errors.append(f"CALLERS.md:{rowno}: generated table header "
+                              f"mismatch: {line.strip()[:60]!r}")
+            seen_header = True
+            continue
+        if set(line.strip()) <= set("|-: "):
+            continue
+        if not line.strip().startswith("|"):
+            errors.append(f"CALLERS.md:{rowno}: generated region line is "
+                          f"not a table row: {line.strip()[:60]!r}")
+            continue
+        cells = split_row(line.strip())
+        if len(cells) != 5:
+            errors.append(f"CALLERS.md:{rowno}: generated row has "
+                          f"{len(cells)} cells, expected 5")
+            continue
+        m = _site_re().match(cells[0])
+        if not m:
+            errors.append(f"CALLERS.md:{rowno}: unparseable generated "
+                          f"site cell {cells[0]!r}")
+            continue
+        rows.append({
+            "rowno": rowno, "path": m.group(1), "line": int(m.group(2)),
+            "call": unescape_cell(cells[1]), "battery": cells[2],
+            "klass": cells[3], "notes": unescape_cell(cells[4]),
+        })
+    if not seen_header:
+        errors.append("generated region is empty (no table header)")
+    return rows, errors
+
+
+def committed_mechanical(row):
+    return (f"| `{row['path']}:{row['line']}` | {escape_cell(row['call'])} "
+            f"| {row['battery']} | {row['klass']} |")
+
+
+def table_drift(committed_rows, hits):
+    """(equal, diff_lines): committed mechanical cells vs regenerated.
+
+    The diff is a unified diff of the canonical mechanical rows, so
+    any drift - stale line, edited call text, missing or extra row -
+    shows the exact rows that differ.
+    """
+    committed = [committed_mechanical(r) for r in committed_rows]
+    regenerated = [render_mechanical(p, l, c, labels, k)
+                   for p, l, c, labels, k in hits]
+    if committed == regenerated:
+        return True, []
+    diff = list(difflib.unified_diff(
+        committed, regenerated, fromfile="committed", tofile="regenerated",
+        lineterm="?"))
+    return False, diff
+
+
+def generated_region_lines(rows_with_notes):
+    lines = [TABLE_HEADER, TABLE_SEPARATOR]
+    for path, lno, call, labels, klass, notes in rows_with_notes:
+        lines.append(render_row(path, lno, call, labels, klass, notes))
+    return lines
+
+
+def replace_region(text, region_lines):
+    """Splice region_lines between the generated markers.
+
+    Absent markers append the region at end of file (the gate then
+    owns it); prose outside the markers is preserved byte for byte.
+    """
+    lines = text.split("\n")
+    begins = [i for i, l in enumerate(lines) if l.strip() == GENERATED_BEGIN]
+    ends = [i for i, l in enumerate(lines) if l.strip() == GENERATED_END]
+    block = [GENERATED_BEGIN, *region_lines, GENERATED_END]
+    if begins and ends and len(begins) == 1 and len(ends) == 1 and ends[0] > begins[0]:
+        return "\n".join(lines[:begins[0]] + block + lines[ends[0] + 1:])
+    if not text.endswith("\n"):
+        text += "\n"
+    return text + "\n" + "\n".join(block) + "\n"

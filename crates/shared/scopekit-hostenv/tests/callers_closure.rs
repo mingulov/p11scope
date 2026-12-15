@@ -1,9 +1,10 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! CALLERS.md closure: the committed inventory script must confirm that
-//! every in-tree production hostenv site is inventoried and every cited
-//! site exists. A new fd-limit reader, classifier use, capability,
-//! namespace, label or allocator-tuning site without a row fails here.
+//! CALLERS.md closure: the committed generated table must equal a
+//! fresh scanner regeneration exactly (see `scripts/check-callers.py`).
+//! A new fd-limit reader, classifier use, capability, namespace,
+//! label or allocator-tuning site without a regenerated row - or any
+//! stale/edited anchor in the committed table - fails here with a diff.
 
 use std::path::PathBuf;
 use std::process::Command;

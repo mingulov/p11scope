@@ -148,6 +148,7 @@ fn catalogue_matches_the_enums() {
                 "skip.learned.proof_scattered",
                 "skip.learned.proof_witness",
                 "skip.learned.proof_refused",
+                "skip.learned.proof_budget",
             ],
         ),
         (S::MetricsShortLived, &["skip.metrics_short_lived"]),

@@ -337,6 +337,8 @@ pub(crate) const LEARNED_PROOF_SCATTERED_REASON: &str = "a provider file's secti
 pub(crate) const LEARNED_PROOF_WITNESS_REASON: &str = "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned";
 /// Port of `render::LEARNED_PROOF_REFUSED_REASON`.
 pub(crate) const LEARNED_PROOF_REFUSED_REASON: &str = "a provider file refused examination, so its exports could not be established; it was not learned";
+/// Port of `render::LEARNED_PROOF_BUDGET_REASON`.
+pub(crate) const LEARNED_PROOF_BUDGET_REASON: &str = "a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned";
 /// Port of `render::METRICS_SHORT_LIVED_SUBJECT`.
 pub(crate) const METRICS_SHORT_LIVED_SUBJECT: &str = "metrics short-lived scope";
 /// Port of `render::METRICS_SHORT_LIVED_REASON`.
@@ -648,7 +650,7 @@ impl PauseReason {
     }
 }
 
-/// Which of the seventeen finite learned-file reasons a learned gap
+/// Which of the eighteen finite learned-file reasons a learned gap
 /// carries. Same order as the old projection arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LearnedReason {
@@ -669,6 +671,7 @@ pub(crate) enum LearnedReason {
     ProofScattered,
     ProofWitness,
     ProofRefused,
+    ProofBudget,
 }
 
 impl LearnedReason {
@@ -692,6 +695,7 @@ impl LearnedReason {
             R::ProofScattered,
             R::ProofWitness,
             R::ProofRefused,
+            R::ProofBudget,
         ]
     }
 
@@ -714,6 +718,7 @@ impl LearnedReason {
             Self::ProofScattered => LEARNED_PROOF_SCATTERED_REASON,
             Self::ProofWitness => LEARNED_PROOF_WITNESS_REASON,
             Self::ProofRefused => LEARNED_PROOF_REFUSED_REASON,
+            Self::ProofBudget => LEARNED_PROOF_BUDGET_REASON,
         }
     }
 
@@ -736,6 +741,7 @@ impl LearnedReason {
             _ if reason == LEARNED_PROOF_SCATTERED_REASON => Some(Self::ProofScattered),
             _ if reason == LEARNED_PROOF_WITNESS_REASON => Some(Self::ProofWitness),
             _ if reason == LEARNED_PROOF_REFUSED_REASON => Some(Self::ProofRefused),
+            _ if reason == LEARNED_PROOF_BUDGET_REASON => Some(Self::ProofBudget),
             _ => None,
         }
     }

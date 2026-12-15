@@ -1456,6 +1456,9 @@ impl Engine {
                         p11scope_manifest::identity::ProofGapReason::Refused => {
                             crate::render::LEARNED_PROOF_REFUSED_REASON
                         }
+                        p11scope_manifest::identity::ProofGapReason::HashBudgetExhausted => {
+                            crate::render::LEARNED_PROOF_BUDGET_REASON
+                        }
                     };
                     self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, cause);
                 }

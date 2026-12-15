@@ -1648,8 +1648,20 @@ fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
             // proof: empty skips a non-provider, non-empty counts one.
             // Only `Err` is unreadable (doubt) — a large provider is
             // never refused for its size.
-            let (_, exports, _) = p11scope_manifest::elf::read_export_facts(&file, &wanted)
-                .map_err(|_| "executable identity unreadable")?;
+            let (result, hash_bytes, hash_steps) =
+                p11scope_manifest::elf::read_export_facts_metered(&file, &wanted);
+            let (_, exports, _charged) = match result {
+                Ok(facts) => {
+                    budget.record_io(usize::try_from(facts.2).unwrap_or(usize::MAX));
+                    let _ = budget.spend(hash_steps);
+                    facts
+                }
+                Err(reason) => {
+                    budget.record_io(usize::try_from(hash_bytes).unwrap_or(usize::MAX));
+                    let _ = budget.spend(hash_steps);
+                    return Err(reason).map_err(|_| "executable identity unreadable")?;
+                }
+            };
             if !exports.is_empty() {
                 providers += 1;
             }

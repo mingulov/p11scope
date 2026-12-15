@@ -287,6 +287,12 @@ pub(crate) fn catalogue() -> Vec<CatalogueRow> {
             s::LEARNED_PROOF_REFUSED_REASON,
         ),
         row(
+            "skip.learned.proof_budget",
+            K::Skip,
+            C::LearnedFile,
+            s::LEARNED_PROOF_BUDGET_REASON,
+        ),
+        row(
             "skip.metrics_short_lived",
             K::Skip,
             C::MetricsScope,

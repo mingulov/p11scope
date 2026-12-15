@@ -13722,6 +13722,91 @@ fn inventory_export_refuses_without_owned_live_work() {
     stopped.finish_window(window).unwrap();
 }
 
+/// DS F2: the cache error arm debits the refused proof's hash spend.
+/// A hostile GNU chain refuses with the exhaustion text and the
+/// pass work counter rises by the chain steps.
+#[test]
+fn scan_cache_err_arm_debits_refusal_hash_spend() {
+    let fixture = ElfExportFactsFixture::new_provider();
+    let path = fixture.path.clone();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let u16at = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let u32at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let u64at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let (phoff, shoff) = (u64at(32) as usize, u64at(40) as usize);
+    let (phnum, shnum) = (u16at(56) as usize, u16at(60) as usize);
+    let gnu = (0..shnum)
+        .map(|i| shoff + i * 64)
+        .find(|at| u32at(at + 4) == 0x6fff_fff6)
+        .expect("the fixture carries a GNU hash");
+    let (gnu_off, gnu_size) = (u64at(gnu + 24) as usize, u64at(gnu + 32) as usize);
+    let (symoff, bloom, nbuckets) = (u32at(gnu_off + 4), u32at(gnu_off + 8), u32at(gnu_off));
+    assert!(symoff >= 1, "the fixture heads a real chain");
+    let mut last_load = None;
+    for i in 0..phnum {
+        let at = phoff + i * 56;
+        if u32at(at) == 1 && last_load.is_none_or(|(_, v)| u64at(at + 16) > v) {
+            last_load = Some((at, u64at(at + 16)));
+        }
+    }
+    let (load_at, load_vaddr) = last_load.expect("a load segment");
+    let (load_off, load_filesz, load_memsz) =
+        (u64at(load_at + 8), u64at(load_at + 32), u64at(load_at + 40));
+    let dyn_sec = (0..shnum)
+        .map(|i| shoff + i * 64)
+        .find(|at| u32at(at + 4) == 6)
+        .expect("a dynamic section");
+    let mut gnu_tag_ats = Vec::new();
+    for at in (u64at(dyn_sec + 24) as usize
+        ..u64at(dyn_sec + 24) as usize + u64at(dyn_sec + 32) as usize)
+        .step_by(16)
+    {
+        if u32at(at) == 0x6fff_fef5 {
+            gnu_tag_ats.push(at);
+        }
+        if u32at(at) == 0 {
+            break;
+        }
+    }
+    // Relocate past EOF under the last load, headed into a zero run:
+    // in place, following sections' bytes would end the walk early.
+    let ext = 4 * 1024 * 1024usize;
+    let new_off = (bytes.len() + 0xfff) & !0xfff;
+    bytes.resize(new_off + gnu_size + ext, 0);
+    bytes.copy_within(gnu_off..gnu_off + gnu_size, new_off);
+    let new_buckets = new_off + 16 + bloom as usize * 8;
+    let new_chain = new_buckets + nbuckets as usize * 4;
+    bytes[new_buckets..new_buckets + 4].copy_from_slice(&symoff.to_le_bytes());
+    bytes[new_chain..new_off + gnu_size].fill(0);
+    let new_vaddr = load_vaddr + (new_off as u64 - load_off);
+    let grown = (new_off as u64 - load_off) + gnu_size as u64 + ext as u64;
+    bytes[load_at + 32..load_at + 40].copy_from_slice(&grown.to_le_bytes());
+    bytes[load_at + 40..load_at + 48]
+        .copy_from_slice(&(load_memsz + (grown - load_filesz)).to_le_bytes());
+    bytes[gnu + 16..gnu + 24].copy_from_slice(&new_vaddr.to_le_bytes());
+    bytes[gnu + 24..gnu + 32].copy_from_slice(&(new_off as u64).to_le_bytes());
+    bytes[gnu + 32..gnu + 40].copy_from_slice(&(gnu_size as u64 + ext as u64).to_le_bytes());
+    for at in gnu_tag_ats {
+        bytes[at + 8..at + 16].copy_from_slice(&new_vaddr.to_le_bytes());
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    let file = File::open(&path).unwrap();
+    let mut budget = CaptureWorkBudget::default();
+    read_raw_scan_facts_budgeted(&file, &[], &mut budget).unwrap();
+    let base_work = budget.work_units_count();
+    let error =
+        read_raw_scan_facts_budgeted(&file, &["C_GetFunctionList"], &mut budget).unwrap_err();
+    assert!(
+        error.contains("hash-work budget was exhausted"),
+        "the refusal names exhaustion: {error}"
+    );
+    let delta = budget.work_units_count().saturating_sub(base_work);
+    assert!(
+        delta > 500_000,
+        "the refused proof's ~1M chain steps debit the pass work counter: {delta}"
+    );
+}
+
 /// v0.8.0: the inventory full-length reservation is retired. A
 /// sparse provider past the old 512 MiB object cap is examined
 /// under a window far smaller than the file, charging its tables

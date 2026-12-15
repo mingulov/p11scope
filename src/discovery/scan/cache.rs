@@ -29,10 +29,9 @@ pub(super) fn read_elf_snapshot_with(
     mut deadline: impl FnMut(&mut CaptureWorkBudget) -> Option<&'static str>,
     mut reader: impl FnMut(&File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<ElfSnapshot, String> {
-    // v0.8.0: no whole-size gate here. The chunked reads below enforce
-    // the per-operation and capture allowances incrementally, so a
-    // large object degrades through the I/O ceiling's named gap instead
-    // of a size refusal, and memory never exceeds the allowance.
+    // v0.8.0: no whole-size gate here. Chunked reads enforce the
+    // per-operation and capture allowances incrementally, so a large
+    // object degrades through the I/O ceiling's named gap instead.
     let mut operation_bytes = 0u64;
     ElfSnapshot::read_with_reader(file, |file, bytes, offset| {
         if let Some(reason) = deadline(budget) {
@@ -73,13 +72,21 @@ pub(super) fn read_raw_scan_facts_budgeted(
 ) -> Result<ElfExportFacts, String> {
     let (facts, work_rest) = if budget.retained_mapped_identity(file).is_some() {
         let snapshot = read_elf_snapshot(file, budget)?;
-        // The snapshot read charged the bytes incrementally; spend
-        // the table entries before the parse and the remainder after.
+        // Snapshot bytes charged incrementally; spend entries before, remainder after.
         let pre_entries = snapshot.table_bounds().table_entries();
         if pre_entries > 0 {
             budget.spend(pre_entries).map_err(str::to_string)?;
         }
-        let facts = snapshot.raw_scan_facts(wanted)?;
+        // Metered like the ranged arm: refusal hash spend debits saturatingly.
+        let (result, hash_bytes, hash_steps) = snapshot.raw_scan_facts_metered(wanted);
+        let facts = match result {
+            Ok(facts) => facts,
+            Err(reason) => {
+                let _ = debit_window_io(budget, hash_bytes);
+                let _ = budget.spend(hash_steps);
+                return Err(reason);
+            }
+        };
         let work_rest = facts.work_units.saturating_sub(pre_entries);
         (facts, work_rest)
     } else {
@@ -123,20 +130,18 @@ pub(super) fn read_raw_scan_facts_budgeted(
         if pre_entries > 0 {
             budget.spend(pre_entries).map_err(str::to_string)?;
         }
-        // The metered outcome carries the hash proof's spend on
-        // refusal arms too: a proof that already walked a
-        // hostile chain before refusing is charged for the
-        // steps and bytes it moved, never dropped at the `Err`
-        // boundary. Success keeps the facts-based debit below
-        // (the same spend is inside the facts), so each arm
-        // charges exactly once.
+        // The metered outcome carries the hash proof's spend on refusal
+        // arms too, never dropped at the `Err` boundary. Success keeps
+        // the facts-based debit below (same spend inside the facts),
+        // so each arm charges exactly once.
         let (result, hash_bytes, hash_steps) =
             p11scope_manifest::elf::read_raw_scan_facts_bounded_metered(file, wanted, u64::MAX);
         let facts = match result {
             Ok(facts) => facts,
             Err(reason) => {
-                debit_window_io(budget, hash_bytes)?;
-                budget.spend(hash_steps).map_err(str::to_string)?;
+                // Saturating debit: a drained window must not mask the reason.
+                let _ = debit_window_io(budget, hash_bytes);
+                let _ = budget.spend(hash_steps);
                 return Err(reason);
             }
         };

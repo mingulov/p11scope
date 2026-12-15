@@ -1,22 +1,16 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Run-tree first-map stop service (engine side). The kernel half
-//! (`attach::member_stop`) stops a run member the first time it maps an
-//! executable file this capture has not cleared, and leaves one pending
-//! row per stopped member. Each tick this service takes the new rows,
-//! looks at every executable file the stopped member maps, clears the
-//! files that are not PKCS#11 providers (no later mapper stops on them),
-//! and stages the providers through the learned-file path so their
+//! Run-tree first-map stop service (engine side): the kernel half
+//! (`attach::member_stop`) stops a member at its first uncleared
+//! executable mapping and leaves one pending row per stopped member.
+//! Each tick clears the member's executables that are not PKCS#11
+//! providers and stages providers via the learned-file path so their
 //! probes attach before the member runs one instruction of them. The
-//! member resumes as soon as its providers are attached, or after a
-//! bounded hold. A hold that ends before the attach files the ordinary
-//! first-use row, so a missed first run is never silent.
+//! member resumes once providers attach or after a bounded hold; a
+//! hold ending first files the ordinary first-use row (never silent).
 //!
-//! Privacy: the service reads the member's maps rows (ranges, inode
-//! identities, path spelling) and its `mountinfo` (keeping only FUSE and
-//! overlay device numbers), and opens the mapped files read-only, like
-//! the owned-tree watch scan. No memory, argument, environment or
-//! payload is read.
+//! Privacy: reads maps rows and `mountinfo` (FUSE/overlay devices only),
+//! opens files read-only like the owned watch scan; no payload is read.
 
 use super::{Engine, EngineSession};
 use p11scope_ebpf_common::{MemberFileKey, MemberStop};
@@ -38,10 +32,8 @@ pub(crate) trait MemberStopIo {
     /// Requested, table-full, signal-refused, identity-unread totals.
     fn counters(&mut self) -> Result<[u64; 4], String>;
     /// Stops every new stop and detaches the hook; pending rows stay for
-    /// the release. The detach does not wait for invocations already
-    /// running (on 7.x every trampoline shares one ftrace ops, and beside
-    /// another `uprobe_mmap` program it only swaps the trampoline image):
-    /// [`Self::quiesce`] does.
+    /// the release. In-flight invocations are not waited out here
+    /// (trampolines share one ftrace ops): [`Self::quiesce`] does.
     fn deactivate(&mut self) -> Result<(), String>;
     /// Waits, after [`Self::deactivate`], until every hook invocation that
     /// read `active` before it has finished (one RCU grace period: the
@@ -90,8 +82,7 @@ const MEMBER_STOP_FILES_PER_MEMBER: usize = 512;
 const MEMBER_STOP_REFUSED_CAP: usize = 8192;
 /// Bounded retry bookkeeping (the kernel table holds at most 1024 rows).
 const MEMBER_STOP_RETRY_CAP: usize = 1024;
-/// Bounded local clearance memory (the kernel LRU is the authority; this
-/// only saves repeated proofs of files already cleared this capture).
+/// Bounded local clearance memory (kernel LRU is authority; saves repeat proofs).
 const MEMBER_STOP_LOCAL_CLEARED_CAP: usize = 16_384;
 
 /// Where a held member's hold stands (see `Engine::hold_state`).
@@ -904,7 +895,7 @@ impl Engine {
                     fuse_rows,
                 )
             });
-        let ((cleared, providers), fuse_rows) = match rows {
+        let ((cleared, providers, proof_spend), fuse_rows) = match rows {
             Ok(proven) => proven,
             Err(error) => {
                 self.member_stops.stats.unreadable =
@@ -919,6 +910,10 @@ impl Engine {
                 return false;
             }
         };
+        // The member proofs' hash spend charges the pass budget here.
+        self.budget
+            .record_io(usize::try_from(proof_spend.0).unwrap_or(usize::MAX));
+        let _ = self.budget.spend(proof_spend.1);
         for key in &cleared {
             self.clear_member_file(io, *key);
         }
@@ -1026,10 +1021,12 @@ impl Engine {
     ) -> (
         Vec<MemberFileKey>,
         Vec<(MemberFileKey, crate::fanotify::LearnedCandidate)>,
+        (u64, u64),
     ) {
         let mut seen = BTreeSet::new();
         let mut cleared = Vec::new();
         let mut providers = Vec::new();
+        let mut proof_spend = (0u64, 0u64);
         for row in rows {
             if seen.len() >= MEMBER_STOP_FILES_PER_MEMBER {
                 break;
@@ -1044,7 +1041,10 @@ impl Engine {
                 Ok(fd) => crate::fanotify::loader_exe_for_pidfd(fd),
                 Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
             };
-            match crate::fanotify::prove_with_loader(&file, naming) {
+            let (proved, bytes, steps) = crate::fanotify::prove_with_loader_metered(&file, naming);
+            proof_spend.0 = proof_spend.0.saturating_add(bytes);
+            proof_spend.1 = proof_spend.1.saturating_add(steps);
+            match proved {
                 Ok(None) => cleared.push(row.key),
                 // `--module` narrows discovery and `--exclude-module`
                 // removes a provider: outside the selection a provider
@@ -1081,7 +1081,7 @@ impl Engine {
                 Err(_) => {}
             }
         }
-        (cleared, providers)
+        (cleared, providers, proof_spend)
     }
 
     /// Whether a proven provider falls outside the capture's selection:

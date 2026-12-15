@@ -1357,7 +1357,7 @@ Run-tree scope gaps file under their own subject. Each record is
 
 Learned-file gaps file under their own subject. Each record is
 `{name: "learned provider file", reason}` with `reason` exactly one of
-the seventeen reasons below:
+the eighteen reasons below:
 
 - `a provider file was learned after its first use; its earlier calls
   were not observed`: the fanotify drain staged a provider file after
@@ -1440,6 +1440,10 @@ the seventeen reasons below:
 - `a provider file refused examination, so its exports could not be
   established; it was not learned`: gate refusals, parse failures, I/O
   errors, or torn reads. The unproven count rides in
+  `evidence.learned_proof_gaps`.
+- `a provider file exhausted the hash-work budget, so its exports
+  could not be established; it was not learned`: the per-open
+  hash-work budget ran out mid-proof. The unproven count rides in
   `evidence.learned_proof_gaps`.
 
 No path, pid, or executable ever appears in these rows: anything else

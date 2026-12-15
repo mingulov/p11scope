@@ -282,13 +282,24 @@ pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
 ) -> Result<Option<LoaderNaming>, String> {
+    prove_with_loader_metered(file, name_loader).0
+}
+
+/// [`prove_with_loader`] with the proof spend on every arm:
+/// `(result, hash bytes, hash steps)` from the bounded inspection,
+/// so per-event proof work charges the caller's accounting instead
+/// of minting a free allowance per open.
+pub(crate) fn prove_with_loader_metered(
+    file: &std::fs::File,
+    name_loader: impl FnOnce() -> LoaderNaming,
+) -> (Result<Option<LoaderNaming>, String>, u64, u64) {
     use std::os::unix::fs::FileExt;
-    let file_type = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?
-        .file_type();
+    let file_type = match file.metadata() {
+        Ok(metadata) => metadata.file_type(),
+        Err(error) => return (Err(format!("metadata failed: {error}")), 0, 0),
+    };
     if !file_type.is_file() {
-        return Ok(None);
+        return (Ok(None), 0, 0);
     }
     // SAFETY: fcntl on our own event fd; preserves existing flags.
     let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
@@ -298,37 +309,46 @@ pub(crate) fn prove_with_loader(
         }
     }
     let mut magic = [0u8; ELF_MAGIC_LEN];
-    let read = file
-        .read_at(&mut magic, 0)
-        .map_err(|error| format!("magic read failed: {error}"))?;
+    let read = match file.read_at(&mut magic, 0) {
+        Ok(read) => read,
+        Err(error) => return (Err(format!("magic read failed: {error}")), 0, 0),
+    };
     if read < 4 || magic[0..4] != [0x7f, b'E', b'L', b'F'] {
-        return Ok(None);
+        return (Ok(None), 0, 0);
     }
-    if !elf_may_export_entry_points(file)? {
-        return Ok(None);
+    match elf_may_export_entry_points(file) {
+        Ok(true) => {}
+        Ok(false) => return (Ok(None), 0, 0),
+        Err(reason) => return (Err(reason), 0, 0),
     }
     let loader = name_loader();
-    let bounded = p11scope_manifest::identity::inspect_file_with_reader_bounded(
+    let bounded = match p11scope_manifest::identity::inspect_file_with_reader_bounded(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         &crate::discovery::scan::standard_function_names(),
-    )
-    .map_err(|error| format!("identify failed: {error}"))?;
+    ) {
+        Ok(bounded) => bounded,
+        Err(error) => return (Err(format!("identify failed: {error}")), 0, 0),
+    };
     // Authority gates both verdicts: a section-walk positive over
     // disagreeing views is a decoy, not a provider — doubt it like a
     // negative, never trust it before the agreement bit.
     if bounded.exports_authoritative {
         if exports_entry_point(&bounded.inspected.exports) {
-            return Ok(Some(loader));
+            return (Ok(Some(loader)), bounded.hash_bytes, bounded.hash_steps);
         }
-        return Ok(None);
+        return (Ok(None), bounded.hash_bytes, bounded.hash_steps);
     }
-    Err(format!(
-        "identify failed: {}",
-        bounded
-            .partial_reason()
-            .unwrap_or_else(|| "exports proof is partial".to_string())
-    ))
+    (
+        Err(format!(
+            "identify failed: {}",
+            bounded
+                .partial_reason()
+                .unwrap_or_else(|| "exports proof is partial".to_string())
+        )),
+        bounded.hash_bytes,
+        bounded.hash_steps,
+    )
 }
 
 /// Whether an export list proves a PKCS#11 provider: an entry-point
@@ -2500,6 +2520,11 @@ struct DrainStats {
     unreadable: u64,
     doubted: u64,
     doubted_hits: u64,
+    /// Hash-proof bytes the drain's inspections moved, charged per
+    /// event so hostile chains cannot mint free allowances.
+    proof_bytes: u64,
+    /// Hash-proof chain steps likewise.
+    proof_steps: u64,
 }
 
 /// The drain's per-event state: the decision cache, the counters and
@@ -2862,10 +2887,13 @@ impl DrainCtx<'_> {
         // The loader is named inside the proof, after the cheap byte
         // tests admitted the file and before the full parse, bracketed
         // by pidfd liveness.
-        let proved = prove_with_loader(&file, || match pidfd.as_ref() {
-            Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
-            None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
-        });
+        let (proved, proof_bytes, proof_steps) =
+            prove_with_loader_metered(&file, || match pidfd.as_ref() {
+                Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
+                None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
+            });
+        self.stats.proof_bytes = self.stats.proof_bytes.saturating_add(proof_bytes);
+        self.stats.proof_steps = self.stats.proof_steps.saturating_add(proof_steps);
         if let Some(hook) = proved_hook {
             hook(&file);
         }

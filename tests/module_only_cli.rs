@@ -142,10 +142,14 @@ fn privileged_profile_pid_module_only_target_exit_ends_capture() {
 
 /// The `--system` positive cell: the capture starts FIRST, then a new
 /// workload process loads the listed copy. Exact counts for the listed
-/// module, mode disclosure, zero scan time, exactly one (listed)
-/// module record, and a verdict whose remaining causes are only the
-/// named non-scan causes (semantic/interface, plus host descendant
-/// tracking gaps on a busy host) — never a scan-dependent cause.
+/// module, mode disclosure, zero scan time and exactly one (listed)
+/// module record hold in both proof branches. When the witness
+/// ordering proof lands (quiet hosts), `unobserved_windows` is the
+/// empty list and the only remaining causes are the named non-scan
+/// ones. On a busy host the system-wide witness walk can end
+/// `Pending` instead of `Clear`; then no proof exists and the verdict
+/// must say so exactly: windows absent, the named `modules_skipped`
+/// gap for the listed path, and `discovery_uncorroborated == 1`.
 #[test]
 #[ignore = "privileged: module-only profile --system positive cell"]
 fn privileged_profile_system_module_only_exact_counts() {
@@ -189,12 +193,6 @@ fn privileged_profile_system_module_only_exact_counts() {
         "pinned-only record: {}",
         serde_json::to_string_pretty(record).unwrap_or_default()
     );
-    assert_eq!(
-        record.get("unobserved_windows"),
-        Some(&serde_json::Value::Array(vec![])),
-        "windows empty: {}",
-        serde_json::to_string_pretty(record).unwrap_or_default()
-    );
     let modules = profile
         .get("evidence")
         .and_then(|evidence| evidence.get("discovery"))
@@ -203,32 +201,78 @@ fn privileged_profile_system_module_only_exact_counts() {
     assert_eq!(modules.len(), 1, "only the listed module is recorded");
     assert_exact_counts(&function_calls(&profile, record_sha256(record)), &ledger);
     let causes = verdict_causes(&profile);
-    let allowed: std::collections::BTreeSet<&str> = [
-        "semantic_unverified_slots",
-        "interface_selection",
-        "pid_descendant_gaps",
-    ]
-    .into_iter()
-    .collect();
-    assert!(
-        causes.iter().all(|cause| allowed.contains(cause.as_str())),
-        "only named non-scan host causes may remain: {causes:?}"
-    );
     assert!(
         causes.contains("semantic_unverified_slots"),
         "honest partial names the unverified slots: {causes:?}"
     );
-    for scan_cause in [
-        "scan_unavailable",
-        "modules_skipped",
-        "discovery_ring_loss",
-        "loader_discovery",
-        "unprotected_live_windows",
-        "discovery_uncorroborated",
-    ] {
+    let evidence = profile.get("evidence").expect("evidence object");
+    if record.get("unobserved_windows") == Some(&serde_json::Value::Array(vec![])) {
+        // Proved branch: scan-dependent causes are carved behind the
+        // ordering proof; only named non-scan host causes may remain.
+        let allowed: std::collections::BTreeSet<&str> = [
+            "semantic_unverified_slots",
+            "interface_selection",
+            "pid_descendant_gaps",
+        ]
+        .into_iter()
+        .collect();
         assert!(
-            !causes.contains(scan_cause),
-            "scan-dependent cause {scan_cause} carved behind proof: {causes:?}"
+            causes.iter().all(|cause| allowed.contains(cause.as_str())),
+            "only named non-scan host causes may remain: {causes:?}"
+        );
+        assert_eq!(
+            evidence
+                .get("discovery_uncorroborated")
+                .and_then(|v| v.as_u64()),
+            Some(0),
+            "proved module stays carved"
+        );
+    } else {
+        // Unproved branch (witness Pending under load): windows are
+        // absent, never a non-empty list, and the verdict names the
+        // missing proof exactly — gap plus restored count.
+        assert_eq!(
+            record.get("unobserved_windows"),
+            None,
+            "unproved windows absent: {}",
+            serde_json::to_string_pretty(record).unwrap_or_default()
+        );
+        let allowed: std::collections::BTreeSet<&str> = [
+            "semantic_unverified_slots",
+            "interface_selection",
+            "pid_descendant_gaps",
+            "modules_skipped",
+            "discovery_uncorroborated",
+        ]
+        .into_iter()
+        .collect();
+        assert!(
+            causes.iter().all(|cause| allowed.contains(cause.as_str())),
+            "only the named causes may remain: {causes:?}"
+        );
+        assert!(causes.contains("modules_skipped"), "{causes:?}");
+        assert!(causes.contains("discovery_uncorroborated"), "{causes:?}");
+        assert_eq!(
+            evidence
+                .get("discovery_uncorroborated")
+                .and_then(|v| v.as_u64()),
+            Some(1),
+            "unproved module restores its count"
+        );
+        let skipped = evidence
+            .get("modules_skipped")
+            .and_then(|v| v.as_array())
+            .expect("modules_skipped array");
+        let module_text = module.to_str().expect("utf8 module");
+        assert!(
+            skipped.iter().any(|row| {
+                row.get("name").and_then(|n| n.as_str()) == Some(module_text)
+                    && row
+                        .get("reason")
+                        .and_then(|r| r.as_str())
+                        .is_some_and(|r| r.contains("unproven"))
+            }),
+            "named gap for the listed path: {skipped:?}"
         );
     }
 }

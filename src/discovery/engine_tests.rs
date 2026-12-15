@@ -29605,6 +29605,10 @@ fn exhausted_selection_authority_keeps_a_readable_opaque_table_count_only() {
         .iter()
         .find(|mapping| {
             ObjectKey::of(mapping) == provider.key
+                // A ---p guard mapping between segments can also cover
+                // the offset (64 KiB-aligned layouts); only a readable
+                // mapping carries the table word.
+                && mapping.permissions[0] == b'r'
                 && offset
                     .checked_sub(mapping.file_offset)
                     .is_some_and(|delta| delta < mapping.end - mapping.start)
@@ -96885,6 +96889,10 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
         .iter()
         .find(|mapping| {
             ObjectKey::of(mapping) == provider.key
+                // A ---p guard mapping between segments can also cover
+                // the offset (64 KiB-aligned layouts); only a readable
+                // mapping carries the table word.
+                && mapping.permissions[0] == b'r'
                 && offset
                     .checked_sub(mapping.file_offset)
                     .is_some_and(|delta| delta < mapping.end - mapping.start)
@@ -97218,6 +97226,10 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
         .iter()
         .find(|mapping| {
             ObjectKey::of(mapping) == provider.key
+                // A ---p guard mapping between segments can also cover
+                // the offset (64 KiB-aligned layouts); only a readable
+                // mapping carries the table word.
+                && mapping.permissions[0] == b'r'
                 && offset
                     .checked_sub(mapping.file_offset)
                     .is_some_and(|delta| delta < mapping.end - mapping.start)
@@ -97402,6 +97414,10 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
         .iter()
         .find(|mapping| {
             ObjectKey::of(mapping) == provider.key
+                // A ---p guard mapping between segments can also cover
+                // the offset (64 KiB-aligned layouts); only a readable
+                // mapping carries the table word.
+                && mapping.permissions[0] == b'r'
                 && offset
                     .checked_sub(mapping.file_offset)
                     .is_some_and(|delta| delta < mapping.end - mapping.start)

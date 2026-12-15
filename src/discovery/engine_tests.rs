@@ -8726,7 +8726,6 @@ fn terminal_drain_prunes_a_pending_assessment_whose_group_exited() {
     // mid-capture must not be terminalized as a loss when the terminal
     // re-poll proves the whole group exited.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(61), child.pid()).unwrap();
     let view_exit_ns = view.admitted_ns();
@@ -8734,11 +8733,8 @@ fn terminal_drain_prunes_a_pending_assessment_whose_group_exited() {
     engine.views.push(view);
     engine.queue_leader_exit_assessment(ProcessViewId(61), Some(view_exit_ns));
     child.close();
-
     assert_eq!(engine.views[0].original_exited(), Ok(true));
-
     engine.settle_terminal_drain();
-
     assert!(engine.pending_leader_exit_views.is_empty());
     assert_eq!(
         engine.task_uprobe_link_losses, 0,
@@ -8752,7 +8748,6 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
     // counting": a counted loss whose group is still live at capture end
     // keeps its gap.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(62), child.pid()).unwrap();
     let view_exit_ns = view.admitted_ns();
@@ -8769,9 +8764,7 @@ fn terminal_drain_keeps_a_counted_loss_whose_group_lives() {
         polled,
     );
     assert_eq!(assessment, LeaderExitAssessment::LinkLoss);
-
     engine.settle_terminal_drain();
-
     assert_eq!(
         engine.task_uprobe_link_losses, 1,
         "a group still live at capture end keeps its counted loss"
@@ -8814,7 +8807,6 @@ fn group_record_at(kind: u8, pid: u32, hook_ts_ns: u64) -> DiscoveryRecord {
 /// the view's admission time. Returns the engine, the child and that time.
 fn counted_leader_exit_loss(id: u32) -> (Engine, ParkedSleep, u64) {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(id), child.pid()).unwrap();
     let exit_ns = view.admitted_ns();
@@ -8857,11 +8849,8 @@ fn terminal_drain_keeps_a_loss_whose_group_was_observed_after_the_leader_exit() 
         )
         .unwrap();
     child.close();
-
     assert_eq!(engine.views[0].original_exited(), Ok(true));
-
     engine.settle_terminal_drain();
-
     assert_eq!(
         engine.task_uprobe_link_losses, 1,
         "a member observed after the leader exit keeps the loss"
@@ -8891,9 +8880,7 @@ fn terminal_drain_withdraws_a_loss_whose_group_was_only_observed_before_the_exit
         )
         .unwrap();
     child.close();
-
     engine.settle_terminal_drain();
-
     assert_eq!(engine.task_uprobe_link_losses, 0);
     assert!(engine.counted_leader_exit_views.is_empty());
 }
@@ -8903,7 +8890,6 @@ fn terminal_drain_keeps_a_pending_assessment_observed_after_the_exit() {
     // The pending path takes the same gate: an unanswerable assessment
     // whose group ran after the exit hook still counts at capture end.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(65), child.pid()).unwrap();
     let exit_ns = view.admitted_ns();
@@ -8913,9 +8899,7 @@ fn terminal_drain_keeps_a_pending_assessment_observed_after_the_exit() {
     engine.queue_leader_exit_assessment(ProcessViewId(65), Some(exit_ns));
     engine.note_group_record(&group_record_at(DISCOVERY_KIND_EXEC, pid, exit_ns + 5));
     child.close();
-
     engine.settle_terminal_drain();
-
     assert_eq!(engine.task_uprobe_link_losses, 1);
 }
 
@@ -8924,7 +8908,6 @@ fn terminal_drain_keeps_a_loss_whose_exit_order_is_unknown() {
     // Without a known exit hook time nothing can bound the survivor
     // window, so the count stays.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let view = ProcessView::open(ProcessViewId(66), child.pid()).unwrap();
     let mut engine = wide_system_engine();
@@ -8939,9 +8922,7 @@ fn terminal_drain_keeps_a_loss_whose_exit_order_is_unknown() {
         polled,
     );
     child.close();
-
     engine.settle_terminal_drain();
-
     assert_eq!(engine.task_uprobe_link_losses, 1);
 }
 
@@ -8960,12 +8941,9 @@ fn terminal_drain_withdraws_a_loss_whose_exited_view_was_removed() {
     // withdraw the transient.
     let (mut engine, child, _) = counted_leader_exit_loss(67);
     child.close();
-
     remove_view_like_retirement(&mut engine, ProcessViewId(67));
     assert!(engine.views.is_empty());
-
     engine.settle_terminal_drain();
-
     assert_eq!(engine.task_uprobe_link_losses, 0);
     assert!(engine.counted_leader_exit_views.is_empty());
 }
@@ -8976,7 +8954,6 @@ fn terminal_drain_keeps_a_removed_loss_whose_group_ran_after_the_exit() {
     let (mut engine, child, exit_ns) = counted_leader_exit_loss(68);
     let pid = engine.views[0].pid();
     child.close();
-
     remove_view_like_retirement(&mut engine, ProcessViewId(68));
     engine.note_group_record(&group_record_at(
         DISCOVERY_KIND_FUNCTION_LIST_RETURN,
@@ -8987,9 +8964,7 @@ fn terminal_drain_keeps_a_removed_loss_whose_group_ran_after_the_exit() {
     // view awaiting judgment must survive that prune.
     engine.prune_group_last_records(&BTreeSet::new());
     assert!(engine.group_last_record_ns.contains_key(&pid));
-
     engine.settle_terminal_drain();
-
     assert_eq!(engine.task_uprobe_link_losses, 1);
 }
 
@@ -8999,9 +8974,7 @@ fn terminal_drain_keeps_a_loss_whose_view_was_removed_while_live() {
     let (mut engine, child, _) = counted_leader_exit_loss(69);
     remove_view_like_retirement(&mut engine, ProcessViewId(69));
     child.close();
-
     engine.settle_terminal_drain();
-
     assert_eq!(engine.task_uprobe_link_losses, 1);
 }
 
@@ -9010,7 +8983,6 @@ fn terminal_drain_keeps_a_loss_whose_view_was_removed_while_live() {
 fn reuse_id_for_new_process(engine: &mut Engine, id: u32, exit_ns: u64) -> ParkedSleep {
     assert_eq!(engine.allocate_view_id().unwrap(), ProcessViewId(id));
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     engine
         .views
@@ -9032,12 +9004,9 @@ fn a_later_process_on_a_reused_id_cannot_withdraw_an_earlier_real_loss() {
         exit_ns + 1,
     ));
     first.close();
-
     remove_view_like_retirement(&mut engine, ProcessViewId(71));
-
     let second = reuse_id_for_new_process(&mut engine, 71, exit_ns + 100);
     second.close();
-
     let polled = engine.views[0].original_exited();
     assert_eq!(polled, Ok(true));
     settle_leader_exit_view(
@@ -9048,9 +9017,7 @@ fn a_later_process_on_a_reused_id_cannot_withdraw_an_earlier_real_loss() {
         polled,
     );
     remove_view_like_retirement(&mut engine, ProcessViewId(71));
-
     engine.settle_terminal_drain();
-
     assert_eq!(
         engine.task_uprobe_link_losses, 1,
         "the first process's real loss stays"
@@ -9064,7 +9031,6 @@ fn a_reused_id_keeps_each_process_judged_on_its_own_proof() {
     // id, still live at capture end, keeps its own loss.
     let (mut engine, first, exit_ns) = counted_leader_exit_loss(72);
     first.close();
-
     remove_view_like_retirement(&mut engine, ProcessViewId(72));
     assert_eq!(engine.released_leader_exit_proofs.len(), 1);
     assert!(engine.counted_leader_exit_views.is_empty());
@@ -51965,6 +51931,48 @@ fn module_only_batch_drops_records_and_loader_work() {
         "module-only owes no discovery work for a dropped record"
     );
     assert!(!outcome.changed);
+}
+
+/// Initial loader arming is skipped in module-only mode: the retained
+/// view is never scanned for a settlement the mode never performs.
+#[test]
+fn module_only_arm_initial_views_never_arms() {
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child.pid());
+    let view = ProcessView::open(ProcessViewId(0), child.pid()).unwrap();
+    let mut engine = Engine::empty();
+    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.views.push(view);
+    let mut session = ScriptedSession::with_records([], 0);
+    let (_fatal, counts) = engine.arm_initial_views(
+        &mut session,
+        &mut true,
+        &mut PendingViewRetirements::new(),
+        &|| false,
+    );
+    child.close();
+    assert_eq!(counts.attempted, 0);
+    assert_eq!(engine.loader_arms, 0);
+}
+
+/// File learning never arms in module-only mode, and stays silent:
+/// no learner and no learned-skip gap (staging is off by design).
+#[test]
+fn module_only_start_file_learning_never_arms() {
+    let mut engine = Engine::empty();
+    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.scope = Scope::System;
+    engine.start_file_learning();
+    assert!(engine.file_learner.is_none());
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .all(|skip| skip.subject != crate::render::LEARNED_SKIP_SUBJECT),
+        "no learned-skip gap files in module-only mode: {:?}",
+        engine.counters.object_skips
+    );
 }
 
 /// Projection stamps the additive `discovery_mode` key exactly in

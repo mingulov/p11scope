@@ -652,6 +652,70 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertIn("  cell::uninvited", result.stderr)
             self.assertNotIn("verify:", result.stdout)
 
+    def _curation_with_x86_only_member(self, temp, host_arch):
+        out, err, status = write_record(
+            temp, "terse", b"cell::a: test\ncell::alt_a: test\n", b"", 0
+        )
+        arrays = self.write_arrays(
+            temp,
+            DEFAULT_TESTS=["cell::a"],
+            ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+            BTRFS_TESTS=["cell::x86only"],
+            SKIP_TESTS=list(self.PROOFS),
+        )
+        proof, wide = self.write_proof_and_wide(temp)
+        x86_only = temp / "x86only.txt"
+        x86_only.write_text("cell::x86only\n", encoding="utf-8")
+        toolbin, hout, herr, hrc = tool_with_hash(temp)
+        record = temp / "record.json"
+        result = run_verdict(
+            "verify-curation",
+            "--terse-stdout",
+            str(out),
+            "--terse-stderr",
+            str(err),
+            "--terse-rc",
+            str(status),
+            "--tool",
+            toolbin,
+            "--hash-stdout",
+            hout,
+            "--hash-stderr",
+            herr,
+            "--hash-rc",
+            hrc,
+            "--flavor",
+            "default",
+            *arrays,
+            "--proof-names",
+            str(proof),
+            "--wide-only",
+            str(wide),
+            "--host-arch",
+            host_arch,
+            "--x86-only",
+            str(x86_only),
+            "--record",
+            str(record),
+        )
+        return result
+
+    def test_curation_x86_only_member_absent_tolerated_on_aarch64(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self._curation_with_x86_only_member(
+                Path(temporary), "aarch64"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_curation_x86_only_member_absent_is_drift_on_x86_64(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self._curation_with_x86_only_member(
+                Path(temporary), "x86_64"
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("curation drift against ", result.stderr)
+            self.assertIn("  cell::x86only", result.stderr)
+
     def test_curation_both_present_alternatives_refuse(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)

@@ -1120,6 +1120,13 @@ ROWS = [
       "test_curation_serialization_refuses_each_unwritable_member",),
      ("F12-W-WIDE_ONLY_TESTS-chain: chain dropped",
       "F13-W-WIDE_ONLY_TESTS-each: chain dropped (per-line twin)",), ""),
+    ("C14l", "curation", "curation serialization (X86_64_ONLY_TESTS)", RUNNER,
+     'print_array_or_nothing X86_64_ONLY_TESTS >"$dir/X86_64_ONLY_TESTS.txt" || return 1',
+     "write fails refuse with rc 1 before judging",
+     ("test_fail_closed_exit_chains_are_pinned",
+      "test_curation_serialization_refuses_each_unwritable_member",),
+     ("F12-W-X86_64_ONLY_TESTS-chain: chain dropped",
+      "F13-W-X86_64_ONLY_TESTS-each: chain dropped (per-line twin)",), ""),
     ("C14j", "curation", "curation serialization (PRIVATE_IMAGE_PROOF_NAMES)", RUNNER,
      'print_array_or_nothing PRIVATE_IMAGE_PROOF_NAMES >"$dir/PRIVATE_IMAGE_PROOF_NAMES.txt" || return 1',
      "write fails refuse with rc 1 before judging",
@@ -1260,6 +1267,22 @@ ROWS = [
      "proven-absent alternatives are not listed",
      ("test_list_omits_a_proven_absent_alternative",),
      ("P11: absent reads as listable",), ""),
+    ("C27e", "curation", "x86-only probe-error/omit arm (--list)", RUNNER,
+     "--list refused: membership probe failed",
+     "x86_64-only btrfs members absent from the binary are omitted "
+     "from the listing (tolerated only off x86_64); a failed probe "
+     "refuses the listing, rc 1",
+     ("test_list_omits_absent_x86_only_btrfs_members",
+      "test_list_refuses_a_failing_x86_only_probe"),
+     ("P12: x86_64-only list probe ignored",), ""),
+    ("C27f", "curation", "x86-only probe-error/omit arm (selection)", RUNNER,
+     "selection refused: membership probe failed",
+     "x86_64-only btrfs members absent from the binary are skipped "
+     "with a note (tolerated only off x86_64); a failed probe "
+     "refuses the run, exit 1",
+     ("test_run_omits_absent_x86_only_btrfs_member",
+      "test_run_refuses_a_failing_x86_only_probe"),
+     ("P13: x86_64-only selection probe ignored",), ""),
     ("C28", "curation", "probe-membership call", RUNNER,
      '    python3 -I "$VERDICT_MOD" probe-membership \\\n'
      '        --terse-stdout "$mod_records/terse.stdout" \\\n'

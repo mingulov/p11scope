@@ -20,6 +20,7 @@ Run: python3 -I tests/python/test_privileged_tests_workflow.py -v
 import importlib.util
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -2188,6 +2189,9 @@ VERDICT_SUBST_ALLOWLIST = (
      "one-time binary path resolution (builtins only)"),
     ('outdir=$(CDPATH=\'\' cd "$outdir" && pwd)',
      "one-time outdir path resolution (builtins only)"),
+    ('host_arch=$(uname -m)',
+     "host architecture read for the x86_64-only curation tolerance "
+     "(static config, never tool output)"),
 )
 
 # Deleted shell probes and tool-output variables: none may appear
@@ -2833,6 +2837,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 "KNOWN_FAILING_TYPED_TESTS",
                 "SKIP_TESTS",
                 "WIDE_ONLY_TESTS",
+                "X86_64_ONLY_TESTS",
                 "PRIVATE_IMAGE_PROOF_NAMES",
                 "WIDE_DETAILED_2112_TESTS",
             )
@@ -2874,6 +2879,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             "KNOWN_FAILING_TYPED_TESTS",
             "SKIP_TESTS",
             "WIDE_ONLY_TESTS",
+            "X86_64_ONLY_TESTS",
             "PRIVATE_IMAGE_PROOF_NAMES",
             "WIDE_DETAILED_2112_TESTS",
         )
@@ -3046,6 +3052,74 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn(alts[0], result.stdout)
             self.assertNotIn(alts[1], result.stdout)
             self.assertIn("verify: curation matches", result.stdout)
+
+    def test_list_omits_absent_x86_only_btrfs_members(self):
+        x86only = shell_array(self.source, "X86_64_ONLY_TESTS")
+        self.assertTrue(x86only)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source,
+                binary_missing=tuple(x86only))
+            run = outcome["run"]
+            for name in x86only:
+                self.assertNotIn(name, run.stdout)
+            if platform.machine() == "x86_64":
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                for name in x86only:
+                    self.assertIn(name, run.stderr)
+            else:
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertIn("verify: curation matches", run.stdout)
+
+    def test_list_refuses_a_failing_x86_only_probe(self):
+        x86only = shell_array(self.source, "X86_64_ONLY_TESTS")
+        self.assertTrue(x86only)
+        # --list probes the two feature alternatives first (listing
+        # calls 1-2); the first x86_64-only probe is listing call 3.
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source, list_fail_on=3)
+            run = outcome["run"]
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("membership probe failed", run.stderr)
+            self.assertIn(x86only[0], run.stderr)
+            self.assertNotIn("verify: curation matches", run.stdout)
+
+    def test_run_omits_absent_x86_only_btrfs_member(self):
+        x86only = shell_array(self.source, "X86_64_ONLY_TESTS")
+        self.assertTrue(x86only)
+        anchor = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [x86only[0], anchor], "pass",
+                extra_args=("--include-btrfs",),
+                binary_missing=tuple(x86only))
+            run = outcome["run"]
+            if platform.machine() == "x86_64":
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("curation drift", run.stderr)
+            else:
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertNotIn(x86only[0], outcome["selection"])
+                self.assertIn(anchor, outcome["selection"])
+                self.assertIn("x86_64-only and absent", run.stderr)
+
+    def test_run_refuses_a_failing_x86_only_probe(self):
+        x86only = shell_array(self.source, "X86_64_ONLY_TESTS")
+        self.assertTrue(x86only)
+        anchor = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        # Listing calls: curation (1), the two alternative probes
+        # (2-3); the first x86_64-only selection probe is call 4.
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [anchor], "pass",
+                extra_args=("--include-btrfs",), list_fail_on=4)
+            run = outcome["run"]
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("membership probe failed", run.stderr)
+            self.assertIn(x86only[0], run.stderr)
+            self.assertNotIn("RUN ", run.stdout)
+
     def test_run_refuses_a_failing_membership_probe(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")
         self.assertTrue(alts)
@@ -3762,7 +3836,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         chained = re.findall(
             r"(?m)^\s*print_array_or_nothing .* \|\| return 1$", self.source
         )
-        self.assertEqual(11, len(chained), chained)
+        self.assertEqual(12, len(chained), chained)
 
     def test_closure_table_covers_every_anchor_occurrence(self):
         # Controller rule: no occurrence selection. Every occurrence of

@@ -220,6 +220,7 @@ write_verdict_arrays() {
     print_array_or_nothing KNOWN_FAILING_TYPED_TESTS >"$dir/KNOWN_FAILING_TYPED_TESTS.txt" || return 1
     print_array_or_nothing SKIP_TESTS >"$dir/SKIP_TESTS.txt" || return 1
     print_array_or_nothing WIDE_ONLY_TESTS >"$dir/WIDE_ONLY_TESTS.txt" || return 1
+    print_array_or_nothing X86_64_ONLY_TESTS >"$dir/X86_64_ONLY_TESTS.txt" || return 1
     print_array_or_nothing PRIVATE_IMAGE_PROOF_NAMES >"$dir/PRIVATE_IMAGE_PROOF_NAMES.txt" || return 1
     print_array_or_nothing WIDE_DETAILED_2112_TESTS >"$dir/WIDE_DETAILED_2112_TESTS.txt" || return 1
 }
@@ -1163,6 +1164,18 @@ discovery::unbound_exe::tests::privileged_btrfs_subvolume_collision_resolves_amb
 discovery::identity::tests::btrfs_live_two_subvolumes_merge_per_file
 )
 
+# Btrfs members compiled only on x86_64 (`#[cfg(target_arch = "x86_64")]`
+# in src/discovery/sweep_attribution_tests.rs: their fixtures require
+# the x86-64 LP64 syscall ABI). They stay curated in BTRFS_TESTS; on a
+# non-x86_64 binary the curation judge tolerates exactly these names
+# absent (keyed on the host arch the runner passes), the --list and
+# run selections probe the binary and skip the absent members, and on
+# x86_64 a missing member is still curation drift.
+X86_64_ONLY_TESTS=(
+discovery::sweep_attribution::tests::privileged_d4_btrfs_clone_without_files_backend_parity
+discovery::sweep_attribution::tests::privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity
+)
+
 # Cells reading the staged two-subvolume pair: the runner creates two
 # subvolumes on the btrfs loop mount, copies one ELF seed into each,
 # and exports their paths as P11SCOPE_TEST_BTRFS_FILES for these cells
@@ -1527,6 +1540,7 @@ print_array_or_nothing() {
 check_curation() {
     check_skip_alignment || return 1
     local bin=$1 flavor=${2:-default} verify=${3:-none} workdir mod_rc=0
+    local host_arch=$(uname -m)
     workdir=$(mktemp -d) || { echo "$PROG: cannot create temp dir" >&2; return 1; }
     record_tool "$workdir/hash.stdout" "$workdir/hash.stderr" \
         "$workdir/hash.status" sha256sum "$bin"
@@ -1555,7 +1569,9 @@ check_curation() {
         --array KNOWN_FAILING_TYPED_TESTS="$workdir/KNOWN_FAILING_TYPED_TESTS.txt" \
         --array SKIP_TESTS="$workdir/SKIP_TESTS.txt" \
         --proof-names "$workdir/PRIVATE_IMAGE_PROOF_NAMES.txt" \
-        --wide-only "$workdir/WIDE_ONLY_TESTS.txt" || mod_rc=$?
+        --wide-only "$workdir/WIDE_ONLY_TESTS.txt" \
+        --host-arch "$host_arch" \
+        --x86-only "$workdir/X86_64_ONLY_TESTS.txt" || mod_rc=$?
     rm -rf "$workdir"
     return "$mod_rc"
 }
@@ -1668,8 +1684,27 @@ list_mode() {
     for i in "${!SKIP_TESTS[@]}"; do
         echo "${SKIP_TESTS[$i]} :: ${SKIP_REASONS[$i]}"
     done
-    echo "btrfs (${#BTRFS_TESTS[@]}, --include-btrfs only)"
-    printf '%s\n' "${BTRFS_TESTS[@]}"
+    # x86_64-only btrfs members: list exactly the gated members this
+    # binary carries (both on x86_64; none on aarch64, where the
+    # curation judge tolerates their absence). A probe failure refuses.
+    local -A x86_only_list=()
+    for name in "${X86_64_ONLY_TESTS[@]}"; do x86_only_list["$name"]=1; done
+    local -a btrfs_all=()
+    for name in "${BTRFS_TESTS[@]}"; do
+        if [ -n "${x86_only_list[$name]+present}" ]; then
+            mod_rc=0
+            binary_has_ignored "$bin" "$name" || mod_rc=$?
+            case $mod_rc in
+                0) ;;
+                1) continue ;;
+                *) echo "$PROG: --list refused: membership probe failed for $name" >&2
+                    return 1 ;;
+            esac
+        fi
+        btrfs_all+=("$name")
+    done
+    echo "btrfs (${#btrfs_all[@]}, --include-btrfs only)"
+    printf '%s\n' "${btrfs_all[@]}"
     echo "overlay (${#OVERLAY_TESTS[@]}, --include-overlay only)"
     printf '%s\n' "${OVERLAY_TESTS[@]}"
     echo "expected-failures (${#EXPECTED_FAILURE_TESTS[@]}, --include-expected-failures only)"
@@ -2049,7 +2084,23 @@ main() {
             done
         fi
         if [ "$include_btrfs" -eq 1 ]; then
+            # x86_64-only members absent from a non-x86_64 binary are
+            # skipped with a note (the curation judge has already
+            # tolerated exactly those absences); a probe failure refuses.
+            local -A x86_only_run=()
+            for name in "${X86_64_ONLY_TESTS[@]}"; do x86_only_run["$name"]=1; done
             for name in "${BTRFS_TESTS[@]}"; do
+                if [ -n "${x86_only_run[$name]+present}" ]; then
+                    mod_rc=0
+                    binary_has_ignored "$bin" "$name" || mod_rc=$?
+                    case $mod_rc in
+                        0) ;;
+                        1) echo "$PROG: note: $name is x86_64-only and absent from this binary; skipped" >&2
+                            continue ;;
+                        *) echo "$PROG: selection refused: membership probe failed for $name" >&2
+                            exit 1 ;;
+                    esac
+                fi
                 if selected "$name"; then
                     selected_runnable+=("$name")
                 fi

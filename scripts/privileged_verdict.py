@@ -392,6 +392,14 @@ def judge_verify_curation(args, judge):
     proof_names = set(read_names_file(args.proof_names, "proof names"))
     proof_curated = set(arrays["SKIP_TESTS"]) & proof_names
     wide_only = set(read_names_file(args.wide_only, "wide-only names"))
+    # x86_64-only curated members (cfg(target_arch = "x86_64") cells):
+    # absent from a non-x86_64 binary by construction, so the runner
+    # passes its host arch and exactly those names are tolerated there.
+    # On an x86_64 host the same absence is drift, never tolerated.
+    x86_only = set()
+    if getattr(args, "x86_only", None):
+        x86_only = set(read_names_file(args.x86_only, "x86_64-only names"))
+    host_arch = getattr(args, "host_arch", "x86_64") or "x86_64"
     rest = []
     for name in missing_bin:
         if name == "":
@@ -401,6 +409,8 @@ def judge_verify_curation(args, judge):
         if args.flavor == "full512" and name in wide_only:
             continue
         if name in alternatives and alt_present == 1:
+            continue
+        if host_arch != "x86_64" and name in x86_only:
             continue
         rest.append(name)
     missing_bin = rest
@@ -1286,6 +1296,8 @@ def build_parser():
     curation.add_argument("--array", action="append", default=[], metavar="NAME=PATH")
     curation.add_argument("--proof-names", required=True)
     curation.add_argument("--wide-only", required=True)
+    curation.add_argument("--x86-only", required=False, default=None)
+    curation.add_argument("--host-arch", required=False, default="x86_64")
     curation.add_argument(
         "--verify-label", choices=("none", "default", "full512"), default="none"
     )

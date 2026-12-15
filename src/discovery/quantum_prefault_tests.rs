@@ -235,7 +235,7 @@ fn prefault_custody_compares_kernel_identities_not_maps_devices() {
     // layout as (0,2049), never the maps device (8,1); the old proof
     // dropped every such range.
     let ext4 = FileIdentity {
-        dev: u64::from(libc::makedev(8, 1)),
+        dev: libc::makedev(8, 1),
         ino: 42,
     };
     assert!(prefault_range_proven_with(
@@ -247,7 +247,7 @@ fn prefault_custody_compares_kernel_identities_not_maps_devices() {
     // btrfs shape: one maps device for every subvolume; this file's
     // kernel identity carries its own subvolume device.
     let btrfs = FileIdentity {
-        dev: u64::from(libc::makedev(0, 37)),
+        dev: libc::makedev(0, 37),
         ino: 42,
     };
     assert!(prefault_range_proven_with(
@@ -258,7 +258,7 @@ fn prefault_custody_compares_kernel_identities_not_maps_devices() {
     ));
     // The stranger twin: same inode number, another subvolume.
     let stranger = FileIdentity {
-        dev: u64::from(libc::makedev(0, 38)),
+        dev: libc::makedev(0, 38),
         ino: 42,
     };
     assert!(!prefault_range_proven_with(
@@ -277,7 +277,7 @@ fn prefault_custody_compares_kernel_identities_not_maps_devices() {
 }
 
 fn resident_page_count(addr: usize, len: usize) -> usize {
-    let pages = (len + 4095) / 4096;
+    let pages = len.div_ceil(4096);
     let mut vec = vec![0u8; pages];
     let rc = unsafe { libc::mincore(addr as *mut libc::c_void, len, vec.as_mut_ptr()) };
     assert_eq!(rc, 0, "mincore: {}", std::io::Error::last_os_error());
@@ -295,6 +295,7 @@ fn prefault_fixture_file() -> (tempfile::TempDir, std::path::PathBuf, std::fs::F
         .read(true)
         .write(true)
         .create(true)
+        .truncate(true)
         .open(&path)
         .expect("create the fixture file");
     use std::os::unix::fs::FileExt as _;

@@ -133,7 +133,7 @@ src/discovery/engine/scan_orch.rs:1289:U:Engine::held_view_id_count
 src/discovery/engine/scan_orch.rs:1318:U:Engine::held_view_id_count
 src/discovery/engine/selection.rs:480:U:Engine::refresh_held_view_ids
 src/discovery/engine/selection.rs:2610:U:Engine::release_view_id
-src/discovery/engine/telemetry.rs:1567:U:Engine::refresh_held_view_ids
+src/discovery/engine/telemetry.rs:1564:U:Engine::refresh_held_view_ids
 src/discovery/engine/tick.rs:2350:U:Engine::release_view_id
 src/discovery/engine/tick.rs:2832:U:Engine::release_view_id
 src/discovery/engine/views.rs:100:D:Engine::allocate_view_id

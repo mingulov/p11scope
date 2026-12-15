@@ -59,8 +59,11 @@ Fail-closed rules (a green run proves each, a miss is red):
   edge) — and, for the inclusion path, every inclusion edge
   reaching the file effectively test-requiring: any
   production-capable inclusion (ungated, feature-only, `not(test)`,
-  `cfg_attr`, ...) strikes the proof. It is not a context-free
-  escape.
+  `cfg_attr`, ...) strikes the proof. A production crate root
+  (lib/bin/build-script target) is a production inclusion source
+  in its own right, so production reachability forward from such
+  a root — root included, dual-compiled seeds included — strikes
+  the proof too. It is not a context-free escape.
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
@@ -1050,6 +1053,87 @@ def self_test():
                     "canary: struck targets wrong for %s: %r want %r"
                     % (what, sorted(struck_fn(edges, seeds)),
                        sorted(want_struck)))
+        # Production crate roots are production inclusion sources
+        # in their own right (Cargo compiles them independently of
+        # every incoming edge): a compound-only root and its
+        # ordinary descendants strike, a compound edge out of a
+        # root propagates no production, and a dual-compiled seed
+        # (reached by a production edge) strikes and propagates.
+        for edges, seeds, prod, want_struck, what in [
+                ([("src/main.rs", "src/lib.rs", True),
+                  ("src/lib.rs", "src/child.rs", False)],
+                 set(), {"src/main.rs", "src/lib.rs"},
+                 {"src/main.rs", "src/lib.rs", "src/child.rs"},
+                 "production roots strike compound-only root+child"),
+                ([("src/main.rs", "src/lib.rs", True)],
+                 set(), {"src/lib.rs"}, {"src/lib.rs"},
+                 "production root itself struck"),
+                ([("src/lib.rs", "src/f.rs", True)],
+                 set(), {"src/lib.rs"}, {"src/lib.rs"},
+                 "compound edge from prod root propagates nothing"),
+                ([("src/lib.rs", "tests/seed.rs", False),
+                  ("tests/seed.rs", "src/f.rs", False),
+                  ("src/p.rs", "src/f.rs", True)],
+                 {"tests/seed.rs"}, {"src/lib.rs"},
+                 {"src/lib.rs", "tests/seed.rs", "src/f.rs"},
+                 "dual-compiled seed struck and propagates"),
+                ([("src/lib.rs", "src/child.rs", False)],
+                 set(), {"src/lib.rs"},
+                 {"src/lib.rs", "src/child.rs"},
+                 "ordinary child of prod root struck")]:
+            try:
+                got_struck = struck_fn(edges, seeds, prod)
+            except TypeError:
+                failures.append(
+                    "canary: production-root strike seam missing")
+                break
+            if got_struck != want_struck:
+                failures.append(
+                    "canary: struck targets wrong for %s: %r want %r"
+                    % (what, sorted(got_struck), sorted(want_struck)))
+    # End-to-end test-context core (the _compute_test_context seam
+    # the live scan uses): synthetic file universes pin the
+    # mod-decl -> edge-record -> struck -> refused wiring and the
+    # seeds/production-roots arguments at that call site, which
+    # helper-level pins above cannot reach.
+    gate_x = '#[cfg(all(test, feature = "x"))]'
+    for universe, seeds_arg, prod_arg, want_refused, what in [
+            ({"src/main.rs": [gate_x, '#[path = "lib.rs"]',
+                              "mod lib_copy;"],
+              "src/lib.rs": ["mod child;"],
+              "src/child.rs": ["pub fn child() {}"]},
+             set(), {"src/main.rs", "src/lib.rs"}, {},
+             "prod-root tree: compound into lib, ordinary child"),
+            ({"src/main.rs": ["mod mid;"],
+              "src/other.rs": [gate_x, '#[path = "mid.rs"]', "mod m;"],
+              "src/mid.rs": []},
+             set(), {"src/main.rs"}, {},
+             "wiring dual: prod ordinary + compound into mid"),
+            ({"tests/seed.rs": ["mod f;"],
+              "src/prod.rs": [gate_x, '#[path = "../tests/f.rs"]',
+                              "mod f;"],
+              "tests/f.rs": []},
+             {"tests/seed.rs"}, {"src/prod.rs"},
+             {"tests/f.rs": gate_x},
+             "seed source ordinary edge keeps compound proof"),
+            ({"src/lib.rs": ['#[path = "../tests/seed.rs"]',
+                             "mod seed;"],
+              "tests/seed.rs": ["mod f;"],
+              "src/other.rs": [gate_x, '#[path = "../tests/f.rs"]',
+                               "mod f;"],
+              "tests/f.rs": []},
+             {"tests/seed.rs"}, {"src/lib.rs"}, {},
+             "dual-compiled seed: prod edge into seed strikes f")]:
+        try:
+            _tf, _rg, got_refused = _compute_test_context(
+                universe, seeds_arg, prod_arg)
+        except TypeError:
+            failures.append("canary: test-context core seam missing")
+            break
+        if got_refused != want_refused:
+            failures.append(
+                "canary: core refused gates wrong for %s: %r want %r"
+                % (what, got_refused, want_refused))
     # Decl-gate classification seam: only a compound all(test, ..)
     # stack (and not a fixed edge) makes an inclusion test-requiring;
     # not(test), feature-only, cfg_attr and all(test) alone do not.
@@ -1950,24 +2034,40 @@ def _close_test_files(all_files, decls, seeds):
         test_files = new_test
 
 
-def _production_capable_targets(edges, seeds):
-    """Targets struck by a production-capable inclusion edge.
+def _production_capable_targets(edges, seeds, prod_roots=()):
+    """Targets struck by a production-capable inclusion.
 
     `edges` is (source, target, decl_test_requiring) per inclusion:
     decl_test_requiring is True only for a fixed exact-test edge or
-    a compound all(test, ..) edge. An edge is *effectively*
-    test-requiring when its own gate requires test or its source is
-    itself test-only: a seed file, or a file whose every incoming
-    edge is effectively test-requiring (least fixpoint from the
-    seeds; a file with no incoming edge is never test-only). Every
-    other edge (ungated, feature-only, not(test), cfg_attr, any(..),
-    all(test) alone, malformed) is production-capable, and a target
-    with any such incoming edge is struck: compound proof requires
-    ALL inclusion edges reaching the file to be effectively
-    test-requiring."""
+    a compound all(test, ..) edge. `prod_roots` are the production
+    crate roots (see `_cargo_production_roots`): Cargo compiles
+    each independently of every incoming edge, so each is a
+    production inclusion source in its own right.
+
+    Inverse rule: an edge is *effectively* test-requiring when its
+    own gate requires test or its source is itself test-only: a
+    seed file, or a file whose every incoming edge is effectively
+    test-requiring (least fixpoint from the seeds; a file with no
+    incoming edge is never test-only). Every other edge (ungated,
+    feature-only, not(test), cfg_attr, any(..), all(test) alone,
+    malformed) is production-capable, and a target with any such
+    incoming edge is struck: compound proof requires ALL
+    inclusion edges reaching the file to be effectively
+    test-requiring.
+
+    Forward rule (unioned in): production reachability seeded
+    from `prod_roots` and propagated through every
+    non-test-requiring edge. A production-reachable file is
+    struck regardless of its incoming edges — a crate root itself
+    (however test-gated the edge into it), its ordinary
+    descendants, and a dual-compiled test seed a production file
+    also reaches (seed status exempts nothing once production
+    reaches the seed) are all production-compiled code."""
     incoming = {}
+    outgoing = {}
     for src, tgt, req in edges:
         incoming.setdefault(tgt, []).append((src, req))
+        outgoing.setdefault(src, []).append((tgt, req))
     test_only = set(seeds)
     changed = True
     while changed:
@@ -1977,8 +2077,18 @@ def _production_capable_targets(edges, seeds):
                     req or src in test_only for src, req in inc):
                 test_only.add(tgt)
                 changed = True
-    return {tgt for tgt, inc in incoming.items()
-            if any(not req and src not in test_only for src, req in inc)}
+    struck = {tgt for tgt, inc in incoming.items()
+              if any(not req and src not in test_only
+                     for src, req in inc)}
+    prod_reachable = set(prod_roots)
+    stack = list(prod_reachable)
+    while stack:
+        src = stack.pop()
+        for tgt, req in outgoing.get(src, ()):
+            if not req and tgt not in prod_reachable:
+                prod_reachable.add(tgt)
+                stack.append(tgt)
+    return struck | prod_reachable
 
 
 def _refused_gates(compound_gates, struck_targets, decls):
@@ -2006,16 +2116,14 @@ def _refused_gates(compound_gates, struck_targets, decls):
 _TEST_CONTEXT = None  # (test_files, regions_by_rel, refused_gates), computed once
 
 
-def _compute_test_context():
-    global _TEST_CONTEXT
-    if _TEST_CONTEXT is not None:
-        return _TEST_CONTEXT
-    all_lines = {}
-    for rel, _path in iter_files():
-        try:
-            all_lines[rel] = file_lines(rel)
-        except (OSError, UnicodeError):
-            all_lines[rel] = []
+def _test_context_core(all_lines, seeds, prod_roots):
+    """(test_files, regions, refused_gates) for one file universe:
+    the pure core `_compute_test_context` gathers the live inputs
+    for (all scanned lines, test seeds, production roots) and the
+    self-test drives with synthetic universes, so the
+    mod-decl -> edge-record -> struck -> refused wiring and the
+    seeds/prod_roots arguments are pinned end to end, not only at
+    helper level."""
     stripped_all = {r: _strip_lines(ls) for r, ls in all_lines.items()}
     regions = {r: _local_test_regions(r, ls, stripped_all[r])
                for r, ls in all_lines.items()}
@@ -2069,24 +2177,49 @@ def _compute_test_context():
         return out
 
     decls = {r: mod_decls(r) for r in all_lines}
-    pkg_roots, explicit_tests = _cargo_test_seed_sets()
-    seeds = {r for r in all_lines
-             if _path_is_test_seed(r, pkg_roots, explicit_tests)}
     test_files = _close_test_files(all_lines, decls, seeds)
     # Files reached from a compound-gated inclusion (and their
     # parent-dependent descendants) are the refused edges: test-shaped
     # files the allowlist classifies as production, recorded with the
     # refusing gate line. A file also reached by any
     # production-capable inclusion (ungated, feature-only, not(test),
-    # cfg_attr, or any other edge not effectively test-requiring) is
-    # an ordinary production inclusion and is struck: proof requires
-    # every inclusion edge reaching the file to be effectively
-    # test-requiring. Recorded so a [compound-gated] row must name a
+    # cfg_attr, or any other edge not effectively test-requiring), a
+    # production crate root itself, or any file production reaches
+    # forward from such a root (including a dual-compiled test seed)
+    # is an ordinary production inclusion and is struck: proof
+    # requires every inclusion edge reaching the file to be
+    # effectively test-requiring and no production compilation of
+    # the file itself. Recorded so a [compound-gated] row must name a
     # proven refusal of this shape (or an enclosing compound cfg in
     # its own file), never serve as a context-free escape.
-    struck = _production_capable_targets(edge_records, seeds)
+    struck = _production_capable_targets(edge_records, seeds, prod_roots)
     refused_gates = _refused_gates(compound_gates, struck, decls)
-    _TEST_CONTEXT = (test_files, regions, refused_gates)
+    return (test_files, regions, refused_gates)
+
+
+def _compute_test_context(all_lines=None, seeds=None, prod_roots=None):
+    """Live test context, computed once and cached. With an
+    injected `all_lines` universe (self-test only) the core runs
+    uncached on the given seeds/production roots instead."""
+    global _TEST_CONTEXT
+    if all_lines is not None:
+        return _test_context_core(all_lines, seeds or set(),
+                                  prod_roots or set())
+    if _TEST_CONTEXT is not None:
+        return _TEST_CONTEXT
+    gathered = {}
+    for rel, _path in iter_files():
+        try:
+            gathered[rel] = file_lines(rel)
+        except (OSError, UnicodeError):
+            gathered[rel] = []
+    if seeds is None:
+        pkg_roots, explicit_tests = _cargo_test_seed_sets()
+        seeds = {r for r in gathered
+                 if _path_is_test_seed(r, pkg_roots, explicit_tests)}
+    if prod_roots is None:
+        prod_roots = _cargo_production_roots(gathered)
+    _TEST_CONTEXT = _test_context_core(gathered, seeds, prod_roots)
     return _TEST_CONTEXT
 
 

@@ -95,7 +95,12 @@ Each machine-block row carries one token:
   compound edge, an edge from a file itself only so reachable, or
   from a test seed); any production-capable inclusion (ungated,
   feature-only, `not(test)`-gated, `cfg_attr`, ...) strikes the
-  proof. `any(test, ...)` never proves the token (it is true in
+  proof. A production crate root (lib, bin or build-script
+  target) is a production inclusion source in its own right, so
+  production reachability forward from such a root — the root
+  itself included, and a test seed a production file also
+  includes included — strikes the proof too. `any(test, ...)`
+  never proves the token (it is true in
   production when another disjunct holds), and neither does a plain
   `#[cfg(test)]` gate. No switchover action is taken on its word
   alone; retoken to a `test-*` token only when the gate becomes an

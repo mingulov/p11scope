@@ -273,6 +273,35 @@ fn prefault_seam_honours_the_frame_deadline() {
     unsafe { libc::munmap(base, len) };
 }
 
+/// The entry frame gate's own observable: with the frame already
+/// spent the pass returns before the maps read, so it attempts no
+/// I/O bytes and charges no work. The residency-only honours test
+/// above cannot see this gate (the custody gate breaks the pass for
+/// the same spent frame); removing the entry guard moves the maps
+/// cost into `attempted_io_bytes` and fails this test.
+#[test]
+fn prefault_seam_entry_gate_skips_maps_and_work_when_frame_spent() {
+    let (_dir, path, _file) = prefault_fixture_file();
+    let (mut engine, view_id, object, _addr, len, base) = prefault_fixture_engine(&path);
+    engine.frame_deadline_ns = Some(1);
+    assert!(engine.frame_work_exhausted(), "the frame is already spent");
+    let attempted_before = engine.budget.attempted_io_bytes();
+    let work_before = engine.budget.work_units_count();
+    engine.prefault_manifest_getter_data(view_id, &[(object, 0, "C_GetFunctionList".into())]);
+    assert_eq!(
+        engine.budget.attempted_io_bytes(),
+        attempted_before,
+        "the entry gate returns before the maps read"
+    );
+    assert_eq!(
+        engine.budget.work_units_count(),
+        work_before,
+        "the entry gate charges no work"
+    );
+    // SAFETY: exactly the fixture mapping made above, unmapped once.
+    unsafe { libc::munmap(base, len) };
+}
+
 /// Runs the prefault with scripted gate sources: the frame clock is
 /// fresh (`deadline - 1`) except at now-call `spent_at_now_call`,
 /// where it reaches the installed deadline; the budget deadline

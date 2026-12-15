@@ -357,9 +357,10 @@ pub(crate) fn exports_entry_point(exports: &[(String, u64)]) -> bool {
 /// Cheap sound pre-test before the whole-file parse: walks the ELF
 /// header, program headers and `PT_DYNAMIC` (a few bounded preads) to
 /// find the dynamic string table, and searches it for a PKCS#11
-/// entry-point name. `Ok(false)` only when the table is found and holds
-/// no name (an export needs its name there, so none can exist); every
-/// parse doubt or I/O failure returns `Ok(true)`/`Err` and falls
+/// entry-point name. `Ok(false)` only when the table is found, holds
+/// no name, and every symbol the hash tables reach names a string
+/// inside it (an export needs its name there, so none can exist);
+/// every parse doubt or I/O failure returns `Ok(true)`/`Err` and falls
 /// through to the full authoritative parse, never a false negative.
 fn elf_may_export_entry_points(file: &std::fs::File) -> Result<bool, String> {
     use std::os::unix::fs::FileExt as _;
@@ -380,8 +381,11 @@ fn elf_may_export_entry_points_with(
     const DYNAMIC_ENTRY: usize = 16;
     const PT_LOAD: u32 = 1;
     const PT_DYNAMIC: u32 = 2;
+    const DT_HASH: i64 = 4;
     const DT_STRTAB: i64 = 5;
+    const DT_SYMTAB: i64 = 6;
     const DT_STRSZ: i64 = 10;
+    const DT_GNU_HASH: i64 = 0x6fff_fef5;
     const MAX_PHNUM: usize = 64;
     // Real program entries are 56 bytes (64-bit); anything wider
     // falls through to the full parse instead of sizing one read.
@@ -453,8 +457,8 @@ fn elf_may_export_entry_points_with(
     if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_offset, dyn_size) {
         return Ok(true);
     }
-    let mut strtab = None;
-    let mut strsz = None;
+    let (mut strtab, mut strsz) = (None, None);
+    let mut tables = SymbolTables::default();
     // One bounded read for the whole dynamic array, like the phdrs.
     let mut dynamics = vec![0u8; dyn_size as usize];
     if reader(file, &mut dynamics, dyn_offset).map_err(|error| format!("dynamic: {error}"))?
@@ -477,6 +481,12 @@ fn elf_may_export_entry_points_with(
             strtab = Some(value);
         } else if tag == DT_STRSZ {
             strsz = Some(value);
+        } else if tag == DT_SYMTAB {
+            tables.symtab = Some(value);
+        } else if tag == DT_HASH {
+            tables.sysv_hash = Some(value);
+        } else if tag == DT_GNU_HASH {
+            tables.gnu_hash = Some(value);
         }
     }
     // No terminator inside the bytes read: the loader maps the whole
@@ -487,11 +497,16 @@ fn elf_may_export_entry_points_with(
     if !saw_null {
         return Ok(true);
     }
-    let (Some(strtab), Some(strsz)) = (strtab, strsz) else {
+    let Some(strtab) = strtab else {
         // A terminated window with no string table is a certain
         // negative: the loader saw the same whole table and found no
         // names to resolve.
         return Ok(false);
+    };
+    // The loader never reads `DT_STRSZ`: without it the names it
+    // compares have no declared bound, so doubt.
+    let Some(strsz) = strsz else {
+        return Ok(true);
     };
     if strsz == 0 || strsz as usize > MAX_STRTAB {
         return Ok(true);
@@ -533,7 +548,123 @@ fn elf_may_export_entry_points_with(
         }
         start = at + 1;
     }
-    Ok(false)
+    // No entry name in the declared span is a negative only when every
+    // name the loader can compare ends inside it: the loader never
+    // checks `st_name` against `DT_STRSZ`, so a name past it resolves.
+    names_confined(file, reader, &loader, tables, &names).map(|confined| !confined)
+}
+
+/// The dynamic symbol and hash tables the loader looks names up in.
+#[derive(Clone, Copy, Default)]
+struct SymbolTables {
+    symtab: Option<u64>,
+    sysv_hash: Option<u64>,
+    gnu_hash: Option<u64>,
+}
+
+/// Whether every symbol the loader's hash tables can reach names a
+/// string NUL-terminated inside `names` (the declared string table).
+/// A missing table, an untranslatable or short read, a hash value
+/// outside its table, or a bound crossed answers `false` (doubt).
+/// Every present table is checked, whichever one a loader prefers.
+fn names_confined(
+    file: &std::fs::File,
+    reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    loader: &p11scope_manifest::elf::LoaderView,
+    tables: SymbolTables,
+    names: &[u8],
+) -> Result<bool, String> {
+    // `Elf64_Sym`: the loader ignores `DT_SYMENT`.
+    const SYMBOL: u64 = 24;
+    const MAX_SYMBOLS: u64 = 1 << 17;
+    const MAX_CHAIN_RUN: u64 = 1024;
+    // Every read (tables and symbols) fits `MAX_SYMBOLS` symbols.
+    let mut read = |vaddr: u64, len: u64| -> Result<Option<Vec<u8>>, String> {
+        if len > MAX_SYMBOLS * SYMBOL {
+            return Ok(None);
+        }
+        let Some(offset) = loader.file_offset(vaddr, len) else {
+            return Ok(None);
+        };
+        let mut bytes = vec![0u8; len as usize];
+        let got = reader(file, &mut bytes, offset).map_err(|error| format!("symbols: {error}"))?;
+        Ok((got == bytes.len()).then_some(bytes))
+    };
+    let word = |bytes: &[u8], index: u64| {
+        let at = index as usize * 4;
+        u64::from(u32::from_le_bytes(
+            bytes[at..at + 4].try_into().unwrap_or([0; 4]),
+        ))
+    };
+    let Some(symtab) = tables.symtab else {
+        return Ok(false);
+    };
+    if tables.sysv_hash.is_none() && tables.gnu_hash.is_none() {
+        return Ok(false);
+    }
+    let mut count = 0;
+    if let Some(hash) = tables.sysv_hash {
+        let Some(head) = read(hash, 8)? else {
+            return Ok(false);
+        };
+        let (nbucket, nchain) = (word(&head, 0), word(&head, 1));
+        // Buckets and chains hold symbol indices (0 ends a chain); the
+        // loader follows them unchecked, so each must stay below `nchain`.
+        let Some(table) = read(hash.saturating_add(8), (nbucket + nchain) * 4)? else {
+            return Ok(false);
+        };
+        let outside = |value: u64| value != 0 && value >= nchain;
+        if (0..nbucket + nchain).any(|index| outside(word(&table, index))) {
+            return Ok(false);
+        }
+        count = nchain;
+    }
+    if let Some(hash) = tables.gnu_hash {
+        let Some(head) = read(hash, 16)? else {
+            return Ok(false);
+        };
+        let (nbuckets, symoffset, bloom) = (word(&head, 0), word(&head, 1), word(&head, 2));
+        let buckets_at = hash.saturating_add(16 + bloom * 8);
+        let Some(buckets) = read(buckets_at, nbuckets * 4)? else {
+            return Ok(false);
+        };
+        // Chains run contiguously to an end bit, so the last bucket's
+        // run ends past every symbol any bucket reaches.
+        let last = (0..nbuckets).map(|index| word(&buckets, index)).max();
+        if let Some(start) = last.filter(|last| *last != 0) {
+            if start < symoffset {
+                return Ok(false);
+            }
+            let chain_at = buckets_at.saturating_add(nbuckets * 4);
+            let mut index = start;
+            loop {
+                if index - start >= MAX_CHAIN_RUN {
+                    return Ok(false);
+                }
+                let at = chain_at.saturating_add((index - symoffset) * 4);
+                let Some(value) = read(at, 4)? else {
+                    return Ok(false);
+                };
+                if word(&value, 0) & 1 == 1 {
+                    break;
+                }
+                index += 1;
+            }
+            count = count.max(index + 1);
+        }
+    }
+    if count == 0 {
+        // No symbol is reachable, so no name can resolve.
+        return Ok(true);
+    }
+    let Some(symbols) = read(symtab, count * SYMBOL)? else {
+        return Ok(false);
+    };
+    let (symbols, _) = symbols.as_chunks::<{ SYMBOL as usize }>();
+    Ok(symbols.iter().all(|symbol| {
+        let name = u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize;
+        names.get(name..).is_some_and(|rest| rest.contains(&0))
+    }))
 }
 
 /// Display spelling for a held event fd: its readlink at this instant.

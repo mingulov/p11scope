@@ -285,6 +285,7 @@ mod drain;
 mod events;
 mod live;
 mod mounts;
+mod prefilter;
 mod proofs;
 mod startup;
 mod tail;

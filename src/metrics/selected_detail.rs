@@ -3483,12 +3483,8 @@ mod tests {
         // seq with NO fresh read. The lineage delivers with the live
         // after-mark, but the bracket is explicitly unavailable — the
         // last accepted read never masquerades as fresh.
-        let unavailable = CloseBracket::new(
-            seq,
-            CounterMode::Counts,
-            None,
-            KernelEvidence::default(),
-        );
+        let unavailable =
+            CloseBracket::new(seq, CounterMode::Counts, None, KernelEvidence::default());
         let report = close_detail_window_on_banks(
             window,
             &scene.banks,

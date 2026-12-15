@@ -313,8 +313,7 @@ fn selected_detail_after_bracket_without_baseline_mismatches_kernel() {
     // before bracket).
     let pool = test_pool();
     let scene = stage_two_providers(pool);
-    let mut brackets =
-        BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+    let mut brackets = BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
     let mut seq = 0;
     let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let read = scripted_read(

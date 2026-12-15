@@ -244,9 +244,15 @@ fn growth_rv_pool_accounting_derives_failures_from_ledger() {
         "attempted distinct minus the pool derives both stages of failures"
     );
     let row0 = growth_reported_rv_counts(&ledger, 0);
-    assert!(!row0.contains_key(&0x204), "refused RELEASE key never lands");
+    assert!(
+        !row0.contains_key(&0x204),
+        "refused RELEASE key never lands"
+    );
     assert_eq!(row0.get(&GROWTH_RVS[0]), Some(&1));
-    assert_eq!(growth_reported_rv_counts(&ledger, GROWTH_ENDPOINTS - 1), reported);
+    assert_eq!(
+        growth_reported_rv_counts(&ledger, GROWTH_ENDPOINTS - 1),
+        reported
+    );
 }
 
 #[test]

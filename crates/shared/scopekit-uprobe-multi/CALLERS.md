@@ -221,8 +221,8 @@ each PROSE or comment line is reworded.
 | `architecture/reports/tail-list.md:65` | `<top>` | `prose` | PROSE | report table names the old file; reword |
 | `architecture/reports/unused-dependencies-machete.md:23` | `<top>` | `prose` | PROSE | report prose names the old package; reword |
 | `src/attach/inventory/callers.rs:452` | `bpf_map_batch_syscall` | `comment` | PROSE | doc cites the crates/bpf-multi style; reword |
-| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:630` | `<top>` | `list` | LIST | heldfile seed-roots pin names the old crate dir; swap the directory |
-| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:661` | `<top>` | `list` | LIST | heldfile production-roots pin names the old lib path; swap the path |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:636` | `<top>` | `list` | LIST | heldfile seed-roots pin names the old crate dir; swap the directory |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:671` | `<top>` | `list` | LIST | heldfile production-roots pin names the old lib path; swap the path |
 | `crates/shared/scopekit-hostenv/CALLERS.md:80` | `<top>` | `prose` | PROSE | sibling serving-shape prose names (sink, bpf-multi); reword |
 | `crates/shared/scopekit-hostenv/CALLERS.md:93` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-hostenv/CALLERS.md:94` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |

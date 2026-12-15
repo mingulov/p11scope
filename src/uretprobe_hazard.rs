@@ -47,8 +47,10 @@ const NR_URETPROBE: u32 = 335;
 /// Both tokens are pinned by tests on every supported host; each is
 /// the native token on its own architecture only.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[allow(dead_code)]
 const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[allow(dead_code)]
 const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;
 /// The token this build's own syscalls arrive with.
 #[cfg(target_arch = "x86_64")]

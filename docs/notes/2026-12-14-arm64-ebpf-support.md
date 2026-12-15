@@ -131,22 +131,33 @@ evidence-atomic removals — each shown red against its named test.
 | Page size | Identity BPF constants (x86) | Compile-time 8192/4096; no runtime division | Harness constant scenarios + x86 object identity |
 | Page size | Probe child mapping (`probe.rs`) | Granule resolved pre-fork, passed as a plain local and used as the child mmap length | `probe_child_uses_prefork_granule` |
 | Page size | Instance/prearm calibration, unbound-exe mapping | Shared `sysconf` granule rule (≥4096, power of two) | `calibration_sites_use_kernel_granule_not_literal` (source pin); calibration cells (live) |
+| HashMap geometry | `HASHMAP_CONTROL_GROUP_WIDTH` (`src/semantics_edge/resources.rs:147`), consumed in `promotion/capacity.rs:32` and `joint_grant_storage.rs:127` | Mirrors std hashbrown group selection per target (SSE2 16 on x86-64; NEON/generic-64 8 on aarch64); identical value on x86-64 | `promotion_capacity_actual_initial_map_layouts`, `promotion_capacity_actual_supported_history_map_layout`, `promotion_capacity_actual_admission_types_reserve_before_allocating`, `joint_grant_table_envelope_covers_actual_capacity_transitions` (exact-byte allocator probes; wrong width killed on either arch) |
+| HeldIo fixture ranges | Scripted scan prefix range, single- and double-mapped arms (`semantic_validation.rs:431,437`) | Non-executable prefix emitted only when the executable segment starts past file offset 0; x86 ranges byte-identical | `joint_machine_absence_before_appearance_publishes_first_joint` and the joint-machine one-original-incarnation asserts (empty-range mutant mints 2 partitions on aarch64 offset-0 layouts) |
+| Seed-table lookup | Four helper copies (`engine_tests.rs:29611, 96895, 97232, 97420`) | Address resolves only through a readable mapping (`permissions[0] == b'r'`), matching production; x86 resolves to the same mapping | `complete_initial_arming_closed_universe_admits_no_foreign_slot` (+2 siblings), `exhausted_selection_authority_keeps_a_readable_opaque_table_count_only` (guard-VMA-first mutant unreadable → 0 slots) |
+| Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact (file, line, column, token) correspondence; a shifted row fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; see fix-round report) |
 
 x86 parity proof (same-path sequential builds at `66ca0b36a` and
-`9a0e0bb4f`, carried through `79c1c3ee2` whose remaining commits touch
-no BPF-object inputs; section comparison excluding debug/BTF/
+`9a0e0bb4f`; section comparison excluding debug/BTF/
 relocation/symbol sections): all ten objects' code sections
 byte-identical — counts/latency/timestamps bank-growth-v2, journal-v1,
 detailed, identity, inventory, inventory-callers, member-stop,
-prearm-witness. The later reader commits (`3cbd55251`, `a6f84ef1c`,
-`2ddbf559f`) touch only `#[cfg(bpf_target_arch = "aarch64")]` items,
-so the preprocessed x86 source is unchanged, and
-`crates/ebpf-common/build.rs` emits no cfg on x86-64 or `bpfel`;
-parity at the fix3 tip therefore follows by cfg construction,
-backed by the tip four-kernel load matrix within the checked-in
-verifier budgets. Cross-path builds are not used for this proof: the
-journal object's block placement is crate-fingerprint sensitive, and
-identical sources at different paths legitimately differ there.
+prearm-witness. The measured comparison at `9a0e0bb4f` covers every
+edit through that commit. Shared-crate BPF-object inputs touched
+afterward are `crates/ebpf-common/src/lib.rs` and
+`crates/ebpf-common/src/object_flow.rs` plus the new
+`crates/ebpf-common/build.rs`: every later edit to the two source
+files is confined to `#[cfg(test)]` modules (`lib.rs:2240`,
+`object_flow.rs:2038`), and `build.rs` emits no cfg on x86-64 or
+`bpfel`, so none of them compiles into the x86-64/`bpfel` objects.
+The later reader commits (`3cbd55251`, `a6f84ef1c`, `2ddbf559f`)
+add only `#[cfg(bpf_target_arch = "aarch64")]` items and a macro
+definition whose invocations expand to such cfg'd items, so the
+cfg-stripped x86-64 code items are unchanged; parity at the fix3
+tip therefore follows by cfg construction, backed by the tip
+four-kernel load matrix within the checked-in verifier budgets.
+Cross-path builds are not used for this proof: the journal object's
+block placement is crate-fingerprint sensitive, and identical
+sources at different paths legitimately differ there.
 
 ## Non-goals and follow-ups
 
@@ -158,6 +169,16 @@ identical sources at different paths legitimately differ there.
   instance/prearm calibration mappings derive the granule instead of
   assuming 4 KiB, and the host harness exercises a simulated 16 KiB
   derived shape; only 4 KiB is live-verified on a real kernel.
+- aarch64 `.rodata`-in-RX sweep coverage (preview limitation): the
+  default aarch64 link places `.rodata` in the executable LOAD
+  segment, and the discovery sweep scans only readable non-executable
+  mappings (`src/discovery/scan/bracket.rs`, sweep filter on
+  `permissions[2] != b'x'`). A provider whose function table is a
+  `const` object in `.rodata` is therefore swept on x86-64 (separate
+  read-only LOAD) and not swept on aarch64. This is subset coverage,
+  honestly absent rather than misattributed — no wrong data is
+  emitted — but full parity needs an owner decision to admit
+  read-only file-backed data inside an executable LOAD safely.
 - aarch64 naked-clone fixture workers in the sweep-attribution tests:
   the x86-64 workers stay x86-64-only and refuse honestly elsewhere.
 - CI aarch64 jobs: the shared crate's build script now names

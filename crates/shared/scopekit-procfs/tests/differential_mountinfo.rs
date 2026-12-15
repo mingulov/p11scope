@@ -247,7 +247,7 @@ mod oracle_pure {
 }
 
 // ---------------------------------------------------------------------------
-// oracle-pin: file=src/discovery/scan/acquire.rs item=read_mountinfo_pass hash=207a23646a1de9a1ea2af4b7a19b0f0f3222d7819bda4caed9b8bc7f7cfd081f, file=src/discovery/scan/acquire.rs item=scan_mountinfo_segment hash=f8133da1dbc6ed2caea931a050e9c6ac2aa891fb20a9dd7a4bd250786ff492b3, file=src/discovery/scan/acquire.rs item=drain_mountinfo_segment hash=1a4b90d39c5cf73e88158310b9bdae882c36dfc686b40eb65bda56510ecab9ff
+// oracle-pin: file=src/discovery/scan/acquire.rs item=read_mountinfo_pass hash=d5a665c0b58977b4f9f597c4955540d25252e76a19135892a51ab776e7fcd661, file=src/discovery/scan/acquire.rs item=scan_mountinfo_segment hash=f8133da1dbc6ed2caea931a050e9c6ac2aa891fb20a9dd7a4bd250786ff492b3, file=src/discovery/scan/acquire.rs item=drain_mountinfo_segment hash=1a4b90d39c5cf73e88158310b9bdae882c36dfc686b40eb65bda56510ecab9ff
 // Frozen oracle: the resumable pass loop (logic verbatim;
 // CaptureWorkBudget replaced by a scripted fake with the same method names).
 // ---------------------------------------------------------------------------
@@ -264,6 +264,9 @@ mod oracle_read {
     // oracle-pin: file=src/discovery/scan/acquire.rs item=MOUNTINFO_BYTE_STRIDE hash=87ce4d7531e57c203bcb0a3e008b5510df940822c4b278cf397ff474131f489e
     pub const MOUNTINFO_BYTE_STRIDE: usize = 8 * 1024;
     pub const READ_CHUNK: usize = 1024 * 1024;
+    // In-tree io_capped bound, value-identical (the oracle file has
+    // no io_capped module to import it from).
+    pub const MAX_CONSECUTIVE_INTERRUPTED_READS: u32 = 100;
     // oracle-pin: file=src/discovery/scan/acquire.rs item=MOUNTINFO_CEILING_REASON hash=5637360e31e33189c259abbcb870e960ce635900fa1c34c71364588db28f3525
     pub const MOUNTINFO_CEILING_REASON: &str =
         "capture mountinfo byte ceiling reached; the incomplete mount table was refused";
@@ -668,6 +671,7 @@ mod oracle_read {
 
         use std::ops::ControlFlow::Break;
         let mut chunk = vec![0; chunk_size.max(1)];
+        let mut interrupted = 0u32;
         loop {
             if progress.scanned < progress.table.len() {
                 if let Break(outcome) =
@@ -715,10 +719,20 @@ mod oracle_read {
             }
 
             let read = match reader.read(&mut chunk[..wanted]) {
-                Ok(read) => read,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Ok(read) => {
+                    interrupted = 0;
+                    read
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    interrupted += 1;
+                    if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                        return Err(format!("cannot read mount table: {error}"));
+                    }
+                    continue;
+                }
                 Err(error) => return Err(format!("cannot read mount table: {error}")),
             };
+            let read = read.min(wanted);
             budget.record_io(read);
             if read == 0 {
                 if let Some(reason) = deadline(budget) {
@@ -1335,4 +1349,137 @@ fn interrupt_and_error_readers_match() {
             (a, b) => panic!("mode {mode} split: {a:?} vs {b:?}"),
         }
     }
+}
+
+/// A reader that only interrupts: the bounded pass must stop at the
+/// consecutive-interrupt cap on both sides instead of spinning, and
+/// an over-reporting reader must clamp to its offer on both sides.
+#[test]
+fn interrupt_storm_and_overreport_readers_match() {
+    // End-of-file waits behind the storm: without the cap the
+    // read would reach it and complete empty, so the refusal
+    // below is the cap's own doing, not a hang.
+    struct InterruptThenData {
+        faults: u32,
+        at: usize,
+        data: Vec<u8>,
+    }
+    impl Read for InterruptThenData {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.faults > 0 {
+                self.faults -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            let n = (self.data.len() - self.at).min(out.len());
+            out[..n].copy_from_slice(&self.data[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+    }
+    struct OverReport {
+        data: Vec<u8>,
+        sent: bool,
+    }
+    impl Read for OverReport {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.sent {
+                return Ok(0);
+            }
+            self.sent = true;
+            let n = self.data.len().min(out.len());
+            out[..n].copy_from_slice(&self.data[..n]);
+            Ok(out.len() + 10)
+        }
+    }
+    fn script() -> oracle_read::FakeBudget {
+        oracle_read::FakeBudget {
+            units_left: u64::MAX,
+            spend_reason: oracle_read::WORK_CEILING_REASON,
+            stop: None,
+            window_left: u64::MAX,
+            window_err: false,
+            leg: u64::MAX,
+            policy: oracle_read::Policy::Inventory,
+            scan_stop: None,
+            recorded: 0,
+            spent: 0,
+        }
+    }
+
+    // Storm: both sides refuse at the cap with the same text and
+    // spend (one unit per attempted read, cap + 1 attempts).
+    let mut oracle_budget = script();
+    let oracle_out = oracle_read::read_mountinfo_with(
+        InterruptThenData {
+            faults: 101,
+            at: 0,
+            data: Vec::new(),
+        },
+        &mut oracle_budget,
+        64,
+        |_: &mut oracle_read::FakeBudget| None,
+    );
+    let mut port_budget = Adapter {
+        inner: script(),
+        deadline_after: None,
+        deadline_reason: "",
+    };
+    let port_out = procfs::read_mountinfo_with(
+        InterruptThenData {
+            faults: 101,
+            at: 0,
+            data: Vec::new(),
+        },
+        &mut port_budget,
+        64,
+        Adapter::deadline,
+    );
+    assert_eq!(
+        oracle_out,
+        Err("cannot read mount table: hostile".to_string())
+    );
+    assert_eq!(
+        port_out.unwrap_err().to_string(),
+        "cannot read mount table: hostile"
+    );
+    assert_eq!(oracle_budget.spent, 101, "oracle attempts to the cap");
+    assert_eq!(port_budget.inner.spent, 101, "port attempts to the cap");
+
+    // Over-report: both sides clamp to the 1024-byte offer, record
+    // exactly that, and agree on the outcome.
+    let row = "23 1 8:1 / / rw - ext4 /dev/sda1 rw\n".as_bytes().repeat(5);
+    let mut oracle_budget = script();
+    let oracle_out = oracle_read::read_mountinfo_with(
+        OverReport {
+            data: row.clone(),
+            sent: false,
+        },
+        &mut oracle_budget,
+        1024,
+        |_: &mut oracle_read::FakeBudget| None,
+    );
+    let mut port_budget = Adapter {
+        inner: script(),
+        deadline_after: None,
+        deadline_reason: "",
+    };
+    let port_out = procfs::read_mountinfo_with(
+        OverReport {
+            data: row,
+            sent: false,
+        },
+        &mut port_budget,
+        1024,
+        Adapter::deadline,
+    );
+    match (oracle_out, port_out) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "over-report bytes"),
+        (Err(a), Err(b)) => assert_eq!(a, b.to_string(), "over-report err"),
+        (a, b) => panic!("over-report split: {a:?} vs {b:?}"),
+    }
+    assert_eq!(oracle_budget.recorded, 1024, "oracle clamped record");
+    assert_eq!(port_budget.inner.recorded, 1024, "port clamped record");
 }

@@ -20,6 +20,13 @@ pub const MAX_MAPS_BYTES: u64 = 64 * 1024 * 1024;
 /// Production per-snapshot maps entry bound.
 pub const MAX_MAP_ENTRIES: usize = 1_048_576;
 
+/// Bound on consecutive interrupted reads without progress: 100,
+/// the same value as the in-tree `MAX_CONSECUTIVE_INTERRUPTED_READS`
+/// (`crates/manifest/src/io_capped.rs`). Past it a read loop fails
+/// instead of spinning on a hostile reader or a signal storm; the
+/// count resets on every successful read.
+pub const MAX_CONSECUTIVE_INTERRUPTED_READS: u32 = 100;
+
 /// Refusal text when the maps byte ceiling cuts a snapshot (kept
 /// byte-identical so the app's refusal vocabulary does not change at
 /// the switch-over).
@@ -238,6 +245,9 @@ fn read_maps_bytes_with_buffers<R: Read, F: FnMut() -> Option<u64>, B: MapsReadB
             break;
         }
         let read = reader.read(&mut chunk[..allowed])?;
+        // A lying reader reports more than it was offered: clamp to
+        // the request before the count sizes any slice or charge.
+        let read = read.min(allowed);
         if read == 0 {
             break;
         }
@@ -407,6 +417,7 @@ pub fn read_self_maps_key_for_reader(
     let mut operation_bytes = 0u64;
     let mut pending = Vec::new();
     let mut chunk = vec![0u8; 4096];
+    let mut interrupted = 0u32;
     loop {
         if budget.probe_expired() {
             return None;
@@ -420,9 +431,22 @@ pub fn read_self_maps_key_for_reader(
         }
         let read = match reader.read(&mut chunk[..allowed]) {
             Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                // A signal storm (or a hostile reader) reports EINTR
+                // forever; stop after the same bound as every
+                // positional read loop instead of spinning.
+                interrupted = interrupted.saturating_add(1);
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return None;
+                }
+                continue;
+            }
             Err(_) => return None,
         };
+        interrupted = 0;
+        // A hostile reader may report past the offered slice: clamp
+        // to the bytes actually offered, never panic the slice below.
+        let read = read.min(allowed);
         budget.probe_record_io(read);
         operation_bytes = operation_bytes.saturating_add(read as u64);
         if read == 0 {
@@ -639,7 +663,7 @@ mod tests {
 
     /// Frozen oracle for the private probe-line parser (verbatim
     /// `crates/manifest/src/identity.rs` logic at base `656260c35`).
-    // oracle-pin: file=crates/manifest/src/identity.rs item=parse_probed_maps_line hash=abf89be48b2d30336cba27bcc88c2fc2a93eeb95341202caf959a976770ca9b3
+    // oracle-pin: file=crates/manifest/src/identity/mapping.rs item=parse_probed_maps_line hash=6c20c700e672e3e7aa32c256e8f52f2109ddaa311aea12c06e67f566c4603f9a
     #[cfg(test)]
     mod probe_oracle {
         use crate::maps::{Device, ObjectKey};

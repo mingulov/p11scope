@@ -956,6 +956,7 @@ fn read_mountinfo_pass<R: Read, B: MountTableBudget>(
 
     use std::ops::ControlFlow::Break;
     let mut chunk = vec![0; chunk_size.max(1)];
+    let mut interrupted = 0u32;
     loop {
         // Resume: scan the parked tail (bytes the fd already returned
         // past the cursor) and drain it before reading more. The stride
@@ -1002,10 +1003,26 @@ fn read_mountinfo_pass<R: Read, B: MountTableBudget>(
         }
 
         let read = match reader.read(&mut chunk[..wanted]) {
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(read) => {
+                interrupted = 0;
+                read
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                // Past a hundred consecutive interrupts without
+                // progress the fd is hostile (or the storm will never
+                // end): fail the read instead of spinning past every
+                // budget, which an unbounded probe can never see.
+                interrupted += 1;
+                if interrupted > crate::maps_read::MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return Err(MountReadError::Io(error));
+                }
+                continue;
+            }
             Err(error) => return Err(MountReadError::Io(error)),
         };
+        // A lying reader reports more than it was offered: clamp to
+        // the request before the count sizes any slice or charge.
+        let read = read.min(wanted);
         budget.record_io(read);
         if read == 0 {
             if let Some(reason) = deadline(budget) {

@@ -141,7 +141,7 @@ mod oracle {
         }
     }
 
-    // oracle-pin: file=src/discovery/scan/acquire.rs item=MapsReadBudget hash=c434fa0cb973f0d052a21463ef83d957e6928dd798c1e6a502081f5d613fb48d, file=src/discovery/scan/acquire.rs item=read_maps_bytes_with_buffers hash=f4f1830d7924584bf765bb2c4d4664e285b37c0fb5f757dba0516ba2613d670e, file=src/discovery/scan/acquire.rs item=read_maps_with_limits hash=3228db623364ebc250ba0f76bbf38e515ea90e985bccd38f38619fa90ac1b80c, file=src/discovery/scan/acquire.rs item=read_maps_checked hash=c27fd6b96ddaf073015520af253270391e8a16d5885e070779aad84097902e5d
+    // oracle-pin: file=src/discovery/scan/acquire.rs item=MapsReadBudget hash=c434fa0cb973f0d052a21463ef83d957e6928dd798c1e6a502081f5d613fb48d, file=src/discovery/scan/acquire.rs item=read_maps_bytes_with_buffers hash=cdf168ecd00cd6918f6a50bd3eca5235a1a00613ebfad3efa0c0e8e373edbcc5, file=src/discovery/scan/acquire.rs item=read_maps_with_limits hash=3228db623364ebc250ba0f76bbf38e515ea90e985bccd38f38619fa90ac1b80c, file=src/discovery/scan/acquire.rs item=read_maps_checked hash=c27fd6b96ddaf073015520af253270391e8a16d5885e070779aad84097902e5d
     // with CaptureWorkBudget replaced by the same trait the port uses
     // (names and signatures verbatim).
     pub trait MapsReadBudget {
@@ -240,6 +240,7 @@ mod oracle {
                 break;
             }
             let read = reader.read(&mut chunk[..allowed])?;
+            let read = read.min(allowed);
             if read == 0 {
                 break;
             }
@@ -290,7 +291,7 @@ mod oracle {
         Ok(reasons)
     }
 
-    // oracle-pin: file=crates/manifest/src/identity.rs item=parse_probed_maps_line hash=abf89be48b2d30336cba27bcc88c2fc2a93eeb95341202caf959a976770ca9b3, file=crates/manifest/src/identity.rs item=split_field hash=cc4655eec28d9196c8a514ad3e1d033ef2c3297cb876f6e7edd27f55cc9fbb9c, file=crates/manifest/src/identity.rs item=parse_hex_field hash=991494ba30a0093bd9912524b55621e2184db4ee8f573a27fd615cba3f1998e0, file=crates/manifest/src/identity.rs item=parse_decimal_field hash=49107da6aee0a61c57c04bb60d960379646f0ff7f065f93d8083954f7ef84dc3
+    // oracle-pin: file=crates/manifest/src/identity/mapping.rs item=parse_probed_maps_line hash=6c20c700e672e3e7aa32c256e8f52f2109ddaa311aea12c06e67f566c4603f9a, file=crates/manifest/src/identity/mapping.rs item=split_field hash=efde014b8e2fd191b38665a21ba3ca34de853f3522632558bd335ced2093143f, file=crates/manifest/src/identity/mapping.rs item=parse_hex_field hash=b900cf32acebf8c6df9c67d6ef9775b4bfa0e9e261b764558663ec22749400bd, file=crates/manifest/src/identity/mapping.rs item=parse_decimal_field hash=a9d1595de25d1da7bec34e0f0361d2c9859f61a47f12e385f8bd4914ce391bfc
     // (with the 771/777/787 helpers).
     pub fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<ObjectKey>, ()> {
         let mut fields = line
@@ -771,4 +772,140 @@ fn probe_reader_matches_the_line_oracle() {
     assert!(procfs::parse_maps(lax).is_err());
     let mut budget = reads::UnboundedProbeBudget;
     assert!(reads::read_self_maps_key_for_reader(0x401000, &mut budget, &mut &lax[..]).is_some());
+}
+
+/// The self-maps reader is sequential, not positional: under an
+/// unbounded budget an always-Interrupted reader must stop at the
+/// consecutive-interrupt bound instead of spinning forever, while a
+/// hundred interrupts still read.
+#[test]
+fn maps_key_reader_caps_consecutive_interrupts() {
+    struct InterruptThenLine {
+        faults: u32,
+        line: &'static [u8],
+        sent: bool,
+    }
+    impl std::io::Read for InterruptThenLine {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.faults > 0 {
+                self.faults -= 1;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "hostile",
+                ));
+            }
+            if self.sent {
+                return Ok(0);
+            }
+            self.sent = true;
+            let count = self.line.len().min(buf.len());
+            buf[..count].copy_from_slice(&self.line[..count]);
+            Ok(count)
+        }
+    }
+    const LINE: &[u8] = b"0000000000001000-0000000000002000 r--p 00000000 08:01 1234 /x\n";
+    let mut budget = reads::UnboundedProbeBudget;
+    let mut storm = InterruptThenLine {
+        faults: reads::MAX_CONSECUTIVE_INTERRUPTED_READS + 1,
+        line: LINE,
+        sent: false,
+    };
+    assert_eq!(
+        reads::read_self_maps_key_for_reader(0x1500, &mut budget, &mut storm),
+        None,
+        "the hundred-first consecutive interrupt refuses"
+    );
+    let mut tolerated = InterruptThenLine {
+        faults: reads::MAX_CONSECUTIVE_INTERRUPTED_READS,
+        line: LINE,
+        sent: false,
+    };
+    assert!(
+        reads::read_self_maps_key_for_reader(0x1500, &mut budget, &mut tolerated).is_some(),
+        "a hundred interrupts still read"
+    );
+}
+
+#[test]
+fn maps_key_reader_clamps_an_over_reporting_reader() {
+    struct OverReport {
+        line: &'static [u8],
+        sent: bool,
+    }
+    impl std::io::Read for OverReport {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.sent {
+                return Ok(0);
+            }
+            self.sent = true;
+            let count = self.line.len().min(buf.len());
+            buf[..count].copy_from_slice(&self.line[..count]);
+            Ok(buf.len() + 10)
+        }
+    }
+    const LINE: &[u8] = b"0000000000001000-0000000000002000 r--p 00000000 08:01 1234 /x\n";
+    let mut budget = reads::UnboundedProbeBudget;
+    let mut lying = OverReport {
+        line: LINE,
+        sent: false,
+    };
+    assert!(
+        reads::read_self_maps_key_for_reader(0x1500, &mut budget, &mut lying).is_some(),
+        "an over-reported count clamps instead of panicking"
+    );
+}
+
+/// The bounded maps-bytes reader clamps an over-reporting reader to
+/// its offer on both sides: identical bytes, reasons, and recorded
+/// charge, never a slice panic.
+#[test]
+fn maps_bytes_reader_clamps_an_over_reporting_reader() {
+    struct OverReport {
+        data: Vec<u8>,
+        sent: bool,
+    }
+    impl std::io::Read for OverReport {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.sent {
+                return Ok(0);
+            }
+            self.sent = true;
+            let n = self.data.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            Ok(buf.len() + 10)
+        }
+    }
+    let line = b"00400000-00452000 r-xp 00000000 08:02 173521 /usr/bin/x\n";
+    let table = line.repeat(4);
+    let mut oracle_budget = Script::unbounded();
+    let (oracle_bytes, oracle_reasons) = oracle::read_maps_with_limits(
+        OverReport {
+            data: table.clone(),
+            sent: false,
+        },
+        &mut oracle_budget,
+        u64::MAX,
+        usize::MAX,
+        64,
+        || None,
+    )
+    .unwrap();
+    let mut port_budget = Script::unbounded();
+    let (port_bytes, port_stops) = reads::read_maps_with_limits(
+        OverReport {
+            data: table,
+            sent: false,
+        },
+        &mut port_budget,
+        u64::MAX,
+        usize::MAX,
+        64,
+        || None,
+    )
+    .unwrap();
+    let port_reasons: Vec<&str> = port_stops.iter().map(|s| s.reason()).collect();
+    assert_eq!(oracle_bytes, port_bytes);
+    assert_eq!(oracle_reasons, port_reasons);
+    assert_eq!(oracle_budget.recorded, port_budget.recorded);
+    assert_eq!(port_budget.recorded, 64, "clamped to the offered chunk");
 }

@@ -570,6 +570,15 @@ WRAPPERS = {
 # src/fd_budget.rs:215; the port's own call sites still row by name.)
 PORT_WRAPPER_DEFS = frozenset({
     ("crates/shared/scopekit-hostenv/src/fd.rs", "open_fd_count_in"),
+    # heldfile twins of the manifest identity opens and the
+    # view_filesystem host open (beside ports, same table role).
+    ("crates/shared/scopekit-heldfile/src/open.rs", "open_regular"),
+    ("crates/shared/scopekit-heldfile/src/open.rs", "open_object"),
+    ("crates/shared/scopekit-heldfile/src/rooted.rs", "open_host_regular"),
+    # ElfSnapshot::read_retained is a distinct associated fn over a
+    # held file (elf lane), not the process read_retained held
+    # wrapper; it steps aside so attribution follows the process def.
+    ("crates/manifest/src/elf_snapshot.rs", "read_retained"),
 })
 
 # #: Selecting argv positions per tabled wrapper (METHOD-form convention:
@@ -903,7 +912,7 @@ OUT_OK = frozenset({
 # (path, line) -> target: the ported item the read implements. A lane-src
 # IN row must cite exactly its SELF triple; OUT rows in lane src/ fail.
 SELF_ROWS = {
-    ("crates/shared/scopekit-procfs/src/maps_read.rs", 394): "maps_read::read_self_maps_key_for",
+    ("crates/shared/scopekit-procfs/src/maps_read.rs", 404): "maps_read::read_self_maps_key_for",
     ("crates/shared/scopekit-procfs/src/metered.rs", 196): "metered::MeteredFile::open",
     ("crates/shared/scopekit-procfs/src/metered.rs", 217): "metered::MeteredFile::directory",
     ("crates/shared/scopekit-procfs/src/metered.rs", 237): "metered::MeteredFile::getdents",
@@ -1050,11 +1059,6 @@ UNTABLED_READERS = {
     ("crates/discover/src/main.rs", "publish_manifest"): "sandbox",
     ("crates/discover/src/main.rs", "write_private_atomically"): "sandbox",
     ("crates/discover/src/main.rs", "write_private_atomically_with"): "sandbox",
-    ("crates/manifest/src/elf.rs", "entry_file_offset"): "delegate",
-    ("crates/manifest/src/elf.rs", "exports_matching"): "delegate",
-    ("crates/manifest/src/elf.rs", "read"): "delegate",
-    ("crates/manifest/src/elf.rs", "read_with_reader"): "delegate",
-    ("crates/manifest/src/elf.rs", "symbol_file_offset"): "delegate",
     ("crates/manifest/src/identity.rs", "inspect_file"): "delegate",
     ("crates/manifest/src/identity.rs", "inspect_file_with_reader"): "delegate",
     ("crates/manifest/src/identity.rs", "inspect_file_with_reader_exporting"): "delegate",
@@ -1704,7 +1708,6 @@ UNTABLED_READERS = {
     ("src/discovery/scan/acquire.rs", "acquire_cold_survivor_maps"): "domain",
     ("src/discovery/scan/acquire.rs", "acquire_scan_maps"): "domain",
     ("src/discovery/scan/bracket.rs", "attribute_module_hint"): "domain",
-    ("src/discovery/scan/acquire.rs", "classify_empty_maps_snapshot"): "domain",
     ("src/discovery/scan/cache.rs", "cursor_file_key_for"): "domain",
     ("src/discovery/scan/acquire.rs", "exe_link"): "domain",
     ("src/discovery/scan/acquire.rs", "exe_target"): "domain",
@@ -1742,9 +1745,7 @@ UNTABLED_READERS = {
     ("src/discovery/scan/bracket.rs", "resume_view_exec"): "delegate",
     ("src/discovery/scan/bracket.rs", "scan_process_view_examined"): "domain",
     ("src/discovery/scan/bracket.rs", "scan_process_view_held"): "domain",
-    ("src/discovery/scan/bracket.rs", "scan_process_view_with_io"): "delegate",
     ("src/discovery/scan/bracket.rs", "scan_process_view_with_io_mode"): "delegate",
-    ("src/discovery/scan/bracket.rs", "scan_process_view_without_memory"): "domain",
     ("src/discovery/scan/bracket.rs", "scan_view_examined_mode"): "domain",
     ("src/discovery/scan/bracket.rs", "scan_view_with_custody"): "delegate",
     ("src/discovery/scan/bracket.rs", "scan_view_with_examined"): "delegate",
@@ -2328,6 +2329,68 @@ UNTABLED_READERS = {
     ("src/trace.rs", "on_event_process"): "domain",
     ("src/trace.rs", "on_event_process_with_executable"): "delegate",
     ("src/uretprobe_hazard.rs", "target_seccomp_mode"): "domain",
+    ("crates/discover/src/discover/siblings.rs", "parse_queued"): "sandbox",
+    ("crates/manifest/src/elf_agreement.rs", "dynamic_symbol_views_agree"): "delegate",
+    ("crates/manifest/src/elf_agreement.rs", "exports_proof_within_prefix"): "delegate",
+    ("crates/manifest/src/elf_agreement.rs", "found_exports_resolve_within_prefix"): "delegate",
+    ("crates/manifest/src/elf_agreement.rs", "found_names_resolve"): "delegate",
+    ("crates/manifest/src/elf_exports.rs", "export_facts_from_bytes"): "delegate",
+    ("crates/manifest/src/elf_exports.rs", "export_facts_scattered"): "delegate",
+    ("crates/manifest/src/elf_exports.rs", "exports_matching"): "delegate",
+    ("crates/manifest/src/elf_exports.rs", "exports_matching_bounded"): "delegate",
+    ("crates/manifest/src/elf_exports.rs", "read_export_facts"): "delegate",
+    ("crates/manifest/src/elf_exports.rs", "read_export_facts_bounded"): "delegate",
+    ("crates/manifest/src/elf_exports.rs", "read_export_facts_inner"): "delegate",
+    ("crates/manifest/src/elf_hash.rs", "chain_word"): "delegate",
+    ("crates/manifest/src/elf_hash.rs", "gnu_count_from_parsed"): "delegate",
+    ("crates/manifest/src/elf_hash.rs", "gnu_resolve_from_parsed"): "delegate",
+    ("crates/manifest/src/elf_hash.rs", "parse_gnu_table"): "delegate",
+    ("crates/manifest/src/elf_hash.rs", "parse_sysv_table"): "delegate",
+    ("crates/manifest/src/elf_hash.rs", "read"): "delegate",
+    ("crates/manifest/src/elf_needed.rs", "needed_libraries"): "delegate",
+    ("crates/manifest/src/elf_needed.rs", "needed_libraries_from_bytes"): "delegate",
+    ("crates/manifest/src/elf_needed.rs", "needed_libraries_scattered"): "delegate",
+    ("crates/manifest/src/elf_rawscan.rs", "raw_scan_facts_from_bytes_with_names"): "delegate",
+    ("crates/manifest/src/elf_rawscan.rs", "read_raw_scan_facts_bounded"): "delegate",
+    ("crates/manifest/src/elf_rawscan.rs", "read_raw_scan_facts_bounded_with_reader"): "delegate",
+    ("crates/manifest/src/elf_snapshot.rs", "raw_scan_facts"): "delegate",
+    ("crates/manifest/src/elf_snapshot.rs", "read"): "delegate",
+    ("crates/manifest/src/elf_snapshot.rs", "read_bounded"): "delegate",
+    ("crates/manifest/src/elf_snapshot.rs", "read_capped_with_reader"): "delegate",
+    ("crates/manifest/src/elf_snapshot.rs", "read_with_reader"): "delegate",
+    ("crates/manifest/src/elf_tables.rs", "entry_file_offset"): "delegate",
+    ("crates/manifest/src/elf_tables.rs", "raw_scan_facts_from_bytes"): "delegate",
+    ("crates/manifest/src/elf_tables.rs", "symbol_file_offset"): "delegate",
+    ("crates/manifest/src/elf_tables.rs", "symbol_file_offset_bounded"): "delegate",
+    ("crates/manifest/src/identity.rs", "finish_with_scattered"): "delegate",
+    ("crates/manifest/src/identity.rs", "inspect_file_with_reader_bounded"): "delegate",
+    ("crates/manifest/src/identity.rs", "inspect_scattered_with_reader"): "delegate",
+    ("crates/manifest/src/identity.rs", "read_object_bytes_capped"): "domain",
+    ("crates/manifest/src/identity.rs", "read_object_bytes_capped_inner"): "domain",
+    ("crates/manifest/src/identity.rs", "read_object_bytes_capped_with_digest"): "domain",
+    ("crates/manifest/src/identity.rs", "read_object_bytes_with_digest"): "domain",
+    ("crates/manifest/src/identity.rs", "read_object_bytes_with_inner"): "domain",
+    ("crates/manifest/src/ranged.rs", "fetch_ranged_elf"): "delegate",
+    ("crates/manifest/src/ranged.rs", "fetch_ranged_elf_with_proof"): "delegate",
+    ("crates/manifest/src/ranged.rs", "open"): "delegate",
+    ("crates/manifest/src/ranged_walk.rs", "ranged_dynamic_agreement"): "delegate",
+    ("crates/manifest/src/ranged_walk.rs", "ranged_found_exports_resolve"): "delegate",
+    ("crates/shared/scopekit-heldfile/src/open.rs", "reopen_pinned"): "ported",
+    ("crates/shared/scopekit-heldfile/src/read.rs", "read_object_bytes"): "ported",
+    ("crates/shared/scopekit-heldfile/src/read.rs", "read_object_bytes_with"): "ported",
+    ("crates/shared/scopekit-heldfile/src/read.rs", "read_object_bytes_with_digest"): "ported",
+    ("crates/shared/scopekit-heldfile/src/read.rs", "read_object_bytes_with_inner"): "ported",
+    ("crates/shared/scopekit-heldfile/src/rooted.rs", "open_rooted"): "ported",
+    ("crates/shared/scopekit-heldfile/src/rooted.rs", "pin_rooted_regular"): "ported",
+    ("crates/shared/scopekit-heldfile/src/rooted.rs", "reopen_pinned_regular"): "ported",
+    ("src/attach/image_query.rs", "live_scan_query"): "domain",
+    ("src/attach/image_query.rs", "query_images_raised"): "domain",
+    ("src/attach/image_query.rs", "raised_query"): "domain",
+    ("src/discovery/scan/acquire/empty_maps.rs", "classify_empty_maps_snapshot"): "domain",
+    ("src/discovery/scan/bracket/entry.rs", "scan_process_view_with_io"): "delegate",
+    ("src/discovery/scan/bracket/entry.rs", "scan_process_view_without_memory"): "domain",
+    ("src/discovery/scan/cache/proof_charge.rs", "snapshot_raw_scan_facts"): "delegate",
+    ("src/fanotify.rs", "process_event_inner"): "domain",
 }
 
 
@@ -5207,6 +5270,12 @@ def main():
                 fail(f"wrapper `{wname}` has no prod definition (stale table?)")
                 continue
             dfiles = sorted({p for p, _ in defs})
+            if len(dfiles) > 1:
+                _aside = [(p, d) for p, d in defs
+                          if (p, wname) not in PORT_WRAPPER_DEFS]
+                if _aside and len({p for p, _ in _aside}) == 1:
+                    defs = _aside
+                    dfiles = sorted({p for p, _ in defs})
             if len(dfiles) > 1:
                 fail(f"wrapper `{wname}` defined in {len(dfiles)} files "
                      f"(ambiguous attribution): {dfiles}")

@@ -30,9 +30,9 @@ crate = "scopekit-procfs"
 # has no `identify` feature, so the attribute breaks the build (E0425 +
 # unexpected_cfgs, proven). Needs a mirror-lane contract decision
 # (recorded-row conversion or cfg normalization exemption).
-old_file = "crates/manifest/src/identity.rs"
+old_file = "crates/manifest/src/identity/mapping.rs"
 item = "parse_probed_maps_line"
-old_hash = "abf89be48b2d30336cba27bcc88c2fc2a93eeb95341202caf959a976770ca9b3"
+old_hash = "6c20c700e672e3e7aa32c256e8f52f2109ddaa311aea12c06e67f566c4603f9a"
 copy_file = "tests/differential_maps.rs"
 copy_item = "oracle::parse_probed_maps_line"
 state = "blocked"

@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 const READY_LINE: &str = "p11scope: capturing:";
 const MODE_LINE: &str = "discovery: module-only";
 const TIMEOUT: Duration = Duration::from_secs(60);
-const ITERS: u32 = 5;
+pub const ITERS: u32 = 5;
 
 /// Probe SoftHSM (Debian then Fedora paths); panic loudly when absent —
 /// these cells need the real provider, never a skip.
-fn softhsm_path() -> PathBuf {
+pub fn softhsm_path() -> PathBuf {
     for candidate in [
         "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
         "/usr/lib64/pkcs11/libsofthsm2.so",
@@ -35,7 +35,7 @@ fn softhsm_path() -> PathBuf {
 /// so inode and sha256 are unique to the cell: counts for its sha can
 /// only come from the cell's workload, under `--system` with no
 /// ambient mapper of that inode.
-fn unique_provider_copy(dir: &Path) -> PathBuf {
+pub fn unique_provider_copy(dir: &Path) -> PathBuf {
     static COPY_NONCE: AtomicU64 = AtomicU64::new(0);
     let copy = dir.join(format!(
         "libisolated-{}-{}.so",
@@ -59,7 +59,7 @@ fn unique_provider_copy(dir: &Path) -> PathBuf {
 
 /// Private token dir + config + one initialized token; the config path
 /// is exported as `SOFTHSM2_CONF` for the workload child only.
-fn init_token(dir: &Path) -> PathBuf {
+pub fn init_token(dir: &Path) -> PathBuf {
     let tokens = dir.join("tokens");
     std::fs::create_dir_all(&tokens).expect("token dir");
     let conf = dir.join("softhsm2.conf");
@@ -260,7 +260,7 @@ int main(int argc, char **argv)
 "#;
 
 /// Compiles the workload with the system compiler.
-fn build_workload(dir: &Path) -> PathBuf {
+pub fn build_workload(dir: &Path) -> PathBuf {
     let src = dir.join("workload.c");
     std::fs::write(&src, WORKLOAD_C).expect("write workload source");
     let out = dir.join("workload");
@@ -281,7 +281,7 @@ fn build_workload(dir: &Path) -> PathBuf {
 
 /// A child with a poll-bounded line reader on one piped stream and
 /// kill-on-drop (never hangs, only fails loudly).
-struct GuardedChild {
+pub struct GuardedChild {
     child: Child,
     fd: std::os::fd::OwnedFd,
     buf: Vec<u8>,
@@ -309,7 +309,7 @@ impl GuardedChild {
     }
 
     /// Next full line before the deadline; panics on timeout or EOF.
-    fn next_line(&mut self, what: &str) -> String {
+    pub fn next_line(&mut self, what: &str) -> String {
         let deadline = Instant::now() + TIMEOUT;
         let mut byte = [0u8; 1];
         loop {
@@ -347,13 +347,13 @@ impl GuardedChild {
         }
     }
 
-    fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
+    pub fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
         self.child.try_wait().expect("try_wait")
     }
 
     /// Reads whatever the stream still holds (after exit, for failure
     /// diagnostics); never blocks past a short poll.
-    fn read_available(&mut self) -> String {
+    pub fn read_available(&mut self) -> String {
         loop {
             let mut pfd = libc::pollfd {
                 fd: self.fd.as_raw_fd(),
@@ -377,7 +377,7 @@ impl GuardedChild {
         String::from_utf8_lossy(&self.buf).into_owned()
     }
 
-    fn wait_expect(&mut self, what: &str) -> std::process::ExitStatus {
+    pub fn wait_expect(&mut self, what: &str) -> std::process::ExitStatus {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             if let Some(status) = self.try_wait() {
@@ -400,12 +400,12 @@ impl Drop for GuardedChild {
     }
 }
 
-fn bin() -> PathBuf {
+pub fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_p11scope"))
 }
 
 /// Spawns the workload, waits for its `WAITING` line, returns the child.
-fn spawn_workload(
+pub fn spawn_workload(
     workload: &Path,
     module: &Path,
     go: &Path,
@@ -439,7 +439,7 @@ fn spawn_workload(
 }
 
 /// Spawns a capture with stderr piped; returns the guarded child.
-fn spawn_capture(args: &[String], conf: Option<&Path>) -> GuardedChild {
+pub fn spawn_capture(args: &[String], conf: Option<&Path>) -> GuardedChild {
     let mut command = Command::new(bin());
     command
         .args(args)
@@ -456,7 +456,7 @@ fn spawn_capture(args: &[String], conf: Option<&Path>) -> GuardedChild {
 
 /// Drains capture stderr until the ready line; returns true when the
 /// module-only startup line was seen on the way.
-fn wait_ready(capture: &mut GuardedChild) -> bool {
+pub fn wait_ready(capture: &mut GuardedChild) -> bool {
     let mut saw_mode = false;
     loop {
         let line = capture.next_line("capture ready");
@@ -509,7 +509,7 @@ fn validate_ledger(ledger: &BTreeMap<String, u64>) -> bool {
 
 /// Reads the LEDGER file and requires exactly the expected counts:
 /// silence, a partial write, a duplicate record or any drift fails.
-fn read_expected_ledger(ledger: &Path) -> BTreeMap<String, u64> {
+pub fn read_expected_ledger(ledger: &Path) -> BTreeMap<String, u64> {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         if let Ok(text) = std::fs::read_to_string(ledger)
@@ -542,7 +542,7 @@ fn read_expected_ledger(ledger: &Path) -> BTreeMap<String, u64> {
 }
 
 /// The discovery record for `module` (fails loud when absent).
-fn module_record<'a>(profile: &'a serde_json::Value, module: &Path) -> &'a serde_json::Value {
+pub fn module_record<'a>(profile: &'a serde_json::Value, module: &Path) -> &'a serde_json::Value {
     let want = module.to_str().expect("utf8 module path");
     let modules = profile
         .get("evidence")
@@ -564,7 +564,7 @@ fn module_record<'a>(profile: &'a serde_json::Value, module: &Path) -> &'a serde
 }
 
 /// Per-function completed-call counts for the module with `sha256`.
-fn function_calls(profile: &serde_json::Value, sha256: &str) -> BTreeMap<String, u64> {
+pub fn function_calls(profile: &serde_json::Value, sha256: &str) -> BTreeMap<String, u64> {
     let rows = profile
         .get("functions")
         .and_then(|functions| functions.as_array())
@@ -594,7 +594,7 @@ fn function_calls(profile: &serde_json::Value, sha256: &str) -> BTreeMap<String,
     counts
 }
 
-fn record_sha256(record: &serde_json::Value) -> &str {
+pub fn record_sha256(record: &serde_json::Value) -> &str {
     record
         .get("sha256")
         .and_then(|sha| sha.as_str())
@@ -602,7 +602,7 @@ fn record_sha256(record: &serde_json::Value) -> &str {
 }
 
 /// Exact counts in both directions against the workload ledger.
-fn assert_exact_counts(observed: &BTreeMap<String, u64>, ledger: &BTreeMap<String, u64>) {
+pub fn assert_exact_counts(observed: &BTreeMap<String, u64>, ledger: &BTreeMap<String, u64>) {
     assert_eq!(
         observed, ledger,
         "observed counts must equal the ledger exactly"
@@ -610,7 +610,7 @@ fn assert_exact_counts(observed: &BTreeMap<String, u64>, ledger: &BTreeMap<Strin
 }
 
 /// Every verdict cause name across the three gap classes.
-fn verdict_causes(profile: &serde_json::Value) -> std::collections::BTreeSet<String> {
+pub fn verdict_causes(profile: &serde_json::Value) -> std::collections::BTreeSet<String> {
     let gap_classes = profile
         .get("evidence")
         .and_then(|evidence| evidence.get("gap_classes"))
@@ -636,7 +636,7 @@ fn verdict_causes(profile: &serde_json::Value) -> std::collections::BTreeSet<Str
 
 /// The verdict's remaining causes are exactly `expected` (quiet scopes
 /// are deterministic; `--system` uses the subset form below).
-fn assert_exact_verdict_causes(profile: &serde_json::Value, expected: &[&str]) {
+pub fn assert_exact_verdict_causes(profile: &serde_json::Value, expected: &[&str]) {
     let want: std::collections::BTreeSet<String> =
         expected.iter().map(|cause| (*cause).to_string()).collect();
     assert_eq!(
@@ -648,7 +648,7 @@ fn assert_exact_verdict_causes(profile: &serde_json::Value, expected: &[&str]) {
 
 /// Loader discovery is structurally clean in module-only mode: no
 /// loader was ever armed, so every loader counter reads zero.
-fn assert_loader_discovery_clean(profile: &serde_json::Value) {
+pub fn assert_loader_discovery_clean(profile: &serde_json::Value) {
     let loader = profile
         .get("evidence")
         .and_then(|evidence| evidence.get("loader_discovery"))
@@ -684,7 +684,7 @@ fn assert_loader_discovery_clean(profile: &serde_json::Value) {
 
 /// The shared module-only evidence assertions: mode key, zero scan
 /// time, and the named completeness.
-fn assert_module_only_evidence(profile: &serde_json::Value, completeness: &str) {
+pub fn assert_module_only_evidence(profile: &serde_json::Value, completeness: &str) {
     let evidence = profile.get("evidence").expect("evidence object");
     assert_eq!(
         evidence

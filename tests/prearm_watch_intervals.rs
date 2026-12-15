@@ -46,7 +46,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use support::DieWithParent as _;
-
 fn tmpdir(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("prearm-613-{name}-{}", std::process::id()));
@@ -93,6 +92,7 @@ fn capture_args(
         exclude_modules: vec![],
         manifests,
         prearm_modules: prearm,
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::Pid(pid),

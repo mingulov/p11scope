@@ -691,7 +691,6 @@ pub(super) fn run_owned_inner_with_host(
                 flag: "--allow-uretprobe-on-confined-target",
                 reason: reason.to_owned(),
             });
-
     // The slow startup (BPF loads, spawn, discovery, attach)
     // follows: one stderr line first so the run never looks hung.
     // After the fast name/host/hazard refusals above.
@@ -773,6 +772,7 @@ pub(super) fn run_owned_inner_with_host(
         exclude_modules: args.exclude_modules.clone(),
         manifests: args.manifests.clone(),
         prearm_modules: args.prearm_modules.clone(),
+        module_only: vec![],
         forwarding_modules: args.forwarding_modules.clone(),
         hooks: args.hooks.clone(),
         scope: ScopeArg::Pid(pid),

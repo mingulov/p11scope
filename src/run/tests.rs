@@ -9178,7 +9178,6 @@ fn capture_error_keeps_cleanup_and_settlement_context() {
     assert!(rendered.contains("cleanup failed"), "{rendered}");
     assert!(rendered.contains("settlement failed"), "{rendered}");
     assert!(rendered.contains("detach failed"), "{rendered}");
-
     let terminal = combine_detach::<()>(
         Err(anyhow!("terminal failed")),
         Err(anyhow!("detach failed")),
@@ -10015,7 +10014,6 @@ fn prearm_terminal_freezes_watches_at_stop_not_publication() {
     use crate::attach::BackendSelection;
     use crate::discovery::engine::session_fixture::ScriptedSession;
     use crate::discovery::hooks::HookRegistry;
-
     // A trivial provider with no standard exports: the watch waits
     // unarmed — the close boundary is what this test pins, not coverage.
     let dir = tempfile::tempdir().unwrap();
@@ -10048,6 +10046,7 @@ fn prearm_terminal_freezes_watches_at_stop_not_publication() {
             exclude_modules: vec![],
             manifests: Vec::new(),
             prearm_modules: vec![provider.clone()],
+            module_only: vec![],
             forwarding_modules: Vec::new(),
             hooks: HookRegistry::builtin(),
             scope: ScopeArg::Pid(pid),
@@ -10239,7 +10238,6 @@ fn prearm_terminal_pause_hold_empties_windows() {
     use crate::attach::BackendSelection;
     use crate::discovery::engine::session_fixture::ScriptedSession;
     use crate::discovery::hooks::HookRegistry;
-
     // A real provider shape (proved exports, so plan slots exist),
     // never mapped here: the hold alone carries the exactness.
     let dir = tempfile::tempdir().unwrap();
@@ -10273,6 +10271,7 @@ fn prearm_terminal_pause_hold_empties_windows() {
         exclude_modules: vec![],
         manifests: Vec::new(),
         prearm_modules: vec![provider],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::Pid(pid),
@@ -10336,7 +10335,6 @@ fn prearm_terminal_pause_hold_post_release_stamp_withholds_proof() {
     use crate::attach::BackendSelection;
     use crate::discovery::engine::session_fixture::ScriptedSession;
     use crate::discovery::hooks::HookRegistry;
-
     // Twin of the emptying terminal above with the declared stamps dated
     // after the barrier release (800): the child ran free before its
     // first pause stop, so no proof is emitted. This bare fixture never
@@ -10374,6 +10372,7 @@ fn prearm_terminal_pause_hold_post_release_stamp_withholds_proof() {
         exclude_modules: vec![],
         manifests: Vec::new(),
         prearm_modules: vec![provider],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::Pid(pid),
@@ -10433,7 +10432,6 @@ fn prearm_terminal_pause_hold_missing_release_withholds_proof() {
     use crate::attach::BackendSelection;
     use crate::discovery::engine::session_fixture::ScriptedSession;
     use crate::discovery::hooks::HookRegistry;
-
     // Unboundable release (clock failure): the terminal forwards `None`
     // and the builder withholds every proof. Bare fixture, so the
     // withheld proof leaves windows undisclosed (`None`).
@@ -10468,6 +10466,7 @@ fn prearm_terminal_pause_hold_missing_release_withholds_proof() {
         exclude_modules: vec![],
         manifests: Vec::new(),
         prearm_modules: vec![provider],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::Pid(pid),
@@ -10615,6 +10614,7 @@ fn capture_args(scope: ScopeArg) -> CaptureArgs {
         exclude_modules: vec![],
         manifests: Vec::new(),
         prearm_modules: Vec::new(),
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: crate::discovery::hooks::HookRegistry::builtin(),
         scope,

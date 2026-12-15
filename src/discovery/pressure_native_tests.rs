@@ -842,6 +842,7 @@ fn system_args(hints: Vec<PathBuf>) -> CaptureArgs {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::System,
@@ -6612,7 +6613,6 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
             .expect("envelope fill must prepare");
     }
     assert_eq!(minted_ids(&engine).len(), 256);
-
     // The 257th arm through the real path refuses as a named gap.
     let _candidate_changed: bool = arm(
         &mut engine,
@@ -6679,7 +6679,6 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
     );
     assert_eq!(engine.loader_arms, 2, "{WHAT}: 2 real arm attempts");
     assert_no_ambient_arms(&engine, &owned, WHAT);
-
     group.release_and_wait_ledgers(WHAT);
     for child in &group.children {
         if child.role == "head" {
@@ -6795,6 +6794,7 @@ fn cgroup_args(hints: Vec<PathBuf>, path: PathBuf) -> CaptureArgs {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::Cgroup(path),

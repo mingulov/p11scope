@@ -343,7 +343,6 @@ fn workload_fd_deadline_guard_terminates_an_acknowledged_descendant() {
             );
         }
     }
-
     let child = std::process::Command::new("sh")
         .args([
             "-c",
@@ -1065,6 +1064,7 @@ fn system_sweep_releases_its_pins() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::System,

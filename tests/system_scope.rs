@@ -104,6 +104,7 @@ fn system_args(hints: Vec<PathBuf>, max_scan_pids: Option<usize>) -> CaptureArgs
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: ScopeArg::System,

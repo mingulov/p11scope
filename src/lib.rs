@@ -62,6 +62,7 @@ pub mod capacity;
 pub mod caps;
 pub(crate) mod cgroup_stop_acceptance;
 pub mod cli;
+pub(crate) mod cli_validation;
 pub mod discovery;
 pub mod doctor;
 pub mod events;

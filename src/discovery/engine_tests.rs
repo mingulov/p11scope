@@ -11011,7 +11011,6 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             output.display()
         );
     }
-
     // Fixtures compile before capture: no forks inside the window.
     // W8B-66: inside a virtme-ng guest the fixtures live on guest
     // tmpfs (/tmp is guest-local there), never under a host TMPDIR
@@ -11125,7 +11124,6 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
         threaded,
         holder,
     };
-
     struct LiveExits {
         gaps: u64,
         split: Option<(u64, u64)>,
@@ -11188,6 +11186,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             exclude_modules: vec![],
             manifests: vec![fixtures.manifest.clone()],
             prearm_modules: vec![],
+            module_only: vec![],
             forwarding_modules: Vec::new(),
             hooks: crate::discovery::hooks::HookRegistry::builtin(),
             scope: crate::cli::ScopeArg::Cgroup(cgroup.path.clone()),
@@ -15918,10 +15917,8 @@ fn capture_start_members_that_ended_are_not_losses() {
     let pids: Vec<_> = (0..3)
         .map(|_| {
             let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
             let pid = child.pid();
             child.close();
-
             pid
         })
         .collect();
@@ -15937,6 +15934,7 @@ fn capture_start_members_that_ended_are_not_losses() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -15956,9 +15954,7 @@ fn capture_start_members_that_ended_are_not_losses() {
         attach_backend: BackendSelection::default(),
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-
     let engine = Engine::discover(&args, &scope, None).expect("an empty cgroup still captures");
-
     assert!(
         engine.plan().skipped.is_empty(),
         "three members that ended before capture start are not three losses: {:?}",
@@ -15997,6 +15993,7 @@ fn discover_wires_metrics_without_counter_mode_to_the_remedy_hint() {
             exclude_modules: vec![],
             manifests: vec![],
             prearm_modules: vec![],
+            module_only: vec![],
             forwarding_modules: Vec::new(),
             hooks: HookRegistry::builtin(),
             scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -16082,6 +16079,7 @@ fn initial_scan_zombie_member_is_silent_like_a_reaped_exit() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -16160,6 +16158,7 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -16223,7 +16222,6 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
         "the initial skip names the actual selected set: {:?}",
         engine.base_counters.object_skips
     );
-
     let initial: Vec<u32> = engine.views.iter().map(|view| view.pid()).collect();
     assert_eq!(
         initial.as_slice(),
@@ -16267,7 +16265,6 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
         "the reconcile skip names the actual selected set: {:?}",
         engine.counters.object_skips
     );
-
     // ABC-T4 coverage: at every cap the selected set is minimal — exactly
     // min(cap, available candidates), never a redundant member more. The
     // discovery's internal sweep and this probe sweep are independent samples
@@ -16329,6 +16326,7 @@ fn some_zero_max_scan_pids_clamps_to_default_like_none() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -16405,6 +16403,7 @@ fn zero_cap_refresh_short_circuits_the_sweep_to_empty() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -16458,7 +16457,6 @@ fn zero_cap_refresh_short_circuits_the_sweep_to_empty() {
         "the refresh skip still names the effective value: {:?}",
         engine.counters.object_skips
     );
-
     for child in &mut children.0 {
         child.kill().unwrap();
         child.wait().unwrap();
@@ -16506,6 +16504,7 @@ fn ordinary_over_cap_refresh_performs_no_maps_sweep() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -16950,7 +16949,6 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
         4,
         "calls by churned workers count (never 0 when calls happened)"
     );
-
     // The worker that exits before its deferred scan leaves a named gap.
     // The setup tick already armed every worker's loader (twin route).
     for view in engine.views.iter() {
@@ -17062,6 +17060,7 @@ fn retained_views_survive_ordinary_rotation_passes() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -17137,7 +17136,6 @@ fn retained_views_survive_ordinary_rotation_passes() {
         "later ordinary passes displace nothing: {after_reconcile:?} -> {kept:?}"
     );
     assert_eq!(kept.len(), 2, "the cap stays full without churn");
-
     for child in &mut children {
         child.reap().unwrap();
     }
@@ -17189,6 +17187,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -17370,7 +17369,6 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
         vec![pids[3], pids[4]],
         "pass 4 walks forward past the cooling evictee"
     );
-
     for child in &mut children.0 {
         child.kill().unwrap();
         child.wait().unwrap();
@@ -17402,6 +17400,7 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -17530,7 +17529,6 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
         "wrapped slice gap is exact: {:?}",
         engine.counters.object_skips
     );
-
     for child in &mut children {
         child.reap().unwrap();
     }
@@ -17579,6 +17577,7 @@ fn reconcile_waiter_outside_slice_settles_within_one_sweep() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -17643,7 +17642,6 @@ fn reconcile_waiter_outside_slice_settles_within_one_sweep() {
         engine.views.iter().any(|view| view.pid() == waiter),
         "the out-of-slice waiter settles within one sweep"
     );
-
     for child in &mut children.0 {
         child.kill().unwrap();
         child.wait().unwrap();
@@ -17690,6 +17688,7 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -17719,7 +17718,6 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
     // Pin the wall tick quantum: the counts below measure reconcile/polling
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-
     for _ in 0..3 {
         refresh_inventory_once(&mut engine);
     }
@@ -17776,7 +17774,6 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
         "the deferred slice is explicit: {:?}",
         engine.counters.object_skips
     );
-
     for child in &mut children.0 {
         child.kill().unwrap();
         child.wait().unwrap();
@@ -17826,6 +17823,7 @@ fn refresh_newcomer_zombie_is_silent_like_a_reaped_exit() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -17918,6 +17916,7 @@ fn refresh_requests_survive_allocation_exhaustion() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -17970,7 +17969,6 @@ fn refresh_requests_survive_allocation_exhaustion() {
         "exhaustion publishes the standard skip: {:?}",
         engine.counters.object_skips
     );
-
     for child in &mut children.0 {
         child.kill().unwrap();
         child.wait().unwrap();
@@ -18005,6 +18003,7 @@ fn id_exhaustion_publishes_skip_instead_of_failing() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -33286,7 +33285,6 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
         !outcome.required_complete,
         "the failing resolving scan stays unresolved"
     );
-
     assert_eq!(
         engine.loader_memory_scan_attempts,
         scans_before + 1,
@@ -33500,6 +33498,7 @@ fn newcomer_dead_and_live_arrive_together_dead_silent_live_admitted() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -46322,7 +46321,6 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
 
             let pid = child.pid();
             child.close();
-
             pid
         })
         .collect();
@@ -46338,6 +46336,7 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
@@ -49837,7 +49836,6 @@ fn named_generation_change_before_attach_never_starts_a_session() {
         },
     )
     .expect_err("a named generation change is fatal");
-
     assert!(error.to_string().contains("before attach"), "{error:#}");
     assert_eq!(starts.get(), 0, "no attach action may follow the mismatch");
 }
@@ -49864,7 +49862,6 @@ fn named_generation_change_during_attach_drops_before_event_consumption() {
         },
     )
     .expect_err("a named generation change is fatal");
-
     assert!(error.to_string().contains("while attaching"), "{error:#}");
     assert_eq!(*log.borrow(), ["start", "drop"]);
     assert!(!log.borrow().contains(&"consume"));
@@ -49927,6 +49924,7 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: crate::discovery::hooks::HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Pid(live_pid),
@@ -50106,6 +50104,7 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: crate::discovery::hooks::HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Pid(live_pid),
@@ -55027,6 +55026,7 @@ fn system_args(hints: Vec<PathBuf>, max_scan_pids: Option<usize>) -> CaptureArgs
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::System,
@@ -59364,7 +59364,6 @@ fn scan_and_pin_reports_completeness_for_the_candidate_boundary() {
     )
     .unwrap();
     assert!(!complete, "a stopped scan is incomplete");
-
     // A refused new candidate marks the scan incomplete.
     let mut budget = CaptureWorkBudget::default();
     for _ in 0..512 {
@@ -59418,6 +59417,7 @@ fn e06_cgroup_args(
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Cgroup(scope_dir.to_path_buf()),
@@ -93148,7 +93148,6 @@ fn stamped_legacy_fixture_reports_no_surface_gap() {
             .unwrap_or_else(|| panic!("{tag}: 68-function surface missing: {:?}", plan.surfaces));
         let expected_walk = if gap { "known_prefix" } else { "full" };
         assert_eq!(surface.walk, expected_walk, "{tag}");
-
         let mut evidence = evidence_verdict(&plan, &pinned, &DiscoveryCounters::default());
         evidence.verdict();
         assert_eq!(
@@ -93183,6 +93182,7 @@ fn named_pid_race_reports_partial_instead_of_aborting() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Pid(pid),
@@ -93242,7 +93242,6 @@ fn named_pid_scan_failure_after_exit_gaps_instead_of_aborting() {
     let pid = child.pid();
     let view = ProcessView::open(ProcessViewId(42), pid).unwrap();
     child.close();
-
     let args = CaptureArgs {
         track_short_lived: false,
         verbose: false,
@@ -93252,6 +93251,7 @@ fn named_pid_scan_failure_after_exit_gaps_instead_of_aborting() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Pid(pid),
@@ -93300,7 +93300,6 @@ fn named_pid_with_live_view_still_discovers() {
     // fixture, never the test binary itself: an instrumented coverage
     // build exceeds the per-object byte cap and gaps as designed.
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let view = ProcessView::open(ProcessViewId(41), pid).unwrap();
@@ -93313,6 +93312,7 @@ fn named_pid_with_live_view_still_discovers() {
         exclude_modules: vec![],
         manifests: vec![],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: HookRegistry::builtin(),
         scope: crate::cli::ScopeArg::Pid(pid),

@@ -9,8 +9,14 @@ use crate::discovery::hooks::HookRegistry;
 use p11scope_ebpf_common::CounterMode;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
+
+pub(crate) use crate::cli_validation::manifest_attested_paths;
+pub use crate::cli_validation::{
+    validate_excludes, validate_forwarding, validate_manifest_excludes,
+    validate_module_only_capture, validate_module_only_excludes, validate_prearm_excludes,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -146,6 +152,12 @@ pub struct CaptureArgs {
     /// Never a scan filter (that is `--module`) and never function claims
     /// (that is `--manifest`).
     pub prearm_modules: Vec<PathBuf>,
+    /// `--module-only` inputs (profile/trace only): provider files to
+    /// pin and observe with no automatic process scanning. Repeatable;
+    /// empty ⇒ ordinary discovery scanning. Exclusive with `--module`,
+    /// `--prearm-module`, `--manifest`, `--max-scan-pids` and
+    /// `--track-short-lived`.
+    pub module_only: Vec<PathBuf>,
     /// `--forwarding-module` inputs; empty ⇒ no declared layers.
     /// Repeatable. A full path (contains `/`) declares exactly that file
     /// by path and inode; a bare name declares every file with that basename.
@@ -690,6 +702,7 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M, 4M with --mode metrics, which writes no per-call records; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
+--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace only.
 --forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
@@ -739,6 +752,7 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
+--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace only.
 --forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
@@ -1101,258 +1115,6 @@ fn require_path(
     Ok(PathBuf::from(value))
 }
 
-/// Validate `--exclude-module` inputs at startup (after parsing, before
-/// discovery, so usage errors exit 2 with the command's hint).
-/// - A full path (contains `/`) must exist (follow symlinks, like `--module`);
-///   otherwise a named usage error. Bare names need no existence: they match
-///   every copy by file name or ELF soname, including container and snap copies
-///   the observer never opens directly.
-/// - `--module X` with a matching `--exclude-module` is refused with a named
-///   error (exact string, same file identity, or bare-name basename match).
-///   Bare-name soname conflicts surface during discovery where the target file
-///   is open and its soname is read.
-pub fn validate_excludes(modules: &[PathBuf], excludes: &[PathBuf]) -> Result<(), String> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let is_path = |p: &PathBuf| p.as_os_str().as_bytes().contains(&b'/');
-    for exclude in excludes {
-        if is_path(exclude) {
-            std::fs::metadata(exclude).map_err(|error| {
-                format!(
-                    "--exclude-module {} does not exist: {error}",
-                    exclude.display()
-                )
-            })?;
-        }
-    }
-    for module in modules {
-        for exclude in excludes {
-            if let Some(reason) = include_exclude_conflict("--module", module, exclude) {
-                return Err(reason);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Which startup exclusion rule an included path trips against an
-/// `--exclude-module` input, if any. Shared by `--module`,
-/// `--prearm-module` and manifest-attested paths; only the message subject
-/// differs.
-enum ExcludeConflict {
-    SameInput,
-    SameFile { dev: u64, ino: u64 },
-    FileName,
-}
-
-/// The three startup conflict rules: exact string, same file identity,
-/// bare-name basename match. Bare-name soname conflicts surface during
-/// discovery where the target file is open and its soname is read.
-fn exclude_conflict(include: &Path, exclude: &Path) -> Option<ExcludeConflict> {
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::MetadataExt as _;
-    let is_path = |p: &Path| p.as_os_str().as_bytes().contains(&b'/');
-    if include == exclude {
-        return Some(ExcludeConflict::SameInput);
-    }
-    if is_path(include)
-        && is_path(exclude)
-        && let (Ok(left), Ok(right)) = (std::fs::metadata(include), std::fs::metadata(exclude))
-        && (left.dev(), left.ino()) == (right.dev(), right.ino())
-    {
-        return Some(ExcludeConflict::SameFile {
-            dev: left.dev(),
-            ino: left.ino(),
-        });
-    }
-    if !is_path(exclude)
-        && let Some(base) = include.file_name()
-        && base == exclude.as_os_str()
-    {
-        return Some(ExcludeConflict::FileName);
-    }
-    None
-}
-
-/// The named-error shape for an include flag (`--module`, `--prearm-module`)
-/// matching an exclusion.
-fn include_exclude_conflict(flag: &str, include: &Path, exclude: &Path) -> Option<String> {
-    match exclude_conflict(include, exclude)? {
-        ExcludeConflict::SameInput => Some(format!(
-            "{flag} {} and --exclude-module {} name the same input; refusing a module that is both included and excluded",
-            include.display(),
-            exclude.display()
-        )),
-        ExcludeConflict::SameFile { dev, ino } => Some(format!(
-            "{flag} {} and --exclude-module {} are the same file (device {dev} inode {ino}); refusing a module that is both included and excluded",
-            include.display(),
-            exclude.display()
-        )),
-        ExcludeConflict::FileName => Some(format!(
-            "{flag} {} is matched by --exclude-module {} (file name); refusing a module that is both included and excluded",
-            include.display(),
-            exclude.display()
-        )),
-    }
-}
-
-/// Validate `--prearm-module` inputs against `--exclude-module` at startup
-/// (same exit-2 usage-error shape as [`validate_excludes`]): a pre-armed
-/// provider matching an exclusion is refused, never silently coexisting
-/// with it. PA-5 I3: opens each prearm path and reuses
-/// [`crate::discovery::scan::startup_exclude_conflict`] (identity, resolved
-/// basename, soname) in addition to the three string rules below, so
-/// `--prearm-module …/p11-kit-proxy.so --exclude-module libp11-kit.so.0`
-/// (a symlink whose soname matches) is refused here.
-pub fn validate_prearm_excludes(prearm: &[PathBuf], excludes: &[PathBuf]) -> Result<(), String> {
-    for input in prearm {
-        for exclude in excludes {
-            if let Some(reason) = include_exclude_conflict("--prearm-module", input, exclude) {
-                return Err(reason);
-            }
-        }
-        if let Some(matched) = crate::discovery::scan::startup_exclude_conflict(input, excludes) {
-            return Err(format!(
-                "--prearm-module {} is matched by --exclude-module {} (opened file); refusing a module that is both included and excluded",
-                input.display(),
-                matched.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Validate `--forwarding-module` inputs at startup (same exit-2
-/// usage-error shape as [`validate_excludes`]): a full path (contains
-/// `/`) must exist, and a declared layer matching an exclusion is
-/// refused — an excluded file gets no probes, so there is nothing to
-/// split. Bare names need no existence: they match by basename at
-/// evidence assembly.
-pub fn validate_forwarding(forwarding: &[PathBuf], excludes: &[PathBuf]) -> Result<(), String> {
-    use std::os::unix::ffi::OsStrExt as _;
-    for input in forwarding {
-        // A declaration that contradicts an exclusion is refused first: it
-        // names the operator's intent conflict, not a typo.
-        for exclude in excludes {
-            if let Some(reason) = include_exclude_conflict("--forwarding-module", input, exclude) {
-                return Err(reason);
-            }
-        }
-        if let Some(matched) = crate::discovery::scan::startup_exclude_conflict(input, excludes) {
-            return Err(format!(
-                "--forwarding-module {} is matched by --exclude-module {} (opened file); refusing a module that is both included and excluded",
-                input.display(),
-                matched.display()
-            ));
-        }
-        // A full path must resolve: a typo'd declaration must fail here,
-        // not surface later as an unmatched declaration.
-        if input.as_os_str().as_bytes().contains(&b'/') && std::fs::metadata(input).is_err() {
-            return Err(format!(
-                "--forwarding-module {} does not exist",
-                input.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Validate `--manifest` inputs against `--exclude-module` at startup (same
-/// exit-2 usage-error shape as [`validate_excludes`]): a manifest attesting
-/// a provider that matches an exclusion is refused. Attested paths are the
-/// manifest's `module_path` plus every attested object path, compared by
-/// the same three rules plus PA-5 I3's opened-file check (identity, resolved
-/// basename, soname). Best-effort: an unreadable or unparsable manifest, or
-/// an unattested path that cannot be opened, is left for discovery to report
-/// precisely.
-pub fn validate_manifest_excludes(
-    manifests: &[PathBuf],
-    excludes: &[PathBuf],
-) -> Result<(), String> {
-    for manifest in manifests {
-        for attested in manifest_attested_paths(manifest) {
-            for exclude in excludes {
-                if let Some(reason) = manifest_exclude_conflict(manifest, &attested, exclude) {
-                    return Err(reason);
-                }
-            }
-            if let Some(matched) =
-                crate::discovery::scan::startup_exclude_conflict(&attested, excludes)
-            {
-                return Err(format!(
-                    "--manifest {} attests {}, matched by --exclude-module {} (opened file); refusing a module that is both included and excluded",
-                    manifest.display(),
-                    attested.display(),
-                    matched.display()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Attested provider paths of one `--manifest` file: `module_path` plus
-/// every object path. Best-effort JSON only (no schema check — discovery
-/// reports a malformed manifest precisely); unreadable or unparsable
-/// input yields no candidates.
-fn manifest_attested_paths(manifest: &Path) -> Vec<PathBuf> {
-    // Pinned before reading: a FIFO here must not hang startup, and
-    // the read consumes the same inode the open verified. No size
-    // bound: this is a fail-closed conflict check, so even an
-    // oversized (elsewhere unusable) manifest still names its paths.
-    let Ok(mut file) = p11scope_manifest::identity::open_regular(manifest) else {
-        return Vec::new();
-    };
-    let mut text = String::new();
-    if std::io::Read::read_to_string(&mut file, &mut text).is_err() {
-        return Vec::new();
-    }
-    let Ok(document) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    let mut paths = Vec::new();
-    if let Some(path) = document
-        .get("module_path")
-        .and_then(serde_json::Value::as_str)
-    {
-        paths.push(PathBuf::from(path));
-    }
-    if let Some(objects) = document
-        .get("objects")
-        .and_then(serde_json::Value::as_array)
-    {
-        for object in objects {
-            if let Some(path) = object.get("path").and_then(serde_json::Value::as_str) {
-                paths.push(PathBuf::from(path));
-            }
-        }
-    }
-    paths
-}
-
-/// The named-error shape for a `--manifest` attesting an excluded provider.
-fn manifest_exclude_conflict(manifest: &Path, attested: &Path, exclude: &Path) -> Option<String> {
-    match exclude_conflict(attested, exclude)? {
-        ExcludeConflict::SameInput => Some(format!(
-            "--manifest {} attests {} and --exclude-module {} names the same input; refusing a module that is both included and excluded",
-            manifest.display(),
-            attested.display(),
-            exclude.display()
-        )),
-        ExcludeConflict::SameFile { dev, ino } => Some(format!(
-            "--manifest {} attests {} and --exclude-module {} is the same file (device {dev} inode {ino}); refusing a module that is both included and excluded",
-            manifest.display(),
-            attested.display(),
-            exclude.display()
-        )),
-        ExcludeConflict::FileName => Some(format!(
-            "--manifest {} attests {}, matched by --exclude-module {} (file name); refusing a module that is both included and excluded",
-            manifest.display(),
-            attested.display(),
-            exclude.display()
-        )),
-    }
-}
-
 /// Flags and subcommands are matched as text; a non-UTF-8 word can never
 /// equal one, so its lossy form is only ever shown in an "unknown" refusal.
 fn word(arg: &std::ffi::OsStr) -> std::borrow::Cow<'_, str> {
@@ -1393,6 +1155,9 @@ fn unknown_arg(arg: &str) -> CliError {
             "--pause is a `p11scope run` option: only a child this observer started can be \
              paused",
         ),
+        "--module-only" => {
+            usage_err("--module-only is a profile/trace option; doctor takes no capture options")
+        }
         // Same for the run-as account: no other subcommand starts a child.
         "--user" => usage_err(
             "--user is a `p11scope run` option: only a child this observer started can run \
@@ -1426,6 +1191,7 @@ struct Common {
     exclude_modules: Vec<PathBuf>,
     manifests: Vec<PathBuf>,
     prearm_modules: Vec<PathBuf>,
+    module_only: Vec<PathBuf>,
     forwarding_modules: Vec<PathBuf>,
     hooks: HookRegistry,
     metrics: Option<bool>,
@@ -1496,6 +1262,9 @@ fn capture_option(
         "--prearm-module" => common
             .prearm_modules
             .push(require_path(args, "--prearm-module")?),
+        "--module-only" => common
+            .module_only
+            .push(require_path(args, "--module-only")?),
         "--forwarding-module" => common
             .forwarding_modules
             .push(require_path(args, "--forwarding-module")?),
@@ -1755,6 +1524,11 @@ fn parse_inspect(mut args: impl Iterator<Item = OsString>) -> Result<InspectArgs
                 system = true;
             }
             "--module" => modules.push(require_path(&mut args, "--module")?),
+            "--module-only" => {
+                return Err(usage_err(
+                    "--module-only is not supported on inspect (inspect is a scanner; it is a profile/trace option)",
+                ));
+            }
             "--exclude-module" => {
                 exclude_modules.push(require_path(&mut args, "--exclude-module")?)
             }
@@ -2120,6 +1894,11 @@ fn parse_inventory(mut args: impl Iterator<Item = OsString>) -> Result<Inventory
                 exclude_modules.push(require_path(&mut args, "--exclude-module")?)
             }
             "--manifest" => manifests.push(require_path(&mut args, "--manifest")?),
+            "--module-only" => {
+                return Err(usage_err(
+                    "--module-only is not supported on inventory (it is a profile/trace option)",
+                ));
+            }
             "--prearm-module" => prearm_modules.push(require_path(&mut args, "--prearm-module")?),
             "--forwarding-module" => {
                 forwarding_modules.push(require_path(&mut args, "--forwarding-module")?)
@@ -2546,6 +2325,16 @@ pub fn parse_capture(
             "--max-events is a trace option; profile publishes one aggregate document",
         ));
     }
+    if let Some(message) = crate::cli_validation::validate_module_only_capture(
+        &common.module_only,
+        &common.modules,
+        &common.prearm_modules,
+        &common.manifests,
+        common.max_scan_pids,
+        common.track_short_lived,
+    ) {
+        return Err(usage_err(message));
+    }
     // The level itself resolves at command entry; parsing only refuses
     // the contradictory pair.
     TextVerbosity::resolve(common.verbose, common.quiet)?;
@@ -2563,6 +2352,7 @@ pub fn parse_capture(
         exclude_modules: common.exclude_modules,
         manifests: common.manifests,
         prearm_modules: common.prearm_modules,
+        module_only: common.module_only,
         forwarding_modules: common.forwarding_modules,
         hooks: common.hooks,
         scope,
@@ -2659,6 +2449,11 @@ fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<RunArgs, CliErr
     if command.first().is_none_or(|program| program.is_empty()) {
         return Err(usage_err(
             "run requires a command: `p11scope run [options] -- CMD [ARGS...]`",
+        ));
+    }
+    if !common.module_only.is_empty() {
+        return Err(usage_err(
+            "--module-only is not supported on run (it is a profile/trace option)",
         ));
     }
     let kind = if trace { Kind::Trace } else { Kind::Profile };
@@ -2820,6 +2615,10 @@ pub fn parse_event_bytes(s: &str) -> Result<u64, String> {
     }
     Ok(bytes)
 }
+
+#[cfg(test)]
+#[path = "cli_module_only_tests.rs"]
+mod module_only_tests;
 
 #[cfg(test)]
 mod tests {

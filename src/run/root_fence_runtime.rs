@@ -309,6 +309,7 @@ fn scenario(
         exclude_modules: vec![],
         manifests: vec![stage.join("provider.json")],
         prearm_modules: vec![],
+        module_only: vec![],
         forwarding_modules: Vec::new(),
         hooks: crate::discovery::hooks::HookRegistry::builtin(),
         scope: ScopeArg::Pid(pid),

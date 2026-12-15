@@ -189,7 +189,7 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/plan/refusal_kinds.rs:305` `capacity_lowered_count` | lowered count reader | PORTED (`records::refusal::capacity_lowered_count`) |
 | `src/plan/refusal_kinds.rs:35` `CLOSURE_ARRAY_NOTE_DETAILED` | detailed closure note | PORTED (`records::refusal::CLOSURE_ARRAY_NOTE_DETAILED`) |
 | `src/plan/refusal_kinds.rs:42` `CLOSURE_ARRAY_NOTE_WHOLE` | whole closure note | PORTED (`records::refusal::CLOSURE_ARRAY_NOTE_WHOLE`) |
-| `src/discovery/scan.rs:650` `Skipped` | untyped skip record, gains kind | PORTED (`records::skip::SkipKind`) |
+| `src/discovery/scan.rs:654` `Skipped` | untyped skip record, gains kind | PORTED (`records::skip::SkipKind`) |
 | `src/discovery/scan/decode.rs:62` `REPLACED_PROVIDER_REASON` | replaced provider sentence | PORTED (`records::skip::REPLACED_PROVIDER_REASON`) |
 | `src/discovery/scan/acquire.rs:30` `MAPS_CEILING_REASON` | maps byte ceiling | PORTED (`records::skip::MAPS_CEILING_REASON`) |
 | `src/discovery/scan/acquire.rs:33` `MAPS_ENTRY_CEILING_REASON` | maps entry ceiling | PORTED (`records::skip::MAPS_ENTRY_CEILING_REASON`) |

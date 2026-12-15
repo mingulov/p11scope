@@ -374,6 +374,10 @@ mod tests {
         assert!(closure.required_complete());
         assert_eq!(pulls.get(), 0, "no nested pull ran");
         assert!(no_live_loss(&engine), "no handler ran");
+        assert_eq!(
+            engine.discovery_held_high_water, 0,
+            "the record pass never entered dispatch accounting"
+        );
     }
 
     /// The owned-tree watch never walks the scope in module-only mode:

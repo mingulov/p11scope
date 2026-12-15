@@ -2387,8 +2387,7 @@ mod tests {
             .expect("read BPF main source");
         let sysv_header =
             "#[cfg(not(bpf_target_arch = \"aarch64\"))]\n#[inline(always)]\nfn arg_u64";
-        let arm_header =
-            "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn arg_u64";
+        let arm_header = "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn arg_u64";
         let sysv_start = source.find(sysv_header).expect("SysV arg_u64 present");
         let arm_start = source.find(arm_header).expect("aarch64 arg_u64 present");
         assert!(
@@ -2486,10 +2485,13 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(root.join("../ebpf/src/main.rs"))
             .expect("read BPF main source");
-        let arm_layout = "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn probe_layout";
+        let arm_layout =
+            "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn probe_layout";
         let sysv_layout =
             "#[cfg(not(bpf_target_arch = \"aarch64\"))]\n#[inline(always)]\nfn probe_layout";
-        let arm_at = source.find(arm_layout).expect("aarch64 probe_layout present");
+        let arm_at = source
+            .find(arm_layout)
+            .expect("aarch64 probe_layout present");
         let sysv_at = source.find(sysv_layout).expect("SysV probe_layout present");
         let arm_body = &source[arm_at..sysv_at];
         assert!(

@@ -1826,10 +1826,7 @@ fn c_header_records_match() {
     // geometry must agree with the header literals (a Rust/C stride
     // mismatch fails here; on aarch64 the header constants are the
     // unused x86 fallback, so only the internal shape is pinned).
-    assert_eq!(
-        dec("P11_IDENT_ANCHOR_STRIDE"),
-        2 * dec("P11_IDENT_PAGE")
-    );
+    assert_eq!(dec("P11_IDENT_ANCHOR_STRIDE"), 2 * dec("P11_IDENT_PAGE"));
     #[cfg(target_arch = "x86_64")]
     {
         assert_eq!(dec("P11_IDENT_ANCHOR_STRIDE"), anchor_stride());
@@ -4929,8 +4926,7 @@ fn calibration_sites_use_kernel_granule_not_literal() {
         ),
     ];
     for (file, derivation, use_site) in checks {
-        let source =
-            std::fs::read_to_string(root.join(file)).expect("read calibration source");
+        let source = std::fs::read_to_string(root.join(file)).expect("read calibration source");
         let at = source
             .find(derivation)
             .unwrap_or_else(|| panic!("{file} must derive its granule from the kernel"));
@@ -4940,8 +4936,10 @@ fn calibration_sites_use_kernel_granule_not_literal() {
             "{file} calibration mapping must use the derived granule"
         );
         assert!(
-            !region.contains("libc::mmap(\n                std::ptr::null_mut(),\n                4096")
-                && !region.contains("libc::mmap(\n            std::ptr::null_mut(),\n            4096"),
+            !region.contains(
+                "libc::mmap(\n                std::ptr::null_mut(),\n                4096"
+            ) && !region
+                .contains("libc::mmap(\n            std::ptr::null_mut(),\n            4096"),
             "{file} calibration mapping must not use a literal 4096 length"
         );
     }
@@ -5536,8 +5534,7 @@ fn anchor_arena_maps_and_releases_slots() {
     arena.map_slot(1, opened.as_fd()).expect("map slot 1");
     // The mapped bytes are readable at the slot page.
     let slot = arena.slot_page(1).expect("slot 1 page");
-    let bytes =
-        unsafe { std::slice::from_raw_parts(slot as *const u8, content.len()) };
+    let bytes = unsafe { std::slice::from_raw_parts(slot as *const u8, content.len()) };
     assert_eq!(bytes, content.as_slice(), "the slot page shows the file");
     // The no-merge shape: the slot page stands exactly alone. Its
     // guard neighbours may merge OUTWARD with adjacent compatible

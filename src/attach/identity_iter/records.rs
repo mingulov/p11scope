@@ -167,9 +167,11 @@ pub enum ArenaConfigError {
     /// slot's page would lie outside the reservation.
     ArenaTooShort,
     /// The arena is longer than `slots * anchor_stride()` for a nonzero
-    /// slot count: the derived-geometry BPF side would fold the extra
-    /// length into a wider stride and mis-attribute slots, so the
-    /// reservation must be exactly `slots` strides.
+    /// slot count: on aarch64 the derived-geometry BPF side would fold
+    /// the extra length into a wider stride and mis-attribute slots, so
+    /// the reservation must be exactly `slots` strides there. On
+    /// x86-64 the BPF side uses compile-time geometry and a roomy
+    /// reservation validates, as at the base release.
     ArenaTooLongForSlots,
 }
 
@@ -180,12 +182,15 @@ pub enum ArenaConfigError {
 /// contain; every other rejection is a nonsense config that would
 /// silently install nothing or mis-filter. W3-2 calls this on every pass
 /// setup. The reservation model: `slots` stride-spaced pages starting at
-/// a page-aligned `arena_base`, so for a nonzero slot count the length
-/// must be exactly `slots * anchor_stride()` bytes: the aarch64 BPF side
+/// a page-aligned `arena_base`. On aarch64, for a nonzero slot count the
+/// length must be exactly `slots * anchor_stride()` bytes: the BPF side
 /// derives its stride as `arena_len / slots`, so any extra length would
-/// widen the derived stride and mis-attribute every slot. A zero slot
-/// count installs nothing on either geometry (`q >= slots` always
-/// holds), so its length is unconstrained beyond alignment above.
+/// widen the derived stride and mis-attribute every slot. On x86-64 the
+/// BPF side folds compile-time stride/page constants, so a roomy
+/// reservation (length at least `slots * anchor_stride()`, at most the
+/// full-capacity extent) validates exactly as at the base release. A
+/// zero slot count installs nothing on either geometry (`q >= slots`
+/// always holds), so its length is unconstrained beyond alignment above.
 pub fn validate_arena_config(config: &IdentityConfig) -> Result<(), ArenaConfigError> {
     if config.slots > ANCHOR_SLOTS {
         return Err(ArenaConfigError::TooManySlots);
@@ -208,6 +213,10 @@ pub fn validate_arena_config(config: &IdentityConfig) -> Result<(), ArenaConfigE
     if config.arena_len < u64::from(config.slots) * anchor_stride() {
         return Err(ArenaConfigError::ArenaTooShort);
     }
+    // Exact-shape refusal is aarch64-only: only there does the BPF
+    // side derive stride/page from `arena_len / slots`. The x86-64
+    // validator keeps the base roomy acceptance.
+    #[cfg(target_arch = "aarch64")]
     if config.slots > 0 && config.arena_len != u64::from(config.slots) * anchor_stride() {
         return Err(ArenaConfigError::ArenaTooLongForSlots);
     }

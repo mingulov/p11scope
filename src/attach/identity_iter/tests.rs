@@ -1822,6 +1822,19 @@ fn c_header_records_match() {
     // page from the installed config instead (see vma_identity.h).
     assert_eq!(dec("P11_IDENT_ANCHOR_STRIDE"), 8192);
     assert_eq!(dec("P11_IDENT_PAGE"), 4096);
+    // Header-internal shape on every host, and on x86-64 the Rust
+    // geometry must agree with the header literals (a Rust/C stride
+    // mismatch fails here; on aarch64 the header constants are the
+    // unused x86 fallback, so only the internal shape is pinned).
+    assert_eq!(
+        dec("P11_IDENT_ANCHOR_STRIDE"),
+        2 * dec("P11_IDENT_PAGE")
+    );
+    #[cfg(target_arch = "x86_64")]
+    {
+        assert_eq!(dec("P11_IDENT_ANCHOR_STRIDE"), anchor_stride());
+        assert_eq!(dec("P11_IDENT_PAGE"), page_granule());
+    }
     assert_eq!(dec("P11_IDENT_SCOPE_WORDS"), SCOPE_WORDS as u64);
     assert_eq!(dec("P11_IDENT_F_WRONLY"), 16);
     assert_eq!(dec("P11_IDENT_F_MMAPABLE"), 1024);
@@ -4810,29 +4823,37 @@ fn validate_arena_config_rejects_nonsense() {
         validate_arena_config(&narrow),
         Err(ArenaConfigError::ArenaTooShort)
     );
-    // A larger-than-needed reservation is refused: the derived-
+    // A larger-than-needed reservation: on aarch64 the derived-
     // geometry BPF side folds `arena_len / slots` into its stride,
     // so extra length would widen the stride and mis-attribute
     // slots (5 strides over 4 slots derives page 5120 on a 4 KiB
-    // kernel; 8 strides over 4 derives a clean but wrong 2x stride).
+    // kernel; 8 strides over 4 derives a clean but wrong 2x stride)
+    // and the exact-shape refusal applies. On x86-64 the BPF side
+    // uses compile-time geometry, so roomy validates as at base.
     let roomy = IdentityConfig {
         arena_len: 5 * anchor_stride(),
         slots: 4,
         ..good
     };
+    #[cfg(target_arch = "aarch64")]
     assert_eq!(
         validate_arena_config(&roomy),
         Err(ArenaConfigError::ArenaTooLongForSlots)
     );
+    #[cfg(not(target_arch = "aarch64"))]
+    assert_eq!(validate_arena_config(&roomy), Ok(()));
     let doubled = IdentityConfig {
         arena_len: 8 * anchor_stride(),
         slots: 4,
         ..good
     };
+    #[cfg(target_arch = "aarch64")]
     assert_eq!(
         validate_arena_config(&doubled),
         Err(ArenaConfigError::ArenaTooLongForSlots)
     );
+    #[cfg(not(target_arch = "aarch64"))]
+    assert_eq!(validate_arena_config(&doubled), Ok(()));
     // The exact-fit shapes above stay valid, and the zero-slot idle
     // shape installs nothing on either geometry.
     assert_eq!(validate_arena_config(&idle), Ok(()));
@@ -5455,7 +5476,8 @@ fn anchor_arena_maps_and_releases_slots() {
     arena.map_slot(1, opened.as_fd()).expect("map slot 1");
     // The mapped bytes are readable at the slot page.
     let slot = arena.slot_page(1).expect("slot 1 page");
-    let bytes = unsafe { std::slice::from_raw_parts(slot as *const u8, 4096) };
+    let bytes =
+        unsafe { std::slice::from_raw_parts(slot as *const u8, content.len()) };
     assert_eq!(bytes, content.as_slice(), "the slot page shows the file");
     // The no-merge shape: the slot page stands exactly alone. Its
     // guard neighbours may merge OUTWARD with adjacent compatible
@@ -5466,7 +5488,7 @@ fn anchor_arena_maps_and_releases_slots() {
     let shape = own_reservation_shape(arena.base(), arena.len());
     let slot_line = shape
         .iter()
-        .find(|(start, end, _, _)| *start == slot && *end == slot + 4096)
+        .find(|(start, end, _, _)| *start == slot && *end == slot + page_granule())
         .unwrap_or_else(|| panic!("the slot page stands alone, got {shape:?}"));
     assert_eq!(slot_line.2, "r--p");
     assert_eq!(slot_line.3, file.to_string_lossy());
@@ -5481,17 +5503,28 @@ fn anchor_arena_maps_and_releases_slots() {
     if slot_at + 1 < shape.len() {
         assert_eq!(
             shape[slot_at + 1].0,
-            slot + 4096,
+            slot + page_granule(),
             "the guard starts after the slot"
         );
         assert_eq!(shape[slot_at + 1].2, "---p");
     }
-    // The arena's config validates for a 2-slot pass.
+    // The arena's config validates for a 2-slot pass on x86-64
+    // (roomy reservation, base behavior). On aarch64 the exact-shape
+    // refusal applies to this 4-stride/2-slot config, and the
+    // exact-fit 4-slot config validates instead.
     let config = arena.config(7, 2, 1234);
     assert_eq!(config.generation, 7);
     assert_eq!(config.arena_base, arena.base());
     assert_eq!(config.slots, 2);
     assert_eq!(config.observer_tgid, 1234);
+    #[cfg(target_arch = "aarch64")]
+    assert_eq!(
+        validate_arena_config(&config),
+        Err(ArenaConfigError::ArenaTooLongForSlots)
+    );
+    #[cfg(target_arch = "aarch64")]
+    validate_arena_config(&arena.config(7, 4, 1234)).expect("exact-fit arena config validates");
+    #[cfg(not(target_arch = "aarch64"))]
     validate_arena_config(&config).expect("arena config validates");
     arena.release_slot(1).expect("release slot 1");
     // Release rejoins the reservation: every overlapping line is an

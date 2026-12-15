@@ -2091,6 +2091,7 @@ mod tests {
         /// Run the entry adapter with fetch/read closures over
         /// disjoint spy fields, so the two `FnMut` borrows coexist.
         #[allow(clippy::too_many_arguments)]
+        #[allow(dead_code)]
         fn run(
             &mut self,
             side: Option<&mut ObjectStart>,

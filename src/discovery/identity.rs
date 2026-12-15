@@ -2,7 +2,10 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Pins objects — manifest-recorded or scan-discovered — to their current identity
 //! without holding read leases. `check_unchanged` gives cheap, best-effort change
-//! detection via `(ino, size, ctime)`; it is not a security boundary — the leased,
+//! detection via `(ino, size, ctime)`; on a filesystem whose ctime quantum is
+//! coarse, a change inside one quantum is invisible to the pin — that blind
+//! window is inherent to judging timestamps, not a missed comparison. It is
+//! not a security boundary — the leased,
 //! provenance-checked verification path it replaces was removed by
 //! Productization Slice 1a (formerly `src/verify.rs`, restorable from history).
 //!

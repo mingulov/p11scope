@@ -134,7 +134,8 @@ evidence-atomic removals — each shown red against its named test.
 | HashMap geometry | `HASHMAP_CONTROL_GROUP_WIDTH` (`src/semantics_edge/resources.rs:147`), consumed in `promotion/capacity.rs:32` and `joint_grant_storage.rs:127` | Mirrors std hashbrown group selection per target (SSE2 16 on x86-64; NEON/generic-64 8 on aarch64); identical value on x86-64 | `promotion_capacity_actual_initial_map_layouts`, `promotion_capacity_actual_supported_history_map_layout`, `promotion_capacity_actual_admission_types_reserve_before_allocating`, `joint_grant_table_envelope_covers_actual_capacity_transitions` (exact-byte allocator probes; wrong width killed on either arch) |
 | HeldIo fixture ranges | Scripted scan prefix range, single- and double-mapped arms (`semantic_validation.rs:431,437`) | Non-executable prefix emitted only when the executable segment starts past file offset 0; x86 ranges byte-identical | `joint_machine_absence_before_appearance_publishes_first_joint` and the joint-machine one-original-incarnation asserts (empty-range mutant mints 2 partitions on aarch64 offset-0 layouts) |
 | Seed-table lookup | Four helper copies (`engine_tests.rs:29611, 96895, 97232, 97420`) | Address resolves only through a readable mapping (`permissions[0] == b'r'`), matching production; x86 resolves to the same mapping | `complete_initial_arming_closed_universe_admits_no_foreign_slot` (+2 siblings), `exhausted_selection_authority_keeps_a_readable_opaque_table_count_only` (guard-VMA-first mutant unreadable → 0 slots) |
-| Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact (file, line, column, token) correspondence; a shifted row fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; see fix-round report) |
+| Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact (file, line, column, token) correspondence; a shifted row fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; `transfer_defs` exact-pin +1 killed, `SPLIT_GUARDS` window kills beyond the window; see fix-round report) |
+| BPF reader admission | Map-definitions checker `inspect` arch allowance (`scripts/check-bpf-map-defs.py`) | `AARCH64_ARG_REGISTER_HELPERS` admitted only when `bpf_target_arch(elf) == "aarch64"`; an x86 object carrying an aarch64 reader is refused | `MapDefsTests.test_aarch64_reader_refused_in_x86_object`, driven by `tests/bpf_map_contracts.rs` (14-case pin); unconditional-admission mutant killed |
 
 x86 parity proof (same-path sequential builds at `66ca0b36a` and
 `9a0e0bb4f`; section comparison excluding debug/BTF/
@@ -175,10 +176,40 @@ sources at different paths legitimately differ there.
   mappings (`src/discovery/scan/bracket.rs`, sweep filter on
   `permissions[2] != b'x'`). A provider whose function table is a
   `const` object in `.rodata` is therefore swept on x86-64 (separate
-  read-only LOAD) and not swept on aarch64. This is subset coverage,
-  honestly absent rather than misattributed — no wrong data is
-  emitted — but full parity needs an owner decision to admit
-  read-only file-backed data inside an executable LOAD safely.
+  read-only LOAD) and not swept on aarch64. Typical PKCS#11 pointer
+  tables in `.data.rel.ro` (RELRO) are readable and non-executable on
+  both architectures and are swept on aarch64 as on x86-64; the
+  affected shape is specifically a const table merged into the RX
+  LOAD. A second, related visibility difference comes from segment
+  alignment: under the aarch64 64 KiB segment alignment more of a
+  BSS-reserved table's tail can sit in file-backed pages than under
+  x86-64 4 KiB alignment, so some tables are swept on aarch64 that
+  x86-64 leaves in the anonymous tail (a superset, never a wrong
+  attribution). For the `.rodata` subset the honest statement is
+  narrower than "absent": nothing is misattributed and no wrong
+  table data is emitted, but the scan can still finish with the
+  benign verified-absence skip (`no_function_table_found`) and a
+  completed-scan status for a module whose readable file-backed data
+  sits inside an RX mapping — absence of a table is then not proof
+  that no const table exists there. Full parity needs an owner
+  decision to admit read-only file-backed data inside an executable
+  LOAD safely.
+- Coarse-timestamp change detection (preview limitation, all
+  architectures): identity pins judge `(ino, size, ctime)`
+  (`src/discovery/identity.rs`) and the `elf_needed` verdict cache
+  revalidates `(size, mtime, ctime)` snapshots
+  (`src/discovery/elf_needed.rs`). On a filesystem whose timestamp
+  quantum is coarse (measured ≈4 ms quanta on the ARM verification
+  host's `$HOME` filesystem, where 20/20 immediate utime steps left
+  ctime unchanged), a change that lands inside one quantum — content
+  rewrite at the same size, or a metadata touch — is invisible to
+  both mechanisms: a stale pin can read unchanged and a stale cached
+  verdict can serve. This is pre-existing best-effort behavior
+  (identity pins are explicitly not a security boundary), not
+  aarch64-specific logic; it makes the four `discovery::identity`
+  change-detection tests and the phase-dependent `elf_needed` /
+  watched-file / learned-pin tests fail on premise on such hosts
+  while the product judges exactly as documented.
 - aarch64 naked-clone fixture workers in the sweep-attribution tests:
   the x86-64 workers stay x86-64-only and refuse honestly elsewhere.
 - CI aarch64 jobs: the shared crate's build script now names
@@ -234,19 +265,29 @@ Fix-round verification (x86-64 host, base `66ca0b36a`):
 
 Not green, honestly:
 
-- Full `cargo test --locked --workspace --all-targets` at the
-  pre-fix-round snapshot (owner patch + fix1, before the fix2
-  clusters below were addressed): 14,320 passed, 345 failed,
-  372 ignored. The failures cluster in live
-  semantic-capture and discovery-engine cells (236 + 89) that drive
-  real fixture processes: several compile x86-only fixture C
-  (`#error ... LP64 x86-64 only`, `gcc -m32` ia32 fixtures,
-  `SYS_poll` in aarch64 headers) and the rest show aarch64 behavioral
-  differences in the custody/sighting machinery (verified
-  deterministic in isolation for a sampled cell). These cells are
-  newly reachable once aarch64 admission exists; qualifying them is
-  per-cell follow-up work, not settled by this patch. They are not
-  blanket-skipped: on x86_64 they are unaffected.
+- Full lib suite on the ARM host at the fix5 tip (`7b19ee1f7`):
+  14,620 passed, 49 failed, 372 ignored. For scale, the pre-fix-round
+  snapshot (owner patch + fix1) was 14,320 passed / 345 failed /
+  372 ignored, with the failures clustered in live semantic-capture
+  and discovery-engine cells (236 + 89); that cluster is cleared —
+  the remaining 49 are: 30 host-environment (x86-only fixture C and
+  `gcc -m32` ia32 cells, no busybox, bash-as-`/bin/sh` count
+  differences, a soft-`RLIMIT_NOFILE` default, no-`.git` archive
+  cells, and the coarse-timestamp premise group above: the four
+  `discovery::identity` ctime tests plus phase-dependent
+  `elf_needed` / watched-file / learned-pin tests), 3 timing/host
+  cells, and 16 x86-ELF-layout-pinned fixture expectations (pool
+  offset and segment-alignment differences; every signature is a
+  count/subset/work-total difference — no wrong decoded version,
+  address or attribution was found in any of the 16). One of the
+  three timing cells, `demotion_fixture_records_phased_calls`, is
+  reclassified since the fix5 tip: it was the strict
+  `CLOCK_MONOTONIC` ordering assumption in the test-side ledgers
+  (equal adjacent stamps cancelled the workload, reported as an ack
+  timeout), not host slowness; after tolerating equality it passes
+  10/10 isolated on this host. The full ARM suite was not re-run at
+  the later tip; the counts above are the fix5-tip baseline. None of
+  the 49 is blanket-skipped: on x86_64 they are unaffected.
 - `p11scope-discover` integration tests (19): this kernel boots
   without Landlock in its active LSM list (`/sys/kernel/security/lsm`
   lacks `landlock`), so the fence correctly refuses with

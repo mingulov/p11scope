@@ -218,12 +218,16 @@ struct DepProof {
 
 /// A cached per-executable verdict with the identity snapshot a hit
 /// must reproduce exactly: same file (dev, ino) and unchanged
-/// size/mtime/ctime, so an in-place modification never serves stale.
-/// Transitive verdicts also carry every intermediate dependency
+/// size/mtime/ctime, so an in-place modification is detected. The one
+/// blind window is a rewrite inside the same mtime/ctime quantum as
+/// the snapshot on a filesystem with coarse timestamp granularity:
+/// no timestamp pin can see it, so the stale verdict can still serve
+/// there. Transitive verdicts also carry every intermediate dependency
 /// snapshot, the candidate count each resolution chose from, and the
 /// effective watched-name list the name test used: a hit revalidates
 /// all of it, so a changed, removed or newly shadowed dependency
-/// refuses the hit instead of serving stale. Only completed
+/// refuses the hit instead of serving stale, subject to that same
+/// same-quantum window. Only completed
 /// non-`unknown` verdicts from a clean walk (no failed candidate
 /// attempts, no latched early verdict) are cached: `unknown` means
 /// the in-scope set never completed, and a later scan may learn the

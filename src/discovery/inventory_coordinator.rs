@@ -6290,7 +6290,9 @@ pub(crate) mod tests {
             .iter()
             .map(|(name, _)| name.clone())
             .collect();
-        assert_eq!(skipped, ["C_Finalize"]);
+        // Ruling A: the OBJECT C_Finalize is present-but-uncovered,
+        // never counted as an export, so it lands in neither list.
+        assert_eq!(skipped, Vec::<String>::new());
         let proved_offsets: BTreeSet<u64> = pinning.proved[0]
             .input
             .proved

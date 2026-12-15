@@ -98,9 +98,9 @@
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
-      "site": "src/doctor.rs",
+      "site": "src/doctor/tests/report.rs",
       "kind": "include_str",
-      "detail": "doctor.rs",
+      "detail": "../../doctor.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {

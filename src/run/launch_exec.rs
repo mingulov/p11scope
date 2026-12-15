@@ -264,19 +264,20 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
         if is_elf_launch(launch_file) {
             return Ok((LaunchKind::Elf, identity));
         }
-        if let Some(machine) = launch_e_machine(launch_file) {
-            if !launch_machine_native(machine) && !is_script_launch(launch_file) {
-                use std::os::unix::fs::FileExt as _;
-                let mut magic = [0u8; 4];
-                if launch_file.read_at(&mut magic, 0).unwrap_or(0) == 4 && magic == *b"\x7fELF" {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!(
-                            "owned command is a foreign-architecture ELF executable \
-                             (e_machine {machine}); this build launches native programs only"
-                        ),
-                    ));
-                }
+        if let Some(machine) = launch_e_machine(launch_file)
+            && !launch_machine_native(machine)
+            && !is_script_launch(launch_file)
+        {
+            use std::os::unix::fs::FileExt as _;
+            let mut magic = [0u8; 4];
+            if launch_file.read_at(&mut magic, 0).unwrap_or(0) == 4 && magic == *b"\x7fELF" {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "owned command is a foreign-architecture ELF executable \
+                         (e_machine {machine}); this build launches native programs only"
+                    ),
+                ));
             }
         }
         return Err(io::Error::new(

@@ -325,26 +325,36 @@ fn identity_build_info_binds_compiler_and_baseline() {
             .map(|i| field(&format!("{prefix}_arg{i}")))
             .collect()
     };
+    // The aarch64 observer build appends the derived-stride define
+    // after `-c` (build.rs, from the observer target arch); every
+    // other element is identical. The expected argv therefore inserts
+    // exactly that one element on aarch64 and stays element-exact.
+    let mut expected_compile_argv = vec![
+        field("compiler_path"),
+        "-target".to_string(),
+        target.clone(),
+        "-mcpu=v1".to_string(),
+        "-O2".to_string(),
+        "-g".to_string(),
+        "-gno-record-gcc-switches".to_string(),
+        "-fdebug-compilation-dir=/p11scope/native".to_string(),
+        "-Wall".to_string(),
+        "-Wextra".to_string(),
+        "-Werror".to_string(),
+        "-c".to_string(),
+    ];
+    if cfg!(target_arch = "aarch64") {
+        expected_compile_argv.push("-DP11_IDENT_DERIVE_STRIDE=1".to_string());
+    }
+    expected_compile_argv.extend([
+        format!("-ffile-prefix-map={manifest}=/p11scope"),
+        format!("{manifest}/crates/ebpf/native/vma_identity.c"),
+        "-o".to_string(),
+        "p11scope-ebpf-identity".to_string(),
+    ]);
     assert_eq!(
         argv_of("compile"),
-        vec![
-            field("compiler_path"),
-            "-target".to_string(),
-            target.clone(),
-            "-mcpu=v1".to_string(),
-            "-O2".to_string(),
-            "-g".to_string(),
-            "-gno-record-gcc-switches".to_string(),
-            "-fdebug-compilation-dir=/p11scope/native".to_string(),
-            "-Wall".to_string(),
-            "-Wextra".to_string(),
-            "-Werror".to_string(),
-            "-c".to_string(),
-            format!("-ffile-prefix-map={manifest}=/p11scope"),
-            format!("{manifest}/crates/ebpf/native/vma_identity.c"),
-            "-o".to_string(),
-            "p11scope-ebpf-identity".to_string(),
-        ],
+        expected_compile_argv,
         "recorded compile argv must match the executed invocation"
     );
     assert_eq!(

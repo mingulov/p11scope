@@ -784,9 +784,11 @@ static void scenario_derived_bad_shapes(void)
                    host_capture[at].a == 0,
                "derived_roomy_bad_shape");
     HOST_CHECK(host_anchors_used() == 0, "derived_roomy_installs_nothing");
-    /* Page below the 4096 floor: stride 4096, page 2048. */
+    /* Page below the 4096 floor: stride 4096, page 2048. The VMA
+     * is exactly the derived page, so only the floor disjunct can
+     * reject it (dropping the floor installs). */
     host_reset(7, base, 2 * HARNESS_PAGE, 2, 100);
-    at = host_observe(base, base + HARNESS_PAGE, x, 100);
+    at = host_observe(base, base + HARNESS_PAGE / 2, x, 100);
     HOST_CHECK(host_capture_n - at == 1 &&
                    host_capture[at].verdict == P11_IDENT_ANCHOR_BAD_SHAPE &&
                    host_capture[at].a == 0,

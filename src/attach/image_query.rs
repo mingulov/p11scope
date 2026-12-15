@@ -2852,7 +2852,7 @@ mod wiring_tests {
         // start + window, asserted as a whole struct. A raw-clock
         // sample (gate kept, budget dropped) cannot pass.
         let now = Instant::now();
-        let future = now + std::time::Duration::from_secs(45);
+        let future = now + std::time::Duration::from_secs(3600);
         assert_eq!(
             new_query_control_at(707_007, future, 3_003, false, Some(1_000_000_007), now),
             Err(Deadline),
@@ -2867,7 +2867,7 @@ mod wiring_tests {
             new_query_control_at(707_007, future, 3_003, true, Some(1_000_000_007), now),
             Ok(QueryControl {
                 generation: 707_007,
-                deadline_ns: 1_000_000_007 + 45_000_000_000,
+                deadline_ns: 1_000_000_007 + 3_600_000_000_000,
                 visit_limit: VISIT_LIMIT,
                 count: 3_003,
                 visits: 0,

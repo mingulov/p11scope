@@ -4217,7 +4217,18 @@ the live gate. Non-Multi live support may be reconsidered around 0.9.x; no
 release commitment is made.
 
 BTF, permissions, scope, identity/ABI and required feature checks still apply.
-Release binaries are x86-64 only; AArch64 and cgroup v1 remain outside scope.
+Release binaries are x86-64 only; cgroup v1 remains outside scope.
+AArch64 is an experimental native source-build preview, outside the
+release artifacts and the x86-64 support contract: capture builds and
+runs from source on aarch64 Linux hosts, the entry-object static proof
+stays x86-only, and three preview limitations apply — readable
+file-backed data inside an executable segment is reported as a
+not-scanned coverage gap rather than searched (the default aarch64
+link merges `.rodata` into the executable LOAD), change detection has
+a same-quantum blind window on coarse-timestamp filesystems, and only
+4 KiB pages are live-verified on a real kernel. Current verification
+counts and the full limitation list live in
+[`docs/notes/2026-12-14-arm64-ebpf-support.md`](notes/2026-12-14-arm64-ebpf-support.md).
 
 ### `run` under `sudo` restores groups and home (DR-56, fixed in v0.6.0)
 

@@ -136,6 +136,7 @@ evidence-atomic removals — each shown red against its named test.
 | Seed-table lookup | Four helper copies (`engine_tests.rs:29611, 96895, 97232, 97420`) | Address resolves only through a readable mapping (`permissions[0] == b'r'`), matching production; x86 resolves to the same mapping | `complete_initial_arming_closed_universe_admits_no_foreign_slot` (+2 siblings), `exhausted_selection_authority_keeps_a_readable_opaque_table_count_only` (guard-VMA-first mutant unreadable → 0 slots) |
 | Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact `splits`/`transfer_defs` (file, line, column, token) pins; `SPLIT_GUARDS` rows are window searches (guard within N lines) whose exactness comes from the companion `splits` pin; a row shifted beyond its window fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; `transfer_defs` exact-pin +1 killed, `SPLIT_GUARDS` window kills beyond the window; see fix-round report) |
 | BPF reader admission | Map-definitions checker `inspect` arch allowance (`scripts/check-bpf-map-defs.py`) | `AARCH64_ARG_REGISTER_HELPERS` admitted only when `bpf_target_arch(elf) == "aarch64"`; an x86 object carrying an aarch64 reader is refused | `MapDefsTests.test_aarch64_reader_refused_in_x86_object`, driven by `tests/bpf_map_contracts.rs` (14-case pin); unconditional-admission mutant killed |
+| RX-resident data gap | `executable_segment_holds_data` (`crates/manifest/src/elf.rs`), consumed at the scan no-table branch (`src/discovery/scan/bracket.rs`) | Data section or data header inside executable file bytes files the named not-scanned gap (`RX_RESIDENT_DATA_MARKER`) instead of verified absence, on any architecture; pure-code RX still verifies absent | `executable_segment_holding_rodata_is_detected` (six layouts) + `executable_segment_detector_agrees_with_a_toolchain_layout`, `rx_resident_rodata_files_a_coverage_gap_not_verified_absence` + `separate_rodata_keeps_verified_absence` twin; 9-mutant sweep killed (see fix-round report) |
 
 x86 parity proof (same-path sequential builds at `66ca0b36a` and
 `9a0e0bb4f`; section comparison excluding debug/BTF/
@@ -185,17 +186,17 @@ sources at different paths legitimately differ there.
   BSS-reserved table's tail can sit in file-backed pages than under
   x86-64 4 KiB alignment, so some tables are swept on aarch64 that
   x86-64 leaves in the anonymous tail (a superset, never a wrong
-  attribution). For the `.rodata` subset the honest statement is
-  narrower than "absent": nothing is misattributed and no wrong
-  table data is emitted, but the scan can still finish with the
-  benign verified-absence skip (`NO_TABLE_FOUND_MARKER`: "no
-  function table was found in its file-backed data",
-  `src/discovery/scan/decode.rs`) and a
-  completed-scan status for a module whose readable file-backed data
-  sits inside an RX mapping — absence of a table is then not proof
-  that no const table exists there. Full parity needs an owner
-  decision to admit read-only file-backed data inside an executable
-  LOAD safely.
+  attribution). For the `.rodata` subset the scan claims no absence
+  at all: a module whose file keeps readable data inside an
+  executable segment files the named not-scanned coverage gap
+  (`RX_RESIDENT_DATA_MARKER`: "file-backed data inside an
+  executable segment was not scanned",
+  `src/discovery/scan/decode.rs`) and the scan withholds its
+  completed-scan status there — nothing is misattributed, no wrong
+  table data is emitted, and no verified-absence row covers bytes
+  the sweep never examined. Full parity (actually searching that
+  data) still needs an owner decision to admit read-only
+  file-backed data inside an executable LOAD safely.
 - Coarse-timestamp change detection (preview limitation, all
   architectures): identity pins judge `(ino, size, ctime)`
   (`src/discovery/identity.rs`) and the `elf_needed` verdict cache

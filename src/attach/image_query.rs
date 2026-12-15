@@ -220,13 +220,7 @@ impl ImageQueryOwner {
                     .map_err(|_| ImageQueryRefusal::Stream)?;
             }
         }
-        let control = QueryControl {
-            generation,
-            deadline_ns: conservative_deadline(window.deadline())?,
-            visit_limit: VISIT_LIMIT,
-            count: pins.len() as u64,
-            ..QueryControl::default()
-        };
+        let control = new_query_control(generation, window.deadline(), pins.len())?;
         let mut bytes = Vec::new();
         /* Each selected run has exactly one requested cookie. Older kernels
          * perform one explicitly bounded walk for the complete request set. */
@@ -275,8 +269,15 @@ impl ImageQueryOwner {
         )
         .map_err(|_| ImageQueryRefusal::Stream)?;
         let done = ctl.get(&0, 0).map_err(|_| ImageQueryRefusal::Stream)?;
-        completed_query_refusal(&done, &control, pins.len())?;
-        parse_batch(self.domain, generation, &requested, &bytes)
+        finish_completed_query(
+            done,
+            &control,
+            pins.len(),
+            self.domain,
+            generation,
+            &requested,
+            &bytes,
+        )
     }
 
     fn run(
@@ -335,7 +336,14 @@ fn read_error_outcome<T>(
 fn recorded_control(ebpf: &aya::Ebpf) -> Option<QueryControl> {
     let ctl: aya::maps::Array<_, QueryControl> =
         aya::maps::Array::try_from(ebpf.map("IMAGE_QUERY_CTL")?).ok()?;
-    ctl.get(&0, 0).ok()
+    recorded_control_value(ctl.get(&0, 0))
+}
+
+/// A recorded-control lookup to its value: a readable block is
+/// forwarded exactly (its recorded trip cause included); an
+/// unreadable one is absent.
+fn recorded_control_value<E>(lookup: Result<QueryControl, E>) -> Option<QueryControl> {
+    lookup.ok()
 }
 
 /// One recorded completion to the refusal its trip cause earns,
@@ -392,6 +400,23 @@ fn comparable_clock_origins() -> bool {
 #[cfg(test)]
 fn set_comparable_clock_origins_for_test(verdict: Option<bool>) {
     COMPARABLE_CLOCK_OVERRIDE.with(|cell| cell.set(verdict));
+}
+
+/// The control block one query installs: its kernel deadline is
+/// the comparability-gated budget for the window, never a raw
+/// cross-clock sample.
+fn new_query_control(
+    generation: u64,
+    deadline: Instant,
+    pins_len: usize,
+) -> Result<QueryControl, ImageQueryRefusal> {
+    Ok(QueryControl {
+        generation,
+        deadline_ns: conservative_deadline(deadline)?,
+        visit_limit: VISIT_LIMIT,
+        count: pins_len as u64,
+        ..QueryControl::default()
+    })
 }
 
 fn conservative_deadline_with(
@@ -724,6 +749,23 @@ impl RaisedImageQuery for super::Session {
     }
 }
 
+/// The live scan source's audit step: budget, custody check, the
+/// session audit, budget — the audit's raised flag reaches the
+/// scan bracket unchanged.
+fn live_scan_audit(
+    mut budget: impl FnMut() -> Result<(), ImageQueryRefusal>,
+    unchanged: impl Fn() -> Result<bool, ImageQueryRefusal>,
+    raised: impl FnOnce() -> Result<bool, ImageQueryRefusal>,
+) -> Result<bool, ImageQueryRefusal> {
+    budget()?;
+    if !unchanged()? {
+        return Err(ImageQueryRefusal::Custody);
+    }
+    let raised = raised()?;
+    budget()?;
+    Ok(raised)
+}
+
 /// The live scan's one query, for any [`RaisedImageQuery`]: the
 /// raised flag from that query reaches the scan bracket
 /// unchanged (never the flag-discarding one-shot route).
@@ -749,17 +791,18 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
         check_deadline(self.window.deadline())
     }
     fn audit(&mut self) -> Result<bool, ImageQueryRefusal> {
-        self.budget()?;
-        if !self
-            .watched
-            .check_unchanged()
-            .map_err(|_| ImageQueryRefusal::Custody)?
-        {
-            return Err(ImageQueryRefusal::Custody);
-        }
-        let raised = self.session.audit_image_continuity_raised()?;
-        self.budget()?;
-        Ok(raised)
+        let window = self.window;
+        let watched = &self.watched;
+        let session = &mut self.session;
+        live_scan_audit(
+            || check_deadline(window.deadline()),
+            || {
+                watched
+                    .check_unchanged()
+                    .map_err(|_| ImageQueryRefusal::Custody)
+            },
+            || session.audit_image_continuity_raised(),
+        )
     }
     fn query(&mut self) -> Result<(ImageIdentity, bool), ImageQueryRefusal> {
         live_scan_query(self.session, self.pin, self.window)
@@ -977,6 +1020,23 @@ fn completed_query_refusal(
         return Err(ImageQueryRefusal::Stream);
     }
     Ok(())
+}
+
+/// The terminal completion of one query: the recorded control
+/// block's refusal (trip attribution included) runs before the
+/// batch is parsed, so a tripped run can never re-attribute
+/// through the batch shape checks into Stream.
+fn finish_completed_query(
+    done: QueryControl,
+    control: &QueryControl,
+    pins_len: usize,
+    domain: NativeDomainId,
+    generation: u64,
+    requested: &[u64],
+    bytes: &[u8],
+) -> Result<ImageQueryBatch, ImageQueryRefusal> {
+    completed_query_refusal(&done, control, pins_len)?;
+    parse_batch(domain, generation, requested, bytes)
 }
 
 pub(super) struct CoverageControl {
@@ -1371,6 +1431,26 @@ pub(crate) fn receipt_is_stale(
     after_raised: bool,
 ) -> bool {
     first != second || before_image != after_image || after_raised
+}
+
+/// Why the after-query extraction refused: the batch carries no
+/// image for the receipt's cookie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReceiptAfterError {
+    UnknownImage,
+}
+
+/// The receipt bracket's after-query extraction: the queried
+/// batch's image for the cookie and the query's raised flag,
+/// forwarded exactly — the stale decision downstream consumes
+/// the flag unchanged.
+pub(crate) fn receipt_after_image(
+    after_query: (ImageQueryBatch, bool),
+    cookie: u64,
+) -> Result<(ImageIdentity, bool), ReceiptAfterError> {
+    let (after, after_raised) = after_query;
+    let after_image = after.image(cookie).ok_or(ReceiptAfterError::UnknownImage)?;
+    Ok((after_image, after_raised))
 }
 
 /// Constructor remains private to the acquisition owner. Consumers must
@@ -2352,22 +2432,257 @@ mod wiring_tests {
         );
     }
 
-    /// Production call-site pins for the extracted seams above.
-    /// The behavioural tests drive each seam function; these pins
-    /// drive the one-line glue a behavioural test cannot reach
-    /// without a fabricated Session/BPF: deleting or bypassing
-    /// the call, neutralising a closure argument, or swapping a
-    /// forwarding line at the production site must fail here.
-    /// Each needle is scoped to its production item (item-aware,
-    /// whitespace-squashed), so occurrences in test code or
-    /// neighbouring items cannot satisfy it.
+    /// The terminal completion behind `ImageQueryOwner::query`:
+    /// an echo-matching visits/deadline trip refuses Deadline
+    /// before the batch is parsed (the trip bytes carry no END
+    /// row, so a discarded attribution would re-refuse Stream
+    /// through the batch shape checks); a generic or desynced
+    /// completion stays Stream; a clean completion parses to the
+    /// exact batch.
     #[test]
-    fn production_call_sites_route_through_the_tested_seams() {
+    fn finish_completed_query_attributes_terminal_trips_before_parsing() {
+        use ImageQueryRefusal::{Deadline, Stream};
+        let domain = NativeDomainId::mint();
+        let control = QueryControl {
+            generation: 3,
+            deadline_ns: 100,
+            visit_limit: 8,
+            count: 1,
+            ..Default::default()
+        };
+        let done = |failed: u64| QueryControl {
+            generation: 3,
+            deadline_ns: 100,
+            visit_limit: 8,
+            count: 1,
+            visits: 8,
+            emitted: 0,
+            failed,
+        };
+        assert_eq!(
+            finish_completed_query(done(2), &control, 1, domain, 3, &[5], &[]).err(),
+            Some(Deadline),
+            "terminal visits trip degrades per item"
+        );
+        assert_eq!(
+            finish_completed_query(done(3), &control, 1, domain, 3, &[5], &[]).err(),
+            Some(Deadline),
+            "terminal deadline trip degrades per item"
+        );
+        assert_eq!(
+            finish_completed_query(done(1), &control, 1, domain, 3, &[5], &[]).err(),
+            Some(Stream),
+            "generic failure stays Stream"
+        );
+        assert_eq!(
+            finish_completed_query(done(99), &control, 1, domain, 3, &[5], &[]).err(),
+            Some(Stream),
+            "unknown failure stays Stream"
+        );
+        let mut stale = done(3);
+        stale.visit_limit = 9;
+        assert_eq!(
+            finish_completed_query(stale, &control, 1, domain, 3, &[5], &[]).err(),
+            Some(Stream),
+            "desynced echo stays Stream"
+        );
+        // Clean completion: one READY-shaped row (status 1, even
+        // nonzero sequence) plus the END row parse_batch requires.
+        let clean = QueryControl {
+            emitted: 1,
+            visits: 2,
+            ..done(0)
+        };
+        let mut bytes = vec![0u8; 2 * ROW_LEN];
+        let put_u64 = |bytes: &mut [u8], at: usize, value: u64| {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        };
+        let put_u32 = |bytes: &mut [u8], at: usize, value: u32| {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        put_u64(&mut bytes, 0, 3);
+        put_u64(&mut bytes, 8, 5);
+        put_u64(&mut bytes, 16, 9);
+        put_u64(&mut bytes, 24, 2);
+        put_u32(&mut bytes, 36, 1);
+        put_u64(&mut bytes, 40, 3);
+        put_u64(&mut bytes, 56, 1);
+        put_u64(&mut bytes, 64, 2);
+        put_u32(&mut bytes, 72, 1);
+        put_u32(&mut bytes, 76, 3);
+        let batch = finish_completed_query(clean, &control, 1, domain, 3, &[5], &bytes)
+            .expect("clean completion parses");
+        assert_eq!(batch.domain(), domain);
+        assert_eq!(
+            batch.image(5),
+            Some(ImageIdentity {
+                task_cookie: 5,
+                exec_id: 9,
+            })
+        );
+        assert_eq!(batch.image(6), None);
+    }
+
+    /// The control block `ImageQueryOwner::query` installs: an
+    /// incomparable clock verdict refuses Deadline instead of
+    /// expressing a budget from an unrelated origin; a comparable
+    /// verdict installs the exact generation/count/visit fields
+    /// with the gated deadline budget.
+    #[test]
+    fn new_query_control_gates_the_kernel_deadline_on_comparability() {
+        use ImageQueryRefusal::Deadline;
+        let future = Instant::now() + std::time::Duration::from_secs(60);
+        set_comparable_clock_origins_for_test(Some(false));
+        let refused = new_query_control(7, future, 3);
+        set_comparable_clock_origins_for_test(None);
+        assert_eq!(refused.err(), Some(Deadline));
+        set_comparable_clock_origins_for_test(Some(true));
+        let before = super::super::monotonic_ns().unwrap();
+        let control = new_query_control(7, future, 3);
+        let after = super::super::monotonic_ns().unwrap();
+        set_comparable_clock_origins_for_test(None);
+        let control = control.expect("comparable origins budget from the live clock");
+        assert_eq!(control.generation, 7);
+        assert_eq!(control.visit_limit, VISIT_LIMIT);
+        assert_eq!(control.count, 3);
+        assert_eq!((control.visits, control.emitted, control.failed), (0, 0, 0));
+        assert!(
+            control.deadline_ns >= before && control.deadline_ns <= after + 60_000_000_000,
+            "kernel deadline extends the sampled clock by the window"
+        );
+    }
+
+    /// The live scan source's audit step: the session audit's
+    /// raised flag reaches the bracket unchanged, in
+    /// budget–custody–audit–budget order; a custody failure or an
+    /// audit refusal stops before the flag is read.
+    #[test]
+    fn live_scan_audit_forwards_the_raised_flag() {
+        use ImageQueryRefusal::{Custody, Deadline, Stream};
+        fn audit_case(
+            unchanged: Result<bool, ImageQueryRefusal>,
+            raised: Result<bool, ImageQueryRefusal>,
+            budget_fails: bool,
+        ) -> (Result<bool, ImageQueryRefusal>, Vec<&'static str>) {
+            let log = RefCell::new(Vec::new());
+            let outcome = live_scan_audit(
+                || {
+                    log.borrow_mut().push("budget");
+                    if budget_fails { Err(Deadline) } else { Ok(()) }
+                },
+                || {
+                    log.borrow_mut().push("unchanged");
+                    unchanged
+                },
+                || {
+                    log.borrow_mut().push("raised");
+                    raised
+                },
+            );
+            (outcome, log.into_inner())
+        }
+        assert_eq!(
+            audit_case(Ok(true), Ok(true), false),
+            (Ok(true), vec!["budget", "unchanged", "raised", "budget"])
+        );
+        assert_eq!(
+            audit_case(Ok(true), Ok(false), false),
+            (Ok(false), vec!["budget", "unchanged", "raised", "budget"])
+        );
+        assert_eq!(
+            audit_case(Ok(false), Ok(true), false),
+            (Err(Custody), vec!["budget", "unchanged"])
+        );
+        assert_eq!(
+            audit_case(Err(Stream), Ok(true), false),
+            (Err(Stream), vec!["budget", "unchanged"])
+        );
+        assert_eq!(
+            audit_case(Ok(true), Err(Stream), false),
+            (Err(Stream), vec!["budget", "unchanged", "raised"])
+        );
+        assert_eq!(
+            audit_case(Ok(true), Ok(true), true),
+            (Err(Deadline), vec!["budget"])
+        );
+    }
+
+    /// The receipt bracket's after-query extraction: the batch
+    /// image and the query's raised flag are forwarded exactly;
+    /// a batch without the cookie refuses UnknownImage.
+    #[test]
+    fn receipt_after_image_forwards_the_after_raised_flag() {
+        let domain = NativeDomainId::mint();
+        let image = ImageIdentity {
+            task_cookie: 5,
+            exec_id: 9,
+        };
+        let batch = || ImageQueryBatch {
+            domain,
+            images: BTreeMap::from([(5, image)]),
+        };
+        assert_eq!(
+            receipt_after_image((batch(), true), 5),
+            Ok((image, true)),
+            "the after-query raise reaches the stale decision unchanged"
+        );
+        assert_eq!(receipt_after_image((batch(), false), 5), Ok((image, false)));
+        assert_eq!(
+            receipt_after_image((batch(), true), 6),
+            Err(ReceiptAfterError::UnknownImage)
+        );
+    }
+
+    /// The recorded-control lookup behind `run`'s read-error
+    /// attribution: a readable block is forwarded with its
+    /// recorded trip cause intact; an unreadable one is absent.
+    #[test]
+    fn recorded_control_value_forwards_the_recorded_block() {
+        let control = QueryControl {
+            generation: 3,
+            deadline_ns: 100,
+            visit_limit: 8,
+            count: 1,
+            ..Default::default()
+        };
+        let done = QueryControl {
+            visits: 8,
+            ..control
+        };
+        let mut tripped = done;
+        tripped.failed = 3;
+        let recorded = recorded_control_value(Ok::<QueryControl, u32>(tripped))
+            .expect("readable block is present");
+        assert_eq!(recorded.failed, 3);
+        assert_eq!(recorded.generation, 3);
+        assert_eq!(
+            trip_refusal_for(Some(&recorded), &control),
+            ImageQueryRefusal::Deadline,
+            "the recorded cause survives the forwarding"
+        );
+        assert!(recorded_control_value(Err::<QueryControl, u32>(7)).is_none());
+    }
+
+    /// Production forwarding-glue pins for the seams above.
+    /// The behavioural tests drive each extracted seam function
+    /// with a discriminating input; these pins fix the exact
+    /// remaining forwarding expressions at the production sites
+    /// a behavioural test cannot reach without a fabricated
+    /// Session/BPF, so a wrapper that keeps the seam call but
+    /// discards its flag/attribution value — the F1/F2 bypass
+    /// class — fails here. Needles are item-scoped and
+    /// whitespace-squashed; whole-body equality is used wherever
+    /// the production item is a pure forwarding expression.
+    #[test]
+    fn production_forwarding_glue_matches_pinned_bodies() {
         fn squashed(text: &str) -> String {
             text.split_whitespace().collect::<Vec<_>>().join(" ")
         }
+        fn body(path: &str, item: &str) -> String {
+            squashed(crate::test_support::split_sources::item_inner(path, item))
+        }
         fn pinned(path: &str, item: &str, needles: &[&str]) {
-            let body = squashed(crate::test_support::split_sources::item_inner(path, item));
+            let body = body(path, item);
             for needle in needles {
                 assert!(
                     body.contains(&squashed(needle)),
@@ -2375,93 +2690,140 @@ mod wiring_tests {
                 );
             }
         }
+        fn pinned_exact(path: &str, item: &str, expected: &str) {
+            assert_eq!(
+                body(path, item),
+                squashed(expected),
+                "{item}: production body must forward exactly"
+            );
+        }
+        fn pinned_tail(path: &str, item: &str, tail: &str) {
+            let body = body(path, item);
+            assert!(
+                body.ends_with(&squashed(tail)),
+                "{item}: production body must end with {tail:?}; body: {body}"
+            );
+        }
         fn pinned_absent(path: &str, item: &str, needle: &str) {
-            let body = squashed(crate::test_support::split_sources::item_inner(path, item));
+            let body = body(path, item);
             assert!(
                 !body.contains(&squashed(needle)),
                 "{item}: production body must not contain {needle:?}; body: {body}"
             );
         }
-        // run() routes its read through read_error_outcome with
-        // the live recorded-control reader.
-        pinned(
+        // run() returns its read through read_error_outcome with
+        // the live recorded-control reader: no post-processing
+        // may re-attribute the outcome.
+        pinned_tail(
             "src/attach/image_query.rs",
             "ImageQueryOwner::run",
-            &[
-                "read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf),",
-            ],
+            "read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf), )",
         );
-        // The reader itself reads the IMAGE_QUERY_CTL block.
-        pinned(
+        // The reader forwards the IMAGE_QUERY_CTL lookup value.
+        pinned_exact(
             "src/attach/image_query.rs",
             "fn recorded_control",
-            &["ebpf.map(\"IMAGE_QUERY_CTL\")", "ctl.get(&0, 0)"],
+            "let ctl: aya::maps::Array<_, QueryControl> = aya::maps::Array::try_from(ebpf.map(\"IMAGE_QUERY_CTL\")?).ok()?; recorded_control_value(ctl.get(&0, 0))",
         );
-        // query_images_raised wires the real audit, query and
-        // budget steps into bracketed_query.
+        // query() installs the comparability-gated control and
+        // finishes through finish_completed_query: no raw clock
+        // sample, no inline attribution or parse may bypass them.
         pinned(
+            "src/attach/image_query.rs",
+            "ImageQueryOwner::query",
+            &["let control = new_query_control(generation, window.deadline(), pins.len())?;"],
+        );
+        pinned_tail(
+            "src/attach/image_query.rs",
+            "ImageQueryOwner::query",
+            "finish_completed_query( done, &control, pins.len(), self.domain, generation, &requested, &bytes, )",
+        );
+        for absent in [
+            "monotonic_ns",
+            "conservative_deadline(window",
+            "completed_query_refusal(",
+            "parse_batch(",
+            "let _ =",
+        ] {
+            pinned_absent(
+                "src/attach/image_query.rs",
+                "ImageQueryOwner::query",
+                absent,
+            );
+        }
+        // query_images_raised wires the real audit, query and
+        // budget steps into bracketed_query and returns its
+        // (batch, raised) unchanged.
+        pinned_exact(
             "src/attach/image_query.rs",
             "Session::query_images_raised",
-            &[
-                "bracketed_query( &mut *self,",
-                "|session| session.audit_image_continuity_raised(),",
-                ".query(&mut session.ebpf, pins, window)",
-                "|_| check_deadline(window.deadline())",
-            ],
+            "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); } bracketed_query( &mut *self, |session| session.audit_image_continuity_raised(), |session| { session .image_query .as_mut() .ok_or(ImageQueryRefusal::Coverage)? .query(&mut session.ebpf, pins, window) }, |_| check_deadline(window.deadline()), )",
         );
-        // The one-shot route discards the flag only after the
-        // raised query; the trait forwarding keeps it.
-        pinned(
+        // The documented one-shot discards discard exactly the
+        // flag and nothing else.
+        pinned_exact(
             "src/attach/image_query.rs",
             "Session::query_images",
-            &["self.query_images_raised(pins, window)"],
+            "self.query_images_raised(pins, window) .map(|(batch, _)| batch)",
         );
-        pinned(
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "Session::audit_image_continuity",
+            "self.audit_image_continuity_raised().map(|_| ())",
+        );
+        // The trait forwarding keeps the raised query's flag.
+        pinned_exact(
             "src/attach/image_query.rs",
             "Session::raised_query",
-            &["self.query_images_raised(pins, window)"],
+            "self.query_images_raised(pins, window)",
         );
-        pinned_absent(
-            "src/attach/image_query.rs",
-            "Session::raised_query",
-            "self.query_images(pins",
-        );
-        // The live scan routes through live_scan_query, and its
-        // audit forwards the raised flag.
-        pinned(
+        // The live scan routes query and audit through the
+        // extracted seams and returns their flags unchanged.
+        pinned_exact(
             "src/attach/image_query.rs",
             "LiveImageScan::query",
-            &["live_scan_query(self.session, self.pin, self.window)"],
+            "live_scan_query(self.session, self.pin, self.window)",
         );
-        pinned(
+        pinned_exact(
             "src/attach/image_query.rs",
             "LiveImageScan::audit",
-            &["self.session.audit_image_continuity_raised()?"],
+            "let window = self.window; let watched = &self.watched; let session = &mut self.session; live_scan_audit( || check_deadline(window.deadline()), || { watched .check_unchanged() .map_err(|_| ImageQueryRefusal::Custody) }, || session.audit_image_continuity_raised(), )",
         );
         // The deadline wrapper samples comparability, whose
         // fallback is the live predicate.
-        pinned(
+        pinned_exact(
             "src/attach/image_query.rs",
             "fn conservative_deadline",
-            &[
-                "conservative_deadline_with(deadline, comparable_clock_origins(), super::monotonic_ns())",
-            ],
+            "conservative_deadline_with(deadline, comparable_clock_origins(), super::monotonic_ns())",
         );
-        pinned(
+        pinned_tail(
             "src/attach/image_query.rs",
             "fn comparable_clock_origins",
-            &["super::clock_origins_comparable()"],
+            "super::clock_origins_comparable()",
         );
-        // semantic_receipt_state feeds the after-query raised
-        // flag into the stale-bracket predicate.
+        pinned_absent(
+            "src/attach/image_query.rs",
+            "fn comparable_clock_origins",
+            "|| true",
+        );
+        // semantic_receipt_state forwards the after-query flag
+        // through receipt_after_image into the stale predicate:
+        // no rebinding to false, no discarding map.
         pinned(
             "src/attach/snapshot.rs",
             "Session::semantic_receipt_state",
             &[
-                ".query_images_raised(&[pin], window)",
+                "let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window)",
                 "image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised)",
             ],
         );
+        for absent in ["after_raised = false", "(batch, _)"] {
+            pinned_absent(
+                "src/attach/snapshot.rs",
+                "Session::semantic_receipt_state",
+                absent,
+            );
+        }
     }
 }
 

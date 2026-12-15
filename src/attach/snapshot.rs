@@ -1121,10 +1121,12 @@ impl Session {
             .instance_maps()
             .complete_epochs(pidfd, endpoint.file_slot)
             .map_err(|_| Refusal::Audit)?;
-        let (after, after_raised) = self
-            .query_images_raised(&[pin], window)
-            .map_err(semantic_receipt_query_refusal)?;
-        let after_image = after.image(image.task_cookie).ok_or(Refusal::Epoch)?;
+        let (after_image, after_raised) = image_query::receipt_after_image(
+            self.query_images_raised(&[pin], window)
+                .map_err(semantic_receipt_query_refusal)?,
+            image.task_cookie,
+        )
+        .map_err(|_| Refusal::Epoch)?;
         budget()?;
         let current_target = self.semantic_receipt_target(slot)?;
         if self.instance_endpoint(slot) != Some(endpoint)

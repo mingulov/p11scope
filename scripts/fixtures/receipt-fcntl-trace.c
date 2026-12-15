@@ -30,6 +30,20 @@
 #define MFD_CLOEXEC 0x0001U
 #endif
 
+/* Parking/token syscall number, portable across architectures:
+ * the raw pause number exists only on x86-64 (aarch64 has no
+ * pause syscall; asm-generic never allocated one). Parking loops
+ * call libc pause() (below), which issues the native blocking
+ * syscall on either architecture; the synthetic collector tests
+ * use PARK_NR only as an opaque non-fcntl syscall number, so on
+ * architectures without SYS_pause any real, distinct number
+ * (getpid) serves. */
+#ifdef SYS_pause
+#define PARK_NR SYS_pause
+#else
+#define PARK_NR SYS_getpid
+#endif
+
 #ifndef PTRACE_SEIZE
 #define PTRACE_SEIZE 0x4206
 #endif
@@ -2090,11 +2104,19 @@ static int process_syscall(struct collector *collector, struct task *task, int e
     observation.generation = task->generation;
     if (entering) {
         uint16_t creation_kind = 0;
+        /* aarch64 has no fork/vfork syscalls: process creation
+         * arrives as clone (kind 3) there, fork() included. */
+#ifdef SYS_fork
         if (number == SYS_fork)
             creation_kind = 1;
-        else if (number == SYS_vfork)
+        else
+#endif
+#ifdef SYS_vfork
+        if (number == SYS_vfork)
             creation_kind = 2;
-        else if (number == SYS_clone)
+        else
+#endif
+        if (number == SYS_clone)
             creation_kind = 3;
 #ifdef SYS_clone3
         else if (number == SYS_clone3)
@@ -2714,7 +2736,7 @@ static int run_restart_workload(void)
             write(ready[1], &marker, 1) != 1 || close(ready[1]) != 0)
             _exit(2);
         for (;;)
-            (void)syscall(SYS_pause);
+            (void)pause();
     }
     close(ready[1]);
     do {
@@ -2909,7 +2931,7 @@ static int internal_workload(const char *case_name)
     if (strcmp(case_name, "kernel-group-stop-reject") == 0) {
         (void)tracee_getfd();
         for (;;)
-            (void)syscall(SYS_pause);
+            (void)pause();
     }
     if (strcmp(case_name, "kernel-cleanup-failure") == 0) {
         _Atomic unsigned int *gate;
@@ -2957,7 +2979,7 @@ static int internal_workload(const char *case_name)
     }
     if (strncmp(case_name, "kernel-cleanup", 14) == 0) {
         for (;;)
-            (void)syscall(SYS_pause);
+            (void)pause();
     }
     return 77;
 }
@@ -3389,7 +3411,7 @@ static int restart_context_matrix_checks(void)
     REJECT_RESTART_MUTATION(mutated.tasks[0].wif = 1);
     REJECT_RESTART_MUTATION(mutated.tasks[0].superseded = 1);
     REJECT_RESTART_MUTATION(mutated.tasks[0].syscall_entry = 0);
-    REJECT_RESTART_MUTATION(mutated.tasks[0].syscall_number = SYS_pause);
+    REJECT_RESTART_MUTATION(mutated.tasks[0].syscall_number = PARK_NR);
     REJECT_RESTART_MUTATION(mutated.tasks[0].fcntl = 0);
     REJECT_RESTART_MUTATION(mutated.tasks[0].fcntl = (int)mutated.next_invocation);
     REJECT_RESTART_MUTATION(mutated.next_invocation = 1);
@@ -3485,7 +3507,7 @@ static int cleanup_failure_mutation_checks(void)
     REJECT_MUTATION(mutated.tasks[0].cleanup_exit_seen = 1);
     REJECT_MUTATION(mutated.tasks[0].cleanup_parent_wif = 1);
     REJECT_MUTATION(mutated.tasks[0].syscall_entry = 0);
-    REJECT_MUTATION(mutated.tasks[0].syscall_number = SYS_pause);
+    REJECT_MUTATION(mutated.tasks[0].syscall_number = PARK_NR);
     REJECT_MUTATION(mutated.tasks[0].creation = 1);
     REJECT_MUTATION(mutated.tasks[0].fcntl = 0);
     REJECT_MUTATION(mutated.tasks[0].fcntl_fd = 1);
@@ -3502,7 +3524,7 @@ static int cleanup_failure_mutation_checks(void)
     REJECT_MUTATION(mutated.tasks[1].cleanup_exit_seen = 1);
     REJECT_MUTATION(mutated.tasks[1].cleanup_parent_wif = 1);
     REJECT_MUTATION(mutated.tasks[1].syscall_entry = 1);
-    REJECT_MUTATION(mutated.tasks[1].syscall_number = SYS_pause);
+    REJECT_MUTATION(mutated.tasks[1].syscall_number = PARK_NR);
     REJECT_MUTATION(mutated.tasks[1].creation = 1);
     REJECT_MUTATION(mutated.tasks[1].fcntl = 1);
     REJECT_MUTATION(mutated.creations[0].syscall_kind = 2);
@@ -3785,11 +3807,11 @@ static int negative_transition_checks(void)
     negative_init(&collector, data, "sim-negative");
     if (negative_seed(&collector) != 0 ||
         feed_observation(&collector, (struct observation){
-            .kind = OBS_SYSCALL_ENTRY, .generation = 1, .parent = SYS_pause}) != 0 ||
+            .kind = OBS_SYSCALL_ENTRY, .generation = 1, .parent = PARK_NR}) != 0 ||
         negative_reject_atomic(&collector, (struct observation){
             .kind = OBS_EXIT_EVENT, .generation = 1, .status = 0}, -1, 3) != 0 ||
         collector.tasks[0].syscall_entry != 1 ||
-        collector.tasks[0].syscall_number != SYS_pause || collector.journal.count != 3)
+        collector.tasks[0].syscall_number != PARK_NR || collector.journal.count != 3)
         return -1;
 
     negative_init(&collector, data, "sim-negative");

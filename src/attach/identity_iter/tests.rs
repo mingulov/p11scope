@@ -4935,12 +4935,51 @@ fn calibration_sites_use_kernel_granule_not_literal() {
             region.contains(use_site),
             "{file} calibration mapping must use the derived granule"
         );
-        assert!(
-            !region.contains(
-                "libc::mmap(\n                std::ptr::null_mut(),\n                4096"
-            ) && !region
-                .contains("libc::mmap(\n            std::ptr::null_mut(),\n            4096"),
-            "{file} calibration mapping must not use a literal 4096 length"
+        // The length argument of the calibration mmap itself (the
+        // first mmap at or after the derivation), parsed by
+        // top-level commas: a literal or shadowed length fails even
+        // though `granule` still appears elsewhere in the region.
+        let mmap_at = region
+            .find("libc::mmap(")
+            .unwrap_or_else(|| panic!("{file} calibration mapping must call libc::mmap"));
+        let args_at = mmap_at + "libc::mmap(".len();
+        let mut depth = 1usize;
+        let mut split_at = Vec::new();
+        let mut end_at = None;
+        for (offset, ch) in region[args_at..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_at = Some(args_at + offset);
+                        break;
+                    }
+                }
+                ',' if depth == 1 => split_at.push(args_at + offset),
+                _ => {}
+            }
+        }
+        let end_at = end_at.unwrap_or_else(|| panic!("{file} calibration mmap must close"));
+        let mut args = Vec::new();
+        let mut prev = args_at;
+        for at in split_at {
+            args.push(region[prev..at].trim());
+            prev = at + 1;
+        }
+        args.push(region[prev..end_at].trim());
+        if args.last() == Some(&"") {
+            args.pop();
+        }
+        assert_eq!(
+            args.len(),
+            6,
+            "{file} calibration mmap must keep six arguments"
+        );
+        assert_eq!(
+            args[1],
+            use_site.trim_end_matches(','),
+            "{file} calibration mmap length must be the derived granule expression"
         );
     }
 }

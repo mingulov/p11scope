@@ -2291,9 +2291,19 @@ def inspect(path, allowed_text_globals=frozenset(), *, variant="default"):
     image_helpers = (frozenset({"p11_link_current_identity", "p11_link_current_cookie"}) if callers else
                      frozenset() if inventory else REQUIRED_GLOBAL_HELPERS | REQUIRED_GLOBAL_EXEC_COOKIE_HELPERS | SELECTED_GLOBAL_HELPERS
                      | REQUIRED_GLOBAL_MARKER_HELPERS)
+    # The aarch64 fixed-offset readers exist only in aarch64 objects;
+    # admit their symbols only there, so an x86 object carrying one is
+    # refused as wrong-architecture content instead of passing as a
+    # benign .text helper.
+    try:
+        arch_helpers = (AARCH64_ARG_REGISTER_HELPERS
+                        if bpf_target_arch(elf) == "aarch64" else frozenset())
+    except RuntimeError:
+        # Generic fixtures carry no pt_regs BTF struct: no allowance.
+        arch_helpers = frozenset()
     return maps, classify(records, sections, allowed_text_globals | image_helpers
                            | REQUIRED_GLOBAL_OWNER_HELPERS | REQUIRED_GLOBAL_SCALAR_HELPERS
-                           | AARCH64_ARG_REGISTER_HELPERS
+                           | arch_helpers
                            | REQUIRED_GLOBAL_EXEC_HELPERS | REQUIRED_GLOBAL_EXE_HELPERS
                           | (frozenset() if inventory else OBJECT_CAPTURE_GLOBAL_HELPERS)
                           | (JOURNAL_GLOBAL_OWNER_HELPERS | JOURNAL_GLOBAL_PRODUCERS
@@ -3111,6 +3121,17 @@ def self_test():
             pass
         else:
             raise AssertionError("inexact caller baseline root admitted")
+    # Aarch64 register readers are admitted only when the caller allows
+    # them (inspect allows them only in aarch64 objects); without the
+    # arch allowance the same .text global is unclassified.
+    for name in sorted(AARCH64_ARG_REGISTER_HELPERS):
+        assert classify([func(1, name)], sections, AARCH64_ARG_REGISTER_HELPERS) == set()
+        try:
+            classify([func(1, name)], sections, frozenset())
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"aarch64 reader {name} admitted without arch allowance")
     # mem* helpers are GLOBAL HIDDEN, so the visibility filter already excludes
     # them; the name carries no exemption of its own.
     assert classify([(0, 0, "FUNC", "GLOBAL", "HIDDEN", "1", "memcpy")], sections) == set()

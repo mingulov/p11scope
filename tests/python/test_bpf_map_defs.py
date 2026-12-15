@@ -57,6 +57,22 @@ class MapDefsTests(unittest.TestCase):
         self.assertEqual(maps["LEGACY"], checker.map_def(1, 4, 8, 3))
         self.assertEqual(programs, {"probe"})
 
+    def test_aarch64_reader_refused_in_x86_object(self):
+        # The aarch64 fixed-offset readers are admitted only in aarch64
+        # objects; an x86 (bpfel) object carrying one is refused.
+        source = Path(self.temp.name) / "reader.c"
+        source.write_text(
+            (ROOT / "tests/fixtures/bpf-map-defs/mixed.c").read_text()
+            + "\nstruct pt_regs { unsigned long long regs[16]; };\n"
+            + "__attribute__((noinline, used)) unsigned long long "
+            + "p11_aarch64_arg_register0(struct pt_regs *regs) { return regs->regs[0]; }\n"
+        )
+        obj = Path(self.temp.name) / "reader.o"
+        subprocess.run(["clang-18", "-target", "bpfel", "-g", "-O2", "-c",
+                        str(source), "-o", str(obj)], check=True, capture_output=True)
+        with self.assertRaisesRegex(RuntimeError, "p11_aarch64_arg_register0"):
+            checker.inspect(obj)
+
     def test_frozen_map_names_survive_kernel_truncation(self):
         """Frozen names must match the kernel-visible names bpftool reports.
 

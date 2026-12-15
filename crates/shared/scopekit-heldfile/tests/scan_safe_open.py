@@ -53,9 +53,9 @@ Fail-closed rules (a green run proves each, a miss is red):
   is production context, so a disposition swapped between a
   production and a test site with identical line text is red. A
   `compound-gated` row additionally requires a proven compound
-  gate refusal at the site (an enclosing compound cfg naming
-  `test`, or a compound-gated inclusion edge) — it is not a
-  context-free escape.
+  gate refusal at the site (an enclosing compound cfg requiring
+  `test`, i.e. `all(test, ...)`, or a compound-gated inclusion
+  edge) — it is not a context-free escape.
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
@@ -559,7 +559,9 @@ def self_test():
             ("src/attach/image_bank_proof.rs", 336, True,
              "image_bank_proof compound inclusion row"),
             ("src/process/view_filesystem.rs", 547, False,
-             "plain production row")]:
+              "plain production row"),
+            ("crates/manifest/src/elf.rs", 924, False,
+              "elf plain production row (no compound gate)")]:
         if (_disposition_context_violation(
                 rel, ln, file_lines(rel), "compound-gated") is None) \
                 != want_ok:
@@ -587,6 +589,60 @@ def self_test():
                 "src/x.rs", 3, fake_cg3, "compound-gated") is None:
             failures.append(
                 "canary: compound-gated accepted under %s" % what)
+    # Gates that do not REQUIRE test, and plain (non-compound) gates,
+    # never prove compound-gated: any(test, ..) is true in production
+    # when the other disjunct holds, not(test) is production itself,
+    # and exact #[cfg(test)] / all(test) alone are plain test gates
+    # (fixed test edges for mod/fn, non-region production for
+    # const/type), not compound refusals.
+    for fake_cg4, ln4, what in [
+            (["#[cfg(any(test, feature = \"x\"))]", "mod gated {",
+              "    fn inside() { let x = 1; }", "}"],
+             3, "any(test, ..) cfg"),
+            (["#[cfg(not(test))]", "mod gated {",
+              "    fn inside() { let x = 1; }", "}"],
+             3, "cfg(not(test))"),
+            (["#[cfg(test)]", "const GATED: u8 = 1;"],
+             2, "exact cfg(test) const"),
+            (["#[cfg(test)]", "type Gated = u8;"],
+             2, "exact cfg(test) type"),
+            (["#[cfg(all(test))]", "mod gated {",
+              "    fn inside() { let x = 1; }", "}"],
+             3, "all(test) alone")]:
+        if _disposition_context_violation(
+                "src/x.rs", ln4, fake_cg4, "compound-gated") is None:
+            failures.append(
+                "canary: compound-gated accepted under %s" % what)
+    # Direct predicate pins: requires-test is plain #[cfg(test)] or
+    # all(..) with test as a top-level conjunct; compound proof
+    # additionally needs another conjunct. Refuse everything else.
+    for code, want_req, want_comp in [
+            ("#[cfg(test)]", True, False),
+            ("#[ cfg ( test ) ]", True, False),
+            ("#[cfg(all(test, feature = \"x\"))]", True, True),
+            ("#[cfg(all(feature = \"x\", test))]", True, True),
+            ("#[cfg(all(test, not(feature = \"x\")))]", True, True),
+            ("#[cfg(all(test))]", True, False),
+            ("#[cfg(any(test, feature = \"x\"))]", False, False),
+            ("#[cfg(any(feature = \"x\", test))]", False, False),
+            ("#[cfg(not(test))]", False, False),
+            ("#[cfg(not(not(test)))]", False, False),
+            ("#[cfg(feature = \"x\", test)]", False, False),
+            ("#[cfg(test, feature = \"x\")]", False, False),
+            ("#[cfg_attr(test, allow(dead_code))]", False, False),
+            ("#[cfg_attr(not(test), allow(dead_code))]", False, False),
+            ("#[cfg(all(not(test), test))]", False, False),
+            ("#[cfg(all(any(test, feature = \"x\"), unix))]",
+             False, False),
+            ("#[doc(cfg(test))]", False, False)]:
+        if _cfg_requires_test(code) != want_req \
+                or _cfg_compound_requires_test(code) != want_comp:
+            failures.append(
+                "canary: cfg predicates for %r classified"
+                " requires=%s compound=%s want %s/%s"
+                % (code, _cfg_requires_test(code),
+                   _cfg_compound_requires_test(code),
+                   want_req, want_comp))
     # Live inclusion pins: files reached only through exactly-gated
     # #[cfg(test)] module declarations are test context (the decl
     # resolves under the declaring file's stem directory), while a
@@ -959,16 +1015,33 @@ TEST_LINE = "#[test]"
 CFG_LINE_RE = re.compile(r"^#\[\s*cfg(_attr)?\s*\(")
 
 
+_CFG_EXACT_TEST_RE = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+_CFG_ALL_TEST_RE = re.compile(r"#\[\s*cfg\s*\(\s*all\s*\([^()]*\btest\b")
+_CFG_COMPOUND_TEST_RES = (
+    re.compile(r"#\[\s*cfg\s*\(\s*all\s*\(\s*test\s*,"),
+    re.compile(r"#\[\s*cfg\s*\(\s*all\s*\([^()]*,\s*test\s*[,)]"),
+)
+
+
 def _cfg_requires_test(code):
-    """True when the stripped cfg attribute line requires `test` as
-    a positive conjunct/disjunct: #[cfg(all(test, ..))],
-    #[cfg(any(test, ..))] or #[cfg(test, ..)]. `not(test)` (in cfg
-    or cfg_attr) and feature-only gates do not count: their targets
-    are ordinary production inclusions, not refused test edges."""
-    if re.search(r"#\[\s*cfg\s*\(\s*test\s*[,)]", code):
-        return True
-    return bool(re.search(
-        r"#\[\s*cfg\s*\(\s*(?:all|any)\s*\([^()]*\btest\b", code))
+    """True iff the stripped cfg attribute line REQUIRES `test`, under
+    the closed allowlist: plain #[cfg(test)], or #[cfg(all(..))]
+    with `test` as a top-level conjunct (before any nested paren).
+    Everything else refuses: any(test, ..) is true in production
+    when another disjunct holds, #[cfg(test, ..)] is not a plain
+    gate, and not(..)/cfg_attr/feature-only shapes do not require
+    `test` (their targets are ordinary production inclusions)."""
+    return bool(_CFG_EXACT_TEST_RE.search(code)
+                or _CFG_ALL_TEST_RE.search(code))
+
+
+def _cfg_compound_requires_test(code):
+    """True iff the stripped cfg attribute line is a COMPOUND gate
+    requiring `test`: #[cfg(all(..))] with `test` as a top-level
+    conjunct plus at least one other conjunct (a comma inside the
+    all(..)). Exact #[cfg(test)] and all(test) alone are plain
+    gates, not compound refusals, and never prove compound-gated."""
+    return any(r.search(code) for r in _CFG_COMPOUND_TEST_RES)
 
 
 def _in_regions(regions, lineno):
@@ -1286,8 +1359,8 @@ def _compute_test_context():
         the declaring file's context. The target resolves via an exact
         #[path] line when present, else Rust module resolution
         including any enclosing inline-module path components. A
-        decl whose stack carries a cfg line requiring `test`
-        positively but not exactly #[cfg(test)] is a compound-gated
+        decl whose stack carries a compound cfg line requiring
+        `test` (#[cfg(all(test, ..))]) is a compound-gated
         inclusion: its target is recorded in `compound_gates` with
         the refusing gate line (a refused test edge under the
         allowlist), never silently dropped. A decl with no cfg line
@@ -1315,7 +1388,7 @@ def _compute_test_context():
             stack = [s for s, _raw in _attr_stack(lines, stripped, idx)]
             gate = next((raw for s, raw in
                          _attr_stack(lines, stripped, idx)
-                         if _cfg_requires_test(s)), None)
+                         if _cfg_compound_requires_test(s)), None)
             if gate is not None and not fixed:
                 compound_gates.setdefault(tgt, gate)
             elif not any(CFG_LINE_RE.match(a) for a in stack):
@@ -1372,17 +1445,16 @@ def is_test_context(rel, lineno, lines):
 def _compound_gate_proven(rel, lineno, lines):
     """The refusing compound gate for a [compound-gated] row at
     rel:lineno, or None: either an enclosing item in this file whose
-    attribute stack carries a non-exact cfg/cfg_attr line naming
-    `test` (e.g. #[cfg(all(test, ..))] on the enclosing module), or
-    the file is reached through a compound-gated inclusion edge
-    (itself, or a parent-dependent descendant of such a target). A
-    plain production row proves neither and must not carry the
-    token."""
+    attribute stack carries a compound cfg line requiring `test`
+    (#[cfg(all(test, ..))] on the enclosing module), or the file is
+    reached through a compound-gated inclusion edge (itself, or a
+    parent-dependent descendant of such a target). A plain
+    production row proves neither and must not carry the token."""
     stripped = _strip_lines(lines)
     for s, e, _n, _p in _cached_item_spans(lines):
         if s <= lineno <= e:
             for a, raw in _attr_stack(lines, stripped, s - 1):
-                if _cfg_requires_test(a):
+                if _cfg_compound_requires_test(a):
                     return raw
     _t, _r, refused_gates = _compute_test_context()
     if rel in refused_gates:

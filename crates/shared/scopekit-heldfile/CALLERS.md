@@ -87,9 +87,12 @@ Each machine-block row carries one token:
   the scanner's closed allowlist refuses, so the classifier context
   is production. The token is production-only and mechanically
   checked: the row must sit in production context and name a proven
-  refusal — an enclosing item whose cfg stack requires `test`
-  positively, or a compound-gated inclusion edge reaching the file
-  — or the check is red. No switchover action is taken on its word
+  refusal — an enclosing item whose cfg stack carries a compound
+  cfg requiring `test` (`all(test, ...)`), or a compound-gated
+  inclusion edge reaching the file — or the check is red.
+  `any(test, ...)` never proves the token (it is true in production
+  when another disjunct holds), and neither does a plain
+  `#[cfg(test)]` gate. No switchover action is taken on its word
   alone; retoken to a `test-*` token only when the gate becomes an
   exact allowlist shape.
 - `procfs`: `/proc` opening/reading staying for the procfs lane

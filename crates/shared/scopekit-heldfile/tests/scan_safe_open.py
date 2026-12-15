@@ -446,11 +446,12 @@ def self_test():
             failures.append(
                 "canary: gate kind for %r classified %r want %r"
                 % (fake_lines, got_kind, want_kind))
-    # Exact module candidates (Rust's rule, as in
-    # src/test_support/split_sources/modmap.rs): crate roots (lib /
-    # main / mod / build, plus immediate files in bin/examples/
-    # benches/tests target dirs) resolve children beside the file;
-    # an ordinary file module resolves children only under its stem
+    # Exact module candidates (Rust's rule): crate roots (lib /
+    # main / mod / build, plus immediate files Cargo discovers as
+    # package target roots — tests/*.rs seeds, package-root
+    # examples/benches/*.rs, package src/bin/*.rs) resolve children
+    # beside the file; an ordinary file module (src/**/tests/
+    # files above all) resolves children only under its stem
     # directory — there is no sibling fallback.
     for rel, name, want_cands in [
             ("src/attach/inventory/activation.rs", "privileged_tests",
@@ -473,7 +474,19 @@ def self_test():
             ("main.rs", "x", ("x.rs", "x/mod.rs")),
             ("crates/x/tests/sub/file.rs", "y",
              ("crates/x/tests/sub/file/y.rs",
-              "crates/x/tests/sub/file/y/mod.rs"))]:
+              "crates/x/tests/sub/file/y/mod.rs")),
+            ("src/x/tests/foo.rs", "bar",
+             ("src/x/tests/foo/bar.rs",
+              "src/x/tests/foo/bar/mod.rs")),
+            ("crates/manifest/tests/identity.rs", "support",
+             ("crates/manifest/tests/support.rs",
+              "crates/manifest/tests/support/mod.rs")),
+            ("src/x/examples/foo.rs", "bar",
+             ("src/x/examples/foo/bar.rs",
+              "src/x/examples/foo/bar/mod.rs")),
+            ("src/x/bin/foo.rs", "bar",
+             ("src/x/bin/foo/bar.rs",
+              "src/x/bin/foo/bar/mod.rs"))]:
         if _mod_candidates(rel, name) != want_cands:
             failures.append(
                 "canary: mod candidates for %s mod %s wrong: %r"
@@ -1198,17 +1211,30 @@ _CRATE_ROOT_DIRS = {"tests", "examples", "benches", "bin"}
 
 
 def _is_crate_root(rel):
-    """True when `rel` is a crate root for module resolution (the
-    rule in src/test_support/split_sources/modmap.rs): a lib/main/
-    mod/build file, or an immediate file in a bin/examples/benches/
-    tests target directory. Children of a crate root resolve beside
-    it; children of any other file module resolve only under that
-    file's stem directory — Rust has no sibling fallback."""
+    """True when `rel` is a crate root for module resolution: a
+    lib/main/mod/build file, or an immediate file Cargo discovers
+    as a target root of a proven package — tests/*.rs seeds (same
+    predicate as _path_is_test_seed), examples/benches/*.rs at a
+    package root, or src/bin/*.rs of a package root. An immediate
+    file of any other tests/examples/benches/bin directory (src/
+    module trees above all) is an ordinary file module. Children
+    of a crate root resolve beside it; children of any other file
+    module resolve only under that file's stem directory — Rust
+    has no sibling fallback."""
     parts = rel.split("/")
     if parts[-1] in _CRATE_ROOT_FILES:
         return True
-    return len(parts) >= 2 and parts[-2] in _CRATE_ROOT_DIRS \
-        and parts[-1].endswith(".rs")
+    if len(parts) < 2 or not parts[-1].endswith(".rs"):
+        return False
+    if parts[-2] not in _CRATE_ROOT_DIRS:
+        return False
+    roots, explicit = _cargo_test_seed_sets()
+    if parts[-2] == "tests":
+        return _path_is_test_seed(rel, roots, explicit)
+    if parts[-2] in ("examples", "benches"):
+        return "/".join(parts[:-2]) in roots
+    return len(parts) >= 3 and parts[-3] == "src" \
+        and "/".join(parts[:-3]) in roots
 
 
 def _mod_candidates(rel, name, inline=()):

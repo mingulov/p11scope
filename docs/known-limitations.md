@@ -1753,10 +1753,13 @@ without writing a report or starting the requested `run` program. Latency
 banks grow with
 the host possible-CPU count and refuse with `counter-memory-limit`
 past the per-capture kernel-map memory cap on hosts with many CPUs.
-Counter banks share one 65,536-entry return-value pool, and
-saturation is reported in the collection health. A lost call start, return,
-or RV insert counts per call under its named cause while counter reads stay
-fresh, and the endpoint shows that call as in flight. One bank's unreadable cell
+Each CPU has its own 65,536-entry return-value pool, and
+saturation is reported in the collection health. A lost call
+start (including a call in the attach-to-commit staging window), a lost
+return, or a lost RV insert counts per call under its named cause while
+counter reads stay fresh; a lost start or return leaves that call showing
+as in flight on its endpoint, while a lost RV insert still completes the
+call. One bank's unreadable cell
 gaps only its slots with a `bank_gaps` count, and a health or kernel read
 failure degrades the evidence with a named flag. A gap read publishes the
 last good values (stale) until the next exact read telescopes, except the
@@ -2478,7 +2481,7 @@ without writing a report or starting the requested `run` program. Latency
 banks grow with
 the host possible-CPU count and refuse with `counter-memory-limit`
 past the per-capture kernel-map memory cap on hosts with many CPUs.
-Counter banks share one 65,536-entry return-value pool, and
+Each CPU has its own 65,536-entry return-value pool, and
 saturation is reported in the collection health. Per-call
 profile/trace capture stays fixed at 512 attach slots (2,112 only in
 the WIDE source build).

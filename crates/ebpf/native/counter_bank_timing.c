@@ -337,10 +337,11 @@ static INLINE struct bank_inner_value *route(u32 slot, u32 *inactive)
     return owner_map_lookup(inner, &cell);
 }
 
-/* Scalar-only BTF boundary. Inactive staging never calls START. The
- * existing owner constructor supplies all admission/rollback debt. The
- * clock value arrives as `ts` from the Rust roots, which own the only
- * clock read; this file performs none. */
+/* Scalar-only BTF boundary. Inactive staging (the attach-to-commit
+ * window) counts one start-insert loss per call; it never calls START.
+ * The existing owner constructor supplies all admission/rollback debt.
+ * The clock value arrives as `ts` from the Rust roots, which own the
+ * only clock read; this file performs none. */
 __attribute__((noinline)) u32 p11_bank_enter_timed(u32 slot, u64 pid_tgid, u64 ts)
 {
     u32 inactive;
@@ -348,6 +349,8 @@ __attribute__((noinline)) u32 p11_bank_enter_timed(u32 slot, u64 pid_tgid, u64 t
     if (!stats) {
         if (!inactive)
             fault(BANK_ROUTE_FAULT);
+        else
+            bump_evidence(BANK_EVIDENCE_START_INSERT_FAILURES);
         return 0;
     }
     increment(&stats->entered);

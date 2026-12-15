@@ -182,8 +182,10 @@ static INLINE struct bank_counts *route(u32 slot, u32 *inactive)
     return lookup(inner, &cell);
 }
 
-/* Scalar-only BTF boundary. Inactive staging never calls START or touches
- * STATS. The existing owner constructor supplies all admission/rollback debt. */
+/* Scalar-only BTF boundary. Inactive staging (the attach-to-commit
+ * window) counts one start-insert loss per call; it never calls START or
+ * touches STATS. The existing owner constructor supplies all
+ * admission/rollback debt. */
 __attribute__((noinline)) u32 p11_bank_enter(u32 slot, u64 pid_tgid)
 {
     u32 inactive;
@@ -191,6 +193,8 @@ __attribute__((noinline)) u32 p11_bank_enter(u32 slot, u64 pid_tgid)
     if (!counts) {
         if (!inactive)
             fault(BANK_ROUTE_FAULT);
+        else
+            bump_evidence(BANK_EVIDENCE_START_INSERT_FAILURES);
         return 0;
     }
     increment(&counts->entered);

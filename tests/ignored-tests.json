@@ -2572,6 +2572,12 @@
       "path": "print_split_tool",
       "reason": "manual: syn query tool behind splitsources.py production()/item_body(); run by hand with P11SCOPE_SPLIT_TOOL_OP/PATH/ITEM --exact --ignored --nocapture",
       "cell": "manual"
+    },
+    {
+      "file": "crates/devtools/movecheck/tests/corpus.rs",
+      "path": "oracle_own_tree_matches_cargo_dep_info",
+      "reason": "manual: heavy own-tree oracle (resolver over src/ must agree with cargo dep-info; runs a full cargo build); run by hand with cargo test --manifest-path crates/devtools/movecheck/Cargo.toml --test corpus oracle_own_tree -- --ignored --nocapture and quote the result",
+      "cell": "manual"
     }
   ]
 }

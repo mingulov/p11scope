@@ -44,6 +44,16 @@
 #define PARK_NR SYS_getpid
 #endif
 
+/* Audit-arch token of the host running the tracee: the kernel
+ * reports the tracee's native token in syscall-info. */
+#if defined(__aarch64__)
+#define CONSUMER_AUDIT_ARCH 0xC00000B7u
+#elif defined(__x86_64__)
+#define CONSUMER_AUDIT_ARCH AUDIT_ARCH_X86_64
+#else
+#define CONSUMER_AUDIT_ARCH AUDIT_ARCH_X86_64
+#endif
+
 #ifndef PTRACE_SEIZE
 #define PTRACE_SEIZE 0x4206
 #endif
@@ -2117,7 +2127,10 @@ static int process_syscall(struct collector *collector, struct task *task, int e
         else
 #endif
         if (number == SYS_clone)
-            creation_kind = 3;
+            /* A clone carrying CLONE_VFORK is a vfork (the only
+             * form vfork() takes on aarch64, which has no vfork
+             * syscall): classify by semantics, not number. */
+            creation_kind = (info->entry.args[0] & CLONE_VFORK) ? 2 : 3;
 #ifdef SYS_clone3
         else if (number == SYS_clone3)
             creation_kind = 4;
@@ -2497,7 +2510,7 @@ static int handle_wait(struct collector *collector, pid_t tid, int status)
         int result;
         if (size < 0 && errno == ESRCH && mark_terminal_pending(collector, task->generation) == 0)
             return -3;
-        if (size < (long)sizeof(info.op) || info.arch != AUDIT_ARCH_X86_64 ||
+        if (size < (long)sizeof(info.op) || info.arch != CONSUMER_AUDIT_ARCH ||
             (info.op != PTRACE_SYSCALL_INFO_ENTRY && info.op != PTRACE_SYSCALL_INFO_EXIT))
             return -1;
         result = process_syscall(collector, task, info.op == PTRACE_SYSCALL_INFO_ENTRY, &info);
@@ -2836,6 +2849,51 @@ static int internal_workload(const char *case_name)
             _exit(2);
         child = vfork();
         if (child == 0) {
+#if defined(__aarch64__)
+            /* Same raw-syscall sequence as the x86-64 block below,
+             * in AAPCS64 form (nr in x8, args x0-x5, svc #0): no
+             * libc wrapper may run between vfork and execve. */
+            __asm__ volatile(
+                "mov x8, %[prctl_nr]\n\t"
+                "mov x0, %[pdeathsig]\n\t"
+                "mov x1, %[sigkill]\n\t"
+                "mov x2, xzr\n\t"
+                "mov x3, xzr\n\t"
+                "mov x4, xzr\n\t"
+                "mov x5, xzr\n\t"
+                "svc #0\n\t"
+                "cbnz x0, 1f\n\t"
+                "ldr x1, %[expected_parent]\n\t"
+                "cmp x1, #1\n\t"
+                "b.le 1f\n\t"
+                "mov x8, %[getppid_nr]\n\t"
+                "svc #0\n\t"
+                "cmp x0, x1\n\t"
+                "b.ne 1f\n\t"
+                "mov x8, %[execve_nr]\n\t"
+                "ldr x0, %[exe_path]\n\t"
+                "ldr x1, %[argv]\n\t"
+                "ldr x2, %[envp]\n\t"
+                "svc #0\n\t"
+                "1:\n\t"
+                "mov x8, %[exit_nr]\n\t"
+                "mov x0, 2\n\t"
+                "svc #0\n\t"
+                "brk #0\n\t"
+                :
+                : [prctl_nr] "i"((long)SYS_prctl),
+                  [pdeathsig] "i"((long)PR_SET_PDEATHSIG),
+                  [sigkill] "i"((long)SIGKILL),
+                  [getppid_nr] "i"((long)SYS_getppid),
+                  [execve_nr] "i"((long)SYS_execve),
+                  [exit_nr] "i"((long)SYS_exit),
+                  [expected_parent] "m"(expected_parent),
+                  [exe_path] "m"(vfork_exe_path),
+                  [argv] "m"(vfork_argv_ptr),
+                  [envp] "m"(vfork_envp_ptr)
+                : "x0", "x1", "x2", "x3", "x4", "x5", "x8", "cc", "memory");
+            __builtin_unreachable();
+#elif defined(__x86_64__)
             __asm__ volatile(
                 "mov %[prctl_nr], %%eax\n\t"
                 "xor %%r10d, %%r10d\n\t"
@@ -2877,6 +2935,14 @@ static int internal_workload(const char *case_name)
                 : "rax", "rdi", "rsi", "rdx", "r10", "r8", "r9", "rcx", "r11", "cc",
                   "memory");
             __builtin_unreachable();
+#else
+            if (expected_parent <= 1 ||
+                syscall(SYS_prctl, PR_SET_PDEATHSIG, (unsigned long)SIGKILL, 0, 0, 0) != 0 ||
+                syscall(SYS_getppid) != expected_parent)
+                _exit(2);
+            execve(vfork_exe_path, vfork_argv_ptr, vfork_envp_ptr);
+            _exit(2);
+#endif
         }
         if (child < 0)
             _exit(2);

@@ -7358,6 +7358,7 @@ import fcntl
 import hashlib
 import importlib.util
 import os
+import platform
 import signal
 import stat
 import struct
@@ -7444,7 +7445,17 @@ SECCOMP_RET_ERRNO = 0x00050000
 SECCOMP_RET_TRACE = 0x7FF00000
 SECCOMP_RET_LOG = 0x7FFC0000
 SECCOMP_RET_ALLOW = 0x7FFF0000
-AUDIT_ARCH_X86_64 = 0xC000003E
+# Host-native socketpair number and audit token: the exported
+# policy BPF is built for the host architecture, so the synthetic
+# seccomp_data must name that architecture's values exactly.
+if platform.machine() == "aarch64":
+    SOCKETPAIR_NR = 199
+    AUDIT_ARCH_NATIVE = 0xC00000B7
+elif platform.machine() == "x86_64":
+    SOCKETPAIR_NR = 53
+    AUDIT_ARCH_NATIVE = 0xC000003E
+else:
+    raise SystemExit(f"review-policy-bpf: unsupported host machine {platform.machine()!r}")
 SOCK_SEQPACKET = 5
 SOCK_CLOEXEC = 0x80000
 
@@ -7513,8 +7524,8 @@ def interpret_bpf(program, data):
 
 def socketpair_data(family, sock_type, protocol, address):
     data = bytearray(64)
-    struct.pack_into("<I", data, 0, 53)
-    struct.pack_into("<I", data, 4, AUDIT_ARCH_X86_64)
+    struct.pack_into("<I", data, 0, SOCKETPAIR_NR)
+    struct.pack_into("<I", data, 4, AUDIT_ARCH_NATIVE)
     for index, value in enumerate((family, sock_type, protocol, address)):
         struct.pack_into("<Q", data, 16 + index * 8, value)
     return bytes(data)

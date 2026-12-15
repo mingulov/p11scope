@@ -209,16 +209,18 @@ Not green, honestly:
 - 16 KiB/64 KiB page kernels: the arena geometry is derived from
   `sysconf` and from the installed config on the BPF side, but this
   host has 4 KiB pages, so only the 4 KiB path is live-verified.
-- Journal/entry Python proof models (`scripts/check-entry-object.py`
-  callee/clobber tables, the switch-proof model tests): pinned to
-  x86-64 codegen shapes (standalone `arg_u64` body, per-helper
-  register/clobber tables). Aarch64 codegen inlines and schedules
-  differently (first failure: scalar-read callee inventory on the
-  aarch64 detailed and journal-v1 objects), so these models are an
-  explicit ARM non-goal until re-derived per architecture; the
-  map-definitions checker above is arch-aware and passes on both.
-  The receipt ptrace fixture (clone creation, portable parking) and
-  the ia32-reader checker expectation are fixed for aarch64.
+- Entry-object Python proof model (`scripts/check-entry-object.py`
+  callee/clobber tables): pinned to x86-64 codegen shapes
+  (standalone `arg_u64` body, per-helper register/clobber tables).
+  Aarch64 codegen inlines and schedules differently (first failure:
+  scalar-read callee inventory on the aarch64 detailed and
+  journal-v1 objects), so the entry-object contract is an explicit
+  ARM non-goal until re-derived per architecture; the
+  map-definitions checker above is arch-aware and passes on both,
+  and the switch-proof model suite itself passes on aarch64. The
+  receipt ptrace fixture (clone creation, portable parking, native
+  audit token) and the ia32-reader checker expectation are fixed
+  for aarch64.
 
 The ia32 lane on x86_64 builds is unchanged: CS-based layout
 detection, SysV stack arguments, and `EM_386` admission compile and

@@ -2398,7 +2398,15 @@ mod tests {
             .find("fn arg7_register_value")
             .expect("arg7 helper follows arg_u64")
             + arm_start;
-        let sysv_body = &source[sysv_start..arm_start];
+        let sysv_end = source[sysv_start..]
+            .find("\n}\n")
+            .expect("SysV arg_u64 body ends")
+            + 3;
+        let sysv_body = &source[sysv_start..sysv_start + sysv_end];
+        assert!(
+            sysv_start + sysv_end <= arm_start,
+            "the SysV arg_u64 body must end before the aarch64 body"
+        );
         let arm_body = &source[arm_start..helper_start];
         // Exact ordered case table per body: every case present, in
         // order, with the case label bound to its own register.
@@ -2436,23 +2444,55 @@ mod tests {
         assert_ordered(
             arm_body,
             &[
-                "0 => ctx.arg::<u64>(0).ok_or(())",
-                "1 => ctx.arg::<u64>(1).ok_or(())",
-                "2 => ctx.arg::<u64>(2).ok_or(())",
-                "3 => ctx.arg::<u64>(3).ok_or(())",
-                "4 => ctx.arg::<u64>(4).ok_or(())",
-                "5 => ctx.arg::<u64>(5).ok_or(())",
-                "6 => ctx.arg::<u64>(6).ok_or(())",
+                "0 => Ok(unsafe { p11_aarch64_arg_register0(ctx.regs) })",
+                "1 => Ok(unsafe { p11_aarch64_arg_register1(ctx.regs) })",
+                "2 => Ok(unsafe { p11_aarch64_arg_register2(ctx.regs) })",
+                "3 => Ok(unsafe { p11_aarch64_arg_register3(ctx.regs) })",
+                "4 => Ok(unsafe { p11_aarch64_arg_register4(ctx.regs) })",
+                "5 => Ok(unsafe { p11_aarch64_arg_register5(ctx.regs) })",
+                "6 => Ok(unsafe { p11_aarch64_arg_register6(ctx.regs) })",
             ],
             "aarch64",
         );
         assert!(
-            !arm_body.contains("target_stack_arg_address"),
-            "aarch64 arg 6 must stay the x6 register case, not the SysV stack case"
+            !arm_body.contains("target_stack_arg_address") && !arm_body.contains("ctx.arg::<"),
+            "aarch64 arg 6 must stay the x6 register case through the fixed-offset \
+             readers, never the SysV stack case or an inlined ctx.arg switch (the \
+             merged ctx.arg tail modifying the ctx pointer is verifier-rejected)"
         );
+        // Complete arm sequence per body: exactly cases 0..=6 in order
+        // followed by one trailing wildcard. A duplicate case, an
+        // early wildcard (refusing every argument), or an added
+        // arg-7/8+ arm changes the sequence and fails here.
+        let arm_labels = |body: &str, arch: &str| -> std::vec::Vec<std::string::String> {
+            let mut labels = std::vec::Vec::new();
+            for line in body.lines() {
+                let trimmed = line.trim_start();
+                for label in [
+                    "0 =>", "1 =>", "2 =>", "3 =>", "4 =>", "5 =>", "6 =>", "7 =>", "8 =>", "_ =>",
+                ] {
+                    if trimmed.starts_with(label) {
+                        labels.push(std::string::String::from(label.trim_end_matches(" =>")));
+                        break;
+                    }
+                }
+            }
+            assert_eq!(
+                labels,
+                ["0", "1", "2", "3", "4", "5", "6", "_"]
+                    .iter()
+                    .map(|s| std::string::String::from(*s))
+                    .collect::<std::vec::Vec<_>>(),
+                "{arch} arg_u64 must keep exactly the ordered cases 0..=6 plus one \
+                 trailing wildcard"
+            );
+            labels
+        };
+        arm_labels(sysv_body, "SysV");
+        arm_labels(arm_body, "aarch64");
         for (body, arch) in [(sysv_body, "SysV"), (arm_body, "aarch64")] {
             assert!(
-                !body.contains("ctx.arg::<u64>(7)"),
+                !body.contains("ctx.arg::<u64>(7)") && !body.contains("p11_aarch64_arg_register7"),
                 "{arch} arg 7 must not become an arg_u64 case (allowlist 0..=6)"
             );
             assert!(
@@ -2460,11 +2500,35 @@ mod tests {
                 "{arch} arg 8+ must refuse in arg_u64 (no modeled descriptor)"
             );
         }
+        // The fixed-offset readers: one exported noinline subprogram
+        // per register, invoked with its own index (a swapped index
+        // matrix, a widened field read, or an inlined generic helper
+        // loses the exact invocation/body text and fails here).
+        assert!(
+            source.contains(
+                "pub extern \"C\" fn $name(regs: *mut aya_ebpf::bindings::pt_regs) -> u64"
+            ),
+            "aarch64 register readers must take the ctx regs pointer"
+        );
+        assert!(
+            source.contains("unsafe { (*regs).regs[$index] }"),
+            "aarch64 register readers must load their own fixed field"
+        );
+        for index in 0..=7usize {
+            let invocation =
+                std::format!("aarch64_arg_register!(p11_aarch64_arg_register{index}, {index});");
+            assert!(
+                source.contains(&invocation),
+                "aarch64 register reader {index} must be generated with its own index"
+            );
+        }
         let helper = &source[helper_start..];
         let helper_end = helper.find("\n}\n").expect("helper body ends") + 3;
-        assert!(
-            helper[..helper_end].contains("ctx.arg::<u64>(7)"),
-            "the retention-only helper must read x7"
+        assert_eq!(
+            &helper[..helper_end],
+            "fn arg7_register_value(ctx: &ProbeContext) -> Option<u64> {\n    \
+             Some(unsafe { p11_aarch64_arg_register7(ctx.regs) })\n}\n",
+            "the retention-only helper must return the x7 register value (never None)"
         );
     }
 
@@ -2510,6 +2574,169 @@ mod tests {
         assert!(
             sysv_body.contains("target_layout_from_cs(unsafe { (*ctx.regs).cs as u64 })"),
             "SysV probe_layout must keep the cs selector read"
+        );
+        // Both ret_probe_layout arms, sliced independently (the
+        // probe_layout slices above end before these bodies): the
+        // aarch64 arm returns Some(Lp64) with no selector read, the
+        // SysV arm keeps the cs read.
+        let ret_arm_header =
+            "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn ret_probe_layout";
+        let ret_sysv_header =
+            "#[cfg(not(bpf_target_arch = \"aarch64\"))]\n#[inline(always)]\nfn ret_probe_layout";
+        let ret_arm_at = source
+            .find(ret_arm_header)
+            .expect("aarch64 ret_probe_layout present");
+        let ret_sysv_at = source
+            .find(ret_sysv_header)
+            .expect("SysV ret_probe_layout present");
+        assert!(
+            ret_arm_at < ret_sysv_at,
+            "aarch64 ret_probe_layout precedes SysV"
+        );
+        let ret_arm_body = &source[ret_arm_at..ret_sysv_at];
+        assert_eq!(
+            ret_arm_body.trim_end_matches(['\n', ' ']).lines().last(),
+            Some("}"),
+            "aarch64 ret_probe_layout slice must be exactly one body"
+        );
+        assert!(
+            ret_arm_body.contains("Some(LinuxLayout::Lp64)"),
+            "aarch64 ret_probe_layout must return Some(Lp64)"
+        );
+        assert!(
+            !ret_arm_body.contains("Ilp32")
+                && !ret_arm_body.contains("target_layout_from_cs")
+                && !ret_arm_body.contains(".cs"),
+            "aarch64 ret_probe_layout must not select Ilp32 or read a selector"
+        );
+        let ret_sysv_end = source[ret_sysv_at..]
+            .find("\n}\n")
+            .expect("SysV ret_probe_layout body ends")
+            + 3;
+        let ret_sysv_body = &source[ret_sysv_at..ret_sysv_at + ret_sysv_end];
+        assert!(
+            ret_sysv_body.contains("target_layout_from_cs(unsafe { (*ctx.regs).cs as u64 })"),
+            "SysV ret_probe_layout must keep the cs selector read"
+        );
+        // The aarch64 pt_regs field helpers: sp/pc only, no SysV fields.
+        for (name, field, wrong) in [
+            ("regs_stack_pointer", "(*ctx.regs).sp as u64", ".rsp"),
+            ("regs_instruction_pointer", "(*ctx.regs).pc as u64", ".rip"),
+        ] {
+            let at = source
+                .find(&std::format!(
+                    "#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn {name}"
+                ))
+                .unwrap_or_else(|| panic!("aarch64 {name} present"));
+            let end = source[at..].find("\n}\n").expect("helper body ends") + 3;
+            let body = &source[at..at + end];
+            assert!(body.contains(field), "aarch64 {name} must read {field}");
+            assert!(
+                !body.contains(wrong),
+                "aarch64 {name} must not read the SysV field {wrong}"
+            );
+        }
+        // loader_runtime_ip fallback: SysV reads rip directly (base
+        // text), aarch64 reads pc through the helper, behind the
+        // non-zero helper-ip gate.
+        let loader_at = source
+            .find("fn loader_runtime_ip")
+            .expect("loader_runtime_ip present");
+        let loader_end = source[loader_at..]
+            .find("\n}\n")
+            .expect("loader_runtime_ip ends")
+            + 3;
+        let loader = &source[loader_at..loader_at + loader_end];
+        assert!(
+            loader.contains("bpf_get_func_ip(ctx.as_ptr())")
+                && loader.contains("if helper_ip != 0"),
+            "loader_runtime_ip must keep the helper-ip gate"
+        );
+        let loader_sysv = loader
+            .find("#[cfg(not(bpf_target_arch = \"aarch64\"))]")
+            .expect("loader SysV arm");
+        let loader_arm = loader
+            .find("#[cfg(bpf_target_arch = \"aarch64\")]")
+            .expect("loader aarch64 arm");
+        assert!(
+            loader[loader_sysv..loader_arm].contains("unsafe { (*ctx.regs).rip as u64 }"),
+            "loader_runtime_ip SysV fallback must keep the direct rip read"
+        );
+        assert!(
+            loader[loader_arm..].contains("regs_instruction_pointer(ctx)")
+                && !loader[loader_arm..].contains(".rip"),
+            "loader_runtime_ip aarch64 fallback must read pc through the helper"
+        );
+        // entry_ip: same split, normalized to the target width.
+        let entry_ip_at = source
+            .find("fn entry_ip(ctx: &ProbeContext")
+            .expect("entry_ip present");
+        let entry_ip_end = source[entry_ip_at..].find("\n}\n").expect("entry_ip ends") + 3;
+        let entry_ip = &source[entry_ip_at..entry_ip_at + entry_ip_end];
+        let entry_sysv = entry_ip
+            .find("#[cfg(not(bpf_target_arch = \"aarch64\"))]")
+            .expect("entry_ip SysV arm");
+        let entry_arm = entry_ip
+            .find("#[cfg(bpf_target_arch = \"aarch64\")]")
+            .expect("entry_ip aarch64 arm");
+        assert!(
+            entry_ip[entry_sysv..entry_arm].contains("let ip = unsafe { (*ctx.regs).rip as u64 };"),
+            "entry_ip SysV arm must keep the direct rip read"
+        );
+        assert!(
+            entry_ip[entry_arm..].contains("let ip = regs_instruction_pointer(ctx);"),
+            "entry_ip aarch64 arm must read pc through the helper"
+        );
+        assert!(
+            entry_ip.contains("normalize_target_word(ip, layout)"),
+            "entry_ip must normalize the probed ip to the target width"
+        );
+        // The production arg-7 dispatch in object_entry_results: the
+        // aarch64 arm delegates to result_arg7_value and refuses on
+        // None; the SysV arm keeps the stack-cell read. A constant-0
+        // or arg_u64 substitution in either arm fails here.
+        let dispatch_at = source
+            .find("fn object_entry_results")
+            .expect("object_entry_results present");
+        let dispatch_end = source[dispatch_at..]
+            .find(
+                "#[cfg(not(feature = \"inventory-only\"))]\n#[inline(never)]\nfn object_entry_find",
+            )
+            .expect("object_entry_find follows object_entry_results")
+            + dispatch_at;
+        let dispatch = &source[dispatch_at..dispatch_end];
+        let dispatch_sysv = dispatch
+            .find("#[cfg(not(bpf_target_arch = \"aarch64\"))]")
+            .expect("dispatch SysV arm");
+        let dispatch_arm = dispatch
+            .find("#[cfg(bpf_target_arch = \"aarch64\")]")
+            .expect("dispatch aarch64 arm");
+        assert!(
+            dispatch_arm < dispatch_sysv,
+            "dispatch aarch64 arm precedes SysV arm"
+        );
+        let dispatch_arm_body = &dispatch[dispatch_arm..dispatch_sysv];
+        assert!(
+            dispatch_arm_body.contains("match result_arg7_value(ctx, row, layout)")
+                && dispatch_arm_body.contains("Some(value) => value")
+                && dispatch_arm_body.contains("None => return false"),
+            "object_entry_results aarch64 arg-7 arm must delegate to result_arg7_value"
+        );
+        assert!(
+            !dispatch_arm_body.contains("object_result_arg7_address")
+                && !dispatch_arm_body.contains("read_word"),
+            "object_entry_results aarch64 arg-7 arm must not read a stack cell"
+        );
+        let dispatch_sysv_body = &dispatch[dispatch_sysv..];
+        assert!(
+            dispatch_sysv_body.contains("let rsp = unsafe { (*ctx.regs).rsp as u64 };")
+                && dispatch_sysv_body.contains("object_result_arg7_address(row, rsp, layout)")
+                && dispatch_sysv_body.contains("read_word(addr, layout).ok().unwrap_or(0)"),
+            "object_entry_results SysV arg-7 arm must keep the stack-cell read"
+        );
+        assert!(
+            dispatch.contains("arg_u64(ctx, arg, layout).ok().unwrap_or(0)"),
+            "object_entry_results non-arg-7 arms must keep the arg_u64 fetch"
         );
         // result_arg7_value: predicate guard, then the x7 helper; no
         // direct register or stack read of its own.

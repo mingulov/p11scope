@@ -186,6 +186,7 @@
         },
         "discovery": {"type": "array"},
         "discovery_conflicts": {"type": "integer", "minimum": 0},
+        "discovery_mode": {"type": "string", "const": "module-only"},
         "discovery_read_failures": {"type": "integer", "minimum": 0},
         "discovery_ring_loss": {"type": "integer", "minimum": 0},
         "discovery_state_failures": {"type": "integer", "minimum": 0},

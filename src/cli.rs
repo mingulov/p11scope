@@ -1160,9 +1160,9 @@ fn unknown_arg(arg: &str) -> CliError {
             "--pause is a `p11scope run` option: only a child this observer started can be \
              paused",
         ),
-        "--module-only" => {
-            usage_err("--module-only is a profile/trace/run option; doctor takes no capture options")
-        }
+        "--module-only" => usage_err(
+            "--module-only is a profile/trace/run option; doctor takes no capture options",
+        ),
         // Same for the run-as account: no other subcommand starts a child.
         "--user" => usage_err(
             "--user is a `p11scope run` option: only a child this observer started can run \

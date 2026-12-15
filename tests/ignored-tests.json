@@ -2587,6 +2587,12 @@
     },
     {
       "file": "tests/module_only_cli.rs",
+      "path": "privileged_profile_pid_module_only_target_exit_ends_capture",
+      "reason": "privileged: module-only profile --pid capture ends on target exit without --duration (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
       "path": "privileged_profile_system_module_only_exact_counts",
       "reason": "privileged: module-only profile --system positive cell, new workload process after capture (root BPF capture, runtime SoftHSM workload + token, ~7-15 s)",
       "cell": "live-kernel"

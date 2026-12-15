@@ -285,6 +285,7 @@ mod tests {
     use crate::discovery::engine::session_fixture::ScriptedSession;
     use std::cell::Cell;
     use std::collections::BTreeSet;
+    use std::time::Duration;
 
     fn zeroed_record(kind: u8, pid: u32) -> DiscoveryRecord {
         let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -458,5 +459,58 @@ mod tests {
         engine.freshen_newcomer_marks();
         assert!(!engine.last_scope_walk_complete, "no scope walk ran");
         assert!(engine.counters.object_skips.is_empty());
+    }
+
+    /// Module-only `--pid` exit detection polls the retained named
+    /// view: false while it lives, true once it exits — the capture
+    /// ends on target exit with no discovery record processed.
+    #[test]
+    fn module_only_named_target_exited_polls_the_view_pin() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        let mut engine = module_only_engine();
+        engine.scope = Scope::Pid(pid);
+        engine.views.push(view);
+        assert!(!engine.named_target_exited(), "alive target: no exit");
+        child.kill().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !engine.named_target_exited() {
+            assert!(std::time::Instant::now() < deadline, "exit never proven");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.wait();
+        // Ordinary modes never poll: retirement arming owns exit there.
+        let mut plain = Engine::empty();
+        plain.scope = Scope::Pid(pid);
+        assert!(!plain.named_target_exited());
+    }
+
+    /// Learned-file service never consumes the pending queue in
+    /// module-only mode: no candidate is staged, pinned or attached.
+    #[test]
+    fn module_only_service_learned_files_never_stages() {
+        let mut engine = module_only_engine();
+        let file = std::fs::File::open("/dev/null").unwrap();
+        let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+        engine
+            .pending_learned
+            .push(crate::fanotify::LearnedCandidate {
+                file,
+                dev,
+                ino,
+                display_path: "/dev/null".to_string(),
+                loader_exe: None,
+                loader_unknown_reason: None,
+                loader_pid: None,
+                run_learned: false,
+                proving_retained: false,
+            });
+        engine.service_learned_files_inner(8);
+        assert_eq!(engine.pending_learned.len(), 1, "candidate untouched");
+        assert_eq!(engine.learned_staged_files, 0, "nothing staged");
     }
 }

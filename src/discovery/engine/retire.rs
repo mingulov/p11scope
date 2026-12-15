@@ -12,6 +12,23 @@ impl Engine {
         self.expected_target_exit
     }
 
+    /// Module-only `--pid` target-exit detection: with every discovery
+    /// record dropped, retirement-driven exit arming can never fire, so
+    /// the capture-end check polls the retained named view's pin
+    /// directly. Generation-safe (the view's pidfd names one
+    /// generation); false in every other mode and scope.
+    pub(crate) fn named_target_exited(&self) -> bool {
+        if !self.module_only_active() {
+            return false;
+        }
+        let Scope::Pid(pid) = &self.scope else {
+            return false;
+        };
+        self.views
+            .iter()
+            .any(|view| view.pid() == *pid && view.original_exited() == Ok(true))
+    }
+
     /// True once the expected-target-exit wait tripped its no-progress
     /// bound: the target exited but its cleanup never drained. False on
     /// the ordinary all-clear path and when the wait never armed.

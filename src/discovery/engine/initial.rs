@@ -632,7 +632,7 @@ impl Engine {
                 None,
                 InitialArmCounts {
                     views,
-                    gated: 0,
+                    gated: views,
                     attempted: 0,
                     attached: 0,
                 },

@@ -5,7 +5,7 @@
 # cells as root inside one virtme-ng guest booted on KERNEL (a mainline
 # tag such as v6.6.157, or a release candidate such as v7.4-rc1) via
 # scripts/ci/run-module-only-cli.sh, and judge the
-# rows exactly like the host leg (exit 0 plus four qualified rows).
+# rows exactly like the host leg (exit 0 plus five qualified rows).
 #
 # The guest shares the host rootfs read-only and hides /tmp and /var/tmp,
 # so TESTBIN and OUTDIR must live under /home. Inside the guest the cells
@@ -142,18 +142,19 @@ if [ ! -s "$OUT/cells/results.jsonl" ] || [ ! -s "$OUT/cells/summary.txt" ]; the
     echo "module-only-cli-vng.sh: guest produced no cell results on $KERNEL" >&2
     exit 2
 fi
-# The rows must be exactly the four cells: a truncated or
+# The rows must be exactly the five cells: a truncated or
 # hand-edited file is a harness error, never a partial pass.
 if ! python3 -I - "$OUT/cells/results.jsonl" <<'PY'
 import json,sys
 rows=[json.loads(line) for line in open(sys.argv[1]) if line.strip()]
 want={'privileged_profile_pid_module_only_exact_counts',
+      'privileged_profile_pid_module_only_target_exit_ends_capture',
       'privileged_profile_system_module_only_exact_counts',
       'privileged_profile_system_module_only_unlisted_zero_records',
       'privileged_run_module_only_exact_counts'}
 ids=[row['cell'] for row in rows]
 if len(ids) != len(set(ids)) or set(ids) != want:
-    sys.exit('row set is not exactly the four cells')
+    sys.exit('row set is not exactly the five cells')
 PY
 then
     echo "module-only-cli-vng.sh: bad row set on $KERNEL (see $OUT/cells/results.jsonl)" >&2

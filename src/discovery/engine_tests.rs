@@ -51963,6 +51963,7 @@ fn module_only_arm_initial_views_never_arms() {
     );
     child.close();
     assert_eq!(counts.attempted, 0);
+    assert_eq!(counts.gated, counts.views, "every view reports gated");
     assert_eq!(engine.loader_arms, 0);
 }
 /// File learning never arms in module-only mode, and stays silent:
@@ -52102,7 +52103,6 @@ fn a_stale_recorded_identity_never_resolves_to_another_objects_pin() {
              live pin happens to share the identity it recorded"
     );
 }
-
 /// `p11scope-discover` writes `objects[].path` as the `--module` argument was
 /// spelled and `provenance_objects[].path` as `/proc/self/maps` renders it — the
 /// resolved target. Any provider named through a symlink (`libykcs11.so` →
@@ -52157,7 +52157,6 @@ fn a_manifest_naming_its_object_and_its_provenance_differently_is_still_retarget
         );
     }
 }
-
 /// The glue that picks among the four §4.12 outcomes: which scanned module a
 /// manifest is talking about, and whether the bytes agree.
 #[test]
@@ -52205,7 +52204,6 @@ fn scan_view_matches_by_hash_then_path_and_needs_a_pin() {
     let elsewhere = manifest_naming("/opt/not-mapped.so", Some("33".repeat(32)));
     assert!(scan_view(&elsewhere, &modules, &pinned, &PinnedObjects::empty()).is_none());
 }
-
 #[test]
 fn scan_view_does_not_choose_the_first_byte_identical_ordinary_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -119634,7 +119632,6 @@ fn merge_ownership_e1_inventory_shared_pin_empty_preserve_ends_carry() {
         "unrelated refresh",
     );
 }
-
 #[test]
 fn merge_ownership_e2_conservative_shared_pin_stays_claimless() {
     // E2 × shared-pin: R retires with live co-owner L on one canonical
@@ -119707,7 +119704,6 @@ fn merge_ownership_e2_conservative_shared_pin_stays_claimless() {
         "later replay",
     );
 }
-
 #[test]
 fn merge_ownership_e3_loader_shared_pin_stays_claimless() {
     // E3 × shared-pin: a loader assembly rides the carried module for
@@ -119755,7 +119751,6 @@ fn merge_ownership_e3_loader_shared_pin_stays_claimless() {
         "loader assembly",
     );
 }
-
 #[test]
 fn merge_ownership_e3_loader_carried_provider_stays_claimless() {
     // E3 × carried: the sole-carried provider rides the loader assembly
@@ -119803,7 +119798,6 @@ fn merge_ownership_e3_loader_carried_provider_stays_claimless() {
         "loader assembly",
     );
 }
-
 #[test]
 fn merge_ownership_e4_lowering_shared_pin_stays_claimless() {
     // E4 × shared-pin, through the entry's exact rebuild call: the full
@@ -119867,7 +119861,6 @@ fn merge_ownership_e4_lowering_shared_pin_stays_claimless() {
         "lowering rebuild",
     );
 }
-
 #[test]
 fn merge_ownership_e4_lowering_refuses_with_r_riding() {
     // D2 guard: the full lowering entry refuses a carried-riding
@@ -119931,7 +119924,6 @@ fn merge_ownership_e4_lowering_refuses_with_r_riding() {
     );
     mo_assert_retired_claimless(&engine.pinned, "refused lowering");
 }
-
 #[test]
 fn merge_ownership_e4_lowering_carried_provider_stays_claimless() {
     // E4 × carried, through the entry's exact rebuild call (see the
@@ -119993,7 +119985,6 @@ fn merge_ownership_e4_lowering_carried_provider_stays_claimless() {
         "lowering rebuild",
     );
 }
-
 /// Commit carried fixture modules into an e07 engine (whose plan starts
 /// empty, so the rescan's rebuild visibly attaches them).
 fn mo_commit_into_e07(engine: &mut Engine, pins: PinnedObjects, modules: Vec<ScannedModule>) {
@@ -120002,7 +119993,6 @@ fn mo_commit_into_e07(engine: &mut Engine, pins: PinnedObjects, modules: Vec<Sca
     let bound = mo_bind_and_carry(&mut engine.pinned, &modules);
     engine.modules.extend(bound);
 }
-
 #[test]
 fn merge_ownership_e5_loader_scan_shared_pin_stays_claimless() {
     // E5 × shared-pin, through the entry's exact rebuild call (empty-scan
@@ -120059,7 +120049,6 @@ fn merge_ownership_e5_loader_scan_shared_pin_stays_claimless() {
         "loader scan rebuild",
     );
 }
-
 #[test]
 fn merge_ownership_e5_loader_scan_refuses_with_r_riding() {
     // D2 guard: the full loader-scan entry refuses a carried-riding
@@ -120111,7 +120100,6 @@ fn merge_ownership_e5_loader_scan_refuses_with_r_riding() {
     );
     mo_assert_retired_claimless(&engine.pinned, "refused loader scan");
 }
-
 #[test]
 fn merge_ownership_e5_loader_scan_carried_provider_stays_claimless() {
     // E5 × carried, through the entry's exact rebuild call (see the
@@ -120208,6 +120196,19 @@ fn merge_ownership_e6_learned_staging_shared_pin_stays_claimless() {
         false,
         "learned staging rebuild",
     );
+}
+
+/// Module-only learned-staging apply never runs: the latch stays set
+/// and no currency refusal is recorded (the apply never starts).
+#[test]
+fn module_only_apply_learned_staging_never_applies() {
+    let (mut engine, _object) = mo_shared_engine();
+    engine.module_only = vec![PathBuf::from("/opt/p.so")];
+    engine.learned_unapplied = true;
+    let mut session = ScriptedSession::with_records([], 0);
+    engine.apply_learned_staging(&mut session);
+    assert!(engine.learned_unapplied, "latch untouched in module-only");
+    assert_eq!(mo_generation_markers(&engine), 0, "no apply attempted");
 }
 
 #[test]

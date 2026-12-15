@@ -4,7 +4,7 @@
 # run-module-only-cli.sh TESTBIN OUTDIR
 # run-module-only-cli.sh --self-test
 #
-# Runs the 4 module-only CLI cells (tests/module_only_cli.rs)
+# Runs the 5 module-only CLI cells (tests/module_only_cli.rs)
 # as root with exact-positive judging: every cell drives the real
 # command line against SoftHSM and must exit 0 with exactly one passed
 # test. The witness-cli CI job calls this on the host leg directly and
@@ -12,6 +12,7 @@
 #
 # Cells (exact test names, one row per test in OUTDIR/results.jsonl):
 #   privileged_profile_pid_module_only_exact_counts
+#   privileged_profile_pid_module_only_target_exit_ends_capture
 #   privileged_profile_system_module_only_exact_counts
 #   privileged_profile_system_module_only_unlisted_zero_records
 #   privileged_run_module_only_exact_counts
@@ -61,6 +62,7 @@ RUN_ID=$(cat /proc/sys/kernel/random/uuid) || exit 2
 
 CELLS=(
 privileged_profile_pid_module_only_exact_counts
+privileged_profile_pid_module_only_target_exit_ends_capture
 privileged_profile_system_module_only_exact_counts
 privileged_profile_system_module_only_unlisted_zero_records
 privileged_run_module_only_exact_counts
@@ -198,7 +200,7 @@ run_self_test() {
     POSITIVE='test one ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
     # Every curated cell passes on the healthy shape (this also pins the
-    # four names: a dropped or renamed cell fails here, not silently).
+    # five names: a dropped or renamed cell fails here, not silently).
     for cell in "${CELLS[@]}"; do
         LOG_BODY=$POSITIVE
         check "$cell" 0 0 True qualified 'rc=0 42ms ok'

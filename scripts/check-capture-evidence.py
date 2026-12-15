@@ -3667,6 +3667,11 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     if not historical and "pin_omission_notes" in evidence:
         wanted.add("pin_omission_notes")
         exact_pin_omission_notes(evidence["pin_omission_notes"])
+    # Module-only discovery disclosure (schema v3 `discovery_mode`):
+    # present only on --module-only captures, which scan nothing.
+    if not historical and "discovery_mode" in evidence:
+        wanted.add("discovery_mode")
+        exact_discovery_mode(evidence["discovery_mode"])
     # The refused-pause annotation, additive in every lane that renders
     # it (owned runs only in practice; the key stays absent elsewhere).
     if not historical and "pause_refused" in evidence:
@@ -3849,6 +3854,15 @@ def exact_ring_accounting(accounting):
                 ),
                 f"{label} unexplained disagrees with its inputs: {account!r}",
             )
+
+
+def exact_discovery_mode(mode):
+    """The module-only disclosure (schema v3 `discovery_mode`): the
+    single const value the producer stamps on --module-only evidence.
+    Informational only: it never feeds verdicts."""
+    if mode != "module-only":
+        raise AssertionError(
+            f"discovery_mode must be 'module-only', got {mode!r}")
 
 
 def exact_slot_sizing(sizing):

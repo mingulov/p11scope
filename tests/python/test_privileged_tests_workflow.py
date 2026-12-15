@@ -1847,6 +1847,7 @@ write_dynamic_selection
             ['            scripts/ci/module-only-cli-vng.sh "$MODULE_ONLY_TESTBIN" "$out" "${{ matrix.kernel }}"'])
         self.assertIn("scripts/ci/check-cell-results.py", job)
         for cell in ("privileged_profile_pid_module_only_exact_counts",
+                     "privileged_profile_pid_module_only_target_exit_ends_capture",
                      "privileged_profile_system_module_only_exact_counts",
                      "privileged_profile_system_module_only_unlisted_zero_records",
                      "privileged_run_module_only_exact_counts"):

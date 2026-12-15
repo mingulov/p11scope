@@ -1133,7 +1133,7 @@ class SchemaOracleAgreement(unittest.TestCase):
                "unmatched_forwarding", "unmatched_modules",
                "pause_refused", "snapshot_failure",
                "deep_scan_selection", "discovery_retry_classes",
-               "pin_omission_notes"}
+               "pin_omission_notes", "discovery_mode"}
             | set(CHECKER["EXIT_RESCAN_KEYS"])
         )
         self.assertEqual(set(evidence_schema()["properties"]), wanted)
@@ -1173,6 +1173,27 @@ class SchemaOracleAgreement(unittest.TestCase):
         self.assertFalse(items["additionalProperties"])
         self.assertNotIn("pin_omission_notes", evidence_schema()["required"])
         self.assertEqual(items["properties"]["kind"], {"const": "transient_pin_omission"})
+
+    def test_discovery_mode_schema_twin(self):
+        """`discovery_mode` is an optional schema property: only the
+        const "module-only" validates (the --module-only stamp);
+        absent stays valid for ordinary scanning captures."""
+        schema = evidence_schema()
+        self.assertEqual(
+            schema["properties"]["discovery_mode"],
+            {"type": "string", "const": "module-only"})
+        self.assertNotIn("discovery_mode", schema["required"])
+        document = self.metrics_document()
+        valid = copy.deepcopy(document)
+        valid["evidence"]["discovery_mode"] = "module-only"
+        CHECKER["exact_metrics_schema"](valid)
+        for bad in ("scanning", "", 1, None):
+            invalid = copy.deepcopy(document)
+            invalid["evidence"]["discovery_mode"] = bad
+            with self.subTest(bad=bad):
+                with self.assertRaises(AssertionError):
+                    CHECKER["exact_metrics_schema"](invalid)
+        CHECKER["exact_metrics_schema"](copy.deepcopy(document))
 
     def test_deep_scan_selection_shape_twins(self):
         """The additive deep-scan selection gap: closed four-count shape

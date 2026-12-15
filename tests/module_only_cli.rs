@@ -678,11 +678,7 @@ fn assert_loader_discovery_clean(profile: &serde_json::Value) {
         let timers = loader
             .get(group)
             .unwrap_or_else(|| panic!("loader_discovery.{group} object"));
-        for key in timers
-            .as_object()
-            .expect("loader timing object")
-            .keys()
-        {
+        for key in timers.as_object().expect("loader timing object").keys() {
             assert_eq!(zero(timers, key), 0, "{group}.{key}: {loader:?}");
         }
     }
@@ -690,7 +686,11 @@ fn assert_loader_discovery_clean(profile: &serde_json::Value) {
         .get("initial_set_capture")
         .expect("initial_set_capture object");
     for key in ["eligible", "none", "pause_protected"] {
-        assert_eq!(zero(capture, key), 0, "initial_set_capture.{key}: {loader:?}");
+        assert_eq!(
+            zero(capture, key),
+            0,
+            "initial_set_capture.{key}: {loader:?}"
+        );
     }
 }
 
@@ -767,6 +767,67 @@ fn privileged_profile_pid_module_only_exact_counts() {
         "pinned-only record: {}",
         serde_json::to_string_pretty(record).unwrap_or_default()
     );
+    assert_eq!(
+        record.get("unobserved_windows"),
+        Some(&serde_json::Value::Array(vec![])),
+        "windows empty: {}",
+        serde_json::to_string_pretty(record).unwrap_or_default()
+    );
+    assert_exact_counts(&function_calls(&profile, record_sha256(record)), &ledger);
+}
+
+/// `--pid` target-exit termination: with no `--duration`, the capture
+/// must end by itself when the named workload exits (every discovery
+/// record is dropped in this mode, so exit detection polls the
+/// retained view pin). The harness timeout turns a stall into a loud
+/// failure. Exact counts and the honest remaining causes still hold.
+#[test]
+#[ignore = "privileged: module-only profile --pid target-exit cell"]
+fn privileged_profile_pid_module_only_target_exit_ends_capture() {
+    let dir = tempfile::tempdir().expect("cell dir");
+    let module = unique_provider_copy(dir.path());
+    let conf = init_token(dir.path());
+    let workload = build_workload(dir.path());
+    let go = dir.path().join("go");
+    let ledger_path = dir.path().join("ledger.txt");
+    let out = dir.path().join("out.json");
+    let (mut workload, pid) = spawn_workload(&workload, &module, &go, &ledger_path, &conf, false);
+    let args = vec![
+        "profile".to_string(),
+        "--pid".to_string(),
+        pid.to_string(),
+        "--module-only".to_string(),
+        module.to_str().expect("utf8 module").to_string(),
+        "-o".to_string(),
+        out.to_str().expect("utf8 out").to_string(),
+    ];
+    let mut capture = spawn_capture(&args, None);
+    let saw_mode = wait_ready(&mut capture);
+    assert!(saw_mode, "startup stderr names the module-only mode");
+    std::fs::write(&go, b"go\n").expect("release the workload");
+    let ledger = read_expected_ledger(&ledger_path);
+    let status = workload.wait_expect("workload");
+    assert!(status.success(), "workload exits clean");
+    // No --duration: only target-exit detection can end this capture.
+    let status = capture.wait_expect("capture");
+    assert!(status.success(), "capture exits clean");
+    let profile: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
+            .expect("profile is JSON");
+    assert_module_only_evidence(&profile, "PARTIAL");
+    assert_loader_discovery_clean(&profile);
+    let causes = verdict_causes(&profile);
+    assert!(
+        causes.contains("semantic_unverified_slots"),
+        "honest partial: {causes:?}"
+    );
+    for cause in &causes {
+        assert!(
+            cause == "semantic_unverified_slots" || cause == "interface_selection",
+            "only the honest causes may remain: {causes:?}"
+        );
+    }
+    let record = module_record(&profile, &module);
     assert_eq!(
         record.get("unobserved_windows"),
         Some(&serde_json::Value::Array(vec![])),

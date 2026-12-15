@@ -353,7 +353,7 @@ pub(super) fn capture_end(
         .map(|child| child.pin().original_exited().map_err(anyhow::Error::msg))
         .transpose()?
         .unwrap_or(false);
-    Ok(if original_exited || engine.expected_target_exit() {
+    Ok(if original_exited || engine.expected_target_exit() || engine.named_target_exited() {
         Some(CaptureEnd::TargetExit)
     } else if should_stop(interrupted, elapsed, duration) {
         Some(CaptureEnd::DurationExpired)

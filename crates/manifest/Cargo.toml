@@ -47,3 +47,7 @@ required-features = ["identify"]
 [[test]]
 name = "overcap"
 required-features = ["identify"]
+
+[[test]]
+name = "hash_authority"
+required-features = ["identify"]

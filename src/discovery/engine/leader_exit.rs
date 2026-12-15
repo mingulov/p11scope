@@ -37,6 +37,16 @@ impl Engine {
     /// past the bound are unavailable, so affected refusals defer
     /// instead of filing loss.
     pub(super) fn record_all_leader_exit(&mut self, pid: u32, hook_ts_ns: u64) {
+        // Scan-only machinery: the ledger's sole consumer is the
+        // refresh pid-reuse order proof, and no scan runs in
+        // module-only mode, so the ledger is never fed there (no
+        // entry, no overflow row). Gated at this single owner so the
+        // dispatch tap, the preseed and the retain/install paths
+        // cannot diverge. Exit taps (`note_exit_tap`) are lifecycle
+        // transport, not this ledger, and are unaffected.
+        if self.module_only_active() {
+            return;
+        }
         if hook_ts_ns == 0 {
             return;
         }

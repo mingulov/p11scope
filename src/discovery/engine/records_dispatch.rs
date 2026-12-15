@@ -175,22 +175,25 @@ impl Engine {
         })
     }
 
-    /// Module-only lifecycle intake: the tap head of
+    /// Module-only lifecycle intake: the exit tap of
     /// `dispatch_lifecycle_record`, run before every module-only drop.
     /// Leader-exit taps retire semantic process state (open sessions
     /// count closed at exit, per-process rows sweep, a reused pid's
     /// successor is never matched to the dead generation), so the
-    /// scan gates stop SCANNING, never this retirement. No view
-    /// routing, admission, or unmatched-exit gap accounting runs:
-    /// `pid_descendant_gaps` and view retirements stay ordinary-mode
-    /// discovery work the mode never performs.
+    /// scan gates stop SCANNING, never this retirement. The other
+    /// half of the ordinary tap head — the scan-only exit-order
+    /// ledger — is not fed here (and is gated at its owner in
+    /// `record_all_leader_exit`): no scan runs to consume its
+    /// pid-reuse order proofs. No view routing, admission, or
+    /// unmatched-exit gap accounting runs: `pid_descendant_gaps` and
+    /// view retirements stay ordinary-mode discovery work the mode
+    /// never performs.
     pub(super) fn note_module_only_leader_exit(&mut self, record: &DiscoveryRecord) {
         if matches!(
             record.kind,
             DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
         ) {
             let pid = (record.pid_tgid >> 32) as u32;
-            self.record_all_leader_exit(pid, record.hook_ts_ns);
             self.note_exit_tap(pid, record.hook_ts_ns);
         }
     }

@@ -1889,6 +1889,9 @@ mod tests {
     #[path = "bracket_tests.rs"]
     mod bracket_tests;
 
+    #[path = "bracket_close_tests.rs"]
+    mod bracket_close_tests;
+
     use super::super::KernelEvidence;
     use super::super::counter_collector::{
         CounterCell, CounterCollector, CounterHealth, CounterIssue, CounterLimits,

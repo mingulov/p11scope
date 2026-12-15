@@ -11,7 +11,8 @@ set -eu
 OUT=$1; TAG=$2; BIN=$3; PROV=$4
 read _ < $OUT/$TAG.go
 rm -f $OUT/$TAG.anchor.ready
-$BIN/catalog-driver --ready $OUT/$TAG.anchor.ready --call --sleep 60 $PROV &
+$BIN/catalog-driver --ready $OUT/$TAG.anchor.ready --call --sleep 60 $PROV \
+  </dev/null >$OUT/$TAG.anchor.log 2>&1 &
 APID=$!
 for i in $(seq 1 100); do
   [ -f $OUT/$TAG.anchor.ready ] && break

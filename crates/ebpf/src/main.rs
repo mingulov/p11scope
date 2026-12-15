@@ -2976,8 +2976,8 @@ macro_rules! aarch64_arg_register {
         #[cfg(bpf_target_arch = "aarch64")]
         #[unsafe(no_mangle)]
         #[inline(never)]
-        pub extern "C" fn $name(regs: *const u64) -> u64 {
-            unsafe { *regs.add($index) }
+        pub extern "C" fn $name(regs: *mut aya_ebpf::bindings::pt_regs) -> u64 {
+            unsafe { (*regs).regs[$index] }
         }
     };
 }
@@ -3004,13 +3004,13 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
         // case calls its own fixed-offset reader (see above): never
         // `ctx.arg(n)`, whose inlined cases merge into a modified-ctx
         // dereference.
-        0 => Ok(unsafe { p11_aarch64_arg_register0(ctx.regs.cast()) }),
-        1 => Ok(unsafe { p11_aarch64_arg_register1(ctx.regs.cast()) }),
-        2 => Ok(unsafe { p11_aarch64_arg_register2(ctx.regs.cast()) }),
-        3 => Ok(unsafe { p11_aarch64_arg_register3(ctx.regs.cast()) }),
-        4 => Ok(unsafe { p11_aarch64_arg_register4(ctx.regs.cast()) }),
-        5 => Ok(unsafe { p11_aarch64_arg_register5(ctx.regs.cast()) }),
-        6 => Ok(unsafe { p11_aarch64_arg_register6(ctx.regs.cast()) }),
+        0 => Ok(unsafe { p11_aarch64_arg_register0(ctx.regs) }),
+        1 => Ok(unsafe { p11_aarch64_arg_register1(ctx.regs) }),
+        2 => Ok(unsafe { p11_aarch64_arg_register2(ctx.regs) }),
+        3 => Ok(unsafe { p11_aarch64_arg_register3(ctx.regs) }),
+        4 => Ok(unsafe { p11_aarch64_arg_register4(ctx.regs) }),
+        5 => Ok(unsafe { p11_aarch64_arg_register5(ctx.regs) }),
+        6 => Ok(unsafe { p11_aarch64_arg_register6(ctx.regs) }),
         _ => Err(()),
     }
 }
@@ -3023,7 +3023,7 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
 #[cfg(bpf_target_arch = "aarch64")]
 #[inline(always)]
 fn arg7_register_value(ctx: &ProbeContext) -> Option<u64> {
-    Some(unsafe { p11_aarch64_arg_register7(ctx.regs.cast()) })
+    Some(unsafe { p11_aarch64_arg_register7(ctx.regs) })
 }
 
 #[unsafe(no_mangle)]

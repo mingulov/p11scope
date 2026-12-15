@@ -1280,7 +1280,7 @@ impl Engine {
 
         // State fences for First-candidate reuse, captured after the
         // First admission and its latch: the committed plan fence, the
-        // candidate-input facts state, and the counter lengths the
+        // candidate-input facts state, and the counter rows the
         // candidate tail cloned from. The candidate itself is held
         // back for reuse only
         // when it came from the direct build and the latch moved
@@ -1562,6 +1562,15 @@ impl Engine {
         #[cfg(test)]
         if self.latch_pinned_changed_between_builds_for_test {
             self.pinned.latch_changed_for_test();
+        }
+        // Test-only staging for the reuse twin: file one typed
+        // deferral here, after the First build's fence snapshot and
+        // before the Final fence check — exactly where a
+        // between-builds newest-count upsert lands. Same shape, new
+        // counts: the counter fence must see the changed row.
+        #[cfg(test)]
+        if let Some((subject, reason)) = self.restage_deferral_between_builds_for_test.take() {
+            self.mark_deferral(&subject, reason);
         }
         // Reuse the First candidate as the Final one only when the Final
         // build would consume identical inputs against identical state:

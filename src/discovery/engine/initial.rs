@@ -184,6 +184,8 @@ impl Engine {
             candidate_reuse_for_test: None,
             #[cfg(test)]
             latch_pinned_changed_between_builds_for_test: false,
+            #[cfg(test)]
+            restage_deferral_between_builds_for_test: None,
             plan_rebuild_stable: false,
             graph_backing: None,
             retired_files: None,

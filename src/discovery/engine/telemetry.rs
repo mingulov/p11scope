@@ -861,6 +861,15 @@ impl Engine {
         self.latch_pinned_changed_between_builds_for_test = enabled;
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_restage_deferral_between_builds_for_test(
+        &mut self,
+        subject: &str,
+        reason: skip_dedup::DeferralReason,
+    ) {
+        self.restage_deferral_between_builds_for_test = Some((subject.to_string(), reason));
+    }
+
     /// Records object skips into the capture counters, once per
     /// dedup key and newest text per enrolled shape (the merge's
     /// skip-recording side effect, shared by the full, unchanged

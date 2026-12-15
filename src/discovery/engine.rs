@@ -891,6 +891,12 @@ pub struct Engine {
     /// arms this on both engines to prove the fence sees the latch.
     #[cfg(test)]
     latch_pinned_changed_between_builds_for_test: bool,
+    /// Test-only staging: file one typed deferral between the tick's
+    /// First and Final candidate builds. Same shape, new counts: the
+    /// row count is unchanged, so only a fence comparing rows (not
+    /// lengths) sees it. The reuse twin arms this on both engines.
+    #[cfg(test)]
+    restage_deferral_between_builds_for_test: Option<(String, skip_dedup::DeferralReason)>,
     /// Whether the committed plan, modules, pins and evidence equal what a
     /// full rebuild would produce, as verified by comparison at the last
     /// commit. The rebuild reads committed-plan reuse state, so a commit can

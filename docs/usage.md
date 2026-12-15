@@ -861,9 +861,14 @@ capture — under the command's usual scope (`--system`, `--pid` or
 covered; a provider that is never listed is never observed. Under
 `run`, the listed files pin and attach before the started command is
 released from its start pause, and no settlement scan of the child's
-mappings runs. The startup line names the mode (`discovery:
-module-only, N file(s); processes are not scanned`) and the report
-carries `discovery_mode: "module-only"`.
+mappings runs. The one whole-system walk that still runs is the
+pre-arm witness presence check (a pidfd for `--pid`, a BPF task
+iterator for `--system`/`--cgroup`): it tests only whether listed
+files are already mapped, to prove pre-attach coverage, and never
+admits a process or feeds discovery (`scan_ms` stays `0`). The
+startup line names the mode (`discovery: module-only, N file(s); no
+process scan for discovery`) and the report carries
+`discovery_mode: "module-only"`.
 
 The boundary is the listed inode, nothing wider: a same-path copy
 under another mount or inode (an overlay copy-up, another mount

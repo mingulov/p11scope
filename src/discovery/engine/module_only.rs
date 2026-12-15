@@ -137,7 +137,7 @@ pub(super) fn pin_module_only(
     named_view: Option<ProcessView>,
 ) -> Result<()> {
     eprintln!(
-        "p11scope: discovery: module-only, {} file(s); processes are not scanned",
+        "p11scope: discovery: module-only, {} file(s); no process scan for discovery",
         a.module_only.len()
     );
     match named_view {

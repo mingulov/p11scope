@@ -818,11 +818,14 @@ impl Evidence {
     /// Classes are sticky exactly like their counters: the pipeline never
     /// resets one, so a later clean tick cannot subtract a loss.
     /// Loader completeness with the proven module-only carve: when
-    /// every module is a proven pure-prearm module (no filed
-    /// unproven-coverage gap, no other source), the scan-dependent
-    /// parts — loader hits and initial-set timing/capture — gate
-    /// nothing: listed files attached before any hit could call them,
-    /// and unlisted loads are outside the mode by operator choice.
+    /// every module is a proven pure-prearm module (its own record
+    /// carries the assembled empty `unobserved_windows` proof, no
+    /// other source), the scan-dependent parts — loader hits and
+    /// initial-set timing/capture — gate nothing: listed files
+    /// attached before any hit could call them, and unlisted loads
+    /// are outside the mode by operator choice. Proof is the
+    /// positive on-record fact the gap filing consumes, never the
+    /// absence of a gap row matched by path and reason text.
     /// Non-scan loader evidence failures (`dlopen_return`, unavailable
     /// strategies, `state_read_failures`) always gate.
     fn loader_discovery_complete(&self) -> bool {
@@ -844,11 +847,11 @@ impl Evidence {
             if module.sources != ["prearm"] {
                 return false;
             }
-            if self.discovery.modules_skipped.iter().any(|skip| {
-                skip.name == module.path
-                    && skip.reason
-                        == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
-            }) {
+            if !module
+                .unobserved_windows
+                .as_ref()
+                .is_some_and(Vec::is_empty)
+            {
                 return false;
             }
             proven_pure_prearm = true;
@@ -4320,6 +4323,7 @@ pub(crate) mod tests {
         let mut module = discovered_fixture();
         module.sources = vec!["prearm"];
         module.tables = vec![];
+        module.unobserved_windows = Some(vec![]);
         let mut ev = evidence();
         ev.discovery.modules = vec![module];
         ev.discovery.discovery_mode = Some("module-only".to_string());
@@ -4391,12 +4395,40 @@ pub(crate) mod tests {
         scan_incomplete(&mut ev);
         ev.verdict();
         assert_eq!(ev.completeness, "COMPLETE", "proved forgives scan parts");
+        // Unproved on the record itself (no assembled empty windows):
+        // the loader carve closes even with no gap row filed.
+        let mut ev = module_only_proved_evidence();
+        ev.discovery.modules[0].unobserved_windows = None;
+        scan_incomplete(&mut ev);
+        ev.verdict();
+        assert_eq!(ev.completeness, "PARTIAL", "unproved windows un-prove");
+        assert!(
+            ev.gap_classes
+                .observation
+                .causes
+                .contains(&"loader_discovery"),
+            "unproved: loader cause present: {:?}",
+            ev.gap_classes.observation.causes
+        );
+        // A filed gap row beside a proved record gates via
+        // `modules_skipped` itself; the loader carve reads the
+        // record's proof, so no loader cause joins it.
+        let mut ev = module_only_proved_evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
             name: "/opt/p11.so".into(),
             reason: crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON.into(),
         });
+        scan_incomplete(&mut ev);
         ev.verdict();
-        assert_eq!(ev.completeness, "PARTIAL", "the filed gap un-proves");
+        assert_eq!(ev.completeness, "PARTIAL", "the filed gap still gates");
+        assert!(
+            !ev.gap_classes
+                .observation
+                .causes
+                .contains(&"loader_discovery"),
+            "proved record: no loader cause: {:?}",
+            ev.gap_classes.observation.causes
+        );
         let mut failures: Vec<fn(&mut Evidence)> = vec![
             |e: &mut Evidence| e.loader_discovery.state_read_failures = 1,
             |e: &mut Evidence| e.loader_discovery.strategies.unavailable = 1,

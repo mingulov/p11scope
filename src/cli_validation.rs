@@ -289,7 +289,7 @@ pub fn validate_module_only_excludes(
     Ok(())
 }
 
-/// The `--module-only` beside-refusals for profile/trace: the exclusive
+/// The `--module-only` beside-refusals for profile/trace/run: the exclusive
 /// selectors and the scan-bound flags it makes meaningless are refused
 /// by name. Scope (`--system`/`--pid`/`--cgroup`), `--exclude-module`
 /// and `--forwarding-module` stay allowed; their own checks run beside

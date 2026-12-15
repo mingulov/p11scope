@@ -2961,6 +2961,19 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
     }
 }
 
+/// One AAPCS64 argument register, read at its fixed offset from the
+/// unmodified ctx pointer. The noinline boundary is load-bearing: an
+/// inlined switch of `ctx.arg::<u64>(n)` cases lets LLVM merge the
+/// per-case loads into one shared tail that dereferences a ctx copy
+/// already bumped by the case offset, which the kernel verifier
+/// rejects ("dereference of modified ctx ptr"). Each instantiation
+/// is its own subprogram with a single fixed-offset load.
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(never)]
+fn aarch64_arg_register<const N: usize>(ctx: &ProbeContext) -> u64 {
+    unsafe { (*ctx.regs).regs[N] }
+}
+
 #[cfg(bpf_target_arch = "aarch64")]
 #[inline(always)]
 fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()> {
@@ -2971,14 +2984,17 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
     }
     match index {
         // Keep every register index a compile-time constant (see the
-        // SysV body). AAPCS64 passes args 0..=6 in registers.
-        0 => ctx.arg::<u64>(0).ok_or(()),
-        1 => ctx.arg::<u64>(1).ok_or(()),
-        2 => ctx.arg::<u64>(2).ok_or(()),
-        3 => ctx.arg::<u64>(3).ok_or(()),
-        4 => ctx.arg::<u64>(4).ok_or(()),
-        5 => ctx.arg::<u64>(5).ok_or(()),
-        6 => ctx.arg::<u64>(6).ok_or(()),
+        // SysV body). AAPCS64 passes args 0..=6 in registers. Each
+        // case calls its own fixed-offset reader (see above): never
+        // `ctx.arg(n)`, whose inlined cases merge into a modified-ctx
+        // dereference.
+        0 => Ok(aarch64_arg_register::<0>(ctx)),
+        1 => Ok(aarch64_arg_register::<1>(ctx)),
+        2 => Ok(aarch64_arg_register::<2>(ctx)),
+        3 => Ok(aarch64_arg_register::<3>(ctx)),
+        4 => Ok(aarch64_arg_register::<4>(ctx)),
+        5 => Ok(aarch64_arg_register::<5>(ctx)),
+        6 => Ok(aarch64_arg_register::<6>(ctx)),
         _ => Err(()),
     }
 }
@@ -2991,7 +3007,7 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
 #[cfg(bpf_target_arch = "aarch64")]
 #[inline(always)]
 fn arg7_register_value(ctx: &ProbeContext) -> Option<u64> {
-    ctx.arg::<u64>(7)
+    Some(aarch64_arg_register::<7>(ctx))
 }
 
 #[unsafe(no_mangle)]

@@ -909,6 +909,42 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/prefault_gate_seam_tests.rs",
+      "path": "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_faults_real_file_pages",
+      "reason": "privileged: map_files custody and /proc/pid/mem prefault seam",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/prefault_gate_seam_tests.rs",
+      "path": "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_frame_gate_stops_the_second_chunk",
+      "reason": "privileged: map_files custody and /proc/pid/mem prefault seam",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/prefault_gate_seam_tests.rs",
+      "path": "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_frame_gate_stops_custody_at_the_second_range",
+      "reason": "privileged: map_files custody and /proc/pid/mem prefault seam",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/prefault_gate_seam_tests.rs",
+      "path": "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_deadline_stops_the_second_chunk",
+      "reason": "privileged: map_files custody and /proc/pid/mem prefault seam",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/prefault_gate_seam_tests.rs",
+      "path": "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_deadline_stops_custody_at_the_second_range",
+      "reason": "privileged: map_files custody and /proc/pid/mem prefault seam",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/prefault_gate_seam_tests.rs",
+      "path": "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_spent_window_stops_the_pass",
+      "reason": "privileged: map_files custody and /proc/pid/mem prefault seam",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/engine_tests.rs",
       "path": "discovery::engine::tests::lifecycle_manifest_helper_entrypoint",
       "reason": "private manifest helper; invoked by DiscoveryLifecycleFixture",

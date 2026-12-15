@@ -474,6 +474,14 @@ discovery::confirm_shards::tests::privileged_sharded_confirmation_equals_the_ser
 # stamped 3.0/3.1/3.2 (the Fedora SoftHSM 2.7 shape) decodes to a complete
 # surface with no surface gap. BPF-free; scan, pin, reconcile, plan, verdict.
 discovery::engine::tests::stamped_legacy_fixture_reports_no_surface_gap
+# Prefault seam cells: real map_files custody and /proc/pid/mem fault-in
+# (positive proof, per-phase frame/budget-deadline gates, spent window).
+discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_faults_real_file_pages
+discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_frame_gate_stops_the_second_chunk
+discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_frame_gate_stops_custody_at_the_second_range
+discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_deadline_stops_the_second_chunk
+discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_deadline_stops_custody_at_the_second_range
+discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_spent_window_stops_the_pass
 # 6.14A exit-mapping split: live BPF kind-7 split over owned short-lived
 # children with a default kind-6 twin (cgroup scope, ~25 s). Known-fail on
 # 6.6.157 (pre-existing planner merge divergence, reproduced at lane base).

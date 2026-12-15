@@ -1,6 +1,6 @@
 {
   "schema": "p11scope/privileged-campaign/v1",
-  "default_floor": 304,
+  "default_floor": 310,
   "default_cells": [
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_ia32",
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_lp64",
@@ -145,6 +145,12 @@
     "attach::counter_banks::tests::counter_object_preflight_loads_all_modes",
     "discovery::confirm_shards::tests::privileged_sharded_confirmation_equals_the_serial_production_probe",
     "discovery::engine::tests::stamped_legacy_fixture_reports_no_surface_gap",
+    "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_faults_real_file_pages",
+    "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_frame_gate_stops_the_second_chunk",
+    "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_frame_gate_stops_custody_at_the_second_range",
+    "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_deadline_stops_the_second_chunk",
+    "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_budget_deadline_stops_custody_at_the_second_range",
+    "discovery::engine::tests::quantum_prefault::gate_seam::prefault_seam_spent_window_stops_the_pass",
     "discovery::engine::tests::exit_mappings_live_cgroup_split_and_default_twin",
     "discovery::engine::flood_admission_tests::privileged_profile_system_flood_shortlived_exact_per_window",
     "discovery::engine::pressure_native_tests::pressure_live256_unparked_head_control_admits",

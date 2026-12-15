@@ -384,6 +384,7 @@ fn prefault_seam_faults_real_file_pages() {
     );
     let before = resident_page_count(addr, len);
     assert_eq!(before, 0, "no fixture page resident before the prefault");
+    let attempted_before = engine.budget.attempted_io_bytes();
     engine.prefault_manifest_getter_data(view_id, &[(object, 0, "C_GetFunctionList".into())]);
     let after = resident_page_count(addr, len);
     match custody {
@@ -402,6 +403,11 @@ fn prefault_seam_faults_real_file_pages() {
                 after,
                 len / 4096,
                 "the prefault faulted every fixture page in"
+            );
+            assert_eq!(
+                engine.budget.attempted_io_bytes() - attempted_before,
+                len as u64,
+                "every prefault byte is charged to capture I/O accounting"
             );
         }
         Err(error) => {

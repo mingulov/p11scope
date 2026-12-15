@@ -14,10 +14,7 @@ use crate::elf::{
 };
 use crate::elf_hash::HashWorkBudget;
 use crate::elf_snapshot::{classified_validated_object, executable_file_offset, file_offset};
-use crate::ranged::{
-    RangedProof, fetch_ranged_elf_with_agreement, fetch_ranged_elf_with_proof,
-    ranged_exports_authoritative,
-};
+use crate::ranged::{fetch_ranged_elf_with_proof, ranged_exports_authoritative};
 use object::ObjectSection as _;
 use object::read::elf::{ProgramHeader as _, SectionHeader as _};
 use object::{Architecture, Object as _, ObjectSymbol as _, SymbolKind, elf};
@@ -436,58 +433,90 @@ pub(crate) fn export_table_bytes(object: &object::File<'_>, data_len: u64) -> u6
     }
 }
 
+/// The metered outcome rides every arm: `(result, hash bytes, hash
+/// steps)` — refusal arms return the spend the proof already moved,
+/// never a dropped account.
 #[allow(clippy::type_complexity)]
 fn export_facts_from_bytes(
     data: &[u8],
     wanted: &[&str],
-) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
+) -> (
+    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
+    u64,
+    u64,
+) {
     // The same segment-range validation the snapshot applies: without it,
     // `file_offset` translates through corrupt headers to offsets past EOF.
-    let (object, abi, _) = classified_validated_object(data)?;
+    let (object, abi, _) = match classified_validated_object(data) {
+        Ok(validated) => validated,
+        Err(reason) => return (Err(reason), 0, 0),
+    };
     let walk = exports_matching_in_object(&object, wanted);
     if walk.duplicate_flood {
-        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+        return (Err(DUPLICATE_FLOOD_REFUSAL.to_string()), 0, 0);
     }
     // The whole arm proves like the scattered arm, never less: an
     // incomplete witness, disagreeing views, or a found export no
     // hash form resolves refuses with its named gap instead of
     // clearing as a negative or a false positive.
     if walk.witness_fault {
-        return Err(
-            "export facts unproven: the exports witness is incomplete; exports are unproven"
-                .to_string(),
+        return (
+            Err(
+                "export facts unproven: the exports witness is incomplete; exports are unproven"
+                    .to_string(),
+            ),
+            0,
+            0,
         );
     }
     let mut hash_budget = HashWorkBudget::per_open();
     if !exports_proof_within_prefix(data, &mut hash_budget) {
-        return Err(
+        let reason = if hash_budget.exhausted() {
+            "export facts unproven: the hash-work budget was exhausted; exports are unproven"
+                .to_string()
+        } else {
             "export facts unproven: the section and dynamic-segment views disagree; exports are unproven"
-                .to_string(),
+                .to_string()
+        };
+        return (
+            Err(reason),
+            hash_budget.bytes_moved(),
+            hash_budget.steps_spent(),
         );
     }
     let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
     if !found_exports_resolve_within_prefix(data, &found, &mut hash_budget) {
-        return Err(
+        let reason = if hash_budget.exhausted() {
+            "export facts unproven: the hash-work budget was exhausted; exports are unproven"
+                .to_string()
+        } else {
             "export facts unproven: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
-                .to_string(),
+                .to_string()
+        };
+        return (
+            Err(reason),
+            hash_budget.bytes_moved(),
+            hash_budget.steps_spent(),
         );
     }
     if walk.uncovered {
-        return Err(
-            "export facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
-                .to_string(),
+        return (
+            Err(
+                "export facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+                    .to_string(),
+            ),
+            hash_budget.bytes_moved(),
+            hash_budget.steps_spent(),
         );
     }
-    Ok((
-        abi,
-        walk.exports,
-        // The charge carries the hash proof's moved bytes too, not
-        // just the structural tables: the account's tally joins the
-        // returned charge on the success arm, like the raw-scan arms.
-        export_table_bytes(&object, data.len() as u64)
-            .saturating_add(hash_budget.bytes_moved())
-            .min(data.len() as u64),
-    ))
+    let charged = export_table_bytes(&object, data.len() as u64)
+        .saturating_add(hash_budget.bytes_moved())
+        .min(data.len() as u64);
+    (
+        Ok((abi, walk.exports, charged)),
+        hash_budget.bytes_moved(),
+        hash_budget.steps_spent(),
+    )
 }
 
 /// `(abi, exports)` for `wanted` from ranged positional reads: whole
@@ -505,25 +534,57 @@ pub fn read_export_facts(
     file: &std::fs::File,
     wanted: &[&str],
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
+    read_export_facts_metered(file, wanted).0
+}
+
+/// [`read_export_facts`] with the proof spend on every arm:
+/// `(result, hash bytes, hash steps)`. The success arm's charge
+/// already rides inside the result's `charged_bytes`; the meter
+/// carries the hash spend a refusal arm would otherwise drop, so a
+/// looping caller debits `charged_bytes` on `Ok` and the meter on
+/// `Err` — never both.
+#[allow(clippy::type_complexity)]
+pub fn read_export_facts_metered(
+    file: &std::fs::File,
+    wanted: &[&str],
+) -> (
+    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
+    u64,
+    u64,
+) {
+    read_export_facts_inner(file, wanted, MAX_BOUNDED_PROOF_BYTES)
+}
+
+#[allow(clippy::type_complexity)]
+fn read_export_facts_inner(
+    file: &std::fs::File,
+    wanted: &[&str],
+    retention: u64,
+) -> (
+    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
+    u64,
+    u64,
+) {
     // A file already past the retention skips straight to the
     // scattered proof: retention would only discard. Same verdicts
     // either way (the ranged walks mirror the contiguous ones).
-    let len = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?
-        .len();
-    if len > MAX_BOUNDED_PROOF_BYTES {
+    let len = match file.metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) => return (Err(format!("metadata failed: {error}")), 0, 0),
+    };
+    if len > retention {
         return export_facts_scattered(file, wanted);
     }
     match crate::identity::read_object_bytes_capped(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
-        MAX_BOUNDED_PROOF_BYTES,
-    )? {
-        crate::identity::CappedRead::Complete { data, .. } => {
+        retention,
+    ) {
+        Ok(crate::identity::CappedRead::Complete { data, .. }) => {
             export_facts_from_bytes(&data, wanted)
         }
-        crate::identity::CappedRead::OverCap { .. } => export_facts_scattered(file, wanted),
+        Ok(crate::identity::CappedRead::OverCap { .. }) => export_facts_scattered(file, wanted),
+        Err(reason) => (Err(reason), 0, 0),
     }
 }
 
@@ -536,18 +597,14 @@ pub fn read_export_facts(
 fn export_facts_scattered(
     file: &std::fs::File,
     wanted: &[&str],
-) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
+) -> (
+    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
+    u64,
+    u64,
+) {
     use std::cell::Cell;
     let moved = Cell::new(0u64);
-    let RangedProof {
-        ranged,
-        walk,
-        agree,
-        resolved,
-        hash_bytes: _,
-        hash_steps: _,
-        hash_exhausted: _,
-    } = fetch_ranged_elf_with_proof(
+    let proof = match fetch_ranged_elf_with_proof(
         file,
         |file, bytes, offset| {
             let read = file.read_at(bytes, offset)?;
@@ -555,30 +612,85 @@ fn export_facts_scattered(
             Ok(read)
         },
         wanted,
-    )?;
+    ) {
+        Ok(proof) => proof,
+        Err(reason) => return (Err(reason), moved.get(), 0),
+    };
+    let crate::ranged::RangedProof {
+        ranged,
+        walk,
+        agree,
+        resolved,
+        hash_bytes,
+        hash_steps,
+        hash_exhausted,
+    } = proof;
     if walk.duplicate_flood {
-        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
+        return (
+            Err(DUPLICATE_FLOOD_REFUSAL.to_string()),
+            hash_bytes,
+            hash_steps,
+        );
     }
-    // Name the first failing conjunct, like the inspection ladder:
-    // an uncovered-only failure names the whitelist, never the
-    // borrowed disagreement text.
+    // Name the first failing conjunct, in the inspection ladder's
+    // order: witness, exhaustion, disagreement, whitelist,
+    // unresolved — an uncovered-only failure (agreement holds)
+    // names the whitelist, never the borrowed disagreement text.
     if walk.witness_fault {
-        return Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
-            .to_string());
+        return (
+            Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
+                .to_string()),
+            hash_bytes,
+            hash_steps,
+        );
+    }
+    if hash_exhausted {
+        return (
+            Err(
+                "scattered proof only: the hash-work budget was exhausted; exports are unproven"
+                    .to_string(),
+            ),
+            hash_bytes,
+            hash_steps,
+        );
+    }
+    if !agree {
+        return (
+            Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
+                .to_string()),
+            hash_bytes,
+            hash_steps,
+        );
     }
     if walk.uncovered {
-        return Err("scattered proof only: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
-            .to_string());
+        return (
+            Err("scattered proof only: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+                .to_string()),
+            hash_bytes,
+            hash_steps,
+        );
     }
     if !ranged_exports_authoritative(&ranged, agree, walk.witness_fault, walk.uncovered) {
-        return Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
-            .to_string());
+        return (
+            Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
+                .to_string()),
+            hash_bytes,
+            hash_steps,
+        );
     }
     if !resolved {
-        return Err("scattered proof only: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
-            .to_string());
+        return (
+            Err("scattered proof only: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
+                .to_string()),
+            hash_bytes,
+            hash_steps,
+        );
     }
-    Ok((ranged.abi, walk.exports, moved.get()))
+    (
+        Ok((ranged.abi, walk.exports, moved.get())),
+        hash_bytes,
+        hash_steps,
+    )
 }
 
 /// The export-facts query with an explicit admission bound on the
@@ -601,22 +713,7 @@ pub fn read_export_facts_bounded(
         ));
     }
     let retention = max_retained_bytes.min(MAX_BOUNDED_PROOF_BYTES);
-    // A file already past the retention skips straight to the
-    // scattered proof: retention would only discard. Same verdicts
-    // either way (the ranged walks mirror the contiguous ones).
-    if file_len > retention {
-        return export_facts_scattered(file, wanted);
-    }
-    match crate::identity::read_object_bytes_capped(
-        file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        retention,
-    )? {
-        crate::identity::CappedRead::Complete { data, .. } => {
-            export_facts_from_bytes(&data, wanted)
-        }
-        crate::identity::CappedRead::OverCap { .. } => export_facts_scattered(file, wanted),
-    }
+    read_export_facts_inner(file, wanted, retention).0
 }
 
 /// Names from `wanted` that the object exports in .dynsym under the
@@ -670,13 +767,21 @@ pub fn exports_matching_bounded(
 /// and yields an empty list. Names are returned verbatim; the caller
 /// decides which ones to resolve and how. Never a mapping.
 pub fn needed_libraries(file: &std::fs::File) -> Result<Vec<String>, String> {
+    needed_libraries_metered(file).0
+}
+
+/// [`needed_libraries`] with the agreement proof's spend on every
+/// arm: `(result, hash bytes, hash steps)`. A looping caller debits
+/// the meter per file so hostile chains cannot mint a fresh
+/// allowance per sibling.
+pub fn needed_libraries_metered(file: &std::fs::File) -> (Result<Vec<String>, String>, u64, u64) {
     // A file already past the retention resolves names straight from
     // its fetched tables: retention would only discard. Same names
     // either way (the ranged walk mirrors the contiguous one).
-    let len = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?
-        .len();
+    let len = match file.metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) => return (Err(format!("metadata failed: {error}")), 0, 0),
+    };
     if len > MAX_BOUNDED_PROOF_BYTES {
         return needed_libraries_scattered(file);
     }
@@ -684,28 +789,47 @@ pub fn needed_libraries(file: &std::fs::File) -> Result<Vec<String>, String> {
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         MAX_BOUNDED_PROOF_BYTES,
-    )? {
-        crate::identity::CappedRead::Complete { data, .. } => needed_libraries_from_bytes(&data),
-        crate::identity::CappedRead::OverCap { .. } => needed_libraries_scattered(file),
+    ) {
+        Ok(crate::identity::CappedRead::Complete { data, .. }) => {
+            needed_libraries_from_bytes(&data)
+        }
+        Ok(crate::identity::CappedRead::OverCap { .. }) => needed_libraries_scattered(file),
+        Err(reason) => (Err(reason), 0, 0),
     }
 }
 
 /// [`needed_libraries`] from ranged reads past the retention: the
 /// same ranged fetch and agreement the scattered inspection runs,
 /// with the `DT_NEEDED` walk over the agreed strings.
-fn needed_libraries_scattered(file: &std::fs::File) -> Result<Vec<String>, String> {
-    let (ranged, agree) =
-        fetch_ranged_elf_with_agreement(file, |file, bytes, offset| file.read_at(bytes, offset))?;
-    crate::ranged::needed_libraries_in_ranged(&ranged, agree)
+fn needed_libraries_scattered(file: &std::fs::File) -> (Result<Vec<String>, String>, u64, u64) {
+    let mut budget = HashWorkBudget::per_open();
+    let proof = match crate::ranged::fetch_ranged_elf_with_proof_budget(
+        file,
+        |file, bytes, offset| file.read_at(bytes, offset),
+        &[],
+        &mut budget,
+    ) {
+        Ok(proof) => proof,
+        Err(reason) => return (Err(reason), budget.bytes_moved(), budget.steps_spent()),
+    };
+    let spend = (proof.hash_bytes, proof.hash_steps);
+    let names = crate::ranged::needed_libraries_in_ranged(&proof.ranged, proof.agree);
+    (names, spend.0, spend.1)
 }
 
-fn needed_libraries_from_bytes(data: &[u8]) -> Result<Vec<String>, String> {
-    let (object, _, _) = classified_validated_object(data)?;
+fn needed_libraries_from_bytes(data: &[u8]) -> (Result<Vec<String>, String>, u64, u64) {
+    let (object, _, _) = match classified_validated_object(data) {
+        Ok(validated) => validated,
+        Err(reason) => return (Err(reason), 0, 0),
+    };
     // The section walk first: structural bounds (entry floods,
     // over-long names, runaway totals) refuse with their specific
     // caps before any view comparison — hostile tables trip those
     // first.
-    let names = needed_libraries_in_object(&object)?;
+    let names = match needed_libraries_in_object(&object) {
+        Ok(names) => names,
+        Err(reason) => return (Err(reason), 0, 0),
+    };
     // The loader reads `PT_DYNAMIC`, never section headers: parse
     // that view (stopping at `DT_NULL`, strings bounded by
     // `DT_STRSZ`) and require exact agreement with the section
@@ -713,25 +837,45 @@ fn needed_libraries_from_bytes(data: &[u8]) -> Result<Vec<String>, String> {
     // names a decoy the loader never reads. Without a
     // `PT_DYNAMIC` segment the loader loads no dependencies, so
     // the answer is empty whatever the section table claims.
-    let Some(loader_names) = needed_libraries_loader_view(data, &object)? else {
-        return Ok(Vec::new());
+    let loader_names = match needed_libraries_loader_view(data, &object) {
+        Ok(names) => names,
+        Err(reason) => return (Err(reason), 0, 0),
+    };
+    let Some(loader_names) = loader_names else {
+        return (Ok(Vec::new()), 0, 0);
     };
     if loader_names != names {
-        return Err(
-            "the section and dynamic-segment views disagree; needed libraries are unproven"
-                .to_string(),
+        return (
+            Err(
+                "the section and dynamic-segment views disagree; needed libraries are unproven"
+                    .to_string(),
+            ),
+            0,
+            0,
         );
     }
     // Then the agreement gate (ruling A, Devin 5): the symbol/hash
     // views must also agree before names return. Static files agree
     // vacuously and return empty, exactly as before.
-    if !exports_proof_within_prefix(data, &mut HashWorkBudget::per_open()) {
-        return Err(
+    let mut hash_budget = HashWorkBudget::per_open();
+    if !exports_proof_within_prefix(data, &mut hash_budget) {
+        let reason = if hash_budget.exhausted() {
+            "the hash-work budget was exhausted; needed libraries are unproven".to_string()
+        } else {
             "the section and dynamic-segment views disagree; needed libraries are unproven"
-                .to_string(),
+                .to_string()
+        };
+        return (
+            Err(reason),
+            hash_budget.bytes_moved(),
+            hash_budget.steps_spent(),
         );
     }
-    Ok(loader_names)
+    (
+        Ok(loader_names),
+        hash_budget.bytes_moved(),
+        hash_budget.steps_spent(),
+    )
 }
 
 /// `DT_NEEDED` names from the loader's `PT_DYNAMIC` view over
@@ -759,14 +903,26 @@ fn needed_libraries_loader_view(
                         loads.push((vaddr, offset, filesz));
                     }
                     elf::PT_DYNAMIC if dynamic_range.is_none() => {
-                        dynamic_range = Some((offset, filesz));
+                        let vaddr: u64 = header.p_vaddr(endian).into();
+                        dynamic_range = Some((offset, vaddr, filesz));
                     }
                     _ => {}
                 }
             }
-            let Some((dyn_off, dyn_filesz)) = dynamic_range else {
+            let Some((dyn_off, dyn_vaddr, dyn_filesz)) = dynamic_range else {
                 return Ok(None);
             };
+            // The loader reads the array at `p_vaddr` through the
+            // loads, never at `p_offset`: a segment whose address
+            // does not land on its file range names a decoy array.
+            if !crate::elf_agreement::loader_dynamic_segment_agrees(
+                &loads, dyn_vaddr, dyn_off, dyn_filesz,
+            ) {
+                return Err(
+                    "the section and dynamic-segment views disagree; needed libraries are unproven"
+                        .to_string(),
+                );
+            }
             let invalid_table = "invalid ELF dynamic table".to_string();
             let (Ok(dyn_off), Ok(dyn_filesz)) =
                 (usize::try_from(dyn_off), usize::try_from(dyn_filesz))

@@ -244,12 +244,20 @@ fn ranged_fetch_reads_positioned_never_a_mapping() {
 #[test]
 fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     fn ranged(dynamic: Vec<u8>, dynstr: Vec<u8>) -> RangedElf {
+        // Parseable tags first (DT_SYMTAB/DT_STRTAB/DT_STRSZ): the
+        // loader-string range is bounded by DT_STRSZ, never the
+        // whole section span (the unparseable-tags refusal pin
+        // below covers the None arm).
+        let mut with_tags = entry(6, 0x1000);
+        with_tags.extend(entry(5, 0x2000));
+        with_tags.extend(entry(10, dynstr.len() as u64));
+        with_tags.extend(dynamic);
         RangedElf {
             class64: true,
             abi: ElfAbi::Lp64,
             loads: Vec::new(),
             sections: Vec::new(),
-            dynamic_bytes: dynamic,
+            dynamic_bytes: with_tags,
             has_dynamic_segment: true,
             dynamic_table: RangedTable::Complete,
             dynsym: Vec::new(),
@@ -293,6 +301,12 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     let error =
         needed_libraries_in_ranged(&ranged(dynamic.clone(), dynstr.clone()), false).unwrap_err();
     assert!(error.contains("disagree"), "decoys refuse: {error}");
+    // Unparseable tags refuse even under a caller-asserted
+    // agreement: no fallback widens strings to the section span.
+    let mut tagless = ranged(dynamic.clone(), dynstr.clone());
+    tagless.dynamic_bytes = [entry(1, 1), entry(0, 0)].concat();
+    let error = needed_libraries_in_ranged(&tagless, true).unwrap_err();
+    assert_eq!(error, "invalid DT_NEEDED string", "no unbounded fallback");
     // A truncated string table refuses with the span-cap family.
     let mut truncated = ranged(dynamic.clone(), dynstr.clone());
     truncated.dynstr_table = RangedTable::Truncated;
@@ -304,6 +318,7 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     // The contiguous caps and messages, byte for byte.
     let flood = (0..MAX_DT_NEEDED_ENTRIES + 1)
         .flat_map(|_| entry(1, 1))
+        .chain(entry(0, 0))
         .collect::<Vec<_>>();
     let error = needed_libraries_in_ranged(&ranged(flood, dynstr.clone()), true).unwrap_err();
     assert_eq!(
@@ -314,14 +329,21 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     let mut dynstr = b"\0".to_vec();
     dynstr.extend_from_slice(&long);
     dynstr.push(0);
-    let error = needed_libraries_in_ranged(&ranged(entry(1, 1), dynstr), true).unwrap_err();
+    let long_dynamic = [entry(1, 1), entry(0, 0)].concat();
+    let error = needed_libraries_in_ranged(&ranged(long_dynamic, dynstr), true).unwrap_err();
     assert_eq!(
         error,
         format!("DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes")
     );
     assert_eq!(
-        needed_libraries_in_ranged(&ranged(vec![0u8; 7], b"\0libdep.so\0".to_vec()), true)
-            .unwrap_err(),
+        needed_libraries_in_ranged(
+            &ranged(
+                [entry(0, 0), vec![0u8; 7]].concat(),
+                b"\0libdep.so\0".to_vec()
+            ),
+            true
+        )
+        .unwrap_err(),
         "invalid ELF dynamic table"
     );
 }

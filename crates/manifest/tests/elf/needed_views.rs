@@ -289,8 +289,10 @@ fn ranged_needed_ignores_entries_after_dt_null() {
     );
 }
 
-/// B1 (ranged): a `DT_NEEDED` offset past `DT_STRSZ` refuses on the
-/// scattered arm too.
+/// B1 (ranged): a `DT_STRSZ` short of the section string span
+/// refuses on the scattered arm too: agreement requires the
+/// loader string range to be exactly the section span, so no
+/// name can hide in slack past it.
 #[test]
 fn ranged_needed_past_strsz_refuses() {
     let d = tmp("elf-needed-ranged-strsz");
@@ -306,7 +308,64 @@ fn ranged_needed_past_strsz_refuses() {
     let file = std::fs::File::open(&path).unwrap();
     let error = needed_libraries(&file).unwrap_err();
     assert!(
-        error.contains("DT_NEEDED"),
-        "an offset past DT_STRSZ refuses by name: {error}"
+        error.contains("disagree"),
+        "a DT_STRSZ short of the section span refuses at agreement: {error}"
+    );
+}
+
+/// The loader reads `PT_DYNAMIC` at `p_vaddr` through the loads,
+/// never at `p_offset`: moving only `p_vaddr` (the file range
+/// still holds a valid array) refuses by name on both arms.
+#[test]
+fn contiguous_needed_wrong_dynamic_vaddr_refuses() {
+    let d = tmp("elf-needed-vaddr");
+    let path = write_needed_views(&d, "needed-vaddr.so", "libsection.so", false);
+    // PT_DYNAMIC program header (index 2 at 64 + 2*56): p_vaddr at +16.
+    patch_bytes(&path, &[(176 + 16, &(0x400_000u64 + 0x3000).to_le_bytes())]);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = needed_libraries(&file).unwrap_err();
+    assert!(
+        error.contains("disagree"),
+        "a p_vaddr that does not land on the file range refuses: {error}"
+    );
+}
+
+#[test]
+fn ranged_needed_wrong_dynamic_vaddr_refuses() {
+    let d = tmp("elf-needed-ranged-vaddr");
+    let path = write_needed_views(&d, "needed-ranged-vaddr.so", "libsection.so", false);
+    patch_bytes(&path, &[(176 + 16, &(0x400_000u64 + 0x3000).to_le_bytes())]);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(129 * 1024 * 1024).unwrap();
+    drop(file);
+    let file = std::fs::File::open(&path).unwrap();
+    let error = needed_libraries(&file).unwrap_err();
+    assert!(
+        error.contains("loader address"),
+        "the ranged fetch refuses a mismatched loader address: {error}"
+    );
+}
+
+/// B1 (contiguous): entries after `DT_NULL` are invisible to the
+/// loader and must not name libraries on the contiguous arm.
+#[test]
+fn contiguous_needed_ignores_entries_after_dt_null() {
+    let d = tmp("elf-needed-post-null-c");
+    let path = write_needed_views(&d, "needed-post-null-c.so", "libsection.so", false);
+    let mut tail = vec![0u8; 16];
+    tail[..8].copy_from_slice(&1i64.to_le_bytes());
+    tail[8..].copy_from_slice(&19u64.to_le_bytes());
+    patch_bytes(&path, &[(0x2000 + 112, &tail)]);
+    patch_bytes(&path, &[(176 + 32, &128u64.to_le_bytes())]);
+    patch_bytes(&path, &[(176 + 40, &128u64.to_le_bytes())]);
+    let file = std::fs::File::open(&path).unwrap();
+    assert_eq!(
+        needed_libraries(&file).unwrap(),
+        ["libsection.so"],
+        "only the pre-NULL entry names a library"
     );
 }

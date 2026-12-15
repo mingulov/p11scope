@@ -139,11 +139,13 @@ fn ranged_name(name_off: u32, strings: &[u8]) -> Result<&str, ()> {
     std::str::from_utf8(&strings[at..at + end]).map_err(|_| ())
 }
 
-/// `file_offset` over ranged loads: the first segment in program
+/// `file_offset` over ranged loads: the last segment in program
 /// order whose memory range contains the address with the delta
-/// inside its file range.
+/// inside its file range (the loader maps segments in order, so
+/// the last mapping wins an overlap — the same rule as
+/// [`crate::elf_agreement::translate_load_addr`]).
 fn ranged_file_offset(loads: &[RangedLoad], address: u64) -> Option<u64> {
-    loads.iter().find_map(|load| {
+    loads.iter().rev().find_map(|load| {
         let end = load.vaddr.checked_add(load.memsz)?;
         if !(load.vaddr..end).contains(&address) {
             return None;
@@ -512,9 +514,9 @@ pub(crate) fn needed_libraries_in_ranged(
     // Strings resolve against the loader's `DT_STRTAB`/`DT_STRSZ`
     // range, never the whole section strings: agreement already
     // established the range fits the section, so a name past it is
-    // outside the loader's table and refuses. (Agreement holds
-    // only over a parseable tag set, so the unbounded fallback is
-    // reachable only from a caller asserting agreement directly.)
+    // outside the loader's table and refuses. An unparseable tag
+    // set refuses here too — no caller-asserted agreement may
+    // widen the range to the section span.
     let loader_strings =
         match crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64) {
             Some(tags) => {
@@ -526,7 +528,7 @@ pub(crate) fn needed_libraries_in_ranged(
                 }
                 &ranged.dynstr[..strsz]
             }
-            None => &ranged.dynstr,
+            None => return Err("invalid DT_NEEDED string".to_string()),
         };
     let entry_size = if ranged.class64 { 16usize } else { 8usize };
     if !ranged.dynamic_bytes.len().is_multiple_of(entry_size) {

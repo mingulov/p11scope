@@ -17,6 +17,9 @@ pub enum ProofGapReason {
     ScatteredDoubt,
     /// An exports witness that faulted mid-walk.
     WitnessFault,
+    /// The per-open hash-work budget ran out mid-proof (a hostile
+    /// chain): the proof doubted on spend, never on disagreement.
+    HashBudgetExhausted,
     /// Anything else that refused examination: gate refusals, parse
     /// failures, I/O errors, torn reads.
     Refused,
@@ -50,9 +53,7 @@ pub fn proof_gap_reason(reason: &str) -> ProofGapReason {
 /// faulted mid-walk; a bare scattered verdict disagrees.
 fn classify_proof_text(inner: &str) -> ProofGapReason {
     if inner.contains("hash-work budget was exhausted") {
-        // The account-exhaustion doubt files with the scattered
-        // doubts on both arms, never as a refusal.
-        ProofGapReason::ScatteredDoubt
+        ProofGapReason::HashBudgetExhausted
     } else if inner.starts_with("exports witness is incomplete")
         || inner.starts_with("scattered proof only: the exports witness is incomplete")
     {

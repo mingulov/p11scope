@@ -431,6 +431,13 @@ pub struct BoundedInspection {
     /// The per-open hash-work account ran out mid-proof: the gap
     /// names the exhaustion instead of a borrowed disagreement.
     pub hash_exhausted: bool,
+    /// Hash-proof bytes moved (`bytes_moved` of the one per-open
+    /// account, cumulative across a prefix→scattered fallback):
+    /// the spend a looping caller debits to its pass budget.
+    pub hash_bytes: u64,
+    /// Hash-proof chain steps spent from that account, likewise
+    /// cumulative across the fallback.
+    pub hash_steps: u64,
     pub file_len: u64,
     /// The read reached past the retention although the pre-read
     /// length was within it: the file grew during the read, so the
@@ -684,6 +691,8 @@ pub fn inspect_file_with_reader_bounded(
                 resolved,
                 uncovered,
                 hash_exhausted: hash_budget.exhausted(),
+                hash_bytes: hash_budget.bytes_moved(),
+                hash_steps: hash_budget.steps_spent(),
                 file_len,
                 grew,
                 scattered: false,
@@ -818,6 +827,8 @@ pub(crate) fn inspect_scattered_with_reader_budget(
         resolved,
         uncovered,
         hash_exhausted,
+        hash_bytes: budget.bytes_moved(),
+        hash_steps: budget.steps_spent(),
         file_len,
         grew: false,
         scattered: true,
@@ -837,15 +848,23 @@ fn finish_with_scattered(
     prefix: BoundedInspection,
     budget: HashWorkBudget,
 ) -> BoundedInspection {
-    match inspect_scattered_with_reader_budget(file, reader, wanted, file_len, &mut budget.clone())
-    {
+    // The attempt spends from a clone of the resumed account: its
+    // tallies are already cumulative (prefix spend included), so a
+    // standing prefix reports the whole open's spend, never a
+    // discarded attempt.
+    let mut attempt = budget.clone();
+    match inspect_scattered_with_reader_budget(file, reader, wanted, file_len, &mut attempt) {
         Ok(scattered) if scattered.exports_authoritative => scattered,
         Ok(scattered) => BoundedInspection {
             scattered_attempt: scattered.partial_reason(),
+            hash_bytes: attempt.bytes_moved(),
+            hash_steps: attempt.steps_spent(),
             ..prefix
         },
         Err(reason) => BoundedInspection {
             scattered_attempt: Some(reason),
+            hash_bytes: attempt.bytes_moved(),
+            hash_steps: attempt.steps_spent(),
             ..prefix
         },
     }

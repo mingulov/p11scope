@@ -140,13 +140,32 @@ fn load_contains(loads: &[(u64, u64, u64)], addr: u64, len: u64) -> bool {
 
 /// A loader virtual address to its file offset through the `PT_LOAD`
 /// `(vaddr, file_off, filesz)` triples: inside a segment's file
-/// range, else the address names no proven byte.
+/// range, else the address names no proven byte. The loader maps
+/// segments in program order over one reservation, so where
+/// ranges overlap the last segment's bytes are the ones resident:
+/// the last containing segment wins, matching the mapping.
 pub(crate) fn translate_load_addr(loads: &[(u64, u64, u64)], addr: u64) -> Option<u64> {
-    loads.iter().find_map(|(vaddr, off, filesz)| {
+    loads.iter().rev().find_map(|(vaddr, off, filesz)| {
         addr.checked_sub(*vaddr)
             .filter(|relative| *relative < *filesz)
             .and_then(|relative| off.checked_add(relative))
     })
+}
+
+/// The one loader-view check for a `PT_DYNAMIC` segment: the
+/// loader reads the dynamic array at `p_vaddr` mapped through the
+/// `PT_LOAD`s, never at `p_offset` directly. The segment's address
+/// must land exactly on its file range and the whole
+/// `[p_vaddr, p_vaddr + p_filesz)` extent must lie inside one
+/// load's file-backed memory — otherwise the bytes at `p_offset`
+/// are not the array the loader reads.
+pub(crate) fn loader_dynamic_segment_agrees(
+    loads: &[(u64, u64, u64)],
+    vaddr: u64,
+    offset: u64,
+    filesz: u64,
+) -> bool {
+    translate_load_addr(loads, vaddr) == Some(offset) && load_contains(loads, vaddr, filesz)
 }
 
 /// Whether the section view agrees with the loader view on the
@@ -198,7 +217,10 @@ pub(crate) fn dynamic_symbol_views_agree(
     let Some(section_strtab_end) = strtab_span.0.checked_add(strtab_span.1) else {
         return false;
     };
-    if strtab_end > section_strtab_end {
+    // The loader's string range is exactly the section span: a
+    // smaller `DT_STRSZ` leaves slack the walks could read names
+    // from outside loader memory, a larger one reads past it.
+    if strtab_end != section_strtab_end {
         return false;
     }
     if syment.is_some_and(|syment| syment != stride) {
@@ -336,7 +358,7 @@ pub(crate) fn found_names_resolve(
     let Some(section_strtab_end) = strtab_span.0.checked_add(strtab_span.1) else {
         return false;
     };
-    if strtab_end > section_strtab_end {
+    if strtab_end != section_strtab_end {
         return false;
     }
     if tags.syment.is_some_and(|syment| syment != stride) {
@@ -506,6 +528,7 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     };
     let mut loads = Vec::new();
     let mut dynamic_range = None;
+    let mut dynamic_vaddr = None;
     let mut has_dynamic_segment = false;
     for index in 0..phnum {
         let at = phoff as usize + index * phdr;
@@ -524,14 +547,29 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
         } else if tag == elf::PT_DYNAMIC {
             has_dynamic_segment = true;
             if dynamic_range.is_none() {
-                let (Some(offset), Some(filesz)) =
-                    (phdr_field(at, o_p_offset), phdr_field(at, o_p_filesz))
-                else {
+                let (Some(offset), Some(vaddr), Some(filesz)) = (
+                    phdr_field(at, o_p_offset),
+                    phdr_field(at, o_p_vaddr),
+                    phdr_field(at, o_p_filesz),
+                ) else {
                     return None;
                 };
                 dynamic_range = Some((offset, filesz));
+                dynamic_vaddr = Some(vaddr);
             }
         }
+    }
+    // The loader reads the dynamic array at `p_vaddr`, mapped
+    // through the loads — never at `p_offset` directly. A segment
+    // whose address does not land exactly on its file range inside
+    // one load names a different array than the bytes sliced here:
+    // doubt as a sectionless dynamic file (miss unproven).
+    if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
+        && !loader_dynamic_segment_agrees(&loads, vaddr, offset, filesz)
+    {
+        return Some(PrefixSymbolShape::NoSectionView {
+            has_dynamic_segment: true,
+        });
     }
     // No section table: a dynamic segment may carry exports the
     // section-driven walk never sees, so the miss is unproven. A

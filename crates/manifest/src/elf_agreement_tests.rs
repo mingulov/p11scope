@@ -739,6 +739,97 @@ fn string_sizes_past_the_section_span_doubt() {
 }
 
 #[test]
+fn string_size_short_of_the_section_span_doubts() {
+    // The mirror hole: DT_STRSZ (8) is short of the section string
+    // span (108) and the wanted name sits in the slack past
+    // DT_STRSZ, where the loader reads zeros. Both proofs doubt;
+    // the equal-size control agrees and resolves.
+    let loads = [(0x400_000u64, 0u64, 0x10_000u64)];
+    let spans = SymbolViewSpans {
+        dynsym: (0x1000, 48),
+        strtab: (0x2000, 108),
+        hash: None,
+        gnu_hash: Some((0x4000, 32)),
+    };
+    let dynamic = |strsz: u64| {
+        dyn64(&[
+            (elf::DT_SYMTAB, 0x401_000),
+            (elf::DT_STRTAB, 0x402_000),
+            (elf::DT_STRSZ, strsz),
+            (elf::DT_SYMENT, 24),
+            (elf::DT_GNU_HASH, 0x404_000),
+            (0, 0),
+        ])
+    };
+    let mut dynstr = vec![0u8; 108];
+    dynstr[50..56].copy_from_slice(b"wanted");
+    let mut entry = vec![0u8; 24];
+    entry[0..4].copy_from_slice(&50u32.to_le_bytes());
+    entry[4] = 0x12;
+    entry[6..8].copy_from_slice(&1u16.to_le_bytes());
+    entry[8..16].copy_from_slice(&0x1000u64.to_le_bytes());
+    let mut dynsym = vec![0u8; 24];
+    dynsym.extend_from_slice(&entry);
+    let hash = gnu_hash(b"wanted");
+    let mut gnu = vec![0u8; 16];
+    gnu[0..4].copy_from_slice(&1u32.to_le_bytes());
+    gnu[4..8].copy_from_slice(&1u32.to_le_bytes());
+    gnu[8..12].copy_from_slice(&1u32.to_le_bytes());
+    gnu[12..16].copy_from_slice(&5u32.to_le_bytes());
+    let bloom = (1u64 << (u64::from(hash) & 63)) | (1u64 << (u64::from(hash >> 5) & 63));
+    gnu.extend_from_slice(&bloom.to_le_bytes());
+    gnu.extend_from_slice(&1u32.to_le_bytes());
+    gnu.extend_from_slice(&((hash & !1) | 1).to_le_bytes());
+    let read_at = |off: u64, len: usize| {
+        let base = off.checked_sub(0x4000)?;
+        gnu.get(base as usize..base as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    let slack = dynamic(8);
+    assert!(!dynamic_symbol_views_agree(
+        &loads,
+        spans,
+        &slack,
+        true,
+        &read_at,
+        &mut HashWorkBudget::per_open()
+    ));
+    let views = SymbolViews {
+        loads: &loads,
+        spans,
+        dynamic: slack.as_slice(),
+        class64: true,
+        dynsym: dynsym.as_slice(),
+        dynstr: dynstr.as_slice(),
+    };
+    assert!(!found_names_resolve(
+        &views,
+        &read_at,
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
+    ));
+    let fitting = dynamic(108);
+    assert!(dynamic_symbol_views_agree(
+        &loads,
+        spans,
+        &fitting,
+        true,
+        &read_at,
+        &mut HashWorkBudget::per_open()
+    ));
+    let views = SymbolViews {
+        dynamic: fitting.as_slice(),
+        ..views
+    };
+    assert!(found_names_resolve(
+        &views,
+        &read_at,
+        &["wanted"],
+        &mut HashWorkBudget::per_open()
+    ));
+}
+
+#[test]
 fn agreement_requires_the_dynsym_count_to_match_the_table() {
     // Fix4 ruling A: the section count must AGREE with the chosen
     // table's count, not merely cover it. SysV count 3 over a

@@ -687,6 +687,16 @@ fn budget_exhaustion_is_a_named_gap_scattered() {
         reason.contains("hash-work budget was exhausted"),
         "the gap names the exhausted account: {reason}"
     );
+    assert_eq!(
+        bounded.gap_reason(),
+        Some(ProofGapReason::HashBudgetExhausted),
+        "the scattered ladder files its own typed gap"
+    );
+    assert!(
+        bounded.hash_steps <= (1 << 20),
+        "the scattered spend shares the one cap: {}",
+        bounded.hash_steps
+    );
 }
 
 fn dir_join(dir: &Path, name: &str) -> PathBuf {
@@ -713,4 +723,157 @@ fn metered_rawscan_charges_hash_work_on_refusal() {
         hash_bytes > 1024 * 1024,
         "the refused proof's chunk reads are returned: {hash_bytes}"
     );
+    // One shared per-open account: the declined ranged attempt and
+    // the contiguous fallback together spend at most one allowance.
+    assert!(
+        hash_steps <= (1 << 20),
+        "ranged attempt plus fallback share one cap: {hash_steps}"
+    );
+    let _error = result.unwrap_err();
+}
+
+/// A real linked provider whose GNU chain is headed into a zero
+/// run past the step cap (sparse tail): the contiguous bounded
+/// parse accepts it (unlike the synth zero-chain object), so the
+/// whole-bytes ladder is reachable.
+fn write_gnu_hostile_cc(dir: &Path) -> PathBuf {
+    let provider = cc_so_with(dir, "hostile", provider_source(), &["-Wl,--hash-style=gnu"]);
+    let mut bytes = std::fs::read(&provider).unwrap();
+    let (entry, gnu_off, gnu_size, _) =
+        section_entry(&bytes, section_index(&bytes, elf::SHT_GNU_HASH).unwrap());
+    let gnu_off = gnu_off as usize;
+    let gnu_size = gnu_size as usize;
+    let symoffset = le_u32(&bytes, gnu_off + 4);
+    let bloom_words = le_u32(&bytes, gnu_off + 8) as usize;
+    let nbuckets = le_u32(&bytes, gnu_off) as usize;
+    let buckets = gnu_off + 16 + bloom_words * 8;
+    let chain = buckets + nbuckets * 4;
+    assert!(symoffset >= 1, "the provider heads a real chain");
+    // Relocate the table past EOF under the last load: extending
+    // the section in place would read the following sections'
+    // bytes as chain words and terminate the walk early.
+    let ext = 4 * 1024 * 1024usize;
+    let new_off = (bytes.len() + 0xfff) & !0xfff;
+    bytes.resize(new_off + gnu_size + ext, 0);
+    bytes.copy_within(gnu_off..gnu_off + gnu_size, new_off);
+    let new_buckets = new_off + 16 + bloom_words * 8;
+    let new_chain = new_buckets + nbuckets * 4;
+    bytes[new_buckets..new_buckets + 4].copy_from_slice(&symoffset.to_le_bytes());
+    bytes[new_chain..new_off + gnu_size].fill(0);
+    let (phoff, phnum) = (le_u64(&bytes, 0x20) as usize, le_u16(&bytes, 0x38) as usize);
+    let mut last_load = None;
+    for i in 0..phnum {
+        let at = phoff + i * 56;
+        if le_u32(&bytes, at) == 1 {
+            let vaddr = le_u64(&bytes, at + 16);
+            if last_load.is_none_or(|(_, v)| vaddr > v) {
+                last_load = Some((at, vaddr));
+            }
+        }
+    }
+    let (load_at, load_vaddr) = last_load.expect("a load segment");
+    let (load_off, load_filesz, load_memsz) = (
+        le_u64(&bytes, load_at + 8),
+        le_u64(&bytes, load_at + 32),
+        le_u64(&bytes, load_at + 40),
+    );
+    let new_vaddr = load_vaddr + (new_off as u64 - load_off);
+    let grown = (new_off as u64 - load_off) + gnu_size as u64 + ext as u64;
+    bytes[load_at + 32..load_at + 40].copy_from_slice(&grown.to_le_bytes());
+    bytes[load_at + 40..load_at + 48]
+        .copy_from_slice(&(load_memsz + (grown - load_filesz)).to_le_bytes());
+    bytes[entry + 16..entry + 24].copy_from_slice(&new_vaddr.to_le_bytes());
+    bytes[entry + 24..entry + 32].copy_from_slice(&(new_off as u64).to_le_bytes());
+    bytes[entry + 32..entry + 40].copy_from_slice(&(gnu_size as u64 + ext as u64).to_le_bytes());
+    // DT_GNU_HASH (tag 0x6ffffef5) now names the relocated table.
+    let (_, dyn_off, dyn_size, _) =
+        section_entry(&bytes, section_index(&bytes, elf::SHT_DYNAMIC).unwrap());
+    for at in (dyn_off as usize..dyn_off as usize + dyn_size as usize).step_by(16) {
+        if le_u32(&bytes, at) == 0x6fff_fef5 {
+            bytes[at + 8..at + 16].copy_from_slice(&new_vaddr.to_le_bytes());
+        }
+        if le_u32(&bytes, at) == 0 {
+            break;
+        }
+    }
+    let path = dir.join("hostile-cc.so");
+    std::fs::write(&path, &bytes).unwrap();
+    path
+}
+
+/// DS F4/F3: exhaustion is named (never borrowed disagreement text)
+/// and the spend is metered in on every arm — contiguous bounded
+/// ladder, typed gap reason, export facts, and the needed gate.
+#[test]
+fn exhaustion_named_and_metered_on_every_arm() {
+    let d = tmp("elf-budget-arms");
+    let path = write_gnu_hostile_cc(&d);
+    let file = std::fs::File::open(&path).unwrap();
+    let bounded =
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    assert!(!bounded.exports_authoritative);
+    let reason = bounded.partial_reason().unwrap();
+    assert!(
+        reason.contains("hash-work budget was exhausted"),
+        "the contiguous ladder names exhaustion: {reason} (exhausted={}, steps={}, agree={})",
+        bounded.hash_exhausted,
+        bounded.hash_steps,
+        bounded.agree
+    );
+    // The raw-scan metered arm on the same parseable fixture names
+    // exhaustion and shares the one cap across its fallback.
+    let (raw, _raw_bytes, raw_steps) =
+        read_raw_scan_facts_bounded_metered(&file, &["C_GetFunctionList"], u64::MAX);
+    let raw_error = raw.unwrap_err();
+    assert!(
+        raw_error.contains("hash-work budget was exhausted"),
+        "the raw-scan refusal names exhaustion: {raw_error}"
+    );
+    assert!(
+        raw_steps >= 1_000_000 && raw_steps <= (1 << 20),
+        "raw-scan spend shares the one cap: {raw_steps}"
+    );
+    assert_eq!(
+        bounded.gap_reason(),
+        Some(ProofGapReason::HashBudgetExhausted),
+        "exhaustion files under its own typed gap"
+    );
+    assert!(
+        bounded.hash_steps >= 1_000_000 && bounded.hash_steps <= (1 << 20),
+        "the contiguous spend is metered within one cap: {}",
+        bounded.hash_steps
+    );
+    let (result, _bytes, steps) = read_export_facts_metered(&file, &["C_GetFunctionList"]);
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("hash-work budget was exhausted"),
+        "export facts name exhaustion: {error}"
+    );
+    assert!(steps >= 1_000_000, "export-facts spend is metered: {steps}");
+    let (result, _bytes, steps) = needed_libraries_metered(&file);
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("hash-work budget was exhausted"),
+        "the needed gate names exhaustion: {error}"
+    );
+    assert!(steps >= 1_000_000, "needed-gate spend is metered: {steps}");
+    // The scattered export-facts arm (past-retention sparse copy)
+    // names exhaustion too, with its spend returned.
+    let sparse = d.join("zero-chain-sparse.so");
+    std::fs::copy(&path, &sparse).unwrap();
+    let sparse_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&sparse)
+        .unwrap();
+    sparse_file.set_len(129 * 1024 * 1024).unwrap();
+    drop(sparse_file);
+    let sparse_file = std::fs::File::open(&sparse).unwrap();
+    let (result, _bytes, steps) = read_export_facts_metered(&sparse_file, &["C_GetFunctionList"]);
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("hash-work budget was exhausted"),
+        "scattered export facts name exhaustion: {error}"
+    );
+    assert!(steps >= 1_000_000, "scattered spend is metered: {steps}");
 }

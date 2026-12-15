@@ -421,6 +421,7 @@ fn fetch_ranged_elf_inner(
     let file_len = pin.check(file)?;
     let mut loads = Vec::new();
     let mut dynamic_range = None;
+    let mut dynamic_vaddr = None;
     let mut interp_ranges = Vec::new();
     for index in 0..phnum {
         let at = (index as usize).saturating_mul(phdr_size as usize);
@@ -438,6 +439,7 @@ fn fetch_ranged_elf_inner(
                 return Err("program entry extends past end of file".into());
             };
             dynamic_range = Some((load.offset, load.filesz));
+            dynamic_vaddr = Some(load.vaddr);
         } else if tag == elf::PT_INTERP {
             let Some(load) = parse_load(entry, class64, w_size) else {
                 return Err("program entry extends past end of file".into());
@@ -463,6 +465,23 @@ fn fetch_ranged_elf_inner(
         }
         if load.flags & elf::PF_X != 0 {
             executable_ranges.push((load.offset, end));
+        }
+    }
+    // The loader reads the dynamic array at `p_vaddr` through the
+    // loads, never at `p_offset`: a segment whose address does not
+    // land exactly on its file range inside one load names a
+    // different array than the fetched bytes. Refuse the fetch so
+    // no ranged consumer can certify the decoy view.
+    if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr) {
+        let triples: Vec<(u64, u64, u64)> = loads
+            .iter()
+            .map(|load| (load.vaddr, load.offset, load.filesz))
+            .collect();
+        if !crate::elf_agreement::loader_dynamic_segment_agrees(&triples, vaddr, offset, filesz) {
+            return Err(
+                "the dynamic segment's loader address disagrees with its file range; scattered proof unproven"
+                    .to_string(),
+            );
         }
     }
 

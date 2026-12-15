@@ -5,7 +5,8 @@
 //! tables must prove the providers they describe.
 use object::elf;
 use p11scope_manifest::elf::{
-    read_export_facts, read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_metered,
+    needed_libraries_metered, read_export_facts, read_export_facts_metered,
+    read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_metered,
 };
 use p11scope_manifest::identity::{
     ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,

@@ -27,8 +27,8 @@ pub(crate) use crate::elf_exports::{
     ExportWalk, exports_matching_in_object, function_starts_in_object,
 };
 pub use crate::elf_exports::{
-    exports_matching, exports_matching_bounded, needed_libraries, read_export_facts,
-    read_export_facts_bounded,
+    exports_matching, exports_matching_bounded, needed_libraries, needed_libraries_metered,
+    read_export_facts, read_export_facts_bounded, read_export_facts_metered,
 };
 pub(crate) use crate::elf_rawscan::raw_scan_facts_from_bytes_with_names;
 pub use crate::elf_rawscan::{

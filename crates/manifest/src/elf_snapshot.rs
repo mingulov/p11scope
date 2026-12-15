@@ -500,4 +500,23 @@ impl ElfSnapshot {
     pub fn raw_scan_facts(&self, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
         raw_scan_facts_from_bytes(&self.data, wanted)
     }
+
+    /// [`Self::raw_scan_facts`] with the proof spend on every arm:
+    /// `(result, hash bytes, hash steps)` from the snapshot's shared
+    /// per-open account (the same clone discipline as
+    /// `exports_matching_bounded`'s resolution), so a refusal arm's
+    /// chain walk is charged by the caller instead of dropped.
+    pub fn raw_scan_facts_metered(
+        &self,
+        wanted: &[&str],
+    ) -> (Result<RawScanElfFacts, String>, u64, u64) {
+        let mut budget = self.hash_budget.clone();
+        let result = crate::elf_rawscan::raw_scan_facts_from_bytes_with_names_budget(
+            &self.data,
+            wanted,
+            None,
+            &mut budget,
+        );
+        (result, budget.bytes_moved(), budget.steps_spent())
+    }
 }

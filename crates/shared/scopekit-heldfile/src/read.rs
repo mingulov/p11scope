@@ -7,6 +7,12 @@
 //! streaming the same chunks into SHA-256, so the digest and the bytes
 //! share one read and no second pass touches the file.
 //!
+//! The contract is the bounded-read contract: no length comes from
+//! `fstat`; the loop reads to end-of-file (a zero read) under
+//! [`MAX_RETAINED_OBJECT_BYTES`], clamps a reader that reports more
+//! than it was offered, and retries interrupted reads at most
+//! [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive times.
+//!
 //! Never a mapping: files the caller already watches must not be mapped
 //! (a mapping can disturb their state), and a truncation landing mid-read
 //! must surface a catchable error, never `SIGBUS`. Callers keep their
@@ -16,10 +22,22 @@
 use sha2::{Digest as _, Sha256};
 use std::fmt::{Display, Formatter};
 
-/// The streaming bound: one reader call never asks for more than 1 MiB,
-/// and the accumulation buffer is pre-sized to at most 1 MiB however long
-/// the file is. Same value as the in-tree literal, now named.
+/// The streaming bound: one reader call never asks for more than 1 MiB.
+/// Same value as the in-tree literal, now named.
 pub const READ_CHUNK_BYTES: usize = 1024 * 1024;
+
+/// Backstop on the whole-object retention: 1 GiB, the same value as
+/// the in-tree `MAX_RETAINED_OBJECT_BYTES`. The loop refuses past
+/// `cap + 1` retained bytes, so a reader that never reports
+/// end-of-file — or a file growing mid-read — fails the read instead
+/// of growing a `Vec` without bound.
+pub const MAX_RETAINED_OBJECT_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Bound on consecutive interrupted reads without progress: 100,
+/// the same value as the in-tree `MAX_CONSECUTIVE_INTERRUPTED_READS`.
+/// The count resets on every successful read; past the bound the
+/// read fails instead of spinning.
+pub const MAX_CONSECUTIVE_INTERRUPTED_READS: u32 = 100;
 
 /// Where a [`read_object_bytes`]/[`read_object_bytes_with`] refusal
 /// happened. No production caller decides on these reasons as text; the
@@ -31,14 +49,10 @@ pub enum ReadKind {
     /// The held descriptor is not a regular file. A type refusal, like the
     /// open-time one.
     NotRegular,
-    /// The file length does not fit `usize`.
-    LengthOverflow,
-    /// The caller's reader reported an I/O failure.
+    /// The caller's reader reported an I/O failure, interrupted reads
+    /// past [`MAX_CONSECUTIVE_INTERRUPTED_READS`], or read past
+    /// [`MAX_RETAINED_OBJECT_BYTES`] without end-of-file.
     Read,
-    /// The reader returned zero bytes before the `fstat` length was
-    /// covered (a truncation racing the read). Carries no errno: a short
-    /// read is evidence of a changed file, not of exhaustion.
-    ShortRead,
 }
 
 /// A typed [`read_object_bytes`]/[`read_object_bytes_with`] refusal: the
@@ -78,16 +92,20 @@ impl ReadError {
     pub(crate) fn metadata(error: std::io::Error) -> Self {
         read_error(ReadKind::Metadata, format!("metadata failed: {error}"))
     }
+}
 
-    /// The length-overflow refusal. Unreachable on 64-bit (a `u64` file
-    /// length always fits `usize`); the named constructor keeps the
-    /// shape killed where the path cannot run.
-    pub(crate) fn length_overflow() -> Self {
-        read_error(
-            ReadKind::LengthOverflow,
-            "object length does not fit usize".into(),
-        )
-    }
+/// Whether `offset` is at end-of-file: one positioned byte read
+/// outside any allowance. A bounding reader whose allowance is
+/// exhausted uses this to tell a clean end from a shortfall: the
+/// whole-read loop terminates on a zero read, so an exactly-spent
+/// allowance must still return `Ok(0)` at EOF instead of refusing
+/// the terminating probe. I/O errors propagate. Mirrors the in-tree
+/// `eof_at`.
+pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
+    use std::os::unix::fs::FileExt as _;
+
+    let mut probe = [0u8; 1];
+    file.read_at(&mut probe, offset).map(|read| read == 0)
 }
 
 /// Reads the whole held object through positional reads, returning the
@@ -106,41 +124,86 @@ pub fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, crate::HeldErr
 /// in-tree shape exactly (`FnMut(&File, &mut [u8], u64) ->
 /// io::Result<usize>`): every existing charging adapter moves unchanged.
 ///
-/// Contract, ported clause by clause: the `fstat` length bounds the read;
-/// chunks are at most [`READ_CHUNK_BYTES`]; reads cover `0..len`
-/// contiguously; a zero read before `len` is covered refuses with
-/// `ShortRead` (`short read: {done} of {len} bytes`) without retrying; a
-/// reader failure refuses with `Read` (`read failed: …`); partial chunks
-/// are kept and the loop continues. Non-regular descriptors refuse with
-/// `NotRegular` before any read.
+/// Contract, ported clause by clause from the bounded in-tree core:
+/// chunks are at most [`READ_CHUNK_BYTES`]; the loop ends at
+/// end-of-file (a zero read), at a reader stop, or past
+/// [`MAX_RETAINED_OBJECT_BYTES`] retained — no length comes from
+/// `fstat`, whose only role is the regular-file check; a reader
+/// failure refuses with `Read` (`read failed: …`); interrupted reads
+/// retry up to [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive
+/// interrupts, then refuse the same way; short nonzero reads continue
+/// at the new offset; a reader reporting more than it was offered is
+/// clamped to what it was offered, never a panic. Non-regular
+/// descriptors refuse with `NotRegular` before any read.
 ///
-/// # Panics
-///
-/// If `reader` reports more bytes than offered (`read > bytes.len()`),
-/// which [`Read::read`](std::io::Read::read) never does: the core indexes
-/// the offered range directly, exactly as the in-tree core, so an
-/// over-returning reader panics instead of hashing phantom bytes.
-/// Callers must honor the `Read` contract (`read <= bytes.len()`). (A
-/// clamp here would diverge from the in-tree behavior; if upstream ever
-/// clamps to a typed refusal, this port follows with a delta row.)
+/// [`read_object_bytes_with_digest`] is the same read under the
+/// in-tree digesting name; this entry point keeps the crate's
+/// historical name and digesting signature.
 pub fn read_object_bytes_with(
     file: &std::fs::File,
-    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<(Vec<u8>, [u8; 32]), crate::HeldError> {
+    let (data, digest) = read_object_bytes_with_inner(file, reader, true, retained_cap_len())?;
+    Ok((
+        data,
+        digest.expect("the digesting read always fills the digest"),
+    ))
+}
+
+/// The digesting whole-object read under the in-tree name: same
+/// contract as [`read_object_bytes_with`], plus the SHA-256 over the
+/// retained bytes for the caller's file identity.
+pub fn read_object_bytes_with_digest(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<(Vec<u8>, [u8; 32]), crate::HeldError> {
+    read_object_bytes_with(file, reader)
+}
+
+fn retained_cap_len() -> usize {
+    usize::try_from(MAX_RETAINED_OBJECT_BYTES).unwrap_or(usize::MAX)
+}
+
+fn read_object_bytes_with_inner(
+    file: &std::fs::File,
+    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    want_digest: bool,
+    cap_len: usize,
+) -> Result<(Vec<u8>, Option<[u8; 32]>), crate::HeldError> {
     let metadata = file.metadata().map_err(ReadError::metadata)?;
     if !metadata.file_type().is_file() {
         return Err(read_error(ReadKind::NotRegular, "not a regular file".into()).into());
     }
-    let len = metadata.len();
-    let len: usize = len.try_into().map_err(|_| ReadError::length_overflow())?;
-    let mut digest = Sha256::new();
-    let mut data = Vec::with_capacity(len.min(READ_CHUNK_BYTES));
-    while data.len() < len {
+    let mut digest = want_digest.then(Sha256::new);
+    let mut data = Vec::new();
+    let mut interrupted = 0u32;
+    loop {
         let done = data.len();
-        let want = (len - done).min(READ_CHUNK_BYTES);
+        if done > cap_len {
+            return Err(read_error(
+                ReadKind::Read,
+                format!(
+                    "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
+                     the reader never reported end-of-file or the file grew mid-read"
+                ),
+            )
+            .into());
+        }
+        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(READ_CHUNK_BYTES);
         data.resize(done + want, 0);
         let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => read,
+            Ok(read) => {
+                interrupted = 0;
+                read.min(want)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                data.truncate(done);
+                interrupted += 1;
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return Err(read_error(ReadKind::Read, format!("read failed: {error}")).into());
+                }
+                continue;
+            }
             Err(error) => {
                 data.truncate(done);
                 return Err(read_error(ReadKind::Read, format!("read failed: {error}")).into());
@@ -148,16 +211,14 @@ pub fn read_object_bytes_with(
         };
         if read == 0 {
             data.truncate(done);
-            return Err(read_error(
-                ReadKind::ShortRead,
-                format!("short read: {done} of {len} bytes"),
-            )
-            .into());
+            break;
         }
         data.truncate(done + read);
-        digest.update(&data[done..done + read]);
+        if let Some(running) = digest.as_mut() {
+            running.update(&data[done..done + read]);
+        }
     }
-    Ok((data, digest.finalize().into()))
+    Ok((data, digest.map(|running| running.finalize().into())))
 }
 
 fn read_error(kind: ReadKind, reason: String) -> ReadError {
@@ -189,14 +250,21 @@ mod tests {
         crate::open_regular(&path).unwrap()
     }
 
+    fn interrupted_error() -> std::io::Error {
+        std::io::Error::from_raw_os_error(libc::EINTR)
+    }
+
     #[test]
     fn whole_file_read_returns_bytes_and_their_digest() {
-        use sha2::Digest as _;
-
         let bytes: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
         let file = fixture("roundtrip", &bytes);
         let (data, digest) =
             read_object_bytes_with(&file, |file, bytes, offset| file.read_at(bytes, offset))
+                .unwrap();
+        assert_eq!(data, bytes);
+        assert_eq!(digest, <[u8; 32]>::from(sha2::Sha256::digest(&bytes)));
+        let (data, digest) =
+            read_object_bytes_with_digest(&file, |file, bytes, offset| file.read_at(bytes, offset))
                 .unwrap();
         assert_eq!(data, bytes);
         assert_eq!(digest, <[u8; 32]>::from(sha2::Sha256::digest(&bytes)));
@@ -205,8 +273,6 @@ mod tests {
 
     #[test]
     fn empty_file_reads_empty_with_empty_digest() {
-        use sha2::Digest as _;
-
         let file = fixture("empty", b"");
         let (data, digest) =
             read_object_bytes_with(&file, |file, bytes, offset| file.read_at(bytes, offset))
@@ -216,10 +282,13 @@ mod tests {
     }
 
     #[test]
-    fn chunk_bound_is_one_mebibyte_absolute() {
-        // The bound is an absolute ported value, not just self-consistent:
-        // bumping the constant must fail here, not pass everywhere.
+    fn chunk_and_retention_and_interrupt_bounds_are_absolute() {
+        // The bounds are absolute ported values, not just
+        // self-consistent: bumping a constant must fail here, not
+        // pass everywhere.
         assert_eq!(READ_CHUNK_BYTES, 1024 * 1024);
+        assert_eq!(MAX_RETAINED_OBJECT_BYTES, 1024 * 1024 * 1024);
+        assert_eq!(MAX_CONSECUTIVE_INTERRUPTED_READS, 100);
     }
 
     #[test]
@@ -261,34 +330,28 @@ mod tests {
     }
 
     #[test]
-    fn early_zero_read_refuses_short_without_retry() {
-        let bytes = vec![0x11u8; 4096];
-        let file = fixture("short", &bytes);
+    fn an_early_zero_read_ends_the_read_as_an_empty_file() {
+        // No length comes from stat: a zero read is end-of-file by
+        // contract, so the read ends there (one call, no retry) with
+        // the empty bytes the reader reported.
+        let file = fixture("short", &[0x11u8; 4096]);
         let calls = Cell::new(0);
-        let result = read_object_bytes_with(&file, |_, bytes, _| {
+        let (data, digest) = read_object_bytes_with(&file, |_, bytes, _| {
             let call = calls.get();
             calls.set(call + 1);
             if call == 0 { Ok(0) } else { Ok(bytes.len()) }
-        });
-        assert_eq!(calls.get(), 1, "the short-read guard stops before a retry");
-        let error = result.unwrap_err();
-        assert!(matches!(
-            error,
-            crate::HeldError::Read(ReadError {
-                kind: ReadKind::ShortRead,
-                ..
-            })
-        ));
-        assert_eq!(error.reason(), "short read: 0 of 4096 bytes");
-        assert_eq!(error.errno(), None);
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 1, "end-of-file stops before a retry");
+        assert!(data.is_empty());
+        assert_eq!(digest, <[u8; 32]>::from(sha2::Sha256::digest([])));
     }
 
     #[test]
-    fn mid_file_zero_read_names_the_covered_prefix() {
-        let bytes = vec![0x22u8; 4096];
-        let file = fixture("short-mid", &bytes);
+    fn a_mid_file_zero_read_ends_with_the_covered_prefix() {
+        let file = fixture("short-mid", &[0x22u8; 4096]);
         let calls = Cell::new(0);
-        let error = read_object_bytes_with(&file, |file, bytes, offset| {
+        let (data, digest) = read_object_bytes_with(&file, |file, bytes, offset| {
             let call = calls.get();
             calls.set(call + 1);
             if call == 0 {
@@ -297,16 +360,37 @@ mod tests {
                 Ok(0)
             }
         })
-        .unwrap_err();
-        assert_eq!(error.reason(), "short read: 100 of 4096 bytes");
+        .unwrap();
+        assert_eq!(data, vec![0x22u8; 100]);
+        assert_eq!(
+            digest,
+            <[u8; 32]>::from(sha2::Sha256::digest(vec![0x22u8; 100]))
+        );
     }
 
     #[test]
-    #[should_panic(expected = "out of range for slice")]
-    fn reader_overreturn_panics_like_in_tree() {
-        let bytes = vec![0x11u8; 100];
-        let file = fixture("overreturn", &bytes);
-        let _ = read_object_bytes_with(&file, |_, bytes, _| Ok(bytes.len() + 1));
+    fn reader_overreturn_clamps_to_what_it_was_offered() {
+        // A reader reporting past its offer clamps to the offered
+        // chunk instead of panicking the slice: the first call
+        // reports one past the 1 MiB offer, the second reports
+        // end-of-file, and the retained bytes are exactly the
+        // offered chunk.
+        let file = fixture("overreturn", &[0x11u8; 100]);
+        let calls = Cell::new(0);
+        let (data, digest) = read_object_bytes_with(&file, |_, bytes, _| {
+            let call = calls.get();
+            calls.set(call + 1);
+            if call == 0 {
+                Ok(bytes.len() + 1)
+            } else {
+                Ok(0)
+            }
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(data.len(), READ_CHUNK_BYTES);
+        assert!(data.iter().all(|byte| *byte == 0));
+        assert_eq!(digest, <[u8; 32]>::from(sha2::Sha256::digest(&data)));
     }
 
     #[test]
@@ -328,26 +412,138 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_reads_bubble_to_the_caller_like_today() {
-        // The core never retries: EINTR handling is the reader's job, as in
-        // the in-tree loop, which returns whatever the reader reports.
+    fn a_hundred_consecutive_interrupts_still_read() {
         let bytes = vec![0x44u8; 100];
-        let file = fixture("interrupted", &bytes);
+        let file = fixture("interrupted-ok", &bytes);
+        let faults = Cell::new(MAX_CONSECUTIVE_INTERRUPTED_READS);
+        let (data, _) = read_object_bytes_with(&file, |file, bytes, offset| {
+            if faults.get() > 0 {
+                faults.set(faults.get() - 1);
+                return Err(interrupted_error());
+            }
+            file.read_at(bytes, offset)
+        })
+        .unwrap();
+        assert_eq!(data, bytes);
+    }
+
+    #[test]
+    fn the_hundred_first_consecutive_interrupt_refuses() {
+        // Valid bytes wait behind the storm: without the cap the
+        // loop reads through and succeeds, so a removed counter
+        // fails here instead of hanging.
+        let file = fixture("interrupted-storm", &[0x44u8; 100]);
+        let calls = Cell::new(0u32);
         let error = read_object_bytes_with(&file, |_, _, _| {
-            Err(std::io::Error::from_raw_os_error(libc::EINTR))
+            calls.set(calls.get() + 1);
+            Err(interrupted_error())
         })
         .unwrap_err();
+        assert_eq!(calls.get(), MAX_CONSECUTIVE_INTERRUPTED_READS + 1);
         assert_eq!(
             error.reason(),
+            format!("read failed: {}", interrupted_error())
+        );
+        assert_eq!(error.errno(), None);
+    }
+
+    #[test]
+    fn progress_resets_the_consecutive_interrupt_count() {
+        // A hundred interrupts, one byte, a hundred more: progress
+        // between storms keeps the read alive.
+        let file = fixture("interrupted-reset", &[0xA5, 0x5A]);
+        let calls = Cell::new(0u32);
+        let (data, _) = read_object_bytes_with(&file, |file, bytes, offset| {
+            let call = calls.get();
+            calls.set(call + 1);
+            if call < 100 || (101..201).contains(&call) {
+                return Err(interrupted_error());
+            }
+            if call == 100 {
+                return file.read_at(&mut bytes[..1], offset);
+            }
+            file.read_at(bytes, offset)
+        })
+        .unwrap();
+        assert_eq!(data, vec![0xA5, 0x5A]);
+    }
+
+    #[test]
+    fn retained_bound_refuses_past_the_cap() {
+        // Driven through the inner seam at a small cap so the
+        // refusal logic is pinned without retaining a gibibyte;
+        // the public entries pass MAX_RETAINED_OBJECT_BYTES, whose
+        // absolute value the bounds test pins.
+        let file = fixture("retained-bound", &[0x77u8; 64]);
+        let error = read_object_bytes_with_inner(
+            &file,
+            |_, bytes, _| {
+                bytes.fill(0xAB);
+                Ok(bytes.len())
+            },
+            true,
+            8,
+        )
+        .unwrap_err();
+        let reason = error.reason();
+        assert_eq!(
+            reason,
             format!(
-                "read failed: {}",
-                std::io::Error::from_raw_os_error(libc::EINTR)
+                "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
+                 the reader never reported end-of-file or the file grew mid-read"
             )
+        );
+        assert!(matches!(
+            error,
+            crate::HeldError::Read(ReadError {
+                kind: ReadKind::Read,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn retained_bound_exact_fit_reads_to_end_of_file() {
+        let bytes = [0x77u8; 8];
+        let file = fixture("retained-fit", &bytes);
+        let (data, _) = read_object_bytes_with_inner(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            true,
+            8,
+        )
+        .unwrap();
+        assert_eq!(data, bytes);
+    }
+
+    #[test]
+    fn retained_bound_one_past_the_cap_refuses() {
+        let file = fixture("retained-past", &[0x77u8; 9]);
+        let error = read_object_bytes_with_inner(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            false,
+            8,
+        )
+        .unwrap_err();
+        assert!(
+            error.reason().contains("past the") && error.reason().contains("retained bound"),
+            "{}",
+            error.reason()
         );
     }
 
     #[test]
-    fn untriggerable_refusal_constructors_keep_kind_and_reason() {
+    fn eof_probe_reads_one_byte_outside_any_allowance() {
+        let file = fixture("eof-probe", b"abc");
+        assert!(!eof_at(&file, 0).unwrap());
+        assert!(!eof_at(&file, 2).unwrap());
+        assert!(eof_at(&file, 3).unwrap());
+        assert!(eof_at(&file, 99).unwrap());
+    }
+
+    #[test]
+    fn untriggerable_refusal_constructor_keeps_kind_and_reason() {
         let metadata = ReadError::metadata(std::io::Error::from_raw_os_error(libc::ESTALE));
         assert_eq!(metadata.kind(), ReadKind::Metadata);
         assert_eq!(
@@ -357,9 +553,6 @@ mod tests {
                 std::io::Error::from_raw_os_error(libc::ESTALE)
             )
         );
-        let overflow = ReadError::length_overflow();
-        assert_eq!(overflow.kind(), ReadKind::LengthOverflow);
-        assert_eq!(overflow.reason(), "object length does not fit usize");
     }
 
     #[test]
@@ -377,8 +570,6 @@ mod tests {
 
     #[test]
     fn sparse_file_past_two_chunks_streams_whole_with_zeros() {
-        use sha2::Digest as _;
-
         // A sparse file across the chunk boundary: the digest streams over
         // the zero bytes like the in-tree large-provider test, at a lane
         // friendly size.
@@ -414,10 +605,10 @@ mod tests {
     fn read_never_maps_the_file() {
         // Pins the ported invariant like the in-tree source guard: the
         // read body parses from reads, never a mapping. Scoped to the
-        // function body so the token list itself cannot trip the pin.
+        // inner function body so the token list itself cannot trip the pin.
         let body = include_str!("read.rs")
-            .split_once("pub fn read_object_bytes_with(")
-            .expect("the read entry keeps its name")
+            .split_once("fn read_object_bytes_with_inner(")
+            .expect("the read inner keeps its name")
             .1
             .split_once("\n}\n")
             .expect("top-level fns close at column 0")

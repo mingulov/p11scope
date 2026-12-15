@@ -255,8 +255,12 @@ fn differential_unbounded_budget_matches_in_tree() {
 /// so both must hit the same expectation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ReadExpectation {
-    /// The script cannot fail the read: both cores return the whole file.
+    /// The script reads the whole file: both cores return it whole.
     WholeFile,
+    /// A zero read ends the read at `prefix` covered bytes (clamped
+    /// to the file length): both cores return that prefix, never a
+    /// short-read refusal — a zero read is end-of-file by contract.
+    EofPrefix { prefix: u64 },
     /// The script fails the read with exactly this kind and reason on
     /// both sides.
     ReadError {
@@ -265,21 +269,25 @@ enum ReadExpectation {
     },
 }
 
-fn read_expectation(kind: ScriptKind, len: u64) -> ReadExpectation {
-    // An empty file never consults the reader: every script converges.
-    if len == 0 {
-        return ReadExpectation::WholeFile;
+impl ReadExpectation {
+    /// Bytes the read succeeds with, when it succeeds.
+    fn prefix_len(&self, len: u64) -> Option<u64> {
+        match self {
+            ReadExpectation::WholeFile => Some(len),
+            ReadExpectation::EofPrefix { prefix } => Some((*prefix).min(len)),
+            ReadExpectation::ReadError { .. } => None,
+        }
     }
+}
+
+fn read_expectation(kind: ScriptKind, len: u64) -> ReadExpectation {
+    // The reader is consulted even on an empty file (the loop runs
+    // to its first zero read), so failing scripts fail there too.
     match kind {
         ScriptKind::Passthrough | ScriptKind::OneByte => ReadExpectation::WholeFile,
-        ScriptKind::ZeroAlways => ReadExpectation::ReadError {
-            kind: held::ReadKind::ShortRead,
-            reason: format!("short read: 0 of {len} bytes"),
-        },
-        ScriptKind::ZeroAfter(limit) if len <= limit => ReadExpectation::WholeFile,
-        ScriptKind::ZeroAfter(limit) => ReadExpectation::ReadError {
-            kind: held::ReadKind::ShortRead,
-            reason: format!("short read: {limit} of {len} bytes"),
+        ScriptKind::ZeroAlways => ReadExpectation::EofPrefix { prefix: 0 },
+        ScriptKind::ZeroAfter(limit) => ReadExpectation::EofPrefix {
+            prefix: limit.min(len),
         },
         ScriptKind::ErrorOther => ReadExpectation::ReadError {
             kind: held::ReadKind::Read,
@@ -292,10 +300,7 @@ fn read_expectation(kind: ScriptKind, len: u64) -> ReadExpectation {
                 std::io::Error::from_raw_os_error(libc::EINTR)
             ),
         },
-        ScriptKind::HalfThenZero => ReadExpectation::ReadError {
-            kind: held::ReadKind::ShortRead,
-            reason: format!("short read: {} of {len} bytes", len / 2),
-        },
+        ScriptKind::HalfThenZero => ReadExpectation::EofPrefix { prefix: len / 2 },
     }
 }
 
@@ -461,16 +466,6 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
     ),
     (
         "empty",
-        "error-other",
-        "not parseable as an ELF object: Could not read file magic",
-    ),
-    (
-        "empty",
-        "error-eintr",
-        "not parseable as an ELF object: Could not read file magic",
-    ),
-    (
-        "empty",
         "half-then-zero",
         "not parseable as an ELF object: Could not read file magic",
     ),
@@ -481,6 +476,11 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
     ),
     (
         "text",
+        "zero-always",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "text",
         "one-byte",
         "not parseable as an ELF object: Unknown file magic",
     ),
@@ -490,8 +490,18 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
         "not parseable as an ELF object: Unknown file magic",
     ),
     (
+        "text",
+        "half-then-zero",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
         "one",
         "passthrough",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "one",
+        "zero-always",
         "not parseable as an ELF object: Could not read file magic",
     ),
     (
@@ -505,8 +515,28 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
         "not parseable as an ELF object: Could not read file magic",
     ),
     (
+        "one",
+        "half-then-zero",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
         "chunk-minus-1",
         "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "chunk-minus-1",
+        "zero-always",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "chunk-minus-1",
+        "zero-after-100",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "chunk-minus-1",
+        "half-then-zero",
         "not parseable as an ELF object: Unknown file magic",
     ),
     (
@@ -515,8 +545,38 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
         "not parseable as an ELF object: Unknown file magic",
     ),
     (
+        "chunk",
+        "zero-always",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "chunk",
+        "zero-after-100",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "chunk",
+        "half-then-zero",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
         "chunk-plus-1",
         "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "chunk-plus-1",
+        "zero-always",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "chunk-plus-1",
+        "zero-after-100",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "chunk-plus-1",
+        "half-then-zero",
         "not parseable as an ELF object: Unknown file magic",
     ),
     (
@@ -525,8 +585,38 @@ const IN_TREE_PARSE_RECORDS: &[(&str, &str, &str)] = &[
         "not parseable as an ELF object: Unknown file magic",
     ),
     (
+        "two-chunks-tail",
+        "zero-always",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "two-chunks-tail",
+        "zero-after-100",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "two-chunks-tail",
+        "half-then-zero",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
         "sparse",
         "passthrough",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "sparse",
+        "zero-always",
+        "not parseable as an ELF object: Could not read file magic",
+    ),
+    (
+        "sparse",
+        "zero-after-100",
+        "not parseable as an ELF object: Unknown file magic",
+    ),
+    (
+        "sparse",
+        "half-then-zero",
         "not parseable as an ELF object: Unknown file magic",
     ),
 ];
@@ -553,7 +643,7 @@ fn recorded_parse_outcomes_match_live_in_tree_code() {
             if matches!(kind, ScriptKind::OneByte) && len > 64 * 1024 {
                 continue;
             }
-            if !matches!(read_expectation(kind, len), ReadExpectation::WholeFile) {
+            if read_expectation(kind, len).prefix_len(len).is_none() {
                 continue;
             }
             let covered = Cell::new(0u64);
@@ -643,22 +733,26 @@ fn differential_read_core_matches_in_tree_through_inspect() {
                         "new read error for {name}/{script_name}"
                     );
                 }
-                (ReadExpectation::WholeFile, old, Ok((data, digest))) => {
+                (expected_ok, old, Ok((data, digest))) if expected_ok.prefix_len(len).is_some() => {
                     // The byte proof, on every success — ELF or not: exact
-                    // bytes and their digest against ground truth.
-                    assert_eq!(*data, truth, "bytes for {name}/{script_name}");
+                    // prefix bytes (the whole file, or the covered prefix
+                    // a zero read ended the read at) and their digest
+                    // against ground truth.
+                    let prefix_len = usize::try_from(expected_ok.prefix_len(len).unwrap()).unwrap();
+                    let expected_bytes = &truth[..prefix_len];
+                    assert_eq!(*data, expected_bytes, "bytes for {name}/{script_name}");
                     assert_eq!(
                         *digest,
-                        <[u8; 32]>::from(sha2::Sha256::digest(&truth)),
+                        <[u8; 32]>::from(sha2::Sha256::digest(expected_bytes)),
                         "digest for {name}/{script_name}"
                     );
                     // The in-tree trace independently proves its read
-                    // covered the whole file, so an in-tree Err below is
-                    // mechanically the parse layer, not a missed read
+                    // covered exactly that prefix, so an in-tree Err below
+                    // is mechanically the parse layer, not a missed read
                     // refusal.
                     assert_eq!(
                         trace_coverage(&old_trace.borrow()),
-                        usize::try_from(len).unwrap(),
+                        prefix_len,
                         "in-tree coverage for {name}/{script_name}"
                     );
                     match old {
@@ -714,40 +808,75 @@ fn differential_read_core_matches_in_tree_through_inspect() {
 }
 
 #[test]
-fn differential_overreturn_panics_identically_on_both_sides() {
-    // Parity of the failure mode itself: both cores index the offered
-    // range directly, so an over-returning reader panics identically on
-    // both sides — same call, same message.
-    let dir = lane_tempdir("overreturn-differential");
-    let path = write_fixture(&dir, "over.bin", &pattern(4096, 42));
-    let file = held::open_object(&path).unwrap();
-    let old = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        intree::inspect_file_with_reader(&file, |_, bytes, _| Ok(bytes.len() + 1))
-    }));
-    let new = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        held::read_object_bytes_with(&file, |_, bytes, _| Ok(bytes.len() + 1))
-    }));
-    let old_message = panic_message(old);
-    let new_message = panic_message(new);
-    assert!(
-        old_message.contains("out of range for slice"),
-        "in-tree: {old_message}"
-    );
-    assert_eq!(new_message, old_message, "identical panic");
-}
+fn differential_overreturn_clamps_identically_on_both_sides() {
+    // Parity of the clamp itself: a reader that fills honestly then
+    // reports one past its offer is clamped to what it was offered
+    // on both sides — identical traces, identical retained bytes,
+    // no panic on either side. The next call reports end-of-file.
+    use sha2::Digest as _;
 
-fn panic_message<T>(outcome: std::thread::Result<T>) -> String {
-    let panic = match outcome {
-        Ok(_) => panic!("expected an over-return panic"),
-        Err(panic) => panic,
-    };
-    if let Some(text) = panic.downcast_ref::<String>() {
-        return text.clone();
-    }
-    if let Some(text) = panic.downcast_ref::<&str>() {
-        return text.to_string();
-    }
-    String::new()
+    let dir = lane_tempdir("overreturn-differential");
+    let truth = pattern(4096, 42);
+    let path = write_fixture(&dir, "over.bin", &truth);
+    let file = held::open_object(&path).unwrap();
+    let old_trace = std::cell::RefCell::new(Vec::new());
+    let old_sent = Cell::new(false);
+    let old = intree::inspect_file_with_reader(&file, |file, bytes, offset| {
+        let ret = if old_sent.get() {
+            Ok(0)
+        } else {
+            old_sent.set(true);
+            file.read_at(bytes, offset).map(|_| bytes.len() + 1)
+        };
+        old_trace.borrow_mut().push((
+            offset,
+            bytes.len(),
+            ret.as_ref()
+                .map(|read| *read)
+                .map_err(|error| error.to_string()),
+        ));
+        ret
+    });
+    let new_trace = std::cell::RefCell::new(Vec::new());
+    let new_sent = Cell::new(false);
+    let (data, digest) = held::read_object_bytes_with_digest(&file, |file, bytes, offset| {
+        let ret = if new_sent.get() {
+            Ok(0)
+        } else {
+            new_sent.set(true);
+            file.read_at(bytes, offset).map(|_| bytes.len() + 1)
+        };
+        new_trace.borrow_mut().push((
+            offset,
+            bytes.len(),
+            ret.as_ref()
+                .map(|read| *read)
+                .map_err(|error| error.to_string()),
+        ));
+        ret
+    })
+    .unwrap();
+    assert_eq!(
+        *old_trace.borrow(),
+        *new_trace.borrow(),
+        "identical reader traces under an over-reporting reader"
+    );
+    // The retained bytes are the honest fill, then the zero-filled
+    // rest of the clamped first offer (the offered chunk is 1 MiB).
+    let mut expected = vec![0u8; held::READ_CHUNK_BYTES];
+    expected[..truth.len()].copy_from_slice(&truth);
+    assert_eq!(data, expected, "clamped bytes");
+    assert_eq!(
+        digest,
+        <[u8; 32]>::from(sha2::Sha256::digest(&expected)),
+        "clamped digest"
+    );
+    // The in-tree side read the same clamped bytes, so its outcome is
+    // the parse layer over them: pattern bytes are not an ELF object.
+    assert_eq!(
+        old.unwrap_err(),
+        "not parseable as an ELF object: Unknown file magic"
+    );
 }
 
 #[test]

@@ -13,8 +13,12 @@
 //! The logic is ported from `p11scope-manifest`'s `identity` module
 //! (`open_object`, `open_regular`, the whole-file read core and `hex`) and
 //! from the rooted/host opens in `src/process/view_filesystem.rs` at
-//! v0.7.2: same bounds, same refusals, same streaming shape. The differences
-//! are the ones the modularization design requires of every shared crate:
+//! v0.7.2: same bounds, same refusals, same streaming shape. The
+//! read core follows the bounded-read contract (read to EOF under
+//! the retained bound, clamped over-reports, capped interrupts;
+//! see `read` and the mirror/delta rows in `CALLERS.md`). The
+//! differences are the ones the modularization design requires of
+//! every shared crate:
 //! typed errors instead of `Result<_, String>`, no PKCS#11 or manifest
 //! vocabulary, and no dependency beyond `std`, `libc` and `sha2`.
 //!
@@ -50,7 +54,10 @@ pub mod rooted;
 pub use budget::{ProbeBudget, UnboundedProbeBudget};
 pub use hash::hex;
 pub use open::{OpenError, OpenKind, open_object, open_regular};
-pub use read::{READ_CHUNK_BYTES, ReadError, ReadKind, read_object_bytes, read_object_bytes_with};
+pub use read::{
+    MAX_CONSECUTIVE_INTERRUPTED_READS, MAX_RETAINED_OBJECT_BYTES, READ_CHUNK_BYTES, ReadError,
+    ReadKind, eof_at, read_object_bytes, read_object_bytes_with, read_object_bytes_with_digest,
+};
 pub use rooted::{
     NamespaceId, RootedOpenError, RootedOpenKind, TRANSIENT_PROBE_RETRIES, fallback_allowed,
     host_fallback_allowed, is_resolution_errno, is_transient_probe_error, open_host_regular,
@@ -86,8 +93,8 @@ impl HeldError {
     }
 
     /// The open(2)-family errno when the failure came from a syscall.
-    /// Type refusals (`NotRegular`, `LengthOverflow`, `ShortRead`) carry
-    /// none and never classify as exhaustion, exactly as today.
+    /// Type refusals (`NotRegular`) carry none and never classify as
+    /// exhaustion, exactly as today; read refusals carry none either.
     pub fn errno(&self) -> Option<i32> {
         match self {
             HeldError::Open(error) => error.errno(),

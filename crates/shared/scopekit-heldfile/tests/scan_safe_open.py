@@ -123,7 +123,9 @@ PATTERNS = [
         r"|\binspect_file\b"), None),
     ("ProbeBudget", re.compile(r"\bProbeBudget\b|\bUnboundedProbeBudget\b"), None),
     ("OpenObjectError", re.compile(r"\bOpenObjectError\b"), None),
-    ("read_object_bytes", re.compile(r"\bread_object_bytes(_with)?\b"), None),
+    ("read_object_bytes", re.compile(
+        r"\bread_object_bytes(?:_capped(?:_with_digest|_inner)?"
+        r"|_with(?:_digest|_inner)?)?\b"), None),
     ("hex", re.compile(r"identity::hex|fn hex\(|(?<![\w.])hex\s*\("), None),
     ("rooted_entries", re.compile(
         r"\bopen_rooted_detailed\b|\bopen_rooted_object_detailed\b"
@@ -209,6 +211,10 @@ CANARY_HITS = [
     ("let e = OpenObjectError { reason: s, errno: None };", "src/x.rs", "OpenObjectError"),
     ("let b = read_object_bytes(&f)?;", "src/x.rs", "read_object_bytes"),
     ("let b = read_object_bytes_with(&f, r)?;", "src/x.rs", "read_object_bytes"),
+    ("let b = read_object_bytes_with_digest(&f, r)?;", "src/x.rs", "read_object_bytes"),
+    ("let b = read_object_bytes_capped(&f, r, 3)?;", "src/x.rs", "read_object_bytes"),
+    ("let b = read_object_bytes_capped_with_digest(&f, r, 3)?;", "src/x.rs", "read_object_bytes"),
+    ("let b = read_object_bytes_capped_inner(&f, r, 3, true)?;", "src/x.rs", "read_object_bytes"),
     ("let s = identity::hex(&digest);", "src/x.rs", "hex"),
     ("let s = super::hex(&digest);", "src/x.rs", "hex"),
     ("let s = crate::hex(&digest);", "src/x.rs", "hex"),
@@ -632,7 +638,11 @@ def self_test():
                   "crates/devtools/regroup", "crates/discover",
                   "crates/ebpf", "crates/ebpf-common", "crates/manifest"}
     want_explicit = {"crates/manifest/tests/elf.rs",
-                     "crates/manifest/tests/identity.rs"}
+                     "crates/manifest/tests/flood_consumers.rs",
+                     "crates/manifest/tests/hash_authority.rs",
+                     "crates/manifest/tests/identity.rs",
+                     "crates/manifest/tests/overcap.rs",
+                     "crates/manifest/tests/scattered.rs"}
     if live_roots != want_roots or live_explicit != want_explicit \
             or _path_is_test_seed(custody_rel, live_roots,
                                   live_explicit):
@@ -881,8 +891,8 @@ def self_test():
         failures.append(
             "canary: compound-gated not in PROD_ONLY_TOKENS")
     for rel, ln, want_ok, what in [
-            ("crates/manifest/src/identity.rs", 1001, True,
-             "identity compound mod tests row"),
+            ("crates/manifest/src/identity/tests.rs", 296, True,
+             "identity/tests.rs compound-included row"),
             ("src/attach/image_bank_proof.rs", 336, True,
              "image_bank_proof compound inclusion row"),
             ("src/process/view_filesystem.rs", 547, False,
@@ -1246,6 +1256,14 @@ def self_test():
     if {n: (s, e) for s, e, n in fn_spans(long_sig)}.get("wide") \
             != (1, len(long_sig)):
         failures.append("canary: long-signature fn span truncated")
+    # An array length in a return type is not a declaration end: the
+    # `;` in `[u8; 32]` sits inside []/<> and must not truncate the span.
+    arr_sig = ["fn wide_arr(",
+               "    x: u8) -> Result<(Vec<u8>, [u8; 32]), String> {",
+               "    let y = 1;", "}"]
+    if {n: (s, e) for s, e, n in fn_spans(arr_sig)}.get("wide_arr") \
+            != (1, len(arr_sig)):
+        failures.append("canary: array-return fn span truncated")
     long_test = (["#[test]", "fn long_test("]
                  + ["    a%d: u8," % i for i in range(20)]
                  + [") {", "    let x = 1;", "}"])
@@ -1282,7 +1300,8 @@ PORTED_DONOR_ITEMS = {
     "crates/manifest/src/identity.rs": {
         "OpenObjectError", "open_object", "open_object_errno",
         "open_regular", "open_regular_errno", "read_object_bytes",
-        "read_object_bytes_with", "hex", "ProbeBudget",
+        "read_object_bytes_with", "read_object_bytes_with_digest",
+        "read_object_bytes_with_inner", "eof_at", "hex", "ProbeBudget",
         "UnboundedProbeBudget",
     },
     "src/process/view_filesystem.rs": {
@@ -1412,15 +1431,37 @@ def _span_from(stripped, depth, start):
     line's base depth, so a balanced single-line body ends on its own line
     instead of swallowing following blocks."""
     brace = None
+    # A `;` or `{` inside the signature's own (), [] or <> (array
+    # lengths such as `[u8; 32]` in a return type) neither ends the
+    # declaration nor opens the body; only a brace or semicolon at
+    # zero bracket depth counts. Strings/comments are already
+    # stripped, so a plain character scan is sound here.
+    paren = bracket = angle = 0
     for j in range(start, len(stripped)):
-        seg = stripped[j]
-        b = seg.find("{")
-        s = seg.find(";")
-        if b != -1 and (s == -1 or b < s):
+        found = None
+        for ch in stripped[j]:
+            if ch in "([{<":
+                if ch == "{" and paren == bracket == angle == 0:
+                    found = "brace"
+                    break
+                if ch == "(":
+                    paren += 1
+                elif ch == "[":
+                    bracket += 1
+                elif ch == "<":
+                    angle += 1
+            elif ch in ")]}>":
+                if ch == ")":
+                    paren = max(0, paren - 1)
+                elif ch == "]":
+                    bracket = max(0, bracket - 1)
+                elif ch == ">":
+                    angle = max(0, angle - 1)
+            elif ch == ";" and paren == bracket == angle == 0:
+                return (start + 1, start + 1)
+        if found == "brace":
             brace = j
             break
-        if s != -1:
-            return (start + 1, start + 1)
     if brace is None:
         return (start + 1, start + 1)
     base = depth[brace]

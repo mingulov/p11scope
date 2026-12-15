@@ -251,19 +251,19 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/counter_banks/tests/envelope_tests.rs:145` | (limit.rlim_cur != libc::RLIM_INFINITY).then_some(limit.rlim_cur) | rlimit-cur,rlimit-infty | test |  |
 | `src/attach/identity_iter/tests.rs:4628` | libc::EMFILE | fd-emfile | test |  |
 | `src/attach/instance_tests.rs:2599` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(128, 0, 0), 0), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/attach/instance_tests.rs:2666` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(128, 0, 0), 1), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1915` | let count = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1920` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
-| `src/attach/inventory/activation/privileged_tests.rs:1926` | "soft":limit.rlim_cur,"hard":limit.rlim_max | rlimit-cur,rlimit-max | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1930` | limit.rlim_cur, limit.rlim_max | rlimit-cur,rlimit-max | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1980` | "count_semantics":"/proc/self/fd enumeration includes its own fd; sampled occupancy, not attach peak", | fd-self-fd | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:2128` | let soft = sample["soft"].as_u64().context("RLIMIT_NOFILE soft")?; | rlimit-nofile | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:2129` | let hard = sample["hard"].as_u64().context("RLIMIT_NOFILE hard")?; | rlimit-nofile | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:6060` | let open_fds = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:6065` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
-| `src/attach/inventory/activation/privileged_tests.rs:6067` | crate::capacity::t7_boundary_preflight(u64::from(n), limit.rlim_cur, open_fds) | fd-t7-preflight,rlimit-cur | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:6076` | if crate::capacity::t7_is_envelope_exhaustion(&message) { | fd-t7-exhaustion | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:6155` | std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count) | fd-self-fd | test |  |
+| `src/attach/instance_tests.rs:2667` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(128, 0, 0), 1), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1596` | let count = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1601` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
+| `src/attach/inventory/activation/privileged_tests.rs:1607` | "soft":limit.rlim_cur,"hard":limit.rlim_max | rlimit-cur,rlimit-max | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1611` | limit.rlim_cur, limit.rlim_max | rlimit-cur,rlimit-max | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1661` | "count_semantics":"/proc/self/fd enumeration includes its own fd; sampled occupancy, not attach peak", | fd-self-fd | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1809` | let soft = sample["soft"].as_u64().context("RLIMIT_NOFILE soft")?; | rlimit-nofile | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1810` | let hard = sample["hard"].as_u64().context("RLIMIT_NOFILE hard")?; | rlimit-nofile | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5741` | let open_fds = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5746` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
+| `src/attach/inventory/activation/privileged_tests.rs:5748` | crate::capacity::t7_boundary_preflight(u64::from(n), limit.rlim_cur, open_fds) | fd-t7-preflight,rlimit-cur | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5757` | if crate::capacity::t7_is_envelope_exhaustion(&message) { | fd-t7-exhaustion | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5836` | std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count) | fd-self-fd | test |  |
 | `src/attach/inventory/capture.rs:122` | pub(crate) const FD_RESERVE: u64 = 64; | fd-reserve-const | prod | STAYS (reserve constant) |
 | `src/attach/inventory/capture.rs:207` | pub(crate) const FD_RESOURCE: &str = "fds"; | fd-resource | prod | STAYS (attach preflight policy + text; inputs served) |
 | `src/attach/inventory/capture.rs:211` | pub(crate) struct CaptureCapacityLimited { | fd-cap-limited | prod | STAYS (attach preflight policy + text; inputs served) |
@@ -295,37 +295,37 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/inventory/capture/tests.rs:196` | anyhow::Error::new(std::io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
 | `src/attach/inventory/capture/tests.rs:344` | libc::EMFILE, | fd-emfile | test |  |
 | `src/attach/inventory/capture/tests.rs:402` | libc::EMFILE, | fd-emfile | test |  |
-| `src/attach/inventory/capture/tests.rs:1626` | assert!(receipt.fd_exhausted); | fd-exhausted-flag | test |  |
-| `src/attach/inventory/capture/tests.rs:1633` | "the window stopped at EMFILE" | fd-emfile | test |  |
-| `src/attach/inventory/capture/tests.rs:1637` | assert!(!retry.fd_exhausted && retry.failed.is_empty(), "{retry:?}"); | fd-exhausted-flag | test |  |
-| `src/attach/inventory/capture/tests.rs:1653` | let need = 128 + 3 + FD_RESERVE; | fd-reserve-const | test |  |
-| `src/attach/inventory/capture/tests.rs:1654` | assert!(fd_preflight(AttachBackend::Singles, 128, need + 10, 10).is_ok()); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:1655` | let refused = fd_preflight(AttachBackend::Singles, 128, need + 10, 11).unwrap_err(); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:1656` | assert_eq!(refused.resource, FD_RESOURCE); | fd-resource | test |  |
-| `src/attach/inventory/capture/tests.rs:1663` | error.downcast_ref::<CaptureCapacityLimited>(), | fd-cap-limited | test |  |
-| `src/attach/inventory/capture/tests.rs:1667` | fd_preflight(AttachBackend::Singles, u64::MAX, 1 << 20, 0).is_err(), | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:1670` | assert!(fds_in_use().unwrap() > 2); | fd-fds-in-use | test |  |
-| `src/attach/inventory/capture/tests.rs:2706` | assert!(receipt.fd_exhausted); | fd-exhausted-flag | test |  |
-| `src/attach/inventory/capture/tests.rs:2999` | assert!(receipt.fd_exhausted); | fd-exhausted-flag | test |  |
-| `src/attach/inventory/capture/tests.rs:3032` | assert!(receipt.attached.is_empty() && !receipt.fd_exhausted); | fd-exhausted-flag | test |  |
-| `src/attach/inventory/capture/tests.rs:3188` | let singles = n + 3 + FD_RESERVE; | fd-reserve-const | test |  |
-| `src/attach/inventory/capture/tests.rs:3189` | let multi = MULTI_LINK_BOUND + 3 + FD_RESERVE; | fd-reserve-const | test |  |
-| `src/attach/inventory/capture/tests.rs:3190` | assert!(fd_preflight(AttachBackend::Singles, n, singles, 0).is_ok()); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:3191` | assert!(fd_preflight(AttachBackend::Singles, n, singles - 1, 0).is_err()); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:3192` | assert!(fd_preflight(AttachBackend::Multi, n, singles - 1, 0).is_ok()); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:3193` | assert!(fd_preflight(AttachBackend::Multi, n, multi, 0).is_ok()); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:3194` | let refused = fd_preflight(AttachBackend::Multi, n, multi - 1, 0).unwrap_err(); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:3204` | assert!(fd_preflight(backend, n, needed + 10, 10).is_ok()); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:3205` | assert!(fd_preflight(backend, n, needed + 10, 11).is_err()); | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:3210` | (8192 + 3 + FD_RESERVE, MULTI_LINK_BOUND + 3 + FD_RESERVE) | fd-reserve-const | test |  |
-| `src/attach/inventory/capture/tests.rs:4037` | let need = links + 3 + FD_RESERVE; | fd-reserve-const | test |  |
-| `src/attach/inventory/capture/tests.rs:4039` | fd_preflight(backend, 4096, need + 100, 100).is_ok(), | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:4043` | fd_preflight(backend, 4096, need - 1 + 100, 100).is_err(), | fd-preflight | test |  |
-| `src/attach/inventory/capture/tests.rs:4230` | assert!(!receipt.fd_exhausted, "the capture never stops"); | fd-exhausted-flag | test |  |
-| `src/attach/inventory/capture/tests.rs:5395` | "the EMFILE group requeues instead of dropping" | fd-emfile | test |  |
-| `src/attach/inventory/capture/tests.rs:5403` | assert_eq!(sites_len, 32, "every site survives the EMFILE"); | fd-emfile | test |  |
-| `src/attach/inventory/capture/tests.rs:5407` | "the EMFILE keeps the original site storage instead of a survivors-only copy" | fd-emfile | test |  |
-| `src/attach/inventory/capture/tests.rs:5414` | "no return group links on EMFILE: {:?}", | fd-emfile | test |  |
+| `src/attach/inventory/capture/tests.rs:1578` | assert!(receipt.fd_exhausted); | fd-exhausted-flag | test |  |
+| `src/attach/inventory/capture/tests.rs:1585` | "the window stopped at EMFILE" | fd-emfile | test |  |
+| `src/attach/inventory/capture/tests.rs:1589` | assert!(!retry.fd_exhausted && retry.failed.is_empty(), "{retry:?}"); | fd-exhausted-flag | test |  |
+| `src/attach/inventory/capture/tests.rs:1605` | let need = 128 + 3 + FD_RESERVE; | fd-reserve-const | test |  |
+| `src/attach/inventory/capture/tests.rs:1606` | assert!(fd_preflight(AttachBackend::Singles, 128, need + 10, 10).is_ok()); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:1607` | let refused = fd_preflight(AttachBackend::Singles, 128, need + 10, 11).unwrap_err(); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:1608` | assert_eq!(refused.resource, FD_RESOURCE); | fd-resource | test |  |
+| `src/attach/inventory/capture/tests.rs:1615` | error.downcast_ref::<CaptureCapacityLimited>(), | fd-cap-limited | test |  |
+| `src/attach/inventory/capture/tests.rs:1619` | fd_preflight(AttachBackend::Singles, u64::MAX, 1 << 20, 0).is_err(), | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:1622` | assert!(fds_in_use().unwrap() > 2); | fd-fds-in-use | test |  |
+| `src/attach/inventory/capture/tests.rs:2658` | assert!(receipt.fd_exhausted); | fd-exhausted-flag | test |  |
+| `src/attach/inventory/capture/tests.rs:2951` | assert!(receipt.fd_exhausted); | fd-exhausted-flag | test |  |
+| `src/attach/inventory/capture/tests.rs:2984` | assert!(receipt.attached.is_empty() && !receipt.fd_exhausted); | fd-exhausted-flag | test |  |
+| `src/attach/inventory/capture/tests.rs:3140` | let singles = n + 3 + FD_RESERVE; | fd-reserve-const | test |  |
+| `src/attach/inventory/capture/tests.rs:3141` | let multi = MULTI_LINK_BOUND + 3 + FD_RESERVE; | fd-reserve-const | test |  |
+| `src/attach/inventory/capture/tests.rs:3142` | assert!(fd_preflight(AttachBackend::Singles, n, singles, 0).is_ok()); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:3143` | assert!(fd_preflight(AttachBackend::Singles, n, singles - 1, 0).is_err()); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:3144` | assert!(fd_preflight(AttachBackend::Multi, n, singles - 1, 0).is_ok()); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:3145` | assert!(fd_preflight(AttachBackend::Multi, n, multi, 0).is_ok()); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:3146` | let refused = fd_preflight(AttachBackend::Multi, n, multi - 1, 0).unwrap_err(); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:3156` | assert!(fd_preflight(backend, n, needed + 10, 10).is_ok()); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:3157` | assert!(fd_preflight(backend, n, needed + 10, 11).is_err()); | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:3162` | (8192 + 3 + FD_RESERVE, MULTI_LINK_BOUND + 3 + FD_RESERVE) | fd-reserve-const | test |  |
+| `src/attach/inventory/capture/tests.rs:4223` | let need = links + 3 + FD_RESERVE; | fd-reserve-const | test |  |
+| `src/attach/inventory/capture/tests.rs:4225` | fd_preflight(backend, 4096, need + 100, 100).is_ok(), | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:4229` | fd_preflight(backend, 4096, need - 1 + 100, 100).is_err(), | fd-preflight | test |  |
+| `src/attach/inventory/capture/tests.rs:4416` | assert!(!receipt.fd_exhausted, "the capture never stops"); | fd-exhausted-flag | test |  |
+| `src/attach/inventory/capture/tests.rs:5581` | "the EMFILE group requeues instead of dropping" | fd-emfile | test |  |
+| `src/attach/inventory/capture/tests.rs:5589` | assert_eq!(sites_len, 32, "every site survives the EMFILE"); | fd-emfile | test |  |
+| `src/attach/inventory/capture/tests.rs:5593` | "the EMFILE keeps the original site storage instead of a survivors-only copy" | fd-emfile | test |  |
+| `src/attach/inventory/capture/tests.rs:5600` | "no return group links on EMFILE: {:?}", | fd-emfile | test |  |
 | `src/attach/inventory/privileged_tests.rs:130` | std::fs::read_dir("/proc/self/fd").unwrap().count() | fd-self-fd | test |  |
 | `src/attach/links.rs:274` | pub(super) fn exhaustion_remedy(enfile: bool) -> &'static str { | fd-remedy | prod | STAYS (attach message text, byte-pinned) |
 | `src/attach/links.rs:276` | "the system file table is full (ENFILE)" | fd-enfile | prod | STAYS (attach message text, byte-pinned) |
@@ -338,16 +338,16 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/links.rs:329` | pub(super) fn attach_chain_errno(error: &anyhow::Error) -> Option<i32> { | fd-chain-errno | prod | STAYS (anyhow shape) |
 | `src/attach/member_stop/watchdog.rs:45` | const CAP_KILL: u32 = 5; | cap-kill-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
 | `src/attach/member_stop/watchdog.rs:48` | const CAP_SYS_PTRACE: u32 = 19; | cap-ptrace-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
-| `src/attach/member_stop/watchdog.rs:313` | fn watchdog_keep_set(proc_hides_pids: bool) -> u64 { | cap-wd-keep | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
-| `src/attach/member_stop/watchdog.rs:315` | 1u64 << CAP_SYS_PTRACE | cap-ptrace-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
-| `src/attach/member_stop/watchdog.rs:319` | (1u64 << CAP_KILL) \| ptrace | cap-kill-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
-| `src/attach/member_stop/watchdog.rs:373` | if let Err(error) = crate::caps::drop_to_keep(watchdog_keep_set(hides)) { | cap-drop,cap-wd-keep,caps-path | prod | SERVED (path swap; keep set stays) |
-| `src/attach/member_stop/watchdog.rs:575` | assert_eq!(watchdog_keep_set(false), 1u64 << CAP_KILL); | cap-kill-wd,cap-wd-keep | test |  |
-| `src/attach/member_stop/watchdog.rs:577` | watchdog_keep_set(true), | cap-wd-keep | test |  |
-| `src/attach/member_stop/watchdog.rs:578` | (1u64 << CAP_KILL) \| (1u64 << CAP_SYS_PTRACE) | cap-kill-wd,cap-ptrace-wd | test |  |
-| `src/attach/member_stop/watchdog.rs:759` | let effective = u64::from_str_radix(&field(status, "CapEff:"), 16).unwrap(); | cap-eff-line | test |  |
-| `src/attach/member_stop/watchdog.rs:761` | effective & !(1u64 << CAP_KILL), | cap-kill-wd | test |  |
-| `src/attach/member_stop/watchdog.rs:763` | "CapEff {effective:x} beyond CAP_KILL" | cap-kill-wd | test |  |
+| `src/attach/member_stop/watchdog.rs:389` | fn watchdog_keep_set(proc_hides_pids: bool) -> u64 { | cap-wd-keep | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
+| `src/attach/member_stop/watchdog.rs:391` | 1u64 << CAP_SYS_PTRACE | cap-ptrace-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
+| `src/attach/member_stop/watchdog.rs:395` | (1u64 << CAP_KILL) \| ptrace | cap-kill-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
+| `src/attach/member_stop/watchdog.rs:449` | if let Err(error) = crate::caps::drop_to_keep(watchdog_keep_set(hides)) { | cap-drop,cap-wd-keep,caps-path | prod | SERVED (path swap; keep set stays) |
+| `src/attach/member_stop/watchdog.rs:651` | assert_eq!(watchdog_keep_set(false), 1u64 << CAP_KILL); | cap-kill-wd,cap-wd-keep | test |  |
+| `src/attach/member_stop/watchdog.rs:653` | watchdog_keep_set(true), | cap-wd-keep | test |  |
+| `src/attach/member_stop/watchdog.rs:654` | (1u64 << CAP_KILL) \| (1u64 << CAP_SYS_PTRACE) | cap-kill-wd,cap-ptrace-wd | test |  |
+| `src/attach/member_stop/watchdog.rs:835` | let effective = u64::from_str_radix(&field(status, "CapEff:"), 16).unwrap(); | cap-eff-line | test |  |
+| `src/attach/member_stop/watchdog.rs:837` | effective & !(1u64 << CAP_KILL), | cap-kill-wd | test |  |
+| `src/attach/member_stop/watchdog.rs:839` | "CapEff {effective:x} beyond CAP_KILL" | cap-kill-wd | test |  |
 | `src/attach/multi_host.rs:170` | crate::userns::CAUSE_LINE | userns-cause-line,userns-path | prod | STAYS (message text) |
 | `src/attach/multi_host.rs:173` | let missing = crate::caps::missing_in(effective, &crate::caps::LOAD_BITS); | cap-load-bits,cap-missing-in,caps-path | prod | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
 | `src/attach/multi_host.rs:181` | } else if effective & (1u64 << crate::caps::CAP_SYS_ADMIN_BIT) != 0 { | cap-bit,caps-path | prod | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
@@ -712,85 +712,73 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/confirm_shards.rs:2492` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
 | `src/discovery/confirm_shards_tests.rs:270` | let policy = SegmentPolicy::from_headroom(64, 4, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
 | `src/discovery/confirm_shards_tests.rs:271` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:436` | SegmentPolicy::from_headroom(12, 2, 60), | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:437` | SegmentPolicy::from_headroom(4, 1, 60), | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:443` | fn collection_stop_counts_the_tail(policy: SegmentPolicy) { | fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:491` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:731` | let policy = SegmentPolicy::from_headroom(2, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:733` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:763` | *loss == AttributionLoss::ConfirmUnreadable && reason == FD_RESOURCE_REASON | fd-resource-reason | test |  |
-| `src/discovery/confirm_shards_tests.rs:1528` | policy: SegmentPolicy, | fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1538` | ReservationOwner, | fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:1556` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:1588` | let policy = SegmentPolicy::from_headroom(headroom, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1629` | let policy = SegmentPolicy::from_headroom(20, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1676` | let policy = SegmentPolicy::from_headroom(0, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1677` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:1719` | let mut policy = SegmentPolicy::from_headroom(64, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1770` | let policy = SegmentPolicy::from_headroom(7, 4, world.len()); // fixed prefix of two PIDs | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1820` | let mut policy = SegmentPolicy::from_headroom(64, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1858` | let policy = SegmentPolicy::from_headroom(headroom, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:1884` | let policy = SegmentPolicy::from_headroom(9, 4, world.len()); // W=P=2 | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:2050` | let policy = SegmentPolicy::from_headroom(14, 2, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:2069` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:2134` | let policy = SegmentPolicy::from_headroom(3, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:2144` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:2181` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:2211` | let policy = SegmentPolicy::from_headroom(6, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:2241` | let policy = SegmentPolicy::from_headroom(19, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:2243` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:2306` | let policy = SegmentPolicy::from_headroom(12, 3, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:2307` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/confirm_shards_tests.rs:2499` | let policy = SegmentPolicy::from_headroom(64, 4, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/confirm_shards_tests.rs:2500` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/d4_ext4_cells.rs:687` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_ext4_cells.rs:688` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_ext4_cells.rs:693` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_ext4_cells.rs:790` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_ext4_cells.rs:791` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_ext4_cells.rs:796` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_ext4_cells.rs:886` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_ext4_cells.rs:887` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_ext4_cells.rs:892` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:1023` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_overlay_cells.rs:1024` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:1029` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:1111` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_overlay_cells.rs:1112` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:1117` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:1201` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_overlay_cells.rs:1202` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:1207` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:3836` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_overlay_cells.rs:3837` | SegmentPolicy::try_snapshot(0, 0).map_err(\|error\| format!("k1 witness census: {error}"))?, | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:3843` | SegmentPolicy::try_snapshot(1, 1) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:3894` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:4113` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_overlay_cells.rs:4114` | SegmentPolicy::try_snapshot(0, 0) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:4122` | SegmentPolicy::try_snapshot(1, 1) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:4140` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:4375` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_overlay_cells.rs:4376` | SegmentPolicy::try_snapshot(0, 0) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:4384` | SegmentPolicy::try_snapshot(1, 1) | fd-segment-policy | test |  |
-| `src/discovery/d4_overlay_cells.rs:4402` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/d4_population_cells.rs:222` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_population_cells.rs:223` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_population_cells.rs:254` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_population_cells.rs:371` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_population_cells.rs:372` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_population_cells.rs:377` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_zombie_cells.rs:1008` | let policy = SegmentPolicy::try_snapshot(1, 1).expect("actual FD census"); | fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:467` | SegmentPolicy::from_headroom(12, 2, 60), | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:468` | SegmentPolicy::from_headroom(4, 1, 60), | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:474` | fn collection_stop_counts_the_tail(policy: SegmentPolicy) { | fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:522` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:762` | let policy = SegmentPolicy::from_headroom(2, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:764` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:794` | *loss == AttributionLoss::ConfirmUnreadable && reason == FD_RESOURCE_REASON | fd-resource-reason | test |  |
+| `src/discovery/confirm_shards_tests.rs:1559` | policy: SegmentPolicy, | fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1569` | ReservationOwner, | fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:1587` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:1619` | let policy = SegmentPolicy::from_headroom(headroom, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1660` | let policy = SegmentPolicy::from_headroom(20, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1707` | let policy = SegmentPolicy::from_headroom(0, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1708` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:1750` | let mut policy = SegmentPolicy::from_headroom(64, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1801` | let policy = SegmentPolicy::from_headroom(7, 4, world.len()); // fixed prefix of two PIDs | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1851` | let mut policy = SegmentPolicy::from_headroom(64, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1889` | let policy = SegmentPolicy::from_headroom(headroom, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:1915` | let policy = SegmentPolicy::from_headroom(9, 4, world.len()); // W=P=2 | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:2081` | let policy = SegmentPolicy::from_headroom(14, 2, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:2100` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:2165` | let policy = SegmentPolicy::from_headroom(3, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:2175` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:2212` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:2242` | let policy = SegmentPolicy::from_headroom(6, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:2272` | let policy = SegmentPolicy::from_headroom(19, 4, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:2274` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:2337` | let policy = SegmentPolicy::from_headroom(12, 3, world.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:2338` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/confirm_shards_tests.rs:2530` | let policy = SegmentPolicy::from_headroom(64, 4, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/confirm_shards_tests.rs:2531` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/d4_ext4_cells.rs:687` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_ext4_cells.rs:690` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_ext4_cells.rs:787` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_ext4_cells.rs:790` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_ext4_cells.rs:880` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_ext4_cells.rs:883` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:1023` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:1026` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:1108` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:1111` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:1195` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:1198` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:3827` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:3830` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:3879` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:4098` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:4102` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:4118` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:4353` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:4357` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_overlay_cells.rs:4373` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_population_cells.rs:222` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_population_cells.rs:251` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_population_cells.rs:368` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_population_cells.rs:371` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_zombie_cells.rs:1008` | let policy = SegmentPolicy::from_headroom(6, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
 | `src/discovery/d4_zombie_cells.rs:1009` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/d4_zombie_cells.rs:1229` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/d4_zombie_cells.rs:1230` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/d4_zombie_cells.rs:1235` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/d4_zombie_cells.rs:1483` | member_owner: ReservationOwner, | fd-reservation | test |  |
-| `src/discovery/d4_zombie_cells.rs:1485` | minter: Option<ReservedPin<std::sync::Arc<crate::process::PidPin>>>, | fd-reserved-pin | test |  |
-| `src/discovery/d4_zombie_cells.rs:1502` | member_owner: ReservationOwner::new(SegmentPolicy::from_headroom(64, 1, 2)), | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/d4_zombie_cells.rs:1606` | self.minter = Some(ReservedPin { | fd-reserved-pin | test |  |
-| `src/discovery/d4_zombie_cells.rs:1747` | _resources: &IoResources, | fd-io-resources | test |  |
-| `src/discovery/d4_zombie_cells.rs:1768` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/d4_zombie_cells.rs:1769` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/d4_zombie_cells.rs:1229` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_zombie_cells.rs:1232` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_zombie_cells.rs:1480` | member_owner: ReservationOwner, | fd-reservation | test |  |
+| `src/discovery/d4_zombie_cells.rs:1482` | minter: Option<ReservedPin<std::sync::Arc<crate::process::PidPin>>>, | fd-reserved-pin | test |  |
+| `src/discovery/d4_zombie_cells.rs:1499` | member_owner: ReservationOwner::new(SegmentPolicy::from_headroom(64, 1, 2)), | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/d4_zombie_cells.rs:1603` | self.minter = Some(ReservedPin { | fd-reserved-pin | test |  |
+| `src/discovery/d4_zombie_cells.rs:1744` | _resources: &IoResources, | fd-io-resources | test |  |
+| `src/discovery/d4_zombie_cells.rs:1765` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/d4_zombie_cells.rs:1766` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
 | `src/discovery/engine/initial.rs:91` | handle_table: HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES), | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
 | `src/discovery/engine/initial_plan.rs:75` | if let Some(block) = crate::process_access::detect(&pids) { | label-path | prod | SERVED (through the staying diagnosis) |
 | `src/discovery/engine/initial_plan.rs:76` | crate::process_access::warn_once(&block); | label-path | prod | SERVED (through the staying diagnosis) |
@@ -840,25 +828,25 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine_tests.rs:50079` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
 | `src/discovery/engine_tests.rs:50082` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
 | `src/discovery/engine_tests.rs:52689` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:64308` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64332` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64380` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64399` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64841` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:64851` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:64854` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:64910` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
-| `src/discovery/engine_tests.rs:88112` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
-| `src/discovery/engine_tests.rs:102936` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:102937` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103032` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103050` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103100` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103131` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103132` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103335` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103402` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103556` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:64399` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64423` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:64471` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64490` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:64932` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:64942` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:64945` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:65001` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
+| `src/discovery/engine_tests.rs:88203` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
+| `src/discovery/engine_tests.rs:103027` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103028` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103123` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103141` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103191` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103222` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103223` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103426` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103493` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103647` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
 | `src/discovery/handle_table.rs:292` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:294` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:452` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
@@ -919,9 +907,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/identity/scanned_bind.rs:211` | if crate::fd_budget::reserve_defers_next_open( | fd-defers-next,fd-path | prod | SHAPE (pass `FD_RESERVE`, S2) |
 | `src/discovery/identity/scanned_bind.rs:526` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
 | `src/discovery/identity/scanned_bind.rs:591` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
-| `src/discovery/inventory_coordinator.rs:14416` | current.rlim_cur >= 48, | rlimit-cur | test |  |
-| `src/discovery/inventory_coordinator.rs:14419` | let marker = current.rlim_cur.saturating_sub(8).min(512) as libc::c_int; | rlimit-cur | test |  |
-| `src/discovery/inventory_coordinator.rs:14990` | crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::harden_spawn( | close-harden-spawn | test |  |
+| `src/discovery/inventory_coordinator.rs:14633` | current.rlim_cur >= 48, | rlimit-cur | test |  |
+| `src/discovery/inventory_coordinator.rs:14636` | let marker = current.rlim_cur.saturating_sub(8).min(512) as libc::c_int; | rlimit-cur | test |  |
+| `src/discovery/inventory_coordinator.rs:15207` | crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::harden_spawn( | close-harden-spawn | test |  |
 | `src/discovery/inventory_workload.rs:424` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:425` | .expect("/proc/self/fd is readable") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:455` | for entry in std::fs::read_dir("/proc/self/fd") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
@@ -932,118 +920,127 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/inventory_workload.rs:537` | libc::readdir(directory.0) | close-readdir | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:555` | .ok_or_else(\|\| std::io::Error::other("non-descriptor in /proc/self/fd"))?; | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload_tests.rs:187` | let owned_directory = std::fs::File::open("/proc/self/fd").unwrap(); | fd-self-fd | test |  |
-| `src/discovery/kernel_identity.rs:133` | pub(crate) owner: ReservationOwner, | fd-reservation | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:150` | pub(crate) fn new(owner: ReservationOwner, callers: BTreeMap<ObjectKey, usize>) -> Self { | fd-reservation | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:151` | let cap = owner.examined_capacity().min(EXAMINED_ANCHOR_CAP); | fd-capacity-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:184` | self.offer_with_census(scan, examined, file, \|\| SegmentPolicy::try_snapshot(0, 0)) | fd-segment-policy | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:236` | census: impl FnOnce() -> Result<SegmentPolicy, String>, | fd-segment-policy | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:238` | if self.failed \|\| self.owner.examined_capacity() == 0 { | fd-capacity-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:299` | let lease = match self.owner.examined() { | fd-examined-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:353` | Ok(SegmentPolicy::from_headroom(16, 0, 0)) | fd-from-headroom,fd-segment-policy | test | TEST (test hook) |
-| `src/discovery/kernel_identity.rs:357` | pub(crate) fn reconcile(&mut self, policy: SegmentPolicy) -> Result<(), String> { | fd-segment-policy | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:358` | if let Err(error) = self.owner.reconcile(policy) { | fd-reconcile-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:367` | census: Result<SegmentPolicy, String>, | fd-segment-policy | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:373` | Err(super::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:413` | reservations: ReservationOwner, | fd-reservation | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:472` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:473` | .transient() | fd-transient-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:491` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:492` | .transient() | fd-transient-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:860` | _resources: &IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:990` | resources: IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:1132` | resources: &IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:1142` | resources.same_owner(&pass.reservations), | fd-same-owner-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:1611` | .immediate(); | fd-immediate-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:2477` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:2478` | .pin() | fd-pin-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:2484` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
-| `src/discovery/kernel_identity.rs:2485` | .transient() | fd-transient-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:138` | pub(crate) owner: ReservationOwner, | fd-reservation | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:155` | pub(crate) fn new(owner: ReservationOwner, callers: BTreeMap<ObjectKey, usize>) -> Self { | fd-reservation | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:156` | let cap = owner.examined_capacity().min(EXAMINED_ANCHOR_CAP); | fd-capacity-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:190` | SegmentPolicy::try_snapshot_typed(0, 0) | fd-segment-policy | prod |  |
+| `src/discovery/kernel_identity.rs:250` | census: impl FnOnce() -> Result<SegmentPolicy, CensusError>, | fd-segment-policy | prod |  |
+| `src/discovery/kernel_identity.rs:252` | if self.failed \|\| self.owner.examined_capacity() == 0 { | fd-capacity-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:322` | let lease = match self.owner.examined() { | fd-examined-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:376` | Ok(SegmentPolicy::from_headroom(16, 0, 0)) | fd-from-headroom,fd-segment-policy | test | TEST (test hook) |
+| `src/discovery/kernel_identity.rs:380` | pub(crate) fn reconcile(&mut self, policy: SegmentPolicy) -> Result<(), String> { | fd-segment-policy | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:381` | if let Err(error) = self.owner.reconcile(policy) { | fd-reconcile-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:390` | census: Result<SegmentPolicy, String>, | fd-segment-policy | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:396` | Err(super::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:436` | reservations: ReservationOwner, | fd-reservation | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:495` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:496` | .transient() | fd-transient-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:514` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:515` | .transient() | fd-transient-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:883` | _resources: &IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:1013` | resources: IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:1155` | resources: &IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:1165` | resources.same_owner(&pass.reservations), | fd-same-owner-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:1634` | .immediate(); | fd-immediate-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:2500` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:2501` | .pin() | fd-pin-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:2507` | .immediate() | fd-immediate-call | prod | STAYS (confirmation policy) |
+| `src/discovery/kernel_identity.rs:2508` | .transient() | fd-transient-call | prod | STAYS (confirmation policy) |
 | `src/discovery/kernel_identity_tests.rs:50` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(64, 0, 0), cap), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
 | `src/discovery/kernel_identity_tests.rs:557` | custody.offer_with_census(scan, examined, file, \|\| Ok(SegmentPolicy::from_headroom( | fd-from-headroom,fd-segment-policy | test |  |
 | `src/discovery/kernel_identity_tests.rs:563` | !custody.offer_with_census(scan, other, file, \|\| Ok(SegmentPolicy::from_headroom( | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:872` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:1289` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:1980` | owner: ReservationOwner, | fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:2100` | owner: ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 0), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:2149` | resources: &IoResources, | fd-io-resources | test |  |
-| `src/discovery/kernel_identity_tests.rs:2222` | let policy = SegmentPolicy::from_headroom(headroom, 2, pids.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:2223` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:2243` | custody.reconcile(policy).unwrap(); | fd-reconcile-call | test |  |
-| `src/discovery/kernel_identity_tests.rs:2720` | fn d3c_policy(headroom: usize, candidates: usize) -> SegmentPolicy { | fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:2721` | SegmentPolicy::from_headroom(headroom, 2, candidates) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:2725` | owner: ReservationOwner, | fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:2765` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:2770` | custody.reconcile(d3c_policy(headroom, candidates)).unwrap(); | fd-reconcile-call | test |  |
-| `src/discovery/kernel_identity_tests.rs:2869` | owner: &ReservationOwner, | fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:2870` | resources: &IoResources, | fd-io-resources | test |  |
-| `src/discovery/kernel_identity_tests.rs:2904` | owner: &ReservationOwner, | fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:3234` | let foreign = ReservationOwner::new(SegmentPolicy::from_headroom(16, 2, 1)); | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:4396` | let foreign = ReservationOwner::new(SegmentPolicy::from_headroom(16, 2, 1)); | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:4830` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:4835` | custody.reconcile(d3c_policy(16, 1)).unwrap(); | fd-reconcile-call | test |  |
-| `src/discovery/kernel_identity_tests.rs:4925` | member_owner: ReservationOwner, | fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:4927` | minter: Option<super::super::sweep_attribution::ReservedPin<Arc<PidPin>>>, | fd-reserved-pin | test |  |
-| `src/discovery/kernel_identity_tests.rs:4951` | member_owner: ReservationOwner::new(SegmentPolicy::from_headroom(64, 1, 2)), | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:5040` | self.minter = Some(super::super::sweep_attribution::ReservedPin { | fd-reserved-pin | test |  |
-| `src/discovery/kernel_identity_tests.rs:5169` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:5188` | .reconcile(SegmentPolicy::from_headroom(64, 2, spec.mint.len())) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6323` | Ok(SegmentPolicy::from_headroom(10_000, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6345` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6347` | Ok(SegmentPolicy::from_headroom(2, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6384` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6444` | Ok(SegmentPolicy::from_headroom(10_000, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6475` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6489` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6502` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6511` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6533` | std::fs::read_dir("/proc/self/fd").unwrap().count() | fd-self-fd | test |  |
-| `src/discovery/kernel_identity_tests.rs:6615` | assert_eq!(custody.owner.examined_capacity(), 0); | fd-capacity-call | test |  |
-| `src/discovery/kernel_identity_tests.rs:6667` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
-| `src/discovery/kernel_identity_tests.rs:6671` | assert_eq!(custody.owner.examined_capacity(), 0); | fd-capacity-call | test |  |
-| `src/discovery/kernel_identity_tests.rs:6701` | let cap = custody.owner.examined_capacity(); | fd-capacity-call | test |  |
-| `src/discovery/kernel_identity_tests.rs:6740` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
-| `src/discovery/kernel_identity_tests.rs:6794` | let policy = SegmentPolicy::from_headroom(64, 4, 100); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6813` | let drain = \|owner: &ReservationOwner\| { | fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:6873` | Ok(SegmentPolicy::from_headroom(10_000, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:6995` | _resources: &IoResources, | fd-io-resources | test |  |
-| `src/discovery/kernel_identity_tests.rs:7020` | _resources: &IoResources, | fd-io-resources | test |  |
-| `src/discovery/kernel_identity_tests.rs:7137` | pin: crate::discovery::sweep_attribution::ReservedPin { pin, _lease: None }, | fd-reserved-pin | test |  |
-| `src/discovery/kernel_identity_tests.rs:7152` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7153` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:7191` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7192` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:7232` | pin: crate::discovery::sweep_attribution::ReservedPin { pin, _lease: None }, | fd-reserved-pin | test |  |
-| `src/discovery/kernel_identity_tests.rs:7247` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7248` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:7277` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7278` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:7424` | _resources: &crate::discovery::sweep_attribution::IoResources, | fd-io-resources | test |  |
-| `src/discovery/kernel_identity_tests.rs:7451` | _resources: &crate::discovery::sweep_attribution::IoResources, | fd-io-resources | test |  |
-| `src/discovery/kernel_identity_tests.rs:7479` | _resources: &crate::discovery::sweep_attribution::IoResources, | fd-io-resources | test |  |
-| `src/discovery/kernel_identity_tests.rs:7748` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7749` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:7808` | let policy = SegmentPolicy::from_headroom(headroom, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7809` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:7885` | policy: SegmentPolicy, | fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7893` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:7922` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:7963` | let policy = SegmentPolicy::from_headroom(3, 0, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:8100` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:8101` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:8133` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:8134` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:8166` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:8167` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:8373` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:8374` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/kernel_identity_tests.rs:8452` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/kernel_identity_tests.rs:8453` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:615` | custody.offer_with_census(scan, examined, file, \|\| Ok(SegmentPolicy::from_headroom( | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:642` | custody.offer_with_census(scan, later, file, \|\| Ok(SegmentPolicy::from_headroom( | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:920` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:1337` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:2028` | owner: ReservationOwner, | fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:2148` | owner: ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 0), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:2197` | resources: &IoResources, | fd-io-resources | test |  |
+| `src/discovery/kernel_identity_tests.rs:2270` | let policy = SegmentPolicy::from_headroom(headroom, 2, pids.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:2271` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:2291` | custody.reconcile(policy).unwrap(); | fd-reconcile-call | test |  |
+| `src/discovery/kernel_identity_tests.rs:2768` | fn d3c_policy(headroom: usize, candidates: usize) -> SegmentPolicy { | fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:2769` | SegmentPolicy::from_headroom(headroom, 2, candidates) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:2773` | owner: ReservationOwner, | fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:2813` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:2818` | custody.reconcile(d3c_policy(headroom, candidates)).unwrap(); | fd-reconcile-call | test |  |
+| `src/discovery/kernel_identity_tests.rs:2917` | owner: &ReservationOwner, | fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:2918` | resources: &IoResources, | fd-io-resources | test |  |
+| `src/discovery/kernel_identity_tests.rs:2952` | owner: &ReservationOwner, | fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:3282` | let foreign = ReservationOwner::new(SegmentPolicy::from_headroom(16, 2, 1)); | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:4444` | let foreign = ReservationOwner::new(SegmentPolicy::from_headroom(16, 2, 1)); | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:4878` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:4883` | custody.reconcile(d3c_policy(16, 1)).unwrap(); | fd-reconcile-call | test |  |
+| `src/discovery/kernel_identity_tests.rs:4973` | member_owner: ReservationOwner, | fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:4975` | minter: Option<super::super::sweep_attribution::ReservedPin<Arc<PidPin>>>, | fd-reserved-pin | test |  |
+| `src/discovery/kernel_identity_tests.rs:4999` | member_owner: ReservationOwner::new(SegmentPolicy::from_headroom(64, 1, 2)), | fd-from-headroom,fd-new,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:5088` | self.minter = Some(super::super::sweep_attribution::ReservedPin { | fd-reserved-pin | test |  |
+| `src/discovery/kernel_identity_tests.rs:5217` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:5236` | .reconcile(SegmentPolicy::from_headroom(64, 2, spec.mint.len())) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6332` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:6389` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:6435` | Ok(SegmentPolicy::from_headroom(10_000, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6457` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6459` | Ok(SegmentPolicy::from_headroom(2, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6496` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6556` | Ok(SegmentPolicy::from_headroom(10_000, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6587` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6601` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6614` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6623` | Ok(SegmentPolicy::from_headroom(64, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:6645` | std::fs::read_dir("/proc/self/fd").unwrap().count() | fd-self-fd | test |  |
+| `src/discovery/kernel_identity_tests.rs:6666` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:6710` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:6762` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:6834` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:6839` | assert_eq!(custody.owner.examined_capacity(), 0); | fd-capacity-call | test |  |
+| `src/discovery/kernel_identity_tests.rs:6895` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:6899` | assert_eq!(custody.owner.examined_capacity(), 0); | fd-capacity-call | test |  |
+| `src/discovery/kernel_identity_tests.rs:6929` | let cap = custody.owner.examined_capacity(); | fd-capacity-call | test |  |
+| `src/discovery/kernel_identity_tests.rs:6968` | crate::discovery::sweep_attribution::FD_CENSUS_REASON, | fd-census-reason | test |  |
+| `src/discovery/kernel_identity_tests.rs:7066` | let policy = SegmentPolicy::from_headroom(64, 4, 100); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:7079` | Ok(SegmentPolicy::from_headroom(10_000, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:7100` | let drain = \|owner: &ReservationOwner\| { | fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:7160` | Ok(SegmentPolicy::from_headroom(10_000, 0, 0)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:7282` | _resources: &IoResources, | fd-io-resources | test |  |
+| `src/discovery/kernel_identity_tests.rs:7307` | _resources: &IoResources, | fd-io-resources | test |  |
+| `src/discovery/kernel_identity_tests.rs:7424` | pin: crate::discovery::sweep_attribution::ReservedPin { pin, _lease: None }, | fd-reserved-pin | test |  |
+| `src/discovery/kernel_identity_tests.rs:7439` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:7440` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:7478` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:7479` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:7519` | pin: crate::discovery::sweep_attribution::ReservedPin { pin, _lease: None }, | fd-reserved-pin | test |  |
+| `src/discovery/kernel_identity_tests.rs:7534` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:7535` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:7564` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:7565` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:7711` | _resources: &crate::discovery::sweep_attribution::IoResources, | fd-io-resources | test |  |
+| `src/discovery/kernel_identity_tests.rs:7738` | _resources: &crate::discovery::sweep_attribution::IoResources, | fd-io-resources | test |  |
+| `src/discovery/kernel_identity_tests.rs:7766` | _resources: &crate::discovery::sweep_attribution::IoResources, | fd-io-resources | test |  |
+| `src/discovery/kernel_identity_tests.rs:8035` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8036` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:8095` | let policy = SegmentPolicy::from_headroom(headroom, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8096` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:8172` | policy: SegmentPolicy, | fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8180` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:8209` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8250` | let policy = SegmentPolicy::from_headroom(3, 0, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8387` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8388` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:8420` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8421` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:8453` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8454` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:8660` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8661` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/kernel_identity_tests.rs:8739` | let policy = SegmentPolicy::from_headroom(16, 1, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/kernel_identity_tests.rs:8740` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
 | `src/discovery/loader_outcome.rs:140` | const OBSERVER_RESOURCE_MARKERS: &[&str] = &[ | fd-observer-markers | prod | STAYS (helper-protocol fatal markers) |
 | `src/discovery/loader_outcome.rs:251` | if OBSERVER_RESOURCE_MARKERS | fd-observer-markers | prod | STAYS (helper-protocol fatal markers) |
-| `src/discovery/overlay_witness.rs:704` | let owner = match SegmentPolicy::try_snapshot(0, 0) { | fd-segment-policy | prod | STAYS (witness confirmation policy) |
-| `src/discovery/overlay_witness.rs:705` | Ok(policy) => ReservationOwner::for_examined(policy, 1), | fd-for-examined,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
-| `src/discovery/overlay_witness.rs:719` | let policy = SegmentPolicy::try_snapshot(1, 1).ok()?; | fd-segment-policy | prod | STAYS (witness confirmation policy) |
-| `src/discovery/overlay_witness.rs:720` | custody.reconcile(policy).ok() | fd-reconcile-call | prod | STAYS (witness confirmation policy) |
+| `src/discovery/overlay_witness.rs:751` | let owner = match SegmentPolicy::try_snapshot_typed(0, 0) { | fd-segment-policy | prod |  |
+| `src/discovery/overlay_witness.rs:752` | Ok(policy) => ReservationOwner::for_examined(policy, 1), | fd-for-examined,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
+| `src/discovery/overlay_witness.rs:771` | let policy = match SegmentPolicy::try_snapshot_typed(1, 1) { | fd-segment-policy | prod |  |
+| `src/discovery/overlay_witness.rs:781` | if custody.reconcile(policy).is_err() { | fd-reconcile-call | prod |  |
 | `src/discovery/pressure_native_tests.rs:783` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
 | `src/discovery/pressure_native_tests.rs:795` | let entries = match std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test |  |
 | `src/discovery/proof_stats.rs:29` | pub(crate) const MAX_PROOF_STAT_THREADS: usize = 4; | fd-max-proof-threads | prod | OUT (generic worker pool shared by lease-gated stat and inspect; not fd mechanism, no lane owns it yet) |
@@ -1117,136 +1114,135 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/sweep_attribution.rs:1215` | pub(crate) const FD_RESOURCE_REASON: &str = "confirmation file-descriptor headroom is unavailable"; | fd-resource-reason | prod | STAYS (reserve/policy constants and message text; the app maps `LeaseError` to the reason and passes `IMMEDIATE_FDS` into `LeasePolicy`) |
 | `src/discovery/sweep_attribution.rs:1216` | pub(crate) const FD_CENSUS_REASON: &str = "identity file-descriptor census is unavailable"; | fd-census-reason | prod | STAYS (reserve/policy constants and message text; the app maps `LeaseError` to the reason and passes `IMMEDIATE_FDS` into `LeasePolicy`) |
 | `src/discovery/sweep_attribution.rs:1217` | const FD_CENSUS_ENTRIES: usize = 65_536; | fd-census-entries | prod | STAYS (reserve/policy constants and message text; the app maps `LeaseError` to the reason and passes `IMMEDIATE_FDS` into `LeasePolicy`) |
-| `src/discovery/sweep_attribution.rs:1246` | fn census_allowance<E>( | fd-census-allowance | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1255` | return Err(FD_CENSUS_REASON.into()); | fd-census-reason | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1259` | return Err(FD_CENSUS_REASON.into()); | fd-census-reason | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1266` | .ok_or_else(\|\| FD_CENSUS_REASON.to_string())?; | fd-census-reason | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1267` | return Ok(soft.saturating_sub(open).saturating_sub(FD_RESERVE)); | fd-reserve-const | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1269` | Some(Err(_)) => return Err(FD_CENSUS_REASON.into()), | fd-census-reason | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1273` | Err(FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1276` | impl SegmentPolicy { | fd-segment-policy | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1280` | pub(crate) fn try_snapshot(max_workers: usize, candidates: usize) -> Result<Self, String> { | fd-try-snapshot | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1286` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 { | rlimit-get,rlimit-nofile | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1287` | return Err(FD_CENSUS_REASON.into()); | fd-census-reason | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1290` | let soft = usize::try_from(unsafe { limit.assume_init() }.rlim_cur) | rlimit-cur | prod |  |
-| `src/discovery/sweep_attribution.rs:1291` | .map_err(\|_\| FD_CENSUS_REASON.to_string())?; | fd-census-reason | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1293` | std::fs::read_dir("/proc/self/fd").map_err(\|_\| FD_CENSUS_REASON.to_string())?; | fd-census-reason,fd-self-fd | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1294` | let headroom = census_allowance( | fd-census-allowance | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1297` | FD_CENSUS_ENTRIES, | fd-census-entries | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
-| `src/discovery/sweep_attribution.rs:1304` | Ok(Self::from_headroom(headroom, max_workers, candidates)) | fd-from-headroom | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1307` | pub(crate) fn from_headroom(headroom: usize, max_workers: usize, candidates: usize) -> Self { | fd-from-headroom | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1308` | let workers = (headroom.saturating_sub(IMMEDIATE_FDS) / 3) | fd-immediate | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1315` | .saturating_sub(IMMEDIATE_FDS + 2 * workers) | fd-immediate | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1331` | pub(crate) fn fallback_proving() -> Self { | fd-fallback-proving | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1332` | Self::from_headroom(3, 0, 0) | fd-from-headroom | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1337` | pub(crate) fn snapshot(max_workers: usize, candidates: usize) -> Self { | fd-snapshot-def | prod | SHAPE (same) |
-| `src/discovery/sweep_attribution.rs:1343` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 { | rlimit-get,rlimit-nofile | prod | SHAPE (same) |
-| `src/discovery/sweep_attribution.rs:1347` | let soft = usize::try_from(unsafe { limit.assume_init() }.rlim_cur).ok()?; | rlimit-cur | prod |  |
-| `src/discovery/sweep_attribution.rs:1348` | let mut census = std::fs::read_dir("/proc/self/fd").ok()?; | fd-self-fd | prod | SHAPE (same) |
-| `src/discovery/sweep_attribution.rs:1358` | .and_then(\|left\| left.checked_sub(FD_RESERVE)) | fd-reserve-const | prod | SHAPE (same) |
-| `src/discovery/sweep_attribution.rs:1363` | Some(headroom) => Self::from_headroom(headroom, max_workers, candidates), | fd-from-headroom | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1366` | None => Self::from_headroom(IMMEDIATE_FDS, 0, candidates), | fd-from-headroom,fd-immediate | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1370` | fn reserved(self) -> usize { | fd-reserved | prod | SHAPE (delegates to `LeasePolicy::reserved` at switch-over; the crate owns the formula) |
-| `src/discovery/sweep_attribution.rs:1371` | usize::from(self.headroom >= IMMEDIATE_FDS) * IMMEDIATE_FDS | fd-immediate | prod | STAYS (sweep policy) |
-| `src/discovery/sweep_attribution.rs:1378` | enum LeaseClass { | fd-lease-class | prod | PORTED (`lease` private enum, same order/cells) |
-| `src/discovery/sweep_attribution.rs:1386` | struct ReservationState { | fd-reservation-state | prod | PORTED (`lease` private struct; policy field becomes `LeasePolicy`) |
-| `src/discovery/sweep_attribution.rs:1387` | policy: SegmentPolicy, | fd-segment-policy | prod | PORTED (`lease` private struct; policy field becomes `LeasePolicy`) |
-| `src/discovery/sweep_attribution.rs:1401` | pub(crate) struct ReservationOwner { | fd-reservation | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1402` | state: Arc<Mutex<ReservationState>>, | fd-reservation-state | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1405` | impl ReservationOwner { | fd-reservation | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1406` | pub(crate) fn new(policy: SegmentPolicy) -> Self { | fd-segment-policy | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1407` | assert!(policy.reserved() <= policy.headroom); | fd-reserved | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1409` | state: Arc::new(Mutex::new(ReservationState { | fd-reservation-state | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1411` | peak_allowance: policy.reserved(), | fd-reserved | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1412` | ..ReservationState::default() | fd-reservation-state | prod | PORTED (`lease::ReservationOwner::new`) |
-| `src/discovery/sweep_attribution.rs:1419` | pub(crate) fn for_examined(policy: SegmentPolicy, cap: usize) -> Self { | fd-for-examined,fd-lease-methods,fd-segment-policy | prod | PORTED (`lease::ReservationOwner::for_examined`) |
-| `src/discovery/sweep_attribution.rs:1423` | state.examined_limit = cap.min(policy.headroom.saturating_sub(policy.reserved())); | fd-reserved | prod | PORTED (`lease::ReservationOwner::for_examined`) |
-| `src/discovery/sweep_attribution.rs:1424` | state.peak_allowance = policy.reserved() + state.examined_limit; | fd-reserved | prod | PORTED (`lease::ReservationOwner::for_examined`) |
-| `src/discovery/sweep_attribution.rs:1429` | pub(crate) fn examined_capacity(&self) -> usize { | fd-lease-methods | prod | PORTED (same name) |
-| `src/discovery/sweep_attribution.rs:1438` | pub(crate) fn examined(&self) -> Result<FdLease, String> { | fd-lease,fd-lease-methods | prod | PORTED (same name; `NoHeadroom` for the reason) |
-| `src/discovery/sweep_attribution.rs:1441` | return Err(FD_RESOURCE_REASON.into()); | fd-resource-reason | prod | PORTED (same name; `NoHeadroom` for the reason) |
-| `src/discovery/sweep_attribution.rs:1449` | Ok(FdLease { | fd-lease | prod | PORTED (same name; `NoHeadroom` for the reason) |
-| `src/discovery/sweep_attribution.rs:1460` | pub(crate) fn reconcile(&self, policy: SegmentPolicy) -> Result<(), String> { | fd-lease-methods,fd-segment-policy | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
-| `src/discovery/sweep_attribution.rs:1462` | if state.census_complete \|\| state.used != [0; 4] \|\| policy.reserved() > policy.headroom { | fd-reserved | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
-| `src/discovery/sweep_attribution.rs:1463` | return Err("identity FD census requires a quiescent collection boundary".into()); | fd-boundary-message | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
-| `src/discovery/sweep_attribution.rs:1466` | .reserved() | fd-reserved | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
-| `src/discovery/sweep_attribution.rs:1468` | .ok_or_else(\|\| FD_RESOURCE_REASON.to_string())?; | fd-resource-reason | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
-| `src/discovery/sweep_attribution.rs:1481` | fn reserve(&self, class: LeaseClass, count: usize) -> Result<FdLease, String> { | fd-lease,fd-lease-class,fd-lease-methods | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1485` | LeaseClass::Retained => (0, policy.retained), | fd-lease-class | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1486` | LeaseClass::Worker => (1, 2 * policy.workers), | fd-lease-class | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1487` | LeaseClass::ImmediatePin => (2, usize::from(policy.headroom >= IMMEDIATE_FDS)), | fd-immediate,fd-lease-class | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1488` | LeaseClass::ImmediateIo => (3, usize::from(policy.headroom >= IMMEDIATE_FDS) * 2), | fd-immediate,fd-lease-class | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1493` | .ok_or_else(\|\| FD_RESOURCE_REASON.to_string())?; | fd-resource-reason | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1503` | assert!(total <= policy.reserved() + custody); | fd-reserved | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1505` | Ok(FdLease { | fd-lease | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1509` | immediate_io: matches!(class, LeaseClass::ImmediateIo), | fd-lease-class | prod | PORTED (private; same name) |
-| `src/discovery/sweep_attribution.rs:1513` | pub(crate) fn batch(&self) -> IoResources { | fd-io-resources,fd-lease-methods | prod | PORTED (same names) |
-| `src/discovery/sweep_attribution.rs:1514` | IoResources { | fd-io-resources | prod | PORTED (same names) |
-| `src/discovery/sweep_attribution.rs:1519` | pub(crate) fn immediate(&self) -> IoResources { | fd-io-resources,fd-lease-methods | prod | PORTED (same names) |
-| `src/discovery/sweep_attribution.rs:1520` | IoResources { | fd-io-resources | prod | PORTED (same names) |
-| `src/discovery/sweep_attribution.rs:1539` | pub(crate) struct FdLease { | fd-lease | prod | PORTED (`lease::FdLease`; same expect text) |
-| `src/discovery/sweep_attribution.rs:1540` | owner: ReservationOwner, | fd-reservation | prod | PORTED (`lease::FdLease`; same expect text) |
-| `src/discovery/sweep_attribution.rs:1547` | pub(crate) struct ProofPools<'p> { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:1548` | pub batch: Option<&'p ProofStatPool>, | fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:1549` | pub immediate: Option<&'p ProofStatPool>, | fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:1552` | impl<'p> ProofPools<'p> { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:1553` | fn for_lease(self, lease: Option<&FdLease>) -> Option<&'p ProofStatPool> { | fd-lease,fd-lease-for,fd-lease-ident,fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:1554` | if lease.is_some_and(\|lease\| lease.immediate_io) { | fd-lease-ident | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:1562` | impl Drop for FdLease { | fd-lease | prod | PORTED (`lease::FdLease`; same expect text) |
-| `src/discovery/sweep_attribution.rs:1581` | pub(crate) struct IoResources { | fd-io-resources | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1582` | owner: ReservationOwner, | fd-reservation | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1586` | impl IoResources { | fd-io-resources | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1587` | pub(crate) fn same_owner(&self, owner: &ReservationOwner) -> bool { | fd-lease-methods,fd-reservation | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1590` | pub(crate) fn pin(&self) -> Result<FdLease, String> { | fd-lease,fd-lease-methods | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1593` | LeaseClass::ImmediatePin | fd-lease-class | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1595` | LeaseClass::Retained | fd-lease-class | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1600` | pub(crate) fn transient(&self) -> Result<FdLease, String> { | fd-lease,fd-lease-methods | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1603` | LeaseClass::ImmediateIo | fd-lease-class | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1605` | LeaseClass::Worker | fd-lease-class | prod | PORTED (`lease::IoResources::*`) |
-| `src/discovery/sweep_attribution.rs:1613` | pub(crate) struct ReservedPin<P> { | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
-| `src/discovery/sweep_attribution.rs:1615` | pub _lease: Option<FdLease>, | fd-lease | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1621` | pub pin: ReservedPin<P>, | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
-| `src/discovery/sweep_attribution.rs:1660` | lease: Option<FdLease>, | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1663` | drop(lease); | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1711` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1716` | let lease = match resources.map(IoResources::transient).transpose() { | fd-io-resources,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1717` | Ok(lease) => lease, | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1729` | io.mapped_files_reserved(pid, ranges, lease) | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1786` | resources: &IoResources, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1837` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1844` | .map(IoResources::transient) | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1847` | let lease = resources | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1848` | .map(IoResources::pin) | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1853` | .map(\|pin\| ReservedPin { pin, _lease: lease }) | fd-lease-ident,fd-reserved-pin | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1911` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1918` | let _transient = match resources.map(IoResources::transient).transpose() { | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1919` | Ok(lease) => lease, | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:1982` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2044` | pools: ProofPools<'p>, | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:2055` | minter: Option<ReservedPin<Arc<crate::process::PidPin>>>, | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
-| `src/discovery/sweep_attribution.rs:2062` | handed_minter: Option<ReservedPin<Arc<crate::process::PidPin>>>, | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
-| `src/discovery/sweep_attribution.rs:2068` | member_owner: ReservationOwner, | fd-reservation | prod | SERVED (type re-point) |
-| `src/discovery/sweep_attribution.rs:2082` | fn member_owner() -> ReservationOwner { | fd-reservation | prod | SERVED (type re-point) |
-| `src/discovery/sweep_attribution.rs:2087` | ReservationOwner::new(SegmentPolicy { | fd-new,fd-reservation,fd-segment-policy | prod | SHAPE (build `LeasePolicy` from the fields + `IMMEDIATE_FDS`) |
-| `src/discovery/sweep_attribution.rs:2162` | lease: Option<FdLease>, | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2173` | drop(self.lease.take()); | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2182` | impl RangeStat for HeldMapFiles { | fd-range-stat | prod | STAYS (lease-gated stat path) |
-| `src/discovery/sweep_attribution.rs:2205` | fn held(&mut self, pid: u32, lease: Option<FdLease>) -> Result<Arc<HeldMapFiles>, String> { | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2215` | lease, | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2247` | pub(crate) fn with_pool(pool: Option<&ProofStatPool>) -> OsConfirmIo<'_> { | fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:2248` | Self::with_pools(ProofPools { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:2254` | pub(crate) fn with_pools(pools: ProofPools<'_>) -> OsConfirmIo<'_> { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
-| `src/discovery/sweep_attribution.rs:2277` | self.handed_minter = Some(ReservedPin { | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
-| `src/discovery/sweep_attribution.rs:2337` | lease: Option<FdLease>, | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2345` | drop(lease); | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2351` | let pool = self.pools.for_lease(lease.as_ref()); | fd-lease-for,fd-lease-ident | prod | STAYS (pool routing) |
-| `src/discovery/sweep_attribution.rs:2352` | let result = match self.held(pid, lease) { | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2353` | Ok(dir) => stat_batch(pool, dir, ranges), | fd-stat-batch | prod | STAYS (lease-gated stat path) |
-| `src/discovery/sweep_attribution.rs:2443` | let lease = match self.member_owner.batch().pin() { | fd-batch-call,fd-lease-ident,fd-pin-call | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2444` | Ok(lease) => lease, | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2455` | self.minter = Some(ReservedPin { | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
-| `src/discovery/sweep_attribution.rs:2457` | _lease: Some(lease), | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
-| `src/discovery/sweep_attribution.rs:2576` | pub pool: Option<&'p ProofStatPool>, | fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:1240` | Self::Timeout => f.write_str(FD_CENSUS_REASON), | fd-census-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1295` | .ok_or_else(\|\| CensusError::Unavailable(FD_CENSUS_REASON.into()))?; | fd-census-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1296` | return Ok(soft.saturating_sub(open).saturating_sub(FD_RESERVE)); | fd-reserve-const | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1298` | Some(Err(_)) => return Err(CensusError::Unavailable(FD_CENSUS_REASON.into())), | fd-census-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1302` | Err(CensusError::Unavailable(FD_CENSUS_REASON.into())) | fd-census-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1310` | fn census_allowance<E>( | fd-census-allowance | test | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1319` | impl SegmentPolicy { | fd-segment-policy | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
+| `src/discovery/sweep_attribution.rs:1334` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 { | rlimit-get,rlimit-nofile | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
+| `src/discovery/sweep_attribution.rs:1335` | return Err(CensusError::Unavailable(FD_CENSUS_REASON.into())); | fd-census-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1338` | let soft = usize::try_from(unsafe { limit.assume_init() }.rlim_cur) | rlimit-cur | prod |  |
+| `src/discovery/sweep_attribution.rs:1339` | .map_err(\|_\| CensusError::Unavailable(FD_CENSUS_REASON.into()))?; | fd-census-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1340` | let census = std::fs::read_dir("/proc/self/fd") | fd-self-fd | prod |  |
+| `src/discovery/sweep_attribution.rs:1341` | .map_err(\|_\| CensusError::Unavailable(FD_CENSUS_REASON.into()))?; | fd-census-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1345` | FD_CENSUS_ENTRIES, | fd-census-entries | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
+| `src/discovery/sweep_attribution.rs:1354` | Ok(Self::from_headroom(headroom, max_workers, candidates)) | fd-from-headroom | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1360` | pub(crate) fn try_snapshot(max_workers: usize, candidates: usize) -> Result<Self, String> { | fd-try-snapshot | prod | SHAPE (limit+count via S5 primitives; minus-one, reserve, policy math stay) |
+| `src/discovery/sweep_attribution.rs:1364` | pub(crate) fn from_headroom(headroom: usize, max_workers: usize, candidates: usize) -> Self { | fd-from-headroom | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1365` | let workers = (headroom.saturating_sub(IMMEDIATE_FDS) / 3) | fd-immediate | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1372` | .saturating_sub(IMMEDIATE_FDS + 2 * workers) | fd-immediate | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1388` | pub(crate) fn fallback_proving() -> Self { | fd-fallback-proving | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1389` | Self::from_headroom(3, 0, 0) | fd-from-headroom | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1394` | pub(crate) fn snapshot(max_workers: usize, candidates: usize) -> Self { | fd-snapshot-def | prod | SHAPE (same) |
+| `src/discovery/sweep_attribution.rs:1400` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 { | rlimit-get,rlimit-nofile | prod | SHAPE (same) |
+| `src/discovery/sweep_attribution.rs:1404` | let soft = usize::try_from(unsafe { limit.assume_init() }.rlim_cur).ok()?; | rlimit-cur | prod |  |
+| `src/discovery/sweep_attribution.rs:1405` | let mut census = std::fs::read_dir("/proc/self/fd").ok()?; | fd-self-fd | prod | PORTED (`lease::ReservationOwner::new`) |
+| `src/discovery/sweep_attribution.rs:1415` | .and_then(\|left\| left.checked_sub(FD_RESERVE)) | fd-reserve-const | prod | SHAPE (same) |
+| `src/discovery/sweep_attribution.rs:1420` | Some(headroom) => Self::from_headroom(headroom, max_workers, candidates), | fd-from-headroom | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1423` | None => Self::from_headroom(IMMEDIATE_FDS, 0, candidates), | fd-from-headroom,fd-immediate | prod | PORTED (`lease::ReservationOwner::for_examined`) |
+| `src/discovery/sweep_attribution.rs:1427` | fn reserved(self) -> usize { | fd-reserved | prod | SHAPE (delegates to `LeasePolicy::reserved` at switch-over; the crate owns the formula) |
+| `src/discovery/sweep_attribution.rs:1428` | usize::from(self.headroom >= IMMEDIATE_FDS) * IMMEDIATE_FDS | fd-immediate | prod | STAYS (sweep policy) |
+| `src/discovery/sweep_attribution.rs:1435` | enum LeaseClass { | fd-lease-class | prod | PORTED (`lease` private enum, same order/cells) |
+| `src/discovery/sweep_attribution.rs:1443` | struct ReservationState { | fd-reservation-state | prod | PORTED (`lease` private struct; policy field becomes `LeasePolicy`) |
+| `src/discovery/sweep_attribution.rs:1444` | policy: SegmentPolicy, | fd-segment-policy | prod | PORTED (`lease` private struct; policy field becomes `LeasePolicy`) |
+| `src/discovery/sweep_attribution.rs:1458` | pub(crate) struct ReservationOwner { | fd-reservation | prod | PORTED (`lease::ReservationOwner::new`) |
+| `src/discovery/sweep_attribution.rs:1459` | state: Arc<Mutex<ReservationState>>, | fd-reservation-state | prod | PORTED (`lease::ReservationOwner::new`) |
+| `src/discovery/sweep_attribution.rs:1462` | impl ReservationOwner { | fd-reservation | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
+| `src/discovery/sweep_attribution.rs:1463` | pub(crate) fn new(policy: SegmentPolicy) -> Self { | fd-segment-policy | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
+| `src/discovery/sweep_attribution.rs:1464` | assert!(policy.reserved() <= policy.headroom); | fd-reserved | prod | PORTED (`lease::ReservationOwner::new`) |
+| `src/discovery/sweep_attribution.rs:1466` | state: Arc::new(Mutex::new(ReservationState { | fd-reservation-state | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
+| `src/discovery/sweep_attribution.rs:1468` | peak_allowance: policy.reserved(), | fd-reserved | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
+| `src/discovery/sweep_attribution.rs:1469` | ..ReservationState::default() | fd-reservation-state | prod | PORTED (`lease::ReservationOwner::new`) |
+| `src/discovery/sweep_attribution.rs:1476` | pub(crate) fn for_examined(policy: SegmentPolicy, cap: usize) -> Self { | fd-for-examined,fd-lease-methods,fd-segment-policy | prod | PORTED (`lease::ReservationOwner::for_examined`) |
+| `src/discovery/sweep_attribution.rs:1480` | state.examined_limit = cap.min(policy.headroom.saturating_sub(policy.reserved())); | fd-reserved | prod |  |
+| `src/discovery/sweep_attribution.rs:1481` | state.peak_allowance = policy.reserved() + state.examined_limit; | fd-reserved | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1486` | pub(crate) fn examined_capacity(&self) -> usize { | fd-lease-methods | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1495` | pub(crate) fn examined(&self) -> Result<FdLease, String> { | fd-lease,fd-lease-methods | prod | PORTED (same name; `NoHeadroom` for the reason) |
+| `src/discovery/sweep_attribution.rs:1498` | return Err(FD_RESOURCE_REASON.into()); | fd-resource-reason | prod | PORTED (same name; `NoHeadroom` for the reason) |
+| `src/discovery/sweep_attribution.rs:1506` | Ok(FdLease { | fd-lease | prod | PORTED (same name; `NoHeadroom` for the reason) |
+| `src/discovery/sweep_attribution.rs:1517` | pub(crate) fn reconcile(&self, policy: SegmentPolicy) -> Result<(), String> { | fd-lease-methods,fd-segment-policy | prod | PORTED (same name; `BoundaryNotQuiescent`/`NoHeadroom`) |
+| `src/discovery/sweep_attribution.rs:1519` | if state.census_complete \|\| state.used != [0; 4] \|\| policy.reserved() > policy.headroom { | fd-reserved | prod | PORTED (same names) |
+| `src/discovery/sweep_attribution.rs:1520` | return Err("identity FD census requires a quiescent collection boundary".into()); | fd-boundary-message | prod | PORTED (same names) |
+| `src/discovery/sweep_attribution.rs:1523` | .reserved() | fd-reserved | prod |  |
+| `src/discovery/sweep_attribution.rs:1525` | .ok_or_else(\|\| FD_RESOURCE_REASON.to_string())?; | fd-resource-reason | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1538` | fn reserve(&self, class: LeaseClass, count: usize) -> Result<FdLease, String> { | fd-lease,fd-lease-class,fd-lease-methods | prod |  |
+| `src/discovery/sweep_attribution.rs:1542` | LeaseClass::Retained => (0, policy.retained), | fd-lease-class | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1543` | LeaseClass::Worker => (1, 2 * policy.workers), | fd-lease-class | prod |  |
+| `src/discovery/sweep_attribution.rs:1544` | LeaseClass::ImmediatePin => (2, usize::from(policy.headroom >= IMMEDIATE_FDS)), | fd-immediate,fd-lease-class | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1545` | LeaseClass::ImmediateIo => (3, usize::from(policy.headroom >= IMMEDIATE_FDS) * 2), | fd-immediate,fd-lease-class | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1550` | .ok_or_else(\|\| FD_RESOURCE_REASON.to_string())?; | fd-resource-reason | prod |  |
+| `src/discovery/sweep_attribution.rs:1560` | assert!(total <= policy.reserved() + custody); | fd-reserved | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1562` | Ok(FdLease { | fd-lease | prod | PORTED (`lease::FdLease`; same expect text) |
+| `src/discovery/sweep_attribution.rs:1566` | immediate_io: matches!(class, LeaseClass::ImmediateIo), | fd-lease-class | prod | PORTED (private; same name) |
+| `src/discovery/sweep_attribution.rs:1570` | pub(crate) fn batch(&self) -> IoResources { | fd-io-resources,fd-lease-methods | prod | PORTED (same names) |
+| `src/discovery/sweep_attribution.rs:1571` | IoResources { | fd-io-resources | prod | PORTED (same names) |
+| `src/discovery/sweep_attribution.rs:1576` | pub(crate) fn immediate(&self) -> IoResources { | fd-io-resources,fd-lease-methods | prod |  |
+| `src/discovery/sweep_attribution.rs:1577` | IoResources { | fd-io-resources | prod |  |
+| `src/discovery/sweep_attribution.rs:1596` | pub(crate) struct FdLease { | fd-lease | prod | PORTED (`lease::FdLease`; same expect text) |
+| `src/discovery/sweep_attribution.rs:1597` | owner: ReservationOwner, | fd-reservation | prod | PORTED (`lease::FdLease`; same expect text) |
+| `src/discovery/sweep_attribution.rs:1604` | pub(crate) struct ProofPools<'p> { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:1605` | pub batch: Option<&'p ProofStatPool>, | fd-proof-pool | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1606` | pub immediate: Option<&'p ProofStatPool>, | fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:1609` | impl<'p> ProofPools<'p> { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:1610` | fn for_lease(self, lease: Option<&FdLease>) -> Option<&'p ProofStatPool> { | fd-lease,fd-lease-for,fd-lease-ident,fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:1611` | if lease.is_some_and(\|lease\| lease.immediate_io) { | fd-lease-ident | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:1619` | impl Drop for FdLease { | fd-lease | prod |  |
+| `src/discovery/sweep_attribution.rs:1638` | pub(crate) struct IoResources { | fd-io-resources | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1639` | owner: ReservationOwner, | fd-reservation | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1643` | impl IoResources { | fd-io-resources | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1644` | pub(crate) fn same_owner(&self, owner: &ReservationOwner) -> bool { | fd-lease-methods,fd-reservation | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1647` | pub(crate) fn pin(&self) -> Result<FdLease, String> { | fd-lease,fd-lease-methods | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1650` | LeaseClass::ImmediatePin | fd-lease-class | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1652` | LeaseClass::Retained | fd-lease-class | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1657` | pub(crate) fn transient(&self) -> Result<FdLease, String> { | fd-lease,fd-lease-methods | prod | PORTED (`lease::IoResources::*`) |
+| `src/discovery/sweep_attribution.rs:1660` | LeaseClass::ImmediateIo | fd-lease-class | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1662` | LeaseClass::Worker | fd-lease-class | prod |  |
+| `src/discovery/sweep_attribution.rs:1670` | pub(crate) struct ReservedPin<P> { | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
+| `src/discovery/sweep_attribution.rs:1672` | pub _lease: Option<FdLease>, | fd-lease | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1678` | pub pin: ReservedPin<P>, | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
+| `src/discovery/sweep_attribution.rs:1717` | lease: Option<FdLease>, | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1720` | drop(lease); | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1768` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1773` | let lease = match resources.map(IoResources::transient).transpose() { | fd-io-resources,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1774` | Ok(lease) => lease, | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1786` | io.mapped_files_reserved(pid, ranges, lease) | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1843` | resources: &IoResources, | fd-io-resources | prod |  |
+| `src/discovery/sweep_attribution.rs:1894` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1901` | .map(IoResources::transient) | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1904` | let lease = resources | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1905` | .map(IoResources::pin) | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1910` | .map(\|pin\| ReservedPin { pin, _lease: lease }) | fd-lease-ident,fd-reserved-pin | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1968` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1975` | let _transient = match resources.map(IoResources::transient).transpose() { | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:1976` | Ok(lease) => lease, | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2039` | resources: Option<&IoResources>, | fd-io-resources | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2101` | pools: ProofPools<'p>, | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:2112` | minter: Option<ReservedPin<Arc<crate::process::PidPin>>>, | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
+| `src/discovery/sweep_attribution.rs:2119` | handed_minter: Option<ReservedPin<Arc<crate::process::PidPin>>>, | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
+| `src/discovery/sweep_attribution.rs:2125` | member_owner: ReservationOwner, | fd-reservation | prod | SERVED (type re-point) |
+| `src/discovery/sweep_attribution.rs:2139` | fn member_owner() -> ReservationOwner { | fd-reservation | prod | SERVED (type re-point) |
+| `src/discovery/sweep_attribution.rs:2144` | ReservationOwner::new(SegmentPolicy { | fd-new,fd-reservation,fd-segment-policy | prod | SHAPE (build `LeasePolicy` from the fields + `IMMEDIATE_FDS`) |
+| `src/discovery/sweep_attribution.rs:2219` | lease: Option<FdLease>, | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2230` | drop(self.lease.take()); | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2239` | impl RangeStat for HeldMapFiles { | fd-range-stat | prod | STAYS (lease-gated stat path) |
+| `src/discovery/sweep_attribution.rs:2262` | fn held(&mut self, pid: u32, lease: Option<FdLease>) -> Result<Arc<HeldMapFiles>, String> { | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2272` | lease, | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2304` | pub(crate) fn with_pool(pool: Option<&ProofStatPool>) -> OsConfirmIo<'_> { | fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:2305` | Self::with_pools(ProofPools { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:2311` | pub(crate) fn with_pools(pools: ProofPools<'_>) -> OsConfirmIo<'_> { | fd-proof-pools | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
+| `src/discovery/sweep_attribution.rs:2334` | self.handed_minter = Some(ReservedPin { | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
+| `src/discovery/sweep_attribution.rs:2394` | lease: Option<FdLease>, | fd-lease,fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2402` | drop(lease); | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2408` | let pool = self.pools.for_lease(lease.as_ref()); | fd-lease-for,fd-lease-ident | prod | STAYS (pool routing) |
+| `src/discovery/sweep_attribution.rs:2409` | let result = match self.held(pid, lease) { | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2410` | Ok(dir) => stat_batch(pool, dir, ranges), | fd-stat-batch | prod | STAYS (lease-gated stat path) |
+| `src/discovery/sweep_attribution.rs:2500` | let lease = match self.member_owner.batch().pin() { | fd-batch-call,fd-lease-ident,fd-pin-call | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2501` | Ok(lease) => lease, | fd-lease-ident | prod |  |
+| `src/discovery/sweep_attribution.rs:2512` | self.minter = Some(ReservedPin { | fd-reserved-pin | prod | STAYS (holder stays; the inner lease re-points per the `FdLease` rows) |
+| `src/discovery/sweep_attribution.rs:2514` | _lease: Some(lease), | fd-lease-ident | prod | SERVED (type re-point; calls unchanged) |
+| `src/discovery/sweep_attribution.rs:2633` | pub pool: Option<&'p ProofStatPool>, | fd-proof-pool | prod | STAYS (pool routing stays; reads the flag via `is_immediate_io()`) |
 | `src/discovery/sweep_attribution_tests.rs:2716` | for threads in 1..=MAX_PROOF_STAT_THREADS { | fd-max-proof-threads | test |  |
 | `src/discovery/sweep_attribution_tests.rs:2717` | ProofStatPool::scoped(threads, \|pool\| { | fd-proof-pool | test |  |
 | `src/discovery/sweep_attribution_tests.rs:2719` | crate::discovery::proof_stats::stat_batch(pool, source.clone(), &ranges), | fd-stat-batch | test |  |
@@ -1260,41 +1256,40 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/sweep_attribution_tests.rs:3119` | let pass = \|pool: Option<&ProofStatPool>, ceiling: u64\| { | fd-proof-pool | test |  |
 | `src/discovery/sweep_attribution_tests.rs:3150` | for threads in 1..=MAX_PROOF_STAT_THREADS { | fd-max-proof-threads | test |  |
 | `src/discovery/sweep_attribution_tests.rs:3151` | ProofStatPool::scoped(threads, \|pool\| { | fd-proof-pool | test |  |
-| `src/discovery/sweep_attribution_tests.rs:3768` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/sweep_attribution_tests.rs:3769` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:3774` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:4380` | let owner = ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/sweep_attribution_tests.rs:4381` | SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"), | fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:4386` | .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census")) | fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8301` | let policy = SegmentPolicy::from_headroom(3, 4, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8302` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8443` | let policy = SegmentPolicy::from_headroom(headroom, 4, 100); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8445` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8468` | let policy = SegmentPolicy::from_headroom(usize::MAX, usize::MAX, 2); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8470` | assert_eq!(ReservationOwner::new(policy).state_for_test().3, 9); | fd-new,fd-reservation | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8475` | let policy = SegmentPolicy::from_headroom(10, 0, 0); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8476` | let owner = ReservationOwner::for_examined(policy, 2); | fd-for-examined,fd-reservation | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8477` | assert_eq!(owner.examined_capacity(), 2); | fd-capacity-call | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8478` | let first = owner.examined().unwrap(); | fd-examined-call | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8481` | let second = sibling.examined().unwrap(); | fd-examined-call | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8483` | assert!(owner.examined().is_err(), "cap multiplied by owner clones"); | fd-examined-call | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8500` | assert_eq!(census_allowance(100, entries(), 4, \|\| true).unwrap(), 34); | fd-census-allowance | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8501` | assert_eq!(census_allowance(64, entries(), 4, \|\| true).unwrap(), 0); | fd-census-allowance | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8503` | census_allowance(100, entries(), 3, \|\| true).unwrap_err(), | fd-census-allowance | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8504` | FD_CENSUS_REASON | fd-census-reason | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8507` | census_allowance(100, [Ok(()), Err(())].into_iter(), 4, \|\| true).unwrap_err(), | fd-census-allowance | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8508` | FD_CENSUS_REASON | fd-census-reason | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8512` | census_allowance(100, entries(), 4, \|\| { | fd-census-allowance | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8520` | census_allowance(100, entries(), 4, \|\| false).is_err(), | fd-census-allowance | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8523` | assert!(census_allowance(100, std::iter::empty::<Result<(), ()>>(), 4, \|\| true).is_err()); | fd-census-allowance | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8526` | match SegmentPolicy::try_snapshot(0, 0) { | fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8528` | Err(reason) => assert_eq!(reason, FD_CENSUS_REASON), | fd-census-reason | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8534` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 2); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8535` | let hold = owner.examined().unwrap(); | fd-examined-call | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8539` | let fresh = SegmentPolicy::from_headroom(6, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8553` | owner.examined().is_err(), | fd-examined-call | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8574` | let policy = SegmentPolicy::from_headroom(3, 4, 2); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/discovery/sweep_attribution_tests.rs:8575` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/sweep_attribution_tests.rs:3768` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:3771` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:4377` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:4380` | .reconcile(SegmentPolicy::from_headroom(6, 1, 1)) | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8295` | let policy = SegmentPolicy::from_headroom(3, 4, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8296` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8437` | let policy = SegmentPolicy::from_headroom(headroom, 4, 100); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8439` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8462` | let policy = SegmentPolicy::from_headroom(usize::MAX, usize::MAX, 2); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8464` | assert_eq!(ReservationOwner::new(policy).state_for_test().3, 9); | fd-new,fd-reservation | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8469` | let policy = SegmentPolicy::from_headroom(10, 0, 0); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8470` | let owner = ReservationOwner::for_examined(policy, 2); | fd-for-examined,fd-reservation | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8471` | assert_eq!(owner.examined_capacity(), 2); | fd-capacity-call | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8472` | let first = owner.examined().unwrap(); | fd-examined-call | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8475` | let second = sibling.examined().unwrap(); | fd-examined-call | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8477` | assert!(owner.examined().is_err(), "cap multiplied by owner clones"); | fd-examined-call | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8494` | assert_eq!(census_allowance(100, entries(), 4, \|\| true).unwrap(), 34); | fd-census-allowance | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8495` | assert_eq!(census_allowance(64, entries(), 4, \|\| true).unwrap(), 0); | fd-census-allowance | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8497` | census_allowance(100, entries(), 3, \|\| true).unwrap_err(), | fd-census-allowance | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8498` | FD_CENSUS_REASON | fd-census-reason | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8501` | census_allowance(100, [Ok(()), Err(())].into_iter(), 4, \|\| true).unwrap_err(), | fd-census-allowance | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8502` | FD_CENSUS_REASON | fd-census-reason | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8506` | census_allowance(100, entries(), 4, \|\| { | fd-census-allowance | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8514` | census_allowance(100, entries(), 4, \|\| false).is_err(), | fd-census-allowance | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8517` | assert!(census_allowance(100, std::iter::empty::<Result<(), ()>>(), 4, \|\| true).is_err()); | fd-census-allowance | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8520` | match SegmentPolicy::try_snapshot(0, 0) { | fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8522` | Err(reason) => assert_eq!(reason, FD_CENSUS_REASON), | fd-census-reason | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8554` | assert_eq!(CensusError::Timeout.to_string(), FD_CENSUS_REASON); | fd-census-reason | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8569` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 2); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8570` | let hold = owner.examined().unwrap(); | fd-examined-call | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8574` | let fresh = SegmentPolicy::from_headroom(6, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8588` | owner.examined().is_err(), | fd-examined-call | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8609` | let policy = SegmentPolicy::from_headroom(3, 4, 2); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/discovery/sweep_attribution_tests.rs:8610` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
 | `src/doctor.rs:153` | const CAP_SYS_PTRACE_BIT: u32 = 19; | cap-bit | prod | SHAPE (numbers re-point to the crate consts; the diagnosis table stays) |
 | `src/doctor.rs:154` | const CAP_SYS_ADMIN_BIT: u32 = 21; | cap-bit | prod | SHAPE (numbers re-point to the crate consts; the diagnosis table stays) |
 | `src/doctor.rs:157` | const CAP_BITS: [(u32, &str); 6] = [ | cap-bits-table | prod | SHAPE (numbers re-point to the crate consts; the diagnosis table stays) |
@@ -1612,7 +1607,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:864` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
 | `src/fd_budget.rs:867` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
 | `src/fd_budget.rs:869` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
-| `src/inspect.rs:736` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
+| `src/inspect.rs:737` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
 | `src/inspect_system.rs:173` | census: Result<SegmentPolicy, String>, | fd-segment-policy | test |  |
 | `src/inspect_system.rs:174` | ) -> Result<SegmentPolicy, String> { | fd-segment-policy | test |  |
 | `src/inspect_system.rs:578` | subject: crate::process_access::CHECK_NAME.into(), | label-check-name,label-path | test | TEST (test fixture) |
@@ -1628,56 +1623,56 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/inspect_system.rs:2149` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 2); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
 | `src/inspect_system.rs:2195` | assert_eq!(owner.examined_capacity(), 0); | fd-capacity-call | test |  |
 | `src/inspect_system.rs:2196` | assert!(owner.examined().is_err()); | fd-examined-call | test |  |
-| `src/inspect_system.rs:4506` | let policy = SegmentPolicy::from_headroom(12, 2, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/inspect_system.rs:4507` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/inspect_system.rs:6248` | pub(crate) fn harden_spawn(command: &mut Command) { | close-harden-spawn | test |  |
-| `src/inspect_system.rs:6280` | libc::SYS_close_range, | close-sys | test |  |
-| `src/inspect_system.rs:6283` | libc::CLOSE_RANGE_CLOEXEC, | close-cloexec-flag | test |  |
-| `src/inspect_system.rs:6305` | Self::harden_spawn(command); | close-harden-spawn | test |  |
-| `src/inspect_system.rs:6587` | owner: ReservationOwner, | fd-reservation | test |  |
-| `src/inspect_system.rs:6599` | lease: Option<FdLease>, | fd-lease | test |  |
-| `src/inspect_system.rs:6718` | let mut policy = SegmentPolicy::from_headroom(headroom, 4, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
-| `src/inspect_system.rs:6727` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/inspect_system.rs:7579` | held.owner.examined_capacity(), | fd-capacity-call | test |  |
-| `src/inspect_system/assemble.rs:1338` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
-| `src/inspect_system/assemble.rs:1700` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
-| `src/inspect_system/assemble.rs:1705` | crate::process_access::FIX | label-fix,label-path | prod | STAYS (gap vocabulary) |
-| `src/inspect_system/collect.rs:566` | match SegmentPolicy::try_snapshot(0, 0) { | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/collect.rs:567` | Ok(policy) => ExaminedCustody::new(ReservationOwner::for_examined(policy, cap), callers), | fd-for-examined,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
-| `src/inspect_system/collect.rs:570` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(0, 0, 0), 0), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
-| `src/inspect_system/collect.rs:614` | let access_block = crate::process_access::detect(&pids); | label-path | prod | SERVED (through the staying diagnosis) |
-| `src/inspect_system/collect.rs:616` | crate::process_access::warn_once(block); | label-path | prod | SERVED (through the staying diagnosis) |
-| `src/inspect_system/collect.rs:792` | subject: crate::process_access::CHECK_NAME.into(), | label-check-name,label-path | prod | STAYS (gap vocabulary) |
-| `src/inspect_system/collect.rs:793` | reason: crate::process_access::gap_reason(block, Some(unreadable)), | label-path | prod | STAYS (gap vocabulary) |
-| `src/inspect_system/collect.rs:1430` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
+| `src/inspect_system.rs:4525` | let policy = SegmentPolicy::from_headroom(12, 2, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/inspect_system.rs:4526` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/inspect_system.rs:6267` | pub(crate) fn harden_spawn(command: &mut Command) { | close-harden-spawn | test |  |
+| `src/inspect_system.rs:6299` | libc::SYS_close_range, | close-sys | test |  |
+| `src/inspect_system.rs:6302` | libc::CLOSE_RANGE_CLOEXEC, | close-cloexec-flag | test |  |
+| `src/inspect_system.rs:6324` | Self::harden_spawn(command); | close-harden-spawn | test |  |
+| `src/inspect_system.rs:6606` | owner: ReservationOwner, | fd-reservation | test |  |
+| `src/inspect_system.rs:6618` | lease: Option<FdLease>, | fd-lease | test |  |
+| `src/inspect_system.rs:6737` | let mut policy = SegmentPolicy::from_headroom(headroom, 4, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
+| `src/inspect_system.rs:6746` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
+| `src/inspect_system.rs:7977` | held.owner.examined_capacity(), | fd-capacity-call | test |  |
+| `src/inspect_system/assemble.rs:1343` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/assemble.rs:1706` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/assemble.rs:1711` | crate::process_access::FIX | label-fix,label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/collect.rs:577` | match SegmentPolicy::try_snapshot(0, 0) { | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/collect.rs:578` | Ok(policy) => ExaminedCustody::new(ReservationOwner::for_examined(policy, cap), callers), | fd-for-examined,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
+| `src/inspect_system/collect.rs:581` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(0, 0, 0), 0), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
+| `src/inspect_system/collect.rs:625` | let access_block = crate::process_access::detect(&pids); | label-path | prod | SERVED (through the staying diagnosis) |
+| `src/inspect_system/collect.rs:627` | crate::process_access::warn_once(block); | label-path | prod | SERVED (through the staying diagnosis) |
+| `src/inspect_system/collect.rs:812` | subject: crate::process_access::CHECK_NAME.into(), | label-check-name,label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/collect.rs:813` | reason: crate::process_access::gap_reason(block, Some(unreadable)), | label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/collect.rs:1450` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
 | `src/inspect_system/identity.rs:25` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
-| `src/inspect_system/identity.rs:85` | let census = SegmentPolicy::try_snapshot(shard_threads(), collection.sweep.len()); | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:89` | Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:90` | let census = SegmentPolicy::try_snapshot(shard_threads(), collection.sweep.len()); | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
 | `src/inspect_system/identity.rs:94` | Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:100` | let policy = SegmentPolicy::snapshot(shard_threads(), collection.sweep.len()); | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:101` | (policy, ReservationOwner::new(policy)) | fd-new,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
-| `src/inspect_system/identity.rs:103` | let attribute = \|pools: ProofPools<'_>\| { | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:167` | census: Result<SegmentPolicy, String>, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:168` | ) -> Result<SegmentPolicy, String> { | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:180` | crate::discovery::sweep_attribution::FD_CENSUS_REASON | fd-census-reason | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:182` | let policy = SegmentPolicy::fallback_proving(); | fd-fallback-proving,fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:183` | held.owner.reconcile(policy)?; | fd-reconcile-call | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:192` | policy: SegmentPolicy, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:194` | body: impl FnOnce(ProofPools<'_>) -> R, | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:196` | ProofStatPool::scoped(threads, \|pool\| { | fd-proof-pool | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:197` | body(ProofPools { | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:357` | SegmentPolicy::try_snapshot(0, 0).map(\|policy\| policy.headroom) | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:890` | resources: &IoResources, | fd-io-resources | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:951` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
-| `src/inspect_system/identity.rs:1011` | let census = SegmentPolicy::try_snapshot(shard_threads(), collection.sweep.len()); | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:1014` | Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:1019` | Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:1331` | segment_policy: SegmentPolicy, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:1332` | reservations: &ReservationOwner, | fd-reservation | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:1334` | pools: ProofPools<'_>, | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:1529` | policy: SegmentPolicy, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/identity.rs:1530` | owner: &ReservationOwner, | fd-reservation | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/inventory_cgroup.rs:1150` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
+| `src/inspect_system/identity.rs:99` | Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:105` | let policy = SegmentPolicy::snapshot(shard_threads(), collection.sweep.len()); | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:106` | (policy, ReservationOwner::new(policy)) | fd-new,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
+| `src/inspect_system/identity.rs:108` | let attribute = \|pools: ProofPools<'_>\| { | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:174` | census: Result<SegmentPolicy, String>, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:175` | ) -> Result<SegmentPolicy, String> { | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:187` | crate::discovery::sweep_attribution::FD_CENSUS_REASON | fd-census-reason | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:189` | let policy = SegmentPolicy::fallback_proving(); | fd-fallback-proving,fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:190` | held.owner.reconcile(policy)?; | fd-reconcile-call | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:199` | policy: SegmentPolicy, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:201` | body: impl FnOnce(ProofPools<'_>) -> R, | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:203` | ProofStatPool::scoped(threads, \|pool\| { | fd-proof-pool | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:204` | body(ProofPools { | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:364` | SegmentPolicy::try_snapshot(0, 0).map(\|policy\| policy.headroom) | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:911` | resources: &IoResources, | fd-io-resources | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:972` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
+| `src/inspect_system/identity.rs:1037` | let census = SegmentPolicy::try_snapshot(shard_threads(), collection.sweep.len()); | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:1040` | Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:1045` | Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into()) | fd-census-reason | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:1359` | segment_policy: SegmentPolicy, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:1360` | reservations: &ReservationOwner, | fd-reservation | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:1362` | pools: ProofPools<'_>, | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:1557` | policy: SegmentPolicy, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/identity.rs:1558` | owner: &ReservationOwner, | fd-reservation | prod | STAYS (inspect confirmation policy) |
+| `src/inspect_system/inventory_cgroup.rs:1155` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
 | `src/inventory/capture.rs:939` | fd_exhausted, | fd-exhausted-flag | prod | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:975` | buffer.fd_exhausted \|= fd_exhausted; | fd-exhausted-flag | prod | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:1019` | fd_exhausted: _fd_exhausted, | fd-exhausted-flag | prod | STAYS (capture policy flag) |
@@ -1687,25 +1682,25 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/inventory/capture.rs:1389` | &mut self.tick_fd_exhausted, | fd-tick-exhausted-flag | prod | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:1411` | &mut self.tick_fd_exhausted, | fd-tick-exhausted-flag | prod | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:1470` | if receipt.fd_exhausted { | fd-exhausted-flag | prod | STAYS (capture policy flag) |
-| `src/inventory/capture_tests.rs:826` | receipt.fd_exhausted = true; | fd-exhausted-flag | test |  |
-| `src/inventory/capture_tests.rs:3224` | fd_exhausted: true, | fd-exhausted-flag | test |  |
-| `src/inventory/capture_tests.rs:3269` | assert!(buffer.fd_exhausted); | fd-exhausted-flag | test |  |
-| `src/inventory/capture_tests.rs:3309` | receipt.fd_exhausted = true; | fd-exhausted-flag | test |  |
-| `src/inventory/dashboard_run.rs:549` | trim_pass_heap(); | alloc-trim-pass | prod | STAYS (same) |
-| `src/inventory/dashboard_run.rs:592` | trim_pass_heap(); | alloc-trim-pass | prod | STAYS (same) |
+| `src/inventory/capture_tests.rs:833` | receipt.fd_exhausted = true; | fd-exhausted-flag | test |  |
+| `src/inventory/capture_tests.rs:3246` | fd_exhausted: true, | fd-exhausted-flag | test |  |
+| `src/inventory/capture_tests.rs:3291` | assert!(buffer.fd_exhausted); | fd-exhausted-flag | test |  |
+| `src/inventory/capture_tests.rs:3331` | receipt.fd_exhausted = true; | fd-exhausted-flag | test |  |
+| `src/inventory/dashboard_run.rs:551` | trim_pass_heap(); | alloc-trim-pass | prod | STAYS (same) |
+| `src/inventory/dashboard_run.rs:594` | trim_pass_heap(); | alloc-trim-pass | prod | STAYS (same) |
 | `src/inventory/output_tests.rs:865` | let count = \|\| std::fs::read_dir("/proc/self/fd").unwrap().count(); | fd-self-fd | test |  |
 | `src/inventory/pass.rs:29` | pub(crate) fn reclaim_pass_heap() { | alloc-reclaim | prod | STAYS (pass-boundary heap release is not the startup arena cap; single site, nothing to dedup) |
 | `src/inventory/pass.rs:32` | trim_pass_heap(); | alloc-trim-pass | prod | STAYS (pass-boundary heap release is not the startup arena cap; single site, nothing to dedup) |
 | `src/inventory/pass.rs:37` | pub(crate) fn trim_pass_heap() { | alloc-trim-pass | prod | STAYS (pass-boundary heap release is not the startup arena cap; single site, nothing to dedup) |
 | `src/inventory/pass.rs:42` | libc::malloc_trim(0); | alloc-trim | prod | STAYS (pass-boundary heap release is not the startup arena cap; single site, nothing to dedup) |
-| `src/inventory/setup.rs:1802` | !crate::caps::missing_for_live(crate::caps::read_effective().unwrap_or(0)) | cap-missing-live,cap-read-eff,caps-path | prod | SERVED for the read (profile stays) |
-| `src/inventory/setup.rs:1807` | crate::userns::in_init_user_ns(), | userns-init,userns-path | prod | STAYS (profile; the reads/drop are SERVED per §5) |
-| `src/inventory/setup.rs:1846` | let sets = crate::caps::read_sets_via_capget() | cap-read-capget,caps-path | prod | SERVED (path swap) |
-| `src/inventory/setup.rs:1849` | let keep = crate::caps::post_setup_keep(multi, true, false, sets.effective); | cap-post-keep,caps-path | prod | STAYS (profile; the reads/drop are SERVED per §5) |
-| `src/inventory/setup.rs:1850` | if crate::caps::post_setup_shed_needed(keep, sets) { | cap-post-needed,caps-path | prod | STAYS (profile; the reads/drop are SERVED per §5) |
-| `src/inventory/setup.rs:1851` | crate::caps::drop_to_keep(keep) | cap-drop,caps-path | prod | SERVED (path swap) |
-| `src/inventory/terminal.rs:558` | reclaim_pass_heap(); | alloc-reclaim | prod | STAYS (same) |
-| `src/inventory/tests.rs:1347` | reason.contains(crate::userns::CAUSE_CODE), | userns-cause-code,userns-path | test | TEST (stays) |
+| `src/inventory/setup.rs:1955` | !crate::caps::missing_for_live(crate::caps::read_effective().unwrap_or(0)) | cap-missing-live,cap-read-eff,caps-path | prod | SERVED for the read (profile stays) |
+| `src/inventory/setup.rs:1960` | crate::userns::in_init_user_ns(), | userns-init,userns-path | prod | STAYS (profile; the reads/drop are SERVED per §5) |
+| `src/inventory/setup.rs:1999` | let sets = crate::caps::read_sets_via_capget() | cap-read-capget,caps-path | prod | SERVED (path swap) |
+| `src/inventory/setup.rs:2002` | let keep = crate::caps::post_setup_keep(multi, true, false, sets.effective); | cap-post-keep,caps-path | prod | STAYS (profile; the reads/drop are SERVED per §5) |
+| `src/inventory/setup.rs:2003` | if crate::caps::post_setup_shed_needed(keep, sets) { | cap-post-needed,caps-path | prod | STAYS (profile; the reads/drop are SERVED per §5) |
+| `src/inventory/setup.rs:2004` | crate::caps::drop_to_keep(keep) | cap-drop,caps-path | prod | SERVED (path swap) |
+| `src/inventory/terminal.rs:563` | reclaim_pass_heap(); | alloc-reclaim | prod | STAYS (same) |
+| `src/inventory/tests.rs:1354` | reason.contains(crate::userns::CAUSE_CODE), | userns-cause-code,userns-path | test | TEST (stays) |
 | `src/main.rs:23` | let _ = p11scope::allocator::apply_allocator_tuning(); | alloc-apply,alloc-path | prod | SERVED (path swap) |
 | `src/main.rs:128` | && let Some(effective) = p11scope::caps::read_effective() | cap-read-eff,caps-path | prod | SERVED (path swap) |
 | `src/main.rs:130` | p11scope::caps::set_invoking_effective(effective); | cap-set-invoking,caps-path | prod | STAYS (app startup wiring) |
@@ -1886,18 +1881,18 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/tests.rs:3554` | k: libc::SYS_close_range as u32, | close-sys | test |  |
 | `src/run/tests.rs:3600` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
 | `src/run/tests.rs:17875` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
-| `src/scope/inventory_cgroup.rs:255` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:304` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:979` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:1152` | \| CgroupIncomplete::FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:1355` | let entry = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/scope/inventory_cgroup.rs:1559` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/scope/inventory_cgroup.rs:1740` | let has_membership_stream = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/scope/inventory_cgroup.rs:1770` | fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
-| `src/scope/inventory_cgroup.rs:1815` | MembershipOutcome::Unknown(CgroupIncomplete::FdLimit) | fd-limit-type | test |  |
-| `src/scope/inventory_cgroup.rs:1832` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
+| `src/scope/inventory_cgroup.rs:303` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:352` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:1027` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:1200` | \| CgroupIncomplete::FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:1421` | let entry = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
+| `src/scope/inventory_cgroup.rs:1625` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
+| `src/scope/inventory_cgroup.rs:1806` | let has_membership_stream = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
+| `src/scope/inventory_cgroup.rs:1836` | fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
 | `src/scope/inventory_cgroup.rs:1881` | MembershipOutcome::Unknown(CgroupIncomplete::FdLimit) | fd-limit-type | test |  |
-| `src/scope/inventory_cgroup.rs:2067` | CgroupIncomplete::FdLimit, | fd-limit-type | test |  |
+| `src/scope/inventory_cgroup.rs:1898` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
+| `src/scope/inventory_cgroup.rs:1947` | MembershipOutcome::Unknown(CgroupIncomplete::FdLimit) | fd-limit-type | test |  |
+| `src/scope/inventory_cgroup.rs:2133` | CgroupIncomplete::FdLimit, | fd-limit-type | test |  |
 | `src/sink.rs:251` | Err(error) if is_fd_exhaustion(&error) => match borrowed_diagnostic_transport(fd) { | fd-is-exhaustion | prod | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |
 | `src/sink.rs:418` | Err(error) if is_fd_exhaustion(&error) => match borrowed_diagnostic_transport(fd) { | fd-is-exhaustion | prod | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |
 | `src/sink.rs:625` | PreservedClone::CloneFailed(error) if is_fd_exhaustion(&error) => { | fd-is-exhaustion | prod | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |

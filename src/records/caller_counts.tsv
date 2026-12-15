@@ -82,7 +82,7 @@ UnknownReason:151
 UnknownReason::code:8
 UnknownReason::detail:3
 UnknownReason::text:4
-UseCoverage:309
+UseCoverage:310
 UseCoverage::is_witnessed:12
 UseCoverage::state:12
 VERDICT_ATTRIBUTION_ONLY:7

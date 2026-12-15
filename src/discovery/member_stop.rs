@@ -897,7 +897,7 @@ impl Engine {
                     fuse_rows,
                 )
             });
-        let ((cleared, providers), fuse_rows) = match rows {
+        let ((cleared, providers, walk_unproven), fuse_rows) = match rows {
             Ok(proven) => proven,
             Err(error) => {
                 self.member_stops.stats.unreadable =
@@ -926,18 +926,18 @@ impl Engine {
                 self.member_stops.stats.fuse_resumes.saturating_add(1);
             self.note_first_use_gap(tgid, "a mapped file is FUSE-backed");
         }
-        // A stopping file that was not proven (unmapped since, or
-        // unreadable) stays uncleared, so a later mapper stops and tries
-        // again. This member runs with it unproven, whether at once or
-        // after a hold for another provider it maps: it may be a
-        // provider, so the named first-use gap is filed.
+        // A file not proven (the stopping file unmapped or unreadable, or
+        // a row the walk never reached) stays uncleared, so a later mapper
+        // stops and tries again. This member runs with it unproven, now or
+        // after a hold for another provider: it may be a provider, so the
+        // named first-use gap is filed.
         let stopping_proven = cleared.contains(&stop.file)
             || self.member_stops.cleared.contains(&stop.file)
             || providers.iter().any(|(key, _)| *key == stop.file);
-        if !stopping_proven {
+        if !stopping_proven || walk_unproven {
             self.member_stops.stats.unproven_resumes =
                 self.member_stops.stats.unproven_resumes.saturating_add(1);
-            self.note_first_use_gap(tgid, "its stopping file was not proven");
+            self.note_first_use_gap(tgid, "a mapped file was not proven");
         }
         if providers.is_empty() {
             self.resume_or_force(io, &pin, since_ns, now_ns);
@@ -1008,31 +1008,29 @@ impl Engine {
         }
     }
 
-    /// Proves every uncleared executable row: non-providers come back as
-    /// keys to clear, providers as staged learned candidates. Each open's
-    /// meter charges the engine budget as it ends; a refused charge
-    /// stops before the next file (its rows stay unproven: the gap).
+    /// Proves uncleared executable rows (non-providers to clear, providers
+    /// staged); each open's meter charges the engine budget, a refused
+    /// charge stops the walk, and a row it never reaches sets the flag.
     fn prove_member_rows(
         &mut self,
         pin: &crate::process::PidPin,
         proc: &crate::process::ProcPin<'_>,
         rows: Vec<ExecRow>,
         deadline: std::time::Instant,
-    ) -> (Vec<MemberFileKey>, ProviderRows) {
+    ) -> (Vec<MemberFileKey>, ProviderRows, bool) {
         let mut seen = BTreeSet::new();
         let mut cleared = Vec::new();
         let mut providers = Vec::new();
-        let mut charged = Ok(());
+        let (mut charged, mut unproven) = (Ok(()), false);
         for row in rows {
-            if charged.is_err() {
-                break;
-            }
-            if seen.len() >= MEMBER_STOP_FILES_PER_MEMBER {
-                break;
-            }
-            if self.member_stops.cleared.contains(&row.key) || !seen.insert(row.key) {
+            if self.member_stops.cleared.contains(&row.key) || seen.contains(&row.key) {
                 continue;
             }
+            if charged.is_err() || seen.len() >= MEMBER_STOP_FILES_PER_MEMBER {
+                unproven = true;
+                break;
+            }
+            seen.insert(row.key);
             let Ok(file) = open_exec_row(proc, pin.pid(), &row, deadline) else {
                 continue;
             };
@@ -1081,7 +1079,7 @@ impl Engine {
                 Err(_) => {}
             }
         }
-        (cleared, providers)
+        (cleared, providers, unproven)
     }
 
     /// Whether a proven provider falls outside the capture's selection:

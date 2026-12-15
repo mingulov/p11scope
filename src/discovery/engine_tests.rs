@@ -22,6 +22,8 @@ mod carried_fix3;
 mod exit_proof;
 #[path = "inventory_claims_tests.rs"]
 mod inventory_claims;
+#[path = "member_stop_charge_tests.rs"]
+mod member_stop_charge;
 #[path = "tabled_readiness_tests.rs"]
 mod tabled_readiness;
 use crate::discovery::identity::test_fixture::{
@@ -112630,37 +112632,6 @@ fn member_stop_refused_provider_is_no_attached_resume() {
                 .any(|skip| skip.name == "learned provider file" && skip.reason == reason),
             "{reason}: {public:?}"
         );
-    }
-}
-
-/// Ruling (a): each member file's proof meter is charged to the engine
-/// budget as its open ends; a refused charge stops the walk before the
-/// next file (left unproven, uncleared), while the provider it proved
-/// keeps its answer (held). The healthy twin clears its neighbors.
-#[test]
-fn member_stop_refused_proof_charge_stops_the_file_walk() {
-    for drained in [false, true] {
-        let (fixture, _view, _module, _pins) = loaded_seed_provider();
-        let pid = fixture.child.id();
-        let library = fixture._dir.path().join("seed-provider.so");
-        stop_member_for_test(pid);
-        let key = member_exec_key_for_test(pid, &library);
-        let mut io = ScriptedMemberStops::default();
-        io.rows.insert(pid, member_stop_row(pid, &library, key));
-        let mut engine = member_stop_engine();
-        if drained {
-            let spent = engine.budget.work_units_count();
-            engine.budget.set_work_ceiling_for_test(spent);
-        }
-        let mut session = ScriptedSession::default();
-        engine.service_member_stops(&mut io, &mut session, Some(10));
-        let holds = engine.member_stop_stats_for_test().provider_holds;
-        assert_eq!(
-            holds, 1,
-            "drained={drained}: the proven provider keeps its answer"
-        );
-        let neighbors = io.cleared.iter().any(|cleared| *cleared != key);
-        assert_eq!(neighbors, !drained, "{drained}: {:?}", io.cleared);
     }
 }
 

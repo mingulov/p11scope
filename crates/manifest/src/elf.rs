@@ -33,12 +33,13 @@ pub use crate::elf_hash::{ProofCharge, ProofMeter, ProofSpend};
 pub use crate::elf_needed::needed_libraries;
 pub(crate) use crate::elf_rawscan::raw_scan_facts_from_bytes_with_names;
 pub use crate::elf_rawscan::{
-    read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_with_reader,
+    LOADER_LAYOUT_REFUSAL, read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_with_reader,
 };
 pub use crate::elf_snapshot::classified_object;
 pub(crate) use crate::elf_snapshot::{
     classified_validated_object, parse, validated_segment_ranges,
 };
+pub use crate::loader_view::{LoadSegment, LoaderView};
 
 pub(crate) const MAX_INTERPRETER_BYTES: usize = 4096;
 

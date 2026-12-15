@@ -64,6 +64,7 @@ fn the_dynamic_segment_must_land_whole_on_its_file_range() {
 #[test]
 fn any_overlap_or_wrap_doubts_every_translation() {
     let healthy = two_loads();
+    assert!(healthy.is_plain());
     assert_eq!(healthy.file_offset(0x1010, 0x10), Some(0x10));
     for loads in [
         // A later file-backed load over the middle of the first.
@@ -86,8 +87,14 @@ fn any_overlap_or_wrap_doubts_every_translation() {
             load(0x1000, 0x0, 0x800, 0x800, true),
             load(u64::MAX - 0x10, 0x4000, 0x8, 0x100, false),
         ],
+        // A load whose file range wraps (DS F5).
+        vec![
+            load(0x1000, 0x0, 0x800, 0x800, true),
+            load(0x4000, u64::MAX - 0x10, 0x100, 0x100, false),
+        ],
     ] {
         let view = LoaderView::new(loads.clone());
+        assert!(!view.is_plain(), "{loads:?}");
         assert_eq!(view.file_offset(0x1010, 0x10), None, "{loads:?}");
         assert_eq!(view.executable_file_offset(0x1010), None, "{loads:?}");
         assert!(!view.dynamic_segment_agrees(0x1000, 0, 0x10), "{loads:?}");

@@ -9,7 +9,7 @@
 /// One `PT_LOAD` as the loader maps it: `filesz` file bytes from
 /// `offset` at `vaddr`, zero-filled to `memsz`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LoadSegment {
+pub struct LoadSegment {
     pub vaddr: u64,
     pub offset: u64,
     pub filesz: u64,
@@ -34,15 +34,22 @@ impl LoadSegment {
 /// segment's `p_offset` — every translation doubts instead of modelling
 /// which mapping wins.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LoaderView {
+pub struct LoaderView {
     loads: Vec<LoadSegment>,
     plain: bool,
 }
 
 impl LoaderView {
-    pub(crate) fn new(loads: Vec<LoadSegment>) -> Self {
+    pub fn new(loads: Vec<LoadSegment>) -> Self {
         let plain = plain_layout(&loads);
         Self { loads, plain }
+    }
+
+    /// Whether the layout is plain (see [`LoaderView`]): every
+    /// translation doubts otherwise, and a consumer that reads the
+    /// mapping without translating (anchor ranges) doubts with it.
+    pub fn is_plain(&self) -> bool {
+        self.plain
     }
 
     /// The view of a parsed object's `PT_LOAD` segments (`object`
@@ -72,7 +79,7 @@ impl LoaderView {
     /// plain, no load holds the start, or the extent crosses the
     /// holding load's file-backed edge (it would read zero fill or a
     /// neighbour's bytes, never one file range).
-    pub(crate) fn segment(&self, addr: u64, len: u64) -> Option<(LoadSegment, u64)> {
+    pub fn segment(&self, addr: u64, len: u64) -> Option<(LoadSegment, u64)> {
         if !self.plain {
             return None;
         }
@@ -88,13 +95,13 @@ impl LoaderView {
 
     /// The file offset of `[addr, addr + len)` as the loader reads it
     /// (see [`Self::segment`]).
-    pub(crate) fn file_offset(&self, addr: u64, len: u64) -> Option<u64> {
+    pub fn file_offset(&self, addr: u64, len: u64) -> Option<u64> {
         self.segment(addr, len).map(|(_, offset)| offset)
     }
 
     /// [`Self::file_offset`] of one byte inside a `PF_X` load: a
     /// function-entry proof never resolves through a data segment.
-    pub(crate) fn executable_file_offset(&self, addr: u64) -> Option<u64> {
+    pub fn executable_file_offset(&self, addr: u64) -> Option<u64> {
         self.segment(addr, 1)
             .filter(|(load, _)| load.executable)
             .map(|(_, offset)| offset)
@@ -103,19 +110,23 @@ impl LoaderView {
     /// Whether the `PT_DYNAMIC` array the loader reads at `vaddr`
     /// (`filesz` bytes) is exactly the bytes at `offset`: the whole
     /// extent must translate through one load to that offset.
-    pub(crate) fn dynamic_segment_agrees(&self, vaddr: u64, offset: u64, filesz: u64) -> bool {
+    pub fn dynamic_segment_agrees(&self, vaddr: u64, offset: u64, filesz: u64) -> bool {
         self.file_offset(vaddr, filesz) == Some(offset)
     }
 }
 
-/// No load's memory range `[vaddr, vaddr + max(filesz, memsz))`
-/// overflows and no two of them overlap.
+/// No load's memory range `[vaddr, vaddr + max(filesz, memsz))` or
+/// file range `[offset, offset + filesz)` overflows, and no two memory
+/// ranges overlap.
 fn plain_layout(loads: &[LoadSegment]) -> bool {
     let mut ranges = Vec::with_capacity(loads.len());
     for load in loads {
         let Some(end) = load.vaddr.checked_add(load.filesz.max(load.memsz)) else {
             return false;
         };
+        if load.offset.checked_add(load.filesz).is_none() {
+            return false;
+        }
         ranges.push((load.vaddr, end));
     }
     ranges.sort_unstable();

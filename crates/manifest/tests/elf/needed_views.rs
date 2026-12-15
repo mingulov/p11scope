@@ -448,6 +448,34 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
                         .unwrap();
                 assert!(!authoritative, "{shape}: the export proof doubts");
             }
+            // The raw scan's anchor ranges doubt too, even with no
+            // names asked (no proof runs): never facts from an
+            // ambiguous mapping.
+            assert_eq!(
+                metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
+                p11scope_manifest::elf::LOADER_LAYOUT_REFUSAL,
+                "{shape} ranged={ranged}"
+            );
         }
     }
+    // Without a PT_DYNAMIC the ranged fetch has no dynamic check to
+    // refuse at, so its raw scan answers on its own gate.
+    let path = write_needed_views(&d, "needed-overlap-nodyn.so", "libsection.so", false);
+    let mut phdr = vec![0u8; 56];
+    put32(&mut phdr, 0, 1);
+    put32(&mut phdr, 4, 4);
+    put64(&mut phdr, 8, 0x2700);
+    put64(&mut phdr, 16, 0x400_000 + 0x2040);
+    put64(&mut phdr, 32, 0x20);
+    put64(&mut phdr, 40, 0x20);
+    patch_bytes(&path, &[(64 + 3 * 56, &phdr), (176, &0u32.to_le_bytes())]);
+    let file = std::fs::File::open(&path).unwrap();
+    assert_eq!(
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
+        p11scope_manifest::elf::LOADER_LAYOUT_REFUSAL,
+        "no dynamic segment"
+    );
+    let plain = write_needed_views(&d, "needed-overlap-control.so", "libsection.so", false);
+    let file = std::fs::File::open(&plain).unwrap();
+    assert!(metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).is_ok());
 }

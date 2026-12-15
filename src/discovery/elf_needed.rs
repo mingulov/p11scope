@@ -1096,31 +1096,29 @@ pub(crate) fn read_elf_needed(
         return Err(ElfReadFailure::Malformed);
     }
     let phdrs = reader.read_at(phoff, usize::from(phnum) * phentsize)?;
-    let mut loads: Vec<(u64, u64, u64)> = Vec::new();
-    let mut dynamic: Option<(u64, u64)> = None;
+    let mut loads = Vec::new();
+    let mut dynamic: Option<(u64, u64, u64)> = None;
     for index in 0..usize::from(phnum) {
         let base = index * phentsize;
         let p_type = le_u32(&phdrs[base..base + 4]);
-        let (p_offset, p_vaddr, p_filesz) = if bits32 {
-            (
-                u64::from(le_u32(&phdrs[base + 4..base + 8])),
-                u64::from(le_u32(&phdrs[base + 8..base + 12])),
-                u64::from(le_u32(&phdrs[base + 16..base + 20])),
-            )
-        } else {
-            (
-                le_u64(&phdrs[base + 8..base + 16]),
-                le_u64(&phdrs[base + 16..base + 24]),
-                le_u64(&phdrs[base + 32..base + 40]),
-            )
+        let word = |at32: usize, at64: usize| match bits32 {
+            true => u64::from(le_u32(&phdrs[base + at32..base + at32 + 4])),
+            false => le_u64(&phdrs[base + at64..base + at64 + 8]),
         };
+        let (p_offset, p_vaddr, p_filesz) = (word(4, 8), word(8, 16), word(16, 32));
         if p_type == 1 {
-            loads.push((p_offset, p_vaddr, p_filesz));
+            loads.push(p11scope_manifest::elf::LoadSegment {
+                vaddr: p_vaddr,
+                offset: p_offset,
+                filesz: p_filesz,
+                memsz: word(20, 40),
+                executable: false,
+            });
         } else if p_type == 2 && dynamic.is_none() {
-            dynamic = Some((p_offset, p_filesz));
+            dynamic = Some((p_offset, p_vaddr, p_filesz));
         }
     }
-    let Some((dyn_off, dyn_filesz)) = dynamic else {
+    let Some((dyn_off, dyn_vaddr, dyn_filesz)) = dynamic else {
         return Ok(ElfNeeded {
             needed: Vec::new(),
             soname: None,
@@ -1131,6 +1129,13 @@ pub(crate) fn read_elf_needed(
         return Err(ElfReadFailure::Malformed);
     }
     let dyn_bytes = reader.read_at(dyn_off, dyn_filesz as usize)?;
+    // Loader memory translates through the one loader view: a dynamic
+    // array the loader does not read at `p_offset`, or an overlapping or
+    // wrapping layout, is malformed here (never a wrong answer).
+    let loader = p11scope_manifest::elf::LoaderView::new(loads);
+    if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_off, dyn_filesz) {
+        return Err(ElfReadFailure::Malformed);
+    }
     let mut needed_offs: Vec<u64> = Vec::new();
     let mut soname_off: Option<u64> = None;
     let mut strtab_vaddr: Option<u64> = None;
@@ -1162,34 +1167,11 @@ pub(crate) fn read_elf_needed(
     let (Some(strtab_vaddr), Some(strsz)) = (strtab_vaddr, strsz) else {
         return Err(ElfReadFailure::Malformed);
     };
-    let containing = loads.iter().find(|(_, vaddr, filesz)| {
-        strtab_vaddr
-            .checked_sub(*vaddr)
-            .is_some_and(|delta| delta < *filesz)
-    });
-    let Some((offset, vaddr, filesz)) = containing else {
+    // The whole `[DT_STRTAB, + DT_STRSZ)` inside one load's file bytes,
+    // refused before any strtab read or charge when it is not.
+    let Some(strtab_off) = loader.file_offset(strtab_vaddr, strsz) else {
         return Err(ElfReadFailure::Malformed);
     };
-    // Checked translation: the file offset and the full DT_STRSZ span
-    // must fit the containing load's file-backed range. Unchecked
-    // arithmetic wrapped in release (misreading a translated span) and
-    // panicked in debug; an overlong span over-read past the segment.
-    // Refused before any strtab read or charge, like an untranslatable
-    // address.
-    let Some(delta) = strtab_vaddr.checked_sub(*vaddr) else {
-        return Err(ElfReadFailure::Malformed);
-    };
-    let Some(strtab_off) = offset.checked_add(delta) else {
-        return Err(ElfReadFailure::Malformed);
-    };
-    let (Some(strtab_end), Some(load_end)) =
-        (strtab_off.checked_add(strsz), offset.checked_add(*filesz))
-    else {
-        return Err(ElfReadFailure::Malformed);
-    };
-    if strtab_end > load_end {
-        return Err(ElfReadFailure::Malformed);
-    }
     let strtab = reader.read_at(strtab_off, strsz as usize)?;
     let mut needed = Vec::with_capacity(needed_offs.len());
     for off in needed_offs {
@@ -1415,6 +1397,10 @@ pub(crate) mod fixture {
         super::cache_key_of_metadata(&meta)
     }
 }
+
+#[cfg(test)]
+#[path = "elf_needed_loader_tests.rs"]
+mod loader_tests;
 
 #[cfg(test)]
 mod tests {

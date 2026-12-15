@@ -428,15 +428,29 @@ fn elf_may_export_entry_points_with(
         };
         let tag = u32::from_le_bytes(phdr[0..4].try_into().unwrap_or([0; 4]));
         if tag == PT_LOAD {
-            segments.push((field(0x10), field(0x08), field(0x20)));
+            segments.push(p11scope_manifest::elf::LoadSegment {
+                vaddr: field(0x10),
+                offset: field(0x08),
+                filesz: field(0x20),
+                memsz: field(0x28),
+                executable: phdr[4] & 1 != 0,
+            });
         } else if tag == PT_DYNAMIC && dynamic.is_none() {
-            dynamic = Some((field(0x08), field(0x20)));
+            dynamic = Some((field(0x08), field(0x10), field(0x20)));
         }
     }
-    let Some((dyn_offset, dyn_size)) = dynamic else {
+    let Some((dyn_offset, dyn_vaddr, dyn_size)) = dynamic else {
         return Ok(false);
     };
     if dyn_size as usize > MAX_DYNAMIC * DYNAMIC_ENTRY {
+        return Ok(true);
+    }
+    // Every read below stands for loader memory, so it translates
+    // through the one loader view: an overlapping or wrapping layout,
+    // or a dynamic array the loader does not read at `p_offset`,
+    // doubts (the full parse decides), never a certain negative.
+    let loader = p11scope_manifest::elf::LoaderView::new(segments);
+    if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_offset, dyn_size) {
         return Ok(true);
     }
     let mut strtab = None;
@@ -482,14 +496,8 @@ fn elf_may_export_entry_points_with(
     if strsz == 0 || strsz as usize > MAX_STRTAB {
         return Ok(true);
     }
-    let mut strtab_offset = None;
-    for (vaddr, offset, filesz) in &segments {
-        if strtab >= *vaddr && strtab.saturating_sub(*vaddr) < *filesz {
-            strtab_offset = Some(offset.saturating_add(strtab - vaddr));
-            break;
-        }
-    }
-    let Some(strtab_offset) = strtab_offset else {
+    // The loader's whole `[DT_STRTAB, + DT_STRSZ)` through one load.
+    let Some(strtab_offset) = loader.file_offset(strtab, strsz) else {
         return Ok(true);
     };
     let mut names = vec![0u8; strsz as usize];

@@ -288,6 +288,90 @@ fn learn_prefilter_admits_only_possible_providers() {
     let file = std::fs::File::open(&truncated).unwrap();
     assert!(super::elf_may_export_entry_points(&file).unwrap());
 }
+/// Savant 1 / Devin F1: the pre-filter's certain negative holds only
+/// over the bytes the loader reads, so its string-table read goes
+/// through the one loader view. A non-provider stays a certain
+/// negative, while an overlapping load over the string table, a
+/// dynamic array the loader reads elsewhere, or a string range
+/// crossing its load's edge each doubt (the full parse decides).
+#[test]
+fn learn_prefilter_doubts_every_unplain_loader_translation() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = dir.path().join("plainview.c");
+    let so = dir.path().join("libplainview.so");
+    std::fs::write(&c, "int unrelated(void){return 1;}\n").unwrap();
+    assert!(
+        std::process::Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&so)
+            .arg(&c)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bytes = std::fs::read(&so).unwrap();
+    let u64at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let u32at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let phoff = u64at(32) as usize;
+    let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+    let phdr = |kind: u32| {
+        (0..phnum)
+            .map(|index| phoff + index * 56)
+            .find(|at| u32at(*at) == kind)
+            .unwrap()
+    };
+    let dynamic = phdr(2);
+    let strtab = (u64at(dynamic + 8) as usize..)
+        .step_by(16)
+        .find(|at| u64at(*at) == 5)
+        .map(|at| u64at(at + 8))
+        .unwrap();
+    // The load holding the string table.
+    let load = (0..phnum)
+        .map(|index| phoff + index * 56)
+        .find(|at| {
+            u32at(*at) == 1 && (u64at(at + 16)..u64at(at + 16) + u64at(at + 32)).contains(&strtab)
+        })
+        .unwrap();
+    let verdict = |patch: &dyn Fn(&mut Vec<u8>), name: &str| {
+        let mut patched = bytes.clone();
+        patch(&mut patched);
+        let path = dir.path().join(name);
+        std::fs::write(&path, &patched).unwrap();
+        super::elf_may_export_entry_points(&std::fs::File::open(&path).unwrap()).unwrap()
+    };
+    let put = |bytes: &mut Vec<u8>, at: usize, value: u64| {
+        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    };
+    assert!(
+        !verdict(&|_| {}, "control.so"),
+        "a non-provider is a certain negative"
+    );
+    // GNU_STACK becomes a later PT_LOAD over the string table.
+    let stack = phdr(0x6474_e551);
+    let overlap = |bytes: &mut Vec<u8>| {
+        bytes[stack..stack + 4].copy_from_slice(&1u32.to_le_bytes());
+        put(bytes, stack + 8, 0);
+        put(bytes, stack + 16, strtab);
+        put(bytes, stack + 32, 0x10);
+        put(bytes, stack + 40, 0x10);
+    };
+    assert!(
+        verdict(&overlap, "overlap.so"),
+        "an overlapping load doubts"
+    );
+    let moved = |bytes: &mut Vec<u8>| put(bytes, dynamic + 16, u64at(dynamic + 16) + 0x10_0000);
+    assert!(verdict(&moved, "moved.so"), "a moved dynamic array doubts");
+    let cut = strtab - u64at(load + 16) + 1;
+    let crossing = |bytes: &mut Vec<u8>| {
+        put(bytes, load + 32, cut);
+        put(bytes, load + 40, cut);
+    };
+    assert!(
+        verdict(&crossing, "crossing.so"),
+        "a string range past its load doubts"
+    );
+}
 /// Absurd program-entry widths fall through after the header: a
 /// 4096-byte `e_phentsize` must never size its 256 KiB read on the
 /// drain thread, while the 256-byte cap edge still reads. Doubt

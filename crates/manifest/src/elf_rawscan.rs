@@ -105,6 +105,11 @@ fn raw_scan_tables_past_retention(file: &std::fs::File, retention: u64) -> bool 
     !raw_scan_spans_within(&shdrs, retention)
 }
 
+/// The raw scan's refusal for `PT_LOAD`s that overlap or wrap: the
+/// anchor exclusions cannot name one mapping, so the facts doubt.
+pub const LOADER_LAYOUT_REFUSAL: &str =
+    "the PT_LOAD segments overlap or wrap; the loader view is unproven";
+
 /// `raw_scan_facts_from_bytes` with the GOT name windows read
 /// through `names_at` (file offset, length) instead of sliced from
 /// `data`: the past-retention path, where the name table may lie
@@ -124,6 +129,12 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
     meter: &mut ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
     let (object, abi, _) = classified_validated_object(data)?;
+    // The anchor ranges below group loads by bias, which names one
+    // mapping only under a plain layout: otherwise doubt (never a
+    // certain answer from an ambiguous mapping).
+    if !crate::loader_view::LoaderView::of_object(&object).is_plain() {
+        return Err(LOADER_LAYOUT_REFUSAL.to_string());
+    }
     let mut ranges = Vec::new();
     let mut work_units = 0u64;
     macro_rules! collect {
@@ -365,6 +376,9 @@ pub(crate) fn raw_scan_facts_from_ranged(
     wanted: &[&str],
 ) -> Result<RawScanElfFacts, String> {
     let ranged = &proof.ranged;
+    if !crate::ranged::loader_view(&ranged.loads).is_plain() {
+        return Err(LOADER_LAYOUT_REFUSAL.to_string());
+    }
     let mut ranges = Vec::new();
     let mut work_units = 0u64;
     work_units = work_units.saturating_add(ranged.sections.len() as u64 + ranged.phnum);

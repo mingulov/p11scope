@@ -509,7 +509,10 @@ mod tests {
     /// and no discovery loss is filed.
     #[test]
     fn module_only_dispatch_taps_leader_exits_without_scanning() {
-        for kind in [DISCOVERY_KIND_LEADER_EXIT, DISCOVERY_KIND_LEADER_EXIT_MAPPINGS] {
+        for kind in [
+            DISCOVERY_KIND_LEADER_EXIT,
+            DISCOVERY_KIND_LEADER_EXIT_MAPPINGS,
+        ] {
             let mut engine = module_only_engine();
             let mut session = ScriptedSession::default();
             let mut additions = true;
@@ -602,9 +605,11 @@ mod tests {
     #[test]
     fn module_only_batch_taps_leader_exits_from_pending_and_fresh() {
         let mut engine = module_only_engine();
-        engine
-            .pending_discovery_records
-            .push(queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 555, 50)));
+        engine.pending_discovery_records.push(queued(tap_record(
+            DISCOVERY_KIND_LEADER_EXIT,
+            555,
+            50,
+        )));
         let mut session = ScriptedSession::with_records([], 0);
         let changed = engine
             .apply_discovery_batch(
@@ -627,17 +632,147 @@ mod tests {
     #[test]
     fn module_only_backlog_defers_leader_exit_tap_to_frame_batch() {
         let mut engine = module_only_engine();
-        engine
-            .pending_discovery_records
-            .push(queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 777, 70)));
+        engine.pending_discovery_records.push(queued(tap_record(
+            DISCOVERY_KIND_LEADER_EXIT,
+            777,
+            70,
+        )));
         let mut session = ScriptedSession::with_records([tap_record(99, 1, 1)], 0);
         let outcome = engine.service_backlog_quantum(&mut session).unwrap();
         assert!(!outcome.changed && !outcome.progressed && !outcome.pending);
         assert_eq!(engine.pending_discovery_records.len(), 1, "still pending");
         assert!(taps(&mut engine).is_empty(), "backlog taps nothing");
-        let changed = engine.apply_discovery_batch(&mut session, Vec::new(), 0).unwrap();
+        let changed = engine
+            .apply_discovery_batch(&mut session, Vec::new(), 0)
+            .unwrap();
         assert!(!changed);
         assert_eq!(taps(&mut engine), vec![(777, 70)], "frame batch taps it");
+    }
+
+    /// Membership stub for the chain twin below: CALL admission keys
+    /// generations by the event image directly, so no candidate or
+    /// sample is ever consulted on this path.
+    struct NoMembership;
+    impl crate::history::TaskMembership for NoMembership {
+        fn candidate(&mut self, _pid: u32) -> Option<std::sync::Arc<std::os::fd::OwnedFd>> {
+            None
+        }
+        fn sample(&mut self, _original: &std::os::fd::OwnedFd) -> crate::history::Membership {
+            crate::history::Membership::Unavailable
+        }
+    }
+
+    fn semantic_plan() -> crate::plan::AttachPlan {
+        crate::plan::AttachPlan::from_slots(
+            ["C_OpenSession", "C_SignInit"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| crate::plan::Slot {
+                    index: index as u32,
+                    descriptor_index: crate::kinds::function_id(name).unwrap() + 1,
+                    object: crate::plan::TEST_PINNED_OBJECT,
+                    object_path: "/opt/p11.so".into(),
+                    file_offset: index as u64 * 16,
+                    names: vec![name.into()],
+                    aliased: false,
+                    semantics: crate::kinds::descriptor(name).unwrap(),
+                    semantic_authorized: true,
+                    semantic_ambiguous: false,
+                    fork_safe: true,
+                    module_ids: vec![crate::plan::ModuleId(0)],
+                })
+                .collect(),
+        )
+    }
+
+    fn call_ev(pid: u32, cookie: u64, slot: u32, ts_ns: u64) -> p11scope_ebpf_common::Event {
+        p11scope_ebpf_common::Event {
+            image: p11scope_ebpf_common::ImageIdentity {
+                task_cookie: cookie,
+                exec_id: 0,
+            },
+            event_type: p11scope_ebpf_common::event_type::CALL,
+            pid_tgid: u64::from(pid) << 32,
+            session: 7,
+            slot_id: 3,
+            slot,
+            capture: p11scope_ebpf_common::capture::OUTPUT_NON_NULL,
+            ts_ns,
+            ..p11scope_ebpf_common::Event::default()
+        }
+    }
+
+    /// The full retire chain under module-only: an open session is
+    /// admitted, the leader exit arrives only through the module-only
+    /// dispatch gate, pid reuse admits a successor generation, and the
+    /// transferred tap retires exactly the dead generation (its
+    /// session counts closed), sparing the successor. Fails while the
+    /// gate drops the tap: nothing is due and the old rows stay.
+    #[test]
+    fn module_only_exit_tap_retires_generation_and_spares_pid_reuse() {
+        use crate::semantics::{ProcessKey, State};
+        let plan = semantic_plan();
+        let mut state = State::new(&plan);
+        let mut tracker =
+            crate::process::Tracker::with_membership(1, 64, 64, Box::new(NoMembership));
+        let mut feed = |state: &mut State,
+                        tracker: &mut crate::process::Tracker,
+                        ev: &p11scope_ebpf_common::Event| {
+            let pid = (ev.pid_tgid >> 32) as u32;
+            let (key, _, _) = tracker.admit_history(1, pid, ev.image, ev.ts_ns);
+            let key = key.expect("generation admitted");
+            // The returned opened-a-session flag only drives the
+            // pseudonym stash on reopen; session rows are the check.
+            let _opened = state.observe_process(key, ev);
+        };
+        feed(&mut state, &mut tracker, &call_ev(100, 90, 0, 100));
+        let mut sign_init = call_ev(100, 90, 1, 101);
+        sign_init.capture = p11scope_ebpf_common::capture::MECHANISM_VALUE;
+        sign_init.mechanism = 1;
+        feed(&mut state, &mut tracker, &sign_init);
+        let old = ProcessKey::history(1, 90, 0, 100);
+        assert!(state.has_process_state(old));
+        assert_eq!(state.sessions().opened, 1);
+        assert_eq!(state.sessions().closed, 0);
+        // The exit reaches the tracker only through the module-only gate.
+        let mut engine = module_only_engine();
+        let mut session = ScriptedSession::default();
+        let mut additions = true;
+        let mut pending = PendingViewRetirements::new();
+        let mut exec_refresh = BTreeSet::new();
+        let mut mismatches = Vec::new();
+        engine
+            .dispatch_discovery_record(
+                queued(tap_record(DISCOVERY_KIND_LEADER_EXIT, 100, 200)),
+                &mut session,
+                &mut additions,
+                &mut pending,
+                &mut exec_refresh,
+                &mut mismatches,
+            )
+            .unwrap();
+        let engine_taps = engine.take_exit_taps(usize::MAX);
+        assert_eq!(engine_taps.len(), 1, "exactly one tap");
+        assert!(engine.take_exit_taps(usize::MAX).is_empty());
+        tracker.note_exit_taps(engine_taps, 1000);
+        // The pid is reused before the exit retires: the successor's
+        // calls admit a new generation under the same pid.
+        feed(&mut state, &mut tracker, &call_ev(100, 91, 0, 300));
+        let mut successor_init = call_ev(100, 91, 1, 301);
+        successor_init.capture = p11scope_ebpf_common::capture::MECHANISM_VALUE;
+        successor_init.mechanism = 1;
+        feed(&mut state, &mut tracker, &successor_init);
+        let successor = ProcessKey::history(1, 91, 0, 100);
+        assert!(state.has_process_state(successor));
+        assert_eq!(state.sessions().opened, 2);
+        // Drain past the tap: exactly the dead generation retires.
+        let due = tracker.retire_exits_due(1000, 1000, 1024, false);
+        assert_eq!(due, BTreeSet::from([old]));
+        state.retire_processes(&due);
+        assert!(!state.has_process_state(old), "dead generation swept");
+        assert!(state.has_process_state(successor), "successor spared");
+        assert_eq!(state.sessions().closed, 1, "open session counts closed");
+        assert_eq!(tracker.exit_counters_for_test(), (0, 0, 0, 0));
     }
 
     /// Every guard arm of the module-only exit poll: ordinary mode
@@ -654,7 +789,9 @@ mod tests {
         let mut engines: Vec<Engine> = (0..3)
             .map(|_| {
                 let mut engine = module_only_engine();
-                engine.views.push(ProcessView::open(ProcessViewId(0), pid).unwrap());
+                engine
+                    .views
+                    .push(ProcessView::open(ProcessViewId(0), pid).unwrap());
                 engine
             })
             .collect();

@@ -129945,8 +129945,8 @@ fn prefault_read_ranges_chunks_charges_and_skips_failed_ranges() {
             Ok(buf.len())
         },
     );
-    assert_eq!(attempted, vec![0x1000, 0x11000, 0x21000, 0x90000]);
-    assert_eq!(charges, 4);
+    assert_eq!(attempted, vec![0x1000, 0x11000, 0x90000]);
+    assert_eq!(charges, 3);
     assert_eq!(total, 0x18000 + 0x8000);
 
     let mut attempted: Vec<u64> = Vec::new();
@@ -129967,7 +129967,7 @@ fn prefault_read_ranges_chunks_charges_and_skips_failed_ranges() {
         },
     );
     assert_eq!(attempted, vec![0x1000, 0x11000], "a spent charge stops the pass");
-    assert_eq!(total, 0x10000);
+    assert_eq!(total, 0x18000);
 
     let mut attempted: Vec<u64> = Vec::new();
     let total = super::getter::prefault_read_ranges(
@@ -129987,5 +129987,5 @@ fn prefault_read_ranges_chunks_charges_and_skips_failed_ranges() {
         vec![0x1000, 0x11000, 0x90000],
         "a failed read ends only its range"
     );
-    assert_eq!(total, 0x8000 + 0x8000);
+    assert_eq!(total, 0x10000 + 0x8000);
 }

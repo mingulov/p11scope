@@ -79,12 +79,15 @@ second cfg branch at each seam:
    by an unreachable number and documented).
 4. Arena pages: userspace derives the granule from
    `sysconf(_SC_PAGESIZE)` with stride `2 * granule`, resolved in
-   the parent before any fork that maps pages. `validate_arena_config`
-   requires `arena_len == slots * anchor_stride()` for a nonzero
-   slot count, so the aarch64 BPF derivation (`arena_len / slots`)
-   cannot mis-attribute a roomy reservation; the x86 BPF object
-   keeps the compile-time 8192/4096 constants (build define gate in
-   `build_identity_object`). No wire layout changes.
+   the parent before any fork that maps pages. On aarch64 only,
+   `validate_arena_config` refuses any shape other than exactly
+   `arena_len == slots * anchor_stride()`, so the aarch64 BPF
+   derivation (`arena_len / slots`) cannot mis-attribute a roomy
+   reservation; the x86-64 validator accepts roomy shapes exactly
+   as at base (its BPF object keeps the compile-time 8192/4096
+   constants, build define gate in `build_identity_object`, and
+   every production config is exact-fit by construction). No wire
+   layout changes.
 5. Tests and tooling: widen x86-only test gates that are
    architecture-parameterizable (pidfd denial), add aarch64 SoftHSM
    probe paths, teach the live-evidence checker `EM_AARCH64`, and add
@@ -100,14 +103,21 @@ in division), and the per-body argument pin kills single-body
 register mutations on either architecture plus a flipped aarch64
 layout arm. The earlier fix-round sweep (validator exactness,
 header stride pin, constant page geometry, aarch64 KEM retention,
-uretprobe number pin, pre-fork granule pin) stands.
+uretprobe number pin, pre-fork granule pin) stands. The fix3 sweep
+adds one killed mutant per newly sliced body (ret-probe layout,
+`pc` read, `entry_ip`, arg-7 dispatch, loader fallback, early
+wildcard, arg-8 arm, arg-7 `None` return, swapped reader index,
+calibration literal length) plus the two object-level
+evidence-atomic removals — each shown red against its named test.
 
 | Class | Site | Guard | Killing test |
 |---|---|---|---|
-| Register/stack args | `arg_u64` x86/aarch64 bodies (`crates/ebpf/src/main.rs`) | Whole-function cfg split; cases 0..=6 only | `tests::bpf_arg_mapping_matches_allowlist_cases` (ebpf-common; each body pinned separately with its exact ordered case table) |
-| Register/stack args | `arg7_register_value` + KEM adapter `Some` arm (`crates/ebpf/src/main.rs`, `object_flow.rs`) | x7 retention, no target read | `kem_entry_retains_arg7_register_without_target_read` (aarch64-cfg build, run in the ARM lane) plus the default-gate source pin `tests::bpf_layout_and_arg7_helpers_pinned_per_arch` (ebpf-common) |
-| Register/stack args | `object_entry_results` arg-7 branch | SysV stack cell / aarch64 x7 split | `tests::bpf_layout_and_arg7_helpers_pinned_per_arch` (predicate guard + x7 delegation, no direct read); x86 object code-section identity (below) |
-| Register/stack args | `probe_layout` / `ret_probe_layout` | LP64-only aarch64 arm; ia32 refuses via declared-layout check | `tests::bpf_layout_and_arg7_helpers_pinned_per_arch` (aarch64 `Some(Lp64)` arms, SysV `cs` reads); manifest admission tests |
+| Register/stack args | `arg_u64` x86/aarch64 bodies (`crates/ebpf/src/main.rs`) | Whole-function cfg split; cases 0..=6 only; aarch64 cases call per-register fixed-offset noinline subprograms (`p11_aarch64_arg_registerN`), never an inlined `ctx.arg` switch (its merged tail dereferences a modified ctx pointer and the verifier refuses the detailed object) | `tests::bpf_arg_mapping_matches_allowlist_cases` (ebpf-common; exact ordered arm sequence per body — duplicate/early-wildcard/arg-8 mutants killed — plus the per-register invocation matrix); ARM-host doctor/run load |
+| Register/stack args | `arg7_register_value` + KEM adapter `Some` arm (`crates/ebpf/src/main.rs`, `object_flow.rs`) | x7 retention, no target read | `kem_entry_retains_arg7_register_without_target_read` (aarch64-cfg host build; the shared crate's build script names the cfg for aarch64 hosts) plus the default-gate source pins `tests::bpf_layout_and_arg7_helpers_pinned_per_arch` and the exact-body assert in `tests::bpf_arg_mapping_matches_allowlist_cases` |
+| Register/stack args | `object_entry_results` arg-7 branch | SysV stack cell / aarch64 x7 split | `tests::bpf_layout_and_arg7_helpers_pinned_per_arch` (dispatch arms sliced: aarch64 delegates to `result_arg7_value`, SysV keeps the stack-cell read; constant-0 substitution killed); x86 object code-section identity (below) |
+| Register/stack args | `probe_layout` / `ret_probe_layout` | LP64-only aarch64 arm; ia32 refuses via declared-layout check | `tests::bpf_layout_and_arg7_helpers_pinned_per_arch` (both aarch64 `Some(Lp64)` bodies and both SysV `cs` reads sliced independently); manifest admission tests |
+| Register/stack args | `regs_stack_pointer` / `regs_instruction_pointer`, `loader_runtime_ip`, `entry_ip` (`crates/ebpf/src/main.rs`) | aarch64 reads `sp`/`pc`; SysV reads `rsp`/`rip` directly (base text) at the same sites | `tests::bpf_layout_and_arg7_helpers_pinned_per_arch` (each body/arm sliced; `.pc`→`.sp`, constant-0 `entry_ip`, and rip-in-aarch64-arm mutants killed) |
+| ABI refusal evidence | `bump_evidence(EVIDENCE_ABI_REFUSALS)` on declared-layout refusal (`crates/ebpf/src/inventory.rs`) | The refusal is visible in the EVIDENCE map, not silent | `test_inventory_caller_object.py` (aarch64 ia32 case asserts `EVIDENCE[8] == 1` behaviorally; atomic-removal object mutant red) and `test_inventory_object.py` (single EVIDENCE atomic on the refusing root); detailed/journal entry-object roots remain under the loud-failing entry-object non-goal below |
 | Syscall numbers | `NR_URETPROBE` (`src/uretprobe_hazard.rs`) | 335 x86 sentinel; unallocated on aarch64, documented absent mechanism | `the_uretprobe_deny_number_is_pinned_per_arch` |
 | Syscall numbers | Discover seccomp tables (`crates/discover/src/isolation.rs`) | Per-arch constants; absent syscalls deny by unreachable number | Filter-evaluation tests vs libc constants |
 | Syscall numbers | Audit tokens (`AUDIT_ARCH_NATIVE` sites) | Per-arch token constants | Seccomp structure tests; uretprobe tokens pinned in `the_uretprobe_deny_number_is_pinned_per_arch` |
@@ -143,8 +153,10 @@ sources at different paths legitimately differ there.
   derived shape; only 4 KiB is live-verified on a real kernel.
 - aarch64 naked-clone fixture workers in the sweep-attribution tests:
   the x86-64 workers stay x86-64-only and refuse honestly elsewhere.
-- CI aarch64 jobs: the cfg mechanism enables them; adding runners is
-  separate operational work.
+- CI aarch64 jobs: the shared crate's build script now names
+  `bpf_target_arch="aarch64"` for aarch64 host builds, so a native
+  aarch64 test build compiles the aarch64 arms by default; adding
+  runners is separate operational work.
 
 ## Verification
 
@@ -187,13 +199,17 @@ Fix-round verification (x86-64 host, base `66ca0b36a`):
 - x86 BPF parity: same-path sequential builds; every object's code
   sections byte-identical to base (see the site-table section).
 - aarch64-cfg host build of `p11scope-ebpf-common` tests
-  (`RUSTFLAGS='--cfg bpf_target_arch="aarch64"'`): the register
-  retention test passes; SysV stack-path tests are cfg-gated out.
+  (native aarch64 build via the crate's build-script cfg, or an
+  explicit `RUSTFLAGS='--cfg bpf_target_arch="aarch64"'` on other
+  hosts): the register retention test passes; SysV stack-path
+  tests are cfg-gated out (the flavor gate keeps its P0 arm).
 
 Not green, honestly:
 
-- Full `cargo test --locked --workspace --all-targets`: 14,320
-  passed, 345 failed, 372 ignored. The failures cluster in live
+- Full `cargo test --locked --workspace --all-targets` at the
+  pre-fix-round snapshot (owner patch + fix1, before the fix2
+  clusters below were addressed): 14,320 passed, 345 failed,
+  372 ignored. The failures cluster in live
   semantic-capture and discovery-engine cells (236 + 89) that drive
   real fixture processes: several compile x86-only fixture C
   (`#error ... LP64 x86-64 only`, `gcc -m32` ia32 fixtures,
@@ -227,9 +243,13 @@ Not green, honestly:
 
 The ia32 lane on x86_64 builds is unchanged: CS-based layout
 detection, SysV stack arguments, and `EM_386` admission compile and
-run exactly as before. On aarch64 builds the ia32 entry programs
-refuse through the existing declared-layout check, because an ARM64
-kernel cannot run i386 binaries. (The manifest layer still
+run exactly as before. On aarch64 builds, native launch refuses
+foreign-architecture ELF (host-bound machine set) and the kernel
+cannot execute i386 code; at the BPF layer, `probe_layout` is LP64
+by construction and the dedicated ia32 entry programs
+(`p11_entry_ia32` in the unsafe-metadata object, inventory
+`usage_entry`) refuse an Ilp32 declared layout with the ABI-refusal
+evidence write. The default Detailed mixed entry performs no
+declared-layout check of its own. (The manifest layer still
 classifies an `EM_386` ELF as Ilp32 on any host — structural
-classification is arch-symmetric — but no aarch64 BPF entry admits
-it: `probe_layout` is LP64 by construction there.)
+classification is arch-symmetric.)

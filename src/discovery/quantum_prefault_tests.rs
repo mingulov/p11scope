@@ -404,10 +404,13 @@ fn prefault_seam_faults_real_file_pages() {
                 len / 4096,
                 "the prefault faulted every fixture page in"
             );
+            let delta = engine.budget.attempted_io_bytes() - attempted_before;
+            let baseline_before = engine.budget.attempted_io_bytes();
+            let _ = Engine::read_maps(&engine.views[0], &mut engine.budget);
+            let baseline = engine.budget.attempted_io_bytes() - baseline_before;
             assert!(
-                engine.budget.attempted_io_bytes() - attempted_before >= len as u64,
-                "every prefault byte is charged to capture I/O accounting (delta {})",
-                engine.budget.attempted_io_bytes() - attempted_before
+                delta.saturating_sub(baseline) >= len as u64,
+                "every prefault byte is charged to capture I/O accounting (delta {delta}, maps baseline {baseline})"
             );
         }
         Err(error) => {

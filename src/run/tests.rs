@@ -7336,6 +7336,75 @@ fn oversized_launch_file_classifies_from_bounded_sniffs() {
     assert!(classify_launch_file(&file).is_err());
 }
 
+/// Native launch admission refuses foreign-architecture ELFs typed,
+/// in both the ordinary snapshot path and the past-cap sniff path:
+/// the snapshot layer classifies foreign LP64 objects structurally
+/// on every host (scan admission), but this build launches only
+/// native programs. The foreign machine is the other supported
+/// host's native machine (both directions across builds).
+#[test]
+fn foreign_arch_launch_refuses_typed_both_paths() {
+    use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
+    let foreign_machines: &[u16] = if cfg!(target_arch = "aarch64") {
+        &[62, 3]
+    } else {
+        &[183]
+    };
+    let directory = tempfile::tempdir().unwrap();
+    for &foreign in foreign_machines {
+        // Ordinary path: a snapshot-valid native binary retagged
+        // with the foreign machine word still snapshots as LP64,
+        // so only the launch gate can refuse it.
+        let ordinary = directory.path().join(format!("foreign-{foreign}"));
+        std::fs::copy("/bin/true", &ordinary).unwrap();
+        {
+            let writer = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&ordinary)
+                .unwrap();
+            writer.write_at(&foreign.to_le_bytes(), 18).unwrap();
+        }
+        let mut permissions = std::fs::metadata(&ordinary).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&ordinary, permissions).unwrap();
+        let file = std::fs::File::open(&ordinary).unwrap();
+        let error = classify_launch_file(&file).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        if !(cfg!(target_arch = "aarch64") && foreign == 3) {
+            // EM_386-in-64-bit-class refuses at structural snapshot
+            // classification on aarch64 (generic message); every
+            // LP64-shaped foreign machine reaches the launch gate
+            // and carries the foreign-architecture refusal.
+            assert!(
+                error.to_string().contains("foreign-architecture"),
+                "ordinary foreign refusal must be typed foreign: {error}"
+            );
+        }
+
+        // Past-cap sniff path: a sparse huge retagged binary.
+        let huge = directory.path().join(format!("foreign-huge-{foreign}"));
+        std::fs::copy("/bin/true", &huge).unwrap();
+        {
+            let writer = std::fs::OpenOptions::new().write(true).open(&huge).unwrap();
+            writer.set_len(300 * 1024 * 1024).unwrap();
+            writer.write_at(&foreign.to_le_bytes(), 18).unwrap();
+        }
+        let mut permissions = std::fs::metadata(&huge).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&huge, permissions).unwrap();
+        let file = std::fs::File::open(&huge).unwrap();
+        let error = classify_launch_file(&file).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(
+            error.to_string().contains("foreign-architecture"),
+            "oversized foreign refusal must be typed foreign: {error}"
+        );
+    }
+    // Native positive control stays admitted on both paths.
+    let native = std::fs::File::open("/bin/true").unwrap();
+    assert_eq!(classify_launch_file(&native).unwrap().0, LaunchKind::Elf);
+}
+
 /// fix3: a pandoc-shaped ELF (11.5 MB `.dynsym` / 43.7 MB `.dynstr`,
 /// 55 MB sparse) classifies as ELF for launch: span size never
 /// refuses an owned command.
@@ -7354,7 +7423,11 @@ fn pandoc_shaped_elf_classifies_as_elf_for_launch() {
     header[5] = 1;
     header[6] = 1;
     header[16..18].copy_from_slice(&2u16.to_le_bytes());
-    header[18..20].copy_from_slice(&62u16.to_le_bytes());
+    header[18..20].copy_from_slice(&u16::to_le_bytes(if cfg!(target_arch = "aarch64") {
+        183
+    } else {
+        62
+    }));
     header[20..24].copy_from_slice(&1u32.to_le_bytes());
     header[40..48].copy_from_slice(&64u64.to_le_bytes());
     header[52..54].copy_from_slice(&64u16.to_le_bytes());

@@ -186,11 +186,45 @@ pub(super) fn is_script_launch(launch_file: &File) -> bool {
     launch_file.read_at(&mut magic, 0).is_ok() && magic == *b"#!"
 }
 
-/// Whether `launch_file` plausibly starts a conventional Linux ELF: magic,
-/// 32/64-bit class, little-endian, i386/x86-64/aarch64 machine — the structural
-/// gate without the table walk, read from the first 20 bytes. Used only
-/// past the launch snapshot cap, where a whole read is refused: the
-/// kernel decides the rest at exec.
+/// Native-launch machine set for this build: the machines this
+/// host's kernel runs natively (x86-64: EM_386 compat + EM_X86_64,
+/// the base set; aarch64: EM_AARCH64 only). Structural ELF
+/// classification elsewhere (manifest/scan admission) stays
+/// arch-symmetric; native launch admission is the separate,
+/// host-bound predicate — a foreign ELF is refused typed here
+/// instead of failing later at exec or, under a binfmt handler,
+/// running under the wrong BPF register/syscall model.
+fn launch_machine_native(machine: u16) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        machine == 3 || machine == 62
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        machine == 183
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        let _ = machine;
+        false
+    }
+}
+
+/// The ELF `e_machine` word of `launch_file`, if 20 header bytes read.
+fn launch_e_machine(launch_file: &File) -> Option<u16> {
+    use std::os::unix::fs::FileExt as _;
+    let mut header = [0u8; 20];
+    if launch_file.read_at(&mut header, 0).unwrap_or(0) != 20 {
+        return None;
+    }
+    Some(u16::from_le_bytes([header[18], header[19]]))
+}
+
+/// Whether `launch_file` plausibly starts a conventional native ELF:
+/// magic, 32/64-bit class, little-endian, native machine — the
+/// structural gate without the table walk, read from the first 20
+/// bytes. Used only past the launch snapshot cap, where a whole
+/// read is refused: the kernel decides the rest at exec.
 pub(super) fn is_elf_launch(launch_file: &File) -> bool {
     use std::os::unix::fs::FileExt as _;
     let mut header = [0u8; 20];
@@ -202,7 +236,7 @@ pub(super) fn is_elf_launch(launch_file: &File) -> bool {
     header.starts_with(b"\x7fELF")
         && (class == 1 || class == 2)
         && header[5] == 1
-        && (machine == 3 || machine == 62 || machine == 183)
+        && launch_machine_native(machine)
 }
 
 /// The launch-file checks: a regular executable file, and either ELF
@@ -230,13 +264,43 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
         if is_elf_launch(launch_file) {
             return Ok((LaunchKind::Elf, identity));
         }
+        if let Some(machine) = launch_e_machine(launch_file) {
+            if !launch_machine_native(machine) && !is_script_launch(launch_file) {
+                use std::os::unix::fs::FileExt as _;
+                let mut magic = [0u8; 4];
+                if launch_file.read_at(&mut magic, 0).unwrap_or(0) == 4 && magic == *b"\x7fELF" {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "owned command is a foreign-architecture ELF executable \
+                             (e_machine {machine}); this build launches native programs only"
+                        ),
+                    ));
+                }
+            }
+        }
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "owned command must be an ELF executable or a #! script",
         ));
     }
     match ElfSnapshot::read(launch_file) {
-        Ok(_) => Ok((LaunchKind::Elf, identity)),
+        Ok(_) => match launch_e_machine(launch_file) {
+            // Structural classification admits foreign LP64 ELFs on
+            // every host (scan admission); native launch does not.
+            Some(machine) if !launch_machine_native(machine) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "owned command is a foreign-architecture ELF executable \
+                         (e_machine {machine}); this build launches native programs only"
+                ),
+            )),
+            Some(_) => Ok((LaunchKind::Elf, identity)),
+            None => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "owned command must be an ELF executable or a #! script",
+            )),
+        },
         Err(_) if is_script_launch(launch_file) => Ok((LaunchKind::Script, identity)),
         Err(error) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,

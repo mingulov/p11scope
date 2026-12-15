@@ -259,7 +259,10 @@ pub(crate) fn file_generation(file: &std::fs::File) -> Result<FileGeneration, St
 /// bounded, so a fifo or a stalled pseudo-file cannot wedge the drain.
 #[cfg(test)]
 pub(crate) fn check_elf_provider(file: &std::fs::File) -> Result<bool, String> {
-    Ok(prove_with_loader(file, || (None, None))?.is_some())
+    let proved = p11scope_manifest::elf::ProofMeter::tallied(|m| {
+        prove_with_loader(file, || (None, None), m)
+    });
+    Ok(proved.0?.is_some())
 }
 
 /// A loader's program, or the finite reason it is unknown.
@@ -278,29 +281,21 @@ pub(crate) type LoaderNaming = (Option<String>, Option<&'static str>);
 /// whatever `name_loader` returned; `Err` an I/O failure or an
 /// unproven partial proof, which the caller parks only when the file
 /// sat still under it (a racing file retries on the next open).
-#[cfg(test)]
+/// The proof spends from the open's `meter` (its owner charges it on
+/// every outcome, so per-event proof work never mints a free
+/// allowance).
 pub(crate) fn prove_with_loader(
     file: &std::fs::File,
     name_loader: impl FnOnce() -> LoaderNaming,
+    meter: &mut p11scope_manifest::elf::ProofMeter,
 ) -> Result<Option<LoaderNaming>, String> {
-    prove_with_loader_metered(file, name_loader).0
-}
-
-/// `prove_with_loader` with the proof spend on every arm:
-/// `(result, hash bytes, hash steps)` from the bounded inspection,
-/// so per-event proof work charges the caller's accounting instead
-/// of minting a free allowance per open.
-pub(crate) fn prove_with_loader_metered(
-    file: &std::fs::File,
-    name_loader: impl FnOnce() -> LoaderNaming,
-) -> (Result<Option<LoaderNaming>, String>, u64, u64) {
     use std::os::unix::fs::FileExt;
-    let file_type = match file.metadata() {
-        Ok(metadata) => metadata.file_type(),
-        Err(error) => return (Err(format!("metadata failed: {error}")), 0, 0),
-    };
+    let file_type = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?
+        .file_type();
     if !file_type.is_file() {
-        return (Ok(None), 0, 0);
+        return Ok(None);
     }
     // SAFETY: fcntl on our own event fd; preserves existing flags.
     let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
@@ -310,46 +305,38 @@ pub(crate) fn prove_with_loader_metered(
         }
     }
     let mut magic = [0u8; ELF_MAGIC_LEN];
-    let read = match file.read_at(&mut magic, 0) {
-        Ok(read) => read,
-        Err(error) => return (Err(format!("magic read failed: {error}")), 0, 0),
-    };
+    let read = file
+        .read_at(&mut magic, 0)
+        .map_err(|error| format!("magic read failed: {error}"))?;
     if read < 4 || magic[0..4] != [0x7f, b'E', b'L', b'F'] {
-        return (Ok(None), 0, 0);
+        return Ok(None);
     }
-    match elf_may_export_entry_points(file) {
-        Ok(true) => {}
-        Ok(false) => return (Ok(None), 0, 0),
-        Err(reason) => return (Err(reason), 0, 0),
+    if !elf_may_export_entry_points(file)? {
+        return Ok(None);
     }
     let loader = name_loader();
-    let bounded = match p11scope_manifest::identity::inspect_file_with_reader_bounded(
+    let bounded = p11scope_manifest::identity::inspect_file_with_reader_bounded(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         &crate::discovery::scan::standard_function_names(),
-    ) {
-        Ok(bounded) => bounded,
-        Err(error) => return (Err(format!("identify failed: {error}")), 0, 0),
-    };
+        meter,
+    )
+    .map_err(|error| format!("identify failed: {error}"))?;
     // Authority gates both verdicts: a section-walk positive over
     // disagreeing views is a decoy, not a provider — doubt it like a
     // negative, never trust it before the agreement bit.
     if bounded.exports_authoritative {
         if exports_entry_point(&bounded.inspected.exports) {
-            return (Ok(Some(loader)), bounded.hash_bytes, bounded.hash_steps);
+            return Ok(Some(loader));
         }
-        return (Ok(None), bounded.hash_bytes, bounded.hash_steps);
+        return Ok(None);
     }
-    (
-        Err(format!(
-            "identify failed: {}",
-            bounded
-                .partial_reason()
-                .unwrap_or_else(|| "exports proof is partial".to_string())
-        )),
-        bounded.hash_bytes,
-        bounded.hash_steps,
-    )
+    Err(format!(
+        "identify failed: {}",
+        bounded
+            .partial_reason()
+            .unwrap_or_else(|| "exports proof is partial".to_string())
+    ))
 }
 
 /// Whether an export list proves a PKCS#11 provider: an entry-point
@@ -2521,11 +2508,10 @@ struct DrainStats {
     unreadable: u64,
     doubted: u64,
     doubted_hits: u64,
-    /// Hash-proof bytes the drain's inspections moved, charged per
-    /// event so hostile chains cannot mint free allowances.
-    proof_bytes: u64,
-    /// Hash-proof chain steps likewise.
-    proof_steps: u64,
+    /// Every open's proof spend, charged by [`p11scope_manifest::elf::ProofMeter::run`] on
+    /// each outcome and printed with the telemetry. Each open's own
+    /// meter bounds its proof; the drain has no pass budget to stop.
+    proof: p11scope_manifest::elf::ProofSpend,
 }
 
 /// The drain's per-event state: the decision cache, the counters and
@@ -2888,13 +2874,13 @@ impl DrainCtx<'_> {
         // The loader is named inside the proof, after the cheap byte
         // tests admitted the file and before the full parse, bracketed
         // by pidfd liveness.
-        let (proved, proof_bytes, proof_steps) =
-            prove_with_loader_metered(&file, || match pidfd.as_ref() {
-                Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
-                None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
-            });
-        self.stats.proof_bytes = self.stats.proof_bytes.saturating_add(proof_bytes);
-        self.stats.proof_steps = self.stats.proof_steps.saturating_add(proof_steps);
+        let naming = || match pidfd.as_ref() {
+            Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
+            None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
+        };
+        let (proved, _) = p11scope_manifest::elf::ProofMeter::run(&mut self.stats.proof, |m| {
+            prove_with_loader(&file, naming, m)
+        });
         if let Some(hook) = proved_hook {
             hook(&file);
         }
@@ -3419,7 +3405,7 @@ fn adopt_remark_result(
 fn print_drain_telemetry(ctx: &DrainCtx<'_>, state: &LearnShutdownState) {
     let stats = &ctx.stats;
     eprintln!(
-        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}",
+        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}, proof_bytes {}, proof_steps {}",
         stats.events,
         stats.checked,
         stats.proved,
@@ -3435,6 +3421,8 @@ fn print_drain_telemetry(ctx: &DrainCtx<'_>, state: &LearnShutdownState) {
         state.loss_send_deadline.load(Ordering::Relaxed),
         state.loss_join_timeout.load(Ordering::Relaxed),
         state.loss_other.load(Ordering::Relaxed),
+        stats.proof.bytes,
+        stats.proof.steps,
     );
 }
 
@@ -3450,7 +3438,7 @@ fn print_final_telemetry(state: &LearnShutdownState) {
         .map(|guard| *guard)
         .unwrap_or_default();
     eprintln!(
-        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}",
+        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}, proof_bytes {}, proof_steps {}",
         stats.events,
         stats.checked,
         stats.proved,
@@ -3466,6 +3454,8 @@ fn print_final_telemetry(state: &LearnShutdownState) {
         state.loss_send_deadline.load(Ordering::Relaxed),
         state.loss_join_timeout.load(Ordering::Relaxed),
         state.loss_other.load(Ordering::Relaxed),
+        stats.proof.bytes,
+        stats.proof.steps,
     );
 }
 

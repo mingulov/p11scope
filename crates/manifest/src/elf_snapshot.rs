@@ -12,7 +12,7 @@ use crate::elf::{
 };
 use crate::elf_agreement::exports_proof_within_prefix;
 use crate::elf_exports::{ExportWalk, exports_matching_in_object};
-use crate::elf_hash::HashWorkBudget;
+use crate::elf_hash::ProofMeter;
 use crate::elf_tables::{
     ElfTableBounds, dyn_span_sizes, elf_header_layout, raw_scan_facts_from_bytes,
     read_table_bounds_with, section_table_range, section0_location, table_bounds_from_header,
@@ -309,7 +309,6 @@ impl ElfSnapshot {
             executable_ranges,
             table_bounds,
             validated_len,
-            hash_budget: HashWorkBudget::per_open(),
         })
     }
 
@@ -334,7 +333,6 @@ impl ElfSnapshot {
             executable_ranges,
             table_bounds,
             validated_len: file_len,
-            hash_budget: HashWorkBudget::per_open(),
         })
     }
 
@@ -357,7 +355,19 @@ impl ElfSnapshot {
     /// a `PT_DYNAMIC`) proves no negative either. Refusals
     /// (non-ELF, over-cap tables, read failures) carry their
     /// named reasons. Never a mapping.
-    pub fn read_bounded(file: &std::fs::File) -> Result<(Self, bool), String> {
+    pub fn read_bounded(
+        file: &std::fs::File,
+        meter: &mut ProofMeter,
+    ) -> Result<(Self, bool), String> {
+        let snapshot = Self::read_retained(file)?;
+        let authoritative = exports_proof_within_prefix(&snapshot.data, meter);
+        Ok((snapshot, authoritative))
+    }
+
+    /// The bounded retention alone, without the exports proof: for
+    /// answers that never consult it (the entry translation), so no
+    /// proof work is done only to be discarded.
+    pub(crate) fn read_retained(file: &std::fs::File) -> Result<Self, String> {
         use crate::identity::CappedRead;
         use std::os::unix::fs::FileExt as _;
         // Message/validation length only: the capped read below
@@ -380,7 +390,7 @@ impl ElfSnapshot {
         // The capped outcome — not any length — decides whole vs
         // prefix: a file that grew to exactly the retention still
         // proves from its prefix, never as whole bytes.
-        let mut snapshot = match crate::identity::read_object_bytes_capped(
+        let snapshot = match crate::identity::read_object_bytes_capped(
             file,
             |file, bytes, offset| file.read_at(bytes, offset),
             MAX_BOUNDED_PROOF_BYTES,
@@ -388,10 +398,7 @@ impl ElfSnapshot {
             CappedRead::Complete { data, .. } => Self::from_data(data)?,
             CappedRead::OverCap { prefix } => Self::from_prefix(prefix, file_len)?,
         };
-        let mut budget = HashWorkBudget::per_open();
-        let authoritative = exports_proof_within_prefix(&snapshot.data, &mut budget);
-        snapshot.hash_budget = budget;
-        Ok((snapshot, authoritative))
+        Ok(snapshot)
     }
 
     pub fn abi(&self) -> ElfAbi {
@@ -497,26 +504,14 @@ impl ElfSnapshot {
         Ok(walk)
     }
 
-    pub fn raw_scan_facts(&self, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
-        raw_scan_facts_from_bytes(&self.data, wanted)
-    }
-
-    /// [`Self::raw_scan_facts`] with the proof spend on every arm:
-    /// `(result, hash bytes, hash steps)` from the snapshot's shared
-    /// per-open account (the same clone discipline as
-    /// `exports_matching_bounded`'s resolution), so a refusal arm's
-    /// chain walk is charged by the caller instead of dropped.
-    pub fn raw_scan_facts_metered(
+    /// Raw-scan facts over the snapshot's bytes. The exports proof
+    /// spends from the open's `meter`, charged by its owner on every
+    /// outcome; the facts carry only the structural charge.
+    pub fn raw_scan_facts(
         &self,
         wanted: &[&str],
-    ) -> (Result<RawScanElfFacts, String>, u64, u64) {
-        let mut budget = self.hash_budget.clone();
-        let result = crate::elf_rawscan::raw_scan_facts_from_bytes_with_names_budget(
-            &self.data,
-            wanted,
-            None,
-            &mut budget,
-        );
-        (result, budget.bytes_moved(), budget.steps_spent())
+        meter: &mut ProofMeter,
+    ) -> Result<RawScanElfFacts, String> {
+        raw_scan_facts_from_bytes(&self.data, wanted, meter)
     }
 }

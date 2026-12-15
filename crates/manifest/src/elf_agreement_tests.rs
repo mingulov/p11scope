@@ -68,8 +68,7 @@ fn section_and_dynamic_views_agree_on_matching_tables() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -102,8 +101,7 @@ fn agreement_doubts_every_mismatch_shape() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     // Truncated to one entry while the runtime holds eight.
     assert!(!dynamic_symbol_views_agree(
@@ -116,8 +114,7 @@ fn agreement_doubts_every_mismatch_shape() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     // Starts must match exactly, not merely overlap.
     assert!(!dynamic_symbol_views_agree(
@@ -130,8 +127,7 @@ fn agreement_doubts_every_mismatch_shape() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     // The loader's strings must fit the section strings.
     assert!(!dynamic_symbol_views_agree(
@@ -144,8 +140,7 @@ fn agreement_doubts_every_mismatch_shape() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     // Missing string size, missing terminator, missing hash,
     // wrong stride, and an untranslatable address all doubt.
@@ -194,8 +189,7 @@ fn agreement_doubts_every_mismatch_shape() {
             },
             &dynamic,
             true,
-            &read_at,
-            &mut HashWorkBudget::per_open()
+            &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
         ));
     }
     // A hash entry without its section cannot bound the count.
@@ -209,8 +203,7 @@ fn agreement_doubts_every_mismatch_shape() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -254,8 +247,7 @@ fn agreement_covers_32_bit_layouts_and_gnu_hash() {
         },
         &dynamic,
         false,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     // GNU-hash-only tables agree through the chain walk: three
     // 24-byte symbols fill the 72-byte span exactly (fix4 ruling A:
@@ -288,8 +280,7 @@ fn agreement_covers_32_bit_layouts_and_gnu_hash() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -336,8 +327,7 @@ fn agreement_doubts_a_first_run_only_section_over_multibucket_gnu_hash() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     // Six 24-byte symbols cover the whole runtime extent.
     assert!(dynamic_symbol_views_agree(
@@ -350,8 +340,7 @@ fn agreement_doubts_a_first_run_only_section_over_multibucket_gnu_hash() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -417,16 +406,14 @@ fn agreement_requires_the_chosen_count_to_match() {
         spans(72),
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     assert!(dynamic_symbol_views_agree(
         &loads,
         spans(144),
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -499,21 +486,18 @@ fn resolution_uses_only_the_chosen_agreed_table() {
     let gnu_span = Some((0x4000, gnu.len() as u64));
     assert!(found_names_resolve(
         &views(split, gnu_span),
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     assert!(!found_names_resolve(
         &views(sysv_span, split),
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     assert!(!found_names_resolve(
         &views(split, split),
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -572,18 +556,16 @@ fn resolution_parses_once_per_proof_not_per_name() {
     };
     assert!(found_names_resolve(
         &views,
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let once = calls.get();
     assert!(once > 0, "the single-name proof reads the table");
     calls.set(0);
     assert!(found_names_resolve(
         &views,
-        &read_at,
         &["wanted"; 64],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     assert_eq!(
         calls.get(),
@@ -624,9 +606,8 @@ fn unterminated_dynamic_arrays_prove_nothing() {
     let read_at = |_: u64, _: usize| None;
     assert!(!found_names_resolve(
         &views,
-        &read_at,
         &["x"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     assert!(!dynamic_symbol_views_agree(
         &loads,
@@ -638,8 +619,7 @@ fn unterminated_dynamic_arrays_prove_nothing() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -691,8 +671,7 @@ fn string_sizes_past_the_section_span_doubt() {
         spans(),
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let views = SymbolViews {
         loads: &loads,
@@ -704,9 +683,8 @@ fn string_sizes_past_the_section_span_doubt() {
     };
     assert!(!found_names_resolve(
         &views,
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     // Control: the same fixture with the size inside the span
     // agrees and resolves, so only the size trips the doubts.
@@ -723,8 +701,7 @@ fn string_sizes_past_the_section_span_doubt() {
         spans(),
         &fitting,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let views = SymbolViews {
         dynamic: fitting.as_slice(),
@@ -732,9 +709,8 @@ fn string_sizes_past_the_section_span_doubt() {
     };
     assert!(found_names_resolve(
         &views,
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -791,8 +767,7 @@ fn string_size_short_of_the_section_span_doubts() {
         spans,
         &slack,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let views = SymbolViews {
         loads: &loads,
@@ -804,9 +779,8 @@ fn string_size_short_of_the_section_span_doubts() {
     };
     assert!(!found_names_resolve(
         &views,
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let fitting = dynamic(108);
     assert!(dynamic_symbol_views_agree(
@@ -814,8 +788,7 @@ fn string_size_short_of_the_section_span_doubts() {
         spans,
         &fitting,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     let views = SymbolViews {
         dynamic: fitting.as_slice(),
@@ -823,9 +796,8 @@ fn string_size_short_of_the_section_span_doubts() {
     };
     assert!(found_names_resolve(
         &views,
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -870,16 +842,14 @@ fn agreement_requires_the_dynsym_count_to_match_the_table() {
         spans(96),
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     assert!(dynamic_symbol_views_agree(
         &loads,
         spans(72),
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -922,8 +892,7 @@ fn agreement_doubts_a_hash_table_crossing_the_load_edge() {
         },
         &dynamic,
         true,
-        &read_at,
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }
 
@@ -983,14 +952,12 @@ fn resolution_doubts_a_hash_table_crossing_the_load_edge() {
     control.loads = &full;
     assert!(found_names_resolve(
         &control,
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
     assert!(!found_names_resolve(
         &views,
-        &read_at,
         &["wanted"],
-        &mut HashWorkBudget::per_open()
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
     ));
 }

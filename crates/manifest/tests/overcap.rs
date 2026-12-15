@@ -10,6 +10,11 @@ use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// One open's proof under a fresh meter (the spend is tallied, unused).
+fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
+    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+}
+
 const WANTED: &[&str] = &["C_GetFunctionList"];
 
 fn tmpdir(name: &str) -> PathBuf {
@@ -54,21 +59,24 @@ fn overcap_prefix_rewritten_mid_read_refuses_as_torn() {
         .unwrap();
     file.set_len(MAX_BOUNDED_PROOF_BYTES + 1024).unwrap();
     let rewritten = Cell::new(false);
-    let error = inspect_file_with_reader_bounded(
-        &file,
-        |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
-            // The bounds probe reads small headers up front; the
-            // rewrite lands once the capped read reaches the second
-            // megabyte chunk, so the retained first chunk holds the
-            // provider tables the file no longer contains.
-            if !rewritten.get() && offset >= 1024 * 1024 {
-                rewritten.set(true);
-                file.write_at(&plain, 0).unwrap();
-            }
-            file.read_at(bytes, offset)
-        },
-        WANTED,
-    )
+    let error = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+                // The bounds probe reads small headers up front; the
+                // rewrite lands once the capped read reaches the second
+                // megabyte chunk, so the retained first chunk holds the
+                // provider tables the file no longer contains.
+                if !rewritten.get() && offset >= 1024 * 1024 {
+                    rewritten.set(true);
+                    file.write_at(&plain, 0).unwrap();
+                }
+                file.read_at(bytes, offset)
+            },
+            WANTED,
+            m,
+        )
+    })
     .unwrap_err();
     assert!(rewritten.get(), "the rewrite landed mid-read");
     assert!(
@@ -119,24 +127,27 @@ fn overcap_growth_then_settled_keeps_prefix_proof() {
     // prove the pin tripped mid-sweep and the head re-validated —
     // growth before the sweep would show one.
     let head_reads = Cell::new(0u32);
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
-            // Past the bounds probe (its reads end within the
-            // original file): the capped sweep's first megabyte
-            // buffer trips the pin once, then the file sits still
-            // for the re-validation and the scattered pass.
-            if offset == 0 && bytes.len() >= 1024 * 1024 {
-                head_reads.set(head_reads.get() + 1);
-            }
-            if !grown.get() && offset.saturating_add(bytes.len() as u64) > original_len {
-                grown.set(true);
-                file.set_len(50 * 1024 * 1024 * 1024).unwrap();
-            }
-            file.read_at(bytes, offset)
-        },
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+                // Past the bounds probe (its reads end within the
+                // original file): the capped sweep's first megabyte
+                // buffer trips the pin once, then the file sits still
+                // for the re-validation and the scattered pass.
+                if offset == 0 && bytes.len() >= 1024 * 1024 {
+                    head_reads.set(head_reads.get() + 1);
+                }
+                if !grown.get() && offset.saturating_add(bytes.len() as u64) > original_len {
+                    grown.set(true);
+                    file.set_len(50 * 1024 * 1024 * 1024).unwrap();
+                }
+                file.read_at(bytes, offset)
+            },
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(grown.get(), "the growth landed mid-sweep");
     assert_eq!(
@@ -189,17 +200,20 @@ fn overcap_perpetual_growth_refuses_as_torn() {
         .open(&path)
         .unwrap();
     let next_len = Cell::new(50 * 1024 * 1024 * 1024);
-    let error = inspect_file_with_reader_bounded(
-        &file,
-        |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
-            // Every read extends: the head bytes stay intact (pure
-            // extension), but no two pins ever agree.
-            file.set_len(next_len.get()).unwrap();
-            next_len.set(next_len.get() + 1024 * 1024 * 1024);
-            file.read_at(bytes, offset)
-        },
-        WANTED,
-    )
+    let error = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+                // Every read extends: the head bytes stay intact (pure
+                // extension), but no two pins ever agree.
+                file.set_len(next_len.get()).unwrap();
+                next_len.set(next_len.get() + 1024 * 1024 * 1024);
+                file.read_at(bytes, offset)
+            },
+            WANTED,
+            m,
+        )
+    })
     .unwrap_err();
     assert!(
         error.contains("file changed during read"),

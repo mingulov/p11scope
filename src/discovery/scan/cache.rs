@@ -3,6 +3,7 @@
 //! split-from: src/discovery/scan.rs
 
 use super::*;
+use p11scope_manifest::elf::ProofMeter;
 
 pub(crate) fn target_layout(abi: ElfAbi) -> LinuxLayout {
     match abi {
@@ -72,23 +73,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
 ) -> Result<ElfExportFacts, String> {
     let (facts, work_rest) = if budget.retained_mapped_identity(file).is_some() {
         let snapshot = read_elf_snapshot(file, budget)?;
-        // Snapshot bytes charged incrementally; spend entries before, remainder after.
-        let pre_entries = snapshot.table_bounds().table_entries();
-        if pre_entries > 0 {
-            budget.spend(pre_entries).map_err(str::to_string)?;
-        }
-        // Metered like the ranged arm: refusal hash spend debits saturatingly.
-        let (result, hash_bytes, hash_steps) = snapshot.raw_scan_facts_metered(wanted);
-        let facts = match result {
-            Ok(facts) => facts,
-            Err(reason) => {
-                let _ = debit_window_io(budget, hash_bytes);
-                let _ = budget.spend(hash_steps);
-                return Err(reason);
-            }
-        };
-        let work_rest = facts.work_units.saturating_sub(pre_entries);
-        (facts, work_rest)
+        proof_charge::snapshot_raw_scan_facts(&snapshot, wanted, budget)?
     } else {
         // Both policies bound the tables before the parse and debit
         // the remainder after; no whole-file gate is introduced for
@@ -130,21 +115,14 @@ pub(super) fn read_raw_scan_facts_budgeted(
         if pre_entries > 0 {
             budget.spend(pre_entries).map_err(str::to_string)?;
         }
-        // The metered outcome carries the hash proof's spend on refusal
-        // arms too, never dropped at the `Err` boundary. Success keeps
-        // the facts-based debit below (same spend inside the facts),
-        // so each arm charges exactly once.
-        let (result, hash_bytes, hash_steps) =
-            p11scope_manifest::elf::read_raw_scan_facts_bounded_metered(file, wanted, u64::MAX);
-        let facts = match result {
-            Ok(facts) => facts,
-            Err(reason) => {
-                // Saturating debit: a drained window must not mask the reason.
-                let _ = debit_window_io(budget, hash_bytes);
-                let _ = budget.spend(hash_steps);
-                return Err(reason);
-            }
-        };
+        // The open's one meter spans every proof arm (ranged, fallback,
+        // refusal); `run` charges it below on every outcome, and the
+        // proof's own reason wins over a drained window.
+        let (result, charged) = ProofMeter::run(budget, |m| {
+            p11scope_manifest::elf::read_raw_scan_facts_bounded(file, wanted, u64::MAX, m)
+        });
+        let facts = result?;
+        charged?;
         debit_window_io(budget, facts.structural_bytes.saturating_sub(pre_bytes))?;
         let work_rest = facts.work_units.saturating_sub(pre_entries);
         (facts, work_rest)
@@ -1724,4 +1702,5 @@ pub(super) fn provider_facts_for(
 }
 
 mod eviction;
+pub(super) mod proof_charge;
 pub(super) use self::eviction::{TouchedKeys, evict_untouched};

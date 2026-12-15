@@ -693,8 +693,9 @@ pub(crate) fn subtract_raw_zero_fill_projections(
 pub(crate) fn raw_scan_facts_from_bytes(
     data: &[u8],
     wanted: &[&str],
+    meter: &mut crate::elf_hash::ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
-    raw_scan_facts_from_bytes_with_names(data, wanted, None)
+    raw_scan_facts_from_bytes_with_names(data, wanted, None, meter)
 }
 
 /// One parsed section header: the fields the raw-scan containment
@@ -896,12 +897,13 @@ fn has_section_headers(data: &[u8]) -> bool {
 /// stays a sound translation from validated headers. The defined walk
 /// additionally doubts sectionless files (its view is purely
 /// section-driven) even when the exports answer is authoritative.
-/// Never a mapping.
+/// The extent proof spends from the caller's `meter`. Never a mapping.
 pub fn symbol_file_offset_bounded(
     file: &std::fs::File,
     name: &str,
+    meter: &mut crate::elf_hash::ProofMeter,
 ) -> Result<(Option<u64>, bool), String> {
-    let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
+    let (snapshot, authoritative) = ElfSnapshot::read_bounded(file, meter)?;
     let authoritative = authoritative && has_section_headers(&snapshot.data);
     Ok((
         snapshot.defined_symbol(name)?.map(|fact| fact.file_offset),
@@ -916,9 +918,9 @@ pub fn symbol_file_offset_bounded(
 /// so this only proves attach works, exactly like the libc-anchored probe).
 /// Reads through the bounded snapshot: the entry translation is pure
 /// arithmetic over validated segments, so a retained prefix answers it
-/// exactly.
+/// exactly, and no exports proof runs (none is consulted).
 pub fn entry_file_offset(file: &std::fs::File) -> Result<Option<u64>, String> {
-    let (snapshot, _) = ElfSnapshot::read_bounded(file)?;
+    let snapshot = ElfSnapshot::read_retained(file)?;
     let object = parse(&snapshot.data)?;
     Ok(file_offset(&object, object.entry()))
 }
@@ -947,15 +949,20 @@ mod tests {
             loop {
                 let end = cut.min(original.len());
                 std::fs::write(&scratch, &original[..end]).unwrap();
-                let contiguous = raw_scan_facts_from_bytes(&original[..end], &wanted);
+                let contiguous = raw_scan_facts_from_bytes(
+                    &original[..end],
+                    &wanted,
+                    &mut crate::elf_hash::ProofMeter::for_test(),
+                );
                 let file = std::fs::File::open(&scratch).unwrap();
                 // The production fast path proves before facting, so
                 // the mirror runs the same bracketed proof (its hash
-                // spend joins the charge on both arms).
+                // spend rides the meter on both arms, never the facts).
                 let mirror = crate::ranged::fetch_ranged_elf_with_proof(
                     &file,
                     |file, bytes, offset| file.read_at(bytes, offset),
                     &wanted,
+                    &mut crate::elf_hash::ProofMeter::for_test(),
                 )
                 .ok()
                 .filter(|proof| crate::ranged::ranged_complete_for_raw_scan(&proof.ranged))

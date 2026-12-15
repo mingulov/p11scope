@@ -5,8 +5,7 @@
 //! tables must prove the providers they describe.
 use object::elf;
 use p11scope_manifest::elf::{
-    needed_libraries_metered, read_export_facts, read_export_facts_metered,
-    read_raw_scan_facts_bounded, read_raw_scan_facts_bounded_metered,
+    ProofMeter, ProofSpend, needed_libraries, read_export_facts, read_raw_scan_facts_bounded,
 };
 use p11scope_manifest::identity::{
     ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
@@ -14,8 +13,15 @@ use p11scope_manifest::identity::{
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// One open's proof under a fresh meter (the spend is tallied, unused).
+fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
+    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+}
+
 #[path = "hash_authority/chosen_table_proofs.rs"]
 mod chosen_table_proofs;
+#[path = "hash_authority/entry_bindings.rs"]
+mod entry_bindings;
 
 fn plain_reader() -> impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize> {
     |file, bytes, offset| {
@@ -196,8 +202,10 @@ fn sysv_lowered_nchain_doubts_while_the_loader_resolves() {
     let d = tmp("elf-hash-sysv-decoy");
     let (path, last_name) = sysv_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()], m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the truncated section walk is blind"
@@ -216,9 +224,10 @@ fn sysv_lowered_nchain_doubts_through_the_ranged_proof() {
     let (path, last_name) = sysv_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len, m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the ranged walk is blind past the truncation"
@@ -267,8 +276,10 @@ fn both_hash_sysv_patched_doubts_through_the_gnu_table() {
     let d = tmp("elf-hash-both-decoy");
     let (path, last_name) = both_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()], m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the truncated section walk is blind"
@@ -286,9 +297,10 @@ fn both_hash_sysv_patched_doubts_through_the_ranged_proof() {
     let (path, last_name) = both_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len, m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the ranged walk is blind past the truncation"
@@ -351,8 +363,10 @@ fn gnu_first_run_section_doubts_while_the_loader_resolves() {
     let d = tmp("elf-hash-gnu-decoy");
     let (path, last_name) = gnu_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()], m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the first-run section walk is blind to {last_name}"
@@ -370,9 +384,10 @@ fn gnu_first_run_section_doubts_through_the_ranged_proof() {
     let (path, last_name) = gnu_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len, m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the ranged walk is blind past the first run"
@@ -451,8 +466,10 @@ fn gnu_headed_truncated_chain_doubts_while_the_loader_resolves() {
     let d = tmp("elf-hash-gnu-empty-decoy");
     let (path, last_name) = gnu_empty_chain_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &[last_name.as_str()], m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the truncated section walk is blind to {last_name}"
@@ -470,9 +487,10 @@ fn gnu_headed_truncated_chain_doubts_through_the_ranged_proof() {
     let (path, last_name) = gnu_empty_chain_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &[last_name.as_str()], file_len, m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "the ranged walk is blind past the truncation"
@@ -490,7 +508,7 @@ fn gnu_headed_truncated_chain_refuses_through_read_export_facts() {
     let d = tmp("elf-hash-gnu-empty-facts");
     let (path, last_name) = gnu_empty_chain_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let error = read_export_facts(&file, &[last_name.as_str()]).unwrap_err();
+    let error = metered(|m| read_export_facts(&file, &[last_name.as_str()], m)).unwrap_err();
     assert!(
         error.contains("unproven"),
         "the whole path refuses the unproven miss: {error}"
@@ -529,7 +547,8 @@ fn blind_sysv_hash_positive_is_unproven_while_the_loader_misses() {
     let (path, name) = blind_sysv_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &[name.as_str()]).unwrap();
+        metered(|m| inspect_file_with_reader_bounded(&file, plain_reader(), &[name.as_str()], m))
+            .unwrap();
     assert!(
         bounded.inspected.exports.iter().any(|(n, _)| n == &name),
         "the section walk still finds {name}"
@@ -547,8 +566,10 @@ fn blind_sysv_hash_positive_is_unproven_through_the_ranged_proof() {
     let (path, name) = blind_sysv_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &[name.as_str()], file_len).unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &[name.as_str()], file_len, m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.iter().any(|(n, _)| n == &name),
         "the ranged walk still finds {name}"
@@ -593,7 +614,8 @@ fn blind_gnu_hash_positive_is_unproven_while_the_loader_misses() {
     let (path, name) = blind_gnu_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &[name.as_str()]).unwrap();
+        metered(|m| inspect_file_with_reader_bounded(&file, plain_reader(), &[name.as_str()], m))
+            .unwrap();
     assert!(
         bounded.inspected.exports.iter().any(|(n, _)| n == &name),
         "the section walk still finds {name}"
@@ -611,8 +633,10 @@ fn blind_gnu_hash_positive_is_unproven_through_the_ranged_proof() {
     let (path, name) = blind_gnu_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &[name.as_str()], file_len).unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &[name.as_str()], file_len, m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.iter().any(|(n, _)| n == &name),
         "the ranged walk still finds {name}"
@@ -629,7 +653,7 @@ fn blind_sysv_hash_positive_refuses_through_read_export_facts() {
     let d = tmp("elf-hash-sysv-blind-facts");
     let (path, name) = blind_sysv_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let error = read_export_facts(&file, &[name.as_str()]).unwrap_err();
+    let error = metered(|m| read_export_facts(&file, &[name.as_str()], m)).unwrap_err();
     assert!(
         error.contains("unproven"),
         "the whole path refuses the blind positive: {error}"
@@ -642,7 +666,8 @@ fn blind_sysv_hash_positive_refuses_through_raw_scan_facts() {
     let d = tmp("elf-hash-sysv-blind-rawscan");
     let (path, name) = blind_sysv_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let error = read_raw_scan_facts_bounded(&file, &[name.as_str()], u64::MAX).unwrap_err();
+    let error =
+        metered(|m| read_raw_scan_facts_bounded(&file, &[name.as_str()], u64::MAX, m)).unwrap_err();
     assert!(
         error.contains("unproven"),
         "the raw-scan path refuses the blind positive: {error}"
@@ -700,15 +725,16 @@ fn valid_big_provider_proves(style: &str) {
         file_len > 128 * 1024 * 1024,
         "the fixture must sit past the retention"
     );
-    let (_, exports, _) = read_export_facts(&file, &["C_GetFunctionList"])
+    let (_, exports, _) = metered(|m| read_export_facts(&file, &["C_GetFunctionList"], m))
         .expect("the scattered facts prove a valid large provider");
     assert!(
         exports.iter().any(|(n, _)| n == "C_GetFunctionList"),
         "the facts find the entry point"
     );
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap();
     assert!(
         bounded
             .inspected
@@ -756,9 +782,10 @@ fn valid_providers_prove_found_exports_on_every_path() {
         );
         let file = std::fs::File::open(&path).unwrap();
         let file_len = file.metadata().unwrap().len();
-        let bounded =
-            inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"])
-                .unwrap();
+        let bounded = metered(|m| {
+            inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+        })
+        .unwrap();
         assert!(
             bounded
                 .inspected
@@ -771,14 +798,21 @@ fn valid_providers_prove_found_exports_on_every_path() {
             bounded.exports_authoritative,
             "a valid {style} provider proves contiguous"
         );
-        let bounded =
-            inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
-                .unwrap();
+        let bounded = metered(|m| {
+            inspect_scattered_with_reader(
+                &file,
+                plain_reader(),
+                &["C_GetFunctionList"],
+                file_len,
+                m,
+            )
+        })
+        .unwrap();
         assert!(
             bounded.exports_authoritative,
             "a valid {style} provider proves ranged"
         );
-        let (_, exports, _) = read_export_facts(&file, &["C_GetFunctionList"])
+        let (_, exports, _) = metered(|m| read_export_facts(&file, &["C_GetFunctionList"], m))
             .unwrap_or_else(|error| panic!("a valid {style} provider proves its facts: {error}"));
         assert!(
             exports.iter().any(|(n, _)| n == "C_GetFunctionList"),
@@ -814,8 +848,10 @@ fn scattered_proof_refuses_a_rewrite_during_agreement_reads() {
         }
         file.read_at(buf, offset)
     };
-    let error = inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
-        .unwrap_err();
+    let error = metered(|m| {
+        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap_err();
     assert!(fired.get(), "the rewrite must land during agreement");
     assert!(
         error.contains("file changed during read"),
@@ -846,8 +882,10 @@ fn scattered_proof_refuses_a_truncation_during_agreement_reads() {
         }
         file.read_at(buf, offset)
     };
-    let error = inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
-        .unwrap_err();
+    let error = metered(|m| {
+        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap_err();
     assert!(fired.get(), "the truncation must land during agreement");
     assert!(
         error.contains("file changed during read"),
@@ -873,123 +911,4 @@ fn dynsym_entry_at(bytes: &[u8], name: &str) -> Option<usize> {
                     .is_some_and(|len| &tail[..len] == name.as_bytes())
             })
         })
-}
-
-/// A provider whose `C_GetFunctionList` entry carries `info`/`other`
-/// (`None` keeps the linked byte): binding/visibility decoys for the
-/// whitelist predicate. Returns the patched path.
-fn binding_decoy(dir: &Path, file: &str, info: Option<u8>, other: Option<u8>) -> PathBuf {
-    let provider = cc_so_with(dir, "provider", provider_source(), &[]);
-    let original = std::fs::read(&provider).unwrap();
-    let at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the entry point");
-    let mut patched = original.clone();
-    if let Some(info) = info {
-        patched[at + 4] = info;
-    }
-    if let Some(other) = other {
-        patched[at + 5] = other;
-    }
-    let path = dir.join(file);
-    std::fs::write(&path, &patched).unwrap();
-    path
-}
-
-/// Devin 2 (fix4 ruling A): a LOCAL entry point is loader-invisible,
-/// so the export answer is UNPROVEN, never an authoritative
-/// positive. The loader oracle anchors the shape.
-#[test]
-fn local_binding_entry_point_is_unproven() {
-    let d = tmp("elf-hash-local-bind");
-    let path = binding_decoy(&d, "local.so", Some(0x02), None);
-    assert!(
-        !loader_resolves(&path, "C_GetFunctionList"),
-        "the loader does not resolve the LOCAL entry point"
-    );
-    let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
-    assert!(
-        bounded.inspected.exports.is_empty(),
-        "a LOCAL symbol is not counted as an export"
-    );
-    assert!(
-        !bounded.exports_authoritative,
-        "a loader-invisible present name doubts, never a miss"
-    );
-}
-
-/// Devin 2 (fix4 ruling A): a HIDDEN entry point is
-/// loader-invisible: UNPROVEN, never authoritative.
-#[test]
-fn hidden_visibility_entry_point_is_unproven() {
-    let d = tmp("elf-hash-hidden-vis");
-    let path = binding_decoy(&d, "hidden.so", None, Some(2));
-    assert!(
-        !loader_resolves(&path, "C_GetFunctionList"),
-        "the loader does not resolve the HIDDEN entry point"
-    );
-    let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
-    assert!(
-        bounded.inspected.exports.is_empty(),
-        "a HIDDEN symbol is not counted as an export"
-    );
-    assert!(
-        !bounded.exports_authoritative,
-        "a loader-invisible present name doubts, never a miss"
-    );
-}
-
-/// Devin 2 (fix4 ruling A): a zero-value entry point is
-/// loader-invisible: UNPROVEN, never authoritative.
-#[test]
-fn zero_value_entry_point_is_unproven() {
-    let d = tmp("elf-hash-zero-value");
-    let provider = cc_so_with(&d, "provider", provider_source(), &[]);
-    let original = std::fs::read(&provider).unwrap();
-    let at = dynsym_entry_at(&original, "C_GetFunctionList").expect("the entry point");
-    let mut patched = original.clone();
-    patched[at + 8..at + 16].copy_from_slice(&0u64.to_le_bytes());
-    let path = d.join("zero-value.so");
-    std::fs::write(&path, &patched).unwrap();
-    assert!(
-        !loader_resolves(&path, "C_GetFunctionList"),
-        "the loader does not resolve the zero-value entry point"
-    );
-    let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
-    assert!(
-        bounded.inspected.exports.is_empty(),
-        "a zero-value symbol is not counted as an export"
-    );
-    assert!(
-        !bounded.exports_authoritative,
-        "a loader-invisible present name doubts, never a miss"
-    );
-}
-
-/// Positive control for the binding rule: WEAK resolves like
-/// GLOBAL and stays an authoritative positive.
-#[test]
-fn weak_binding_entry_point_stays_authoritative() {
-    let d = tmp("elf-hash-weak-bind");
-    let path = binding_decoy(&d, "weak.so", Some(0x22), None);
-    assert!(
-        loader_resolves(&path, "C_GetFunctionList"),
-        "the loader resolves the WEAK entry point"
-    );
-    let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
-    assert_eq!(
-        bounded.inspected.exports.len(),
-        1,
-        "a WEAK symbol counts as an export"
-    );
-    assert!(
-        bounded.exports_authoritative,
-        "a resolving WEAK entry point stays authoritative"
-    );
 }

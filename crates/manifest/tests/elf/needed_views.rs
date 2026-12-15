@@ -169,7 +169,7 @@ fn contiguous_needed_split_view_refuses_instead_of_naming_the_decoy() {
         "the loader never reads the section-view name: {ldd}"
     );
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).unwrap_err();
+    let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
     assert!(
         error.contains("needed libraries are unproven"),
         "split views refuse by name: {error}"
@@ -183,7 +183,10 @@ fn contiguous_needed_agreed_view_names_the_library() {
     let d = tmp("elf-needed-agreed");
     let path = write_needed_views(&d, "needed-agreed.so", "libsection.so", false);
     let file = std::fs::File::open(&path).unwrap();
-    assert_eq!(needed_libraries(&file).unwrap(), ["libsection.so"]);
+    assert_eq!(
+        metered(|m| needed_libraries(&file, m)).unwrap(),
+        ["libsection.so"]
+    );
 }
 
 fn patch_bytes(path: &Path, patches: &[(usize, &[u8])]) -> Vec<u8> {
@@ -220,7 +223,7 @@ fn contiguous_needed_split_dynamic_array_refuses() {
         .collect();
     patch_bytes(&path, &owned);
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).unwrap_err();
+    let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
     assert!(
         error.contains("needed libraries are unproven"),
         "a split dynamic array refuses by name: {error}"
@@ -236,7 +239,7 @@ fn contiguous_needed_without_pt_dynamic_is_empty() {
     patch_bytes(&path, &[(176, &0u32.to_le_bytes())]);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        needed_libraries(&file).unwrap(),
+        metered(|m| needed_libraries(&file, m)).unwrap(),
         Vec::<String>::new(),
         "no PT_DYNAMIC means the loader needs nothing"
     );
@@ -252,7 +255,7 @@ fn contiguous_needed_past_strsz_refuses() {
     // DT_NEEDED offset itself (18).
     patch_bytes(&path, &[(0x2000 + 40, &18u64.to_le_bytes())]);
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).unwrap_err();
+    let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
     assert!(
         error.contains("DT_NEEDED"),
         "an offset past DT_STRSZ refuses by name: {error}"
@@ -283,7 +286,7 @@ fn ranged_needed_ignores_entries_after_dt_null() {
     drop(file);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        needed_libraries(&file).unwrap(),
+        metered(|m| needed_libraries(&file, m)).unwrap(),
         ["libsection.so"],
         "only the pre-NULL entry names a library"
     );
@@ -306,7 +309,7 @@ fn ranged_needed_past_strsz_refuses() {
     file.set_len(129 * 1024 * 1024).unwrap();
     drop(file);
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).unwrap_err();
+    let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
     assert!(
         error.contains("disagree"),
         "a DT_STRSZ short of the section span refuses at agreement: {error}"
@@ -323,7 +326,7 @@ fn contiguous_needed_wrong_dynamic_vaddr_refuses() {
     // PT_DYNAMIC program header (index 2 at 64 + 2*56): p_vaddr at +16.
     patch_bytes(&path, &[(176 + 16, &(0x400_000u64 + 0x3000).to_le_bytes())]);
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).unwrap_err();
+    let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
     assert!(
         error.contains("disagree"),
         "a p_vaddr that does not land on the file range refuses: {error}"
@@ -343,7 +346,7 @@ fn ranged_needed_wrong_dynamic_vaddr_refuses() {
     file.set_len(129 * 1024 * 1024).unwrap();
     drop(file);
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).unwrap_err();
+    let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
     assert!(
         error.contains("loader address"),
         "the ranged fetch refuses a mismatched loader address: {error}"
@@ -364,7 +367,7 @@ fn contiguous_needed_ignores_entries_after_dt_null() {
     patch_bytes(&path, &[(176 + 40, &128u64.to_le_bytes())]);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        needed_libraries(&file).unwrap(),
+        metered(|m| needed_libraries(&file, m)).unwrap(),
         ["libsection.so"],
         "only the pre-NULL entry names a library"
     );

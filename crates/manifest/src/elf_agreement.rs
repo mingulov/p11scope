@@ -7,7 +7,7 @@
 //! re-exports the verdicts so callers keep their paths.
 use crate::elf::MAX_DYNAMIC_ENTRIES_SCANNED;
 use crate::elf_hash::{
-    HashWorkBudget, gnu_count_from_parsed, gnu_resolve_from_parsed, parse_gnu_table,
+    HashReads, ProofMeter, gnu_count_from_parsed, gnu_resolve_from_parsed, parse_gnu_table,
     parse_sysv_table, sysv_count_from_parsed, sysv_resolve_from_parsed,
 };
 use crate::elf_tables::elf_header_layout;
@@ -20,9 +20,9 @@ use object::elf;
 /// triples for address translation, `spans` the section file ranges
 /// (`dynamic` is the `PT_DYNAMIC` array bytes; each hash table must
 /// start its section exactly, and the count stays inside the
-/// section's end), and `read_at` fetches hash bytes by file offset
-/// (a slice for retained bytes, positioned reads for scattered ones
-/// — the agreement logic is identical either way).
+/// section's end), and `src` reads hash bytes by file offset through
+/// the open's meter (a slice for retained bytes, positioned reads for
+/// scattered ones — the agreement logic is identical either way).
 ///
 /// Every check fail-doubts: the dynamic array must terminate in
 /// `DT_NULL` inside the scan cap with `DT_SYMTAB`/`DT_STRTAB`/
@@ -177,14 +177,13 @@ pub(crate) fn loader_dynamic_segment_agrees(
 /// fits — doubts. This deliberately stops modelling the loader:
 /// the unchosen table is never consulted, valid or not. The table
 /// parses once and the count walk spends from the proof's shared
-/// [`HashWorkBudget`]; exhaustion doubts.
+/// [`ProofMeter`]; exhaustion doubts.
 pub(crate) fn dynamic_symbol_views_agree(
     loads: &[(u64, u64, u64)],
     spans: SymbolViewSpans,
     dynamic: &[u8],
     class64: bool,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> bool {
     let SymbolViewSpans {
         dynsym: dynsym_span,
@@ -247,11 +246,10 @@ pub(crate) fn dynamic_symbol_views_agree(
             let Some(hash_end) = span.0.checked_add(span.1) else {
                 return false;
             };
-            let Some(mut parsed) = parse_gnu_table(hash_off, hash_end, class64, read_at, budget)
-            else {
+            let Some(mut parsed) = parse_gnu_table(hash_off, hash_end, class64, src) else {
                 return false;
             };
-            let Some(count) = gnu_count_from_parsed(&mut parsed, read_at, budget) else {
+            let Some(count) = gnu_count_from_parsed(&mut parsed, src) else {
                 return false;
             };
             count
@@ -266,10 +264,10 @@ pub(crate) fn dynamic_symbol_views_agree(
             let Some(hash_end) = span.0.checked_add(span.1) else {
                 return false;
             };
-            let Some(parsed) = parse_sysv_table(hash_off, hash_end, read_at, budget) else {
+            let Some(parsed) = parse_sysv_table(hash_off, hash_end, src) else {
                 return false;
             };
-            let Some(count) = sysv_count_from_parsed(&parsed, budget) else {
+            let Some(count) = sysv_count_from_parsed(&parsed, src) else {
                 return false;
             };
             count
@@ -306,8 +304,8 @@ pub(crate) struct SymbolViews<'a> {
 /// certain positive). A structurally valid but blind hash — zeroed
 /// buckets over a live section table — fits any extent yet resolves
 /// nothing, so extent agreement alone would clear a false positive.
-/// `hash_at` fetches hash bytes by file offset, like the extent
-/// counters. Names resolve through the ONE table the loader reads
+/// `src` reads hash bytes by file offset through the open's meter,
+/// like the extent counters. Names resolve through the ONE table the loader reads
 /// (GNU when its tag is present, else SysV): a name the chosen
 /// table resolves counts, and a name it misses fails the whole
 /// proof — the unchosen table is never consulted, however
@@ -316,12 +314,11 @@ pub(crate) struct SymbolViews<'a> {
 /// against a decoy table the extent proof rejected. Duplicate names
 /// resolve once: the table parses once per proof and every unique
 /// name walks the same parse, spending from the proof's shared
-/// [`HashWorkBudget`]; exhaustion doubts.
+/// [`ProofMeter`]; exhaustion doubts.
 pub(crate) fn found_names_resolve(
     views: &SymbolViews<'_>,
-    hash_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
     names: &[&str],
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> bool {
     if names.is_empty() {
         return true;
@@ -390,22 +387,22 @@ pub(crate) fn found_names_resolve(
         let Some((off, end)) = form_span(tags.gnu_hash, gnu_span) else {
             return false;
         };
-        let Some(mut parsed) = parse_gnu_table(off, end, class64, hash_at, budget) else {
+        let Some(mut parsed) = parse_gnu_table(off, end, class64, src) else {
             return false;
         };
         unique
             .iter()
-            .all(|name| gnu_resolve_from_parsed(&mut parsed, hash_at, dynsym, dynstr, name, budget))
+            .all(|name| gnu_resolve_from_parsed(&mut parsed, dynsym, dynstr, name, src))
     } else if tags.hash.is_some() {
         let Some((off, end)) = form_span(tags.hash, hash_span) else {
             return false;
         };
-        let Some(parsed) = parse_sysv_table(off, end, hash_at, budget) else {
+        let Some(parsed) = parse_sysv_table(off, end, src) else {
             return false;
         };
         unique
             .iter()
-            .all(|name| sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, budget))
+            .all(|name| sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, src))
     } else {
         false
     }
@@ -714,8 +711,8 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
 /// construction, so the empty walk is a certain negative (the
 /// defined-symbol walk answers separately — see
 /// [`symbol_file_offset_bounded`]). The caller shares one
-/// [`HashWorkBudget`] across this and the resolution half. No I/O.
-pub(crate) fn exports_proof_within_prefix(data: &[u8], budget: &mut HashWorkBudget) -> bool {
+/// [`ProofMeter`] across this and the resolution half. No I/O.
+pub(crate) fn exports_proof_within_prefix(data: &[u8], meter: &mut ProofMeter) -> bool {
     match prefix_symbol_shape(data) {
         None => false,
         Some(PrefixSymbolShape::NoSectionView {
@@ -732,12 +729,7 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8], budget: &mut HashWorkBudg
             spans,
             dynamic,
             class64,
-            &|off, len| {
-                let at = usize::try_from(off).ok()?;
-                let end = at.checked_add(len)?;
-                data.get(at..end).map(<[u8]>::to_vec)
-            },
-            budget,
+            &mut HashReads::over_bytes(data, meter),
         ),
     }
 }
@@ -747,12 +739,12 @@ pub(crate) fn exports_proof_within_prefix(data: &[u8], budget: &mut HashWorkBudg
 /// [`exports_proof_within_prefix`]. An empty list holds vacuously;
 /// without a section view over a live dynamic segment (or on
 /// corrupt headers) a found name is never loader-resolvable. See
-/// [`found_names_resolve`]. Shares the proof's [`HashWorkBudget`]
+/// [`found_names_resolve`]. Shares the proof's [`ProofMeter`]
 /// with the extent half. No I/O.
 pub(crate) fn found_exports_resolve_within_prefix(
     data: &[u8],
     names: &[&str],
-    budget: &mut HashWorkBudget,
+    meter: &mut ProofMeter,
 ) -> bool {
     if names.is_empty() {
         return true;
@@ -774,16 +766,7 @@ pub(crate) fn found_exports_resolve_within_prefix(
                 dynsym,
                 dynstr,
             };
-            found_names_resolve(
-                &views,
-                &|off, len| {
-                    let at = usize::try_from(off).ok()?;
-                    let end = at.checked_add(len)?;
-                    data.get(at..end).map(<[u8]>::to_vec)
-                },
-                names,
-                budget,
-            )
+            found_names_resolve(&views, names, &mut HashReads::over_bytes(data, meter))
         }
         _ => false,
     }

@@ -177,8 +177,17 @@ fn ranged_agreement_matches_the_verifier_on_real_files() {
             bytes.get(at..at.checked_add(len)?).map(<[u8]>::to_vec)
         };
         assert_eq!(
-            ranged_dynamic_agreement(&ranged, &read_at, &mut HashWorkBudget::per_open()),
-            crate::elf::exports_proof_within_prefix(&bytes, &mut HashWorkBudget::per_open()),
+            ranged_dynamic_agreement(
+                &ranged,
+                &mut crate::elf_hash::HashReads::probed(
+                    &read_at,
+                    &mut crate::elf_hash::ProofMeter::for_test()
+                )
+            ),
+            crate::elf::exports_proof_within_prefix(
+                &bytes,
+                &mut crate::elf_hash::ProofMeter::for_test()
+            ),
             "{path}: agreement parity"
         );
     }
@@ -218,10 +227,7 @@ fn fetch_refuses_a_file_changed_mid_fetch() {
 #[test]
 fn ranged_fetch_reads_positioned_never_a_mapping() {
     let source = include_str!("ranged.rs");
-    for entry in [
-        "fn fetch_ranged_elf(",
-        "fn fetch_ranged_elf_with_agreement(",
-    ] {
+    for entry in ["fn fetch_ranged_elf(", "fn fetch_ranged_elf_with_proof("] {
         let body = source
             .split_once(entry)
             .unwrap_or_else(|| panic!("the entry keeps its name: {entry}"))

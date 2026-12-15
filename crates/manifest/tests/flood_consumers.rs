@@ -16,6 +16,11 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// One open's proof under a fresh meter (the spend is tallied, unused).
+fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
+    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+}
+
 const DUPLICATE_FLOOD_REFUSAL: &str =
     "duplicate export flood past the per-name bound; exports unproven";
 /// Past the 128 MiB retention, so the length dispatch routes to the
@@ -144,7 +149,7 @@ fn export_facts_whole_arm_refuses_duplicate_flood() {
     let (path, twin) = flooded(&d, "whole");
     let wanted = [&*twin];
     let file = open_object(&path).unwrap();
-    let error = read_export_facts(&file, &wanted).unwrap_err();
+    let error = metered(|m| read_export_facts(&file, &wanted, m)).unwrap_err();
     assert_eq!(error, DUPLICATE_FLOOD_REFUSAL);
     assert!(
         p11scope_manifest::elf::is_gate_refusal_reason(&error),
@@ -166,7 +171,7 @@ fn export_facts_scattered_arm_refuses_duplicate_flood() {
         .unwrap();
     let file = open_object(&path).unwrap();
     assert_eq!(
-        read_export_facts(&file, &wanted).unwrap_err(),
+        metered(|m| read_export_facts(&file, &wanted, m)).unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
 }
@@ -181,14 +186,21 @@ fn raw_scan_bytes_arm_refuses_duplicate_flood() {
     // and the dispatch falls back to the contiguous bytes arm; the
     // capped read then serves the real flooded bytes.
     let mut first = true;
-    let seen =
-        read_raw_scan_facts_bounded_with_reader(&file, &wanted, u64::MAX, |file, bytes, offset| {
-            if first {
-                first = false;
-                return Err(std::io::Error::other("torn fetch"));
-            }
-            file.read_at(bytes, offset)
-        });
+    let seen = metered(|m| {
+        read_raw_scan_facts_bounded_with_reader(
+            &file,
+            &wanted,
+            u64::MAX,
+            |file, bytes, offset| {
+                if first {
+                    first = false;
+                    return Err(std::io::Error::other("torn fetch"));
+                }
+                file.read_at(bytes, offset)
+            },
+            m,
+        )
+    });
     assert_eq!(seen.unwrap_err(), DUPLICATE_FLOOD_REFUSAL);
 }
 
@@ -201,15 +213,22 @@ fn raw_scan_bytes_arm_returns_facts_on_clean_input() {
     let wanted = ["fix4_export_00002"];
     let file = open_object(&provider).unwrap();
     let mut first = true;
-    let seen =
-        read_raw_scan_facts_bounded_with_reader(&file, &wanted, u64::MAX, |file, bytes, offset| {
-            if first {
-                first = false;
-                return Err(std::io::Error::other("torn fetch"));
-            }
-            file.read_at(bytes, offset)
-        })
-        .unwrap();
+    let seen = metered(|m| {
+        read_raw_scan_facts_bounded_with_reader(
+            &file,
+            &wanted,
+            u64::MAX,
+            |file, bytes, offset| {
+                if first {
+                    first = false;
+                    return Err(std::io::Error::other("torn fetch"));
+                }
+                file.read_at(bytes, offset)
+            },
+            m,
+        )
+    })
+    .unwrap();
     assert!(
         seen.exports.iter().any(|(name, _)| name == wanted[0]),
         "bytes arm walks the wanted export"
@@ -223,7 +242,7 @@ fn inspect_bounded_arm_refuses_duplicate_flood() {
     let wanted = [&*twin];
     let file = open_object(&path).unwrap();
     assert_eq!(
-        inspect_file_with_reader_bounded(&file, read_at, &wanted).unwrap_err(),
+        metered(|m| inspect_file_with_reader_bounded(&file, read_at, &wanted, m)).unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
 }
@@ -241,7 +260,8 @@ fn inspect_scattered_arm_refuses_duplicate_flood() {
         .unwrap();
     let file = open_object(&path).unwrap();
     assert_eq!(
-        inspect_scattered_with_reader(&file, read_at, &wanted, SCATTERED_LEN).unwrap_err(),
+        metered(|m| inspect_scattered_with_reader(&file, read_at, &wanted, SCATTERED_LEN, m))
+            .unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
 }

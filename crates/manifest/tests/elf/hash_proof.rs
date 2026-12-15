@@ -29,7 +29,8 @@ fn found_but_hash_unresolved_names_are_unproven() {
     let original = std::fs::read(&provider).unwrap();
     // Control: the intact fixture resolves authoritatively.
     let file = std::fs::File::open(&provider).unwrap();
-    let (exports, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+    let (exports, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m)).unwrap();
     assert_eq!(exports.len(), 1, "the control resolves");
     assert!(authoritative, "the control is authoritative");
     // Break every present hash form's lookup path while the section
@@ -63,7 +64,8 @@ fn found_but_hash_unresolved_names_are_unproven() {
     let path = d.join("unresolved.so");
     std::fs::write(&path, &patched).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let (exports, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+    let (exports, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m)).unwrap();
     assert_eq!(exports.len(), 1, "the section walk still finds it");
     assert!(
         !authoritative,
@@ -103,13 +105,20 @@ fn raw_scan_metadata_only_skips_the_exports_proof_on_the_fast_path() {
     std::fs::write(&path, &patched).unwrap();
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     let mut moved = 0u64;
-    let seen =
-        read_raw_scan_facts_bounded_with_reader(&file, &[], u64::MAX, |file, buf, offset| {
-            let read = file.read_at(buf, offset)?;
-            moved = moved.saturating_add(read as u64);
-            Ok(read)
-        })
-        .unwrap();
+    let seen = metered(|m| {
+        read_raw_scan_facts_bounded_with_reader(
+            &file,
+            &[],
+            u64::MAX,
+            |file, buf, offset| {
+                let read = file.read_at(buf, offset)?;
+                moved = moved.saturating_add(read as u64);
+                Ok(read)
+            },
+            m,
+        )
+    })
+    .unwrap();
     assert!(seen.exports.is_empty(), "no names wanted, none found");
     assert!(
         moved < 1024 * 1024,
@@ -147,10 +156,79 @@ fn mismatched_dynamic_symtab_doubts() {
     let path = d.join("mismatch.so");
     std::fs::write(&path, &patched).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let (exports, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+    let (exports, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m)).unwrap();
     assert_eq!(exports.len(), 1, "the section walk still finds it");
     assert!(
         !authoritative,
         "disagreeing section and segment views doubt"
     );
+}
+
+#[test]
+fn agreement_holds_for_both_hash_styles() {
+    // No-regression control: ordinary dynamic files agree through
+    // either hash table and keep their authoritative negatives.
+    let d = tmp("elf-hash-styles");
+    let build = |name: &str, style: Option<&str>| {
+        let c = d.join(format!("{name}.c"));
+        let so = d.join(format!("{name}.so"));
+        std::fs::write(&c, provider_source()).unwrap();
+        let mut command = Command::new("gcc");
+        command.args(["-shared", "-fPIC", "-o"]).arg(&so).arg(&c);
+        if let Some(style) = style {
+            command.arg(format!("-Wl,--hash-style={style}"));
+        }
+        assert!(command.status().unwrap().success(), "gcc {name}");
+        so
+    };
+    let tags = |bytes: &[u8]| {
+        let dynamic = section_index(bytes, elf::SHT_DYNAMIC).expect("a dynamic section");
+        let (_, dyn_off, dyn_len, _, _) = section_entry(bytes, dynamic);
+        let mut tags = Vec::new();
+        let mut at = dyn_off as usize;
+        while at + 16 <= dyn_off as usize + dyn_len as usize {
+            let tag = i64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            if tag == 0 {
+                break;
+            }
+            tags.push(tag);
+            at += 16;
+        }
+        tags
+    };
+    for (name, style, want_hash, want_gnu) in [
+        ("provider-sysv", Some("sysv"), true, false),
+        ("provider-gnu", Some("gnu"), false, true),
+        ("provider-both", Some("both"), true, true),
+    ] {
+        let path = build(name, style);
+        let bytes = std::fs::read(&path).unwrap();
+        let tags = tags(&bytes);
+        assert_eq!(
+            tags.contains(&4),
+            want_hash,
+            "{name} carries the SysV hash entry"
+        );
+        assert_eq!(
+            tags.contains(&0x6ffffef5),
+            want_gnu,
+            "{name} carries the GNU hash entry"
+        );
+        let file = std::fs::File::open(&path).unwrap();
+        let (exports, authoritative) =
+            metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m)).unwrap();
+        assert_eq!(exports.len(), 1);
+        assert!(authoritative, "{name} agrees and proves");
+        let (missing, authoritative) =
+            metered(|m| exports_matching_bounded(&file, &["no_such_export_xyz"], m)).unwrap();
+        assert!(missing.is_empty());
+        assert!(authoritative, "{name} proves its negatives");
+    }
+    // A real system binary proves its negative too.
+    let file = std::fs::File::open("/bin/true").unwrap();
+    let (missing, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m)).unwrap();
+    assert!(missing.is_empty());
+    assert!(authoritative, "a real dynamic file proves its negative");
 }

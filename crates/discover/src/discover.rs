@@ -105,26 +105,23 @@ fn preload_sibling_dependencies(module_path: &Path) -> Result<Vec<Library>, Stri
     let mut loaded: BTreeSet<PathBuf> = BTreeSet::new();
     let mut failed: BTreeSet<PathBuf> = BTreeSet::new();
     let mut to_parse = vec![module_path.to_path_buf()];
-    // One meter for the whole sibling parse: each file's agreement
-    // proof debits it, and past the per-open allowance no further
-    // sibling is parsed (the loads already queued still retry, and
-    // the original loader diagnosis stands for the rest).
-    let mut proof_steps = 0u64;
-    loop {
+    // One meter for the whole sibling parse: every file's agreement
+    // proof spends from it, so the siblings share one per-open
+    // allowance; once it is spent no further sibling is parsed (the
+    // loads already queued still retry, and the original loader
+    // diagnosis stands for the rest).
+    let siblings = |meter: &mut p11scope_manifest::elf::ProofMeter| loop {
         while let Some(next) = to_parse.pop() {
+            if meter.exhausted() {
+                break;
+            }
             if !parsed.insert(next.clone()) {
                 continue;
             }
             let Ok(file) = std::fs::File::open(&next) else {
                 continue;
             };
-            let (needed_result, _hash_bytes, hash_steps) =
-                p11scope_manifest::elf::needed_libraries_metered(&file);
-            proof_steps = proof_steps.saturating_add(hash_steps);
-            if proof_steps > p11scope_manifest::elf::MAX_HASH_CHAIN_SYMBOLS as u64 {
-                break;
-            }
-            let Ok(needed) = needed_result else {
+            let Ok(needed) = p11scope_manifest::elf::needed_libraries(&file, meter) else {
                 continue;
             };
             for name in needed {
@@ -167,9 +164,10 @@ fn preload_sibling_dependencies(module_path: &Path) -> Result<Vec<Library>, Stri
             }
         }
         if !progress {
-            break;
+            break Ok(());
         }
-    }
+    };
+    p11scope_manifest::elf::ProofMeter::tallied(siblings).0?;
     Ok(preloads)
 }
 

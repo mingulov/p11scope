@@ -11,7 +11,7 @@ use crate::elf::{
     MAX_EH_FRAME_HDR_FDE_ENTRIES, MAX_EXPORT_DUPLICATES_PER_NAME, MAX_FUNCTION_STARTS,
     exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
-use crate::elf_hash::HashWorkBudget;
+use crate::elf_hash::ProofMeter;
 use crate::elf_snapshot::{classified_validated_object, executable_file_offset, file_offset};
 use crate::ranged::{fetch_ranged_elf_with_proof, ranged_exports_authoritative};
 use object::ObjectSection as _;
@@ -432,90 +432,63 @@ pub(crate) fn export_table_bytes(object: &object::File<'_>, data_len: u64) -> u6
     }
 }
 
-/// The metered outcome rides every arm: `(result, hash bytes, hash
-/// steps)` — refusal arms return the spend the proof already moved,
-/// never a dropped account.
+/// The export facts over whole bytes. The hash proof spends from the
+/// open's `meter` on every arm (its owner charges it once, whatever
+/// the outcome); the returned charge is the structural table bytes
+/// only, never the hash spend a second time.
 #[allow(clippy::type_complexity)]
 fn export_facts_from_bytes(
     data: &[u8],
     wanted: &[&str],
-) -> (
-    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
-    u64,
-    u64,
-) {
+    meter: &mut ProofMeter,
+) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
     // The same segment-range validation the snapshot applies: without it,
     // `file_offset` translates through corrupt headers to offsets past EOF.
-    let (object, abi, _) = match classified_validated_object(data) {
-        Ok(validated) => validated,
-        Err(reason) => return (Err(reason), 0, 0),
-    };
+    let (object, abi, _) = classified_validated_object(data)?;
     let walk = exports_matching_in_object(&object, wanted);
     if walk.duplicate_flood {
-        return (Err(DUPLICATE_FLOOD_REFUSAL.to_string()), 0, 0);
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
     // The whole arm proves like the scattered arm, never less: an
     // incomplete witness, disagreeing views, or a found export no
     // hash form resolves refuses with its named gap instead of
     // clearing as a negative or a false positive.
     if walk.witness_fault {
-        return (
-            Err(
-                "export facts unproven: the exports witness is incomplete; exports are unproven"
-                    .to_string(),
-            ),
-            0,
-            0,
+        return Err(
+            "export facts unproven: the exports witness is incomplete; exports are unproven"
+                .to_string(),
         );
     }
-    let mut hash_budget = HashWorkBudget::per_open();
-    if !exports_proof_within_prefix(data, &mut hash_budget) {
-        let reason = if hash_budget.exhausted() {
+    if !exports_proof_within_prefix(data, meter) {
+        return Err(if meter.exhausted() {
             "export facts unproven: the hash-work budget was exhausted; exports are unproven"
                 .to_string()
         } else {
             "export facts unproven: the section and dynamic-segment views disagree; exports are unproven"
                 .to_string()
-        };
-        return (
-            Err(reason),
-            hash_budget.bytes_moved(),
-            hash_budget.steps_spent(),
-        );
+        });
     }
     let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-    if !found_exports_resolve_within_prefix(data, &found, &mut hash_budget) {
-        let reason = if hash_budget.exhausted() {
+    if !found_exports_resolve_within_prefix(data, &found, meter) {
+        return Err(if meter.exhausted() {
             "export facts unproven: the hash-work budget was exhausted; exports are unproven"
                 .to_string()
         } else {
             "export facts unproven: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
                 .to_string()
-        };
-        return (
-            Err(reason),
-            hash_budget.bytes_moved(),
-            hash_budget.steps_spent(),
-        );
+        });
     }
     if walk.uncovered {
-        return (
-            Err(
-                "export facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
-                    .to_string(),
-            ),
-            hash_budget.bytes_moved(),
-            hash_budget.steps_spent(),
+        return Err(
+            "export facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+                .to_string(),
         );
     }
-    let charged = export_table_bytes(&object, data.len() as u64)
-        .saturating_add(hash_budget.bytes_moved())
-        .min(data.len() as u64);
-    (
-        Ok((abi, walk.exports, charged)),
-        hash_budget.bytes_moved(),
-        hash_budget.steps_spent(),
-    )
+    Ok((
+        abi,
+        walk.exports,
+        export_table_bytes(&object, data.len() as u64),
+    ))
 }
 
 /// `(abi, exports)` for `wanted` from ranged positional reads: whole
@@ -523,35 +496,20 @@ fn export_facts_from_bytes(
 /// core as [`ElfSnapshot`], so facts and segment-range refusals agree
 /// exactly with the snapshot oracle (PT_INTERP validation is
 /// snapshot-side only); files past the retention prove from their
-/// fetched tables instead. Returns the bytes the query logically
-/// consumed, for budget charging. Never a mapping: a truncation
-/// landing mid-parse surfaces a catchable error, never SIGBUS, and a
-/// file that moves under the fetch refuses as torn by name.
+/// fetched tables instead. Returns the structural bytes the query
+/// logically consumed, for budget charging; the hash proof spends
+/// from the open's `meter` on every arm, which its owner charges
+/// once whatever the outcome. Never a mapping: a truncation landing
+/// mid-parse surfaces a catchable error, never SIGBUS, and a file
+/// that moves under the fetch refuses as torn by name.
 // The tuple return is the frozen A5 API; no alias without a new public type.
 #[allow(clippy::type_complexity)]
 pub fn read_export_facts(
     file: &std::fs::File,
     wanted: &[&str],
+    meter: &mut ProofMeter,
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
-    read_export_facts_metered(file, wanted).0
-}
-
-/// [`read_export_facts`] with the proof spend on every arm:
-/// `(result, hash bytes, hash steps)`. The success arm's charge
-/// already rides inside the result's `charged_bytes`; the meter
-/// carries the hash spend a refusal arm would otherwise drop, so a
-/// looping caller debits `charged_bytes` on `Ok` and the meter on
-/// `Err` — never both.
-#[allow(clippy::type_complexity)]
-pub fn read_export_facts_metered(
-    file: &std::fs::File,
-    wanted: &[&str],
-) -> (
-    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
-    u64,
-    u64,
-) {
-    read_export_facts_inner(file, wanted, MAX_BOUNDED_PROOF_BYTES)
+    read_export_facts_inner(file, wanted, MAX_BOUNDED_PROOF_BYTES, meter)
 }
 
 #[allow(clippy::type_complexity)]
@@ -559,51 +517,46 @@ fn read_export_facts_inner(
     file: &std::fs::File,
     wanted: &[&str],
     retention: u64,
-) -> (
-    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
-    u64,
-    u64,
-) {
+    meter: &mut ProofMeter,
+) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
     // A file already past the retention skips straight to the
     // scattered proof: retention would only discard. Same verdicts
     // either way (the ranged walks mirror the contiguous ones).
-    let len = match file.metadata() {
-        Ok(metadata) => metadata.len(),
-        Err(error) => return (Err(format!("metadata failed: {error}")), 0, 0),
-    };
+    let len = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?
+        .len();
     if len > retention {
-        return export_facts_scattered(file, wanted);
+        return export_facts_scattered(file, wanted, meter);
     }
     match crate::identity::read_object_bytes_capped(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         retention,
-    ) {
-        Ok(crate::identity::CappedRead::Complete { data, .. }) => {
-            export_facts_from_bytes(&data, wanted)
+    )? {
+        crate::identity::CappedRead::Complete { data, .. } => {
+            export_facts_from_bytes(&data, wanted, meter)
         }
-        Ok(crate::identity::CappedRead::OverCap { .. }) => export_facts_scattered(file, wanted),
-        Err(reason) => (Err(reason), 0, 0),
+        crate::identity::CappedRead::OverCap { .. } => export_facts_scattered(file, wanted, meter),
     }
 }
 
 /// `(abi, exports)` for `wanted` from ranged reads past the
 /// retention: the same ranged fetch, walk and agreement the
-/// scattered inspection runs. The charge is the bytes the fetch and
-/// the agreement actually moved. Unproven answers refuse with their
-/// named gap instead of clearing as a negative.
+/// scattered inspection runs. The charge is the structural bytes the
+/// fetch moved (the hash reads ride the meter, never charged twice).
+/// Unproven answers refuse with their named gap instead of clearing
+/// as a negative.
 #[allow(clippy::type_complexity)]
 fn export_facts_scattered(
     file: &std::fs::File,
     wanted: &[&str],
-) -> (
-    Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String>,
-    u64,
-    u64,
-) {
+    meter: &mut ProofMeter,
+) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
     use std::cell::Cell;
     let moved = Cell::new(0u64);
-    let proof = match fetch_ranged_elf_with_proof(
+    let hash_before = meter.spend().bytes;
+    let proof = fetch_ranged_elf_with_proof(
         file,
         |file, bytes, offset| {
             let read = file.read_at(bytes, offset)?;
@@ -611,85 +564,55 @@ fn export_facts_scattered(
             Ok(read)
         },
         wanted,
-    ) {
-        Ok(proof) => proof,
-        Err(reason) => return (Err(reason), moved.get(), 0),
-    };
+        meter,
+    )?;
     let crate::ranged::RangedProof {
         ranged,
         walk,
         agree,
         resolved,
-        hash_bytes,
-        hash_steps,
-        hash_exhausted,
     } = proof;
     if walk.duplicate_flood {
-        return (
-            Err(DUPLICATE_FLOOD_REFUSAL.to_string()),
-            hash_bytes,
-            hash_steps,
-        );
+        return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
     // Name the first failing conjunct, in the inspection ladder's
     // order: witness, exhaustion, disagreement, whitelist,
     // unresolved — an uncovered-only failure (agreement holds)
     // names the whitelist, never the borrowed disagreement text.
     if walk.witness_fault {
-        return (
-            Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
-                .to_string()),
-            hash_bytes,
-            hash_steps,
-        );
+        return Err("scattered proof only: the exports witness is incomplete; exports past the fetched ranges are unproven"
+            .to_string());
     }
-    if hash_exhausted {
-        return (
-            Err(
-                "scattered proof only: the hash-work budget was exhausted; exports are unproven"
-                    .to_string(),
-            ),
-            hash_bytes,
-            hash_steps,
+    if meter.exhausted() {
+        return Err(
+            "scattered proof only: the hash-work budget was exhausted; exports are unproven"
+                .to_string(),
         );
     }
     if !agree {
-        return (
-            Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
-                .to_string()),
-            hash_bytes,
-            hash_steps,
-        );
+        return Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
+            .to_string());
     }
     if walk.uncovered {
-        return (
-            Err("scattered proof only: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
-                .to_string()),
-            hash_bytes,
-            hash_steps,
-        );
+        return Err("scattered proof only: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
+            .to_string());
     }
     if !ranged_exports_authoritative(&ranged, agree, walk.witness_fault, walk.uncovered) {
-        return (
-            Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
-                .to_string()),
-            hash_bytes,
-            hash_steps,
-        );
+        return Err("scattered proof only: the section and dynamic-segment views disagree; exports are unproven"
+            .to_string());
     }
     if !resolved {
-        return (
-            Err("scattered proof only: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
-                .to_string()),
-            hash_bytes,
-            hash_steps,
-        );
+        return Err("scattered proof only: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
+            .to_string());
     }
-    (
-        Ok((ranged.abi, walk.exports, moved.get())),
-        hash_bytes,
-        hash_steps,
-    )
+    // The hash reads went through the same reader: they ride the
+    // meter, so the structural charge excludes them.
+    let hash_moved = meter.spend().bytes.saturating_sub(hash_before);
+    Ok((
+        ranged.abi,
+        walk.exports,
+        moved.get().saturating_sub(hash_moved),
+    ))
 }
 
 /// The export-facts query with an explicit admission bound on the
@@ -701,6 +624,7 @@ pub fn read_export_facts_bounded(
     file: &std::fs::File,
     wanted: &[&str],
     max_retained_bytes: u64,
+    meter: &mut ProofMeter,
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64 /* charged_bytes */), String> {
     let file_len = file
         .metadata()
@@ -712,7 +636,7 @@ pub fn read_export_facts_bounded(
         ));
     }
     let retention = max_retained_bytes.min(MAX_BOUNDED_PROOF_BYTES);
-    read_export_facts_inner(file, wanted, retention).0
+    read_export_facts_inner(file, wanted, retention, meter)
 }
 
 /// Names from `wanted` that the object exports in .dynsym under the
@@ -737,20 +661,17 @@ pub fn exports_matching(
 /// witness fault in the walk (unreadable names, dropped whitelist
 /// symbols) or a present-but-uncovered wanted name clears the bit
 /// exactly as the inspection API does; a duplicate flood refuses
-/// outright.
-/// Never a mapping.
+/// outright. The extent and resolution halves spend from the open's
+/// one `meter`. Never a mapping.
 pub fn exports_matching_bounded(
     file: &std::fs::File,
     wanted: &[&str],
+    meter: &mut ProofMeter,
 ) -> Result<(Vec<(String, u64)>, bool), String> {
-    let (snapshot, authoritative) = ElfSnapshot::read_bounded(file)?;
+    let (snapshot, authoritative) = ElfSnapshot::read_bounded(file, meter)?;
     let walk = snapshot.exports_matching_walked(wanted)?;
     let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-    // Resolution shares the snapshot's per-open account: agreement
-    // and resolution together spend one allowance, exactly like
-    // every other proof path.
-    let mut budget = snapshot.hash_budget.clone();
-    let resolved = found_exports_resolve_within_prefix(&snapshot.data, &found, &mut budget);
+    let resolved = found_exports_resolve_within_prefix(&snapshot.data, &found, meter);
     Ok((
         walk.exports,
         authoritative && !walk.witness_fault && !walk.uncovered && resolved,

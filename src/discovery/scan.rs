@@ -141,7 +141,11 @@ fn read_export_facts_budgeted(
     if budget.retained_mapped_identity(file).is_some() {
         return read_retained_export_facts_budgeted(file, wanted, budget);
     }
-    let (abi, exports, charged) = p11scope_manifest::elf::read_export_facts(file, wanted)?;
+    let (result, charged_proof) = p11scope_manifest::elf::ProofMeter::run(budget, |m| {
+        p11scope_manifest::elf::read_export_facts(file, wanted, m)
+    });
+    let (abi, exports, charged) = result?;
+    charged_proof?;
     let remaining = budget.remaining_window_io().unwrap_or(0);
     if charged > remaining {
         budget.record_io(usize::try_from(remaining).unwrap_or(usize::MAX));

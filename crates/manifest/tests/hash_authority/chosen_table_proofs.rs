@@ -31,8 +31,10 @@ fn ifunc_entry_point_counts_as_export() {
         "the loader resolves the IFUNC entry point"
     );
     let file = std::fs::File::open(&provider).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -63,8 +65,10 @@ fn tls_entry_point_miss_is_unproven() {
         "the fixture really names an STT_TLS symbol"
     );
     let file = std::fs::File::open(&provider).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "a TLS symbol is not counted as an export"
@@ -88,8 +92,10 @@ fn absolute_entry_point_miss_is_unproven() {
     let path = d.join("abs.so");
     std::fs::write(&path, &patched).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "an absolute symbol is not counted as an export"
@@ -139,8 +145,10 @@ fn both_hash_gnu_blind_doubts_despite_intact_sysv() {
     let d = tmp("elf-hash-chosen-gnu-blind");
     let path = gnu_blind_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -159,9 +167,10 @@ fn both_hash_gnu_blind_doubts_through_the_ranged_proof() {
     let path = gnu_blind_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -197,8 +206,10 @@ fn sysv_broken_gnu_intact_stays_authoritative() {
         "the loader resolves through the intact GNU table"
     );
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -373,9 +384,10 @@ fn gnu_zero_chain_sparse_scattered_proof_is_batched_and_unproven() {
         }
         file.read_at(bytes, offset)
     };
-    let bounded =
-        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, &mut reader, &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -409,8 +421,10 @@ fn blind_hash_contiguous_gap_names_the_unresolved_export() {
     let d = tmp("elf-gap-blind-contiguous");
     let path = gnu_blind_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -446,9 +460,10 @@ fn blind_hash_scattered_gap_names_the_unresolved_export() {
         .unwrap();
     file.set_len(129 * 1024 * 1024).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -487,8 +502,10 @@ fn uncovered_contiguous_gap_names_the_whitelist() {
         &[],
     );
     let file = std::fs::File::open(&provider).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert!(
         bounded.inspected.exports.is_empty(),
         "a TLS symbol is not counted as an export"
@@ -533,8 +550,10 @@ fn counted_twin_does_not_suppress_uncovered_twin_contiguous() {
     let d = tmp("elf-mixed-twin-contiguous");
     let path = mixed_twin_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert_eq!(
         bounded.inspected.exports.len(),
         1,
@@ -557,9 +576,10 @@ fn counted_twin_does_not_suppress_uncovered_twin_scattered() {
     let path = mixed_twin_decoy(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap();
     assert_eq!(bounded.inspected.exports.len(), 1, "the Count twin lists");
     assert!(
         !bounded.exports_authoritative,
@@ -593,7 +613,7 @@ fn scattered_export_facts_uncovered_names_the_whitelist() {
     file.set_len(129 * 1024 * 1024).unwrap();
     drop(file);
     let file = std::fs::File::open(&provider).unwrap();
-    let error = read_export_facts(&file, &["C_GetFunctionList"]).unwrap_err();
+    let error = metered(|m| read_export_facts(&file, &["C_GetFunctionList"], m)).unwrap_err();
     assert!(
         error.contains("outside the export whitelist"),
         "the refusal names the whitelist cause: {error}"
@@ -623,9 +643,10 @@ fn gnu_hash_section_past_eof_doubts_scattered() {
     std::fs::write(&path, &patched).unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
-            .unwrap();
+    let bounded = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len, m)
+    })
+    .unwrap();
     assert!(
         !bounded.agree,
         "the extent proof itself doubts a hash span past end of file"
@@ -653,7 +674,8 @@ fn empty_find_resolved_is_vacuous_on_both_arms() {
     std::fs::write(&path, &patched).unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["NoSuchSymbol"]).unwrap();
+        metered(|m| inspect_file_with_reader_bounded(&file, plain_reader(), &["NoSuchSymbol"], m))
+            .unwrap();
     assert!(
         bounded.resolved,
         "an empty find resolves vacuously, like the scattered arm"
@@ -664,8 +686,10 @@ fn empty_find_resolved_is_vacuous_on_both_arms() {
     );
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let scattered =
-        inspect_scattered_with_reader(&file, plain_reader(), &["NoSuchSymbol"], file_len).unwrap();
+    let scattered = metered(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["NoSuchSymbol"], file_len, m)
+    })
+    .unwrap();
     assert!(scattered.resolved, "the scattered arm says the same");
     assert!(!scattered.exports_authoritative);
 }
@@ -678,9 +702,10 @@ fn budget_exhaustion_is_a_named_gap_scattered() {
     let path = write_gnu_zero_chain(&d);
     let file = std::fs::File::open(&path).unwrap();
     let file_len = file.metadata().unwrap().len();
-    let bounded =
-        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len)
-            .unwrap();
+    let (bounded, spend) = ProofMeter::tallied(|m| {
+        inspect_scattered_with_reader(&file, plain_reader(), &["C_GetFunctionList"], file_len, m)
+    });
+    let bounded = bounded.unwrap();
     assert!(!bounded.exports_authoritative);
     let reason = bounded.partial_reason().unwrap();
     assert!(
@@ -692,10 +717,10 @@ fn budget_exhaustion_is_a_named_gap_scattered() {
         Some(ProofGapReason::HashBudgetExhausted),
         "the scattered ladder files its own typed gap"
     );
-    assert!(
-        bounded.hash_steps <= (1 << 20),
-        "the scattered spend shares the one cap: {}",
-        bounded.hash_steps
+    assert_eq!(
+        (spend.steps, spend.exhausted),
+        (CAP, true),
+        "the scattered spend is the one open's whole allowance"
     );
 }
 
@@ -703,34 +728,34 @@ fn dir_join(dir: &Path, name: &str) -> PathBuf {
     dir.join(name)
 }
 
-/// The metered outcome carries the proof's spend on the refusal
-/// arm too: a hostile chain that exhausts the account already
-/// moved its bytes and steps before refusing, and the pass budget
-/// must be able to charge exactly that.
+/// The one meter keeps the proof's spend on the refusal arm too: a
+/// hostile chain that exhausts the account already moved its bytes
+/// and steps before refusing, and the owner is charged exactly that
+/// — the declined ranged attempt and the contiguous fallback
+/// together spend exactly one allowance, never two.
 #[test]
 fn metered_rawscan_charges_hash_work_on_refusal() {
     let d = tmp("elf-metered-refusal");
     let path = write_gnu_zero_chain(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let (result, hash_bytes, hash_steps) =
-        read_raw_scan_facts_bounded_metered(&file, &["C_GetFunctionList"], u64::MAX);
+    let (result, spend) = ProofMeter::tallied(|m| {
+        read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], u64::MAX, m)
+    });
     assert!(result.is_err(), "the hostile chain refuses: {result:?}");
-    assert!(
-        hash_steps >= 1_000_000,
-        "the refused proof's chain steps are returned: {hash_steps}"
+    assert_eq!(
+        (spend.steps, spend.exhausted),
+        (CAP, true),
+        "the refused proof spent exactly the one allowance"
     );
     assert!(
-        hash_bytes > 1024 * 1024,
-        "the refused proof's chunk reads are returned: {hash_bytes}"
+        spend.bytes > 1024 * 1024,
+        "the refused proof's chunk reads stay charged: {}",
+        spend.bytes
     );
-    // One shared per-open account: the declined ranged attempt and
-    // the contiguous fallback together spend at most one allowance.
-    assert!(
-        hash_steps <= (1 << 20),
-        "ranged attempt plus fallback share one cap: {hash_steps}"
-    );
-    let _error = result.unwrap_err();
 }
+
+/// The one per-open allowance in steps.
+const CAP: u64 = p11scope_manifest::elf::MAX_HASH_CHAIN_SYMBOLS as u64;
 
 /// A real linked provider whose GNU chain is headed into a zero
 /// run past the step cap (sparse tail): the contiguous bounded
@@ -800,63 +825,67 @@ fn write_gnu_hostile_cc(dir: &Path) -> PathBuf {
 }
 
 /// DS F4/F3: exhaustion is named (never borrowed disagreement text)
-/// and the spend is metered in on every arm — contiguous bounded
-/// ladder, typed gap reason, export facts, and the needed gate.
+/// and the spend stays on the one meter on every arm — contiguous
+/// bounded ladder, typed gap reason, raw scan, export facts, and the
+/// needed gate, whole-bytes and scattered.
 #[test]
 fn exhaustion_named_and_metered_on_every_arm() {
     let d = tmp("elf-budget-arms");
     let path = write_gnu_hostile_cc(&d);
+    let exhausted_once = |spend: ProofSpend, arm: &str| {
+        assert_eq!(
+            (spend.steps, spend.exhausted),
+            (CAP, true),
+            "{arm}: the open spent exactly its one allowance"
+        );
+    };
     let file = std::fs::File::open(&path).unwrap();
-    let bounded =
-        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"]).unwrap();
+    let (bounded, spend) = ProofMeter::tallied(|m| {
+        inspect_file_with_reader_bounded(&file, plain_reader(), &["C_GetFunctionList"], m)
+    });
+    let bounded = bounded.unwrap();
     assert!(!bounded.exports_authoritative);
     let reason = bounded.partial_reason().unwrap();
     assert!(
         reason.contains("hash-work budget was exhausted"),
-        "the contiguous ladder names exhaustion: {reason} (exhausted={}, steps={}, agree={})",
+        "the contiguous ladder names exhaustion: {reason} (exhausted={}, agree={})",
         bounded.hash_exhausted,
-        bounded.hash_steps,
         bounded.agree
-    );
-    // The raw-scan metered arm on the same parseable fixture names
-    // exhaustion and shares the one cap across its fallback.
-    let (raw, _raw_bytes, raw_steps) =
-        read_raw_scan_facts_bounded_metered(&file, &["C_GetFunctionList"], u64::MAX);
-    let raw_error = raw.unwrap_err();
-    assert!(
-        raw_error.contains("hash-work budget was exhausted"),
-        "the raw-scan refusal names exhaustion: {raw_error}"
-    );
-    assert!(
-        (1_000_000..=(1 << 20)).contains(&raw_steps),
-        "raw-scan spend shares the one cap: {raw_steps}"
     );
     assert_eq!(
         bounded.gap_reason(),
         Some(ProofGapReason::HashBudgetExhausted),
         "exhaustion files under its own typed gap"
     );
+    exhausted_once(spend, "bounded inspection");
+    // The raw-scan arm on the same parseable fixture names
+    // exhaustion and shares the one meter across its fallback.
+    let (raw, spend) = ProofMeter::tallied(|m| {
+        read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], u64::MAX, m)
+    });
+    let raw_error = raw.unwrap_err();
     assert!(
-        (1_000_000..=(1 << 20)).contains(&bounded.hash_steps),
-        "the contiguous spend is metered within one cap: {}",
-        bounded.hash_steps
+        raw_error.contains("hash-work budget was exhausted"),
+        "the raw-scan refusal names exhaustion: {raw_error}"
     );
-    let (result, _bytes, steps) = read_export_facts_metered(&file, &["C_GetFunctionList"]);
+    exhausted_once(spend, "raw scan");
+    let (result, spend) =
+        ProofMeter::tallied(|m| read_export_facts(&file, &["C_GetFunctionList"], m));
     let error = result.unwrap_err();
     assert!(
         error.contains("hash-work budget was exhausted"),
         "export facts name exhaustion: {error}"
     );
-    assert!(steps >= 1_000_000, "export-facts spend is metered: {steps}");
-    let (result, _bytes, steps) = needed_libraries_metered(&file);
+    exhausted_once(spend, "export facts");
+    let (result, spend) = ProofMeter::tallied(|m| needed_libraries(&file, m));
     let error = result.unwrap_err();
     assert!(
         error.contains("hash-work budget was exhausted"),
         "the needed gate names exhaustion: {error}"
     );
-    assert!(steps >= 1_000_000, "needed-gate spend is metered: {steps}");
-    // The scattered export-facts arm (past-retention sparse copy)
-    // names exhaustion too, with its spend returned.
+    exhausted_once(spend, "needed gate");
+    // The scattered arms (past-retention sparse copy) name
+    // exhaustion too, with the spend kept on the meter.
     let sparse = d.join("zero-chain-sparse.so");
     std::fs::copy(&path, &sparse).unwrap();
     let sparse_file = std::fs::OpenOptions::new()
@@ -867,11 +896,20 @@ fn exhaustion_named_and_metered_on_every_arm() {
     sparse_file.set_len(129 * 1024 * 1024).unwrap();
     drop(sparse_file);
     let sparse_file = std::fs::File::open(&sparse).unwrap();
-    let (result, _bytes, steps) = read_export_facts_metered(&sparse_file, &["C_GetFunctionList"]);
+    let (result, spend) =
+        ProofMeter::tallied(|m| read_export_facts(&sparse_file, &["C_GetFunctionList"], m));
     let error = result.unwrap_err();
     assert!(
         error.contains("hash-work budget was exhausted"),
         "scattered export facts name exhaustion: {error}"
     );
-    assert!(steps >= 1_000_000, "scattered spend is metered: {steps}");
+    exhausted_once(spend, "scattered export facts");
+    let (result, spend) = ProofMeter::tallied(|m| needed_libraries(&sparse_file, m));
+    assert_eq!(
+        result,
+        Err("scattered proof only: the hash-work budget was exhausted; needed libraries are unproven"
+            .to_string()),
+        "the scattered needed arm names exhaustion, never disagreement"
+    );
+    exhausted_once(spend, "scattered needed");
 }

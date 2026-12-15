@@ -11,7 +11,7 @@ use crate::elf::{
     exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
 use crate::elf_exports::{export_table_bytes, exports_matching_in_object};
-use crate::elf_hash::HashWorkBudget;
+use crate::elf_hash::ProofMeter;
 use crate::elf_snapshot::classified_validated_object;
 use crate::elf_tables::{
     elf_header_layout, intersect_raw_metadata_ranges, merge_raw_metadata_ranges,
@@ -111,28 +111,17 @@ fn raw_scan_tables_past_retention(file: &std::fs::File, retention: u64) -> bool 
 /// past the retained prefix. Same verdicts: each window is nine
 /// fixed bytes, and a short read matches nothing, exactly like a
 /// short slice.
+///
+/// The exports proof spends from the open's `meter` (a ranged fast
+/// path that declined into here already drew on it, so the fallback
+/// shares the one per-open allowance). The facts carry only the
+/// structural charge; the hash spend rides the meter, which the
+/// open's owner charges once on every outcome.
 pub(crate) fn raw_scan_facts_from_bytes_with_names(
     data: &[u8],
     wanted: &[&str],
     names_at: Option<&mut dyn FnMut(u64, usize) -> Option<Vec<u8>>>,
-) -> Result<RawScanElfFacts, String> {
-    raw_scan_facts_from_bytes_with_names_budget(
-        data,
-        wanted,
-        names_at,
-        &mut HashWorkBudget::per_open(),
-    )
-}
-
-/// [`raw_scan_facts_from_bytes_with_names`] over a caller-owned
-/// account: when the ranged fast path declined, its proof spend
-/// already drew on this account, so the fallback shares the one
-/// per-open allowance instead of minting a second.
-pub(crate) fn raw_scan_facts_from_bytes_with_names_budget(
-    data: &[u8],
-    wanted: &[&str],
-    names_at: Option<&mut dyn FnMut(u64, usize) -> Option<Vec<u8>>>,
-    budget: &mut HashWorkBudget,
+    meter: &mut ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
     let (object, abi, _) = classified_validated_object(data)?;
     let mut ranges = Vec::new();
@@ -316,13 +305,12 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names_budget(
     // wanted the call asks for metadata only (the exports answer is
     // vacuous), so the metadata flows; a witness fault stays a
     // sticky flag the scan consumes, exactly as before.
-    // The hash proof's account, shared by the extent and resolution
-    // halves below: its spend joins the charge, exactly like the
-    // ranged arm, so the two arms mirror field for field.
-    let hash_budget = budget;
+    // The open's meter, shared by the extent and resolution halves
+    // below; its spend is charged by the meter's owner, never folded
+    // into these facts, so the two arms mirror field for field.
     if !wanted.is_empty() {
-        if !exports_proof_within_prefix(data, hash_budget) {
-            return Err(if hash_budget.exhausted() {
+        if !exports_proof_within_prefix(data, meter) {
+            return Err(if meter.exhausted() {
                 "raw-scan facts unproven: the hash-work budget was exhausted; exports are unproven"
                     .to_string()
             } else {
@@ -331,8 +319,8 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names_budget(
             });
         }
         let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-        if !found_exports_resolve_within_prefix(data, &found, hash_budget) {
-            return Err(if hash_budget.exhausted() {
+        if !found_exports_resolve_within_prefix(data, &found, meter) {
+            return Err(if meter.exhausted() {
                 "raw-scan facts unproven: the hash-work budget was exhausted; exports are unproven"
                     .to_string()
             } else {
@@ -357,9 +345,8 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names_budget(
         // export_table_bytes already includes the ELF/program headers.
         structural_bytes: export_table_bytes(&object, data.len() as u64)
             .saturating_add(examined_names_bytes)
-            .saturating_add(hash_budget.bytes_moved())
             .min(data.len() as u64),
-        work_units: work_units.saturating_add(hash_budget.steps_spent()),
+        work_units,
     })
 }
 
@@ -494,9 +481,8 @@ pub(crate) fn raw_scan_facts_from_ranged(
         excluded_anchor_ranges: ranges,
         structural_bytes: ranged_export_table_bytes(ranged)
             .saturating_add(examined_names_bytes)
-            .saturating_add(proof.hash_bytes)
             .min(ranged.file_len),
-        work_units: work_units.saturating_add(proof.hash_steps),
+        work_units,
     })
 }
 
@@ -572,12 +558,14 @@ pub fn read_raw_scan_facts_bounded(
     file: &std::fs::File,
     wanted: &[&str],
     max_retained_bytes: u64,
+    meter: &mut ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
     read_raw_scan_facts_bounded_with_reader(
         file,
         wanted,
         max_retained_bytes,
         |file, bytes, offset| file.read_at(bytes, offset),
+        meter,
     )
 }
 
@@ -585,52 +573,15 @@ pub fn read_raw_scan_facts_bounded(
 /// reader: tests count the moved bytes and grow the file through
 /// it; production reads the file. The counter sees the ranged
 /// fetch and the retention read; the past-retention probe and the
-/// positioned name windows read the file directly.
+/// positioned name windows read the file directly. Every proof arm
+/// — the ranged fast path, the contiguous or prefix fallback it
+/// declines into, every refusal — spends from the one `meter`.
 pub fn read_raw_scan_facts_bounded_with_reader(
     file: &std::fs::File,
     wanted: &[&str],
     max_retained_bytes: u64,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-) -> Result<RawScanElfFacts, String> {
-    read_raw_scan_facts_bounded_with_reader_budget(
-        file,
-        wanted,
-        max_retained_bytes,
-        reader,
-        &mut HashWorkBudget::per_open(),
-    )
-}
-
-/// [`read_raw_scan_facts_bounded`] whose result carries the hash
-/// proof's spend on every outcome: `(result, hash_bytes,
-/// hash_steps)` — the bytes and chain steps the proof moved,
-/// including on refusal and decline arms where no facts return.
-/// Callers charging a pass budget debit these alongside their
-/// pre-parse charge, so a hostile chain that refuses still costs
-/// the pass exactly what it moved (the success-arm facts already
-/// include the same spend; debit it once, on the arm taken).
-pub fn read_raw_scan_facts_bounded_metered(
-    file: &std::fs::File,
-    wanted: &[&str],
-    max_retained_bytes: u64,
-) -> (Result<RawScanElfFacts, String>, u64, u64) {
-    let mut budget = HashWorkBudget::per_open();
-    let result = read_raw_scan_facts_bounded_with_reader_budget(
-        file,
-        wanted,
-        max_retained_bytes,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        &mut budget,
-    );
-    (result, budget.bytes_moved(), budget.steps_spent())
-}
-
-fn read_raw_scan_facts_bounded_with_reader_budget(
-    file: &std::fs::File,
-    wanted: &[&str],
-    max_retained_bytes: u64,
     mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    hash_budget: &mut HashWorkBudget,
+    meter: &mut ProofMeter,
 ) -> Result<RawScanElfFacts, String> {
     let len = file
         .metadata()
@@ -673,17 +624,14 @@ fn read_raw_scan_facts_bounded_with_reader_budget(
                 walk: crate::elf::ExportWalk::default(),
                 agree: true,
                 resolved: true,
-                hash_bytes: 0,
-                hash_steps: 0,
-                hash_exhausted: false,
             };
             return raw_scan_facts_from_ranged(&proof, wanted);
         }
-    } else if let Ok(proof) = crate::ranged::fetch_ranged_elf_with_proof_budget(
+    } else if let Ok(proof) = crate::ranged::fetch_ranged_elf_with_proof(
         file,
         |file, bytes, offset| reader(file, bytes, offset),
         wanted,
-        hash_budget,
+        meter,
     ) {
         let authoritative = crate::ranged::ranged_exports_authoritative(
             &proof.ranged,
@@ -701,7 +649,7 @@ fn read_raw_scan_facts_bounded_with_reader_budget(
         retention,
     )? {
         crate::identity::CappedRead::Complete { data, .. } => {
-            raw_scan_facts_from_bytes_with_names_budget(&data, wanted, None, hash_budget)
+            raw_scan_facts_from_bytes_with_names(&data, wanted, None, meter)
         }
         crate::identity::CappedRead::OverCap { prefix } => {
             // Tables past the retention decline — unless every table
@@ -722,12 +670,7 @@ fn read_raw_scan_facts_bounded_with_reader_budget(
                 bytes.truncate(done);
                 Some(bytes)
             };
-            raw_scan_facts_from_bytes_with_names_budget(
-                &prefix,
-                wanted,
-                Some(&mut names_at),
-                hash_budget,
-            )
+            raw_scan_facts_from_bytes_with_names(&prefix, wanted, Some(&mut names_at), meter)
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::elf::{
     MAX_BOUNDED_PROOF_BYTES, MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES,
     MAX_DT_NEEDED_TOTAL_BYTES, MAX_DYNAMIC_ENTRIES_SCANNED, exports_proof_within_prefix,
 };
-use crate::elf_hash::HashWorkBudget;
+use crate::elf_hash::ProofMeter;
 use crate::elf_snapshot::classified_validated_object;
 use object::elf;
 use object::read::elf::ProgramHeader as _;
@@ -20,71 +20,64 @@ use std::os::unix::fs::FileExt as _;
 /// the retention resolve names from their fetched tables instead. An
 /// object without a dynamic section (statically linked) needs nothing
 /// and yields an empty list. Names are returned verbatim; the caller
-/// decides which ones to resolve and how. Never a mapping.
-pub fn needed_libraries(file: &std::fs::File) -> Result<Vec<String>, String> {
-    needed_libraries_metered(file).0
-}
-
-/// [`needed_libraries`] with the agreement proof's spend on every
-/// arm: `(result, hash bytes, hash steps)`. A looping caller debits
-/// the meter per file so hostile chains cannot mint a fresh
-/// allowance per sibling.
-pub fn needed_libraries_metered(file: &std::fs::File) -> (Result<Vec<String>, String>, u64, u64) {
+/// decides which ones to resolve and how. The agreement proof spends
+/// from the caller's `meter` on every arm. Never a mapping.
+pub fn needed_libraries(
+    file: &std::fs::File,
+    meter: &mut ProofMeter,
+) -> Result<Vec<String>, String> {
     // A file already past the retention resolves names straight from
     // its fetched tables: retention would only discard. Same names
     // either way (the ranged walk mirrors the contiguous one).
-    let len = match file.metadata() {
-        Ok(metadata) => metadata.len(),
-        Err(error) => return (Err(format!("metadata failed: {error}")), 0, 0),
-    };
+    let len = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?
+        .len();
     if len > MAX_BOUNDED_PROOF_BYTES {
-        return needed_libraries_scattered(file);
+        return needed_libraries_scattered(file, meter);
     }
     match crate::identity::read_object_bytes_capped(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         MAX_BOUNDED_PROOF_BYTES,
-    ) {
-        Ok(crate::identity::CappedRead::Complete { data, .. }) => {
-            needed_libraries_from_bytes(&data)
+    )? {
+        crate::identity::CappedRead::Complete { data, .. } => {
+            needed_libraries_from_bytes(&data, meter)
         }
-        Ok(crate::identity::CappedRead::OverCap { .. }) => needed_libraries_scattered(file),
-        Err(reason) => (Err(reason), 0, 0),
+        crate::identity::CappedRead::OverCap { .. } => needed_libraries_scattered(file, meter),
     }
 }
 
 /// [`needed_libraries`] from ranged reads past the retention: the
 /// same ranged fetch and agreement the scattered inspection runs,
-/// with the `DT_NEEDED` walk over the agreed strings.
-fn needed_libraries_scattered(file: &std::fs::File) -> (Result<Vec<String>, String>, u64, u64) {
-    let mut budget = HashWorkBudget::per_open();
-    let proof = match crate::ranged::fetch_ranged_elf_with_proof_budget(
+/// with the `DT_NEEDED` walk over the agreed strings. An exhausted
+/// meter names itself, never a borrowed disagreement.
+fn needed_libraries_scattered(
+    file: &std::fs::File,
+    meter: &mut ProofMeter,
+) -> Result<Vec<String>, String> {
+    let proof = crate::ranged::fetch_ranged_elf_with_proof(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
         &[],
-        &mut budget,
-    ) {
-        Ok(proof) => proof,
-        Err(reason) => return (Err(reason), budget.bytes_moved(), budget.steps_spent()),
-    };
-    let spend = (proof.hash_bytes, proof.hash_steps);
-    let names = crate::ranged::needed_libraries_in_ranged(&proof.ranged, proof.agree);
-    (names, spend.0, spend.1)
+        meter,
+    )?;
+    if proof.ranged.has_dynamic_segment && meter.exhausted() {
+        return Err(
+            "scattered proof only: the hash-work budget was exhausted; needed libraries are unproven"
+                .to_string(),
+        );
+    }
+    crate::ranged::needed_libraries_in_ranged(&proof.ranged, proof.agree)
 }
 
-fn needed_libraries_from_bytes(data: &[u8]) -> (Result<Vec<String>, String>, u64, u64) {
-    let (object, _, _) = match classified_validated_object(data) {
-        Ok(validated) => validated,
-        Err(reason) => return (Err(reason), 0, 0),
-    };
+fn needed_libraries_from_bytes(data: &[u8], meter: &mut ProofMeter) -> Result<Vec<String>, String> {
+    let (object, _, _) = classified_validated_object(data)?;
     // The section walk first: structural bounds (entry floods,
     // over-long names, runaway totals) refuse with their specific
     // caps before any view comparison — hostile tables trip those
     // first.
-    let names = match needed_libraries_in_object(&object) {
-        Ok(names) => names,
-        Err(reason) => return (Err(reason), 0, 0),
-    };
+    let names = needed_libraries_in_object(&object)?;
     // The loader reads `PT_DYNAMIC`, never section headers: parse
     // that view (stopping at `DT_NULL`, strings bounded by
     // `DT_STRSZ`) and require exact agreement with the section
@@ -92,45 +85,27 @@ fn needed_libraries_from_bytes(data: &[u8]) -> (Result<Vec<String>, String>, u64
     // names a decoy the loader never reads. Without a
     // `PT_DYNAMIC` segment the loader loads no dependencies, so
     // the answer is empty whatever the section table claims.
-    let loader_names = match needed_libraries_loader_view(data, &object) {
-        Ok(names) => names,
-        Err(reason) => return (Err(reason), 0, 0),
-    };
-    let Some(loader_names) = loader_names else {
-        return (Ok(Vec::new()), 0, 0);
+    let Some(loader_names) = needed_libraries_loader_view(data, &object)? else {
+        return Ok(Vec::new());
     };
     if loader_names != names {
-        return (
-            Err(
-                "the section and dynamic-segment views disagree; needed libraries are unproven"
-                    .to_string(),
-            ),
-            0,
-            0,
+        return Err(
+            "the section and dynamic-segment views disagree; needed libraries are unproven"
+                .to_string(),
         );
     }
     // Then the agreement gate (ruling A, Devin 5): the symbol/hash
     // views must also agree before names return. Static files agree
     // vacuously and return empty, exactly as before.
-    let mut hash_budget = HashWorkBudget::per_open();
-    if !exports_proof_within_prefix(data, &mut hash_budget) {
-        let reason = if hash_budget.exhausted() {
+    if !exports_proof_within_prefix(data, meter) {
+        return Err(if meter.exhausted() {
             "the hash-work budget was exhausted; needed libraries are unproven".to_string()
         } else {
             "the section and dynamic-segment views disagree; needed libraries are unproven"
                 .to_string()
-        };
-        return (
-            Err(reason),
-            hash_budget.bytes_moved(),
-            hash_budget.steps_spent(),
-        );
+        });
     }
-    (
-        Ok(loader_names),
-        hash_budget.bytes_moved(),
-        hash_budget.steps_spent(),
-    )
+    Ok(loader_names)
 }
 
 /// `DT_NEEDED` names from the loader's `PT_DYNAMIC` view over

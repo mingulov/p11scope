@@ -610,52 +610,82 @@ fn chain_walks_share_one_step_account() {
             .map(<[u8]>::to_vec)
     };
     // One step cannot walk the two-word chain: doubt.
-    let mut starved = HashWorkBudget::with_steps(1);
-    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut starved).unwrap();
-    assert_eq!(
-        gnu_count_from_parsed(&mut parsed, &read_at, &mut starved),
-        None
-    );
+    let mut starved = ProofMeter::with_steps(1);
+    let mut src = HashReads::probed(&read_at, &mut starved);
+    let mut parsed = parse_gnu_table(0, 36, true, &mut src).unwrap();
+    assert_eq!(gnu_count_from_parsed(&mut parsed, &mut src), None);
     // Ten steps fund the same walk: count.
-    let mut funded = HashWorkBudget::with_steps(10);
-    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut funded).unwrap();
-    assert_eq!(
-        gnu_count_from_parsed(&mut parsed, &read_at, &mut funded),
-        Some(3)
-    );
+    let mut funded = ProofMeter::with_steps(10);
+    let mut src = HashReads::probed(&read_at, &mut funded);
+    let mut parsed = parse_gnu_table(0, 36, true, &mut src).unwrap();
+    assert_eq!(gnu_count_from_parsed(&mut parsed, &mut src), Some(3));
     assert!(
-        funded.bytes_moved() > 0,
-        "the parse records its moved bytes for the pass charge"
+        funded.spend().bytes > 0,
+        "the parse records its moved bytes on the meter"
     );
     // Three steps fund one walk but not two: the first count spends
     // two, the second finds one left and doubts.
-    let mut shared = HashWorkBudget::with_steps(3);
-    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut shared).unwrap();
-    assert_eq!(
-        gnu_count_from_parsed(&mut parsed, &read_at, &mut shared),
-        Some(3)
-    );
-    let mut parsed = parse_gnu_table(0, 36, true, &read_at, &mut shared).unwrap();
-    assert_eq!(
-        gnu_count_from_parsed(&mut parsed, &read_at, &mut shared),
-        None
-    );
+    let mut shared = ProofMeter::with_steps(3);
+    let mut src = HashReads::probed(&read_at, &mut shared);
+    let mut parsed = parse_gnu_table(0, 36, true, &mut src).unwrap();
+    assert_eq!(gnu_count_from_parsed(&mut parsed, &mut src), Some(3));
+    let mut parsed = parse_gnu_table(0, 36, true, &mut src).unwrap();
+    assert_eq!(gnu_count_from_parsed(&mut parsed, &mut src), None);
+    assert!(shared.exhausted(), "the refused step names exhaustion");
 }
 
 #[test]
-fn resumed_account_carries_the_prior_spend_and_names_exhaustion() {
-    // A fallback proof resumes the declined proof's account: the
-    // steps already spent stay spent, and a refused spend names
-    // itself so the gap can say exhaustion instead of borrowing
-    // the disagreement text.
-    let cap = MAX_HASH_CHAIN_SYMBOLS as u64;
-    let mut resumed = HashWorkBudget::resumed(cap - 1, 40);
-    assert!(!resumed.exhausted());
-    assert_eq!(resumed.bytes_moved(), 40);
-    assert!(resumed.spend_step(), "one step remains");
-    assert!(!resumed.spend_step(), "the resumed account is spent");
-    assert!(resumed.exhausted(), "the refused spend names exhaustion");
-    let spent = HashWorkBudget::resumed(cap, 0);
-    assert!(spent.exhausted(), "a fully spent account resumes exhausted");
-    assert_eq!(spent.steps_spent(), cap);
+fn the_meter_charges_its_owner_once_on_every_outcome() {
+    // The one meter per open: `run` charges the owner the whole
+    // spend after the proof, whatever it returned — an `Err` arm
+    // keeps its work, and the owner's refusal rides beside the
+    // proof's own result instead of replacing it.
+    struct Refusing(Vec<ProofSpend>);
+    impl ProofCharge for Refusing {
+        fn charge_proof(&mut self, spend: ProofSpend) -> Result<(), String> {
+            self.0.push(spend);
+            Err("owner spent".to_string())
+        }
+    }
+    let table = [1u8; 64];
+    let read_at = |off: u64, len: usize| {
+        table
+            .get(off as usize..off as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    let mut owner = Refusing(Vec::new());
+    let (result, charged) = ProofMeter::run(&mut owner, |meter| -> Result<(), String> {
+        let mut src = HashReads::probed(&read_at, meter);
+        assert!(src.read(0, 16).is_some());
+        assert!(src.step());
+        Err("proof refused".to_string())
+    });
+    assert_eq!(result, Err("proof refused".to_string()));
+    assert_eq!(charged, Err("owner spent".to_string()));
+    assert_eq!(
+        owner.0,
+        vec![ProofSpend {
+            bytes: 16,
+            steps: 1,
+            exhausted: false
+        }]
+    );
+    // A spent meter refuses the next step and names exhaustion; the
+    // tally records it.
+    let ((), spend) = ProofMeter::tallied(|meter| {
+        let mut src = HashReads::over_bytes(&table, meter);
+        while src.step() {}
+        assert!(
+            src.read(0, 65).is_none(),
+            "a read past the bytes moves nothing"
+        );
+    });
+    assert_eq!(
+        spend,
+        ProofSpend {
+            bytes: 0,
+            steps: MAX_HASH_CHAIN_SYMBOLS as u64,
+            exhausted: true
+        }
+    );
 }

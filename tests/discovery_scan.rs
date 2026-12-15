@@ -1117,19 +1117,16 @@ fn maps_snapshot_bytes() -> u64 {
         .expect("/proc/self/maps length fits in u64")
 }
 
-/// The ELF structural bytes the raw scan charges, including section-name
-/// classification — used to size a budget that admits exactly one object.
+/// The ELF bytes the raw scan charges (structural tables with section-name
+/// classification, plus the open's hash-proof meter) — sizes a budget
+/// that admits exactly one object.
 fn elf_table_bytes(so: &Path) -> u64 {
-    let file = std::fs::File::open(so).unwrap();
-    let hooks = HookRegistry::builtin();
-    let wanted = hooks.names();
-    p11scope_manifest::elf::read_raw_scan_facts_bounded(
-        &file,
-        &wanted,
-        file.metadata().unwrap().len(),
-    )
-    .unwrap()
-    .structural_bytes
+    let (file, hooks) = (std::fs::File::open(so).unwrap(), HookRegistry::builtin());
+    let (wanted, len) = (hooks.names(), file.metadata().unwrap().len());
+    let (facts, proof) = p11scope_manifest::elf::ProofMeter::tallied(|m| {
+        p11scope_manifest::elf::read_raw_scan_facts_bounded(&file, &wanted, len, m)
+    });
+    facts.unwrap().structural_bytes + proof.bytes
 }
 
 #[test]

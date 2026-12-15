@@ -531,7 +531,7 @@ fn export_match_flood_refuses_loudly() {
     // loud there too, never an authority-cleared partial.
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        exports_matching_bounded(&file, &["C_Sign"]).unwrap_err(),
+        metered(|m| exports_matching_bounded(&file, &["C_Sign"], m)).unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
 }
@@ -630,7 +630,7 @@ fn dynamic_table_floods_refuse_with_named_bounds() {
 
     // Control: the unmodified fixture keeps its exact library list.
     let file = std::fs::File::open(&provider).unwrap();
-    let control = needed_libraries(&file).unwrap();
+    let control = metered(|m| needed_libraries(&file, m)).unwrap();
     assert!(
         control.iter().any(|name| name.contains("libc")),
         "the control lists its libc: {control:?}"
@@ -648,7 +648,8 @@ fn dynamic_table_floods_refuse_with_named_bounds() {
     let path = d.join("needed-flood.so");
     write_relocated(&path, &hostile, &[(dyn_off, &table)]);
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).expect_err("five thousand DT_NEEDED must refuse");
+    let error =
+        metered(|m| needed_libraries(&file, m)).expect_err("five thousand DT_NEEDED must refuse");
     assert!(
         error.contains("4096"),
         "the refusal names the entry bound: {error}"
@@ -684,7 +685,8 @@ fn dynamic_table_floods_refuse_with_named_bounds() {
         &[(new_str_off, &strtab), (dyn_off, &table)],
     );
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).expect_err("a 5000-byte DT_NEEDED name must refuse");
+    let error = metered(|m| needed_libraries(&file, m))
+        .expect_err("a 5000-byte DT_NEEDED name must refuse");
     assert!(
         error.contains("4096"),
         "the refusal names the length bound: {error}"
@@ -703,7 +705,8 @@ fn dynamic_table_floods_refuse_with_named_bounds() {
     let path = d.join("dynamic-scan.so");
     write_relocated(&path, &hostile, &[(dyn_off, &table)]);
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).expect_err("seventy thousand dynamic entries must refuse");
+    let error = metered(|m| needed_libraries(&file, m))
+        .expect_err("seventy thousand dynamic entries must refuse");
     assert!(
         error.contains("65536"),
         "the refusal names the scan bound: {error}"
@@ -749,7 +752,8 @@ fn dynamic_name_total_stays_bounded() {
         &[(new_str_off, &strtab), (dyn_off, &table)],
     );
     let file = std::fs::File::open(&path).unwrap();
-    let error = needed_libraries(&file).expect_err("1.2 MiB of DT_NEEDED names must refuse");
+    let error = metered(|m| needed_libraries(&file, m))
+        .expect_err("1.2 MiB of DT_NEEDED names must refuse");
     assert!(
         error.contains("1048576"),
         "the refusal names the total bound: {error}"
@@ -763,7 +767,7 @@ fn bounded_snapshot_variants_agree_with_legacy_on_small_files() {
     for path in [provider, PathBuf::from("/proc/self/exe")] {
         let file = std::fs::File::open(&path).unwrap();
         let legacy = ElfSnapshot::read(&file).unwrap();
-        let (bounded, authoritative) = ElfSnapshot::read_bounded(&file).unwrap();
+        let (bounded, authoritative) = metered(|m| ElfSnapshot::read_bounded(&file, m)).unwrap();
         assert!(authoritative, "{path:?}: whole bytes stay authoritative");
         assert_eq!(bounded.abi(), legacy.abi(), "{path:?}");
         assert_eq!(bounded.interpreter(), legacy.interpreter(), "{path:?}");
@@ -781,12 +785,12 @@ fn bounded_snapshot_variants_agree_with_legacy_on_small_files() {
         }
         let wanted = ["C_GetFunctionList", "C_Sign"];
         assert_eq!(
-            exports_matching_bounded(&file, &wanted).unwrap(),
+            metered(|m| exports_matching_bounded(&file, &wanted, m)).unwrap(),
             (exports_matching(&file, &wanted).unwrap(), true),
             "{path:?}"
         );
         assert_eq!(
-            symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap(),
+            metered(|m| symbol_file_offset_bounded(&file, "C_GetFunctionList", m)).unwrap(),
             (
                 symbol_file_offset(&file, "C_GetFunctionList").unwrap(),
                 true
@@ -794,7 +798,9 @@ fn bounded_snapshot_variants_agree_with_legacy_on_small_files() {
             "{path:?}"
         );
         assert_eq!(
-            symbol_file_offset_bounded(&file, "C_NotThere").unwrap().0,
+            metered(|m| symbol_file_offset_bounded(&file, "C_NotThere", m))
+                .unwrap()
+                .0,
             None,
             "{path:?}: a miss stays a miss"
         );
@@ -821,14 +827,17 @@ fn bounded_snapshot_proves_a_fifty_gigabyte_prefix() {
     // prefix — and the legacy entry query (migrated inside) too.
     let file = std::fs::File::open(&path).unwrap();
     let wanted = ["C_GetFunctionList"];
-    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    let (exports, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &wanted, m)).unwrap();
     assert!(authoritative);
     assert_eq!(exports.len(), 1);
     assert_eq!(exports[0].0, "C_GetFunctionList");
-    let (symbol, authoritative) = symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap();
+    let (symbol, authoritative) =
+        metered(|m| symbol_file_offset_bounded(&file, "C_GetFunctionList", m)).unwrap();
     assert!(authoritative);
     assert_eq!(symbol, Some(exports[0].1));
-    let (missing, authoritative) = symbol_file_offset_bounded(&file, "C_NotThere").unwrap();
+    let (missing, authoritative) =
+        metered(|m| symbol_file_offset_bounded(&file, "C_NotThere", m)).unwrap();
     assert!(authoritative);
     assert_eq!(missing, None);
     let legacy = std::fs::File::open(&provider).unwrap();
@@ -863,19 +872,21 @@ fn bounded_snapshot_marks_a_sectionless_prefix_partial() {
     // every miss stays unproven, never a negative.
     let file = std::fs::File::open(&path).unwrap();
     let wanted = ["C_GetFunctionList"];
-    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    let (exports, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &wanted, m)).unwrap();
     assert!(exports.is_empty());
     assert!(
         !authoritative,
         "a section-less prefix proves no exports negative"
     );
-    let (missing, authoritative) = symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap();
+    let (missing, authoritative) =
+        metered(|m| symbol_file_offset_bounded(&file, "C_GetFunctionList", m)).unwrap();
     assert_eq!(missing, None);
     assert!(
         !authoritative,
         "a section-less prefix proves no symbol negative"
     );
-    let (snapshot, authoritative) = ElfSnapshot::read_bounded(&file).unwrap();
+    let (snapshot, authoritative) = metered(|m| ElfSnapshot::read_bounded(&file, m)).unwrap();
     assert!(
         !authoritative,
         "a section-less prefix snapshot stays partial"

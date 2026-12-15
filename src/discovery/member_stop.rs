@@ -897,7 +897,7 @@ impl Engine {
                     fuse_rows,
                 )
             });
-        let ((cleared, providers, proof_spend), fuse_rows) = match rows {
+        let ((cleared, providers), fuse_rows) = match rows {
             Ok(proven) => proven,
             Err(error) => {
                 self.member_stops.stats.unreadable =
@@ -912,10 +912,6 @@ impl Engine {
                 return false;
             }
         };
-        // The member proofs' hash spend charges the pass budget here.
-        self.budget
-            .record_io(usize::try_from(proof_spend.0).unwrap_or(usize::MAX));
-        let _ = self.budget.spend(proof_spend.1);
         for key in &cleared {
             self.clear_member_file(io, *key);
         }
@@ -1013,19 +1009,24 @@ impl Engine {
     }
 
     /// Proves every uncleared executable row: non-providers come back as
-    /// keys to clear, providers as staged learned candidates.
+    /// keys to clear, providers as staged learned candidates. Each open's
+    /// meter charges the engine budget as it ends; a refused charge
+    /// stops before the next file (its rows stay unproven: the gap).
     fn prove_member_rows(
-        &self,
+        &mut self,
         pin: &crate::process::PidPin,
         proc: &crate::process::ProcPin<'_>,
         rows: Vec<ExecRow>,
         deadline: std::time::Instant,
-    ) -> (Vec<MemberFileKey>, ProviderRows, (u64, u64)) {
+    ) -> (Vec<MemberFileKey>, ProviderRows) {
         let mut seen = BTreeSet::new();
         let mut cleared = Vec::new();
         let mut providers = Vec::new();
-        let mut proof_spend = (0u64, 0u64);
+        let mut charged = Ok(());
         for row in rows {
+            if charged.is_err() {
+                break;
+            }
             if seen.len() >= MEMBER_STOP_FILES_PER_MEMBER {
                 break;
             }
@@ -1039,9 +1040,10 @@ impl Engine {
                 Ok(fd) => crate::fanotify::loader_exe_for_pidfd(fd),
                 Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
             };
-            let (proved, bytes, steps) = crate::fanotify::prove_with_loader_metered(&file, naming);
-            proof_spend.0 = proof_spend.0.saturating_add(bytes);
-            proof_spend.1 = proof_spend.1.saturating_add(steps);
+            let proved;
+            (proved, charged) = p11scope_manifest::elf::ProofMeter::run(&mut self.budget, |m| {
+                crate::fanotify::prove_with_loader(&file, naming, m)
+            });
             match proved {
                 Ok(None) => cleared.push(row.key),
                 // `--module` narrows discovery and `--exclude-module`
@@ -1079,7 +1081,7 @@ impl Engine {
                 Err(_) => {}
             }
         }
-        (cleared, providers, proof_spend)
+        (cleared, providers)
     }
 
     /// Whether a proven provider falls outside the capture's selection:

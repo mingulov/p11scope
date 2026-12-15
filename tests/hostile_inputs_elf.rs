@@ -16,6 +16,11 @@ use p11scope_manifest::identity::{
 use std::path::PathBuf;
 use std::process::Command;
 
+/// One open's proof under a fresh meter (the spend is tallied, unused).
+fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
+    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+}
+
 const ANSWER: &str = "hostile_answer";
 /// Fixed seed for the mutation loop below; recorded so a failure reproduces.
 const MUTATION_SEED: u64 = 0xC2E1_F00D_0000_0001;
@@ -116,7 +121,8 @@ fn valid_seed_parses_with_in_range_attribution() {
     assert_facts_in_range(&snapshot, &seed, "baseline");
     let file = open_of(&dir, &seed);
     let (facts_abi, exports, charged) =
-        read_export_facts(&file, &[ANSWER, "hostile_other"]).expect("export facts must read");
+        metered(|m| read_export_facts(&file, &[ANSWER, "hostile_other"], m))
+            .expect("export facts must read");
     assert_eq!(facts_abi, ElfAbi::Lp64);
     assert!(exports.iter().any(|(name, _)| name == ANSWER));
     assert!(
@@ -241,7 +247,9 @@ fn header_offset_and_count_extremes_are_bounded() {
             {
                 assert_facts_in_range(&snapshot, &bytes, &format!("{label}={extreme:#x}"));
                 let file = open_of(&dir, &bytes);
-                if let Ok((_, exports, charged)) = read_export_facts(&file, &[ANSWER]) {
+                if let Ok((_, exports, charged)) =
+                    metered(|m| read_export_facts(&file, &[ANSWER], m))
+                {
                     assert!(charged <= file_len, "{label}={extreme:#x} overcharged");
                     for (_, offset) in &exports {
                         assert!(*offset < file_len, "{label}={extreme:#x} out of range");
@@ -431,7 +439,9 @@ fn dynamic_table_count_extremes_stay_bounded() {
                     );
                 }
                 let file = open_of(&dir, &bytes);
-                if let Ok((_, exports, charged)) = read_export_facts(&file, &[ANSWER]) {
+                if let Ok((_, exports, charged)) =
+                    metered(|m| read_export_facts(&file, &[ANSWER], m))
+                {
                     assert!(charged <= file_len, "dynamic tag {tag} overcharged");
                     for (_, offset) in &exports {
                         assert!(*offset < file_len, "dynamic tag {tag} out of range");
@@ -495,7 +505,7 @@ fn seeded_byte_mutations_never_panic_or_over_attribute() {
         // facts) are intentionally out of scope here: interpreter validation
         // stays snapshot-side only.
         let file = open_of(&dir, &bytes);
-        if let Ok((_, exports, charged)) = read_export_facts(&file, &[ANSWER]) {
+        if let Ok((_, exports, charged)) = metered(|m| read_export_facts(&file, &[ANSWER], m)) {
             assert!(
                 charged <= seed.len() as u64,
                 "mutation {iteration} overcharged"
@@ -561,17 +571,19 @@ fn export_charge_never_exceeds_mapped_length() {
     let dir = workdir("charge");
     let seed = build_seed(&dir);
     let file = open_of(&dir, &seed);
-    let (_, _, charged) = read_export_facts(&file, &[ANSWER]).unwrap();
+    let (_, _, charged) = metered(|m| read_export_facts(&file, &[ANSWER], m)).unwrap();
     assert!(charged <= seed.len() as u64);
     // The bounded query refuses admission above the reservation without mapping.
     let file = open_of(&dir, &seed);
-    let error = read_export_facts_bounded(&file, &[ANSWER], seed.len() as u64 - 1).unwrap_err();
+    let error = metered(|m| read_export_facts_bounded(&file, &[ANSWER], seed.len() as u64 - 1, m))
+        .unwrap_err();
     assert!(
         error.contains("bound"),
         "admission refusal must name the bound: {error}"
     );
     let file = open_of(&dir, &seed);
-    let (_, _, charged) = read_export_facts_bounded(&file, &[ANSWER], seed.len() as u64).unwrap();
+    let (_, _, charged) =
+        metered(|m| read_export_facts_bounded(&file, &[ANSWER], seed.len() as u64, m)).unwrap();
     assert!(charged <= seed.len() as u64);
 }
 
@@ -659,23 +671,29 @@ fn over_reporting_readers_are_clamped_never_panics() {
     // the verdict agrees with the honest reader field for field.
     let wanted = [ANSWER];
     let file = open_of(&dir, &seed);
-    let honest = inspect_scattered_with_reader(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        &wanted,
-        len,
-    );
+    let honest = metered(|m| {
+        inspect_scattered_with_reader(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            &wanted,
+            len,
+            m,
+        )
+    });
     assert!(honest.is_ok(), "the seed inspects scattered");
     let file = open_of(&dir, &seed);
-    let lying = inspect_scattered_with_reader(
-        &file,
-        |file, bytes, offset| {
-            let moved = file.read_at(bytes, offset)?;
-            Ok(moved + 1000)
-        },
-        &wanted,
-        len,
-    );
+    let lying = metered(|m| {
+        inspect_scattered_with_reader(
+            &file,
+            |file, bytes, offset| {
+                let moved = file.read_at(bytes, offset)?;
+                Ok(moved + 1000)
+            },
+            &wanted,
+            len,
+            m,
+        )
+    });
     assert_eq!(
         format!("{lying:?}"),
         format!("{honest:?}"),

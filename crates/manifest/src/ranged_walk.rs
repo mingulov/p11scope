@@ -15,7 +15,7 @@ use crate::elf::{
     MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans,
     SymbolViews, dynamic_symbol_views_agree, found_names_resolve,
 };
-use crate::elf_hash::HashWorkBudget;
+use crate::elf_hash::HashReads;
 use crate::ranged::{
     RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
 };
@@ -383,23 +383,12 @@ fn chosen_hash_within_file(ranged: &RangedElf, spans: &SymbolViewSpans) -> bool 
     }
 }
 
-pub(crate) fn ranged_dynamic_agreement(
-    ranged: &RangedElf,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    budget: &mut HashWorkBudget,
-) -> bool {
+pub(crate) fn ranged_dynamic_agreement(ranged: &RangedElf, src: &mut HashReads<'_>) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
     if !chosen_hash_within_file(ranged, &spans) {
         return false;
     }
-    dynamic_symbol_views_agree(
-        &loads,
-        spans,
-        &ranged.dynamic_bytes,
-        ranged.class64,
-        read_at,
-        budget,
-    )
+    dynamic_symbol_views_agree(&loads, spans, &ranged.dynamic_bytes, ranged.class64, src)
 }
 
 /// Found-name resolution over fetched ranges: the same
@@ -409,9 +398,8 @@ pub(crate) fn ranged_dynamic_agreement(
 /// loader's hash table, else the positive is unproven.
 pub(crate) fn ranged_found_exports_resolve(
     ranged: &RangedElf,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
     names: &[&str],
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
     if !chosen_hash_within_file(ranged, &spans) {
@@ -425,7 +413,7 @@ pub(crate) fn ranged_found_exports_resolve(
         dynsym: &ranged.dynsym,
         dynstr: &ranged.dynstr,
     };
-    found_names_resolve(&views, read_at, names, budget)
+    found_names_resolve(&views, names, src)
 }
 
 /// Whether defined-symbol answers over these ranges are complete:

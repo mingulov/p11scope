@@ -5,7 +5,7 @@
 //! the section/dynamic agreement proof, plus the bounded name
 //! lookups that prove a found export loader-resolvable. Every table
 //! parses once per proof and every chain walk spends from the one
-//! per-open [`HashWorkBudget`], so duplicate names and hostile
+//! open's [`ProofMeter`], so duplicate names and hostile
 //! chains multiply nothing.
 use crate::elf::MAX_HASH_CHAIN_SYMBOLS;
 use crate::ranged_walk::{WhitelistClass, classify_dynsym, parse_symbol};
@@ -17,24 +17,62 @@ use std::collections::BTreeMap;
 /// most one chunk read per 1024 steps, never one read per word.
 pub(crate) const HASH_CHAIN_CHUNK_BYTES: usize = 4096;
 
-/// One proof's hash-work account (fix4 ruling B): every chain-walk
-/// step the extent count and the name resolutions take spends from
-/// the same per-open allowance of [`MAX_HASH_CHAIN_SYMBOLS`] steps,
-/// and every probe read records its moved bytes. The caller creates
-/// one per proof and shares it across the agreement and resolution
-/// halves; exhaustion doubts that file (the walks fail closed) while
-/// the drain continues. The byte/step tallies feed the caller's
-/// pass-budget charge.
-#[derive(Debug, Clone)]
-pub(crate) struct HashWorkBudget {
+/// One open's proof-work meter (design ruling a): every chain-walk
+/// step and every hash-table byte any proof arm of that open takes
+/// spends from this one account — the extent count, the name
+/// resolutions, a prefix proof and the scattered fallback it
+/// declines into, a ranged fast path and the contiguous fallback,
+/// refusal and success arms alike. The per-open allowance is
+/// [`MAX_HASH_CHAIN_SYMBOLS`] steps; exhaustion doubts that file
+/// (the walks fail closed) and names its own gap.
+///
+/// The meter is structural, not a convention: it has no `Clone` and
+/// no public constructor, so no arm can fork or mint a second
+/// allowance. The only way to hold one is [`ProofMeter::run`], which
+/// owns the meter for one open and charges its whole spend to the
+/// caller's [`ProofCharge`] after the proof returns — on every
+/// outcome, so an `Err`, a decline or a discarded fallback can never
+/// drop the work it did. Hash reads go only through [`HashReads`],
+/// which charges this meter for every byte.
+#[derive(Debug)]
+pub struct ProofMeter {
     steps_left: u64,
     bytes: u64,
     exhausted: bool,
 }
 
-impl HashWorkBudget {
+/// What one open's proof spent: hash bytes moved, chain steps
+/// walked, and whether the allowance ran out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProofSpend {
+    pub bytes: u64,
+    pub steps: u64,
+    pub exhausted: bool,
+}
+
+/// The owner of an open's proof spend: a pass budget, a drain tally,
+/// or a plain [`ProofSpend`]. [`ProofMeter::run`] charges it exactly
+/// once per open, after the proof, on every outcome. An `Err` names
+/// the owner's own refusal (a drained window, a spent pass); the
+/// proof's result is returned beside it unchanged.
+pub trait ProofCharge {
+    fn charge_proof(&mut self, spend: ProofSpend) -> Result<(), String>;
+}
+
+/// A plain tally: adds every spend, never refuses.
+impl ProofCharge for ProofSpend {
+    fn charge_proof(&mut self, spend: ProofSpend) -> Result<(), String> {
+        self.bytes = self.bytes.saturating_add(spend.bytes);
+        self.steps = self.steps.saturating_add(spend.steps);
+        self.exhausted |= spend.exhausted;
+        Ok(())
+    }
+}
+
+impl ProofMeter {
     /// A fresh per-open account: the full step allowance, no reads.
-    pub(crate) fn per_open() -> Self {
+    /// Private: only [`Self::run`] (and unit tests) mint one.
+    fn fresh() -> Self {
         Self {
             steps_left: MAX_HASH_CHAIN_SYMBOLS as u64,
             bytes: 0,
@@ -42,19 +80,34 @@ impl HashWorkBudget {
         }
     }
 
-    /// An account resumed at a prior spend (a fallback proof shares
-    /// the per-open allowance with the proof that declined before
-    /// it, never a second full one).
-    pub(crate) fn resumed(steps_spent: u64, bytes: u64) -> Self {
-        let steps_left = (MAX_HASH_CHAIN_SYMBOLS as u64).saturating_sub(steps_spent);
-        Self {
-            exhausted: steps_left == 0 && steps_spent > 0,
-            steps_left,
-            bytes,
-        }
+    /// Run one open's proof over a fresh meter, then charge its whole
+    /// spend to `charge` — whatever the proof returned. The second
+    /// value is the owner's charge outcome.
+    pub fn run<C: ProofCharge + ?Sized, R>(
+        charge: &mut C,
+        proof: impl FnOnce(&mut ProofMeter) -> R,
+    ) -> (R, Result<(), String>) {
+        let mut meter = Self::fresh();
+        let result = proof(&mut meter);
+        let charged = charge.charge_proof(meter.spend());
+        (result, charged)
     }
 
-    /// A nearly-spent account for exhaustion tests.
+    /// [`Self::run`] into a fresh tally: the proof's result plus its
+    /// spend, for callers without a pass budget of their own.
+    pub fn tallied<R>(proof: impl FnOnce(&mut ProofMeter) -> R) -> (R, ProofSpend) {
+        let mut tally = ProofSpend::default();
+        let (result, _) = Self::run(&mut tally, proof);
+        (result, tally)
+    }
+
+    /// A fresh meter for unit tests inside this crate.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        Self::fresh()
+    }
+
+    /// A nearly-spent meter for exhaustion tests.
     #[cfg(test)]
     pub(crate) fn with_steps(steps: u64) -> Self {
         Self {
@@ -76,32 +129,73 @@ impl HashWorkBudget {
 
     /// A step spend was refused: the proof doubted on the exhausted
     /// account, which the gap reasons name as their own cause.
-    pub(crate) fn exhausted(&self) -> bool {
+    pub fn exhausted(&self) -> bool {
         self.exhausted
     }
 
-    /// Steps spent so far, for the caller's work charge.
-    pub(crate) fn steps_spent(&self) -> u64 {
-        (MAX_HASH_CHAIN_SYMBOLS as u64).saturating_sub(self.steps_left)
-    }
-
-    /// Bytes moved so far, for the caller's byte charge.
-    pub(crate) fn bytes_moved(&self) -> u64 {
-        self.bytes
+    /// The spend so far.
+    pub fn spend(&self) -> ProofSpend {
+        ProofSpend {
+            bytes: self.bytes,
+            steps: (MAX_HASH_CHAIN_SYMBOLS as u64).saturating_sub(self.steps_left),
+            exhausted: self.exhausted,
+        }
     }
 }
 
-/// One hash-table probe read through the caller's reader, charging
-/// its moved bytes to the proof's account.
-fn probe_read(
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    budget: &mut HashWorkBudget,
-    offset: u64,
-    len: usize,
-) -> Option<Vec<u8>> {
-    let bytes = read_at(offset, len)?;
-    budget.bytes = budget.bytes.saturating_add(bytes.len() as u64);
-    Some(bytes)
+/// The only reader a hash proof gets: its source (retained bytes or
+/// a positioned probe) and the open's [`ProofMeter`], bundled so no
+/// hash code can read a byte or walk a step without charging it.
+/// The source is private; the proof sees only [`HashReads::read`]
+/// and the step spend.
+pub(crate) struct HashReads<'a> {
+    source: HashSource<'a>,
+    meter: &'a mut ProofMeter,
+}
+
+enum HashSource<'a> {
+    Bytes(&'a [u8]),
+    Probe(&'a dyn Fn(u64, usize) -> Option<Vec<u8>>),
+}
+
+impl<'a> HashReads<'a> {
+    /// Hash reads sliced from retained bytes (a prefix or whole file).
+    pub(crate) fn over_bytes(data: &'a [u8], meter: &'a mut ProofMeter) -> Self {
+        Self {
+            source: HashSource::Bytes(data),
+            meter,
+        }
+    }
+
+    /// Hash reads through a positioned probe (the scattered arm).
+    pub(crate) fn probed(
+        probe: &'a dyn Fn(u64, usize) -> Option<Vec<u8>>,
+        meter: &'a mut ProofMeter,
+    ) -> Self {
+        Self {
+            source: HashSource::Probe(probe),
+            meter,
+        }
+    }
+
+    /// One hash-table read, charging its moved bytes to the meter.
+    fn read(&mut self, offset: u64, len: usize) -> Option<Vec<u8>> {
+        let bytes = match self.source {
+            HashSource::Bytes(data) => {
+                let at = usize::try_from(offset).ok()?;
+                let end = at.checked_add(len)?;
+                data.get(at..end).map(<[u8]>::to_vec)?
+            }
+            HashSource::Probe(probe) => probe(offset, len)?,
+        };
+        self.meter.bytes = self.meter.bytes.saturating_add(bytes.len() as u64);
+        Some(bytes)
+    }
+
+    /// One chain-walk step from the meter.
+    fn step(&mut self) -> bool {
+        self.meter.spend_step()
+    }
 }
 
 /// A SysV hash table parsed once: the bucket and chain arrays
@@ -132,13 +226,12 @@ fn sysv_word(bytes: &[u8], i: usize) -> Option<u32> {
 pub(crate) fn parse_sysv_table(
     hash_off: u64,
     hash_end: u64,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> Option<ParsedSysv> {
     if hash_off.checked_add(8)? > hash_end {
         return None;
     }
-    let header = probe_read(read_at, budget, hash_off, 8)?;
+    let header = src.read(hash_off, 8)?;
     if header.len() < 8 {
         return None;
     }
@@ -164,7 +257,7 @@ pub(crate) fn parse_sysv_table(
     let arrays = if fetch_len == 0 {
         Vec::new()
     } else {
-        probe_read(read_at, budget, arrays_off, fetch_len as usize).unwrap_or_default()
+        src.read(arrays_off, fetch_len as usize).unwrap_or_default()
     };
     let mut arrays = arrays;
     let split = (nbucket as usize * 4).min(arrays.len());
@@ -186,10 +279,7 @@ pub(crate) fn parse_sysv_table(
 /// degenerate, truncated or unproven doubts. The walks run in memory
 /// over the parsed arrays and spend from the proof's shared step
 /// account; the linear link scan is bounded by the fetched arrays.
-pub(crate) fn sysv_count_from_parsed(
-    parsed: &ParsedSysv,
-    budget: &mut HashWorkBudget,
-) -> Option<u64> {
+pub(crate) fn sysv_count_from_parsed(parsed: &ParsedSysv, src: &mut HashReads<'_>) -> Option<u64> {
     let (nbucket, nchain) = (parsed.nbucket, parsed.nchain);
     // The count needs the whole arrays inside the span; a clipped
     // parse doubts (resolution tolerates the cut word by word).
@@ -218,7 +308,7 @@ pub(crate) fn sysv_count_from_parsed(
         while index != 0 {
             visited_any = true;
             reached = reached.max(index as u64);
-            if !budget.spend_step() {
+            if !src.step() {
                 return None;
             }
             index = sysv_word(&parsed.chains, index as usize)?;
@@ -242,7 +332,7 @@ pub(crate) fn sysv_resolve_from_parsed(
     dynstr: &[u8],
     class64: bool,
     name: &str,
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> bool {
     let (nbucket, nchain) = (parsed.nbucket, parsed.nchain);
     let hash = sysv_name_hash(name.as_bytes());
@@ -256,7 +346,7 @@ pub(crate) fn sysv_resolve_from_parsed(
             return false;
         }
         steps += 1;
-        if !budget.spend_step() {
+        if !src.step() {
             return false;
         }
         if index >= nchain {
@@ -294,12 +384,7 @@ impl ParsedGnu {
     /// [`HASH_CHAIN_CHUNK_BYTES`] chunk is fetched once (charged to
     /// the proof's account) and shared by every later word in it.
     /// `None` past the proven span or on any short read.
-    fn chain_word(
-        &mut self,
-        from_base: u64,
-        read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-        budget: &mut HashWorkBudget,
-    ) -> Option<u32> {
+    fn chain_word(&mut self, from_base: u64, src: &mut HashReads<'_>) -> Option<u32> {
         let rel = from_base.checked_mul(4)?;
         let at = self.chain_off.checked_add(rel)?;
         if at.checked_add(4)? > self.hash_end {
@@ -311,7 +396,7 @@ impl ParsedGnu {
         if !self.chunks.contains_key(&chunk_base) {
             let len = (HASH_CHAIN_CHUNK_BYTES as u64).min(self.hash_end.checked_sub(chunk_base)?)
                 as usize;
-            let bytes = probe_read(read_at, budget, chunk_base, len)?;
+            let bytes = src.read(chunk_base, len)?;
             if bytes.len() < len {
                 return None;
             }
@@ -336,13 +421,12 @@ pub(crate) fn parse_gnu_table(
     hash_off: u64,
     hash_end: u64,
     class64: bool,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> Option<ParsedGnu> {
     if hash_off.checked_add(16)? > hash_end {
         return None;
     }
-    let header = probe_read(read_at, budget, hash_off, 16)?;
+    let header = src.read(hash_off, 16)?;
     if header.len() < 16 {
         return None;
     }
@@ -381,7 +465,8 @@ pub(crate) fn parse_gnu_table(
     let buckets = if buckets_len == 0 {
         Vec::new()
     } else {
-        probe_read(read_at, budget, buckets_off, buckets_len as usize).unwrap_or_default()
+        src.read(buckets_off, buckets_len as usize)
+            .unwrap_or_default()
     };
     Some(ParsedGnu {
         nbuckets,
@@ -429,8 +514,7 @@ fn gnu_bucket(parsed: &ParsedGnu, i: usize) -> Option<u32> {
 /// truncated, never a count.
 pub(crate) fn gnu_count_from_parsed(
     parsed: &mut ParsedGnu,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> Option<u64> {
     // The count needs the whole bucket array inside the span; a
     // clipped parse doubts (resolution tolerates the cut word by
@@ -454,11 +538,11 @@ pub(crate) fn gnu_count_from_parsed(
     }
     let mut index = start;
     loop {
-        if !budget.spend_step() {
+        if !src.step() {
             return None;
         }
         let from_base = index.checked_sub(parsed.symoffset as u64)?;
-        let Some(entry) = parsed.chain_word(from_base, read_at, budget) else {
+        let Some(entry) = parsed.chain_word(from_base, src) else {
             // The section ends here: an untouched chain region is
             // empty only when no bucket heads a chain (nothing past
             // the head); a headed chain whose word is missing reads
@@ -491,11 +575,10 @@ pub(crate) fn gnu_count_from_parsed(
 /// malformed, truncated or unproven fails closed.
 pub(crate) fn gnu_resolve_from_parsed(
     parsed: &mut ParsedGnu,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
     dynsym: &[u8],
     dynstr: &[u8],
     name: &str,
-    budget: &mut HashWorkBudget,
+    src: &mut HashReads<'_>,
 ) -> bool {
     let (nbuckets, symoffset, bloom_size, shift) = (
         parsed.nbuckets,
@@ -545,7 +628,7 @@ pub(crate) fn gnu_resolve_from_parsed(
     {
         return false;
     }
-    let bloom = match probe_read(read_at, budget, bloom_at, bloom_word as usize) {
+    let bloom = match src.read(bloom_at, bloom_word as usize) {
         Some(bloom) if bloom.len() >= bloom_word as usize => bloom,
         _ => return false,
     };
@@ -560,14 +643,14 @@ pub(crate) fn gnu_resolve_from_parsed(
     }
     let mut index = bucket as u64;
     loop {
-        if !budget.spend_step() {
+        if !src.step() {
             return false;
         }
         let from_base = match index.checked_sub(symoffset as u64) {
             Some(from) => from,
             None => return false,
         };
-        let entry = match parsed.chain_word(from_base, read_at, budget) {
+        let entry = match parsed.chain_word(from_base, src) {
             Some(entry) => entry,
             None => return false,
         };
@@ -656,8 +739,8 @@ fn hash_reached_symbol_named(
 }
 
 /// Single-call SysV extent count for unit tests: one parse plus
-/// the count walk on a fresh account. Production parses once per
-/// proof and shares the account; see [`parse_sysv_table`] and
+/// the count walk on a fresh meter. Production parses once per
+/// proof and shares the open's meter; see [`parse_sysv_table`] and
 /// [`sysv_count_from_parsed`].
 #[cfg(test)]
 pub(crate) fn sysv_hash_symbol_count(
@@ -665,14 +748,15 @@ pub(crate) fn sysv_hash_symbol_count(
     hash_end: u64,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
 ) -> Option<u64> {
-    let mut budget = HashWorkBudget::per_open();
-    let parsed = parse_sysv_table(hash_off, hash_end, read_at, &mut budget)?;
-    sysv_count_from_parsed(&parsed, &mut budget)
+    let mut meter = ProofMeter::for_test();
+    let mut src = HashReads::probed(read_at, &mut meter);
+    let parsed = parse_sysv_table(hash_off, hash_end, &mut src)?;
+    sysv_count_from_parsed(&parsed, &mut src)
 }
 
 /// Single-call GNU extent count for unit tests: one parse plus the
-/// count walk on a fresh account. Production parses once per proof
-/// and shares the account; see [`parse_gnu_table`] and
+/// count walk on a fresh meter. Production parses once per proof
+/// and shares the open's meter; see [`parse_gnu_table`] and
 /// [`gnu_count_from_parsed`].
 #[cfg(test)]
 pub(crate) fn gnu_hash_symbol_count(
@@ -681,14 +765,15 @@ pub(crate) fn gnu_hash_symbol_count(
     class64: bool,
     read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
 ) -> Option<u64> {
-    let mut budget = HashWorkBudget::per_open();
-    let mut parsed = parse_gnu_table(hash_off, hash_end, class64, read_at, &mut budget)?;
-    gnu_count_from_parsed(&mut parsed, read_at, &mut budget)
+    let mut meter = ProofMeter::for_test();
+    let mut src = HashReads::probed(read_at, &mut meter);
+    let mut parsed = parse_gnu_table(hash_off, hash_end, class64, &mut src)?;
+    gnu_count_from_parsed(&mut parsed, &mut src)
 }
 
 /// Single-name SysV lookup for unit tests: one parse plus one walk
-/// on a fresh account. Production parses once per proof, dedups the
-/// names and shares the account; see [`parse_sysv_table`] and
+/// on a fresh meter. Production parses once per proof, dedups the
+/// names and shares the open's meter; see [`parse_sysv_table`] and
 /// [`sysv_resolve_from_parsed`].
 #[cfg(test)]
 pub(crate) fn sysv_hash_resolves(
@@ -700,17 +785,18 @@ pub(crate) fn sysv_hash_resolves(
     class64: bool,
     name: &str,
 ) -> bool {
-    let mut budget = HashWorkBudget::per_open();
-    let parsed = match parse_sysv_table(hash_off, hash_end, hash_at, &mut budget) {
+    let mut meter = ProofMeter::for_test();
+    let mut src = HashReads::probed(hash_at, &mut meter);
+    let parsed = match parse_sysv_table(hash_off, hash_end, &mut src) {
         Some(parsed) => parsed,
         None => return false,
     };
-    sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, &mut budget)
+    sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, &mut src)
 }
 
 /// Single-name GNU lookup for unit tests: one parse plus one walk on
-/// a fresh account. Production parses once per proof, dedups the
-/// names and shares the account; see [`parse_gnu_table`] and
+/// a fresh meter. Production parses once per proof, dedups the
+/// names and shares the open's meter; see [`parse_gnu_table`] and
 /// [`gnu_resolve_from_parsed`].
 #[cfg(test)]
 pub(crate) fn gnu_hash_resolves(
@@ -722,12 +808,13 @@ pub(crate) fn gnu_hash_resolves(
     class64: bool,
     name: &str,
 ) -> bool {
-    let mut budget = HashWorkBudget::per_open();
-    let mut parsed = match parse_gnu_table(hash_off, hash_end, class64, hash_at, &mut budget) {
+    let mut meter = ProofMeter::for_test();
+    let mut src = HashReads::probed(hash_at, &mut meter);
+    let mut parsed = match parse_gnu_table(hash_off, hash_end, class64, &mut src) {
         Some(parsed) => parsed,
         None => return false,
     };
-    gnu_resolve_from_parsed(&mut parsed, hash_at, dynsym, dynstr, name, &mut budget)
+    gnu_resolve_from_parsed(&mut parsed, dynsym, dynstr, name, &mut src)
 }
 
 #[cfg(test)]

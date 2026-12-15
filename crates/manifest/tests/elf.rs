@@ -11,6 +11,11 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// One open's proof under a fresh meter (the spend is tallied, unused).
+fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
+    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+}
+
 #[path = "elf/bounded.rs"]
 mod bounded;
 #[path = "elf/hash_proof.rs"]
@@ -556,7 +561,7 @@ fn sparse_result(
     wanted: &[&str],
 ) -> Result<(ElfAbi, Vec<(String, u64)>, u64), String> {
     let file = p11scope_manifest::identity::open_object(path).unwrap();
-    read_export_facts(&file, wanted)
+    metered(|m| read_export_facts(&file, wanted, m))
 }
 
 /// The sparse facts must equal the whole-file oracle exactly — same ABI, same
@@ -762,14 +767,14 @@ fn bounded_export_facts_map_no_more_than_the_reserved_file_length() {
     let provider = cc_so(&d, "provider", provider_source());
     let file = p11scope_manifest::identity::open_object(&provider).unwrap();
     let reserved = file.metadata().unwrap().len();
-    let ordinary = read_export_facts(&file, REGISTRY).unwrap();
+    let ordinary = metered(|m| read_export_facts(&file, REGISTRY, m)).unwrap();
     assert_eq!(
-        read_export_facts_bounded(&file, REGISTRY, reserved).unwrap(),
+        metered(|m| read_export_facts_bounded(&file, REGISTRY, reserved, m)).unwrap(),
         ordinary,
         "an exact reservation preserves the existing export facts"
     );
     assert!(
-        read_export_facts_bounded(&file, REGISTRY, reserved - 1)
+        metered(|m| read_export_facts_bounded(&file, REGISTRY, reserved - 1, m))
             .unwrap_err()
             .contains("reserved"),
         "one byte over the reservation is refused before mapping"
@@ -782,7 +787,7 @@ fn bounded_export_facts_map_no_more_than_the_reserved_file_length() {
         .write_all(&[0])
         .unwrap();
     assert!(
-        read_export_facts_bounded(&file, REGISTRY, reserved)
+        metered(|m| read_export_facts_bounded(&file, REGISTRY, reserved, m))
             .unwrap_err()
             .contains("reserved"),
         "growth after reservation cannot enlarge the dependency mapping"
@@ -856,10 +861,7 @@ fn export_facts_refuse_a_lying_dynstr_size_with_its_named_gap() {
         "the unchecked walk still skips unreadable names"
     );
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
-    let facts = ElfSnapshot::read(&file)
-        .unwrap()
-        .raw_scan_facts(&[])
-        .unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&[], m)).unwrap();
     assert!(
         facts.exports.is_empty(),
         "unreadable names must skip: {:?}",
@@ -910,7 +912,7 @@ fn export_facts_mmap_refuses_segment_past_eof() {
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     let reserved = file.metadata().unwrap().len();
     assert_eq!(
-        read_export_facts_bounded(&file, REGISTRY, reserved).unwrap_err(),
+        metered(|m| read_export_facts_bounded(&file, REGISTRY, reserved, m)).unwrap_err(),
         oracle_err
     );
 }
@@ -942,7 +944,7 @@ fn export_facts_mmap_matches_snapshot_on_valid_image() {
     );
     let file = p11scope_manifest::identity::open_object(&provider).unwrap();
     assert_eq!(
-        read_export_facts_bounded(&file, REGISTRY, file_len).unwrap(),
+        metered(|m| read_export_facts_bounded(&file, REGISTRY, file_len, m)).unwrap(),
         (abi, sparse_exports, charged)
     );
 }
@@ -979,10 +981,12 @@ fn raw_scan_metadata_clips_loaded_headers_at_the_exact_file_extent() {
         .find(|at| original[*at..*at + 4] == 1u32.to_le_bytes() && le_u64(&original, *at + 8) == 0)
         .unwrap();
     assert!(le_u64(&original, first_load + 32) >= (phoff + phsize * phnum) as u64);
-    let loaded = ElfSnapshot::read(&p11scope_manifest::identity::open_object(&path).unwrap())
-        .unwrap()
-        .raw_scan_facts(&[])
-        .unwrap();
+    let loaded = metered(|m| {
+        ElfSnapshot::read(&p11scope_manifest::identity::open_object(&path).unwrap())
+            .unwrap()
+            .raw_scan_facts(&[], m)
+    })
+    .unwrap();
     assert!(
         loaded
             .excluded_anchor_ranges
@@ -997,10 +1001,12 @@ fn raw_scan_metadata_clips_loaded_headers_at_the_exact_file_extent() {
         bytes[first_load + 32..first_load + 40].copy_from_slice(&filesz.to_le_bytes());
         let clipped = dir.join(format!("headers-{filesz}.so"));
         std::fs::write(&clipped, bytes).unwrap();
-        let facts = ElfSnapshot::read(&p11scope_manifest::identity::open_object(&clipped).unwrap())
-            .unwrap()
-            .raw_scan_facts(&[])
-            .unwrap();
+        let facts = metered(|m| {
+            ElfSnapshot::read(&p11scope_manifest::identity::open_object(&clipped).unwrap())
+                .unwrap()
+                .raw_scan_facts(&[], m)
+        })
+        .unwrap();
         assert_eq!(facts.excluded_anchor_ranges[0], (0, filesz));
         assert!(
             facts
@@ -1057,10 +1063,12 @@ fn raw_scan_metadata_does_not_exclude_the_loader_zero_fill_tail() {
         "symbol metadata is not runtime storage"
     );
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
-    let facts = ElfSnapshot::read(&file)
-        .unwrap()
-        .raw_scan_facts(&["C_GetFunctionList"])
-        .unwrap();
+    let facts = metered(|m| {
+        ElfSnapshot::read(&file)
+            .unwrap()
+            .raw_scan_facts(&["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert_eq!(
         facts.exports.len(),
         1,
@@ -1110,10 +1118,12 @@ fn raw_scan_metadata_does_not_exclude_the_loader_zero_fill_tail() {
     }));
     let alias_path = dir.join("metadata-alias.so");
     std::fs::write(&alias_path, &aliased).unwrap();
-    let alias = ElfSnapshot::read(&p11scope_manifest::identity::open_object(&alias_path).unwrap())
-        .unwrap()
-        .raw_scan_facts(&["C_GetFunctionList"])
-        .unwrap();
+    let alias = metered(|m| {
+        ElfSnapshot::read(&p11scope_manifest::identity::open_object(&alias_path).unwrap())
+            .unwrap()
+            .raw_scan_facts(&["C_GetFunctionList"], m)
+    })
+    .unwrap();
     assert_eq!(alias.exports, facts.exports);
     assert!(
         alias
@@ -1167,9 +1177,11 @@ int main(void) { return puts("metadata fixture"); }
         let object = object::File::parse(bytes.as_slice()).unwrap();
         let file = p11scope_manifest::identity::open_object(&path).unwrap();
         let snapshot = ElfSnapshot::read(&file).unwrap();
-        let facts = snapshot.raw_scan_facts(&["C_GetFunctionList"]).unwrap();
-        let mapped =
-            read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], bytes.len() as u64).unwrap();
+        let facts = metered(|m| snapshot.raw_scan_facts(&["C_GetFunctionList"], m)).unwrap();
+        let mapped = metered(|m| {
+            read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], bytes.len() as u64, m)
+        })
+        .unwrap();
         assert_eq!(facts.excluded_anchor_ranges, mapped.excluded_anchor_ranges);
         assert_eq!(facts.exports, mapped.exports);
         assert!(
@@ -1177,7 +1189,10 @@ int main(void) { return puts("metadata fixture"); }
             "section, LOAD indexing and clipping work must be charged"
         );
         assert!(facts.structural_bytes <= bytes.len() as u64);
-        assert!(read_raw_scan_facts_bounded(&file, &[], bytes.len() as u64 - 1).is_err());
+        assert!(
+            metered(|m| read_raw_scan_facts_bounded(&file, &[], bytes.len() as u64 - 1, m))
+                .is_err()
+        );
         let overlaps = |start: u64, len: u64| {
             facts
                 .excluded_anchor_ranges
@@ -1254,7 +1269,9 @@ int main(void) { return puts("metadata fixture"); }
             ElfSnapshot::read(&p11scope_manifest::identity::open_object(&bare_path).unwrap())
                 .unwrap();
         assert_eq!(
-            bare.raw_scan_facts(&[]).unwrap().excluded_anchor_ranges,
+            metered(|m| bare.raw_scan_facts(&[], m))
+                .unwrap()
+                .excluded_anchor_ranges,
             vec![(0, headers_end)]
         );
     }
@@ -1358,7 +1375,7 @@ fn ifunc_getter_counts_as_export_with_presence_bit() {
     ];
     let file = p11scope_manifest::identity::open_object(&so).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
-    let facts = snapshot.raw_scan_facts(&wanted).unwrap();
+    let facts = metered(|m| snapshot.raw_scan_facts(&wanted, m)).unwrap();
     let names: Vec<&str> = facts
         .exports
         .iter()
@@ -1440,10 +1457,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
 
     let healthy = cc_so(&d, "healthy", source);
     let file = p11scope_manifest::identity::open_object(&healthy).unwrap();
-    let facts = ElfSnapshot::read(&file)
-        .unwrap()
-        .raw_scan_facts(&wanted)
-        .unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, m)).unwrap();
     assert_eq!(facts.exports.len(), 2, "healthy control exports both");
     assert!(!facts.getter_present);
     assert!(!facts.witness_fault, "healthy control walks without faults");
@@ -1454,10 +1468,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
         bytes[entry..entry + 4].copy_from_slice(&0x00ff_ffff_u32.to_le_bytes());
     });
     let file = p11scope_manifest::identity::open_object(&bad_name).unwrap();
-    let facts = ElfSnapshot::read(&file)
-        .unwrap()
-        .raw_scan_facts(&wanted)
-        .unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, m)).unwrap();
     assert!(
         !facts.exports.iter().any(|(name, _)| name == "C_Initialize"),
         "the unreadable name drops out of exports"
@@ -1483,10 +1494,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
         bytes[entry + 8..entry + 16].copy_from_slice(&(u64::MAX - 4096).to_le_bytes());
     });
     let file = p11scope_manifest::identity::open_object(&bad_address).unwrap();
-    let facts = ElfSnapshot::read(&file)
-        .unwrap()
-        .raw_scan_facts(&wanted)
-        .unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, m)).unwrap();
     assert!(
         !facts
             .exports
@@ -1532,13 +1540,13 @@ fn needed_libraries_lists_direct_dependencies_in_dynamic_order() {
             .success()
     );
     let file = p11scope_manifest::identity::open_object(&user).unwrap();
-    let needed = needed_libraries(&file).unwrap();
+    let needed = metered(|m| needed_libraries(&file, m)).unwrap();
     assert!(
         needed.contains(&"needed-dep.so".to_string()),
         "DT_NEEDED must name the linked sibling: {needed:?}"
     );
     let dep_file = p11scope_manifest::identity::open_object(&dep).unwrap();
-    let dep_needed = needed_libraries(&dep_file).unwrap();
+    let dep_needed = metered(|m| needed_libraries(&dep_file, m)).unwrap();
     assert!(
         !dep_needed.iter().any(|name| name == "needed-dep.so"),
         "the dependency itself must not need itself: {dep_needed:?}"
@@ -1551,7 +1559,7 @@ fn needed_libraries_refuses_a_non_elf_file() {
     let bad = d.join("bad.so");
     std::fs::write(&bad, b"not an ELF object").unwrap();
     let file = std::fs::File::open(&bad).unwrap();
-    needed_libraries(&file).unwrap_err();
+    metered(|m| needed_libraries(&file, m)).unwrap_err();
 }
 
 // ---- ELF table caps (B1): bound the tables, never the file ----------
@@ -1844,7 +1852,7 @@ fn bounded_exports_writer_thread_racing_read_stays_bounded() {
     }
     let file = std::fs::File::open(&provider).unwrap();
     let wanted = ["C_GetFunctionList"];
-    let outcome = exports_matching_bounded(&file, &wanted);
+    let outcome = metered(|m| exports_matching_bounded(&file, &wanted, m));
     done.store(true, Ordering::Relaxed);
     writer.join().unwrap();
     match outcome {
@@ -1973,13 +1981,15 @@ fn sectionless_static_exports_are_an_authoritative_skip() {
     std::fs::write(&path, &bytes).unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let wanted = ["C_GetFunctionList"];
-    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    let (exports, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &wanted, m)).unwrap();
     assert!(exports.is_empty());
     assert!(
         authoritative,
         "a static sectionless file proves its exports negative"
     );
-    let (missing, authoritative) = symbol_file_offset_bounded(&file, "entry_point").unwrap();
+    let (missing, authoritative) =
+        metered(|m| symbol_file_offset_bounded(&file, "entry_point", m)).unwrap();
     assert_eq!(missing, None);
     assert!(
         !authoritative,
@@ -1996,13 +2006,15 @@ fn sectionless_static_exports_are_an_authoritative_skip() {
     let path = d.join("dynamic-sectionless.so");
     std::fs::write(&path, &bytes).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let (exports, authoritative) = exports_matching_bounded(&file, &wanted).unwrap();
+    let (exports, authoritative) =
+        metered(|m| exports_matching_bounded(&file, &wanted, m)).unwrap();
     assert!(exports.is_empty());
     assert!(
         !authoritative,
         "a dynamic sectionless file proves no exports negative"
     );
-    let (missing, authoritative) = symbol_file_offset_bounded(&file, "C_GetFunctionList").unwrap();
+    let (missing, authoritative) =
+        metered(|m| symbol_file_offset_bounded(&file, "C_GetFunctionList", m)).unwrap();
     assert_eq!(missing, None);
     assert!(
         !authoritative,
@@ -2048,7 +2060,7 @@ fn decoy_dynsym_section_doubts_while_the_loader_exports() {
         assert!(still_exports(&path), "the {name} file still exports");
         let file = std::fs::File::open(&path).unwrap();
         let (exports, authoritative) =
-            exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
+            metered(|m| exports_matching_bounded(&file, &["C_GetFunctionList"], m)).unwrap();
         assert!(exports.is_empty(), "the section walk is blind");
         assert!(
             !authoritative,
@@ -2057,77 +2069,10 @@ fn decoy_dynsym_section_doubts_while_the_loader_exports() {
     }
 }
 
-#[test]
-fn agreement_holds_for_both_hash_styles() {
-    // No-regression control: ordinary dynamic files agree through
-    // either hash table and keep their authoritative negatives.
-    let d = tmp("elf-hash-styles");
-    let build = |name: &str, style: Option<&str>| {
-        let c = d.join(format!("{name}.c"));
-        let so = d.join(format!("{name}.so"));
-        std::fs::write(&c, provider_source()).unwrap();
-        let mut command = Command::new("gcc");
-        command.args(["-shared", "-fPIC", "-o"]).arg(&so).arg(&c);
-        if let Some(style) = style {
-            command.arg(format!("-Wl,--hash-style={style}"));
-        }
-        assert!(command.status().unwrap().success(), "gcc {name}");
-        so
-    };
-    let tags = |bytes: &[u8]| {
-        let dynamic = section_index(bytes, elf::SHT_DYNAMIC).expect("a dynamic section");
-        let (_, dyn_off, dyn_len, _, _) = section_entry(bytes, dynamic);
-        let mut tags = Vec::new();
-        let mut at = dyn_off as usize;
-        while at + 16 <= dyn_off as usize + dyn_len as usize {
-            let tag = i64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-            if tag == 0 {
-                break;
-            }
-            tags.push(tag);
-            at += 16;
-        }
-        tags
-    };
-    for (name, style, want_hash, want_gnu) in [
-        ("provider-sysv", Some("sysv"), true, false),
-        ("provider-gnu", Some("gnu"), false, true),
-        ("provider-both", Some("both"), true, true),
-    ] {
-        let path = build(name, style);
-        let bytes = std::fs::read(&path).unwrap();
-        let tags = tags(&bytes);
-        assert_eq!(
-            tags.contains(&4),
-            want_hash,
-            "{name} carries the SysV hash entry"
-        );
-        assert_eq!(
-            tags.contains(&0x6ffffef5),
-            want_gnu,
-            "{name} carries the GNU hash entry"
-        );
-        let file = std::fs::File::open(&path).unwrap();
-        let (exports, authoritative) =
-            exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
-        assert_eq!(exports.len(), 1);
-        assert!(authoritative, "{name} agrees and proves");
-        let (missing, authoritative) =
-            exports_matching_bounded(&file, &["no_such_export_xyz"]).unwrap();
-        assert!(missing.is_empty());
-        assert!(authoritative, "{name} proves its negatives");
-    }
-    // A real system binary proves its negative too.
-    let file = std::fs::File::open("/bin/true").unwrap();
-    let (missing, authoritative) = exports_matching_bounded(&file, &["C_GetFunctionList"]).unwrap();
-    assert!(missing.is_empty());
-    assert!(authoritative, "a real dynamic file proves its negative");
-}
-
 fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
     let file = p11scope_manifest::identity::open_object(path).unwrap();
     let snapshot = ElfSnapshot::read(&file)?;
-    snapshot.raw_scan_facts(wanted)
+    metered(|m| snapshot.raw_scan_facts(wanted, m))
 }
 
 /// The raw-scan fast path must equal the whole-file snapshot oracle
@@ -2136,7 +2081,7 @@ fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, Stri
 /// contiguous read, so a mismatch is a mirror bug, never a verdict.
 fn assert_raw_scan_matches_oracle(path: &Path, wanted: &[&str]) {
     let file = p11scope_manifest::identity::open_object(path).unwrap();
-    let seen = read_raw_scan_facts_bounded(&file, wanted, u64::MAX);
+    let seen = metered(|m| read_raw_scan_facts_bounded(&file, wanted, u64::MAX, m));
     match (raw_scan_oracle(path, wanted), seen) {
         (Ok(expected), Ok(seen)) => {
             assert_eq!(seen, expected, "facts for {}", path.display())
@@ -2181,7 +2126,7 @@ fn raw_scan_fast_path_matches_snapshot_on_provider_and_system_objects() {
         .unwrap_or(false);
     assert!(ok, "the W7 test environment requires gcc -m32");
     let file = p11scope_manifest::identity::open_object(&ilp32).unwrap();
-    let facts = read_raw_scan_facts_bounded(&file, REGISTRY, u64::MAX).unwrap();
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, REGISTRY, u64::MAX, m)).unwrap();
     assert_eq!(facts.abi, ElfAbi::Ilp32);
     assert_raw_scan_matches_oracle(&ilp32, REGISTRY);
 
@@ -2233,13 +2178,20 @@ fn raw_scan_fast_path_reads_tables_not_files() {
     );
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     let mut moved = 0u64;
-    let seen =
-        read_raw_scan_facts_bounded_with_reader(&file, REGISTRY, u64::MAX, |file, buf, offset| {
-            let read = file.read_at(buf, offset)?;
-            moved = moved.saturating_add(read as u64);
-            Ok(read)
-        })
-        .unwrap();
+    let seen = metered(|m| {
+        read_raw_scan_facts_bounded_with_reader(
+            &file,
+            REGISTRY,
+            u64::MAX,
+            |file, buf, offset| {
+                let read = file.read_at(buf, offset)?;
+                moved = moved.saturating_add(read as u64);
+                Ok(read)
+            },
+            m,
+        )
+    })
+    .unwrap();
     assert_eq!(seen, expected);
     assert!(
         moved < 1024 * 1024,
@@ -2371,7 +2323,8 @@ fn exports_matching_refuses_duplicate_floods_loudly() {
     );
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     assert_eq!(
-        p11scope_manifest::elf::exports_matching_bounded(&file, &wanted).unwrap_err(),
+        metered(|m| p11scope_manifest::elf::exports_matching_bounded(&file, &wanted, m))
+            .unwrap_err(),
         DUPLICATE_FLOOD_REFUSAL
     );
 }
@@ -2447,7 +2400,7 @@ fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
         let wanted = [&*name];
         assert_raw_scan_matches_oracle(&path, &wanted);
         let file = p11scope_manifest::identity::open_object(&path).unwrap();
-        let seen = read_raw_scan_facts_bounded(&file, &wanted, u64::MAX);
+        let seen = metered(|m| read_raw_scan_facts_bounded(&file, &wanted, u64::MAX, m));
         if copies == 15 {
             assert_eq!(seen.unwrap().exports.len(), 16, "16 twins kept");
         } else {

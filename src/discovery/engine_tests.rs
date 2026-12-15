@@ -51214,9 +51214,12 @@ fn coordinator_reuses_one_budget_across_process_scans_and_hashes() {
         let file = std::fs::File::open(&exe).unwrap();
         let hooks = HookRegistry::builtin();
         let wanted = hooks.names();
-        let tables = p11scope_manifest::elf::read_export_facts(&file, &wanted)
-            .unwrap()
-            .2;
+        let tables = p11scope_manifest::elf::ProofMeter::tallied(|m| {
+            p11scope_manifest::elf::read_export_facts(&file, &wanted, m)
+        })
+        .0
+        .unwrap()
+        .2;
         assert!(
             tables < hash_bytes,
             "the tables must cost less than the {hash_bytes}-byte executable: {tables}"
@@ -98344,6 +98347,7 @@ fn learned_proof_gap_files_one_row_per_cause() {
         G::ScatteredDoubt,
         G::WitnessFault,
         G::Refused,
+        G::HashBudgetExhausted,
     ] {
         tx.send(crate::fanotify::LearnMsg::ProofGap { reason })
             .unwrap();
@@ -98355,7 +98359,7 @@ fn learned_proof_gap_files_one_row_per_cause() {
     engine.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
-    assert_eq!(engine.learned_proof_gaps_for_test(), 4);
+    assert_eq!(engine.learned_proof_gaps_for_test(), 5);
     let public: Vec<_> = engine
         .counters
         .object_skips
@@ -98378,6 +98382,10 @@ fn learned_proof_gap_files_one_row_per_cause() {
         (
             "a provider file refused examination, so its exports could not be established; it was not learned",
             crate::records::skip::LearnedReason::ProofRefused,
+        ),
+        (
+            "a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned",
+            crate::records::skip::LearnedReason::ProofBudget,
         ),
     ] {
         assert!(
@@ -98406,6 +98414,7 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         G::ScatteredDoubt,
         G::WitnessFault,
         G::Refused,
+        G::HashBudgetExhausted,
     ] {
         tx.send(crate::fanotify::LearnMsg::ProofGap { reason })
             .unwrap();
@@ -98455,7 +98464,7 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         None,
         0,
     );
-    assert_eq!(ev.learned_proof_gaps, 4);
+    assert_eq!(ev.learned_proof_gaps, 5);
     let rows: Vec<(&str, &str)> = ev
         .skipped
         .iter()
@@ -98466,6 +98475,7 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         crate::render::LEARNED_PROOF_SCATTERED_REASON,
         crate::render::LEARNED_PROOF_WITNESS_REASON,
         crate::render::LEARNED_PROOF_REFUSED_REASON,
+        crate::render::LEARNED_PROOF_BUDGET_REASON,
     ] {
         assert!(
             rows.contains(&("learned provider file", want)),
@@ -112620,6 +112630,37 @@ fn member_stop_refused_provider_is_no_attached_resume() {
                 .any(|skip| skip.name == "learned provider file" && skip.reason == reason),
             "{reason}: {public:?}"
         );
+    }
+}
+
+/// Ruling (a): each member file's proof meter is charged to the engine
+/// budget as its open ends; a refused charge stops the walk before the
+/// next file (left unproven, uncleared), while the provider it proved
+/// keeps its answer (held). The healthy twin clears its neighbors.
+#[test]
+fn member_stop_refused_proof_charge_stops_the_file_walk() {
+    for drained in [false, true] {
+        let (fixture, _view, _module, _pins) = loaded_seed_provider();
+        let pid = fixture.child.id();
+        let library = fixture._dir.path().join("seed-provider.so");
+        stop_member_for_test(pid);
+        let key = member_exec_key_for_test(pid, &library);
+        let mut io = ScriptedMemberStops::default();
+        io.rows.insert(pid, member_stop_row(pid, &library, key));
+        let mut engine = member_stop_engine();
+        if drained {
+            let spent = engine.budget.work_units_count();
+            engine.budget.set_work_ceiling_for_test(spent);
+        }
+        let mut session = ScriptedSession::default();
+        engine.service_member_stops(&mut io, &mut session, Some(10));
+        let holds = engine.member_stop_stats_for_test().provider_holds;
+        assert_eq!(
+            holds, 1,
+            "drained={drained}: the proven provider keeps its answer"
+        );
+        let neighbors = io.cleared.iter().any(|cleared| *cleared != key);
+        assert_eq!(neighbors, !drained, "{drained}: {:?}", io.cleared);
     }
 }
 

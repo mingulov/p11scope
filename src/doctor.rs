@@ -1376,7 +1376,14 @@ fn loader_sample_at(exe: &str) -> Option<(bool, bool, bool)> {
     // target snapshot, while the loader itself (ld.so) is small and
     // takes the whole arm. A huge target whose prefix will not parse
     // yields no sample — honest, never a negative.
-    let Ok((snapshot, _)) = p11scope_manifest::elf::ElfSnapshot::read_bounded(&file) else {
+    // No pass budget here: each open's own meter bounds its proof.
+    let read = |file: &std::fs::File| {
+        p11scope_manifest::elf::ProofMeter::tallied(|m| {
+            p11scope_manifest::elf::ElfSnapshot::read_bounded(file, m)
+        })
+        .0
+    };
+    let Ok((snapshot, _)) = read(&file) else {
         return None;
     };
     let interpreter = snapshot.interpreter()?;
@@ -1386,9 +1393,7 @@ fn loader_sample_at(exe: &str) -> Option<(bool, bool, bool)> {
     let Ok(loader) = std::fs::File::open(&interpreter) else {
         return Some(unbound);
     };
-    let Ok((loader, loader_authoritative)) =
-        p11scope_manifest::elf::ElfSnapshot::read_bounded(&loader)
-    else {
+    let Ok((loader, loader_authoritative)) = read(&loader) else {
         return Some(unbound);
     };
     // A found symbol is a sound positive from real bytes; a miss or
@@ -1517,9 +1522,12 @@ pub(crate) fn self_probe_anchor() -> Result<(PathBuf, u64)> {
         // "not exported". Prefix-only is safe here: the target is the
         // observer's own small libc (whole arm), and the unproven arm
         // below stays as loud doubt for any larger future shape.
-        let (offset, authoritative) =
-            p11scope_manifest::elf::symbol_file_offset_bounded(&file, "getpid")
-                .map_err(anyhow::Error::msg)?;
+        // One own-libc open, no pass budget: the meter's spend is tallied.
+        let (offset, authoritative) = p11scope_manifest::elf::ProofMeter::tallied(|m| {
+            p11scope_manifest::elf::symbol_file_offset_bounded(&file, "getpid", m)
+        })
+        .0
+        .map_err(anyhow::Error::msg)?;
         match (offset, authoritative) {
             (Some(offset), _) => return Ok((libc, offset)),
             (None, true) => {
@@ -1648,20 +1656,12 @@ fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
             // proof: empty skips a non-provider, non-empty counts one.
             // Only `Err` is unreadable (doubt) — a large provider is
             // never refused for its size.
-            let (result, hash_bytes, hash_steps) =
-                p11scope_manifest::elf::read_export_facts_metered(&file, &wanted);
-            let (_, exports, _charged) = match result {
-                Ok(facts) => {
-                    budget.record_io(usize::try_from(facts.2).unwrap_or(usize::MAX));
-                    let _ = budget.spend(hash_steps);
-                    facts
-                }
-                Err(reason) => {
-                    budget.record_io(usize::try_from(hash_bytes).unwrap_or(usize::MAX));
-                    let _ = budget.spend(hash_steps);
-                    return Err(reason).map_err(|_| "executable identity unreadable")?;
-                }
-            };
+            // The open's one meter is charged to the pass on every arm.
+            let (result, _) = p11scope_manifest::elf::ProofMeter::run(&mut budget, |m| {
+                p11scope_manifest::elf::read_export_facts(&file, &wanted, m)
+            });
+            let (_, exports, charged) = result.map_err(|_| "executable identity unreadable")?;
+            budget.record_io(usize::try_from(charged).unwrap_or(usize::MAX));
             if !exports.is_empty() {
                 providers += 1;
             }

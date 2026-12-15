@@ -3,8 +3,8 @@
 //! Scattered (ranged) inspections: tables past the prefix retention
 //! prove from positioned reads instead of refusing.
 use p11scope_manifest::elf::{
-    MAX_BOUNDED_PROOF_BYTES, is_gate_refusal_reason, needed_libraries, read_export_facts,
-    read_export_facts_bounded, read_raw_scan_facts_bounded,
+    MAX_BOUNDED_PROOF_BYTES, ProofMeter, ProofSpend, is_gate_refusal_reason, needed_libraries,
+    read_export_facts, read_export_facts_bounded, read_raw_scan_facts_bounded,
 };
 use p11scope_manifest::identity::{
     IdentityKind, ProofGapReason, inspect_file_with_reader_bounded, inspect_scattered_with_reader,
@@ -14,6 +14,11 @@ use std::cell::Cell;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// One open's proof under a fresh meter (the spend is tallied, unused).
+fn metered<R>(proof: impl FnOnce(&mut p11scope_manifest::elf::ProofMeter) -> R) -> R {
+    p11scope_manifest::elf::ProofMeter::tallied(proof).0
+}
 
 const WANTED: &[&str] = &["C_GetFunctionList"];
 const VBASE: u64 = 0x400_000;
@@ -249,18 +254,21 @@ fn scattered_layout_proves_exports_past_the_retention() {
     let file = open_object(&path).unwrap();
     let total = Cell::new(0u64);
     let past = Cell::new(0u64);
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| {
-            let read = file.read_at(bytes, offset)?;
-            total.set(total.get() + read as u64);
-            if offset >= MAX_BOUNDED_PROOF_BYTES {
-                past.set(past.get() + read as u64);
-            }
-            Ok(read)
-        },
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| {
+                let read = file.read_at(bytes, offset)?;
+                total.set(total.get() + read as u64);
+                if offset >= MAX_BOUNDED_PROOF_BYTES {
+                    past.set(past.get() + read as u64);
+                }
+                Ok(read)
+            },
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(bounded.scattered, "the scattered pass proved it");
     assert!(bounded.exports_authoritative);
@@ -297,11 +305,14 @@ fn scattered_decoy_dynsym_doubts_while_the_loader_exports() {
     let path = write_scattered(&d, "libdecoy.so", true, 0, false);
     assert!(still_exports(&path), "the loader still resolves");
     let file = open_object(&path).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(bounded.scattered);
     assert!(bounded.inspected.exports.is_empty());
@@ -338,11 +349,14 @@ fn scattered_lowered_nchain_doubts_past_the_retention() {
     drop(file);
     assert!(still_exports(&path), "the loader still resolves");
     let file = open_object(&path).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(bounded.scattered, "the scattered pass ran");
     assert!(bounded.inspected.exports.is_empty());
@@ -358,11 +372,14 @@ fn scattered_static_layout_proves_its_negative() {
     let path = write_scattered(&d, "libstatic.so", false, 0, false);
     assert!(!loads(&path), "the loader cannot use the static twin");
     let file = open_object(&path).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(bounded.scattered);
     assert!(bounded.inspected.exports.is_empty());
@@ -399,18 +416,21 @@ fn scattered_grown_file_refuses_as_torn() {
     // Deterministic growth: the first read extends the same inode, so
     // the fetch pin (taken before any read) mismatches at the first
     // check — the length alone proves the race, no timing involved.
-    let error = inspect_scattered_with_reader(
-        &file,
-        |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
-            if !grown.get() {
-                grown.set(true);
-                file.set_len(50 * 1024 * 1024 * 1024).unwrap();
-            }
-            file.read_at(bytes, offset)
-        },
-        WANTED,
-        16 * 1024,
-    )
+    let error = metered(|m| {
+        inspect_scattered_with_reader(
+            &file,
+            |file: &std::fs::File, bytes: &mut [u8], offset: u64| {
+                if !grown.get() {
+                    grown.set(true);
+                    file.set_len(50 * 1024 * 1024 * 1024).unwrap();
+                }
+                file.read_at(bytes, offset)
+            },
+            WANTED,
+            16 * 1024,
+            m,
+        )
+    })
     .unwrap_err();
     assert!(
         error.contains("file changed during read"),
@@ -455,11 +475,14 @@ fn scattered_grown_sectionless_file_doubts_without_sections() {
         .set_len(FILE_LEN)
         .unwrap();
     let file = open_object(&grown).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(
         !bounded.scattered,
@@ -489,8 +512,8 @@ fn export_facts_prove_past_the_retention_without_mapping() {
     // Both the unreserved and the reserved queries prove from the
     // fetched tables; the charge is moved bytes, not the file.
     for facts in [
-        read_export_facts(&file, WANTED).unwrap(),
-        read_export_facts_bounded(&file, WANTED, u64::MAX).unwrap(),
+        metered(|m| read_export_facts(&file, WANTED, m)).unwrap(),
+        metered(|m| read_export_facts_bounded(&file, WANTED, u64::MAX, m)).unwrap(),
     ] {
         assert_eq!(
             facts.1,
@@ -506,7 +529,7 @@ fn export_facts_prove_past_the_retention_without_mapping() {
     // The decoy twin refuses instead of clearing as a negative.
     let path = write_scattered(&d, "libdecoy.so", true, 0, false);
     let file = open_object(&path).unwrap();
-    let error = read_export_facts(&file, WANTED).unwrap_err();
+    let error = metered(|m| read_export_facts(&file, WANTED, m)).unwrap_err();
     assert!(error.contains("disagree"), "decoys refuse by name: {error}");
 }
 
@@ -517,11 +540,14 @@ fn needed_libraries_prove_past_the_retention() {
     // `libdep.so`, which is exactly why the parse must name it.
     let path = write_scattered(&d, "libneeded.so", true, 72, true);
     let file = open_object(&path).unwrap();
-    assert_eq!(needed_libraries(&file).unwrap(), ["libdep.so"]);
+    assert_eq!(
+        metered(|m| needed_libraries(&file, m)).unwrap(),
+        ["libdep.so"]
+    );
     // The decoy twin names nothing without agreement.
     let path = write_scattered(&d, "libdecoy.so", true, 0, true);
     let file = open_object(&path).unwrap();
-    let error = needed_libraries(&file).unwrap_err();
+    let error = metered(|m| needed_libraries(&file, m)).unwrap_err();
     assert!(
         error.contains("needed libraries are unproven"),
         "decoy needs refuse by name: {error}"
@@ -536,7 +562,7 @@ fn raw_scan_facts_decline_past_tables_with_a_cacheable_gap() {
     // Tables past the retention: the anchors cannot prove, so the
     // scan declines with a gate-family refusal the scan caches per
     // file identity — a named gap, never a silent skip or a crash.
-    let error = read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap_err();
+    let error = metered(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m)).unwrap_err();
     assert!(
         error.starts_with("ELF tables are past the "),
         "the decline names the retention: {error}"
@@ -574,17 +600,17 @@ fn sparse_two_gig_provider_proves_without_following_stat() {
         .open(&so)
         .unwrap();
     file.set_len(2 * 1024 * 1024 * 1024).unwrap();
-    let (abi, exports, charged) = read_export_facts(&file, WANTED).unwrap();
+    let (abi, exports, charged) = metered(|m| read_export_facts(&file, WANTED, m)).unwrap();
     assert_eq!(abi, p11scope_manifest::elf::ElfAbi::Lp64);
     assert!(
         exports.iter().any(|(name, _)| name == "C_GetFunctionList"),
         "exports prove: {exports:?}"
     );
     assert!(charged < 1024 * 1024, "charge is tables: {charged}");
-    let needed = needed_libraries(&file).unwrap();
+    let needed = metered(|m| needed_libraries(&file, m)).unwrap();
     assert!(needed.iter().any(|name| name == "libc.so.6"), "{needed:?}");
     // Small tables in a huge file parse complete from the prefix.
-    let facts = read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap();
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m)).unwrap();
     assert!(
         facts
             .exports
@@ -677,7 +703,7 @@ fn proof_gap_names_classify_from_real_proof_output() {
         swept.set(swept.get().max(end));
         file.read_at(bytes, offset)
     };
-    let bounded = inspect_file_with_reader_bounded(&file, reader, WANTED).unwrap();
+    let bounded = metered(|m| inspect_file_with_reader_bounded(&file, reader, WANTED, m)).unwrap();
     assert!(
         next_len.get() > 51 * 1024 * 1024 * 1024,
         "the growth landed during the scattered fetch"
@@ -701,11 +727,14 @@ fn proof_gap_names_classify_from_real_proof_output() {
     // Disagreeing views doubt.
     let path = write_scattered(&d, "libdecoy.so", true, 0, false);
     let file = open_object(&path).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     let reason = bounded.partial_reason().unwrap();
     assert_eq!(
@@ -741,11 +770,14 @@ fn proof_gap_names_classify_from_real_proof_output() {
         .set_len(FILE_LEN)
         .unwrap();
     let file = open_object(&grown_decoy).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(!bounded.exports_authoritative);
     let reason = bounded.partial_reason().unwrap();
@@ -767,11 +799,14 @@ fn proof_gap_names_classify_from_real_proof_output() {
     let faulted = d.join("faulted.so");
     std::fs::write(&faulted, &bytes).unwrap();
     let file = open_object(&faulted).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(bounded.inspected.witness_fault);
     let reason = bounded.partial_reason().unwrap();
@@ -791,11 +826,14 @@ fn proof_gap_names_classify_from_real_proof_output() {
         .set_len(FILE_LEN)
         .unwrap();
     let file = open_object(&grown_faulted).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(!bounded.exports_authoritative);
     let reason = bounded.partial_reason().unwrap();
@@ -810,11 +848,14 @@ fn proof_gap_names_classify_from_real_proof_output() {
     let refused = d.join("magic-only");
     std::fs::write(&refused, &magic).unwrap();
     let file = open_object(&refused).unwrap();
-    let error = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let error = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap_err();
     assert_eq!(
         proof_gap_reason(&format!("identify failed: {error}")),
@@ -824,11 +865,14 @@ fn proof_gap_names_classify_from_real_proof_output() {
     // Authoritative proofs file nothing.
     let path = write_scattered(&d, "libpast.so", true, 72, false);
     let file = open_object(&path).unwrap();
-    let bounded = inspect_file_with_reader_bounded(
-        &file,
-        |file, bytes, offset| file.read_at(bytes, offset),
-        WANTED,
-    )
+    let bounded = metered(|m| {
+        inspect_file_with_reader_bounded(
+            &file,
+            |file, bytes, offset| file.read_at(bytes, offset),
+            WANTED,
+            m,
+        )
+    })
     .unwrap();
     assert!(bounded.exports_authoritative);
     assert_eq!(bounded.gap_reason(), None);
@@ -858,35 +902,36 @@ fn fifo_facts_refuse_without_reading() {
         .write(true)
         .open(&path)
         .unwrap();
-    read_export_facts(&file, WANTED).unwrap_err();
-    needed_libraries(&file).unwrap_err();
-    read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap_err();
+    metered(|m| read_export_facts(&file, WANTED, m)).unwrap_err();
+    metered(|m| needed_libraries(&file, m)).unwrap_err();
+    metered(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m)).unwrap_err();
 }
 
-/// Savant F3 (fix4 ruling B): the raw-scan fast path runs the full
-/// hash proof through the caller's reader, so its charge must carry
-/// the hash I/O — resolving a wanted name costs more bytes and more
-/// work units than the metadata-only query over the same file.
+/// Savant F3 (fix4 ruling B), ruling (a): the raw-scan fast path runs
+/// the full hash proof through the caller's reader, and its I/O and
+/// chain steps land on the open's one meter (never folded into the
+/// structural facts, never dropped): a metadata-only query spends
+/// nothing, a named query spends bytes and steps.
 #[test]
 fn rawscan_fast_path_charges_hash_proof_io() {
     let d = tmpdir("rawscan-hash-charge");
     let path = gcc_provider(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let meta = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
-    let file = std::fs::File::open(&path).unwrap();
-    let named = read_raw_scan_facts_bounded(&file, WANTED, u64::MAX).unwrap();
-    assert_eq!(named.exports.len(), 1, "the getter resolves");
-    assert!(
-        named.structural_bytes > meta.structural_bytes,
-        "the named query charges the hash bytes it moved: {} vs {}",
-        named.structural_bytes,
-        meta.structural_bytes
+    let (meta, meta_spend) =
+        ProofMeter::tallied(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m));
+    meta.unwrap();
+    assert_eq!(
+        meta_spend,
+        ProofSpend::default(),
+        "metadata-only spends nothing"
     );
+    let file = std::fs::File::open(&path).unwrap();
+    let (named, spend) =
+        ProofMeter::tallied(|m| read_raw_scan_facts_bounded(&file, WANTED, u64::MAX, m));
+    assert_eq!(named.unwrap().exports.len(), 1, "the getter resolves");
     assert!(
-        named.work_units > meta.work_units,
-        "the named query charges the hash steps it walked: {} vs {}",
-        named.work_units,
-        meta.work_units
+        spend.bytes > 0 && spend.steps > 0 && !spend.exhausted,
+        "the named query's hash proof spends on the meter: {spend:?}"
     );
 }
 
@@ -898,12 +943,14 @@ fn rawscan_metadata_only_charges_no_hash_proof() {
     let d = tmpdir("rawscan-meta-no-proof");
     let path = gcc_provider(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let meta = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let meta = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let snapshot = p11scope_manifest::elf::ElfSnapshot::read(&file)
-        .unwrap()
-        .raw_scan_facts(&[])
-        .unwrap();
+    let snapshot = metered(|m| {
+        p11scope_manifest::elf::ElfSnapshot::read(&file)
+            .unwrap()
+            .raw_scan_facts(&[], m)
+    })
+    .unwrap();
     assert_eq!(
         meta.structural_bytes, snapshot.structural_bytes,
         "metadata-only charges mirror the bytes arm: {} vs {}",
@@ -916,20 +963,23 @@ fn rawscan_metadata_only_charges_no_hash_proof() {
     );
 }
 
-/// B2: the contiguous export-facts arm charges the hash bytes its
-/// proof moved, so a named query costs more than metadata-only
-/// over the same file.
+/// B2, ruling (a): the export-facts arm's hash proof spends on the
+/// open's meter; the facts' own charge stays the table bytes, the
+/// same for a named and a metadata-only query over one file.
 #[test]
 fn export_facts_from_bytes_charges_hash_bytes() {
     let d = tmpdir("export-facts-hash-charge");
     let path = gcc_provider(&d);
     let file = std::fs::File::open(&path).unwrap();
-    let (_, _, meta_charged) = read_export_facts(&file, &[]).unwrap();
+    let (meta, meta_spend) = ProofMeter::tallied(|m| read_export_facts(&file, &[], m));
+    let (_, _, meta_charged) = meta.unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let (_, exports, named_charged) = read_export_facts(&file, WANTED).unwrap();
+    let (named, spend) = ProofMeter::tallied(|m| read_export_facts(&file, WANTED, m));
+    let (_, exports, named_charged) = named.unwrap();
     assert_eq!(exports.len(), 1, "the getter resolves");
+    assert_eq!(named_charged, meta_charged, "the facts charge only tables");
     assert!(
-        named_charged > meta_charged,
-        "the named query charges its hash proof bytes: {named_charged} vs {meta_charged}"
+        spend.bytes > meta_spend.bytes && spend.steps > meta_spend.steps,
+        "the named query's hash proof spends on the meter: {spend:?} vs {meta_spend:?}"
     );
 }

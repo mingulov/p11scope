@@ -32,7 +32,7 @@ use crate::elf::{
     validated_segment_ranges,
 };
 #[cfg(feature = "identify")]
-use crate::elf_hash::HashWorkBudget;
+use crate::elf_hash::ProofMeter;
 #[cfg(feature = "identify")]
 use crate::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
 #[cfg(feature = "identify")]
@@ -428,16 +428,11 @@ pub struct BoundedInspection {
     pub resolved: bool,
     /// A wanted name matched a symbol outside the export whitelist.
     pub uncovered: bool,
-    /// The per-open hash-work account ran out mid-proof: the gap
-    /// names the exhaustion instead of a borrowed disagreement.
+    /// The open's [`ProofMeter`] ran out mid-proof (on this arm or a
+    /// fallback that shared it): the gap names the exhaustion instead
+    /// of a borrowed disagreement. The spend itself rides the meter,
+    /// which the open's owner charges on every outcome.
     pub hash_exhausted: bool,
-    /// Hash-proof bytes moved (`bytes_moved` of the one per-open
-    /// account, cumulative across a prefix→scattered fallback):
-    /// the spend a looping caller debits to its pass budget.
-    pub hash_bytes: u64,
-    /// Hash-proof chain steps spent from that account, likewise
-    /// cumulative across the fallback.
-    pub hash_steps: u64,
     pub file_len: u64,
     /// The read reached past the retention although the pre-read
     /// length was within it: the file grew during the read, so the
@@ -585,6 +580,7 @@ pub fn inspect_file_with_reader_bounded(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
+    meter: &mut ProofMeter,
 ) -> Result<BoundedInspection, String> {
     // Message/validation length only: the capped read below enforces
     // the retention at the read call however the file moves, so this
@@ -640,10 +636,9 @@ pub fn inspect_file_with_reader_bounded(
             // loader's hash table (a positive is loader-resolvable,
             // never a blind-table false positive), and no wanted
             // name may sit present-but-uncovered (its miss doubts).
-            // Both halves share one per-open hash-work account; the
-            // named conjuncts below feed the gap reason.
-            let mut hash_budget = HashWorkBudget::per_open();
-            let agree = exports_proof_within_prefix(&data, &mut hash_budget);
+            // Both halves spend from the open's one meter; the named
+            // conjuncts below feed the gap reason.
+            let agree = exports_proof_within_prefix(&data, meter);
             let uncovered = walk.uncovered;
             // One `resolved` definition on both arms: vacuous when
             // nothing was found, else the extent proof must hold
@@ -651,7 +646,7 @@ pub fn inspect_file_with_reader_bounded(
             // skipped outright past a failed agreement, exactly
             // like the scattered arm.
             let resolved = found.is_empty()
-                || (agree && found_exports_resolve_within_prefix(&data, &found, &mut hash_budget));
+                || (agree && found_exports_resolve_within_prefix(&data, &found, meter));
             let exports_authoritative = agree && !walk.witness_fault && !uncovered && resolved;
             let retained = data.len() as u64;
             let identity = if complete {
@@ -690,9 +685,7 @@ pub fn inspect_file_with_reader_bounded(
                 agree,
                 resolved,
                 uncovered,
-                hash_exhausted: hash_budget.exhausted(),
-                hash_bytes: hash_budget.bytes_moved(),
-                hash_steps: hash_budget.steps_spent(),
+                hash_exhausted: meter.exhausted(),
                 file_len,
                 grew,
                 scattered: false,
@@ -706,12 +699,10 @@ pub fn inspect_file_with_reader_bounded(
             if complete || prefix.exports_authoritative {
                 return Ok(prefix);
             }
-            // The scattered fallback shares the prefix proof's
-            // per-open account: one allowance per open, never two.
-            let shared =
-                HashWorkBudget::resumed(hash_budget.steps_spent(), hash_budget.bytes_moved());
+            // The scattered fallback spends from the same meter: one
+            // allowance per open, never two.
             Ok(finish_with_scattered(
-                file, reader, wanted, file_len, prefix, shared,
+                file, reader, wanted, file_len, prefix, meter,
             ))
         }
         Err(prefix_reason) => {
@@ -726,7 +717,7 @@ pub fn inspect_file_with_reader_bounded(
             if complete {
                 return Err(prefix_reason);
             }
-            match inspect_scattered_with_reader(file, reader, wanted, file_len) {
+            match inspect_scattered_with_reader(file, reader, wanted, file_len, meter) {
                 Ok(scattered) => Ok(scattered),
                 Err(reason) => Err(format!(
                     "{prefix_reason}; scattered proof unproven: {reason}"
@@ -761,37 +752,14 @@ pub fn inspect_scattered_with_reader(
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
     file_len: u64,
+    meter: &mut ProofMeter,
 ) -> Result<BoundedInspection, String> {
-    inspect_scattered_with_reader_budget(
-        file,
-        reader,
-        wanted,
-        file_len,
-        &mut HashWorkBudget::per_open(),
-    )
-}
-
-/// [`inspect_scattered_with_reader`] over a caller-owned account
-/// (the prefix proof's resumed spend, so one per-open allowance
-/// covers both arms).
-#[cfg(feature = "identify")]
-pub(crate) fn inspect_scattered_with_reader_budget(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    wanted: &[&str],
-    file_len: u64,
-    budget: &mut HashWorkBudget,
-) -> Result<BoundedInspection, String> {
-    let proof = crate::ranged::fetch_ranged_elf_with_proof_budget(file, reader, wanted, budget)?;
     let crate::ranged::RangedProof {
         ranged,
         walk,
         agree,
         resolved,
-        hash_bytes: _,
-        hash_steps: _,
-        hash_exhausted,
-    } = proof;
+    } = crate::ranged::fetch_ranged_elf_with_proof(file, reader, wanted, meter)?;
     if walk.duplicate_flood {
         return Err(DUPLICATE_FLOOD_REFUSAL.to_string());
     }
@@ -826,9 +794,7 @@ pub(crate) fn inspect_scattered_with_reader_budget(
         agree,
         resolved,
         uncovered,
-        hash_exhausted,
-        hash_bytes: budget.bytes_moved(),
-        hash_steps: budget.steps_spent(),
+        hash_exhausted: meter.exhausted(),
         file_len,
         grew: false,
         scattered: true,
@@ -838,7 +804,9 @@ pub(crate) fn inspect_scattered_with_reader_budget(
 
 /// Runs the scattered fallback for an unproven over-cap prefix: an
 /// authoritative scattered proof replaces the prefix, otherwise the
-/// prefix stands with the attempt named.
+/// prefix stands with the attempt named. The attempt spends from the
+/// open's one meter, so a standing prefix still carries the whole
+/// open's spend (and its exhaustion), never a discarded attempt's.
 #[cfg(feature = "identify")]
 fn finish_with_scattered(
     file: &std::fs::File,
@@ -846,25 +814,18 @@ fn finish_with_scattered(
     wanted: &[&str],
     file_len: u64,
     prefix: BoundedInspection,
-    budget: HashWorkBudget,
+    meter: &mut ProofMeter,
 ) -> BoundedInspection {
-    // The attempt spends from a clone of the resumed account: its
-    // tallies are already cumulative (prefix spend included), so a
-    // standing prefix reports the whole open's spend, never a
-    // discarded attempt.
-    let mut attempt = budget.clone();
-    match inspect_scattered_with_reader_budget(file, reader, wanted, file_len, &mut attempt) {
+    match inspect_scattered_with_reader(file, reader, wanted, file_len, meter) {
         Ok(scattered) if scattered.exports_authoritative => scattered,
         Ok(scattered) => BoundedInspection {
             scattered_attempt: scattered.partial_reason(),
-            hash_bytes: attempt.bytes_moved(),
-            hash_steps: attempt.steps_spent(),
+            hash_exhausted: meter.exhausted(),
             ..prefix
         },
         Err(reason) => BoundedInspection {
             scattered_attempt: Some(reason),
-            hash_bytes: attempt.bytes_moved(),
-            hash_steps: attempt.steps_spent(),
+            hash_exhausted: meter.exhausted(),
             ..prefix
         },
     }

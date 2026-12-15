@@ -141,12 +141,18 @@ fn program_table_over_64kib_refuses_on_every_entry_point() {
     let expected = program_table_reason(2048 * 56);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
         expected
     );
-    assert_eq!(read_export_facts(&file, &[]).unwrap_err(), expected);
+    assert_eq!(
+        metered(|m| read_export_facts(&file, &[], m)).unwrap_err(),
+        expected
+    );
     assert_eq!(ElfSnapshot::read(&file).unwrap_err(), expected);
-    assert_eq!(needed_libraries(&file).unwrap_err(), expected);
+    assert_eq!(
+        metered(|m| needed_libraries(&file, m)).unwrap_err(),
+        expected
+    );
 }
 
 #[test]
@@ -157,14 +163,14 @@ fn program_table_at_64kib_parses_and_one_entry_over_refuses() {
     let admitted = d.join("phdr-edge-ok.so");
     write_many_phdr_elf(&admitted, 1170);
     let file = std::fs::File::open(&admitted).unwrap();
-    let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap();
     assert!(facts.exports.is_empty());
     // 1171 * 56 = 65576: one entry over the cap refuses.
     let refused = d.join("phdr-edge-no.so");
     write_many_phdr_elf(&refused, 1171);
     let file = std::fs::File::open(&refused).unwrap();
     assert_eq!(
-        read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
         program_table_reason(1171 * 56)
     );
 }
@@ -178,12 +184,18 @@ fn section_table_over_1mib_refuses_on_every_entry_point() {
     let expected = section_table_reason(16385 * 64);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
         expected
     );
-    assert_eq!(read_export_facts(&file, &[]).unwrap_err(), expected);
+    assert_eq!(
+        metered(|m| read_export_facts(&file, &[], m)).unwrap_err(),
+        expected
+    );
     assert_eq!(ElfSnapshot::read(&file).unwrap_err(), expected);
-    assert_eq!(needed_libraries(&file).unwrap_err(), expected);
+    assert_eq!(
+        metered(|m| needed_libraries(&file, m)).unwrap_err(),
+        expected
+    );
 }
 
 #[test]
@@ -194,13 +206,13 @@ fn section_table_at_1mib_parses_and_one_entry_over_refuses() {
     let admitted = d.join("shdr-edge-ok.so");
     write_many_shdr_elf(&admitted, 16384);
     let file = std::fs::File::open(&admitted).unwrap();
-    let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap();
     assert!(facts.exports.is_empty());
     let refused = d.join("shdr-edge-no.so");
     write_many_shdr_elf(&refused, 16385);
     let file = std::fs::File::open(&refused).unwrap();
     assert_eq!(
-        read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
         section_table_reason(16385 * 64)
     );
 }
@@ -213,7 +225,7 @@ fn extended_program_count_in_section0_is_gated() {
     write_extended_phnum_elf(&path, 100_000);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
         program_table_reason(100_000 * 56)
     );
 }
@@ -226,7 +238,7 @@ fn extended_section_count_in_section0_is_gated() {
     write_extended_shnum_elf(&path, 100_000);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
         section_table_reason(100_000 * 64)
     );
 }
@@ -261,7 +273,7 @@ fn extended_section_count_small_parses() {
     bytes.extend_from_slice(b"\0.shstrtab\0");
     std::fs::write(&path, bytes).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap();
     assert!(facts.exports.is_empty());
 }
 
@@ -297,7 +309,7 @@ fn extended_program_count_small_parses() {
     bytes.extend_from_slice(b"\0.shstrtab\0");
     std::fs::write(&path, bytes).unwrap();
     let file = std::fs::File::open(&path).unwrap();
-    let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap();
     assert!(facts.exports.is_empty());
 }
 
@@ -309,7 +321,7 @@ fn elf32_program_table_is_gated() {
     write_many_phdr_elf32(&path, 3000);
     let file = std::fs::File::open(&path).unwrap();
     assert_eq!(
-        read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err(),
+        metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err(),
         program_table_reason(3000 * 32)
     );
 }
@@ -355,7 +367,7 @@ fn zero_phentsize_with_pn_xnum_charges_no_program_entries() {
     // The file itself is still refused (the legacy parser fails
     // fast on the entry size) — as its own file, never as an
     // over-cap table and never with a pass-stopping charge.
-    let refused = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err();
+    let refused = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err();
     assert!(
         !p11scope_manifest::elf::is_table_cap_reason(&refused),
         "zero-size tables are a corrupt file, not an over-cap table: {refused}"
@@ -444,7 +456,7 @@ fn corrupt_headers_keep_their_legacy_refusals() {
     let zeros = d.join("zeros.so");
     std::fs::write(&zeros, vec![0u8; 4096]).unwrap();
     let file = std::fs::File::open(&zeros).unwrap();
-    let error = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err();
+    let error = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err();
     assert!(
         error.contains("not parseable") && !error.contains("table is"),
         "legacy refusal stands: {error}"
@@ -458,7 +470,7 @@ fn corrupt_headers_keep_their_legacy_refusals() {
     header[6] = 1;
     std::fs::write(&big, header).unwrap();
     let file = std::fs::File::open(&big).unwrap();
-    let error = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err();
+    let error = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err();
     assert!(
         error.contains("little-endian") && !error.contains("table is"),
         "legacy refusal stands: {error}"
@@ -477,7 +489,7 @@ fn corrupt_headers_keep_their_legacy_refusals() {
     header[54..56].copy_from_slice(&56u16.to_le_bytes());
     std::fs::write(&arm, header).unwrap();
     let file = std::fs::File::open(&arm).unwrap();
-    let error = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap_err();
+    let error = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m)).unwrap_err();
     assert!(
         error.contains("conventional x86") && !error.contains("table is"),
         "legacy refusal stands: {error}"
@@ -732,7 +744,7 @@ fn pandoc_sized_spans_admit_on_snapshot_pin_and_mmap() {
     ElfSnapshot::read(&file).expect("the snapshot must admit pandoc-sized spans");
     p11scope_manifest::identity::inspect_file(&file)
         .expect("the pin must admit pandoc-sized spans");
-    read_raw_scan_facts_bounded(&file, &[], u64::MAX)
+    metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m))
         .expect("the mmap facts must admit pandoc-sized spans");
 }
 
@@ -746,7 +758,7 @@ fn huge_shstrtab_charges_only_examined_name_bytes() {
     let path = d.join("huge-shstrtab.so");
     write_sparse_huge_shstrtab_elf(&path);
     let file = std::fs::File::open(&path).unwrap();
-    let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX)
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, &[], u64::MAX, m))
         .expect("a huge shstrtab must not refuse the parse");
     assert!(
         facts.structural_bytes < 1 << 20,

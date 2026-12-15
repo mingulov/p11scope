@@ -674,7 +674,11 @@ fn the_meter_charges_its_owner_once_on_every_outcome() {
     // tally records it.
     let ((), spend) = ProofMeter::tallied(|meter| {
         let mut src = HashReads::over_bytes(&table, meter);
-        while src.step() {}
+        // Bounded: a meter that never refused would fail here, not hang.
+        let walked = (0..=MAX_HASH_CHAIN_SYMBOLS)
+            .take_while(|_| src.step())
+            .count();
+        assert_eq!(walked, MAX_HASH_CHAIN_SYMBOLS);
         assert!(
             src.read(0, 65).is_none(),
             "a read past the bytes moves nothing"

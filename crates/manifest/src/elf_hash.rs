@@ -27,13 +27,16 @@ pub(crate) const HASH_CHAIN_CHUNK_BYTES: usize = 4096;
 /// (the walks fail closed) and names its own gap.
 ///
 /// The meter is structural, not a convention: it has no `Clone` and
-/// no public constructor, so no arm can fork or mint a second
-/// allowance. The only way to hold one is [`ProofMeter::run`], which
-/// owns the meter for one open and charges its whole spend to the
-/// caller's [`ProofCharge`] after the proof returns — on every
-/// outcome, so an `Err`, a decline or a discarded fallback can never
-/// drop the work it did. Hash reads go only through [`HashReads`],
-/// which charges this meter for every byte.
+/// no public constructor, so no arm can fork it, and an un-metered
+/// hash read does not compile. The only ways to hold one are
+/// [`ProofMeter::run`] and [`ProofMeter::tallied`]: a deliberately
+/// nested `tallied` would mint a second allowance visibly at its call
+/// site (none exists in production). `run` owns the meter for one open
+/// and charges its whole spend to the caller's [`ProofCharge`] after
+/// the proof returns — on every returning outcome, so an `Err`, a
+/// decline or a discarded fallback can never drop the work it did (a
+/// panic unwinds the capture instead). Hash reads go only through
+/// [`HashReads`], which charges this meter for every byte.
 #[derive(Debug)]
 pub struct ProofMeter {
     steps_left: u64,

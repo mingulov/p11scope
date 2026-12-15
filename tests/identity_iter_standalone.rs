@@ -185,7 +185,7 @@ const IDENTITY_INPUTS: [(&str, &[u8], &str); 3] = [
             env!("CARGO_MANIFEST_DIR"),
             "/crates/ebpf/native/vma_identity.c"
         )),
-        "9d4f12b251f2de7b941f43e757f9bf5817be7bb2dca12e2f2ae6ea5b4a5894fd",
+        "43dad97ea02a8acaed8a3a097ba5407a41bd5e8fcb2a5a731d463a50a18eca3c",
     ),
     (
         "vma_identity.h",
@@ -193,7 +193,7 @@ const IDENTITY_INPUTS: [(&str, &[u8], &str); 3] = [
             env!("CARGO_MANIFEST_DIR"),
             "/crates/ebpf/native/vma_identity.h"
         )),
-        "8409e73f5924004b34bc138a16e59c739feb6e175d6e22cab90aee6f15a73b38",
+        "ec97e99d79e517aa9ae8357f9d716a899fb78b7f63347bf1854c99c5c29a1d1f",
     ),
     (
         "uapi_check.c",

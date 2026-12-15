@@ -1348,8 +1348,42 @@ def validate_ia32_raw_span(insns, read):
                             register_transfer=transfer)
 
 
+def bpf_target_arch(elf):
+    """Built-target architecture from the object's BTF pt_regs struct.
+
+    Aya names the register-save struct `pt_regs` on x86-64 and
+    `user_pt_regs` on aarch64, and BPF objects carry no other
+    architecture marker (e_machine is EM_BPF for both). Exactly one
+    name must be present; anything else refuses rather than guessing
+    which call shape the object was compiled for.
+    """
+    if ".BTF" not in elf.sections:
+        raise RuntimeError("object requires BTF for pt_regs arch detection")
+    btf = Btf(elf.sections[".BTF"][1])
+    type_names = {node[1] for node in btf.types
+                  if node and len(node) > 1 and isinstance(node[1], str)}
+    aarch64_built = "user_pt_regs" in type_names
+    x86_built = "pt_regs" in type_names
+    if aarch64_built == x86_built:
+        raise RuntimeError(
+            "object requires exactly one pt_regs BTF struct "
+            f"(pt_regs={x86_built}, user_pt_regs={aarch64_built})"
+        )
+    return "aarch64" if aarch64_built else "x86_64"
+
+
 def validate_ia32_reader(elf, inventory=False, *, journal=False):
-    """Verify the scalar-only ia32 user-read boundary and one reachable call."""
+    """Verify the scalar-only ia32 user-read boundary and its call shape.
+
+    The expected call shape follows the pt_regs ABI the object was
+    built against, named in its BTF: x86-64 objects (`pt_regs`) take
+    the layout from the `cs` selector, so the entry root can reach
+    the reader through the Ilp32 branch and must. Aarch64 objects
+    (`user_pt_regs`) admit only the LP64 lane by construction (the
+    declared-layout check refuses ia32 roots), so the compiler folds
+    the Ilp32 branch away everywhere: the reader must stay present
+    with its exact body but be unreachable from every caller.
+    """
     selected = [symbol for symbol in elf.symbols if symbol[0] == "p11_read_ia32_arg"]
     production = any(symbol[0] == "p11_entry" for symbol in elf.symbols)
     if not selected and not production:
@@ -1389,6 +1423,7 @@ def validate_ia32_reader(elf, inventory=False, *, journal=False):
     if ".BTF" not in elf.sections or ".BTF.ext" not in elf.sections:
         raise RuntimeError("ia32 reader requires BTF and BTF.ext")
     btf = Btf(elf.sections[".BTF"][1])
+    aarch64_built = bpf_target_arch(elf) == "aarch64"
     functions = [
         (ident, node) for ident, node in enumerate(btf.types)
         if node and node[:2] == (12, "p11_read_ia32_arg")
@@ -1566,7 +1601,19 @@ def validate_ia32_reader(elf, inventory=False, *, journal=False):
         if candidate not in reachable:
             reachable.add(candidate)
             todo.extend(edges.get(candidate, ()))
-    if target not in reachable:
+    if aarch64_built:
+        # LP64 by construction: no caller may reach the reader. The
+        # ia32 roots refuse by declared layout before any impl call,
+        # so a wired-in reader on aarch64 is always a contract break.
+        called = set()
+        for destinations in edges.values():
+            called.update(destinations)
+        if target in reachable or target in called:
+            raise RuntimeError(
+                f"ia32 reader must be unreachable on aarch64 (LP64 by "
+                f"construction), but {root_name} reaches it"
+            )
+    elif target not in reachable:
         raise RuntimeError(f"ia32 reader requires {root_name} entry-root reachable call")
 
 def validate_root_helpers(elf):
@@ -1725,8 +1772,11 @@ def validate_inventory_scope_prefix(elf, root, relocations):
     else:
         skipped = 0
     # No branch, payload access or map operation can precede authorization.
-    # R6 preserves the original probe context; R1 is the 32-byte sret frame.
-    if instructions[:3] != [(0xbf, 0x16, 0, 0), (0xbf, 0xa1, 0, 0), (0x07, 1, 0, -32)]:
+    # R6 preserves the original probe context; R1 is the 32-byte sret
+    # frame for the Option<ScopeAuth> result (both architectures in
+    # the inventory flavor this validator runs on).
+    frame = -32
+    if instructions[:3] != [(0xbf, 0x16, 0, 0), (0xbf, 0xa1, 0, 0), (0x07, 1, 0, frame)]:
         raise RuntimeError("inventory authorization requires the checked stack-result prefix")
     call = instructions[3]
     relocation = relocations.get((root[3], root[4] + (3 + skipped) * 8))
@@ -1738,7 +1788,7 @@ def validate_inventory_scope_prefix(elf, root, relocations):
             or (relocation[1][3], relocation[1][4] + (call[3] + 1) * 8) != auth[0][3:5]):
         raise RuntimeError("inventory authorization must call the actual local scope_auth")
     guard = instructions[5]
-    if (instructions[4] != (0x79, 0xa1, -32, 0)
+    if (instructions[4] != (0x79, 0xa1, frame, 0)
             or guard[:2] != (0x15, 1) or guard[3] != 0 or guard[2] <= 0):
         raise RuntimeError("inventory authorization must reject the returned zero discriminator")
     # The complete false path has no helper, map access, write, or alternative
@@ -1777,13 +1827,22 @@ def validate_inventory_entry_reachability(elf):
                 relocations[row[7], address] = (info & 0xffffffff, elf.symbols[info >> 32])
     allowed_maps = {"CONFIG", "PID_FILTER", "CGROUP_FILTER", "OWNER_CTL", "EVIDENCE",
                     "USAGE", "USAGE_CONFIG", "USAGE_EVIDENCE"}
+    arch = bpf_target_arch(elf)
+    auth_sym = [s for s in elf.symbols if s[0].endswith("10scope_auth")]
     reports = {}
     for name in ("p11_usage_entry_lp64", "p11_usage_entry_ia32"):
         roots = [s for s in elf.symbols if s[0] == name]
         if len(roots) != 1 or roots[0][1:3] != (0x12, 0) or roots[0][3] != elf.indices.get("uprobe"):
             raise RuntimeError(f"inventory requires exact GLOBAL DEFAULT uprobe {name}")
-        validate_inventory_scope_prefix(elf, roots[0], relocations)
-        validate_inventory_usage_transition(elf, roots[0], relocations)
+        # On aarch64 the ia32 root refuses by declared layout and
+        # never reaches an impl or a usage transition, so the x86
+        # auth-prefix/CAS proofs do not apply to it; the walk below
+        # instead pins its exact refusal footprint ({root, scope_auth},
+        # scope maps/helpers only, no atomics).
+        aarch64_ia32 = arch == "aarch64" and name == "p11_usage_entry_ia32"
+        if not aarch64_ia32:
+            validate_inventory_scope_prefix(elf, roots[0], relocations)
+            validate_inventory_usage_transition(elf, roots[0], relocations)
         todo, seen = [(roots[0][3], roots[0][4])], set()
         helpers, maps, compare_exchanges = set(), set(), 0
         while todo:
@@ -1837,6 +1896,19 @@ def validate_inventory_entry_reachability(elf):
                         raise RuntimeError("inventory entry has unsupported call kind")
                 if op == 0xdb and immediate == 0xf1:
                     compare_exchanges += 1
+        if aarch64_ia32:
+            if (len(auth_sym) != 1 or seen != {roots[0][3:5], auth_sym[0][3:5]}
+                    or not maps <= {"CONFIG", "PID_FILTER", "CGROUP_FILTER",
+                                    "OWNER_CTL", "EVIDENCE"}
+                    or not helpers <= {1, 14, 37} or compare_exchanges):
+                raise RuntimeError(
+                    "inventory aarch64 ia32 root must refuse before any "
+                    f"impl dependency: {name}"
+                )
+            reports[name] = {"functions": len(seen), "maps": sorted(maps),
+                             "helpers": sorted(helpers),
+                             "compare_exchanges": compare_exchanges}
+            continue
         required_maps = {"CONFIG", "OWNER_CTL", "USAGE", "USAGE_CONFIG", "USAGE_EVIDENCE"}
         if not required_maps <= maps or not {1, 14, 174} <= helpers:
             raise RuntimeError(f"inventory entry missing scope/config/use dependencies: {name}")
@@ -2060,7 +2132,20 @@ def validate_inventory_caller_entry_reachability(elf):
             raise RuntimeError(f"caller inventory requires exact GLOBAL DEFAULT uprobe {name}")
         seen, maps, helpers, atomic = walk(
             roots[0][3:5], scope_maps | caller_maps, {1, 2, 5, 14, 37, 156, 158, 174})
-        if (not {identity[0][3:5], auth[0][3:5]} <= seen or not caller_maps <= maps
+        if (bpf_target_arch(elf) == "aarch64"
+                and name == "p11_usage_entry_ia32"):
+            # LP64 by construction: the ia32 root refuses by declared
+            # layout before any impl call. It may still run
+            # scope_auth (its refusal footprint), but identity, the
+            # caller maps and atomics must not appear in it.
+            if (seen != {roots[0][3:5], auth[0][3:5]}
+                    or not maps <= scope_maps
+                    or not helpers <= {1, 14, 37} or atomic):
+                raise RuntimeError(
+                    "caller aarch64 ia32 root must refuse before any "
+                    f"impl dependency: {name}"
+                )
+        elif (not {identity[0][3:5], auth[0][3:5]} <= seen or not caller_maps <= maps
                 or not {1, 2, 5, 14, 156, 158, 174} <= helpers or not atomic):
             raise RuntimeError(f"caller inventory missing real scope/use/identity/pair dependencies: {name}")
         reports[name] = {"functions": len(seen), "maps": sorted(maps),

@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The probe budget: reconcile owner for cross-crate probe accounting.
 //!
-//! Seeded verbatim from `crates/manifest/src/identity.rs:443-482` (the
+//! Seeded verbatim from `crates/manifest/src/identity.rs:1197-1236` (the
 //! `ProbeBudget` trait, `UnboundedProbeBudget`, and their docs); the only
 //! delta is the dropped `#[cfg(feature = "identify")]` gates, which are
 //! manifest-crate wiring with no meaning in this always-on crate. Nothing

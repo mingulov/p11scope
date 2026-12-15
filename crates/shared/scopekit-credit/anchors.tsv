@@ -355,10 +355,10 @@ def	6.15-a	src/events.rs	struct OwnedRootTail	drain progress
 def	6.15-b	src/run/handoff_seal.rs	enum OriginalRootDrain	root drain outcome
 def	6.16	src/plan/refusal_admission.rs	struct GroupBudget	one-shot validation
 def	6.17-a	src/discovery/identity.rs	struct RecordingProbeBudget	test probe double
-text	6.17-b	crates/manifest/src/identity.rs	mod tests::"struct CountingBudget"	row 6.17 site
+def	6.17-b	crates/manifest/src/identity/tests.rs	struct CountingBudget	row 6.17 site
 def	6.17-c	src/output.rs	struct WriteBudgetGuard	test write guard
 text	6.17-d	src/discovery/engine.rs	struct Engine::"stamp_stride_for_test"	stride test override
-text	6.17-e	crates/manifest/src/identity.rs	mod tests::"struct RefusingBudget"	row 6.17 site
+def	6.17-e	crates/manifest/src/identity/tests.rs	struct RefusingBudget	row 6.17 site
 def	6.17-f	src/semantic_capture.rs	const REFRESH_STRIDE	stride alias
 def	6.17-g	src/inventory/semantics/joint/machine.rs	LiveJointMachine::park_for_test	test-only park
 def	6.18-a	src/fanotify.rs	const LEARNED_FILES_PER_CAPTURE_CAP	learned-files cap

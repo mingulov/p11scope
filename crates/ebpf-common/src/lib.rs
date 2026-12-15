@@ -2510,6 +2510,19 @@ mod tests {
             ),
             "aarch64 register readers must take the ctx regs pointer"
         );
+        // The exported-noinline shape is load-bearing (see the macro
+        // comment in the BPF source): pin the exact cfg/export/noinline
+        // attribute sequence above the signature so removing any one
+        // attribute fails here, not only at the ARM verifier.
+        assert!(
+            source.contains(concat!(
+                "#[cfg(bpf_target_arch = \"aarch64\")]\n",
+                "        #[unsafe(no_mangle)]\n",
+                "        #[inline(never)]\n",
+                "        pub extern \"C\" fn $name(regs: *mut aya_ebpf::bindings::pt_regs) -> u64"
+            )),
+            "aarch64 register readers must be cfg-gated exported noinline subprograms"
+        );
         assert!(
             source.contains("unsafe { (*regs).regs[$index] }"),
             "aarch64 register readers must load their own fixed field"

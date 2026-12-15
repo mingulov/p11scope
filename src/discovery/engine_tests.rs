@@ -60373,7 +60373,11 @@ fn quantum_deferral_records_dedupe_across_deferred_counts() {
     e06_write_listing(scope_dir.path(), &[kept_pid, second_pid]);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
-    assert_eq!(engine.views.len(), 2, "the second view admits once unblocked");
+    assert_eq!(
+        engine.views.len(),
+        2,
+        "the second view admits once unblocked"
+    );
 
     engine.request_refresh(kept_pid, None);
     engine.request_refresh(second_pid, None);
@@ -129921,7 +129925,10 @@ fn prefault_ranges_select_only_matching_readable_nonexec_file_mappings() {
     let ranges = super::getter::prefault_getter_ranges(&maps, &[object], &pins);
     assert_eq!(
         ranges,
-        vec![(0x1000, 0x2000, key.device, 42), (0xb000, 0xc000, key.device, 42)]
+        vec![
+            (0x1000, 0x2000, key.device, 42),
+            (0xb000, 0xc000, key.device, 42)
+        ]
     );
     assert!(
         super::getter::prefault_getter_ranges(&maps, &[PinnedObjectId(424242)], &pins).is_empty(),
@@ -129966,22 +129973,22 @@ fn prefault_read_ranges_chunks_charges_and_skips_failed_ranges() {
             Ok(buf.len())
         },
     );
-    assert_eq!(attempted, vec![0x1000, 0x11000], "a spent charge stops the pass");
+    assert_eq!(
+        attempted,
+        vec![0x1000, 0x11000],
+        "a spent charge stops the pass"
+    );
     assert_eq!(total, 0x18000);
 
     let mut attempted: Vec<u64> = Vec::new();
-    let total = super::getter::prefault_read_ranges(
-        &ranges,
-        &mut || true,
-        &mut |addr, buf| {
-            attempted.push(addr);
-            if addr == 0x11000 {
-                Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))
-            } else {
-                Ok(buf.len())
-            }
-        },
-    );
+    let total = super::getter::prefault_read_ranges(&ranges, &mut || true, &mut |addr, buf| {
+        attempted.push(addr);
+        if addr == 0x11000 {
+            Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))
+        } else {
+            Ok(buf.len())
+        }
+    });
     assert_eq!(
         attempted,
         vec![0x1000, 0x11000, 0x90000],

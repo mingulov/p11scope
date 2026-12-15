@@ -833,7 +833,11 @@ impl Engine {
         if objects.is_empty() {
             return;
         }
-        let Some(position) = self.views.iter().position(|candidate| candidate.id() == view) else {
+        let Some(position) = self
+            .views
+            .iter()
+            .position(|candidate| candidate.id() == view)
+        else {
             return;
         };
         if !self.views[position].still_the_same() {
@@ -850,9 +854,11 @@ impl Engine {
         if ranges.is_empty() {
             return;
         }
-        let plain: Vec<(u64, u64)> = ranges.iter().map(|(start, end, _, _)| (*start, *end)).collect();
-        let Ok(Ok(mem)) = self
-            .views[position]
+        let plain: Vec<(u64, u64)> = ranges
+            .iter()
+            .map(|(start, end, _, _)| (*start, *end))
+            .collect();
+        let Ok(Ok(mem)) = self.views[position]
             .with_filesystem(&mut self.budget, |filesystem, _| {
                 Ok(filesystem.open_memory())
             })
@@ -1788,7 +1794,12 @@ pub(super) fn prefault_getter_ranges(
         })
         .filter(|entry| {
             objects.iter().any(|object| {
-                pinned.object_matches_key(*object, entry.device.major, entry.device.minor, entry.inode)
+                pinned.object_matches_key(
+                    *object,
+                    entry.device.major,
+                    entry.device.minor,
+                    entry.inode,
+                )
             })
         })
         .map(|entry| (entry.start, entry.end, entry.device, entry.inode))

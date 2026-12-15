@@ -1536,7 +1536,10 @@ mod tests {
         let mut scheduler = DiscoveryScheduler::new();
         scheduler.set_tick_quantum_ns_for_test(100);
         scheduler.begin_deep_scan_tick(Some(1_000));
-        assert!(scheduler.tick_expired(Some(1_250)), "the refreshed phase overran");
+        assert!(
+            scheduler.tick_expired(Some(1_250)),
+            "the refreshed phase overran"
+        );
         scheduler.extend_tick_deadline_for_admissions(Some(1_250));
         assert!(
             !scheduler.tick_expired(Some(1_250)),

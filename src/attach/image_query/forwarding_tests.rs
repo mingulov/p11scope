@@ -616,57 +616,76 @@ fn deadline_open_at_decision_boundary() {
 }
 
 /// No production clock comparison lives outside the injected
-/// clock helper: every live comparison in this module and in
-/// the snapshot receipt readback forwards through the tested
-/// predicate, so an inline comparison reintroduced at any site
-/// fails here.
+/// clock helper, so an inline comparison reintroduced at any
+/// site fails here. Inline `#[cfg(test)]` modules are cut
+/// first, parentheses are stripped so wrapped forms match the
+/// plain needles, and the live sample count is pinned per
+/// file, so a comparison through a fresh aliased local fails
+/// too (allowlist the sample here, then pin its site).
 #[test]
 fn no_inline_clock_comparison_outside_deadline_open_at() {
     fn squashed(text: &str) -> String {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
-    for (path, helper_count) in [
-        ("src/attach/image_query.rs", 1usize),
-        ("src/attach/snapshot.rs", 0usize),
-    ] {
-        let text = squashed(crate::test_support::split_sources::production(path));
-        for needle in [
-            "Instant::now() <",
-            "Instant::now() <=",
-            "Instant::now() >",
-            "Instant::now() >=",
-            "Instant::now() ==",
-            "< Instant::now()",
-            "<= Instant::now()",
-            "> Instant::now()",
-            ">= Instant::now()",
-        ] {
-            assert_eq!(
-                text.matches(needle).count(),
-                0,
-                "{path}: inline clock comparison {needle:?} in production text"
-            );
+    fn without_test_mods(text: &str) -> String {
+        use syn::spanned::Spanned as _;
+        let ast = syn::parse_file(text).expect("production text parses");
+        let mut ranges = Vec::new();
+        for item in &ast.items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            let gated = module.attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg")
+                    && matches!(&attr.meta, syn::Meta::List(list) if list.tokens.to_string() == "test")
+            });
+            if gated && module.content.is_some() {
+                ranges.push(module.span().byte_range());
+            }
         }
-        assert_eq!(
-            text.matches("now < deadline").count(),
-            helper_count,
-            "{path}: the helper comparison occurs only in the helper"
-        );
+        let mut out = String::with_capacity(text.len());
+        let mut cursor = 0;
+        for range in ranges {
+            out.push_str(&text[cursor..range.start]);
+            cursor = range.end;
+        }
+        out.push_str(&text[cursor..]);
+        out
+    }
+    for (path, helper_count, samples) in [
+        ("src/attach/image_query.rs", 1usize, 3usize),
+        ("src/attach/snapshot.rs", 0usize, 2usize),
+    ] {
+        let raw = crate::test_support::split_sources::production(path);
+        let text = squashed(&without_test_mods(raw)).replace(['(', ')'], "");
+        assert_eq!(text.matches("Instant::now").count(), samples);
         for needle in [
+            "Instant::now <",
+            "Instant::now <=",
+            "Instant::now >",
+            "Instant::now >=",
+            "Instant::now ==",
+            "Instant::now !=",
+            "< Instant::now",
+            "<= Instant::now",
+            "> Instant::now",
+            ">= Instant::now",
+            "!= Instant::now",
             "now <= deadline",
             "now > deadline",
             "now >= deadline",
+            "now == deadline",
+            "now != deadline",
             "deadline < now",
             "deadline <= now",
             "deadline > now",
             "deadline >= now",
+            "deadline == now",
+            "deadline != now",
         ] {
-            assert_eq!(
-                text.matches(needle).count(),
-                0,
-                "{path}: inline clock comparison {needle:?} in production text"
-            );
+            assert_eq!(text.matches(needle).count(), 0, "{needle} in {path}");
         }
+        assert_eq!(text.matches("now < deadline").count(), helper_count);
     }
 }
 

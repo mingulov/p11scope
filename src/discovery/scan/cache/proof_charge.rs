@@ -4,9 +4,11 @@
 use super::*;
 use p11scope_manifest::elf::{ProofCharge, ProofSpend, RawScanElfFacts};
 
-/// An open's proof spend lands on the pass budget on every outcome:
-/// both legs debit saturatingly (a refusal keeps its work), and an
-/// over-budget charge refuses like any other pass stop.
+/// An open's proof spend lands on the pass budget on every outcome.
+/// Both legs are always charged: the I/O leg saturates the window on
+/// refusal; a refused work leg admits nothing more but latches the
+/// pass stop, so every later charge refuses too. Either refusal
+/// surfaces like any other pass stop.
 impl ProofCharge for CaptureWorkBudget {
     fn charge_proof(&mut self, spend: ProofSpend) -> Result<(), String> {
         let io = debit_window_io(self, spend.bytes);
@@ -14,10 +16,21 @@ impl ProofCharge for CaptureWorkBudget {
     }
 }
 
+/// The retained-snapshot arm's owner: the hash bytes the proof reads
+/// come from the snapshot, already charged as I/O when it was read,
+/// so only the chain steps land on the work leg (savant 4).
+struct SnapshotSteps<'a>(&'a mut CaptureWorkBudget);
+
+impl ProofCharge for SnapshotSteps<'_> {
+    fn charge_proof(&mut self, spend: ProofSpend) -> Result<(), String> {
+        self.0.spend(spend.steps).map_err(str::to_string)
+    }
+}
+
 /// The retained-snapshot arm of the raw scan: the snapshot's bytes
 /// were charged as they were read; its table entries are spent
-/// before the proof, the open's one meter is charged on every
-/// outcome, and the rest of the facts' work is returned to spend.
+/// before the proof, the open's one meter's steps are charged on
+/// every outcome, and the rest of the facts' work is returned.
 pub(in crate::discovery::scan) fn snapshot_raw_scan_facts(
     snapshot: &ElfSnapshot,
     wanted: &[&str],
@@ -27,7 +40,9 @@ pub(in crate::discovery::scan) fn snapshot_raw_scan_facts(
     if pre_entries > 0 {
         budget.spend(pre_entries).map_err(str::to_string)?;
     }
-    let (result, charged) = ProofMeter::run(budget, |m| snapshot.raw_scan_facts(wanted, m));
+    let (result, charged) = ProofMeter::run(&mut SnapshotSteps(budget), |m| {
+        snapshot.raw_scan_facts(wanted, m)
+    });
     let facts = result?;
     charged?;
     let work_rest = facts.work_units.saturating_sub(pre_entries);

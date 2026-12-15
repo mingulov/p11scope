@@ -119,9 +119,9 @@ fn scan_cache_err_arm_debits_refusal_hash_spend() {
     );
 }
 
-/// DS F6: the retained-snapshot arm charges the refused proof's meter
-/// too — steps to the work counter and bytes to the window — exactly
-/// once.
+/// DS F6 / savant 4: the retained-snapshot arm charges the refused
+/// proof's chain steps exactly once; its hash bytes were read from
+/// the snapshot, already charged as I/O, so the window is untouched.
 #[test]
 fn scan_cache_snapshot_arm_debits_refusal_hash_spend() {
     let fixture = hostile_gnu_chain_provider();
@@ -135,28 +135,70 @@ fn scan_cache_snapshot_arm_debits_refusal_hash_spend() {
         "the refusal names exhaustion: {error}"
     );
     let spend = refused_spend(&file);
+    assert!(
+        spend.bytes > 0,
+        "the proof read hash bytes from the snapshot"
+    );
     assert_eq!(
         (budget.work_units_count(), budget.attempted_io_bytes()),
-        (entries + spend.steps, spend.bytes),
-        "the snapshot arm charges the whole meter on refusal"
+        (entries + spend.steps, 0),
+        "steps once, no second debit of the snapshot's bytes"
     );
 }
 
-/// A charge the pass refuses surfaces as the proof's outcome error:
-/// a drained window refuses the snapshot arm with the I/O ceiling
-/// while the work leg is still debited.
+/// A work-ceiling refusal surfaces as the snapshot arm's outcome
+/// error and latches the pass stop: the table entries were admitted,
+/// the proof's steps refuse, and every later charge refuses too.
 #[test]
-fn scan_cache_snapshot_arm_refuses_an_over_window_charge() {
-    let fixture = ElfExportFactsFixture::new_provider();
+fn scan_cache_snapshot_arm_refuses_a_work_ceiling_charge() {
+    let fixture = hostile_gnu_chain_provider();
     let file = File::open(&fixture.path).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
-    let mut budget = CaptureWorkBudget::new(ScanLimits {
-        per_object_bytes: 1,
-        total_bytes: 1,
-    });
-    let error = snapshot_raw_scan_facts(&snapshot, WANTED, &mut budget).unwrap_err();
-    assert_eq!(error, format!("read failed: {IO_CEILING_REASON}"));
-    let (_, spend) = ProofMeter::tallied(|m| snapshot.raw_scan_facts(WANTED, m));
     let entries = snapshot.table_bounds().table_entries();
-    assert_eq!(budget.work_units_count(), entries + spend.steps);
+    let mut budget = CaptureWorkBudget::with_work_ceiling(entries + 1);
+    let error = snapshot_raw_scan_facts(&snapshot, WANTED, &mut budget).unwrap_err();
+    assert!(error.contains("hash-work budget was exhausted"), "{error}");
+    assert_eq!(budget.work_units_count(), entries);
+    assert!(
+        budget.spend(0).is_err(),
+        "the refusal latched the pass stop"
+    );
+}
+
+/// Both legs of the pass budget's charge, pinned on the impl: the
+/// I/O leg saturates the window and refuses past it while the work
+/// leg is still charged; a work refusal latches the stop.
+#[test]
+fn proof_charge_debits_both_legs_and_latches_a_refusal() {
+    use p11scope_manifest::elf::{ProofCharge as _, ProofSpend};
+    let spend = |bytes, steps| ProofSpend {
+        bytes,
+        steps,
+        exhausted: false,
+    };
+    let mut budget = CaptureWorkBudget::default();
+    assert_eq!(budget.charge_proof(spend(7, 5)), Ok(()));
+    assert_eq!(
+        (budget.work_units_count(), budget.attempted_io_bytes()),
+        (5, 7)
+    );
+    let mut budget = CaptureWorkBudget::new(ScanLimits {
+        per_object_bytes: 4,
+        total_bytes: 4,
+    });
+    assert_eq!(
+        budget.charge_proof(spend(9, 3)),
+        Err(format!("read failed: {IO_CEILING_REASON}"))
+    );
+    assert_eq!(
+        (budget.work_units_count(), budget.attempted_io_bytes()),
+        (3, 4)
+    );
+    let mut budget = CaptureWorkBudget::with_work_ceiling(2);
+    assert!(budget.charge_proof(spend(0, 3)).is_err());
+    assert_eq!(budget.work_units_count(), 0);
+    assert!(
+        budget.charge_proof(spend(0, 0)).is_err(),
+        "the stop is latched"
+    );
 }

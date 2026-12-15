@@ -18,7 +18,7 @@ struct QueryRequest {
     slot: u64,
 }
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct QueryControl {
     generation: u64,
     deadline_ns: u64,
@@ -268,9 +268,8 @@ impl ImageQueryOwner {
                 .ok_or(ImageQueryRefusal::Stream)?,
         )
         .map_err(|_| ImageQueryRefusal::Stream)?;
-        let done = ctl.get(&0, 0).map_err(|_| ImageQueryRefusal::Stream)?;
-        finish_completed_query(
-            done,
+        finish_recorded_query(
+            ctl.get(&0, 0),
             &control,
             pins.len(),
             self.domain,
@@ -410,9 +409,27 @@ fn new_query_control(
     deadline: Instant,
     pins_len: usize,
 ) -> Result<QueryControl, ImageQueryRefusal> {
+    new_query_control_at(
+        generation,
+        deadline,
+        pins_len,
+        comparable_clock_origins(),
+        super::monotonic_ns(),
+        Instant::now(),
+    )
+}
+
+fn new_query_control_at(
+    generation: u64,
+    deadline: Instant,
+    pins_len: usize,
+    comparable: bool,
+    clock: Option<u64>,
+    now: Instant,
+) -> Result<QueryControl, ImageQueryRefusal> {
     Ok(QueryControl {
         generation,
-        deadline_ns: conservative_deadline(deadline)?,
+        deadline_ns: conservative_deadline_with_at(deadline, comparable, clock, now)?,
         visit_limit: VISIT_LIMIT,
         count: pins_len as u64,
         ..QueryControl::default()
@@ -424,12 +441,21 @@ fn conservative_deadline_with(
     comparable: bool,
     clock: Option<u64>,
 ) -> Result<u64, ImageQueryRefusal> {
+    conservative_deadline_with_at(deadline, comparable, clock, Instant::now())
+}
+
+fn conservative_deadline_with_at(
+    deadline: Instant,
+    comparable: bool,
+    clock: Option<u64>,
+    now: Instant,
+) -> Result<u64, ImageQueryRefusal> {
     if !comparable {
         return Err(ImageQueryRefusal::Deadline);
     }
     let clock = clock.ok_or(ImageQueryRefusal::Deadline)?;
     let remaining = deadline
-        .checked_duration_since(Instant::now())
+        .checked_duration_since(now)
         .ok_or(ImageQueryRefusal::Deadline)?;
     clock
         .checked_add(u64::try_from(remaining.as_nanos()).map_err(|_| ImageQueryRefusal::Deadline)?)
@@ -501,6 +527,18 @@ pub(super) fn read_iterator(
     }
 }
 
+/// The session audit's raised verdict, forwarded exactly: a
+/// readable audit keeps its raised flag; any audit error refuses
+/// Coverage.
+fn audit_raised_value<E>(audit: Result<bool, E>) -> Result<bool, ImageQueryRefusal> {
+    audit.map_err(|_| ImageQueryRefusal::Coverage)
+}
+
+/// The retained image-query owner's domain, forwarded exactly.
+fn image_query_domain(owner: Option<&ImageQueryOwner>) -> Option<NativeDomainId> {
+    owner.map(ImageQueryOwner::domain)
+}
+
 impl super::Session {
     /// Read actual retained geometry without cloning WatchedFile or running
     /// a query. The target-copy allowance comes from the same attested pins.
@@ -518,7 +556,7 @@ impl super::Session {
     }
 
     pub(crate) fn native_domain(&self) -> Option<NativeDomainId> {
-        self.image_query.as_ref().map(ImageQueryOwner::domain)
+        image_query_domain(self.image_query.as_ref())
     }
 
     /// Called after collection and before routing each later cached-proof batch.
@@ -535,9 +573,7 @@ impl super::Session {
         if !self.policy.wants_instance_hooks() {
             return Err(ImageQueryRefusal::Policy);
         }
-        self.instance
-            .audit(&self.ebpf, &self.image_coverage)
-            .map_err(|_| ImageQueryRefusal::Coverage)
+        audit_raised_value(self.instance.audit(&self.ebpf, &self.image_coverage))
     }
 
     /// One step of the cadence's stepped, read-only continuity health
@@ -1039,6 +1075,24 @@ fn finish_completed_query(
     parse_batch(domain, generation, requested, bytes)
 }
 
+/// The terminal completion lookup behind `ImageQueryOwner::query`:
+/// the recorded control block is forwarded exactly into
+/// `finish_completed_query`; an unreadable block refuses Stream.
+fn finish_recorded_query<E>(
+    lookup: Result<QueryControl, E>,
+    control: &QueryControl,
+    pins_len: usize,
+    domain: NativeDomainId,
+    generation: u64,
+    requested: &[u64],
+    bytes: &[u8],
+) -> Result<ImageQueryBatch, ImageQueryRefusal> {
+    let done = lookup.map_err(|_| ImageQueryRefusal::Stream)?;
+    finish_completed_query(
+        done, control, pins_len, domain, generation, requested, bytes,
+    )
+}
+
 pub(super) struct CoverageControl {
     address: std::ptr::NonNull<std::sync::atomic::AtomicU64>,
 }
@@ -1396,6 +1450,7 @@ pub(crate) enum ImageQueryRefusal {
 }
 
 /// Private map results; equality is meaningful only in the owning domain.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ImageQueryBatch {
     domain: NativeDomainId,
     images: BTreeMap<u64, ImageIdentity>,
@@ -2719,6 +2774,16 @@ mod wiring_tests {
             "ImageQueryOwner::run",
             "read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf), )",
         );
+        // The installed control reaches the read-error attribution
+        // through one contiguous segment: no rebinding of `control`
+        // between installing it and reading through it survives.
+        pinned(
+            "src/attach/image_query.rs",
+            "ImageQueryOwner::run",
+            &[
+                "ctl.set(0, control, 0) .map_err(|_| ImageQueryRefusal::Stream)?; check_deadline(deadline)?; let fd = ebpf .program(\"p11_image_query\") .ok_or(ImageQueryRefusal::Stream)? .fd() .map_err(|_| ImageQueryRefusal::Stream)?; let link = task_link(fd.as_fd(), pidfd)?; check_deadline(deadline)?; let iterator = super::identity_iter::iter_create(link.as_fd()) .map_err(|_| ImageQueryRefusal::Stream)?; read_error_outcome( read_iterator(iterator.as_fd(), deadline, max_bytes), control, || recorded_control(ebpf), )",
+            ],
+        );
         // The reader forwards the IMAGE_QUERY_CTL lookup value.
         pinned_exact(
             "src/attach/image_query.rs",
@@ -2736,13 +2801,38 @@ mod wiring_tests {
         pinned_tail(
             "src/attach/image_query.rs",
             "ImageQueryOwner::query",
-            "finish_completed_query( done, &control, pins.len(), self.domain, generation, &requested, &bytes, )",
+            "finish_recorded_query( ctl.get(&0, 0), &control, pins.len(), self.domain, generation, &requested, &bytes, )",
+        );
+        // The recorded completion reaches the terminal finish
+        // through one contiguous segment: no rebinding of the
+        // lookup, `control` or `generation` between reading the
+        // block and finishing through it survives.
+        pinned(
+            "src/attach/image_query.rs",
+            "ImageQueryOwner::query",
+            &[
+                "let ctl: Array<_, QueryControl> = Array::try_from( ebpf.map(\"IMAGE_QUERY_CTL\") .ok_or(ImageQueryRefusal::Stream)?, ) .map_err(|_| ImageQueryRefusal::Stream)?; finish_recorded_query( ctl.get(&0, 0), &control, pins.len(), self.domain, generation, &requested, &bytes, )",
+            ],
+        );
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "fn finish_recorded_query",
+            "let done = lookup.map_err(|_| ImageQueryRefusal::Stream)?; finish_completed_query(done, control, pins_len, domain, generation, requested, bytes)",
+        );
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "fn new_query_control",
+            "new_query_control_at( generation, deadline, pins_len, comparable_clock_origins(), super::monotonic_ns(), Instant::now(), )",
         );
         for absent in [
             "monotonic_ns",
             "conservative_deadline(window",
             "completed_query_refusal(",
             "parse_batch(",
+            "finish_completed_query(",
+            "let done",
+            "QueryControl {",
+            "QueryControl::default",
             "let _ =",
         ] {
             pinned_absent(
@@ -2770,6 +2860,33 @@ mod wiring_tests {
             "src/attach/image_query.rs",
             "Session::audit_image_continuity",
             "self.audit_image_continuity_raised().map(|_| ())",
+        );
+        // The raised source layer forwards through the tested
+        // audit value and domain forwarders, nothing else.
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "Session::audit_image_continuity_raised",
+            "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); } audit_raised_value(self.instance.audit(&self.ebpf, &self.image_coverage))",
+        );
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "Session::native_domain",
+            "image_query_domain(self.image_query.as_ref())",
+        );
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "Session::query_domain",
+            "self.native_domain()",
+        );
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "fn audit_raised_value",
+            "audit.map_err(|_| ImageQueryRefusal::Coverage)",
+        );
+        pinned_exact(
+            "src/attach/image_query.rs",
+            "fn image_query_domain",
+            "owner.map(ImageQueryOwner::domain)",
         );
         // The trait forwarding keeps the raised query's flag.
         pinned_exact(
@@ -2815,6 +2932,16 @@ mod wiring_tests {
             &[
                 "let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window)",
                 "image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised)",
+            ],
+        );
+        // Binding through use is one contiguous segment: no
+        // rebinding of `after_raised`/`after_image` between the
+        // extraction and the stale predicate survives.
+        pinned(
+            "src/attach/snapshot.rs",
+            "Session::semantic_receipt_state",
+            &[
+                "let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); }",
             ],
         );
         for absent in ["after_raised = false", "(batch, _)", ".map(|"] {

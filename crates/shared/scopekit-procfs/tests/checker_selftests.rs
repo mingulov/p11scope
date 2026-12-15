@@ -218,8 +218,7 @@ fn nested_singleton_goes_red() {
 }
 
 fn hygiene_scratch(test: &str, plant: &str) -> (bool, String) {
-    let dir =
-        std::env::temp_dir().join(format!("p11-hygiene-{}-{test}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("p11-hygiene-{}-{test}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let lane = dir.join("crates/shared/scopekit-procfs");
     std::fs::create_dir_all(&lane).expect("scratch lane dir");
@@ -239,8 +238,7 @@ fn hygiene_scratch(test: &str, plant: &str) -> (bool, String) {
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "base"]);
     let base = git(&["rev-parse", "HEAD"]);
-    std::fs::write(&callers, format!("# scratch\n\nBase: `{base}`.\n"))
-        .expect("pin callers base");
+    std::fs::write(&callers, format!("# scratch\n\nBase: `{base}`.\n")).expect("pin callers base");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "inventory"]);
     match plant {

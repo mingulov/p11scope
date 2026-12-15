@@ -1,9 +1,11 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! std HashMap requests on pinned Rust x86-64 Linux.
+//! std HashMap requests on pinned Rust Linux.
 //! A requested entry is not one allocated bucket: the table keeps a load-factor
-//! reserve, a control byte per bucket and one 16-byte control group. Round the
-//! value area to max(value alignment, group alignment) before its control area.
+//! reserve, a control byte per bucket and one control group (16 bytes under
+//! SSE2 on x86, 8 bytes for the aarch64 NEON/generic group; see
+//! `HASHMAP_CONTROL_GROUP_WIDTH`). Round the value area to
+//! max(value alignment, group alignment) before its control area.
 //! Actual allocator tests below and the real admission-type tests guard this
 //! implementation-specific envelope; this is not a portable HashMap promise.
 
@@ -27,10 +29,11 @@ pub(super) fn map_request<K, V>(entries: usize) -> Option<usize> {
             .checked_div(7)?
             .checked_next_power_of_two()?
     };
-    let alignment = std::mem::align_of::<(K, V)>().max(16);
+    let width = crate::semantics_edge::resources::HASHMAP_CONTROL_GROUP_WIDTH;
+    let alignment = std::mem::align_of::<(K, V)>().max(width);
     let values = size.checked_mul(buckets)?;
     let controls = values.checked_add(alignment - 1)? & !(alignment - 1);
-    controls.checked_add(buckets)?.checked_add(16)
+    controls.checked_add(buckets)?.checked_add(width)
 }
 
 #[cfg(test)]

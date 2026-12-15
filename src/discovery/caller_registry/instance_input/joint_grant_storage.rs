@@ -88,12 +88,14 @@ impl JointReceiptReservation<'_> {
 }
 
 /// Requested allocation of the private grant table on the pinned Rust1.99.1
-/// x86-64 implementation. Std selects hashbrown0.17.1; its raw.rs keeps a
+/// Linux implementation. Std selects hashbrown0.17.1; its raw.rs keeps a
 /// four-bucket minimum for this actual JointGrantEntry (>3 bytes), a 7/8 load
-/// bound above eight buckets and the SSE2 16-byte control group. Its larger
-/// initial buckets for tiny payloads do not apply to this receipt/lease entry.
-/// The actual std HashMap probe below checks these requests. This is not a
-/// portable std collection contract; the resource module pins the host/ABI.
+/// bound above eight buckets and one control group whose width follows the
+/// target (SSE2 16 bytes on x86, NEON/generic 8 bytes on aarch64; see
+/// `HASHMAP_CONTROL_GROUP_WIDTH`). Its larger initial buckets for tiny
+/// payloads do not apply to this receipt/lease entry. The actual std
+/// HashMap probe below checks these requests. This is not a portable std
+/// collection contract; the resource module pins the host/ABI.
 ///
 /// Keep this allocation geometry until that table allocation is dropped:
 /// HashMap::capacity() can fall after removals without freeing any buckets.
@@ -122,12 +124,13 @@ impl JointGrantTableAllocation {
             (entries.checked_mul(8)? / 7).checked_next_power_of_two()?
         };
         type Entry = JointGrantEntry;
-        let control_align = std::mem::align_of::<Entry>().max(16);
+        let width = crate::semantics_edge::resources::HASHMAP_CONTROL_GROUP_WIDTH;
+        let control_align = std::mem::align_of::<Entry>().max(width);
         let control_offset = std::mem::size_of::<Entry>()
             .checked_mul(buckets)?
             .checked_add(control_align - 1)?
             & !(control_align - 1);
-        let requested_bytes = control_offset.checked_add(buckets)?.checked_add(16)?;
+        let requested_bytes = control_offset.checked_add(buckets)?.checked_add(width)?;
         if requested_bytes > (isize::MAX as usize).checked_sub(control_align - 1)? {
             return None;
         }

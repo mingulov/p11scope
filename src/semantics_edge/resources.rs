@@ -138,6 +138,27 @@ pub(crate) const CATEGORY_CHARGE: usize = 512;
 pub(crate) const FUNCTION_CHARGE: usize = 512;
 pub(crate) const RETURN_CHARGE: usize = 256;
 pub(crate) const OWNED_ALLOCATION_PADDING: usize = 32;
+/// Control-group width of the pinned std hashbrown (0.17) on this target:
+/// the SSE2 group scans 16 bytes on x86/x86_64, the aarch64 NEON group is
+/// `uint8x8_t` (8 bytes), and the generic group is one machine word. The
+/// allocation models below charge `buckets + WIDTH` control bytes and align
+/// the control area to at least `WIDTH`, so the width must mirror std's
+/// selection for the supported targets instead of assuming SSE2 everywhere.
+pub(crate) const HASHMAP_CONTROL_GROUP_WIDTH: usize = if cfg!(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_feature = "sse2"
+)) {
+    16
+} else if cfg!(any(
+    target_pointer_width = "64",
+    target_arch = "aarch64",
+    target_arch = "x86_64",
+    target_arch = "wasm32"
+)) {
+    8
+} else {
+    4
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SemanticResourceSnapshot {

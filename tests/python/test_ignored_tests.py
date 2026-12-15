@@ -2110,8 +2110,8 @@ class IgnoredTestsTests(unittest.TestCase):
                          result.stdout + result.stderr)
         # The fake lists both load-gate alternatives (a real binary has
         # The fake models a default build: exactly one load-gate
-        # alternative, so the default section shows 301 + 1.
-        self.assertIn("default (302)", result.stdout)
+        # alternative, so the default section shows 303 + 1.
+        self.assertIn("default (304)", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
         self.assertIn("overlay (14, --include-overlay only)", result.stdout)
         self.assertIn("expected-failures (3, --include-expected-failures "
@@ -2119,7 +2119,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        self.assertIn("verify: curation matches the binary (377 tests)",
+        self.assertIn("verify: curation matches the binary (379 tests)",
                       result.stdout)
 
     def test_real_tree_skip_entries_carry_until(self):
@@ -2441,7 +2441,7 @@ class IgnoredTestsTests(unittest.TestCase):
         result = run_checker(ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for pin in (
-            "DEFAULT_TESTS=301",
+            "DEFAULT_TESTS=303",
             "ALTERNATIVE_TESTS=2",
             "LONG_TESTS=18",
             "BTRFS_TESTS=18",
@@ -2875,10 +2875,10 @@ class Full512CurationTests(unittest.TestCase):
             result = run_runner("--list", "--full-512", str(binary))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        # DEFAULT 300 minus the 17 wide members, plus the one load-gate
+        # DEFAULT 303 minus the 17 wide members, plus the one load-gate
         # alternative a real binary carries; LONG 18 minus the 4 wide
         # members.
-        self.assertIn("default (285)", result.stdout)
+        self.assertIn("default (287)", result.stdout)
         self.assertIn("long (14, --include-long only)", result.stdout)
         for name in WIDE_ONLY_EXPECTED:
             self.assertNotIn(name, result.stdout)

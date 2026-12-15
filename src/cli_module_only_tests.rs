@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/cli.rs
 //!
-//! `--module-only` argument rules: accepted on profile/trace only,
+//! `--module-only` argument rules: accepted on profile/trace/run,
 //! refused beside the exclusive selectors, and refused on run,
 //! inventory, inspect and doctor with a named message.
 
@@ -203,7 +203,7 @@ fn module_only_refused_on_inventory() {
     let message = usage_message(&["inventory", "--system", "--module-only", "/opt/p.so"]);
     assert_eq!(
         message,
-        "--module-only is not supported on inventory (it is a profile/trace option)"
+        "--module-only is not supported on inventory (it is a profile/trace/run option)"
     );
 }
 
@@ -212,7 +212,7 @@ fn module_only_refused_on_inspect() {
     let message = usage_message(&["inspect", "--pid", "42", "--module-only", "/opt/p.so"]);
     assert_eq!(
         message,
-        "--module-only is not supported on inspect (inspect is a scanner; it is a profile/trace option)"
+        "--module-only is not supported on inspect (inspect is a scanner; it is a profile/trace/run option)"
     );
 }
 
@@ -221,7 +221,7 @@ fn module_only_refused_on_doctor() {
     let message = usage_message(&["doctor", "--module-only", "/opt/p.so"]);
     assert_eq!(
         message,
-        "--module-only is a profile/trace option; doctor takes no capture options"
+        "--module-only is a profile/trace/run option; doctor takes no capture options"
     );
 }
 

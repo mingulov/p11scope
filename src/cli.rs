@@ -153,7 +153,7 @@ pub struct CaptureArgs {
     /// Never a scan filter (that is `--module`) and never function claims
     /// (that is `--manifest`).
     pub prearm_modules: Vec<PathBuf>,
-    /// `--module-only` inputs (profile/trace only): provider files to
+    /// `--module-only` inputs (profile/trace/run): provider files to
     /// pin and observe with no automatic process scanning. Repeatable;
     /// empty ⇒ ordinary discovery scanning. Exclusive with `--module`,
     /// `--prearm-module`, `--manifest`, `--max-scan-pids` and
@@ -706,7 +706,7 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M, 4M with --mode metrics, which writes no per-call records; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
---module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace only.
+--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
 --forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
@@ -756,7 +756,7 @@ notes: discovery scans the target's mapped memory - no manifest and no helper ar
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
 --manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
 --prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
---module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace only.
+--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
 --forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
 scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
 Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
@@ -1161,7 +1161,7 @@ fn unknown_arg(arg: &str) -> CliError {
              paused",
         ),
         "--module-only" => {
-            usage_err("--module-only is a profile/trace option; doctor takes no capture options")
+            usage_err("--module-only is a profile/trace/run option; doctor takes no capture options")
         }
         // Same for the run-as account: no other subcommand starts a child.
         "--user" => usage_err(
@@ -1531,7 +1531,7 @@ fn parse_inspect(mut args: impl Iterator<Item = OsString>) -> Result<InspectArgs
             "--module" => modules.push(require_path(&mut args, "--module")?),
             "--module-only" => {
                 return Err(usage_err(
-                    "--module-only is not supported on inspect (inspect is a scanner; it is a profile/trace option)",
+                    "--module-only is not supported on inspect (inspect is a scanner; it is a profile/trace/run option)",
                 ));
             }
             "--exclude-module" => {
@@ -1901,7 +1901,7 @@ fn parse_inventory(mut args: impl Iterator<Item = OsString>) -> Result<Inventory
             "--manifest" => manifests.push(require_path(&mut args, "--manifest")?),
             "--module-only" => {
                 return Err(usage_err(
-                    "--module-only is not supported on inventory (it is a profile/trace option)",
+                    "--module-only is not supported on inventory (it is a profile/trace/run option)",
                 ));
             }
             "--prearm-module" => prearm_modules.push(require_path(&mut args, "--prearm-module")?),

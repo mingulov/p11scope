@@ -871,15 +871,27 @@ namespace), functions resolved through a runtime-built table or getter
 rather than the file's proved exports, and every unlisted provider
 stay outside the capture and read as unknown, never as zero calls.
 Per-module records keep the literal `uncorroborated` label (no scan
-ran); pure-prearm modules do not count toward
-`discovery_uncorroborated`, but a listed module whose pre-attach
-coverage is unproven — no ordering-evidence proof and no clean
-never-mapped watch — files a named `modules_skipped` gap and the
-capture reads `PARTIAL`.
+ran). A listed module counts toward `discovery_uncorroborated`
+exactly when its pre-attach coverage is unproven — no R2-D1-6
+witness-ordering proof (`profile`/`trace`) and no pause-gate proof
+(`run`) — and then also files a named `modules_skipped` gap, so the
+capture reads `PARTIAL` with both causes named. A never-mapped watch
+alone never proves coverage in this mode: no scan ran to establish
+it, and a witness that found the file already mapped leaves the same
+missing window. Proven modules' scan-dependent loader timing
+(loader hits and initial-set capture/timing) does not gate the
+verdict either. Everything else stays honest: `semantic_unverified_slots`
+counts every unverified slot and `interface_selection` gates on
+unresolved exports, so a typical module-only capture reads `PARTIAL`
+naming those causes; loader state-read failures and unavailable
+loader strategies gate the same way when they occur. Under
+`run --pause never` no pause proof can form, so a used listed module
+reads `PARTIAL` through the named gap even though its probes
+attached before release.
 
 `--module-only` is refused beside `--module`, `--prearm-module`,
 `--manifest`, `--max-scan-pids` and `--track-short-lived`, and on
-`inventory` and `inspect`. It combines
+`inventory`, `inspect` and `doctor`. It combines
 with `--exclude-module` (a listed file matched by an exclusion is
 refused) and `--forwarding-module`.
 

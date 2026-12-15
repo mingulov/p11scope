@@ -871,11 +871,20 @@ another mount or inode, a function resolved through a runtime table or
 getter rather than the file's proved exports, and every unlisted
 provider are outside the capture and stay unknown, not zero. Listed
 modules keep the literal `uncorroborated` corroboration label (no scan
-ran), but pure-prearm modules do not count toward
-`discovery_uncorroborated` in this mode. A listed module without an
-R2-D1-6 ordering-evidence proof or a clean never-mapped watch instead
-files one named `modules_skipped` gap at capture end, so unproven
-pre-attach coverage still reads `PARTIAL`.
+ran). The `discovery_uncorroborated` count carries a listed module
+exactly when it has no real attach proof — an R2-D1-6 witness
+ordering proof (`profile`/`trace`) or a pause-gate proof (`run`),
+each published as the explicitly empty `unobserved_windows` list —
+and such a module also files one named `modules_skipped` gap at
+capture end, so unproven pre-attach coverage reads `PARTIAL` under
+both causes. A missing window is not a proof in this mode. When
+every module is a proven pure-prearm module, the scan-dependent
+loader parts (hits, initial-set timing and capture) do not gate the
+`loader_discovery` cause; `state_read_failures`, unavailable loader
+strategies and `dlopen_return` always gate it. There is no carve for
+`semantic_unverified_slots` (published as the plan's honest count,
+with attribution withheld while nonzero) or for `interface_selection`
+(unresolved exports gate in every mode).
 
 ## Copy-up layer marker on `evidence.discovery[]`
 

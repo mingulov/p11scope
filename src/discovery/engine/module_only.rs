@@ -583,7 +583,11 @@ mod tests {
             };
             engine
                 .dispatch_discovery_record(
-                    queued(tap_record(kind, 500_000 + offset, 1_000 + u64::from(offset))),
+                    queued(tap_record(
+                        kind,
+                        500_000 + offset,
+                        1_000 + u64::from(offset),
+                    )),
                     &mut session,
                     &mut additions,
                     &mut pending,

@@ -82,6 +82,9 @@ LIST_PATHS = frozenset({
     "scripts/dev/regenerate-reader-inventory.py",
     "tests/workspace_contracts/checks_size.rs",
     "tests/workspace_contracts/twins_scope.rs",
+    "crates/shared/scopekit-heldfile/tests/scan_safe_open.py",
+    "crates/shared/scopekit-identity/scripts/check-callers.py",
+    "crates/shared/scopekit-procfs/scripts/mutation-sweep.py",
 })
 PROSE_PATHS = frozenset({
     "scripts/measure-verifier-headroom.py",
@@ -90,6 +93,7 @@ PROSE_PATHS = frozenset({
     "architecture/reports/tail-list.md",
     "architecture/reports/unused-dependencies-machete.md",
     "crates/shared/scopekit-hostenv/CALLERS.md",
+    "crates/shared/scopekit-procfs/CALLERS.md",
     "scripts/dev/split-targets.txt",
 })
 SCRIPT_PATHS = frozenset({

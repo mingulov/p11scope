@@ -126,7 +126,7 @@ each PROSE or comment line is reworded.
 | site | symbol | kind | disposition | notes |
 |------|--------|------|-------------|-------|
 | `src/attach.rs:19` | `<top>` | `use` | SERVED | imports BPF_PROG_LOAD, BPF_PROG_TYPE_KPROBE, GroupHalt, attach_group, bisect_attach; rename the crate path |
-| `src/attach/counter_banks/budgets.rs:696` | `counter_multi_requirements` | `path` | SERVED | RefusedSite in a turbofish; rename |
+| `src/attach/counter_banks/budgets.rs:730` | `counter_multi_requirements` | `path` | SERVED | RefusedSite in a turbofish; rename |
 | `src/attach/image_bank_proof.rs:1721` | `attach_direct_entry` | `path` | SERVED | calls attach_group; rename |
 | `src/attach/image_bank_proof.rs:1742` | `attach_direct_entry` | `path` | SERVED | calls attach_group; rename |
 | `src/attach/image_bank_proof.rs:1786` | `attach_entry` | `comment` | PROSE | doc names the old crate; reword |
@@ -134,18 +134,18 @@ each PROSE or comment line is reworded.
 | `src/attach/image_bank_proof.rs:1810` | `attach_entry` | `path` | SERVED | calls attach_group; rename |
 | `src/attach/image_bank_proof.rs:1831` | `attach_entry` | `path` | SERVED | calls attach_group; rename |
 | `src/attach/image_bank_proof.rs:1894` | `attach_ref` | `path` | SERVED | calls attach_group; rename |
-| `src/attach/inventory/activation.rs:309` | `InventoryLinkIo::attach_entry_group` | `path` | SERVED | default trait method returns BisectHalt; rename |
-| `src/attach/inventory/activation.rs:310` | `InventoryLinkIo::attach_entry_group` | `path` | SERVED | builds BisectHalt; rename |
-| `src/attach/inventory/activation.rs:311` | `InventoryLinkIo::attach_entry_group` | `path` | SERVED | builds GroupHalt::Unsupported; rename |
-| `src/attach/inventory/activation.rs:323` | `InventoryLinkIo::attach_return_group` | `path` | SERVED | default trait method returns BisectHalt; rename |
-| `src/attach/inventory/activation.rs:324` | `InventoryLinkIo::attach_return_group` | `path` | SERVED | builds BisectHalt; rename |
-| `src/attach/inventory/activation.rs:325` | `InventoryLinkIo::attach_return_group` | `path` | SERVED | builds GroupHalt::Unsupported; rename |
-| `src/attach/inventory/activation.rs:1324` | `AyaInventoryLinkIo::attach_entry_group` | `path` | SERVED | override returns BisectHalt; rename |
-| `src/attach/inventory/activation.rs:1364` | `AyaInventoryLinkIo::attach_entry_group` | `path` | SERVED | calls bisect_attach_counted; rename |
-| `src/attach/inventory/activation.rs:1367` | `AyaInventoryLinkIo::attach_entry_group` | `path` | SERVED | calls attach_group; rename |
-| `src/attach/inventory/activation.rs:1386` | `AyaInventoryLinkIo::attach_return_group` | `path` | SERVED | override returns BisectHalt; rename |
-| `src/attach/inventory/activation.rs:1420` | `AyaInventoryLinkIo::attach_return_group` | `path` | SERVED | calls bisect_attach_counted; rename |
-| `src/attach/inventory/activation.rs:1423` | `AyaInventoryLinkIo::attach_return_group` | `path` | SERVED | calls attach_group; rename |
+| `src/attach/inventory/activation.rs:314` | `InventoryLinkIo::attach_entry_group` | `path` | SERVED | default trait method returns BisectHalt; rename |
+| `src/attach/inventory/activation.rs:315` | `InventoryLinkIo::attach_entry_group` | `path` | SERVED | builds BisectHalt; rename |
+| `src/attach/inventory/activation.rs:316` | `InventoryLinkIo::attach_entry_group` | `path` | SERVED | builds GroupHalt::Unsupported; rename |
+| `src/attach/inventory/activation.rs:328` | `InventoryLinkIo::attach_return_group` | `path` | SERVED | default trait method returns BisectHalt; rename |
+| `src/attach/inventory/activation.rs:329` | `InventoryLinkIo::attach_return_group` | `path` | SERVED | builds BisectHalt; rename |
+| `src/attach/inventory/activation.rs:330` | `InventoryLinkIo::attach_return_group` | `path` | SERVED | builds GroupHalt::Unsupported; rename |
+| `src/attach/inventory/activation.rs:1263` | `AyaInventoryLinkIo::attach_entry_group` | `path` | SERVED | override returns BisectHalt; rename |
+| `src/attach/inventory/activation.rs:1303` | `AyaInventoryLinkIo::attach_entry_group` | `path` | SERVED | calls bisect_attach_counted; rename |
+| `src/attach/inventory/activation.rs:1306` | `AyaInventoryLinkIo::attach_entry_group` | `path` | SERVED | calls attach_group; rename |
+| `src/attach/inventory/activation.rs:1325` | `AyaInventoryLinkIo::attach_return_group` | `path` | SERVED | override returns BisectHalt; rename |
+| `src/attach/inventory/activation.rs:1359` | `AyaInventoryLinkIo::attach_return_group` | `path` | SERVED | calls bisect_attach_counted; rename |
+| `src/attach/inventory/activation.rs:1362` | `AyaInventoryLinkIo::attach_return_group` | `path` | SERVED | calls attach_group; rename |
 | `src/attach/inventory/capture.rs:2356` | `retry_info_returns` | `path` | SERVED | matches BisectHalt; rename |
 | `src/attach/inventory/capture.rs:2357` | `retry_info_returns` | `path` | SERVED | matches GroupHalt::Exhausted; rename |
 | `src/attach/inventory/capture.rs:2375` | `retry_info_returns` | `path` | SERVED | matches BisectHalt; rename |
@@ -194,11 +194,11 @@ each PROSE or comment line is reworded.
 | `scripts/release-notices.py:243` | `make_config` | `list` | LIST | project package set; swap the package name |
 | `architecture/crates.toml:41` | `<top>` | `list` | LIST | crate registry name row; swap the package name |
 | `architecture/crates.toml:42` | `<top>` | `list` | LIST | crate registry path row; swap the manifest path |
-| `architecture/crates.toml:60` | `<top>` | `list` | LIST | dependency edge row; repoint to the new crate name |
+| `architecture/crates.toml:96` | `<top>` | `list` | LIST | dependency edge row; repoint to the new crate name |
 | `architecture/size-exceptions.d/b0-bpf-multi-lib.toml:10` | `<top>` | `list` | LIST | size-exception path row; moved with the lib at the swap |
 | `architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml:11` | `<top>` | `list` | LIST | own size-exception reason names the old file; reword at the swap |
 | `architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml:12` | `<top>` | `list` | LIST | own size-exception fix names the old file; reword at the swap |
-| `scripts/dev/enumerate-test-paths.py:26` | `<top>` | `list` | LIST | scope tuple entry; swap the directory |
+| `scripts/dev/enumerate-test-paths.py:31` | `<top>` | `list` | LIST | scope tuple entry; swap the directory |
 | `scripts/dev/regenerate-reader-inventory.py:64` | `<top>` | `list` | LIST | exceptions set entry; swap the file path |
 | `tests/workspace_contracts/checks_size.rs:17` | `SCOPE_DIRS` | `list` | LIST | scope dirs entry; swap the directory |
 | `tests/workspace_contracts/twins_scope.rs:71` | `twin_scope_bpf_multi_covered` | `list` | LIST | twin-scope test name; rename with the swapped path |
@@ -220,9 +220,30 @@ each PROSE or comment line is reworded.
 | `architecture/reports/tail-list.md:12` | `<top>` | `prose` | PROSE | report prose names the old file; reword |
 | `architecture/reports/tail-list.md:65` | `<top>` | `prose` | PROSE | report table names the old file; reword |
 | `architecture/reports/unused-dependencies-machete.md:23` | `<top>` | `prose` | PROSE | report prose names the old package; reword |
-| `crates/shared/scopekit-hostenv/CALLERS.md:63` | `<top>` | `prose` | PROSE | sibling inventory names the old crate as a served site; reword |
-| `crates/shared/scopekit-hostenv/CALLERS.md:202` | `<top>` | `prose` | PROSE | sibling inventory cites old-file lines; reword |
-| `src/attach/inventory/callers.rs:449` | `bpf_map_batch_syscall` | `comment` | PROSE | doc cites the crates/bpf-multi style; reword |
+| `src/attach/inventory/callers.rs:452` | `bpf_map_batch_syscall` | `comment` | PROSE | doc cites the crates/bpf-multi style; reword |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:630` | `<top>` | `list` | LIST | heldfile seed-roots pin names the old crate dir; swap the directory |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:661` | `<top>` | `list` | LIST | heldfile production-roots pin names the old lib path; swap the path |
+| `crates/shared/scopekit-hostenv/CALLERS.md:80` | `<top>` | `prose` | PROSE | sibling serving-shape prose names (sink, bpf-multi); reword |
+| `crates/shared/scopekit-hostenv/CALLERS.md:93` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-hostenv/CALLERS.md:94` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-hostenv/CALLERS.md:95` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-hostenv/CALLERS.md:96` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-hostenv/CALLERS.md:97` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-hostenv/CALLERS.md:98` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-identity/scripts/check-callers.py:178` | `<top>` | `list` | LIST | identity checker pin table names the old lib path; swap the path |
+| `crates/shared/scopekit-procfs/CALLERS.md:693` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:694` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:695` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:696` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:697` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:698` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:699` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:700` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:701` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:702` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:703` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/scripts/mutation-sweep.py:757` | `<top>` | `list` | LIST | sweep fixture names the old lib line; swap the path |
+| `crates/shared/scopekit-procfs/scripts/mutation-sweep.py:882` | `<top>` | `list` | LIST | sweep fixture names the old lib; swap the path |
 
 ## 3. Switch-over notes
 

@@ -473,7 +473,7 @@ fn native_rv_exhaustion_keeps_counting(mode: CounterMode) {
 fn counter_bank_session_rv_exhaustion_keeps_counting_lp64() {
     if env!("P11SCOPE_COUNTER_OBJECTS_ENABLED") != "1" {
         crate::attach::counter_banks::assert_counter_build_omitted_twin(
-            "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
+            "metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
         );
         return;
     }
@@ -485,7 +485,7 @@ fn counter_bank_session_rv_exhaustion_keeps_counting_lp64() {
 fn counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64() {
     if env!("P11SCOPE_COUNTER_OBJECTS_ENABLED") != "1" {
         crate::attach::counter_banks::assert_counter_build_omitted_twin(
-            "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
+            "metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
         );
         return;
     }

@@ -326,13 +326,31 @@ def crate_roots(root):
     return roots, problems
 
 
-def child_candidates(path, name):
-    """Where `mod name;` inside `path` may live (Rust file lookup rules)."""
+def child_candidates(path, name, inline=()):
+    """Where `mod name;` inside `path` may live (Rust file lookup rules).
+
+    Inline modules in the enclosing file (`mod tests { mod child; }`)
+    add directory segments after the file stem, mirroring rustc's
+    `#[path]`/file lookup for inline modules.
+    """
     if path.stem in ("mod", "lib", "main"):
         base = path.parent
     else:
         base = path.parent / path.stem
-    return [base / f"{name}.rs", base / name / "mod.rs"]
+    nested = base.joinpath(*inline) if inline else base
+    candidates = [
+        nested / f"{name}.rs",
+        nested / name / "mod.rs",
+        base / f"{name}.rs",
+        base / name / "mod.rs",
+        path.parent / f"{name}.rs",
+    ]
+    seen, unique = set(), []
+    for cand in candidates:
+        if cand not in seen:
+            seen.add(cand)
+            unique.append(cand)
+    return unique
 
 
 def build_filemap(root):
@@ -364,12 +382,22 @@ def build_filemap(root):
             name, term = match.group(2), match.group(3)
             if term != ";":
                 continue
+            inline = inline_mods_at(stripped, match.start())
             if path_match:
-                visit(path.parent / path_match.group(1), prefix + [name])
+                stem_dir = (
+                    [] if path.stem in ("mod", "lib", "main") else [path.stem]
+                )
+                nested = path.parent.joinpath(*(stem_dir + inline))
+                nested_target = nested / path_match.group(1)
+                legacy_target = path.parent / path_match.group(1)
+                target = nested_target if nested_target.is_file() else legacy_target
+                visit(target, prefix + inline + [name])
             else:
-                found = [c for c in child_candidates(path, name) if c.is_file()]
+                found = [
+                    c for c in child_candidates(path, name, inline) if c.is_file()
+                ]
                 if found:
-                    visit(found[0], prefix + [name])
+                    visit(found[0], prefix + inline + [name])
 
     entries, root_problems = crate_roots(root)
     problems.extend(root_problems)

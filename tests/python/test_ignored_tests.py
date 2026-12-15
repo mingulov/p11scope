@@ -219,8 +219,8 @@ COUNTER_FIXTURE_EXPECTED = [
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_multi_lp64",
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_timestamps_growth_multi_lp64",
     "metrics::counter_reader::tests::counter_bank_session_useful_8192_latency_growth_multi_lp64",
-    "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
-    "metrics::counter_reader::tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
+    "metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_lp64",
+    "metrics::counter_reader::tests::loss_tests::counter_bank_session_rv_exhaustion_keeps_counting_timestamps_lp64",
     "metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64",
     "metrics::counter_reader::tests::counter_engine_growth_over_ceiling_refuses_atomically_lp64",
     "metrics::counter_reader::tests::counter_engine_growth_cgroup_counts_multi_lp64",
@@ -247,7 +247,7 @@ COUNTER_FIXTURE_EXPECTED = [
 COUNTER_READER_NOFIXTURE_EXPECTED = [
     "metrics::counter_reader::tests::counter_reader_native_maps_match_all_modes",
     "metrics::counter_reader::tests::counter_reader_requires_exact_maps_and_health",
-    "metrics::counter_reader::tests::counter_native_health_loss_matrix_keeps_rows_through_acquire",
+    "metrics::counter_reader::tests::loss_tests::counter_native_health_loss_matrix_keeps_rows_through_acquire",
     "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64",
 ]
 
@@ -3269,6 +3269,29 @@ class ScanErrorTests(unittest.TestCase):
             self.assertIsNone(error)
             self.assertEqual([name for name, _ in expansions], ["thing"])
 
+    def test_inline_nested_path_child_scans_with_full_module_path(self):
+        # A #[path] child declared inside an inline `mod tests { }` in a
+        # stem file lives at <stem>/<inline>/<path> and its test path
+        # carries every segment. Dropping the inline segment (the old
+        # scanner) made registered cells scan under a shorter path, so
+        # inventory and binary selection silently missed them.
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            (temp / "src/foo/tests").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[cfg(test)]\nmod tests {\n"
+                "    #[path = \"child_tests.rs\"]\n"
+                "    mod child;\n}\n",
+                encoding="utf-8")
+            (temp / "src/foo/tests/child_tests.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn nested_cell() {}\n",
+                encoding="utf-8")
+            found, errors = CHECKER_MOD["scan_sources"](temp)
+            self.assertEqual(errors, [])
+            paths = {site[1] for sites in found.values() for site in sites}
+            self.assertIn("foo::tests::child::nested_cell", paths)
+
     def test_undecodable_manifest_is_typed_unknown_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp, inventory = self.inventory_tree(tmp)
@@ -3312,6 +3335,9 @@ class InventoryScanSweepTests(unittest.TestCase):
                 "            failures.append(f\"FAIL {where}: {', '.join(mistyped)} must be strings\")\n"
                 "            continue",
                 "        pass"),
+            "inline-nested-path-drop": (
+                "            inline = inline_mods_at(stripped, match.start())",
+                "            inline = []"),
         }
         killed = 0
         failures = []
@@ -3415,6 +3441,25 @@ class InventoryScanSweepTests(unittest.TestCase):
             except TypeError:
                 return any("must be strings" in failure for failure in original)
             return False
+        if name == "inline-nested-path-drop":
+            (temp / "src/foo/tests").mkdir(parents=True)
+            (temp / "src/lib.rs").write_text("mod foo;\n", encoding="utf-8")
+            (temp / "src/foo.rs").write_text(
+                "#[cfg(test)]\nmod tests {\n"
+                "    #[path = \"child_tests.rs\"]\n"
+                "    mod child;\n}\n",
+                encoding="utf-8")
+            (temp / "src/foo/tests/child_tests.rs").write_text(
+                "#[test]\n#[ignore = \"synthetic\"]\nfn nested_cell() {}\n",
+                encoding="utf-8")
+            _found, original_errors = CHECKER_MOD["scan_sources"](temp)
+            original_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            _found, _mutant_errors = module["scan_sources"](temp)
+            mutant_paths = {
+                site[1] for sites in _found.values() for site in sites}
+            return ("foo::tests::child::nested_cell" in original_paths
+                    and "foo::tests::child::nested_cell" not in mutant_paths)
         raise AssertionError(f"unknown scan mutant {name}")
 
 

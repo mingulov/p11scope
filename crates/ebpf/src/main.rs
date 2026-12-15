@@ -2962,17 +2962,33 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
 }
 
 /// One AAPCS64 argument register, read at its fixed offset from the
-/// unmodified ctx pointer. The noinline boundary is load-bearing: an
-/// inlined switch of `ctx.arg::<u64>(n)` cases lets LLVM merge the
-/// per-case loads into one shared tail that dereferences a ctx copy
-/// already bumped by the case offset, which the kernel verifier
-/// rejects ("dereference of modified ctx ptr"). Each instantiation
-/// is its own subprogram with a single fixed-offset load.
-#[cfg(bpf_target_arch = "aarch64")]
-#[inline(never)]
-fn aarch64_arg_register<const N: usize>(ctx: &ProbeContext) -> u64 {
-    unsafe { (*ctx.regs).regs[N] }
+/// unmodified ctx pointer (the `regs` base). The separate noinline
+/// subprogram per register is load-bearing: an inlined switch of
+/// `ctx.arg::<u64>(n)` cases lets LLVM merge the per-case loads into
+/// one shared tail that dereferences a ctx copy already bumped by
+/// the case offset, which the kernel verifier rejects
+/// ("dereference of modified ctx ptr"). A generic const-index
+/// helper is inlined despite `#[inline(never)]`, so each register
+/// is its own exported subprogram with a single fixed-offset load,
+/// like `p11_read_ia32_arg` below.
+macro_rules! aarch64_arg_register {
+    ($name:ident, $index:expr) => {
+        #[cfg(bpf_target_arch = "aarch64")]
+        #[unsafe(no_mangle)]
+        #[inline(never)]
+        pub extern "C" fn $name(regs: *const u64) -> u64 {
+            unsafe { *regs.add($index) }
+        }
+    };
 }
+aarch64_arg_register!(p11_aarch64_arg_register0, 0);
+aarch64_arg_register!(p11_aarch64_arg_register1, 1);
+aarch64_arg_register!(p11_aarch64_arg_register2, 2);
+aarch64_arg_register!(p11_aarch64_arg_register3, 3);
+aarch64_arg_register!(p11_aarch64_arg_register4, 4);
+aarch64_arg_register!(p11_aarch64_arg_register5, 5);
+aarch64_arg_register!(p11_aarch64_arg_register6, 6);
+aarch64_arg_register!(p11_aarch64_arg_register7, 7);
 
 #[cfg(bpf_target_arch = "aarch64")]
 #[inline(always)]
@@ -2988,13 +3004,13 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
         // case calls its own fixed-offset reader (see above): never
         // `ctx.arg(n)`, whose inlined cases merge into a modified-ctx
         // dereference.
-        0 => Ok(aarch64_arg_register::<0>(ctx)),
-        1 => Ok(aarch64_arg_register::<1>(ctx)),
-        2 => Ok(aarch64_arg_register::<2>(ctx)),
-        3 => Ok(aarch64_arg_register::<3>(ctx)),
-        4 => Ok(aarch64_arg_register::<4>(ctx)),
-        5 => Ok(aarch64_arg_register::<5>(ctx)),
-        6 => Ok(aarch64_arg_register::<6>(ctx)),
+        0 => Ok(unsafe { p11_aarch64_arg_register0(ctx.regs.cast()) }),
+        1 => Ok(unsafe { p11_aarch64_arg_register1(ctx.regs.cast()) }),
+        2 => Ok(unsafe { p11_aarch64_arg_register2(ctx.regs.cast()) }),
+        3 => Ok(unsafe { p11_aarch64_arg_register3(ctx.regs.cast()) }),
+        4 => Ok(unsafe { p11_aarch64_arg_register4(ctx.regs.cast()) }),
+        5 => Ok(unsafe { p11_aarch64_arg_register5(ctx.regs.cast()) }),
+        6 => Ok(unsafe { p11_aarch64_arg_register6(ctx.regs.cast()) }),
         _ => Err(()),
     }
 }
@@ -3007,7 +3023,7 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
 #[cfg(bpf_target_arch = "aarch64")]
 #[inline(always)]
 fn arg7_register_value(ctx: &ProbeContext) -> Option<u64> {
-    Some(aarch64_arg_register::<7>(ctx))
+    Some(unsafe { p11_aarch64_arg_register7(ctx.regs.cast()) })
 }
 
 #[unsafe(no_mangle)]

@@ -24,6 +24,7 @@ ORACLE = runpy.run_path(str(ROOT / 'tests/fixtures/operator-output/oracle.py'))
 HARNESS = runpy.run_path(str(ROOT / 'scripts/qualify-operator-output.py'))
 DEMOTION = runpy.run_path(str(ROOT / 'tests/fixtures/operator-output/prepare-demotion.py'))
 WRAP = runpy.run_path(str(ROOT / 'tests/fixtures/operator-output/prepare-diagnostics-wrap.py'))
+CAPTURE_PAIR = runpy.run_path(str(ROOT / 'tests/fixtures/operator-output/capture_inventory_pair.py'))
 
 
 def _warm_symbol_tool(path=None):
@@ -338,6 +339,52 @@ class PrebuiltDemotionControls(unittest.TestCase):
             self.assertEqual(before, {path.name: path.read_bytes() for path in directory.iterdir()})
             self.assertEqual(len(before), 4, 'topology control must clean its own temporary files')
 
+    def test_synthetic_equal_stamps_accepted_and_backwards_refused(self):
+        # Equal before/after stamps are legal within one
+        # CLOCK_MONOTONIC quantum; a backwards pair still refuses.
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            workload, common = directory / 'workload', directory / 'libdemotion-common.so'
+            workload.write_bytes(b'workload'), common.write_bytes(b'common')
+            nonce, pid = '0123456789abcdef0123456789abcdef', os.getpid()
+            identity = dict(kind='identity', nonce=nonce, ready_ns=100,
+                caller=dict(pid=pid, exe_sha256=DEMOTION['sha256'](workload)),
+                target=dict(sha256=DEMOTION['sha256'](common)))
+            calls = []
+            for sequence, phase in enumerate(
+                    ['a'] * 5 + ['shared'] * 2 + ['fence'] + ['proof'] * 2, 1):
+                before = 1000 + sequence * 3
+                calls.append(dict(kind='call', sequence=sequence, phase=phase,
+                    function='C_Initialize', entered=True, completed=True,
+                    before_call_ns=before, after_return_ns=before,
+                    return_status=0 if sequence <= 6 else 7))
+            rows = [identity, *calls, dict(kind='complete', complete=True, calls=10)]
+            facts = DEMOTION['check_ledger'](rows, nonce, pid, workload, common)
+            self.assertEqual(facts['calls'], 10)
+            backwards = copy.deepcopy(rows)
+            backwards[1]['after_return_ns'] = backwards[1]['before_call_ns'] - 1
+            with self.assertRaises(ValueError):
+                DEMOTION['check_ledger'](backwards, nonce, pid, workload, common)
+
+    def test_capture_pair_window_tolerates_equal_stamps(self):
+        rows = [dict(before_call_ns=1000 + index * 10,
+                     after_return_ns=1000 + index * 10) for index in range(5)]
+        window_ok = CAPTURE_PAIR['captured_window_ok']
+        # Boundary-equal armed/first-before and last-after/stop hold.
+        self.assertTrue(window_ok(rows, 1000, 1040))
+        strictly = [dict(row, after_return_ns=row['after_return_ns'] + 1) for row in rows]
+        self.assertTrue(window_ok(strictly, 1000, 1041))
+        backwards = copy.deepcopy(rows)
+        backwards[2]['after_return_ns'] -= 1
+        self.assertFalse(window_ok(backwards, 1000, 1040))
+        early = copy.deepcopy(rows)
+        early[0]['before_call_ns'] = 999
+        self.assertFalse(window_ok(early, 1000, 1040))
+        late = copy.deepcopy(rows)
+        late[-1]['after_return_ns'] = 1041
+        self.assertFalse(window_ok(late, 1000, 1040))
+        self.assertFalse(window_ok(rows[:-1], 1000, 1040))
+
 
 class NativeWrapControls(unittest.TestCase):
     @staticmethod
@@ -431,6 +478,19 @@ class NativeWrapControls(unittest.TestCase):
                         next(row for row in value['acks'] if row['event'] == 'b-ready')['calls'] += 1
                     with self.assertRaises(ValueError):
                         validate(value)
+
+    def test_synthetic_equal_stamps_accepted(self):
+        # Every call inside one CLOCK_MONOTONIC quantum (after ==
+        # before) still validates the whole synthetic schedule.
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            original = self.owned_schedule_inputs(directory)
+            for row in original['rows']:
+                if row.get('kind') == 'call':
+                    row['after_return_ns'] = row['before_call_ns']
+            facts = WRAP['check_ledger'](**original, directory=directory,
+                                         counted=1, shared=1)
+            self.assertEqual(facts['calls'], 128)
 
     def test_three_round_probe_has_one_physical_pair_and_exact96_call_oracle(self):
         with tempfile.TemporaryDirectory() as scratch:

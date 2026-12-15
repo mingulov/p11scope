@@ -68,6 +68,18 @@ class CaptureView:
         return self.consume([json.loads(line) for line in payload[:end].splitlines()])
 
 
+def captured_window_ok(captured, armed_ns, stop_ns):
+    """The five captured calls inside the armed..stop window.
+
+    Equal before/after stamps are legal within one CLOCK_MONOTONIC
+    quantum on coarse-clock hosts; the armed/stop bounds stay
+    inclusive on both sides.
+    """
+    return len(captured) == 5 and all(
+        armed_ns <= row['before_call_ns'] <= row['after_return_ns'] <= stop_ns
+        for row in captured)
+
+
 def check_snapshot(document):
     if (document.get('schema') != 'p11scope/inventory/v1'
             or any(len(document.get(key, [])) != 1 for key in ('callers', 'modules', 'edges'))
@@ -154,10 +166,7 @@ def capture(binary, prebuilt, directory, source_revision):
         rows = [json.loads(line) for line in read_bounded(ledger).splitlines()]
         native = LEDGER['check_ledger'](rows, nonce, caller.pid, prebuilt / 'workload', prebuilt / 'libdemotion-common.so')
         captured = [row for row in rows if row.get('kind') == 'call' and row.get('phase') == 'a']
-        # Equal before/after stamps are legal within one CLOCK_MONOTONIC
-        # quantum on coarse-clock hosts; the armed/stop window stays strict.
-        if (len(captured) != 5 or any(not armed_ns <= row['before_call_ns'] <= row['after_return_ns'] <= stop_ns
-                                     for row in captured)):
+        if not captured_window_ok(captured, armed_ns, stop_ns):
             raise ValueError('independent native calls differ from actual capture window')
         payload = read_bounded(snapshot)
         if payload != read_bounded(directory / 'inventory.stdout'):

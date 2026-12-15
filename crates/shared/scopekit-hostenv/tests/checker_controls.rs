@@ -689,6 +689,53 @@ fn checker_and_generator_refuse_grep_failure() {
     );
 }
 
+#[test]
+fn checker_ignores_string_only_syntax_token() {
+    // A syntax token that appears only inside a string literal is
+    // message text, not a call site: `.expect("readdir")` rows
+    // nothing, while the real `libc::readdir(...)` call rows prod.
+    // Literal patterns (the `/proc/self/fd` path handed to
+    // `read_dir`) still match string content by design.
+    let root = scratch_root("strtoken");
+    let _cleanup = Cleanup { root: root.clone() };
+    std::fs::write(
+        root.join("src/dev.rs"),
+        "fn f(d: &str) { let _ = std::fs::read_dir(d).expect(\"readdir\"); }\n\
+         fn g(p: *mut libc::DIR) { unsafe { libc::readdir(p) }; }\n\
+         fn h() { let _ = std::fs::read_dir(\"/proc/self/fd\"); }\n",
+    )
+    .expect("scratch source writes");
+    std::fs::write(
+        root.join("crates/shared/scopekit-hostenv/CALLERS.md"),
+        "# scratch inventory\n\nBase: `0000000`.\n",
+    )
+    .expect("scratch CALLERS.md writes");
+    let (gen_ok, gen_text) = run_generator(&root, false);
+    assert!(
+        gen_ok,
+        "generator must build the scratch table, got:\n{gen_text}"
+    );
+    let committed = std::fs::read_to_string(root.join("crates/shared/scopekit-hostenv/CALLERS.md"))
+        .expect("generated CALLERS.md reads");
+    assert!(
+        committed.contains("`src/dev.rs:2`") && committed.contains("close-readdir | prod"),
+        "the real readdir call must row as prod, got:\n{committed}"
+    );
+    assert!(
+        committed.contains("`src/dev.rs:3`") && committed.contains("fd-self-fd | prod"),
+        "the /proc/self/fd literal must row as prod, got:\n{committed}"
+    );
+    assert!(
+        !committed.contains("`src/dev.rs:1`"),
+        "the string-only readdir token must row nothing, got:\n{committed}"
+    );
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "the generated table must pass, got:\n{text}"
+    );
+}
+
 struct Cleanup {
     root: PathBuf,
 }

@@ -184,6 +184,75 @@ class ScanRefusalTest(unittest.TestCase):
         root = self.make_root()
         self.assertEqual(SCAN.scan(str(root)), [])
 
+    def test_string_only_syntax_token_is_not_a_hit(self):
+        # A syntax token inside a string literal is message text, not
+        # a call: `.expect("readdir")` rows nothing, while a real
+        # `libc::readdir(...)` call on the next line rows prod.
+        root = self.make_root()
+        (root / "src/dev.rs").write_text(
+            "fn f(d: &str) { let _ = std::fs::read_dir(d).expect(\"readdir\"); }\n"
+            "fn g(p: *mut libc::DIR) { unsafe { libc::readdir(p) }; }\n"
+        )
+        self.assertEqual(
+            SCAN.scan(str(root)),
+            [("src/dev.rs", 2, "fn g(p: *mut libc::DIR) { unsafe { libc::readdir(p) }; }",
+              ["close-readdir"], "prod")],
+        )
+
+    def test_literal_pattern_matches_string_content(self):
+        # Domain literals are matched as text by design: the path
+        # string handed to read_dir is the census site itself.
+        root = self.make_root()
+        (root / "src/dev.rs").write_text(
+            "fn f() { let _ = std::fs::read_dir(\"/proc/self/fd\"); }\n"
+        )
+        self.assertEqual(
+            SCAN.scan(str(root)),
+            [("src/dev.rs", 1, "fn f() { let _ = std::fs::read_dir(\"/proc/self/fd\"); }",
+              ["fd-self-fd"], "prod")],
+        )
+
+    def test_format_capture_is_a_code_use(self):
+        # `{FD_RESERVE}` inside a format string references the
+        # constant: blanking must keep captures as code.
+        root = self.make_root()
+        (root / "src/dev.rs").write_text(
+            "fn f() { let _ = format!(\"reserve {FD_RESERVE} left\"); }\n"
+        )
+        hits = SCAN.scan(str(root))
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0][3], ["fd-reserve-const"])
+
+    def test_trailing_comment_syntax_token_is_not_a_hit(self):
+        root = self.make_root()
+        (root / "src/dev.rs").write_text("fn f() { let _ = 1; } // getrlimit\n")
+        self.assertEqual(SCAN.scan(str(root)), [])
+
+    def test_shared_basename_dir_kept_crates_shared_excluded(self):
+        # The universe exclusion is exactly `crates/shared/`, not
+        # every directory named `shared` at any depth.
+        root = self.make_root()
+        (root / "src/foo/shared").mkdir(parents=True)
+        (root / "src/foo/shared/x.rs").write_text(
+            "fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } }\n"
+        )
+        (root / "crates/shared/y.rs").parent.mkdir(parents=True, exist_ok=True)
+        (root / "crates/shared/y.rs").write_text(
+            "fn t() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } }\n"
+        )
+        hits = SCAN.scan(str(root))
+        self.assertEqual(
+            [(h[0], h[1]) for h in hits], [("src/foo/shared/x.rs", 1)]
+        )
+
+    def test_drift_diff_control_lines_have_no_question_marks(self):
+        equal, diff = SCAN.table_drift([], [("src/x.rs", 1, "call", ["l"], "prod")])
+        self.assertFalse(equal)
+        joined = "\n".join(diff)
+        self.assertNotIn("committed?", joined)
+        self.assertIn("--- committed\n", joined + "\n")
+        self.assertIn("@@ -0,0 +1 @@", joined)
+
     def test_prod_hit_classified_prod_past_cfg_test_span(self):
         root = self.make_root()
         (root / "src/sw.rs").write_text(

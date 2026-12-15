@@ -1239,13 +1239,21 @@ fn object_kem_policy_and_flavor_zero_new_reads() {
                 (7, None),
                 (0, None),
             ];
+            // The production callers pass the x7 register value on
+            // aarch64 and None on SysV (stack cell read through the
+            // reader below); model both from the one scripted cell.
+            let arg7_register = if cfg!(target_arch = "aarch64") {
+                Some(0x7000)
+            } else {
+                None
+            };
             let ok = adapter_kem_entry(
                 Some(&mut side),
                 descriptor,
                 Some(&row),
                 LinuxLayout::Lp64,
                 0x1000,
-                None,
+                arg7_register,
                 gate,
                 output_non_null,
                 false,
@@ -1289,8 +1297,12 @@ fn object_kem_policy_and_flavor_zero_new_reads() {
                 );
                 assert_eq!(
                     reads,
-                    vec![0x1010],
-                    "FULL function {function}: exactly the cell read"
+                    if cfg!(target_arch = "aarch64") {
+                        Vec::new()
+                    } else {
+                        vec![0x1010]
+                    },
+                    "FULL function {function}: exactly the retention read (stack cell on SysV, register on aarch64)"
                 );
                 assert_eq!(side.inputs, [0x1111, 0]);
                 assert_eq!(side.result_ptrs, [0x7000, 0]);
@@ -1319,8 +1331,12 @@ fn object_kem_policy_and_flavor_zero_new_reads() {
                 );
                 assert_eq!(
                     reads,
-                    vec![0x1010],
-                    "FULL decap: null-secret verdict reads the cell"
+                    if cfg!(target_arch = "aarch64") {
+                        Vec::new()
+                    } else {
+                        vec![0x1010]
+                    },
+                    "FULL decap: null-secret verdict retention (stack cell on SysV, register on aarch64)"
                 );
                 assert_eq!(side.result_ptrs, [0x7000, 0]);
                 assert_eq!(

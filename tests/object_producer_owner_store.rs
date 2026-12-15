@@ -1391,11 +1391,18 @@ fn object_kem_native_entry_to_emission_connected() {
             stack_pointer: u64::MAX - 15,
             kem_wired: true,
             output_non_null: true,
-            loud: true,
+            // The wrapping stack address is SysV-only: on aarch64 the
+            // result arrives in x7 and no stack cell is addressed, so
+            // this leg is the healthy retention there.
+            loud: !cfg!(target_arch = "aarch64"),
             row_function: 92,
-            retained: 0,
-            return_reads: 0,
-            return_status: hst::UNREADABLE,
+            retained: if cfg!(target_arch = "aarch64") { 0x7000 } else { 0 },
+            return_reads: if cfg!(target_arch = "aarch64") { 1 } else { 0 },
+            return_status: if cfg!(target_arch = "aarch64") {
+                hst::VALUE
+            } else {
+                hst::UNREADABLE
+            },
         },
         Leg {
             encapsulate: true,
@@ -1512,13 +1519,21 @@ fn object_kem_native_entry_to_emission_connected() {
                 (0, None),
             ];
             let mut entry_reads = Vec::new();
+            // The production callers pass the x7 register value on
+            // aarch64 and None on SysV (stack cell read through the
+            // reader below); model both from the one scripted cell.
+            let arg7_register = if cfg!(target_arch = "aarch64") {
+                leg.stack_cell.ok()
+            } else {
+                None
+            };
             let entry_ok = adapter_kem_entry(
                 unsafe { Some(&mut *(side as *mut ObjectStart)) },
                 descriptor,
                 Some(&row),
                 leg.layout,
                 leg.stack_pointer,
-                None,
+                arg7_register,
                 leg.kem_wired,
                 leg.output_non_null,
                 false,
@@ -1553,7 +1568,15 @@ fn object_kem_native_entry_to_emission_connected() {
                     } else {
                         0x1020
                     };
-                    assert_eq!(entry_reads, vec![arg7], "{tag}: exactly the cell read");
+                    assert_eq!(
+                        entry_reads,
+                        if cfg!(target_arch = "aarch64") {
+                            Vec::new()
+                        } else {
+                            vec![arg7]
+                        },
+                        "{tag}: exactly the retention read (stack cell on SysV, register on aarch64)"
+                    );
                 } else {
                     assert!(entry_reads.is_empty(), "{tag}: entry reads nothing");
                 }

@@ -2551,7 +2551,10 @@ mod wiring_tests {
 
     /// The production deadline wrapper honours a scripted
     /// incomparable verdict on any host: no budget is expressed
-    /// from an unrelated clock origin.
+    /// from an unrelated clock origin. The comparable success
+    /// path is asserted exactly at the injected core (below and
+    /// in `forwarding_tests`); no assertion here depends on
+    /// live-clock timing.
     #[test]
     fn conservative_deadline_wrapper_honours_incomparable_origins() {
         let future = Instant::now() + std::time::Duration::from_secs(60);
@@ -2559,47 +2562,46 @@ mod wiring_tests {
         let refused = conservative_deadline(future);
         set_comparable_clock_origins_for_test(None);
         assert_eq!(refused.err(), Some(ImageQueryRefusal::Deadline));
-        set_comparable_clock_origins_for_test(Some(true));
-        let before = super::super::monotonic_ns().unwrap_or(0);
-        let budgeted = conservative_deadline(future);
-        let after = super::super::monotonic_ns().unwrap_or(0);
-        set_comparable_clock_origins_for_test(None);
-        let budgeted = budgeted.unwrap();
-        assert!(
-            budgeted >= before.saturating_add(55_000_000_000)
-                && budgeted <= after.saturating_add(61_000_000_000),
-            "comparable origins budget extends the live clock by the window"
-        );
     }
 
-    /// The production deadline wrapper samples the real clock
-    /// under the real comparability verdict: on a comparable host
-    /// a live budget budgets at or after the sample; on a
-    /// time-namespace-shifted host the wrapper refuses Deadline
-    /// instead — that refusal is the documented behaviour there.
+    /// The injected budget core at its exact boundaries: a
+    /// zero remaining window budgets the bare clock sample, one
+    /// nanosecond budgets sample + 1, an overflowing sum and an
+    /// expired window refuse — all against the injected `now`,
+    /// never the live clock.
     #[test]
-    fn conservative_deadline_wrapper_budgets_live_clock() {
-        let future = Instant::now() + std::time::Duration::from_secs(60);
-        if super::super::clock_origins_comparable() {
-            let before = super::super::monotonic_ns().unwrap_or(0);
-            let budgeted = conservative_deadline(future).unwrap();
-            let after = super::super::monotonic_ns().unwrap_or(0);
-            assert!(
-                budgeted >= before.saturating_add(55_000_000_000)
-                    && budgeted <= after.saturating_add(61_000_000_000),
-                "budget extends the sampled clock by the window"
-            );
-        } else {
-            assert_eq!(
-                conservative_deadline(future).err(),
-                Some(ImageQueryRefusal::Deadline),
-                "incomparable origins refuse rather than budget cross-clock"
-            );
-        }
+    fn conservative_deadline_with_at_budget_boundaries() {
+        use std::time::Duration;
+        let now = Instant::now();
         assert_eq!(
-            conservative_deadline(Instant::now()).err(),
-            Some(ImageQueryRefusal::Deadline),
-            "expired budget refuses"
+            conservative_deadline_with_at(now, true, Some(1_000_000_007), now),
+            Ok(1_000_000_007),
+            "zero remaining budgets the bare sample"
+        );
+        assert_eq!(
+            conservative_deadline_with_at(
+                now + Duration::from_nanos(1),
+                true,
+                Some(1_000_000_007),
+                now,
+            ),
+            Ok(1_000_000_007 + 1),
+            "one nanosecond remaining budgets sample + 1"
+        );
+        assert_eq!(
+            conservative_deadline_with_at(now + Duration::from_secs(1), true, Some(u64::MAX), now,),
+            Err(ImageQueryRefusal::Deadline),
+            "an overflowing budget sum refuses"
+        );
+        assert_eq!(
+            conservative_deadline_with_at(
+                now,
+                true,
+                Some(1_000_000_007),
+                now + Duration::from_nanos(1),
+            ),
+            Err(ImageQueryRefusal::Deadline),
+            "an expired window refuses"
         );
     }
 
@@ -2818,27 +2820,22 @@ mod wiring_tests {
             Err(Deadline),
             "expired window refuses"
         );
-        // The live production delegation, whole fields plus the
-        // window bracket against the live clock samples.
+        // The live production delegation: its refusal and its
+        // timing-independent fields are exact; the deadline value
+        // itself is asserted exactly only at the injected core
+        // above, never bracketed against the live clock.
         set_comparable_clock_origins_for_test(Some(false));
         let refused = new_query_control(707_007, future, 3_003);
         set_comparable_clock_origins_for_test(None);
         assert_eq!(refused, Err(Deadline));
         set_comparable_clock_origins_for_test(Some(true));
-        let before = super::super::monotonic_ns().unwrap();
         let control = new_query_control(707_007, future, 3_003);
-        let after = super::super::monotonic_ns().unwrap();
         set_comparable_clock_origins_for_test(None);
         let control = control.expect("comparable origins budget from the live clock");
         assert_eq!(control.generation, 707_007);
         assert_eq!(control.visit_limit, VISIT_LIMIT);
         assert_eq!(control.count, 3_003);
         assert_eq!((control.visits, control.emitted, control.failed), (0, 0, 0));
-        assert!(
-            control.deadline_ns >= before.saturating_add(40_000_000_000)
-                && control.deadline_ns <= after.saturating_add(46_000_000_000),
-            "kernel deadline extends the sampled clock by the window"
-        );
     }
 
     /// The live scan source's audit step: the session audit's

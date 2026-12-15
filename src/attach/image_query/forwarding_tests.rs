@@ -39,10 +39,18 @@ fn deadline_without_comparable_origins_refuses() {
         ),
         Err(ImageQueryRefusal::Deadline)
     );
-    // The live wrapper delegating to the injected core still
-    // budgets the full window over its clock sample.
-    let budgeted = conservative_deadline_with(future, true, Some(1_000_000)).unwrap();
-    assert!(budgeted >= 1_000_000 + 55_000_000_000);
+    // The live-now wrapper delegating to the injected core
+    // (pinned): its gate and missing-sample refusals are exact
+    // without any live-clock timing, because both are decided
+    // before the remaining window is consulted.
+    assert_eq!(
+        conservative_deadline_with(future, false, Some(1_000_000_007)),
+        Err(ImageQueryRefusal::Deadline)
+    );
+    assert_eq!(
+        conservative_deadline_with(future, true, None),
+        Err(ImageQueryRefusal::Deadline)
+    );
 }
 
 /// The terminal lookup behind `ImageQueryOwner::query`: the

@@ -41,6 +41,21 @@ use aya::programs::{ProbeKind, UProbe};
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const NR_URETPROBE: u32 = 335;
 
+/// Full audit-arch tokens the kernel reports in `seccomp_data.arch`:
+/// EM_X86_64 (62) / EM_AARCH64 (183) with the 64-bit and
+/// little-endian bits set, mirroring the discover isolation filter.
+/// Both tokens are pinned by tests on every supported host; each is
+/// the native token on its own architecture only.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;
+/// The token this build's own syscalls arrive with.
+#[cfg(target_arch = "x86_64")]
+const AUDIT_ARCH_NATIVE: u32 = AUDIT_ARCH_X86_64;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH_NATIVE: u32 = AUDIT_ARCH_AARCH64;
+
 /// The self-probe's program: the cheapest-to-verify `uretprobe` program in
 /// the capture object (1,477 instructions, the fastest verification in the
 /// startup traces; `function_list_return` has fewer instructions at 1,434
@@ -992,10 +1007,6 @@ unsafe fn arm_deny_uretprobe() -> std::result::Result<(), ()> {
     // `struct seccomp_data` field offsets.
     const NR: u32 = 0;
     const ARCH: u32 = 4;
-    #[cfg(target_arch = "x86_64")]
-    const AUDIT_ARCH_NATIVE: u32 = 0xc000_003e;
-    #[cfg(target_arch = "aarch64")]
-    const AUDIT_ARCH_NATIVE: u32 = 0xc000_00b7;
     const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
     const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
     const SECCOMP_SET_MODE_FILTER: libc::c_ulong = 1;
@@ -1567,23 +1578,35 @@ mod tests {
         }
     }
 
+    /// The deny filter number and audit-arch tokens are pinned: 335
+    /// is the x86-64 `__NR_uretprobe`; on aarch64 the same value is
+    /// an intentionally unallocated sentinel (asm-generic reserves
+    /// 295-402) because no uretprobe syscall exists there. Changing
+    /// either claim must update this pin and the `NR_URETPROBE` doc
+    /// together. The tokens are the full audit values (machine |
+    /// 64-bit | little-endian), never the bare ELF machine numbers.
+    #[test]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    fn the_uretprobe_deny_number_is_pinned_per_arch() {
+        assert_eq!(NR_URETPROBE, 335);
+        assert_eq!(AUDIT_ARCH_X86_64, 62 | 0x8000_0000 | 0x4000_0000);
+        assert_eq!(AUDIT_ARCH_AARCH64, 183 | 0x8000_0000 | 0x4000_0000);
+        assert_eq!(
+            AUDIT_ARCH_NATIVE,
+            if cfg!(target_arch = "aarch64") {
+                AUDIT_ARCH_AARCH64
+            } else {
+                AUDIT_ARCH_X86_64
+            }
+        );
+    }
+
     /// `SELF_PROBE_PROGRAM` must name a real `uretprobe`-section program
     /// in the embedded object: aya derives return-vs-entry attach from the
     /// ELF section, and only a real return trampoline exercises the hazard
     /// an entry probe would miss. Parses the embedded bytes without
     /// privilege. The negative controls keep the check honest: a present
     /// entry program must not match, and a bogus name must be absent.
-    /// The deny filter number is pinned: 335 is the x86-64
-    /// `__NR_uretprobe`; on aarch64 the same value is an intentionally
-    /// unallocated sentinel (asm-generic reserves 295-402) because no
-    /// uretprobe syscall exists there. Changing either claim must
-    /// update this pin and the `NR_URETPROBE` doc together.
-    #[test]
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    fn the_uretprobe_deny_number_is_pinned_per_arch() {
-        assert_eq!(NR_URETPROBE, 335);
-    }
-
     #[test]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn the_self_probe_program_is_a_return_probe_in_the_object() {

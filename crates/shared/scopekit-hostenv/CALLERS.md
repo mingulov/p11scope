@@ -42,7 +42,7 @@ co-occur with the bare-fd-path literal, `libc::dirfd`, or fn-name
 hits; `crates/ebpf` and `crates/ebpf-common` have no hostenv use.
 Message strings are cited only where they carry a battery token (errno
 or capability vocabulary); message-only cap-name mentions without
-mechanism (`attach.rs:7580`, `uretprobe_hazard.rs:691`) get no row.
+mechanism (`attach.rs:7580`, `uretprobe_hazard.rs:715`) get no row.
 
 Ownership handoff (plan §2.8 rule 2): `/proc` text parsers have one
 owner, `scopekit-procfs`. Hostenv keeps no copy of the `CapEff` or
@@ -225,7 +225,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:320` `read_effective` | `/proc/self/status` effective set | PORTED (`caps::read_effective`) |
 | `src/caps.rs:392` `src/caps.rs:393` `src/caps.rs:397` `src/caps.rs:404` `src/caps.rs:409` `src/caps.rs:412` `src/caps.rs:420` `src/caps.rs:427` `src/caps.rs:428` `drop_to_keep` | capget→mask→capset→ambient-clear, removes only | PORTED (`caps::drop_to_keep`) |
 | `src/caps.rs:372` `src/caps.rs:380` `CapHeader`, `CapData` | `linux/capability.h` v3 layout | PORTED (private impl detail) |
-| `src/uretprobe_hazard.rs:649` `src/uretprobe_hazard.rs:652` `parse_cap_eff` | byte-identical duplicate parser | OUT (procfs owns `CapEff` parsing; both duplicates delete at switch-over) |
+| `src/uretprobe_hazard.rs:673` `src/uretprobe_hazard.rs:676` `parse_cap_eff` | byte-identical duplicate parser | OUT (procfs owns `CapEff` parsing; both duplicates delete at switch-over) |
 | `src/caps.rs:325` `src/caps.rs:328` `parse_cap_eff` | private parse helper of `read_effective` | OUT (procfs owns the grammar; the helper deletes when the caller re-points at wave 3 step 0) |
 | `src/attach/session.rs:872` post-setup shed read | `read_sets_via_capget()?` | SERVED (path swap) |
 | `src/attach/session.rs:878` post-setup shed drop | `drop_to_keep(keep)?` | SERVED (path swap) |
@@ -241,11 +241,11 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:153` `src/doctor.rs:154` `src/doctor.rs:157` `src/doctor.rs:159` `src/doctor.rs:160` local `CAP_SYS_*_BIT` + `CAP_BITS` table | duplicate bit numbers for `decode_caps` | SHAPE (numbers re-point to the crate consts; the diagnosis table stays) |
 | `src/attach/member_stop/watchdog.rs:45` `src/attach/member_stop/watchdog.rs:48` `src/attach/member_stop/watchdog.rs:313` `src/attach/member_stop/watchdog.rs:315` `src/attach/member_stop/watchdog.rs:319` local `CAP_KILL`, `CAP_SYS_PTRACE` + keep set | duplicate bit numbers for the keep set | SHAPE (numbers re-point to the crate consts; the keep set stays) |
 | `src/doctor.rs:759` `src/doctor.rs:760` `src/doctor.rs:966` `src/doctor.rs:980` `src/doctor.rs:1127` `src/doctor.rs:1154` `decode_caps` + admin-cover bit tests | mask → names; DaemonSet-cover masks | STAYS (diagnosis vocabulary) |
-| `src/uretprobe_hazard.rs:610` `src/uretprobe_hazard.rs:618` `src/uretprobe_hazard.rs:619` `src/uretprobe_hazard.rs:634` `PrivilegeFacts::current` | status + ns-link + paranoid composition | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:133` `src/uretprobe_hazard.rs:142` `AssessmentContext::current` | thread-self status + ns-link composition | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
+| `src/uretprobe_hazard.rs:634` `src/uretprobe_hazard.rs:642` `src/uretprobe_hazard.rs:643` `src/uretprobe_hazard.rs:658` `PrivilegeFacts::current` | status + ns-link + paranoid composition | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
+| `src/uretprobe_hazard.rs:157` `src/uretprobe_hazard.rs:166` `AssessmentContext::current` | thread-self status + ns-link composition | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
 | `src/run/launch_env.rs:963` `src/run/launch_env.rs:968` `src/run/launch_env.rs:969` `src/run/launch_env.rs:1007` `src/run/launch_env.rs:1011` `src/run/launch_env.rs:1016` `src/run/launch_env.rs:1020` `src/run/launch_env.rs:1021` `src/run/launch_env.rs:1032` `src/run/launch_env.rs:1053` `harden_owned_child` | signal-safe child: no-new-privs, id drop, capset-zero, capget/getresuid verify | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run/launch_env.rs:644` `src/run/launch_env.rs:651` `CapHeader`, `CapData` | second copy of the v3 layout | STAYS (acknowledged: FFI layout local to the signal-safe child path; unifying it buys no logic dedup) |
-| `src/attach/post_setup_shed_tests.rs:20` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/tests.rs:1678` `src/inventory/tests.rs:1679` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/attach/post_setup_shed_tests.rs:20` `src/uretprobe_hazard.rs:2561` `src/uretprobe_hazard.rs:2583` `src/uretprobe_hazard.rs:2644` `src/uretprobe_hazard.rs:2669` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/tests.rs:1678` `src/inventory/tests.rs:1679` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
 
 ## 6. Capability profiles and refusal text (all stay)
 
@@ -283,7 +283,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:969` `src/doctor.rs:981` mask expressions | admin-cover masks | STAYS (doctor glue) |
 | `src/doctor.rs:1005` `src/doctor.rs:1007` `src/doctor.rs:1020` `src/doctor.rs:1021` `src/doctor.rs:1025` `src/doctor.rs:1083` `src/doctor.rs:1156` `src/doctor.rs:1174` `src/doctor.rs:1293` `src/doctor.rs:2045` | missing/setcap/recipe/needs consumers | STAYS (doctor rows) |
 | `src/attach/multi_host.rs:173` `src/attach/multi_host.rs:181` `src/attach/multi_host.rs:191` `src/attach/multi_host.rs:197` `src/attach/multi_host.rs:215` `src/attach/multi_host.rs:223` | missing/needs/recipe/binary consumers + denied mask | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
-| `src/uretprobe_hazard.rs:374` `src/uretprobe_hazard.rs:718` `src/uretprobe_hazard.rs:723` | load-refusal blame + recipe | STAYS (refusal text) |
+| `src/uretprobe_hazard.rs:398` `src/uretprobe_hazard.rs:742` `src/uretprobe_hazard.rs:747` | load-refusal blame + recipe | STAYS (refusal text) |
 | `src/inventory/setup.rs:1802` `src/inventory/setup.rs:1807` `src/inventory/setup.rs:1849` `src/inventory/setup.rs:1850` | live-set check + shed keep/needed | STAYS (profile; the reads/drop are SERVED per §5) |
 | `src/main.rs:137` startup drop | `drop_unneeded_for_command(command)` | STAYS (app startup wiring) |
 | `src/main.rs:130` invoking snapshot store | `set_invoking_effective(effective)` | STAYS (app startup wiring) |
@@ -301,8 +301,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/userns.rs:123` `src/userns.rs:124` `src/userns.rs:125` `observer` | the process singleton | SHAPE (singleton + cache move at wave 3 step 0 with the procfs edge; app-side only until then) |
 | `src/userns.rs:130` `in_init_user_ns` | `Option<bool>` query (one-line body delegates to the singleton) | SHAPE (moves with the singleton at wave 3 step 0) |
 | `src/userns.rs:29` `src/userns.rs:37` `src/userns.rs:43` `CAUSE_CODE`, `CAUSE_LINE`, `NEXT_STEP` | the cause vocabulary | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |
-| `src/uretprobe_hazard.rs:142` `src/uretprobe_hazard.rs:144` | `parse_user_ns_link` on the thread-self link | OUT (procfs serves the parse at switch-over) |
-| `src/uretprobe_hazard.rs:635` | `classify(user_ns).as_bool()` in `PrivilegeFacts` | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
+| `src/uretprobe_hazard.rs:166` `src/uretprobe_hazard.rs:168` | `parse_user_ns_link` on the thread-self link | OUT (procfs serves the parse at switch-over) |
+| `src/uretprobe_hazard.rs:659` | `classify(user_ns).as_bool()` in `PrivilegeFacts` | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
 | `src/doctor.rs:206` `src/doctor.rs:529` `src/doctor.rs:532` `src/doctor.rs:535` `src/doctor.rs:536` `user_namespace_check` | row over `&ObserverUserNs` | SERVED (type re-point; cause text stays) |
 | `src/doctor.rs:941` `src/doctor.rs:1021` `src/doctor.rs:1114` `src/caps.rs:225` `src/attach/multi_host.rs:224` `src/inventory/setup.rs:1807` | `in_init_user_ns()` consumers | SERVED (through the singleton; singleton moves at wave 3) |
 | `src/doctor.rs:1079` `src/doctor.rs:2153` `src/doctor.rs:2341` `src/attach/multi_host.rs:170` | `CAUSE_*` consumers | STAYS (message text) |

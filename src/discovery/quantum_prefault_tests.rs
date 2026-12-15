@@ -352,8 +352,8 @@ fn prefault_fixture_engine(
     let (major, minor) = device.split_once(':').expect("maps device shape");
     let key = ObjectKey {
         device: Device {
-            major: major.parse().expect("maps major"),
-            minor: minor.parse().expect("maps minor"),
+            major: u64::from_str_radix(major, 16).expect("maps major"),
+            minor: u64::from_str_radix(minor, 16).expect("maps minor"),
         },
         inode: held.metadata().expect("fixture metadata").ino(),
     };

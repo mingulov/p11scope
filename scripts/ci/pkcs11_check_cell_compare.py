@@ -1128,7 +1128,7 @@ def oracle_row_records(row, mode, floor=None):
 
 
 def write_failure_records(records_path, mode, floor, identical, observer,
-                          manifest, coverage):
+                          manifest, coverage, counter_equality=None):
     """Keep and print the typed records behind a qualified failure.
 
     Passing rows record null; the named expected-failure coverage arm
@@ -1143,6 +1143,7 @@ def write_failure_records(records_path, mode, floor, identical, observer,
         "observer_clean": None,
         "manifest_exact": None,
         "default_coverage": None,
+        "counter_equality": None,
     }
     if not identical["ok"]:
         failed_rows.append("pkcs11-check-identical-results")
@@ -1172,6 +1173,12 @@ def write_failure_records(records_path, mode, floor, identical, observer,
         failed_rows.append("pkcs11-check-default-coverage")
         records["default_coverage"] = oracle_row_records(
             coverage, mode, floor)
+    if counter_equality is not None and not counter_equality["ok"]:
+        failed_rows.append("pkcs11-check-counter-equality")
+        records["counter_equality"] = {
+            "ok": False,
+            "detail": counter_equality["detail"],
+        }
     text = json.dumps(records, indent=2, sort_keys=True) + "\n"
     Path(records_path).write_text(text, encoding="utf-8")
     print(f"failure-records: {records_path}")
@@ -1476,7 +1483,8 @@ def main(argv):
                     "observed": observed_b,
                     "slot_exhaustion": exhausted,
                     "zero_probe": zero_probe,
-                })
+                },
+                counter_equality={"ok": eq_ok, "detail": eq_detail})
         return 1 if qualified_fail else 0
     except SystemExit as error:
         return fail(str(error))

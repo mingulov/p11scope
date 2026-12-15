@@ -164,6 +164,27 @@ def write_counter_results(path, units, counters):
     Path(path).write_text(json.dumps(doc), encoding="utf-8")
 
 
+def mirror_counters(functions_b):
+    """Counter fixtures mirroring leg-b observed rows exactly."""
+    mirror = {}
+    for row in functions_b:
+        calls = row["calls"]
+        if not _COMPARE.is_exact_count(calls):
+            calls = 0
+        for name in row["names"]:
+            total, by_rv = mirror.get(name, (0, {}))
+            merged = dict(by_rv)
+            for rv_hex, count in row.get("rv_counts", {}).items():
+                if not _COMPARE.is_exact_count(count):
+                    count = 0
+                rv = _COMPARE.normalize_rv_key(
+                    rv_hex, f"observed function {name!r}")
+                merged[rv] = merged.get(rv, 0) + count
+            mirror[name] = (total + calls, merged)
+    return call_counters_doc(
+        {"/usr/lib64/pkcs11/libsofthsm2.so": {"test": mirror}})
+
+
 def write_observed(path, rows, evidence):
     doc = {"schema": "p11scope/observed-profile/v3",
            "functions": rows, "evidence": evidence}
@@ -1109,7 +1130,8 @@ class TransientVerdictTests(unittest.TestCase):
                    evidence_c=None, entries=None):
         tmp = Path(tmp)
         write_results(tmp / "results-a.json", base_units())
-        write_results(tmp / "results-b.json", base_units())
+        write_counter_results(tmp / "results-b.json", base_units(),
+                              mirror_counters(functions_b))
         write_results(tmp / "results-c.json", base_units())
         if entries is None:
             entries = [{"fn": "C_GetSlotList", "rv": 0}] * 3
@@ -1714,7 +1736,8 @@ class FailureRecordsTests(unittest.TestCase):
                    evidence_c=None, entries=None):
         tmp = Path(tmp)
         write_results(tmp / "results-a.json", base_units())
-        write_results(tmp / "results-b.json", base_units())
+        write_counter_results(tmp / "results-b.json", base_units(),
+                              mirror_counters(functions_b))
         write_results(tmp / "results-c.json", base_units())
         if entries is None:
             entries = [{"fn": "C_GetSlotList", "rv": 0}] * 3
@@ -1941,8 +1964,10 @@ class FailureRecordsTests(unittest.TestCase):
             self.assertFalse((cell / "failure-records.json").exists())
 
     def test_expected_blind_arm_keeps_no_failure_records(self):
-        # The named zero-probe expected-failure is an accepted
-        # outcome, not a failure: no records file.
+        # The named zero-probe coverage arm is an accepted outcome
+        # and records null, but counter-equality has no blind arm:
+        # empty observed counters against the oracle still fail
+        # qualified, so records are kept for that row alone.
         rows_c = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
         evidence_b = pinned_evidence("smoke", "b")
         evidence_b["attached_probes"] = 0
@@ -1951,10 +1976,15 @@ class FailureRecordsTests(unittest.TestCase):
             cell = self.write_cell(tmp, [], rows_c,
                                    evidence_b=evidence_b)
             result = self.run_compare(cell)
-            self.assertEqual(result.returncode, 0,
+            self.assertEqual(result.returncode, 1,
                              result.stdout + result.stderr)
             self.assertIn("EXPECTED-FAIL", result.stdout)
-            self.assertFalse((cell / "failure-records.json").exists())
+            records = self.kept_records(cell)
+            self.assertEqual(
+                records["failed_rows"],
+                ["pkcs11-check-counter-equality"])
+            self.assertIsNone(records["default_coverage"])
+            self.assertFalse(records["counter_equality"]["ok"])
 
 
 class CounterEqualityTests(unittest.TestCase):

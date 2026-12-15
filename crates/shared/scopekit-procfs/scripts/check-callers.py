@@ -3235,6 +3235,13 @@ def main():
         # build; the tool always builds into its own target/ below.
         env.pop("CARGO_TARGET_DIR", None)
         env.pop("CARGO_BUILD_BUILD_DIR", None)
+        # An instrumented tool (coverage build) must write its raw
+        # profile into the tool target dir (gitignored), never into
+        # the worktree root where the hygiene scan would read it as
+        # source dirt. The tool target dir exists by the time the
+        # tool runs (the nested build creates it).
+        env["LLVM_PROFILE_FILE"] = os.path.join(
+            root, TOOL_DIRNAME, "target", "profraw-%p-%m.profraw")
         return env
 
     def tool_binary():
@@ -3854,6 +3861,16 @@ def main():
     # Cargo.toml/Cargo.lock deltas are the lane's committed member line;
     # anything else outside the lane breaks base-pinning.
     outside = [l for l in outside if l[3:] not in ("Cargo.toml", "Cargo.lock")]
+    # Untracked *.profraw are llvm-cov artifacts: instrumented binaries
+    # spawned with a scrubbed environment (env_clear/sudo) during a
+    # coverage run write default_*.profraw into their cwd. They carry
+    # no source and cannot move a line pin; the checker's own spawned
+    # tool is pointed into the tool target dir below so it never adds
+    # new ones at the worktree root.
+    outside = [
+        l for l in outside
+        if not (l.startswith("?? ") and l[3:].endswith(".profraw"))
+    ]
     if outside:
         fail(f"worktree dirt outside {LANE_DIR}/ breaks base-pinning: {outside[:5]}")
     else:

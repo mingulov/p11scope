@@ -217,6 +217,73 @@ fn nested_singleton_goes_red() {
     );
 }
 
+fn hygiene_scratch(test: &str, plant: &str) -> (bool, String) {
+    let dir =
+        std::env::temp_dir().join(format!("p11-hygiene-{}-{test}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let lane = dir.join("crates/shared/scopekit-procfs");
+    std::fs::create_dir_all(&lane).expect("scratch lane dir");
+    let callers = lane.join("CALLERS.md");
+    std::fs::write(&callers, "# scratch\n\nBase: `0000000`.\n").expect("seed callers");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.email=controls@test", "-c", "user.name=controls"])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .expect("git runs in tests");
+        assert!(out.status.success(), "git {args:?} succeeds");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(&callers, format!("# scratch\n\nBase: `{base}`.\n"))
+        .expect("pin callers base");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "inventory"]);
+    match plant {
+        "profraw" => {
+            std::fs::write(dir.join("default_1_0_2.profraw"), b"raw").expect("plant profraw");
+        }
+        "source" => {
+            std::fs::create_dir_all(dir.join("src")).expect("scratch src");
+            std::fs::write(dir.join("src/evil.rs"), "fn evil() {}\n").expect("plant source");
+        }
+        other => panic!("bad plant {other:?}"),
+    }
+    let (ok, combined) = run_selftest(
+        "check-callers.py",
+        &[dir.to_str().expect("utf-8 scratch root")],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    (ok, combined)
+}
+
+#[test]
+fn hygiene_ignores_untracked_profraw_artifacts() {
+    // Coverage artifacts from instrumented binaries spawned with a
+    // scrubbed environment are not source dirt: hygiene passes them
+    // (the run still fails later on the scratch tree's missing tool,
+    // which is fine -- the hygiene verdict is the controlled seam).
+    let (_ok, combined) = hygiene_scratch("profraw", "profraw");
+    assert!(
+        combined.contains("hygiene: worktree matches base outside lane"),
+        "profraw dirt tripped hygiene:\n{combined}"
+    );
+}
+
+#[test]
+fn hygiene_still_refuses_source_dirt() {
+    let (_ok, combined) = hygiene_scratch("source", "source");
+    // Porcelain collapses the untracked directory to `?? src/`.
+    assert!(
+        combined.contains("worktree dirt outside") && combined.contains("?? src/"),
+        "source dirt not refused by hygiene:\n{combined}"
+    );
+}
+
 #[test]
 fn renamed_singleton_stays_green() {
     let checker = lane_scripts().join("check-callers.py");

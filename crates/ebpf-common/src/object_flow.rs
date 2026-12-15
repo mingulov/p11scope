@@ -31,13 +31,15 @@ use crate::object_capture::{
     DeriveEntry, GetEntryVerdict, ReturnAuthority, CKR_BUFFER_TOO_SMALL, CKR_OK,
 };
 use crate::object_policy::ScalarDeriveMechanism;
+#[allow(unexpected_cfgs)]
+#[cfg(bpf_target_arch = "aarch64")]
+use crate::object_wire::descriptor_takes_arg7_result;
 use crate::object_wire::{
-    descriptor_takes_arg7_result, object_result_arg7_address, ObjectAttributeListWire,
-    ObjectCallWire, ObjectDescriptorWire, ObjectStart, OBJECT_ACTION_DECAPSULATE,
-    OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE, OBJECT_ACTION_FIND, OBJECT_ACTION_GET,
-    OBJECT_ACTION_MAX, OBJECT_ACTION_NONE, OBJECT_ATTR_LIST_UNINSPECTED, OBJECT_DERIVE_UNAVAILABLE,
-    OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE, OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32,
-    OBJECT_LAYOUT_LP64,
+    object_result_arg7_address, ObjectAttributeListWire, ObjectCallWire, ObjectDescriptorWire,
+    ObjectStart, OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE,
+    OBJECT_ACTION_FIND, OBJECT_ACTION_GET, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE,
+    OBJECT_ATTR_LIST_UNINSPECTED, OBJECT_DERIVE_UNAVAILABLE, OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE,
+    OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64,
 };
 use crate::{
     target_word_end, CallStart, Event, ImageIdentity, InstanceContinuity, LinuxLayout, ARG_NONE,
@@ -568,7 +570,7 @@ pub fn adapter_kem_entry(
     row: Option<&ObjectDescriptorWire>,
     layout: LinuxLayout,
     stack_pointer: u64,
-    arg7_register: Option<u64>,
+    _arg7_register: Option<u64>,
     kem_wired: bool,
     output_non_null: bool,
     null_cancel: bool,
@@ -650,24 +652,29 @@ pub fn adapter_kem_entry(
     // value arrives in `x7` (`arg7_register`) and no stack cell holds
     // it; a missing register value there retains nothing (the
     // read-failure shape below) rather than reading stack memory.
+    // The SysV block is the base text verbatim (stack address, then
+    // one target read) so the x86 object code is unchanged; the
+    // AAPCS64 block retains the x7 register value and reads nothing.
     #[cfg(bpf_target_arch = "aarch64")]
     let _ = &reader;
     #[cfg(bpf_target_arch = "aarch64")]
     let _ = stack_pointer;
-    let cell = match arg7_register {
+    #[cfg(bpf_target_arch = "aarch64")]
+    let cell = match _arg7_register {
         Some(value) => {
             if !descriptor_takes_arg7_result(row) {
                 return false;
             }
             Ok(value)
         }
-        #[cfg(bpf_target_arch = "aarch64")]
         None => Err(()),
-        #[cfg(not(bpf_target_arch = "aarch64"))]
-        None => match object_result_arg7_address(row, stack_pointer, layout) {
-            Some(address) => reader.read_word(address, layout),
-            None => return false,
-        },
+    };
+    #[cfg(not(bpf_target_arch = "aarch64"))]
+    let cell = {
+        let Some(arg7) = object_result_arg7_address(row, stack_pointer, layout) else {
+            return false;
+        };
+        reader.read_word(arg7, layout)
     };
     let Ok(cell) = cell else {
         side.result_ptrs = [0, 0];
@@ -2108,6 +2115,7 @@ mod tests {
         }
 
         #[allow(clippy::too_many_arguments)]
+        #[allow(dead_code)]
         fn run_with_arg7(
             &mut self,
             side: Option<&mut ObjectStart>,
@@ -2229,9 +2237,13 @@ mod tests {
     // result. With `Some(x7)` the adapter must retain the register
     // value without any target read (the reader here always fails,
     // so a stray stack read loses the result), for both KEM actions.
-    // This arm is the only aarch64-specific retention logic and is
-    // host-testable because the `Some` match arm is cfg-free.
+    // The register arm compiles only under `--cfg bpf_target_arch=
+    // "aarch64"` (the SysV cfg block is base-verbatim for x86 object
+    // parity), so this test runs in that build; the SysV twin is
+    // `kem_entry_acquires_input_and_result_on_healthy_full_call`.
     #[test]
+    #[cfg(bpf_target_arch = "aarch64")]
+    #[allow(unexpected_cfgs)]
     fn kem_entry_retains_arg7_register_without_target_read() {
         for encapsulate in [true, false] {
             let cell = 0x7000u64;

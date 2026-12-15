@@ -688,7 +688,14 @@ pub fn object_result_arg7_address(
     stack_pointer: u64,
     layout: LinuxLayout,
 ) -> Option<u64> {
-    if !descriptor_takes_arg7_result(descriptor) {
+    // Base text verbatim (the shared predicate helper above serves
+    // the aarch64 register paths; keeping this body inline-shaped
+    // preserves the x86 object code).
+    let named_seven = descriptor.action == OBJECT_ACTION_PAIR
+        || descriptor.action == OBJECT_ACTION_UNWRAP
+        || descriptor.action == OBJECT_ACTION_ENCAPSULATE
+        || descriptor.action == OBJECT_ACTION_DECAPSULATE;
+    if !named_seven || !descriptor.result_args.contains(&7) {
         return None;
     }
     match layout {

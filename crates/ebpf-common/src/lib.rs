@@ -2402,14 +2402,22 @@ mod tests {
             );
         }
         assert!(
-            region.contains(
-                "#[cfg(bpf_target_arch = \"aarch64\")]\n        6 => ctx.arg::<u64>(6).ok_or(()),"
+            source.contains("#[cfg(bpf_target_arch = \"aarch64\")]\n#[inline(always)]\nfn arg_u64"),
+            "the aarch64 arg_u64 body must stay a whole-function cfg split"
+        );
+        assert!(
+            source.contains(
+                "#[cfg(not(bpf_target_arch = \"aarch64\"))]\n#[inline(always)]\nfn arg_u64"
             ),
+            "the SysV arg_u64 body must stay a whole-function cfg split"
+        );
+        assert!(
+            region.contains("6 => ctx.arg::<u64>(6).ok_or(())"),
             "aarch64 arg 6 must be the x6 register case"
         );
         assert!(
-            region.contains("#[cfg(not(bpf_target_arch = \"aarch64\"))]"),
-            "SysV arg-6 stack case must stay behind the not-aarch64 cfg"
+            region.contains("target_stack_arg_address(rsp, index, layout)"),
+            "SysV arg 6 must stay the stack case"
         );
         assert!(
             !region.contains("ctx.arg::<u64>(7)"),

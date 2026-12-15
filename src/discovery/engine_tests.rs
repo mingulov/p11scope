@@ -23144,14 +23144,20 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_provider_metadata() {
 #[test]
 fn owned_tree_watch_repeat_after_file_overwrite_rereads_the_file() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
-    let libc = ["usr/lib/x86_64-linux-gnu/libc.so.6", "usr/lib64/libc.so.6"]
+    let libc = [
+        "usr/lib/x86_64-linux-gnu/libc.so.6",
+        "usr/lib/aarch64-linux-gnu/libc.so.6",
+        "usr/lib64/libc.so.6",
+    ]
         .into_iter()
         .map(|relative| std::path::PathBuf::from("/").join(relative))
         .find(|candidate| candidate.is_file())
         .expect("a system libc to copy");
     let loader = [
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+        "lib/ld-linux-aarch64.so.1",
         "usr/lib64/ld-linux-x86-64.so.2",
+        "lib64/ld-linux-aarch64.so.1",
     ]
     .into_iter()
     .map(|relative| std::path::PathBuf::from("/").join(relative))
@@ -23504,12 +23510,15 @@ impl ShWrappedSleep {
     fn spawn_inner(preload: Option<&std::path::Path>) -> Self {
         let mut command = std::process::Command::new("sh");
         match preload {
+            // The trailing `:` keeps the shell as the waiting parent:
+            // bash exec-optimizes a lone final simple command (the
+            // shell is replaced by sleep and no grandchild exists).
             None => {
-                command.args(["-c", "sleep 600"]);
+                command.args(["-c", "sleep 600; :"]);
             }
             Some(provider) => {
                 command
-                    .args(["-c", "LD_PRELOAD= sleep 600"])
+                    .args(["-c", "LD_PRELOAD= sleep 600; :"])
                     .env("LD_PRELOAD", provider);
             }
         }
@@ -24320,14 +24329,20 @@ fn owned_tree_watch_repeat_in_foreign_mount_ns_skips_consult() {
 #[test]
 fn owned_tree_watch_repeat_after_file_replace_by_rename_misses() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
-    let libc = ["usr/lib/x86_64-linux-gnu/libc.so.6", "usr/lib64/libc.so.6"]
+    let libc = [
+        "usr/lib/x86_64-linux-gnu/libc.so.6",
+        "usr/lib/aarch64-linux-gnu/libc.so.6",
+        "usr/lib64/libc.so.6",
+    ]
         .into_iter()
         .map(|relative| std::path::PathBuf::from("/").join(relative))
         .find(|candidate| candidate.is_file())
         .expect("a system libc to copy");
     let loader = [
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+        "lib/ld-linux-aarch64.so.1",
         "usr/lib64/ld-linux-x86-64.so.2",
+        "lib64/ld-linux-aarch64.so.1",
     ]
     .into_iter()
     .map(|relative| std::path::PathBuf::from("/").join(relative))
@@ -59344,7 +59359,7 @@ fn e06_cgroup_args(
 /// still have waited.
 const E06_SETTLE_POLLS: usize = 1000;
 
-/// Spawn `count` parked `sleep infinity` children for provider-free tests:
+/// Spawn `count` parked `sleep 3600` children for provider-free tests:
 /// each child has exec'd and is parked (blocked in nanosleep, or showing
 /// stable executable maps when `/proc/<pid>/wchan` is unavailable/zero on
 /// restricted kernels). Makes no provider-shape assumption: a statically
@@ -59356,13 +59371,13 @@ fn e06_spawn_sleeps(count: usize) -> Vec<SystemScopeChildGuard> {
 
 /// Spawn `count` parked children from an explicit executable (the shared
 /// helper above resolves `sleep` via `PATH`): identical plain readiness,
-/// so tests can substitute a controlled parker. The `infinity` argument
+/// so tests can substitute a controlled parker. The `3600` argument
 /// parks `sleep`; the static parker ignores argv.
 fn e06_spawn_sleeps_with(exe: &Path, count: usize) -> Vec<SystemScopeChildGuard> {
     e06_spawn_sleepers(exe, count, false)
 }
 
-/// Spawn `count` parked `sleep infinity` children with one settled provider
+/// Spawn `count` parked `sleep 3600` children with one settled provider
 /// shape: plain readiness plus the global convergence tail, so capped
 /// selection sees a single group and admits the lowest pid. Requires a
 /// dynamically linked `sleep` (a static binary maps no `.so` shape to
@@ -59376,8 +59391,11 @@ fn e06_spawn_sleepers(exe: &Path, count: usize, settled: bool) -> Vec<SystemScop
     let guards: Vec<SystemScopeChildGuard> = (0..count)
         .map(|_| {
             SystemScopeChildGuard::new(
+                // A finite park: GNU `sleep infinity` blocks in poll()
+                // on some hosts, never showing the nanosleep wchan the
+                // readiness predicate below keys on.
                 std::process::Command::new(exe)
-                    .arg("infinity")
+                    .arg("3600")
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())

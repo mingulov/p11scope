@@ -51,7 +51,7 @@ Fail-closed rules (a green run proves each, a miss is red):
   with tomllib) or an explicit manifest target, and files
   included only through proven test
   modules (inline-module components resolved). Every other shape
-  is   production context, so a disposition swapped between a
+  is production context, so a disposition swapped between a
   production and a test site with identical line text is red. A
   `compound-gated` row additionally requires a proven compound
   gate refusal at the site (an enclosing compound cfg requiring
@@ -636,11 +636,48 @@ def self_test():
         failures.append(
             "canary: live seed proof wrong (roots %r explicit %r)"
             % (sorted(live_roots), sorted(live_explicit)))
+    # Live explicit-root and production-root proof: the exact sets
+    # harvested from the real manifests (explicit [lib] paths are
+    # the two src/lib.rs defaults; production roots are every
+    # lib/bin/build-script target present in the scanned trees —
+    # the root build.rs is outside those trees and names no
+    # scanned file — examples/benches/tests never). Empty or
+    # partial harvests
+    # fail here even where filename arms would mask them in scans.
+    prod_fn = globals().get("_cargo_production_roots")
+    want_live_explicit_roots = {
+        "src/lib.rs", "crates/devtools/cutscan/src/lib.rs",
+        "crates/devtools/cutscan/src/main.rs",
+        "crates/devtools/movecheck/src/main.rs",
+        "crates/devtools/regroup/src/main.rs",
+        "crates/ebpf/src/main.rs"}
+    want_live_prod_roots = {
+        "src/lib.rs", "src/main.rs",
+        "crates/bpf-multi/src/lib.rs",
+        "crates/devtools/cutscan/src/lib.rs",
+        "crates/devtools/cutscan/src/main.rs",
+        "crates/devtools/movecheck/src/lib.rs",
+        "crates/devtools/movecheck/src/main.rs",
+        "crates/devtools/regroup/src/lib.rs",
+        "crates/devtools/regroup/src/main.rs",
+        "crates/discover/src/lib.rs", "crates/discover/src/main.rs",
+        "crates/ebpf/src/main.rs", "crates/ebpf-common/src/lib.rs",
+        "crates/manifest/src/lib.rs"}
+    live_present = {r for r, _p in iter_files()}
+    if _cargo_explicit_target_roots() != want_live_explicit_roots \
+            or prod_fn is None \
+            or prod_fn(live_present) != want_live_prod_roots:
+        failures.append(
+            "canary: live explicit/production roots wrong"
+            " (explicit %r production %r)"
+            % (sorted(_cargo_explicit_target_roots()),
+               sorted(prod_fn(live_present)) if prod_fn else "missing"))
     # Manifest-parser guards (synthetic texts, parsed with
     # tomllib): [package] needs a string name in that table,
     # autotests=false suppresses the root, [[test]] name defaults
     # to tests/<name>.rs (package and repo root) and path overrides
-    # it (path-only included; a multiline-string path parses),
+    # it (a name-less [[test]] entry targets nothing, as Cargo
+    # rejects it; a multiline-string path parses),
     # table scope confines both checks, text inside a multiline
     # string seeds nothing, invalid TOML seeds nothing, and
     # skipped manifest dirs (excluded prefixes, target segments)
@@ -666,7 +703,7 @@ def self_test():
             ('[package]\nname = "x"\n[[test]]\nname = "foo"\n',
              "", True, {"tests/foo.rs"}),
             ('[package]\nname = "x"\n[[test]]\npath = "custom/only.rs"\n',
-             "crates/x", True, {"crates/x/custom/only.rs"}),
+             "crates/x", True, set()),
             ('[package]\nname = "x"\ndescription = """\n[[test]]\n'
              'name = "ghost"\n"""\n',
              "crates/x", True, set()),
@@ -690,25 +727,35 @@ def self_test():
             failures.append(
                 "canary: manifest dir %r skipped=%s want %s"
                 % (pkg_dir, _manifest_dir_skipped(pkg_dir), want_skip))
-    # Explicit target paths for every target kind (path entries
-    # only; name-only defaults are covered by the directory arms):
-    # a [[test]]/[[bin]]/[[example]]/[[bench]] path file is a crate
-    # root, and text inside a multiline string is never a target.
+    # Explicit target paths for every target kind (named path
+    # entries only; name-only defaults are covered by the directory
+    # arms): a [[test]]/[[bin]]/[[example]]/[[bench]] path file, an
+    # explicit [lib] path and a string [package] build path are
+    # crate roots, name-less array entries target nothing (Cargo
+    # rejects them), and text inside a multiline string is never a
+    # target.
     paths_fn = globals().get("_manifest_explicit_target_paths")
     if paths_fn is None:
         failures.append("canary: explicit target paths helper missing")
     else:
         for text, pkg_dir, want_paths in [
-                ('[package]\nname = "x"\n[[test]]\npath = "src/custom/it.rs"\n'
+                ('[package]\nname = "x"\nbuild = "support/custom_build.rs"\n'
+                 '[lib]\npath = "src/custom/engine.rs"\n'
+                 '[[test]]\nname = "it"\npath = "src/custom/it.rs"\n'
                  '[[bin]]\nname = "t"\npath = "src/custom/tool.rs"\n'
-                 '[[example]]\npath = "src/custom/demo.rs"\n'
-                 '[[bench]]\npath = "src/custom/benchy.rs"\n',
+                 '[[example]]\nname = "demo"\npath = "src/custom/demo.rs"\n'
+                 '[[bench]]\nname = "benchy"\npath = "src/custom/benchy.rs"\n',
                  "crates/x",
                  {"crates/x/src/custom/it.rs",
                   "crates/x/src/custom/tool.rs",
                   "crates/x/src/custom/demo.rs",
-                  "crates/x/src/custom/benchy.rs"}),
+                  "crates/x/src/custom/benchy.rs",
+                  "crates/x/src/custom/engine.rs",
+                  "crates/x/support/custom_build.rs"}),
                 ('[package]\nname = "x"\n[[bin]]\nname = "t"\n',
+                 "crates/x", set()),
+                ('[package]\nname = "x"\n[[test]]\npath = "src/custom/it.rs"\n'
+                 '[[bin]]\npath = "src/custom/tool.rs"\n',
                  "crates/x", set()),
                 ('[package]\nname = "x"\ndescription = """\n[[bin]]\n'
                  'path = "evil.rs"\n"""\n',
@@ -720,6 +767,94 @@ def self_test():
                     " %r want %r"
                     % (text, sorted(paths_fn(text, pkg_dir)),
                        sorted(want_paths)))
+    # Typed manifest target table (the single source the seed,
+    # explicit-root and production-root harvests read): exact
+    # dict equality per synthetic manifest, including custom
+    # [lib]/build paths, build=false, autolib/autobins discovery
+    # and suppression, name-only defaults with the <name>/main.rs
+    # fallback, and name-less entries targeting nothing.
+    targets_fn = globals().get("_manifest_targets")
+    if targets_fn is None:
+        failures.append("canary: manifest target table helper missing")
+    else:
+        for text, pkg_dir, present, want in [
+                ('[package]\nname = "x"\nbuild = "support/custom_build.rs"\n'
+                 '[lib]\npath = "src/custom/engine.rs"\n', "crates/x",
+                 {"crates/x/src/custom/engine.rs",
+                  "crates/x/support/custom_build.rs"},
+                 {"package_root": True,
+                  "lib": "crates/x/src/custom/engine.rs",
+                  "bins": set(),
+                  "build": "crates/x/support/custom_build.rs",
+                  "test_seeds": set(),
+                  "explicit_paths": {"crates/x/src/custom/engine.rs",
+                                     "crates/x/support/custom_build.rs"}}),
+                ('[package]\nname = "x"\nbuild = false\n', "crates/x",
+                 {"crates/x/build.rs", "crates/x/src/lib.rs"},
+                 {"package_root": True, "lib": "crates/x/src/lib.rs",
+                  "bins": set(), "build": None, "test_seeds": set(),
+                  "explicit_paths": set()}),
+                ('[package]\nname = "x"\n', "crates/x",
+                 {"crates/x/build.rs", "crates/x/src/lib.rs"},
+                 {"package_root": True, "lib": "crates/x/src/lib.rs",
+                  "bins": set(), "build": "crates/x/build.rs",
+                  "test_seeds": set(), "explicit_paths": set()}),
+                ('[package]\nname = "x"\nautolib = false\n', "crates/x",
+                 {"crates/x/src/lib.rs", "crates/x/src/main.rs"},
+                 {"package_root": True, "lib": None,
+                  "bins": {"crates/x/src/main.rs"}, "build": None,
+                  "test_seeds": set(), "explicit_paths": set()}),
+                ('[package]\nname = "x"\n[[bin]]\nname = "foo"\n',
+                 "crates/x", {"crates/x/src/bin/foo.rs"},
+                 {"package_root": True, "lib": None,
+                  "bins": {"crates/x/src/bin/foo.rs"}, "build": None,
+                  "test_seeds": set(), "explicit_paths": set()}),
+                ('[package]\nname = "x"\n[[bin]]\npath = "src/tool.rs"\n'
+                 '[[test]]\npath = "custom/it.rs"\n', "crates/x",
+                 {"crates/x/src/tool.rs", "crates/x/custom/it.rs"},
+                 {"package_root": True, "lib": None, "bins": set(),
+                  "build": None, "test_seeds": set(),
+                  "explicit_paths": set()}),
+                ('[package]\nname = "x"\n', "crates/x",
+                 {"crates/x/src/lib.rs", "crates/x/src/main.rs",
+                  "crates/x/src/bin/bar.rs",
+                  "crates/x/src/bin/nested/main.rs"},
+                 {"package_root": True, "lib": "crates/x/src/lib.rs",
+                  "bins": {"crates/x/src/main.rs",
+                           "crates/x/src/bin/bar.rs",
+                           "crates/x/src/bin/nested/main.rs"},
+                  "build": None, "test_seeds": set(),
+                  "explicit_paths": set()}),
+                ('[package]\nname = "x"\nautobins = false\n'
+                 '[[bin]]\nname = "tool"\npath = "src/tool.rs"\n',
+                 "crates/x",
+                 {"crates/x/src/lib.rs", "crates/x/src/main.rs",
+                  "crates/x/src/tool.rs"},
+                 {"package_root": True, "lib": "crates/x/src/lib.rs",
+                  "bins": {"crates/x/src/tool.rs"}, "build": None,
+                  "test_seeds": set(),
+                  "explicit_paths": {"crates/x/src/tool.rs"}}),
+                ('[package]\nname = "x"\n[[test]]\nname = "t1"\n',
+                 "crates/x", {"crates/x/tests/t1/main.rs"},
+                 {"package_root": True, "lib": None, "bins": set(),
+                  "build": None,
+                  "test_seeds": {"crates/x/tests/t1/main.rs"},
+                  "explicit_paths": set()}),
+                ('[package]\nname = "x"\n[[test]]\nname = "t1"\n',
+                 "crates/x", {"crates/x/tests/t1.rs"},
+                 {"package_root": True, "lib": None, "bins": set(),
+                  "build": None,
+                  "test_seeds": {"crates/x/tests/t1.rs"},
+                  "explicit_paths": set()}),
+                ('[package\nname = "x"\n', "crates/x", set(),
+                 {"package_root": False, "lib": None, "bins": set(),
+                  "build": None, "test_seeds": set(),
+                  "explicit_paths": set()})]:
+            got = targets_fn(text, pkg_dir, present)
+            if got != want:
+                failures.append(
+                    "canary: manifest targets for %r (%s) classified"
+                    " %r want %r" % (text, pkg_dir, got, want))
     # Inline-module resolution: `mod semantic_validation;` inside
     # `mod custody_chain_tests {` in src/semantic_capture/tests.rs
     # resolves under tests/custody_chain_tests/, not beside the file.
@@ -1421,7 +1556,8 @@ _CRATE_ROOT_DIRS = {"tests", "examples", "benches", "bin"}
 def _is_crate_root_with(rel, package_roots, explicit_files):
     """Crate-root verdict for `rel` against proven seed sets: a
     lib/main/mod/build file, or any explicit manifest target file
-    (a [[test]]/[[bin]]/[[example]]/[[bench]] `path`, or a [[test]]
+    ([[test]]/[[bin]]/[[example]]/[[bench]] `path`, an explicit
+    [lib] `path`, a string [package] build path, or a [[test]]
     name default proven in `explicit_files`) — checked before the
     directory arms, since Cargo invokes such a file as a crate
     root wherever it lives — or an immediate file Cargo discovers
@@ -1542,60 +1678,140 @@ def _parse_manifest(text):
     return doc if isinstance(doc, dict) else None
 
 
-def _manifest_test_seeds(text, pkg_dir):
-    """(is_package_root, explicit_test_files) for one manifest text
-    in pkg_dir, parsed with tomllib: a package root needs a string
-    `name` in [package] without `autotests = false` there; each
-    [[test]] entry seeds its `path` when present (a path-only entry
-    included), else its name default tests/<name>.rs. Invalid TOML
-    seeds nothing (fail-closed toward production)."""
+def _manifest_targets(text, pkg_dir, present=()):
+    """Typed Cargo target table for one manifest text in pkg_dir,
+    parsed with tomllib (invalid TOML yields the empty table).
+    Keys: package_root (a string [package] name without
+    autotests=false), lib (an explicit [lib] `path`, else the
+    src/lib.rs default when a [lib] table is present, else the
+    autolib-discovered src/lib.rs when present in `present`),
+    bins (named [[bin]] entries resolved by `path` or the
+    src/bin/<name>.rs default, plus autobins-discovered
+    src/main.rs / src/bin/*.rs / src/bin/*/main.rs present
+    files), build (a string [package] build path, else
+    build = true/absent build.rs when present, else None),
+    test_seeds (named [[test]] entries resolved by `path` or
+    the tests/<name>.rs default, with the tests/<name>/main.rs
+    fallback when only it is present), and explicit_paths
+    (named array-target `path` entries plus any explicit
+    [lib] path and any string [package] build path). Cargo
+    requires a target `name` for every array target kind
+    ([lib] alone may omit it), so name-less entries target
+    nothing here, exactly as Cargo rejects them. With no
+    present set, defaults resolve to their canonical paths.
+    Examples and benches appear only in explicit_paths: they
+    are never production roots and never test seeds."""
+    empty = {"package_root": False, "lib": None, "bins": set(),
+             "build": None, "test_seeds": set(), "explicit_paths": set()}
     doc = _parse_manifest(text)
     if doc is None:
-        return (False, set())
+        return empty
+    present = set(present)
+
+    def j(p):
+        return posix_norm(("%s/%s" % (pkg_dir, p)) if pkg_dir else p)
+
+    def named(kind):
+        entries = doc.get(kind)
+        if not isinstance(entries, list):
+            return []
+        return [e for e in entries if isinstance(e, dict)
+                and isinstance(e.get("name"), str) and e["name"]]
+
     pkg = doc.get("package")
-    has_package = isinstance(pkg, dict) \
-        and isinstance(pkg.get("name"), str)
-    autotests_off = isinstance(pkg, dict) and pkg.get("autotests") is False
+    if not isinstance(pkg, dict):
+        pkg = {}
+    is_pkg = isinstance(pkg.get("name"), str)
+    out = dict(empty)
+    out["package_root"] = is_pkg and pkg.get("autotests") is not False
     explicit = set()
-    tests = doc.get("test")
-    if isinstance(tests, list):
-        for entry in tests:
-            if not isinstance(entry, dict):
+    for kind in ("test", "bin", "example", "bench"):
+        for entry in named(kind):
+            if isinstance(entry.get("path"), str) and entry["path"]:
+                explicit.add(j(entry["path"]))
+    lib = None
+    lib_doc = doc.get("lib")
+    if isinstance(lib_doc, dict):
+        if isinstance(lib_doc.get("path"), str) and lib_doc["path"]:
+            lib = j(lib_doc["path"])
+            explicit.add(lib)
+        else:
+            lib = j("src/lib.rs")
+    elif is_pkg and pkg.get("autolib") is not False:
+        cand = j("src/lib.rs")
+        if cand in present:
+            lib = cand
+    out["lib"] = lib
+    bins = set()
+    for entry in named("bin"):
+        if isinstance(entry.get("path"), str) and entry["path"]:
+            bins.add(j(entry["path"]))
+        else:
+            cand = j("src/bin/%s.rs" % entry["name"])
+            alt = j("src/bin/%s/main.rs" % entry["name"])
+            bins.add(alt if cand not in present and alt in present
+                     else cand)
+    if is_pkg and pkg.get("autobins") is not False:
+        main_rs = j("src/main.rs")
+        if main_rs in present:
+            bins.add(main_rs)
+        prefix = ("%s/src/bin/" % pkg_dir) if pkg_dir else "src/bin/"
+        for rel in present:
+            if not rel.startswith(prefix):
                 continue
-            if "path" in entry:
-                if isinstance(entry["path"], str) and entry["path"]:
-                    tgt = ("%s/%s" % (pkg_dir, entry["path"])) if pkg_dir \
-                        else entry["path"]
-                    explicit.add(posix_norm(tgt))
-            elif isinstance(entry.get("name"), str) and entry["name"]:
-                tgt = ("%s/tests/%s.rs" % (pkg_dir, entry["name"])) \
-                    if pkg_dir else ("tests/%s.rs" % entry["name"])
-                explicit.add(posix_norm(tgt))
-    return (has_package and not autotests_off, explicit)
+            rest = rel[len(prefix):]
+            if "/" not in rest and rest.endswith(".rs"):
+                bins.add(rel)
+            elif rest.count("/") == 1 and rest.endswith("/main.rs"):
+                bins.add(rel)
+    out["bins"] = bins
+    build = None
+    build_val = pkg.get("build")
+    if isinstance(build_val, str) and build_val:
+        build = j(build_val)
+        explicit.add(build)
+    elif build_val is True or build_val is None:
+        cand = j("build.rs")
+        if cand in present:
+            build = cand
+    out["build"] = build
+    seeds = set()
+    for entry in named("test"):
+        if isinstance(entry.get("path"), str) and entry["path"]:
+            seeds.add(j(entry["path"]))
+        else:
+            cand = j("tests/%s.rs" % entry["name"])
+            alt = j("tests/%s/main.rs" % entry["name"])
+            seeds.add(alt if cand not in present and alt in present
+                      else cand)
+    out["test_seeds"] = seeds
+    out["explicit_paths"] = explicit
+    return out
+
+
+def _manifest_test_seeds(text, pkg_dir):
+    """(is_package_root, explicit_test_files) for one manifest text
+    in pkg_dir, parsed with tomllib (see `_manifest_targets`): a
+    package root needs a string `name` in [package] without
+    `autotests = false` there; each named [[test]] entry seeds
+    its `path` when present, else its name default
+    tests/<name>.rs. Name-less entries seed nothing (Cargo
+    rejects them). Invalid TOML seeds nothing (fail-closed
+    toward production)."""
+    targets = _manifest_targets(text, pkg_dir)
+    return (targets["package_root"], targets["test_seeds"])
 
 
 def _manifest_explicit_target_paths(text, pkg_dir):
-    """Explicit target `path` files for [[test]]/[[bin]]/[[example]]/
-    [[bench]] entries in one manifest text (parsed with tomllib;
-    invalid TOML yields nothing). Name-only entries yield nothing:
-    their defaults are the package target-directory arms. Every
-    returned file is a Cargo-invoked crate root wherever it lives."""
-    doc = _parse_manifest(text)
-    if doc is None:
-        return set()
-    out = set()
-    for kind in ("test", "bin", "example", "bench"):
-        entries = doc.get(kind)
-        if not isinstance(entries, list):
-            continue
-        for entry in entries:
-            if isinstance(entry, dict) \
-                    and isinstance(entry.get("path"), str) \
-                    and entry["path"]:
-                tgt = ("%s/%s" % (pkg_dir, entry["path"])) if pkg_dir \
-                    else entry["path"]
-                out.add(posix_norm(tgt))
-    return out
+    """Explicit target `path` files for named
+    [[test]]/[[bin]]/[[example]]/[[bench]] entries, an explicit
+    [lib] `path`, and a string [package] build path, in one
+    manifest text (parsed with tomllib; invalid TOML yields
+    nothing; see `_manifest_targets`). Name-less and name-only
+    entries yield nothing: their defaults are the package
+    target-directory arms. Every returned file is a
+    Cargo-invoked crate root wherever it lives."""
+    return _manifest_targets(text, pkg_dir)["explicit_paths"]
 
 
 def _iter_manifest_texts():
@@ -1621,8 +1837,8 @@ def _cargo_test_seed_sets():
     manifests in the scanned trees: a package root is a directory
     whose Cargo.toml declares [package] without `autotests = false`
     (its `tests/` tree then holds integration-test targets), and an
-    explicit `[[test]]` target with a `path` (path-only included;
-    a `name` alone defaults to tests/<name>.rs) is a seed wherever
+    explicit named `[[test]]` target with a `path` (a `name`
+    alone defaults to tests/<name>.rs) is a seed wherever
     it lives. Manifests are parsed with tomllib, so string content
     never seeds. A `tests` component under src/ is an ordinary
     module tree and proves nothing on its own. Computed once."""
@@ -1642,7 +1858,8 @@ def _cargo_test_seed_sets():
 
 def _cargo_explicit_target_roots():
     """Explicit target `path` files of every target kind proven
-    from the live manifests (see `_manifest_explicit_target_paths`):
+    from the live manifests (see `_manifest_explicit_target_paths`,
+    including [lib] paths and string [package] build paths):
     Cargo invokes each as a crate root. Computed once."""
     global _CARGO_EXPLICIT_ROOTS
     if _CARGO_EXPLICIT_ROOTS is not None:
@@ -1652,6 +1869,27 @@ def _cargo_explicit_target_roots():
         roots |= _manifest_explicit_target_paths(text, pkg_dir)
     _CARGO_EXPLICIT_ROOTS = roots
     return _CARGO_EXPLICIT_ROOTS
+
+
+def _cargo_production_roots(present):
+    """Production crate roots proven from the live manifests
+    against the scanned-file set `present`: every lib, bin and
+    build-script target (explicit or Cargo-discovered) present
+    in the scanned trees (see `_manifest_targets`). Examples,
+    benches and tests are never production roots: Cargo compiles
+    them only as dev targets, never as shipped production code,
+    so they seed no production reachability. Filtered to
+    `present` so phantom defaults name no scanned file."""
+    present = set(present)
+    roots = set()
+    for pkg_dir, text in _iter_manifest_texts():
+        targets = _manifest_targets(text, pkg_dir, present)
+        if targets["lib"] is not None:
+            roots.add(targets["lib"])
+        roots |= targets["bins"]
+        if targets["build"] is not None:
+            roots.add(targets["build"])
+    return roots & present
 
 
 def _path_is_test_seed(rel, package_roots, explicit_files=()):

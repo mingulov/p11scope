@@ -1254,6 +1254,17 @@ pub(super) fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
         detailed_slots,
     )
     .inspect_err(|_| counters.report_notes())?;
+    if !discovered.module_only.is_empty() {
+        // The module-only carve, at the rebuild site that owns the
+        // mode: pure-prearm modules never count as uncorroborated
+        // because no scan ran to corroborate them. Every other cause
+        // the ordinary counter names still counts.
+        counters.uncorroborated = super::module_only::uncorroborated_count_module_only(
+            &plan,
+            identity_mismatches,
+            manifest_fallbacks,
+        );
+    }
     let binding_losses = discovered
         .capture_facts
         .bind_plan_module_ids(&mut plan, &modules, &accepted, &pinned)?;

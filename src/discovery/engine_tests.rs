@@ -4688,7 +4688,6 @@ fn deferred_loader_scans_wait_for_a_frame_with_budget() {
     engine.drain_discovery_from(&mut session).unwrap();
     assert_eq!(engine.pending_loader_scans.len(), 1, "still pending");
     assert_eq!(engine.loader_memory_scan_attempts, scans_before);
-
     engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
     engine.drain_discovery_from(&mut session).unwrap();
     assert!(
@@ -4712,12 +4711,9 @@ fn one_live_frame_applies_many_quanta_in_ring_order() {
     session.dequeues = (0..backlog)
         .map(|_| Ok(Some(crate::events::DiscoveryItem::Malformed)))
         .collect();
-
     engine.drain_discovery_from(&mut session).unwrap();
-
     assert!(session.dequeues.is_empty(), "the frame drained the backlog");
     assert_eq!(engine.malformed_discovery, backlog as u64);
-
     let mut session = ScriptedSession::default();
     let beyond = LIVE_DISCOVERY_FRAME_QUANTA * LIVE_DISCOVERY_DRAIN_QUANTUM + 5;
     session.dequeues = (0..beyond)
@@ -4739,14 +4735,12 @@ fn capture_start_stages_the_discovery_ring_between_armed_views() {
     let mut engine = lifecycle_discovered(views);
     engine.scope = Scope::System;
     let mut session = ScriptedSession::default();
-
     let (fatal, _) = engine.arm_initial_views(
         &mut session,
         &mut true,
         &mut PendingViewRetirements::new(),
         &|| false,
     );
-
     assert!(fatal.is_none());
     assert_eq!(session.stage_calls, 3, "one stage after every view");
 }
@@ -4770,7 +4764,6 @@ fn shared_scope_capture_starts_when_every_module_is_refused() {
         Engine::empty().admission_scope(),
         plan::AdmissionScope::Named
     );
-
     let mut raw = overlay_module(overlay_key(57));
     raw.tables[0].entries =
         overlay_entries(&raw, first_offsets(p11scope_ebpf_common::MAX_SLOTS + 1));
@@ -4796,7 +4789,6 @@ fn shared_scope_capture_starts_when_every_module_is_refused() {
             p11scope_ebpf_common::MAX_SLOTS,
         )
     };
-
     let error = build(plan::AdmissionScope::Named).expect_err("nothing to attach");
     assert!(
         error.to_string().contains("leaving nothing to attach"),
@@ -4880,7 +4872,6 @@ fn named_capture_starts_beside_an_unpublished_closure_alone() {
     engine.plan = plan;
     engine.modules = modules;
     engine.counters = counters;
-
     // The process loads a provider below the proxy: a later live rebuild
     // admits it whole, and the closure stays at zero slots.
     let mut provider = overlay_module(overlay_key(58));
@@ -4953,7 +4944,6 @@ fn named_capture_startup_twins_beside_an_unpublished_closure() {
     };
     let empty = build(&[], &PinnedObjects::empty()).expect("nothing mapped still starts");
     assert!(empty.slots.is_empty() && empty.modules_skipped.is_empty());
-
     let mut closure = p11kit_like_64_table_module();
     closure.interfaces.clear();
     let mut oversized = overlay_module(overlay_key(58));
@@ -5034,9 +5024,7 @@ fn capture_facts_keep_a_manifest_only_capacity_refusal() {
         )
         .unwrap();
     assert_eq!(engine.plan.modules_skipped.len(), 1);
-
     engine.publish_current_capture_facts().unwrap();
-
     assert_eq!(
         engine.plan.entries_seen,
         p11scope_ebpf_common::MAX_SLOTS as usize + 2
@@ -5093,7 +5081,6 @@ fn engine_admitting_overlay(minor: u64, admitted: u32) -> (Engine, ScannedModule
     assert_eq!(engine.plan.active_slot_count(), admitted as usize);
     (engine, raw)
 }
-
 fn publication_operation_counts(engine: &Engine) -> (u64, u64) {
     let count = |name| {
         engine
@@ -5105,7 +5092,6 @@ fn publication_operation_counts(engine: &Engine) -> (u64, u64) {
     };
     (count("merge_facts"), count("project_facts"))
 }
-
 fn retained_publication_engine(minor: u64, admitted: u32) -> (Engine, ScannedModule) {
     let (mut engine, raw) = engine_admitting_overlay(minor, admitted);
     engine
@@ -5113,7 +5099,6 @@ fn retained_publication_engine(minor: u64, admitted: u32) -> (Engine, ScannedMod
         .push(ProcessView::open(raw.view, std::process::id()).unwrap());
     (engine, raw)
 }
-
 fn apply_publication_candidate(engine: &mut Engine, raw: &ScannedModule) -> ApplyOutcome {
     // Synthetic entries use fake offsets; prove them so the strict live bind
     // accepts this candidate the way the test intends.
@@ -5144,9 +5129,7 @@ fn candidate_publication_is_not_repeated_by_unchanged_batch_tail() {
     engine.mark_partial("publication control", "an earlier observed discovery gap");
     raw.tables[0].entries = overlay_entries(&raw, first_offsets(2));
     let before = publication_operation_counts(&engine);
-
     let outcome = apply_publication_candidate(&mut engine, &raw);
-
     assert!(
         outcome.changed,
         "consumers still resynchronize after growth"
@@ -5162,9 +5145,7 @@ fn candidate_publication_is_not_repeated_by_unchanged_batch_tail() {
     assert_eq!(published, (before.0 + 1, before.1 + 1));
     let discovery = serde_json::to_value(&engine.discovery).unwrap();
     let plan = engine.plan.clone();
-
     engine.publish_batch_tail(outcome.changed).unwrap();
-
     assert_eq!(publication_operation_counts(&engine), published);
     assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
     assert_eq!(engine.plan, plan);
@@ -5230,7 +5211,6 @@ fn publication_reuse_preserves_later_dirty_inputs() {
     let (mut engine, raw) = retained_publication_engine(6, 1);
     apply_publication_candidate(&mut engine, &raw);
     engine.publish_batch_tail(false).unwrap();
-
     let before = publication_operation_counts(&engine);
     engine.mark_partial("later publication gap", "later evidence must survive reuse");
     engine.publish_batch_tail(false).unwrap();
@@ -5242,7 +5222,6 @@ fn publication_reuse_preserves_later_dirty_inputs() {
         skip.subject == "later publication gap"
             && skip.reason == "later evidence must survive reuse"
     }));
-
     let before = publication_operation_counts(&engine);
     let prior_scan_ms = engine.discovery.scan_ms;
     engine.absorb_scan_counters(DiscoveryCounters {
@@ -5260,7 +5239,6 @@ fn publication_reuse_preserves_later_dirty_inputs() {
         engine.discovery.scan_unavailable.as_deref(),
         Some("later scan unavailable")
     );
-
     // An exact additional pin source changes public object evidence while
     // leaving all provider plan fields and physical target keys identical.
     let object = engine.modules[0].object;
@@ -5383,7 +5361,6 @@ fn staged_publication_does_not_complete_the_public_revision() {
     let snapshot = engine.begin_start_capture_attempt().unwrap();
     engine.mark_partial(&raw.path, "staged acquisition gap");
     engine.publish_batch_tail(true).unwrap();
-
     assert_eq!(engine.published_facts_revision, public_revision);
     assert_ne!(engine.facts_revision, public_revision);
     assert_eq!(
@@ -5419,7 +5396,6 @@ fn failed_publication_keeps_the_revision_dirty() {
     engine.mark_partial("publication failure control", "unpublished later input");
     engine.manifest_ordinals.push(0); // No parallel manifest: the real merge refuses.
     let before = publication_operation_counts(&engine);
-
     engine
         .publish_batch_tail(false)
         .expect("a failing tail drops the pass instead of aborting");
@@ -5430,7 +5406,6 @@ fn failed_publication_keeps_the_revision_dirty() {
         "a counted named gap records the dropped tail: {:?}",
         engine.counters.object_skips
     );
-
     assert_eq!(engine.published_facts_revision, public_revision);
     assert_ne!(engine.facts_revision, public_revision);
     assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
@@ -5470,9 +5445,7 @@ fn failed_start_does_not_leave_unpublished_state_clean() {
     assert!(engine.capture_facts.staged.is_none());
     assert_ne!(engine.published_facts_revision, engine.facts_revision);
     assert_eq!(serde_json::to_value(&engine.discovery).unwrap(), discovery);
-
     engine.publish_batch_tail(false).unwrap();
-
     assert_eq!(engine.published_facts_revision, engine.facts_revision);
     assert!(
         engine
@@ -5494,9 +5467,7 @@ fn publication_reuse_preserves_later_ambiguity() {
     let changed = engine.latch_candidate_ambiguity(&candidate);
     assert!(changed);
     let before = publication_operation_counts(&engine);
-
     engine.publish_batch_tail(changed).unwrap();
-
     assert_eq!(
         publication_operation_counts(&engine),
         (before.0 + 1, before.1 + 1)
@@ -5550,7 +5521,6 @@ fn a_grown_provider_stays_discovered_and_its_refused_growth_is_published_once() 
     let admitted = p11scope_ebpf_common::MAX_SLOTS - 1;
     let (mut engine, raw) = engine_admitting_overlay(62, admitted);
     let path = raw.path.clone();
-
     let mut grown = raw.clone();
     grown.tables[0].entries = overlay_entries(&raw, first_offsets(admitted + 2));
     for _ in 0..2 {
@@ -5563,7 +5533,6 @@ fn a_grown_provider_stays_discovered_and_its_refused_growth_is_published_once() 
             delta.retire.len()
         );
     }
-
     assert_eq!(engine.plan.slots.len(), admitted as usize);
     assert_eq!(engine.plan.active_slot_count(), admitted as usize);
     assert_eq!(
@@ -5602,10 +5571,8 @@ fn a_larger_growth_replaces_the_published_growth_omission() {
         "{:?}",
         engine.discovery.modules_skipped
     );
-
     grown.tables[0].entries = overlay_entries(&raw, first_offsets(admitted + 5));
     let delta = commit_live_rebuild(&mut engine, &grown);
-
     assert!(delta.new.is_empty() && delta.replace.is_empty() && delta.retire.is_empty());
     assert_eq!(
         engine.discovery.modules_skipped.len(),
@@ -5637,10 +5604,8 @@ fn a_smaller_later_growth_keeps_the_larger_published_omission() {
     let mut grown = raw.clone();
     grown.tables[0].entries = overlay_entries(&raw, first_offsets(admitted + 5));
     commit_live_rebuild(&mut engine, &grown);
-
     grown.tables[0].entries = overlay_entries(&raw, first_offsets(admitted + 2));
     let delta = commit_live_rebuild(&mut engine, &grown);
-
     assert!(delta.new.is_empty() && delta.replace.is_empty() && delta.retire.is_empty());
     assert_eq!(
         engine.discovery.modules_skipped.len(),
@@ -5675,13 +5640,11 @@ fn a_later_whole_refusal_replaces_a_published_growth_omission() {
     assert!(plan::is_growth_omission(
         &engine.discovery.modules_skipped[0].reason
     ));
-
     // The provider changed: it lists only the two endpoints it never had.
     let mut changed = raw.clone();
     changed.tables[0].entries =
         overlay_entries(&raw, first_offsets(admitted + 2).skip(admitted as usize));
     let delta = commit_live_rebuild(&mut engine, &changed);
-
     assert_eq!(delta.retire.len(), admitted as usize);
     assert!(delta.new.is_empty());
     assert_eq!(engine.plan.active_slot_count(), 0);
@@ -5724,7 +5687,6 @@ fn a_larger_whole_refusal_replaces_the_published_whole_refusal() {
         );
         engine.discovery.modules_skipped[0].reason.clone()
     };
-
     let first = refuse_needing(&mut engine, 2);
     assert!(first.starts_with("module needs 2 more;"), "{first}");
     let larger = refuse_needing(&mut engine, 5);
@@ -6317,7 +6279,6 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
         "the unpublished gap is published: {}",
         engine.discovery.modules_skipped[0].reason
     );
-
     // The closure publishes four linked tables while a provider crowds the
     // budget: the published 416 no longer fit beside the provider's hold,
     // while one table still would.
@@ -6389,7 +6350,6 @@ fn a_counted_capacity_refusal_replaces_the_unpublished_closure_gap() {
         "the capacity refusal replaces the stale unpublished gap: {}",
         engine.discovery.modules_skipped[0].reason
     );
-
     // And not the reverse: when the closure unpublishes again, the counted
     // high-water mark stays published.
     let mut unpublished = published.clone();
@@ -6616,7 +6576,6 @@ fn start_gate_falls_back_to_gap_text_for_hand_built_plans() {
     let error = refusal_error(&plan).expect("a reworded hand-built gap is fatal via the fallback");
     assert!(error.contains("nothing to attach"), "{error}");
 }
-
 fn unpublished_closure_seed() -> (Engine, LiveCandidate, CountOnlySeedWork) {
     let published_source = p11kit_like_64_table_module();
     let mut closure = published_source.clone();
@@ -6656,7 +6615,6 @@ fn loader_seed_for_an_unpublished_closure_places_terminal() {
         "the unpublished closure's seed is terminal for the cycle"
     );
 }
-
 fn refused_closure_seed() -> (Engine, LiveCandidate, CountOnlySeedWork) {
     let published_source = p11kit_like_64_table_module();
     let closure = published_source.clone();
@@ -6762,7 +6720,6 @@ fn start_attempt_stages_initial_facts_before_active_cleanup() {
         .unwrap();
     assert!(engine.capture_facts.history.modules.is_empty());
     let snapshot = engine.begin_start_capture_attempt().unwrap();
-
     engine.plan = plan::build_from_reconciled_modules(&[]);
     engine.pinned = PinnedObjects::empty();
     engine.modules.clear();
@@ -6770,7 +6727,6 @@ fn start_attempt_stages_initial_facts_before_active_cleanup() {
     engine
         .finish_start_capture_attempt(snapshot, Ok(()))
         .unwrap();
-
     assert_eq!(engine.discovery.modules.len(), 1);
     assert_eq!(engine.plan.entries_seen, 1);
 }
@@ -6785,7 +6741,6 @@ fn failed_start_restores_prior_aggregate_owner_after_cleanup() {
     engine.publish_current_capture_facts().unwrap();
     let owner = engine.plan.module_of_slot(0);
     let snapshot = engine.begin_start_capture_attempt().unwrap();
-
     let mut shared = engine.plan.slots[0].clone();
     shared.module_ids.push(plan::ModuleId(99));
     let candidate = plan::AttachPlan::from_slots(vec![shared]);
@@ -6793,10 +6748,8 @@ fn failed_start_restores_prior_aggregate_owner_after_cleanup() {
     assert_eq!(engine.plan.module_of_slot(0), None);
     let cleanup_ran = Cell::new(false);
     cleanup_ran.set(true);
-
     let result: Result<()> =
         engine.finish_start_capture_attempt(snapshot, Err(anyhow!("late loader failure")));
-
     assert!(result.is_err());
     assert!(cleanup_ran.get());
     assert_eq!(engine.plan.module_of_slot(0), owner);
@@ -6807,7 +6760,6 @@ fn failed_start_restores_prior_aggregate_owner_after_cleanup() {
 #[test]
 fn interface_truncation_is_recorded_once_for_a_17_entry_invocation() {
     use p11scope_ebpf_common::DISCOVERY_INTERFACES;
-
     let records: Vec<DiscoveryRecord> = (0..DISCOVERY_INTERFACES)
         .map(|index| {
             let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -51866,6 +51818,54 @@ fn an_ignored_stale_manifest_is_counted_as_uncorroborated() {
     plan.modules[0].corroborated = true;
     assert_eq!(uncorroborated_count(&plan, 0, 0), 0);
     assert_eq!(uncorroborated_count(&plan, 0, 1), 1);
+}
+
+/// The module-only carve excludes exactly the pure-prearm modules from
+/// the uncorroborated counter; combined sources and the mismatch /
+/// fallback terms still count.
+#[test]
+fn module_only_carve_excludes_only_pure_prearm_from_uncorroborated() {
+    let carve = super::module_only::uncorroborated_count_module_only;
+    let mut plan = plan_with(1, 0);
+    plan.modules[0].source = "prearm";
+    assert_eq!(
+        uncorroborated_count(&plan, 0, 0),
+        1,
+        "ordinary counter counts it"
+    );
+    assert_eq!(carve(&plan, 0, 0), 0, "pure-prearm is carved");
+    assert_eq!(carve(&plan, 2, 3), 5, "mismatch and fallback terms survive");
+    plan.modules[0].source = "manifest+prearm";
+    assert_eq!(carve(&plan, 0, 0), 1, "a manifest claim is not pure-prearm");
+    plan.modules[0].source = "scan+prearm";
+    assert_eq!(carve(&plan, 0, 0), 1, "a scan claim is not pure-prearm");
+    plan.modules[0].source = "manifest";
+    assert_eq!(carve(&plan, 0, 0), 1);
+    plan.modules[0].corroborated = true;
+    assert_eq!(carve(&plan, 0, 0), 0);
+}
+
+/// Integrated carve: a module-only discover plans an uncorroborated
+/// pure-prearm module while the capture counter reads exactly zero.
+#[test]
+fn module_only_rebuild_carves_pure_prearm_uncorroborated_counter() {
+    let libc = ["/lib/x86_64-linux-gnu/libc.so.6", "/lib64/libc.so.6"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|path| path.exists())
+        .expect("a libc shared object exists on this host");
+    let mut args = system_args(vec![], None);
+    args.module_only = vec![libc];
+    let engine = discover_plan(&args, &Scope::System, None, None).unwrap();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.source == "prearm")
+        .expect("the pinned pure-prearm module");
+    assert!(!module.corroborated);
+    assert_eq!(uncorroborated_count(&engine.plan, 0, 0), 1);
+    assert_eq!(engine.counters.uncorroborated, 0);
 }
 
 /// Module-only discovery pins the listed file and scans nothing: no

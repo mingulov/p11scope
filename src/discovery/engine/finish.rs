@@ -3,7 +3,6 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
-
 impl Engine {
     /// True when the stashed triple shows negative conservation on a
     /// measured ring (userspace consumed plus queued above kernel
@@ -984,6 +983,7 @@ impl Engine {
             &first_stamps,
             &proofs,
         );
+        super::module_only::file_unproven_module_only_gaps(self, used);
         self.publish_terminal_learned_records();
         if !self.prearm.is_empty() {
             // Retire after assembly: deactivation unresolves declared keys,

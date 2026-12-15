@@ -821,3 +821,109 @@ fn witness_clear_path_emits_no_sentinel_or_reason() {
         }
     }
 }
+
+/// The module-only unproven-coverage gaps filed on `engine`, exact.
+fn module_only_unproven_gaps(engine: &Engine) -> Vec<crate::render::SkippedOut> {
+    engine
+        .discovery
+        .modules_skipped
+        .iter()
+        .filter(|skip| skip.reason == super::module_only::MODULE_ONLY_UNPROVEN_REASON)
+        .cloned()
+        .collect()
+}
+
+/// The mapped fixture's plan carries scan corroboration the module-only
+/// lane never performs; normalize its source to the pure-prearm shape
+/// module-only discovery actually plans, keeping the mapped windows.
+fn as_pure_prearm(engine: &mut Engine) {
+    for module in &mut engine.plan.modules {
+        module.source = "prearm";
+    }
+}
+
+#[test]
+fn module_only_proved_by_ordering_proof_files_no_gap() {
+    let (fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
+    engine.module_only = vec![fixture.provider_path().to_path_buf()];
+    as_pure_prearm(&mut engine);
+    let object = watched_object(&engine);
+    let proof = clean_proof(&engine, object, 50, 900);
+    plant(&mut engine, object, proof);
+    finish(&mut engine, &session, false);
+    let record = watched_prearm_record(&engine);
+    assert_eq!(record.unobserved_windows, Some(Vec::new()));
+    assert_eq!(module_only_unproven_gaps(&engine), vec![]);
+}
+
+#[test]
+fn module_only_unproved_mapped_module_files_named_partial_gap() {
+    let (fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
+    engine.module_only = vec![fixture.provider_path().to_path_buf()];
+    as_pure_prearm(&mut engine);
+    let path = watched_prearm_record(&engine).path.clone();
+    finish(&mut engine, &session, false);
+    let record = watched_prearm_record(&engine);
+    assert_eq!(record.unobserved_windows, Some(pre_attach_window_50_900()));
+    assert_eq!(
+        module_only_unproven_gaps(&engine),
+        vec![crate::render::SkippedOut {
+            name: path,
+            reason: super::module_only::MODULE_ONLY_UNPROVEN_REASON.to_string(),
+        }]
+    );
+}
+
+#[test]
+fn module_only_clean_never_mapped_watch_files_no_gap() {
+    let fixture = DiscoveryLifecycleFixture::start();
+    let provider = fixture.provider_path().to_path_buf();
+    let mut engine = discover_prearm_never_mapped(&fixture, &[provider.clone()], false);
+    engine.module_only = vec![provider];
+    let mut session = ScriptedSession::default();
+    stamp_all_slots(&engine, &mut session, 900);
+    finish(&mut engine, &session, false);
+    let record = watched_prearm_record(&engine);
+    assert_eq!(record.unobserved_windows, None);
+    assert_eq!(module_only_unproven_gaps(&engine), vec![]);
+}
+
+#[test]
+fn module_only_never_mapped_but_used_files_named_partial_gap() {
+    let fixture = DiscoveryLifecycleFixture::start();
+    let provider = fixture.provider_path().to_path_buf();
+    let mut engine = discover_prearm_never_mapped(&fixture, &[provider.clone()], false);
+    engine.module_only = vec![provider];
+    let mut session = ScriptedSession::default();
+    stamp_all_slots(&engine, &mut session, 900);
+    let path = watched_prearm_record(&engine).path.clone();
+    let used: BTreeSet<crate::plan::ModuleId> =
+        [watched_prearm_record(&engine).id].into_iter().collect();
+    engine.finish_prearm_capture(
+        &session,
+        PrearmWatchEnd::ScopeEnd,
+        &used,
+        &[],
+        Some(5000),
+        &crate::metrics::KernelEvidence::default(),
+        0,
+        None,
+        false,
+        None,
+    );
+    assert_eq!(
+        module_only_unproven_gaps(&engine),
+        vec![crate::render::SkippedOut {
+            name: path,
+            reason: super::module_only::MODULE_ONLY_UNPROVEN_REASON.to_string(),
+        }]
+    );
+}
+
+#[test]
+fn non_module_only_unproved_module_files_no_gap() {
+    let (_fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
+    as_pure_prearm(&mut engine);
+    finish(&mut engine, &session, false);
+    assert_eq!(module_only_unproven_gaps(&engine), vec![]);
+}

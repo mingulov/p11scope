@@ -38,6 +38,105 @@ impl Engine {
     }
 }
 
+/// The named cause filed for a listed provider whose pre-attach
+/// coverage module-only capture cannot prove. Carried in
+/// `discovery.modules_skipped`, it forces `PARTIAL` until a proof or a
+/// clean never-mapped watch covers the module.
+pub(super) const MODULE_ONLY_UNPROVEN_REASON: &str = "module-only capture: pre-attach coverage of this listed provider is unproven (no ordering-evidence proof and no clean never-mapped watch); calls before its probes attached may be missed";
+
+/// `uncorroborated_count` with the module-only carve: pure-prearm
+/// modules (`source == "prearm"` exactly) never count, because no scan
+/// ran to corroborate them by design. Every other uncorroborated
+/// source, plus identity mismatches and manifest fallbacks, still
+/// counts exactly as the ordinary counter does.
+pub(super) fn uncorroborated_count_module_only(
+    plan: &plan::AttachPlan,
+    identity_mismatches: usize,
+    manifest_fallbacks: usize,
+) -> u64 {
+    let counted = plan
+        .modules
+        .iter()
+        .filter(|module| {
+            (module.source.contains("manifest") || module.source.contains("prearm"))
+                && !module.corroborated
+                && module.source != "prearm"
+        })
+        .count();
+    (counted + identity_mismatches + manifest_fallbacks) as u64
+}
+
+/// Terminal proof-aware gap filing for module-only captures, run after
+/// evidence assembly in `finish_prearm_capture`. A pure-prearm module
+/// is proven only by an R2-D1-6 proof (its assembled
+/// `unobserved_windows` is the explicitly empty list) or by a clean
+/// never-mapped watch: no window, an attached declared set, a watch
+/// that ended by scope end or stop with no object change, no scan or
+/// loader ever mapped it, and no call was ever observed through it.
+/// Anything else files one named `modules_skipped` gap, so unproven
+/// pre-attach coverage reads `PARTIAL` instead of inheriting the
+/// carve-out's silence.
+pub(super) fn file_unproven_module_only_gaps(
+    engine: &mut Engine,
+    used: &std::collections::BTreeSet<plan::ModuleId>,
+) {
+    if !engine.module_only_active() {
+        return;
+    }
+    // Collect first: the filing mutates `discovery`/`plan` below.
+    let mut subjects: Vec<String> = Vec::new();
+    for module in &engine.plan.modules {
+        if module.source != "prearm" {
+            continue;
+        }
+        let record = engine
+            .discovery
+            .modules
+            .iter()
+            .find(|record| record.id == module.id);
+        let proven = record.is_some_and(|record| {
+            let proof_empty = record
+                .unobserved_windows
+                .as_ref()
+                .is_some_and(Vec::is_empty);
+            let mapped = record.sources.contains(&"scan") || record.first_loaded_by.is_some();
+            let clean_watch = record.watch.as_ref().is_some_and(|watch| {
+                watch.changed.is_none()
+                    && matches!(
+                        watch.ended_by,
+                        Some(crate::render::PrearmWatchEnd::ScopeEnd)
+                            | Some(crate::render::PrearmWatchEnd::Stop)
+                    )
+            });
+            let never_mapped_clean = record.unobserved_windows.is_none()
+                && clean_watch
+                && !mapped
+                && !used.contains(&module.id)
+                && matches!(record.attached_at_ns, Some(Some(_)));
+            proof_empty || never_mapped_clean
+        });
+        if !proven {
+            subjects.push(module.path.clone());
+        }
+    }
+    for subject in subjects {
+        let gap = Skipped {
+            subject: subject.clone(),
+            reason: MODULE_ONLY_UNPROVEN_REASON.into(),
+        };
+        if !engine.plan.modules_skipped.contains(&gap) {
+            engine.plan.modules_skipped.push(gap.clone());
+        }
+        let rendered = crate::render::SkippedOut {
+            name: gap.subject.clone(),
+            reason: gap.reason.clone(),
+        };
+        if !engine.discovery.modules_skipped.contains(&rendered) {
+            engine.discovery.modules_skipped.push(rendered);
+        }
+    }
+}
+
 /// The module-only initial plan: retain the pin-only named view for
 /// `--pid` path resolution, reserve trusted rows for the listed files,
 /// pin them through the shared pre-arm worker, and leave every scan

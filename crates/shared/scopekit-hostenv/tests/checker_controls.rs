@@ -266,6 +266,48 @@ fn checker_lane_flag_accepts_pristine_lane_tree() {
     );
 }
 
+#[test]
+fn checker_rejects_stale_labelled_anchor() {
+    // A labelled pair row (`path:line` `ident`, with nothing else in
+    // the site cell) pins the line to the named item: the correct
+    // anchor passes, a blank-line anchor and a wrong-function anchor
+    // both fail even though the path exists, the line is in range,
+    // and the line sits in a test span.
+    let root = scratch_root("anchor");
+    let _cleanup = Cleanup { root: root.clone() };
+    std::fs::write(
+        root.join("src/foo_tests.rs"),
+        "fn labelled_fn() {}\n\nfn other_fn() {}\n",
+    )
+    .expect("scratch source writes");
+    let write_inventory = |line: u32| {
+        std::fs::write(
+            root.join("crates/shared/scopekit-hostenv/CALLERS.md"),
+            format!(
+                "# scratch inventory\n\nBase: `0000000`.\n\n## 1. Scratch\n\n\
+                 | Site | Reads/parses | Disposition |\n\
+                 |------|--------------|-------------|\n\
+                 | `src/foo_tests.rs:{line}` `labelled_fn` | scratch | TEST (stays) |\n"
+            ),
+        )
+        .expect("scratch CALLERS.md writes");
+    };
+    write_inventory(1);
+    let (ok, text) = run_checker(&root, false);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "the true anchor must pass, got:\n{text}"
+    );
+    for stale in [2_u32, 3] {
+        write_inventory(stale);
+        let (ok, text) = run_checker(&root, false);
+        assert!(
+            !ok && text.contains("does not contain labelled item `labelled_fn`"),
+            "stale anchor at line {stale} must fail the line-content pin, got:\n{text}"
+        );
+    }
+}
+
 struct Cleanup {
     root: PathBuf,
 }

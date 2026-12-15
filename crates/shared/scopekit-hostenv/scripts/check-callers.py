@@ -17,7 +17,12 @@ allocator tuning) and cites only real sites:
    current tree, so integrated trees (whose committed sources
    legitimately differ from the lane base) stay checkable.
 2. MARKERS EXIST: every `` `path:line` `` marker in CALLERS.md §§1-11
-   resolves (path exists, line in range). Catches wrong paths.
+   resolves (path exists, line in range), and the cited line carries
+   content: it is not blank or a plain comment (doc comments may
+   anchor a definition). A labelled pair row (site cell is exactly
+   alternating `` `path:line` `` / plain-identifier spans) also pins
+   each cited line to its named identifier. Catches wrong paths and
+   stale anchors shifted onto blanks, comments, or neighbours.
 3. EXACT (strict both ways, stable sort): for every hostenv symbol or
    domain literal in EXACT_PATTERNS, the production grep hits must be
    cited by a non-TEST row. Missing hits are uninventoried sites.
@@ -676,6 +681,7 @@ def main():
 
     # --- 1. parse CALLERS.md markers --------------------------------------
     markers = []  # (path, line|None, disposition, rowno)
+    labelled = []  # (path, line, ident, rowno) from labelled pair rows
     section = 0
     for rowno, line in enumerate(callers_text.split("\n"), start=1):
         msect = re.match(r"## (\d+)\.", line)
@@ -692,6 +698,24 @@ def main():
             fail(f"CALLERS.md:{rowno}: unparseable disposition {cells[-1][:40]!r}")
             continue
         found = re.findall(r"`([^`]+)`", cells[0])
+        # Labelled pair rows: the site cell is exactly alternating
+        # `path:line` / plain-identifier spans with no other text.
+        # Each pair pins its cited line to the named identifier
+        # (layer 2b below); group rows that list several hits under
+        # one trailing symbol name are not pair rows.
+        if (
+            len(found) >= 2
+            and len(found) % 2 == 0
+            and not re.sub(r"`[^`]+`", "", cells[0]).strip()
+            and all(
+                re.match(r"^(?:src|crates|tests)/[^*?\s]+\.rs:\d+$", found[k])
+                and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", found[k + 1])
+                for k in range(0, len(found), 2)
+            )
+        ):
+            for k in range(0, len(found), 2):
+                pth, lno_s = found[k].rsplit(":", 1)
+                labelled.append((pth, int(lno_s), found[k + 1], rowno))
         # Only path-like spans are machine markers; other code spans
         # (symbol names) are prose and ignored.
         pathlike = [m for m in found if re.match(r"^(?:src|crates|tests)/\S+$", m)]
@@ -740,6 +764,45 @@ def main():
             nlines = sum(1 for _ in fh)
         if lno < 1 or lno > nlines:
             fail(f"CALLERS.md:{rowno}: line {lno} out of range for {path} ({nlines})")
+
+    # --- 2b. line content ---------------------------------------------------
+    # A cited line must be a code line: a blank or plain-comment line
+    # is not a site (doc comments may anchor the definition they
+    # document). Labelled pair rows additionally require the named
+    # identifier on the cited line itself, so a stale anchor shifted
+    # by an insertion above the item fails here instead of passing
+    # on path/range/test-span alone.
+    line_cache = {}
+
+    def cited_line(path, lno):
+        if path not in line_cache:
+            try:
+                with open(os.path.join(root, path), encoding="utf-8", errors="replace") as fh:
+                    line_cache[path] = fh.read().split("\n")
+            except OSError:
+                line_cache[path] = []
+        lines = line_cache[path]
+        return lines[lno - 1] if 1 <= lno <= len(lines) else ""
+
+    for path, lno, _disp, rowno in markers:
+        if lno is None or "*" in path or "?" in path:
+            continue
+        stripped = cited_line(path, lno).strip()
+        if not stripped:
+            fail(f"CALLERS.md:{rowno}: cited line is blank: {path}:{lno}")
+        elif (
+            stripped.startswith("//")
+            and not stripped.startswith("///")
+            and not stripped.startswith("//!")
+        ):
+            fail(f"CALLERS.md:{rowno}: cited line is a plain comment: {path}:{lno}")
+    for path, lno, ident, rowno in labelled:
+        if not re.search(rf"\b{re.escape(ident)}\b", cited_line(path, lno)):
+            fail(
+                f"CALLERS.md:{rowno}: cited line does not contain labelled "
+                f"item `{ident}`: {path}:{lno}"
+            )
+    print(f"labelled pairs: {len(labelled)}")
 
     # --- grep universe ------------------------------------------------------
     def run_grep(patterns):

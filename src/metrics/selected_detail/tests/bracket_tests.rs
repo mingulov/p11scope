@@ -65,8 +65,7 @@ fn selected_detail_after_bracket_matches_unchanged_cumulative_loss() {
         SEQ_AFTER,
         CounterMode::Counts,
         Some(&after),
-        counter_loss_cells(&before.view().kernel),
-        false,
+        before.view().kernel,
     );
     let report = close_detail_window_on_banks(
         window,
@@ -150,8 +149,10 @@ fn selected_detail_after_bracket_unknown_before_mismatches() {
         SEQ_AFTER,
         CounterMode::Counts,
         Some(&after),
-        counter_loss_cells(&before.view().kernel),
-        true,
+        KernelEvidence {
+            unknown_cells: 1,
+            ..before.view().kernel
+        },
     );
     let report = close_detail_window_on_banks(
         window,
@@ -265,6 +266,9 @@ fn selected_detail_after_bracket_acceptance_discloses_without_promotion() {
         &counts_for(&scene.plan, 5, 7),
         window_of(20, 30),
     );
+    // The latched bad read installed no baseline, so there is no
+    // kernel interval to compare against: mismatched on kernel
+    // evidence (never a self-comparison), still never Matched.
     assert_eq!(
         accept_after_bracket(
             &mut stuck,
@@ -274,7 +278,7 @@ fn selected_detail_after_bracket_acceptance_discloses_without_promotion() {
             brgen,
             &mut stuck_seq
         ),
-        AfterBracketAcceptance::Mismatched("rejected")
+        AfterBracketAcceptance::Mismatched("kernel")
     );
     assert_eq!(stuck_seq, 0, "a latched-out acquisition assigns no seq");
     // Wrong-mode acquisition: mismatched without observing.
@@ -298,6 +302,42 @@ fn selected_detail_after_bracket_acceptance_discloses_without_promotion() {
         AfterBracketAcceptance::Mismatched("mode")
     );
     assert_eq!(seq, 2, "a mismatched acquisition assigns no seq");
+}
+
+#[test]
+fn selected_detail_after_bracket_without_baseline_mismatches_kernel() {
+    // No accepted before bracket installed a baseline: the after
+    // read must not compare against itself as a clean empty
+    // interval. It mismatches on kernel evidence, assigns no seq,
+    // and observes nothing (the next window still opens on a fresh
+    // before bracket).
+    let pool = test_pool();
+    let scene = stage_two_providers(pool);
+    let mut brackets =
+        BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+    let mut seq = 0;
+    let brgen = NonZeroU64::new(BROAD_GENERATION).unwrap();
+    let read = scripted_read(
+        &scene.pool,
+        &scene.plan,
+        brgen,
+        CounterMode::Counts,
+        &counts_for(&scene.plan, 3, 5),
+        window_of(10, 20),
+    );
+    assert_eq!(
+        accept_after_bracket(
+            &mut brackets,
+            Ok(read),
+            &scene.plan,
+            CounterMode::Counts,
+            brgen,
+            &mut seq,
+        ),
+        AfterBracketAcceptance::Mismatched("kernel")
+    );
+    assert_eq!(seq, 0, "a baseline-less close assigns no seq");
+    assert!(brackets.collector.current().is_none());
 }
 
 #[test]

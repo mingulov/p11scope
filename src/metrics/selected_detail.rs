@@ -716,22 +716,22 @@ pub(super) fn accept_after_bracket(
             return AfterBracketAcceptance::Unavailable;
         }
     };
-    // The before vector is the installed baseline's loss cells; with no
-    // baseline the interval is empty, so the read's own cells compare
-    // cleanly instead of defecting on cumulative counts. Either side's
-    // unknown flag travels with its cells: unread evidence never
-    // compares equal as zeros.
-    let (before, before_unknown) = brackets
-        .collector
-        .current()
-        .map(|current| {
-            let kernel = current.view().kernel;
-            (counter_loss_cells(&kernel), kernel.unknown_cells != 0)
-        })
-        .unwrap_or_else(|| {
-            let kernel = read.view().kernel;
-            (counter_loss_cells(&kernel), kernel.unknown_cells != 0)
-        });
+    // The before vector is the installed baseline's loss cells. With
+    // no baseline there is no interval to compare: comparing the read
+    // against itself would masquerade as a clean window, so the
+    // acquisition mismatches on kernel evidence without observing
+    // (the driver accepts a before bracket before any close, so this
+    // is unreachable in production). Either side's unknown flag
+    // travels with its cells: unread evidence never compares equal
+    // as zeros.
+    let Some(current) = brackets.collector.current() else {
+        return AfterBracketAcceptance::Mismatched("kernel");
+    };
+    let before_kernel = current.view().kernel;
+    let (before, before_unknown) = (
+        counter_loss_cells(&before_kernel),
+        before_kernel.unknown_cells != 0,
+    );
     if let Some(reason) =
         after_bracket_mismatch(&read, mode, generation, broad_plan, &before, before_unknown)
     {
@@ -1085,15 +1085,13 @@ pub(crate) fn verify_reserve_inputs(
     resolve_endpoint(request, bundle.convert_subset(), broad_plan, broad_objects)
 }
 
-/// Read-intrinsic rejection of a bracketing acquisition, mirroring
-/// the fail-closed inputs of the collector's own validation: a
-/// saturated or contended producer, or nonzero kernel loss/control
-/// evidence. `Some(reason)` names the defect for the after bracket;
-/// the before bracket refuses on any of them. The session path
-/// observes through the collector itself, which rejects these same
-/// reads; this is the shared read-intrinsic half both paths enforce.
-/// A saturated or contended producer is no bracket: health fails
-/// the read at reserve and at close alike.
+/// Read-intrinsic health rejection of a bracketing acquisition: a
+/// saturated or contended producer is no bracket. `Some(reason)`
+/// names the defect for the after bracket; the before bracket
+/// refuses on it. Kernel loss is not a health defect: the collector
+/// accepts counted loss on the read, and the selected-detail window
+/// compares loss across its interval in [`bracket_loss_mismatch`],
+/// never cumulatively.
 fn bracket_health_defect(
     view: super::counter_collector::CounterReadView<'_>,
 ) -> Option<&'static str> {
@@ -1361,16 +1359,17 @@ impl NativeActivationSource for GatedActivationSource {
 /// failed-acquisition boundary: the last accepted seq brackets the
 /// close but must never masquerade as a fresh after-read. The read
 /// stays metrics-private (`CounterRead` is a collector type): only
-/// metrics code builds brackets, from live or injected reads. `before`
-/// is the before read's loss vector: kernel loss compares the after
-/// read's cells against it, so unchanged cumulative counts match.
+/// metrics code builds brackets, from live or injected reads.
+/// `before_kernel` is the before read's kernel evidence as one typed
+/// value: kernel loss compares the after read's cells against it (and
+/// its unknown flag), so unchanged cumulative counts match and an
+/// inconsistent cells/unknown pairing cannot be constructed.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CloseBracket<'a> {
     seq_after: u64,
     mode: CounterMode,
     read: Option<&'a CounterRead>,
-    before: [u64; COUNTER_LOSS_CELLS],
-    before_unknown: bool,
+    before_kernel: super::KernelEvidence,
 }
 
 impl<'a> CloseBracket<'a> {
@@ -1378,15 +1377,13 @@ impl<'a> CloseBracket<'a> {
         seq_after: u64,
         mode: CounterMode,
         read: Option<&'a CounterRead>,
-        before: [u64; COUNTER_LOSS_CELLS],
-        before_unknown: bool,
+        before_kernel: super::KernelEvidence,
     ) -> Self {
         Self {
             seq_after,
             mode,
             read,
-            before,
-            before_unknown,
+            before_kernel,
         }
     }
 }
@@ -1394,8 +1391,9 @@ impl<'a> CloseBracket<'a> {
 /// How the after bracket checked against the live close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CloseBracketVerdict {
-    /// The after read is fresh for this broad (generation, rows, mode,
-    /// health and kernel evidence all match the close).
+    /// The after read is fresh for this broad (generation, rows, mode
+    /// and health match the close, and no kernel loss landed inside
+    /// the window), so it brackets the close.
     Matched,
     /// No accepted final read (acquisition failed): the lineage still
     /// delivers with the live after-mark, but the read bracket is
@@ -1630,13 +1628,14 @@ pub(super) fn verify_after_bracket(
     let Some(read) = bracket.read else {
         return CloseBracketVerdict::AfterUnavailable;
     };
+    let before = counter_loss_cells(&bracket.before_kernel);
     match after_bracket_mismatch(
         read,
         bracket.mode,
         generation,
         broad_plan,
-        &bracket.before,
-        bracket.before_unknown,
+        &before,
+        bracket.before_kernel.unknown_cells != 0,
     ) {
         None => CloseBracketVerdict::Matched,
         Some(reason) => CloseBracketVerdict::Mismatched(reason),
@@ -2887,8 +2886,7 @@ mod tests {
             seq,
             CounterMode::Counts,
             Some(&bracket_after),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let charged_before_close = scene.pool.snapshot().charged_bytes;
         let report = close_detail_window_on_banks(
@@ -3198,8 +3196,7 @@ mod tests {
                 SEQ_AFTER,
                 CounterMode::Counts,
                 Some(&after),
-                [0; COUNTER_LOSS_CELLS],
-                false,
+                KernelEvidence::default(),
             );
             let report = close_detail_window_on_banks(
                 window,
@@ -3490,8 +3487,7 @@ mod tests {
             seq,
             CounterMode::Counts,
             None,
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             window,
@@ -3642,8 +3638,7 @@ mod tests {
             2,
             CounterMode::Counts,
             Some(&bracket_after),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             active,
@@ -3794,8 +3789,7 @@ mod tests {
             SEQ_BEFORE + 1,
             CounterMode::Counts,
             Some(&bracket_after),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             window,
@@ -3874,8 +3868,7 @@ mod tests {
                 SEQ_AFTER,
                 make_mode,
                 Some(&wrong),
-                [0; COUNTER_LOSS_CELLS],
-                false,
+                KernelEvidence::default(),
             );
             let report = close_detail_window_on_banks(
                 window,
@@ -3982,8 +3975,7 @@ mod tests {
             SEQ_AFTER,
             CounterMode::Counts,
             Some(&foreign),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             window,
@@ -4035,8 +4027,7 @@ mod tests {
             SEQ_AFTER,
             CounterMode::Counts,
             Some(&failed),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             window,
@@ -4285,8 +4276,7 @@ mod tests {
             SEQ_AFTER,
             CounterMode::Counts,
             Some(&after),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             window,
@@ -4453,8 +4443,7 @@ mod tests {
             SEQ_AFTER,
             CounterMode::Counts,
             Some(&after),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             active,
@@ -4859,8 +4848,7 @@ mod tests {
             SEQ_AFTER,
             CounterMode::Counts,
             Some(&after),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             window,
@@ -5099,8 +5087,7 @@ mod tests {
                 SEQ_AFTER,
                 CounterMode::Counts,
                 Some(&after),
-                [0; COUNTER_LOSS_CELLS],
-                false,
+                KernelEvidence::default(),
             );
             let report = close_detail_window_on_banks(
                 window,
@@ -5224,8 +5211,7 @@ mod tests {
             SEQ_AFTER,
             CounterMode::Counts,
             Some(&after),
-            [0; COUNTER_LOSS_CELLS],
-            false,
+            KernelEvidence::default(),
         );
         let report = close_detail_window_on_banks(
             active,

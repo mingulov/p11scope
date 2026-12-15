@@ -14233,13 +14233,21 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
             kem_wired: bool,
             output_non_null: bool,
         ) -> bool {
+            // The production callers pass the x7 register value on
+            // aarch64 and None on SysV (stack cell read through the
+            // reader below); model both from the one spy cell.
+            let arg7_register = if cfg!(target_arch = "aarch64") {
+                self.cell.ok()
+            } else {
+                None
+            };
             adapter_kem_entry(
                 side,
                 descriptor,
                 row,
                 layout,
                 sp,
-                None,
+                arg7_register,
                 kem_wired,
                 output_non_null,
                 false,
@@ -14469,7 +14477,11 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
             },
             "leg {leg}"
         );
-        assert_eq!(reads.len(), 2, "leg {leg}: entry cell plus return read");
+        assert_eq!(
+            reads.len(),
+            if cfg!(target_arch = "aarch64") { 1 } else { 2 },
+            "leg {leg}: entry retention (stack-cell read on SysV, register on aarch64) plus return read"
+        );
         let call = ShapedS1 {
             input0: Some(input0),
             input1: Some(input1),
@@ -14669,8 +14681,8 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
     assert_eq!(result, (0, 7));
     assert_eq!(
         reads.len(),
-        1,
-        "entry cell only; failed return reads nothing"
+        if cfg!(target_arch = "aarch64") { 0 } else { 1 },
+        "entry retention only (stack-cell read on SysV, register on aarch64); failed return reads nothing"
     );
     let (scene, staging, joint, keyuse, success) = drive_shaped(
         &ShapedS1 {

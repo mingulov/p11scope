@@ -1027,7 +1027,7 @@ impl Session {
             descriptors.len() as usize,
             start,
             len,
-            || deadline.is_none_or(|deadline| std::time::Instant::now() < deadline),
+            || deadline.is_none_or(|d| image_query::deadline_open_at(std::time::Instant::now(), d)),
             |index| descriptors.get(&index, 0).map_err(|_| Refusal::Attachment),
         )
     }

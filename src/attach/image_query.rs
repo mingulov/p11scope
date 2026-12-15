@@ -593,6 +593,82 @@ fn session_absence_storage(
     absence_query_storage_bytes(watched_keys, target_copy, sides)
 }
 
+/// One live scan's preparation, shared by the positive and
+/// absence seals: the policy gate first, then the budget, the
+/// watched clone, the domain and the proc custody in that
+/// order, then the budget again, with the file slot read from
+/// the watched clone exactly. Every forwarded value passes
+/// through this forwarder unchanged.
+fn live_scan_prepare<W, P, E>(
+    wants_hooks: bool,
+    mut budget: impl FnMut() -> Result<(), ImageQueryRefusal>,
+    watched: impl FnOnce() -> Option<W>,
+    domain: impl FnOnce() -> Option<NativeDomainId>,
+    proc_dir: impl FnOnce() -> Result<P, E>,
+    slot_of: impl FnOnce(&W) -> u32,
+) -> Result<(P, W, NativeDomainId, u32), ImageQueryRefusal> {
+    if !wants_hooks {
+        return Err(ImageQueryRefusal::Policy);
+    }
+    budget()?;
+    let watched = watched().ok_or(ImageQueryRefusal::Coverage)?;
+    let domain = domain().ok_or(ImageQueryRefusal::Coverage)?;
+    let proc = proc_dir().map_err(|_| ImageQueryRefusal::Custody)?;
+    budget()?;
+    let file_slot = slot_of(&watched);
+    Ok((proc, watched, domain, file_slot))
+}
+
+/// The positive seal over one prepared live scan source: the
+/// source is constructed exactly from the prepared parts and
+/// the domain, slot and fence forward into the scan bracket.
+fn scan_image_seal<'a, F: Fn() -> u64>(
+    session: &'a mut super::Session,
+    pin: &'a crate::process::PidPin,
+    proc: crate::process::ProcPin<'a>,
+    watched: super::WatchedFile,
+    window: ReadWindow,
+    current_fence: F,
+    domain: NativeDomainId,
+    file_slot: u32,
+    fence: u64,
+) -> Result<ImageScanProof, ImageQueryRefusal> {
+    let mut source = LiveImageScan {
+        session,
+        pin,
+        proc,
+        watched,
+        window,
+        current_fence,
+    };
+    scan_with(&mut source, domain, file_slot, fence)
+}
+
+/// The absence seal over one prepared live scan source: the
+/// source is constructed exactly from the prepared parts and
+/// the domain, slot and fence forward into the absence bracket.
+fn prove_image_absence_seal<'a, F: Fn() -> u64>(
+    session: &'a mut super::Session,
+    pin: &'a crate::process::PidPin,
+    proc: crate::process::ProcPin<'a>,
+    watched: super::WatchedFile,
+    window: ReadWindow,
+    current_fence: F,
+    domain: NativeDomainId,
+    file_slot: u32,
+    fence: u64,
+) -> Result<ImageAbsenceProof, ImageQueryRefusal> {
+    let mut source = LiveImageScan {
+        session,
+        pin,
+        proc,
+        watched,
+        window,
+        current_fence,
+    };
+    prove_absence_with(&mut source, domain, file_slot, fence)
+}
+
 impl super::Session {
     /// Read actual retained geometry without cloning WatchedFile or running
     /// a query. The target-copy allowance comes from the same attested pins.
@@ -695,30 +771,25 @@ impl super::Session {
         original_fence: u64,
         current_fence: impl Fn() -> u64,
     ) -> Result<ImageScanProof, ImageQueryRefusal> {
-        if !self.policy.wants_instance_hooks() {
-            return Err(ImageQueryRefusal::Policy);
-        }
-        check_deadline(window.deadline())?;
-        let watched = self
-            .instance
-            .watched(object)
-            .cloned()
-            .ok_or(ImageQueryRefusal::Coverage)?;
-        let domain = self.native_domain().ok_or(ImageQueryRefusal::Coverage)?;
-        let proc = pin
-            .open_proc_dir()
-            .map_err(|_| ImageQueryRefusal::Custody)?;
-        check_deadline(window.deadline())?;
-        let file_slot = watched.file_slot;
-        let mut source = LiveImageScan {
-            session: self,
+        let (proc, watched, domain, file_slot) = live_scan_prepare(
+            self.policy.wants_instance_hooks(),
+            || check_deadline(window.deadline()),
+            || self.instance.watched(object).cloned(),
+            || self.native_domain(),
+            || pin.open_proc_dir(),
+            |watched| watched.file_slot,
+        )?;
+        scan_image_seal(
+            self,
             pin,
             proc,
             watched,
             window,
             current_fence,
-        };
-        scan_with(&mut source, domain, file_slot, original_fence)
+            domain,
+            file_slot,
+            original_fence,
+        )
     }
 
     /// Seal one provider-free interval for one watched file through
@@ -737,30 +808,25 @@ impl super::Session {
         original_fence: u64,
         current_fence: impl Fn() -> u64,
     ) -> Result<ImageAbsenceProof, ImageQueryRefusal> {
-        if !self.policy.wants_instance_hooks() {
-            return Err(ImageQueryRefusal::Policy);
-        }
-        check_deadline(window.deadline())?;
-        let watched = self
-            .instance
-            .watched(object)
-            .cloned()
-            .ok_or(ImageQueryRefusal::Coverage)?;
-        let domain = self.native_domain().ok_or(ImageQueryRefusal::Coverage)?;
-        let proc = pin
-            .open_proc_dir()
-            .map_err(|_| ImageQueryRefusal::Custody)?;
-        check_deadline(window.deadline())?;
-        let file_slot = watched.file_slot;
-        let mut source = LiveImageScan {
-            session: self,
+        let (proc, watched, domain, file_slot) = live_scan_prepare(
+            self.policy.wants_instance_hooks(),
+            || check_deadline(window.deadline()),
+            || self.instance.watched(object).cloned(),
+            || self.native_domain(),
+            || pin.open_proc_dir(),
+            |watched| watched.file_slot,
+        )?;
+        prove_image_absence_seal(
+            self,
             pin,
             proc,
             watched,
             window,
             current_fence,
-        };
-        prove_absence_with(&mut source, domain, file_slot, original_fence)
+            domain,
+            file_slot,
+            original_fence,
+        )
     }
 }
 

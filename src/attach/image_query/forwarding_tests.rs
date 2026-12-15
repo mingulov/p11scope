@@ -434,28 +434,41 @@ fn production_forwarding_glue_matches_pinned_bodies() {
         "fn session_absence_storage",
         "let watched_keys = watched_keys?; let sides = side_lens.try_fold(0usize, |count, len| count.checked_add(len))?; absence_query_storage_bytes(watched_keys, target_copy, sides)",
     );
-    // scan_image / prove_image_absence construction forwards its
-    // domain, deadline checks and final scan delegation exactly;
-    // the bracket protocol itself is driven with a fake source.
-    pinned(
+    // scan_image / prove_image_absence are only the shared
+    // preparation forwarder plus their seal forwarder, whole
+    // body: no dropped deadline check, extraction or forwarded
+    // value survives an inserted or rebound statement. The
+    // preparation itself is driven behaviourally below, and
+    // the seals construct the source and delegate whole.
+    pinned_exact(
         "src/attach/image_query.rs",
         "Session::scan_image",
-        &[
-            "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); }",
-            "check_deadline(window.deadline())?;",
-            "let domain = self.native_domain().ok_or(ImageQueryRefusal::Coverage)?;",
-            "scan_with(&mut source, domain, file_slot, original_fence)",
-        ],
+        "let (proc, watched, domain, file_slot) = live_scan_prepare( self.policy.wants_instance_hooks(), || check_deadline(window.deadline()), || self.instance.watched(object).cloned(), || self.native_domain(), || pin.open_proc_dir(), |watched| watched.file_slot, )?; scan_image_seal( self, pin, proc, watched, window, current_fence, domain, file_slot, original_fence, )",
     );
-    pinned(
+    pinned_exact(
         "src/attach/image_query.rs",
         "Session::prove_image_absence",
-        &[
-            "if !self.policy.wants_instance_hooks() { return Err(ImageQueryRefusal::Policy); }",
-            "check_deadline(window.deadline())?;",
-            "let domain = self.native_domain().ok_or(ImageQueryRefusal::Coverage)?;",
-            "prove_absence_with(&mut source, domain, file_slot, original_fence)",
-        ],
+        "let (proc, watched, domain, file_slot) = live_scan_prepare( self.policy.wants_instance_hooks(), || check_deadline(window.deadline()), || self.instance.watched(object).cloned(), || self.native_domain(), || pin.open_proc_dir(), |watched| watched.file_slot, )?; prove_image_absence_seal( self, pin, proc, watched, window, current_fence, domain, file_slot, original_fence, )",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn live_scan_prepare",
+        "if !wants_hooks { return Err(ImageQueryRefusal::Policy); } budget()?; let watched = watched().ok_or(ImageQueryRefusal::Coverage)?; let domain = domain().ok_or(ImageQueryRefusal::Coverage)?; let proc = proc_dir().map_err(|_| ImageQueryRefusal::Custody)?; budget()?; let file_slot = slot_of(&watched); Ok((proc, watched, domain, file_slot))",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn scan_image_seal",
+        "let mut source = LiveImageScan { session, pin, proc, watched, window, current_fence, }; scan_with(&mut source, domain, file_slot, fence)",
+    );
+    pinned_exact(
+        "src/attach/image_query.rs",
+        "fn prove_image_absence_seal",
+        "let mut source = LiveImageScan { session, pin, proc, watched, window, current_fence, }; prove_absence_with(&mut source, domain, file_slot, fence)",
+    );
+    pinned_exact(
+        "src/attach/snapshot.rs",
+        "Session::semantic_receipt_readback_stride",
+        "use crate::semantic_capture::CurrentReceiptRefusal as Refusal; let map = self.ebpf.map(\"DESCRIPTORS\").ok_or(Refusal::Attachment)?; let descriptors: Array<_, SlotSemantics> = Array::try_from(map).map_err(|_| Refusal::Attachment)?; semantic_receipt_readback_range( self.policy, descriptors.len() as usize, start, len, || deadline.is_none_or(|d| image_query::deadline_open_at(std::time::Instant::now(), d)), |index| descriptors.get(&index, 0).map_err(|_| Refusal::Attachment), )",
     );
     // The raised source layer forwards through the tested
     // audit value and domain forwarders, nothing else.
@@ -602,6 +615,61 @@ fn deadline_open_at_decision_boundary() {
     );
 }
 
+/// No production clock comparison lives outside the injected
+/// clock helper: every live comparison in this module and in
+/// the snapshot receipt readback forwards through the tested
+/// predicate, so an inline comparison reintroduced at any site
+/// fails here.
+#[test]
+fn no_inline_clock_comparison_outside_deadline_open_at() {
+    fn squashed(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+    for (path, helper_count) in [
+        ("src/attach/image_query.rs", 1usize),
+        ("src/attach/snapshot.rs", 0usize),
+    ] {
+        let text = squashed(crate::test_support::split_sources::production(path));
+        for needle in [
+            "Instant::now() <",
+            "Instant::now() <=",
+            "Instant::now() >",
+            "Instant::now() >=",
+            "Instant::now() ==",
+            "< Instant::now()",
+            "<= Instant::now()",
+            "> Instant::now()",
+            ">= Instant::now()",
+        ] {
+            assert_eq!(
+                text.matches(needle).count(),
+                0,
+                "{path}: inline clock comparison {needle:?} in production text"
+            );
+        }
+        assert_eq!(
+            text.matches("now < deadline").count(),
+            helper_count,
+            "{path}: the helper comparison occurs only in the helper"
+        );
+        for needle in [
+            "now <= deadline",
+            "now > deadline",
+            "now >= deadline",
+            "deadline < now",
+            "deadline <= now",
+            "deadline > now",
+            "deadline >= now",
+        ] {
+            assert_eq!(
+                text.matches(needle).count(),
+                0,
+                "{path}: inline clock comparison {needle:?} in production text"
+            );
+        }
+    }
+}
+
 /// The one-shot continuity discard: true and false both succeed
 /// as `()`, and refusals forward exactly (never swallowed).
 #[test]
@@ -713,6 +781,127 @@ fn session_absence_storage_forwards_its_inputs() {
         session_absence_storage(Some(17), [usize::MAX, 1].into_iter(), 12_345),
         None,
         "an overflowing side sum refuses, never saturates"
+    );
+}
+
+/// One live scan's preparation: the policy gate, both budget
+/// checks, the watched clone, the domain, the proc custody
+/// and the file slot forward in exactly that order, with
+/// every refusal keeping its attribution. A dropped budget
+/// check, a zeroed slot or a reordered gate changes the order
+/// log, a call count or an exact forwarded value here.
+#[test]
+fn live_scan_prepare_forwards_in_exact_order() {
+    use ImageQueryRefusal::*;
+    use std::cell::{Cell, RefCell};
+    struct Case {
+        wants_hooks: bool,
+        budget_fail_at: usize,
+        watched: Option<(u32, u32)>,
+        domain: Option<NativeDomainId>,
+        proc_dir: Result<u32, u32>,
+    }
+    fn run(
+        case: &Case,
+    ) -> (
+        Result<(u32, (u32, u32), NativeDomainId, u32), ImageQueryRefusal>,
+        Vec<&'static str>,
+    ) {
+        let log = RefCell::new(Vec::new());
+        let budgets = Cell::new(0usize);
+        let watched = case.watched;
+        let domain = case.domain;
+        let proc_dir = case.proc_dir;
+        let result = live_scan_prepare(
+            case.wants_hooks,
+            || {
+                log.borrow_mut().push("budget");
+                budgets.set(budgets.get() + 1);
+                if budgets.get() == case.budget_fail_at {
+                    Err(Deadline)
+                } else {
+                    Ok(())
+                }
+            },
+            || {
+                log.borrow_mut().push("watched");
+                watched
+            },
+            || {
+                log.borrow_mut().push("domain");
+                domain
+            },
+            || {
+                log.borrow_mut().push("proc");
+                proc_dir
+            },
+            |watched: &(u32, u32)| {
+                log.borrow_mut().push("slot");
+                watched.0
+            },
+        );
+        (result, log.into_inner())
+    }
+    let domain = NativeDomainId::mint();
+    let base = || Case {
+        wants_hooks: true,
+        budget_fail_at: usize::MAX,
+        watched: Some((424_242, 111_111)),
+        domain: Some(domain),
+        proc_dir: Ok(777_777),
+    };
+    let mut case = base();
+    case.wants_hooks = false;
+    assert_eq!(
+        run(&case),
+        (Err(Policy), vec![]),
+        "the policy gate refuses first"
+    );
+    let mut case = base();
+    case.budget_fail_at = 1;
+    assert_eq!(
+        run(&case),
+        (Err(Deadline), vec!["budget"]),
+        "the first budget check refuses before any custody read"
+    );
+    let mut case = base();
+    case.watched = None;
+    assert_eq!(
+        run(&case),
+        (Err(Coverage), vec!["budget", "watched"]),
+        "a missing watched file refuses Coverage"
+    );
+    let mut case = base();
+    case.domain = None;
+    assert_eq!(
+        run(&case),
+        (Err(Coverage), vec!["budget", "watched", "domain"]),
+        "a missing domain refuses Coverage"
+    );
+    let mut case = base();
+    case.proc_dir = Err(999);
+    assert_eq!(
+        run(&case),
+        (Err(Custody), vec!["budget", "watched", "domain", "proc"]),
+        "a proc custody failure refuses Custody"
+    );
+    let mut case = base();
+    case.budget_fail_at = 2;
+    assert_eq!(
+        run(&case),
+        (
+            Err(Deadline),
+            vec!["budget", "watched", "domain", "proc", "budget"]
+        ),
+        "the second budget check refuses after custody"
+    );
+    assert_eq!(
+        run(&base()),
+        (
+            Ok((777_777, (424_242, 111_111), domain, 424_242)),
+            vec!["budget", "watched", "domain", "proc", "budget", "slot"]
+        ),
+        "every prepared value forwards exactly"
     );
 }
 

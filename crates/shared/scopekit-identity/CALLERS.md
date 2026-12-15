@@ -140,6 +140,10 @@ spellings. Deliberately outside, with their owners:
 | `crates/manifest/src/maps.rs:27` | `from_kdev` | `exact:kdev-decode-arith` | `dev::KernelDev` | PORTED arithmetic | the masked shift itself, ported verbatim |
 | `crates/manifest/src/maps.rs:35` | `to_kdev` | `exact:to_kdev` | `dev::MapsDev` | PORTED kernel encode | definition; frozen copy in tests/differential_dev.rs; switch: callers use MapsDev{..}.to_kernel().word() |
 | `crates/manifest/src/maps.rs:36` | `to_kdev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
+| `crates/shared/scopekit-procfs/src/maps.rs:30` | `from_kdev` | `exact:from_kdev` | - | OUT verbatim duplicate | procfs Device::from_kdev duplicates the manifest decode; conversion arithmetic single-owner moves to scopekit-identity::{dev, file} at wave-3 step 0, procfs keeps the lexical parse shape |
+| `crates/shared/scopekit-procfs/src/maps.rs:32` | `from_kdev` | `exact:kdev-decode-arith` | - | OUT verbatim duplicate | the masked shift itself, duplicated here; retire with the step-0 reconcile above |
+| `crates/shared/scopekit-procfs/src/maps.rs:40` | `to_kdev` | `exact:to_kdev` | - | OUT verbatim duplicate | procfs Device::to_kdev duplicates the manifest encode; reconcile at wave-3 step 0 as above |
+| `crates/shared/scopekit-procfs/src/maps.rs:41` | `to_kdev` | `exact:kdev-encode-arith` | - | OUT verbatim duplicate | the unmasked shift itself, duplicated here; retire with the step-0 reconcile above |
 | `src/attach/instance.rs:1576` | `maps_keys_for_watch` | `exact:kdev-decode-arith` | `dev::KernelDev` | SHAPE hand-rolled from_kdev | switch: replace with KernelDev::decode (identical; minor mask on :1577) |
 | `src/discovery/elf_needed.rs:136` | `kdev_key` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 | `src/discovery/elf_needed.rs:171` | `cache_key_of_metadata` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::from_word(meta.dev()).decode() |
@@ -164,13 +168,13 @@ spellings. Deliberately outside, with their owners:
 | `src/discovery/member_stop.rs:488` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair |
 | `src/discovery/scan/witness.rs:781` | `opened_file_identity_guard` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
 | `src/discovery/scan/witness.rs:782` | `opened_file_identity_guard` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
-| `src/discovery/scan/acquire.rs:1258` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
-| `src/discovery/scan/acquire.rs:1259` | `restated_fd_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/scan/acquire.rs:1271` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
+| `src/discovery/scan/acquire.rs:1272` | `restated_fd_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode |
 | `src/discovery/unbound_exe.rs:224` | `maps_identity_at` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: MapsDev{..}.to_kernel().word() (hex parse stays parser-side) |
 | `src/fanotify.rs:1654` | `mount_identity_of_fd` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
 | `src/fanotify.rs:1655` | `mount_identity_of_fd` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
 | `src/inventory/diff/input.rs:1245` | `parse_module` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: to_kernel on the structured pair |
-| `src/inventory/dashboard_run.rs:1895` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/inventory/dashboard_run.rs:1896` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 | `src/inventory/present/rows.rs:441` | `unknown_exe_label` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 | `src/inventory/present/rows.rs:1645` | `render_snapshot_inner` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 
@@ -183,7 +187,8 @@ does a test record no blanket covers.
 | glob | disposition | notes |
 |---|---|---|
 | `crates/manifest/src/maps.rs` | TEST twin table and round-trip asserts | kdev_word_round_trips_on_every_device_family |
-| `src/attach/image_query.rs` | TEST fixture assert | |
+| `crates/shared/scopekit-procfs/src/maps.rs` | TEST twin table and round-trip asserts | verbatim-duplicate twins of the step-0 OUT rows |
+| `src/attach/image_query/scan_tests.rs` | TEST fixture assert | |
 | `src/attach/instance.rs` | TEST calibration twins | also has production rows above; blankets never excuse them |
 | `src/attach/member_stop.rs` | TEST exec-map twin | |
 | `src/attach/native_retirement_fixture.rs` | TEST cfg(test) fixture module | |

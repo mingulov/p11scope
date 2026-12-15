@@ -3483,6 +3483,18 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// bodies are the previous text verbatim, so x86 code sections are
 /// unchanged): 159224 B, measured with this same lexer on the
 /// integrated source; the previous pin matches its parent.
+/// Re-baselined again for the E0599/warning fixes (the aarch64 x7
+/// helper returning its register value directly, the `_layout`
+/// rename, and the cfg-gated SysV stack-arg import): 159305 B,
+/// measured with this same lexer; the previous pin matches its
+/// parent.
+/// Re-baselined for the aarch64 verifier fix (per-register
+/// fixed-offset noinline readers behind the aarch64 `arg_u64` and
+/// arg-7 cases, replacing the inlined `ctx.arg` switch whose merged
+/// tail dereferenced a modified ctx pointer; the SysV bodies are
+/// unchanged text, so x86 code sections stay identical):
+/// 160267 B, measured with this same lexer; the previous pin
+/// matches its parent.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -3492,8 +3504,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            159305,
-            "a62e8003f5581a81eca2d0f7cfcc341a2fa26201898760cadc567cf1c4b499a5"
+            160267,
+            "208eab0a453872474ff17c2c58a96664ace081f08e722637615e8d82a331cece"
         ),
         "stripped BPF dump must stay byte-identical"
     );

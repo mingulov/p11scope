@@ -801,12 +801,11 @@ fn live_scan_prepare_forwards_in_exact_order() {
         domain: Option<NativeDomainId>,
         proc_dir: Result<u32, u32>,
     }
-    fn run(
-        case: &Case,
-    ) -> (
+    type PreparedRun = (
         Result<(u32, (u32, u32), NativeDomainId, u32), ImageQueryRefusal>,
         Vec<&'static str>,
-    ) {
+    );
+    fn run(case: &Case) -> PreparedRun {
         let log = RefCell::new(Vec::new());
         let budgets = Cell::new(0usize);
         let watched = case.watched;

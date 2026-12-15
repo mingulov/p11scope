@@ -4522,7 +4522,7 @@ fn record_object_skips(
     new.sort_by(|a, b| (&a.subject, &a.reason).cmp(&(&b.subject, &b.reason)));
     new.dedup();
     for skip in new {
-        plan.skipped.push(skip.clone());
+        skip_dedup::object_skips_upsert(&mut plan.skipped, skip.clone());
     }
     plan.modules = modules;
 }

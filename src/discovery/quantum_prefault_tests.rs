@@ -455,7 +455,7 @@ fn prefault_seam_honours_the_frame_deadline() {
 /// with the kernel-layout decoder again.
 #[test]
 fn prefault_call_site_precedes_attach_and_never_decodes_st_dev() {
-    let getter = include_str!("engine/getter.rs");
+    let getter = read_source("src/discovery/engine/getter.rs");
     let call = "self.prefault_manifest_getter_data(view, &sites);";
     assert_eq!(getter.matches(call).count(), 1, "exactly one prefault call");
     let call_at = getter.find(call).expect("the prefault call");
@@ -464,11 +464,16 @@ fn prefault_call_site_precedes_attach_and_never_decodes_st_dev() {
         .expect("the export attach after the prefault")
         + call_at;
     assert!(call_at < attach_at, "prefault runs before hooks attach");
-    let prefault = include_str!("engine/getter/prefault.rs");
+    let prefault = read_source("src/discovery/engine/getter/prefault.rs");
     assert!(
         !prefault.contains("from_kdev"),
         "the kernel-layout device decoder never sees a userspace st_dev word"
     );
+}
+
+fn read_source(rel: &str) -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
+        .expect("read the pinned source file")
 }
 
 fn dedup_key(subject: &str, reason: &str) -> (String, String) {
@@ -477,7 +482,7 @@ fn dedup_key(subject: &str, reason: &str) -> (String, String) {
 
 /// Every enrolled count-bearing deferral family merges across its
 /// varying counts at the single dedup owner; the retained record
-/// still carries the first filed count.
+/// still carries the newest filed count.
 #[test]
 fn deferral_shape_keys_merge_count_variants_per_site() {
     let pairs: &[(&str, &str, &str)] = &[
@@ -572,7 +577,7 @@ fn deferral_shape_keys_merge_count_variants_per_site() {
 
 /// Filing each enrolled family twice with different counts through
 /// the owner (`mark_partial`, and `note_object_skips` on the retire
-/// path) leaves exactly one record carrying the first filed count.
+/// path) leaves exactly one record carrying the newest filed count.
 #[test]
 fn counted_deferral_sites_dedupe_at_the_owner() {
     let mut engine = Engine::empty();
@@ -617,8 +622,8 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
     );
     assert_eq!(
         tick_rows[0].reason,
-        "3 new processes pending; tick admitted 2 for deep scanning (tick limit 4)",
-        "the first filed count is carried, never lost"
+        "5 new processes pending; tick admitted 4 for deep scanning (tick limit 4)",
+        "the newest filed count is carried, never lost"
     );
     assert_eq!(
         engine
@@ -647,14 +652,14 @@ fn counted_deferral_sites_dedupe_at_the_owner() {
 /// change at a site without a shape update fails here.
 #[test]
 fn deferral_site_templates_stay_enrolled() {
-    let shape = include_str!("engine/skip_dedup.rs");
-    let retire = include_str!("engine/retire.rs");
+    let shape = read_source("src/discovery/engine/skip_dedup.rs");
+    let retire = read_source("src/discovery/engine/retire.rs");
     assert!(retire.contains("tick admitted"), "retire site wording");
     assert!(
         shape.contains("tick admitted # for deep scanning (tick limit #)"),
         "retire shape enrolled"
     );
-    let scan_orch = include_str!("engine/scan_orch.rs");
+    let scan_orch = read_source("src/discovery/engine/scan_orch.rs");
     for fragment in [
         "reconciliation sweep covered",
         "maps snapshots unavailable",
@@ -672,7 +677,7 @@ fn deferral_site_templates_stay_enrolled() {
     ] {
         assert!(shape.contains(fragment), "scan_orch shape: {fragment}");
     }
-    let engine = include_str!("engine.rs");
+    let engine = read_source("src/discovery/engine.rs");
     assert!(
         engine.contains("processes in scope; "),
         "scan-cap site wording"

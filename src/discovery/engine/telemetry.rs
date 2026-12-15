@@ -206,9 +206,7 @@ impl Engine {
             reason: reason.into(),
         };
         attribution::note(&skipped);
-        if !skip_dedup::object_skips_contains(&self.counters.object_skips, &skipped) {
-            self.counters.object_skips.push(skipped);
-        }
+        skip_dedup::object_skips_upsert(&mut self.counters.object_skips, skipped);
         // The batch-tail merge folds `object_skips` into the published
         // history: any marker (even a dedup hit after a real mutation, like
         // a repeated eviction message) dirties the publication inputs.
@@ -869,8 +867,7 @@ impl Engine {
     pub(super) fn note_object_skips(&mut self, skipped: Vec<Skipped>) {
         attribution::note_all(&skipped);
         for skip in skipped {
-            if !skip_dedup::object_skips_contains(&self.counters.object_skips, &skip) {
-                self.counters.object_skips.push(skip);
+            if skip_dedup::object_skips_upsert(&mut self.counters.object_skips, skip) {
                 self.note_facts_mutated();
             }
         }

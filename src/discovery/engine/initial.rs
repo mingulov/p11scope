@@ -2487,7 +2487,7 @@ impl CaptureFacts {
             if scan_gap_this_capture_attached(&plan.modules, skipped) {
                 history.scan_gap_tombstones.insert(key);
             } else if !history.scan_gap_tombstones.contains(&key) {
-                history.losses.entry(key).or_insert_with(|| skipped.clone());
+                history.losses.insert(key, skipped.clone());
             }
         }
         for (object, refused, refused_kind) in plan.refused_modules_typed() {

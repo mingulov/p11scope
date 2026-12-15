@@ -7,9 +7,9 @@ use super::*;
 /// The single dedup key for object skips: the subject plus the reason
 /// shape. Enrolled deferral families (see [`deferral_shape`]) key by
 /// their count-free shape, so repeated filings of one cause with
-/// varying magnitudes merge into the first filed record — which still
-/// carries its filed count text, never stripped. Every other reason
-/// keys by its exact text, so per-object gaps stay distinct.
+/// varying magnitudes merge into one record — which keeps the newest
+/// filed count text, never stripped. Every other reason keys by its
+/// exact text, so per-object gaps stay distinct.
 pub(crate) fn skipped_dedup_key(subject: &str, reason: &str) -> (String, String) {
     (
         subject.to_string(),
@@ -17,21 +17,28 @@ pub(crate) fn skipped_dedup_key(subject: &str, reason: &str) -> (String, String)
     )
 }
 
-/// Whether `skips` already carries `skip` under the dedup key. The
-/// exact-text hit comes first, so the common case costs what the old
-/// exact `contains` cost.
-pub(crate) fn object_skips_contains(skips: &[Skipped], skip: &Skipped) -> bool {
-    if skips.contains(skip) {
-        return true;
+/// Records `skip` into `skips` under the dedup key, returning whether
+/// anything changed. An exact hit changes nothing; an enrolled-shape
+/// hit replaces the kept record's reason with the newest filed text,
+/// so the row always carries the latest count and no later magnitude
+/// is lost; a miss pushes. The exact hit comes first, so the common
+/// case costs what the old exact `contains` cost.
+pub(crate) fn object_skips_upsert(skips: &mut Vec<Skipped>, skip: Skipped) -> bool {
+    if skips.contains(&skip) {
+        return false;
     }
     let key = skipped_dedup_key(&skip.subject, &skip.reason);
     // Only enrolled shapes can collide without an exact hit.
-    if key.1 == skip.reason {
-        return false;
+    if key.1 != skip.reason
+        && let Some(kept) = skips
+            .iter_mut()
+            .find(|kept| skipped_dedup_key(&kept.subject, &kept.reason) == key)
+    {
+        kept.reason.clone_from(&skip.reason);
+        return true;
     }
-    skips
-        .iter()
-        .any(|kept| skipped_dedup_key(&kept.subject, &kept.reason) == key)
+    skips.push(skip);
+    true
 }
 
 /// The count-free shape of an enrolled deferral reason, or `None` when

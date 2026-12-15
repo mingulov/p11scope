@@ -2053,20 +2053,25 @@ mod wiring_tests {
     #[test]
     fn trip_refusal_for_decision_table() {
         use ImageQueryRefusal::{Deadline, Stream};
+        // Distinct sentinels for every field: substituting the
+        // installed control, a default, or any other field for the
+        // recorded block changes the typed refusal.
         let control = QueryControl {
-            generation: 3,
-            deadline_ns: 100,
-            visit_limit: 8,
-            count: 1,
-            ..Default::default()
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 77_077,
+            emitted: 88_088,
+            failed: 99_099,
         };
         let done = |failed: u64| QueryControl {
-            generation: 3,
-            deadline_ns: 100,
-            visit_limit: 8,
-            count: 1,
-            visits: 1,
-            emitted: 0,
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 55_055,
+            emitted: 66_066,
             failed,
         };
         assert_eq!(trip_refusal_for(None, &control), Stream);
@@ -2074,9 +2079,9 @@ mod wiring_tests {
         assert_eq!(trip_refusal_for(Some(&done(3)), &control), Deadline);
         assert_eq!(trip_refusal_for(Some(&done(1)), &control), Stream);
         assert_eq!(trip_refusal_for(Some(&done(0)), &control), Stream);
-        assert_eq!(trip_refusal_for(Some(&done(99)), &control), Stream);
+        assert_eq!(trip_refusal_for(Some(&done(424_242)), &control), Stream);
         let mut stale = done(3);
-        stale.visit_limit = 9;
+        stale.visit_limit = 33_034;
         assert_eq!(trip_refusal_for(Some(&stale), &control), Stream);
     }
 
@@ -2134,12 +2139,10 @@ mod wiring_tests {
             [(false, false), (true, false), (false, true), (true, true)]
         {
             let mut script = Script::new();
-            let (batch, raised) = run(&mut script, Ok(pre_raised), Ok(7), Ok(post_raised)).unwrap();
-            assert_eq!(batch, 7);
             assert_eq!(
-                raised,
-                pre_raised || post_raised,
-                "union of pre={pre_raised} post={post_raised}"
+                run(&mut script, Ok(pre_raised), Ok(424_242), Ok(post_raised)),
+                Ok((424_242, pre_raised || post_raised)),
+                "whole (batch, union) of pre={pre_raised} post={post_raised}"
             );
             assert_eq!(
                 script.order(),
@@ -2150,16 +2153,16 @@ mod wiring_tests {
         // First-audit refusal: nothing else runs.
         let mut script = Script::new();
         assert_eq!(
-            run(&mut script, Err(Stream), Ok(7), Ok(false)).err(),
-            Some(Stream)
+            run(&mut script, Err(Stream), Ok(424_242), Ok(false)),
+            Err(Stream)
         );
         assert_eq!(script.order(), ["budget", "audit"]);
         // Query refusal: the second audit still runs, then the
         // query's refusal propagates.
         let mut script = Script::new();
         assert_eq!(
-            run(&mut script, Ok(false), Err(Deadline), Ok(true)).err(),
-            Some(Deadline)
+            run(&mut script, Ok(false), Err(Deadline), Ok(true)),
+            Err(Deadline)
         );
         assert_eq!(
             script.order(),
@@ -2168,8 +2171,8 @@ mod wiring_tests {
         // Second-audit refusal wins over the query's refusal.
         let mut script = Script::new();
         assert_eq!(
-            run(&mut script, Ok(false), Err(Deadline), Err(Custody)).err(),
-            Some(Custody)
+            run(&mut script, Ok(false), Err(Deadline), Err(Custody)),
+            Err(Custody)
         );
         assert_eq!(script.order(), ["budget", "audit", "run", "audit"]);
     }
@@ -2184,11 +2187,17 @@ mod wiring_tests {
         let batch = |domain: NativeDomainId, images: BTreeMap<u64, ImageIdentity>| {
             ImageQueryBatch { domain, images }
         };
+        // Distinct sentinels: the first map value is forwarded,
+        // never the key, a later entry, or a default image.
         let image = ImageIdentity {
-            task_cookie: 5,
-            exec_id: 9,
+            task_cookie: 101_101,
+            exec_id: 202_202,
         };
-        let one = || batch(domain, BTreeMap::from([(5, image)]));
+        let later = ImageIdentity {
+            task_cookie: 303_303,
+            exec_id: 404_404,
+        };
+        let one = || batch(domain, BTreeMap::from([(111_111, image), (222_222, later)]));
         assert_eq!(
             live_query_image(one(), true, Some(domain)),
             Ok((image, true))
@@ -2225,19 +2234,21 @@ mod wiring_tests {
         use ImageQueryRefusal::{Custody, Deadline, Stream};
         use std::cell::Cell;
         let control = QueryControl {
-            generation: 3,
-            deadline_ns: 100,
-            visit_limit: 8,
-            count: 1,
-            ..Default::default()
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 77_077,
+            emitted: 88_088,
+            failed: 99_099,
         };
         let done = |failed: u64| QueryControl {
-            generation: 3,
-            deadline_ns: 100,
-            visit_limit: 8,
-            count: 1,
-            visits: 1,
-            emitted: 0,
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 55_055,
+            emitted: 66_066,
             failed,
         };
         let reads = Cell::new(0usize);
@@ -2253,18 +2264,18 @@ mod wiring_tests {
         assert_eq!(stream_case(Some(done(3))), (Some(Deadline), 1));
         assert_eq!(stream_case(Some(done(1))), (Some(Stream), 1));
         assert_eq!(stream_case(Some(done(0))), (Some(Stream), 1));
-        assert_eq!(stream_case(Some(done(99))), (Some(Stream), 1));
+        assert_eq!(stream_case(Some(done(424_242))), (Some(Stream), 1));
         assert_eq!(stream_case(None), (Some(Stream), 1));
         let mut stale = done(3);
-        stale.visit_limit = 9;
+        stale.visit_limit = 33_034;
         assert_eq!(stream_case(Some(stale)), (Some(Stream), 1));
         reads.set(0);
         assert_eq!(
-            read_error_outcome(Ok(7u32), &control, || {
+            read_error_outcome(Ok(424_242u32), &control, || {
                 reads.set(reads.get() + 1);
                 Some(done(3))
             }),
-            Ok(7)
+            Ok(424_242)
         );
         assert_eq!(reads.get(), 0, "success never reads the control");
         assert_eq!(
@@ -2282,25 +2293,42 @@ mod wiring_tests {
     /// images seal only when the after-query audit did not raise.
     #[test]
     fn receipt_is_stale_decision_table() {
+        // Distinct sentinels for every field of both epoch reads
+        // and both images: substituting any one input for another
+        // flips exactly the case that isolates it.
         let epochs = CompleteEpochs {
-            local: 1,
-            global: 2,
-            fault: 3,
-            sticky: 4,
-            record_flags: 5,
+            local: 11_011,
+            global: 22_022,
+            fault: 33_033,
+            sticky: 44_044,
+            record_flags: 55_055,
         };
-        let moved = CompleteEpochs { fault: 9, ..epochs };
+        let moved = CompleteEpochs {
+            fault: 66_066,
+            ..epochs
+        };
         let image = ImageIdentity {
-            task_cookie: 5,
-            exec_id: 9,
+            task_cookie: 101_101,
+            exec_id: 202_202,
         };
-        let other = ImageIdentity {
-            task_cookie: 5,
-            exec_id: 10,
+        let other_exec = ImageIdentity {
+            task_cookie: 101_101,
+            exec_id: 303_303,
+        };
+        let other_cookie = ImageIdentity {
+            task_cookie: 404_404,
+            exec_id: 202_202,
         };
         assert!(!receipt_is_stale(&epochs, &epochs, image, image, false));
         assert!(receipt_is_stale(&moved, &epochs, image, image, false));
-        assert!(receipt_is_stale(&epochs, &epochs, image, other, false));
+        assert!(receipt_is_stale(&epochs, &epochs, image, other_exec, false));
+        assert!(receipt_is_stale(
+            &epochs,
+            &epochs,
+            image,
+            other_cookie,
+            false
+        ));
         assert!(
             receipt_is_stale(&epochs, &epochs, image, image, true),
             "after-query raise stales an otherwise unchanged bracket"
@@ -2336,12 +2364,16 @@ mod wiring_tests {
         }
         let domain = NativeDomainId::mint();
         let image = ImageIdentity {
-            task_cookie: 5,
-            exec_id: 9,
+            task_cookie: 101_101,
+            exec_id: 202_202,
+        };
+        let later = ImageIdentity {
+            task_cookie: 303_303,
+            exec_id: 404_404,
         };
         let batch = || ImageQueryBatch {
             domain,
-            images: BTreeMap::from([(5, image)]),
+            images: BTreeMap::from([(111_111, image), (222_222, later)]),
         };
         let pin = crate::process::PidPin::open(std::process::id()).unwrap();
         let window =
@@ -2441,10 +2473,13 @@ mod wiring_tests {
         set_comparable_clock_origins_for_test(Some(true));
         let before = super::super::monotonic_ns().unwrap_or(0);
         let budgeted = conservative_deadline(future);
+        let after = super::super::monotonic_ns().unwrap_or(0);
         set_comparable_clock_origins_for_test(None);
+        let budgeted = budgeted.unwrap();
         assert!(
-            budgeted.unwrap() >= before,
-            "comparable origins budget from the live clock"
+            budgeted >= before.saturating_add(55_000_000_000)
+                && budgeted <= after.saturating_add(61_000_000_000),
+            "comparable origins budget extends the live clock by the window"
         );
     }
 
@@ -2459,7 +2494,12 @@ mod wiring_tests {
         if super::super::clock_origins_comparable() {
             let before = super::super::monotonic_ns().unwrap_or(0);
             let budgeted = conservative_deadline(future).unwrap();
-            assert!(budgeted >= before, "budget extends the sampled clock");
+            let after = super::super::monotonic_ns().unwrap_or(0);
+            assert!(
+                budgeted >= before.saturating_add(55_000_000_000)
+                    && budgeted <= after.saturating_add(61_000_000_000),
+                "budget extends the sampled clock by the window"
+            );
         } else {
             assert_eq!(
                 conservative_deadline(future).err(),
@@ -2497,85 +2537,121 @@ mod wiring_tests {
     #[test]
     fn finish_completed_query_attributes_terminal_trips_before_parsing() {
         use ImageQueryRefusal::{Deadline, Stream};
+        // Distinct sentinels for every input: the installed
+        // control, the recorded block, the generation argument,
+        // the pin count and the requested cookies all differ, so
+        // feeding any one in place of another changes the exact
+        // typed output.
         let domain = NativeDomainId::mint();
         let control = QueryControl {
-            generation: 3,
-            deadline_ns: 100,
-            visit_limit: 8,
-            count: 1,
-            ..Default::default()
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 77_077,
+            emitted: 88_088,
+            failed: 99_099,
         };
         let done = |failed: u64| QueryControl {
-            generation: 3,
-            deadline_ns: 100,
-            visit_limit: 8,
-            count: 1,
-            visits: 8,
-            emitted: 0,
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 55_055,
+            emitted: 66_066,
             failed,
         };
+        let requested = [50_501u64, 77_777];
+        let generation = 606_060u64;
         assert_eq!(
-            finish_completed_query(done(2), &control, 1, domain, 3, &[5], &[]).err(),
-            Some(Deadline),
+            finish_completed_query(done(2), &control, 2, domain, generation, &requested, &[]),
+            Err(Deadline),
             "terminal visits trip degrades per item"
         );
         assert_eq!(
-            finish_completed_query(done(3), &control, 1, domain, 3, &[5], &[]).err(),
-            Some(Deadline),
+            finish_completed_query(done(3), &control, 2, domain, generation, &requested, &[]),
+            Err(Deadline),
             "terminal deadline trip degrades per item"
         );
         assert_eq!(
-            finish_completed_query(done(1), &control, 1, domain, 3, &[5], &[]).err(),
-            Some(Stream),
+            finish_completed_query(done(1), &control, 2, domain, generation, &requested, &[]),
+            Err(Stream),
             "generic failure stays Stream"
         );
         assert_eq!(
-            finish_completed_query(done(99), &control, 1, domain, 3, &[5], &[]).err(),
-            Some(Stream),
+            finish_completed_query(
+                done(424_242),
+                &control,
+                2,
+                domain,
+                generation,
+                &requested,
+                &[]
+            ),
+            Err(Stream),
             "unknown failure stays Stream"
         );
         let mut stale = done(3);
-        stale.visit_limit = 9;
+        stale.visit_limit = 33_034;
         assert_eq!(
-            finish_completed_query(stale, &control, 1, domain, 3, &[5], &[]).err(),
-            Some(Stream),
+            finish_completed_query(stale, &control, 2, domain, generation, &requested, &[]),
+            Err(Stream),
             "desynced echo stays Stream"
         );
-        // Clean completion: one READY-shaped row (status 1, even
-        // nonzero sequence) plus the END row parse_batch requires.
+        // Clean completion: two READY rows plus the END row
+        // parse_batch requires; the whole batch is asserted.
         let clean = QueryControl {
-            emitted: 1,
-            visits: 2,
+            emitted: 2,
+            visits: 54_321,
             ..done(0)
         };
-        let mut bytes = vec![0u8; 2 * ROW_LEN];
+        let mut bytes = vec![0u8; 3 * ROW_LEN];
         let put_u64 = |bytes: &mut [u8], at: usize, value: u64| {
             bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
         };
         let put_u32 = |bytes: &mut [u8], at: usize, value: u32| {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         };
-        put_u64(&mut bytes, 0, 3);
-        put_u64(&mut bytes, 8, 5);
-        put_u64(&mut bytes, 16, 9);
-        put_u64(&mut bytes, 24, 2);
+        put_u64(&mut bytes, 0, generation);
+        put_u64(&mut bytes, 8, 50_501);
+        put_u64(&mut bytes, 16, 1_001_001);
+        put_u64(&mut bytes, 24, 222_222);
+        put_u32(&mut bytes, 32, 0);
         put_u32(&mut bytes, 36, 1);
-        put_u64(&mut bytes, 40, 3);
-        put_u64(&mut bytes, 56, 1);
-        put_u64(&mut bytes, 64, 2);
+        put_u64(&mut bytes, 40, generation);
+        put_u64(&mut bytes, 48, 77_777);
+        put_u64(&mut bytes, 56, 2_002_002);
+        put_u64(&mut bytes, 64, 444_444);
         put_u32(&mut bytes, 72, 1);
-        put_u32(&mut bytes, 76, 3);
-        let batch = finish_completed_query(clean, &control, 1, domain, 3, &[5], &bytes)
-            .expect("clean completion parses");
-        assert_eq!(batch.domain(), domain);
+        put_u32(&mut bytes, 76, 1);
+        put_u64(&mut bytes, 80, generation);
+        put_u64(&mut bytes, 96, 2);
+        put_u64(&mut bytes, 104, 33_333);
+        put_u32(&mut bytes, 112, 2);
+        put_u32(&mut bytes, 116, 3);
         assert_eq!(
-            batch.image(5),
-            Some(ImageIdentity {
-                task_cookie: 5,
-                exec_id: 9,
-            })
+            finish_completed_query(clean, &control, 2, domain, generation, &requested, &bytes),
+            Ok(ImageQueryBatch {
+                domain,
+                images: BTreeMap::from([
+                    (
+                        50_501,
+                        ImageIdentity {
+                            task_cookie: 50_501,
+                            exec_id: 1_001_001,
+                        },
+                    ),
+                    (
+                        77_777,
+                        ImageIdentity {
+                            task_cookie: 77_777,
+                            exec_id: 2_002_002,
+                        },
+                    ),
+                ]),
+            }),
+            "clean completion parses to the exact batch"
         );
-        assert_eq!(batch.image(6), None);
     }
 
     /// The control block `ImageQueryOwner::query` installs: an
@@ -2586,23 +2662,65 @@ mod wiring_tests {
     #[test]
     fn new_query_control_gates_the_kernel_deadline_on_comparability() {
         use ImageQueryRefusal::Deadline;
-        let future = Instant::now() + std::time::Duration::from_secs(60);
+        // Injected clock: the constructed deadline is exactly
+        // start + window, asserted as a whole struct. A raw-clock
+        // sample (gate kept, budget dropped) cannot pass.
+        let now = Instant::now();
+        let future = now + std::time::Duration::from_secs(45);
+        assert_eq!(
+            new_query_control_at(707_007, future, 3_003, false, Some(1_000_000_007), now),
+            Err(Deadline),
+            "incomparable origins refuse instead of budgeting cross-clock"
+        );
+        assert_eq!(
+            new_query_control_at(707_007, future, 3_003, true, None, now),
+            Err(Deadline),
+            "missing clock sample refuses"
+        );
+        assert_eq!(
+            new_query_control_at(707_007, future, 3_003, true, Some(1_000_000_007), now),
+            Ok(QueryControl {
+                generation: 707_007,
+                deadline_ns: 1_000_000_007 + 45_000_000_000,
+                visit_limit: VISIT_LIMIT,
+                count: 3_003,
+                visits: 0,
+                emitted: 0,
+                failed: 0,
+            }),
+            "deadline is exactly the injected start plus the window"
+        );
+        assert_eq!(
+            new_query_control_at(
+                707_007,
+                future,
+                3_003,
+                true,
+                Some(1_000_000_007),
+                future + std::time::Duration::from_secs(1),
+            ),
+            Err(Deadline),
+            "expired window refuses"
+        );
+        // The live production delegation, whole fields plus the
+        // window bracket against the live clock samples.
         set_comparable_clock_origins_for_test(Some(false));
-        let refused = new_query_control(7, future, 3);
+        let refused = new_query_control(707_007, future, 3_003);
         set_comparable_clock_origins_for_test(None);
-        assert_eq!(refused.err(), Some(Deadline));
+        assert_eq!(refused, Err(Deadline));
         set_comparable_clock_origins_for_test(Some(true));
         let before = super::super::monotonic_ns().unwrap();
-        let control = new_query_control(7, future, 3);
+        let control = new_query_control(707_007, future, 3_003);
         let after = super::super::monotonic_ns().unwrap();
         set_comparable_clock_origins_for_test(None);
         let control = control.expect("comparable origins budget from the live clock");
-        assert_eq!(control.generation, 7);
+        assert_eq!(control.generation, 707_007);
         assert_eq!(control.visit_limit, VISIT_LIMIT);
-        assert_eq!(control.count, 3);
+        assert_eq!(control.count, 3_003);
         assert_eq!((control.visits, control.emitted, control.failed), (0, 0, 0));
         assert!(
-            control.deadline_ns >= before && control.deadline_ns <= after + 60_000_000_000,
+            control.deadline_ns >= before.saturating_add(40_000_000_000)
+                && control.deadline_ns <= after.saturating_add(46_000_000_000),
             "kernel deadline extends the sampled clock by the window"
         );
     }
@@ -2668,22 +2786,33 @@ mod wiring_tests {
     #[test]
     fn receipt_after_image_forwards_the_after_raised_flag() {
         let domain = NativeDomainId::mint();
+        let first = ImageIdentity {
+            task_cookie: 101_010,
+            exec_id: 202_020,
+        };
         let image = ImageIdentity {
-            task_cookie: 5,
-            exec_id: 9,
+            task_cookie: 303_030,
+            exec_id: 404_040,
+        };
+        let last = ImageIdentity {
+            task_cookie: 505_050,
+            exec_id: 606_060,
         };
         let batch = || ImageQueryBatch {
             domain,
-            images: BTreeMap::from([(5, image)]),
+            images: BTreeMap::from([(111_111, first), (222_222, image), (333_333, last)]),
         };
         assert_eq!(
-            receipt_after_image((batch(), true), 5),
+            receipt_after_image((batch(), true), 222_222),
             Ok((image, true)),
             "the after-query raise reaches the stale decision unchanged"
         );
-        assert_eq!(receipt_after_image((batch(), false), 5), Ok((image, false)));
         assert_eq!(
-            receipt_after_image((batch(), true), 6),
+            receipt_after_image((batch(), false), 222_222),
+            Ok((image, false))
+        );
+        assert_eq!(
+            receipt_after_image((batch(), true), 999_999),
             Err(ReceiptAfterError::UnknownImage)
         );
     }
@@ -2693,29 +2822,41 @@ mod wiring_tests {
     /// recorded trip cause intact; an unreadable one is absent.
     #[test]
     fn recorded_control_value_forwards_the_recorded_block() {
+        // Whole-struct forwarding: every field of the recorded
+        // block is a distinct sentinel, distinct from the
+        // installed control's counters.
         let control = QueryControl {
-            generation: 3,
-            deadline_ns: 100,
-            visit_limit: 8,
-            count: 1,
-            ..Default::default()
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 77_077,
+            emitted: 88_088,
+            failed: 99_099,
         };
-        let done = QueryControl {
-            visits: 8,
-            ..control
+        let tripped = QueryControl {
+            generation: 11_011,
+            deadline_ns: 22_022,
+            visit_limit: 33_033,
+            count: 44_044,
+            visits: 55_055,
+            emitted: 66_066,
+            failed: 3,
         };
-        let mut tripped = done;
-        tripped.failed = 3;
-        let recorded = recorded_control_value(Ok::<QueryControl, u32>(tripped))
-            .expect("readable block is present");
-        assert_eq!(recorded.failed, 3);
-        assert_eq!(recorded.generation, 3);
         assert_eq!(
-            trip_refusal_for(Some(&recorded), &control),
+            recorded_control_value(Ok::<QueryControl, u32>(tripped)),
+            Some(tripped),
+            "the recorded block forwards whole, cause included"
+        );
+        assert_eq!(
+            trip_refusal_for(Some(&tripped), &control),
             ImageQueryRefusal::Deadline,
             "the recorded cause survives the forwarding"
         );
-        assert!(recorded_control_value(Err::<QueryControl, u32>(7)).is_none());
+        assert_eq!(
+            recorded_control_value(Err::<QueryControl, u32>(424_242)),
+            None
+        );
     }
 
     /// Production forwarding-glue pins for the seams above.
@@ -2727,7 +2868,9 @@ mod wiring_tests {
     /// discards its flag/attribution value — the F1/F2 bypass
     /// class — fails here. Needles are item-scoped and
     /// whitespace-squashed; whole-body equality is used wherever
-    /// the production item is a pure forwarding expression.
+    /// the production item is a pure forwarding expression, and
+    /// one contiguous segment needle wherever a binding must
+    /// reach its use inside a larger body.
     #[test]
     fn production_forwarding_glue_matches_pinned_bodies() {
         fn squashed(text: &str) -> String {
@@ -2811,13 +2954,13 @@ mod wiring_tests {
             "src/attach/image_query.rs",
             "ImageQueryOwner::query",
             &[
-                "let ctl: Array<_, QueryControl> = Array::try_from( ebpf.map(\"IMAGE_QUERY_CTL\") .ok_or(ImageQueryRefusal::Stream)?, ) .map_err(|_| ImageQueryRefusal::Stream)?; finish_recorded_query( ctl.get(&0, 0), &control, pins.len(), self.domain, generation, &requested, &bytes, )",
+                "let control = new_query_control(generation, window.deadline(), pins.len())?; let mut bytes = Vec::new(); /* Each selected run has exactly one requested cookie. Older kernels * perform one explicitly bounded walk for the complete request set. */ if self.pidfd_selector && pins.len() > 1 { // Batch requests need one END, not one terminal row per link. // The unparameterized walk is bounded on all qualified kernels. bytes = self.run( ebpf, None, &control, window.deadline(), (pins.len() + 1) * ROW_LEN, )?; } else { let selector = if self.pidfd_selector { Some(pins[0].pidfd().map_err(|_| ImageQueryRefusal::Custody)?) } else { None }; bytes.extend(self.run( ebpf, selector, &control, window.deadline(), (pins.len() + 1) * ROW_LEN, )?); } for (pin, cookie) in pins.iter().zip(&requested) { if pin .original_exited() .map_err(|_| ImageQueryRefusal::Custody)? { return Err(ImageQueryRefusal::Custody); } let after = super::InstanceMaps { ebpf } .cookie(pin.pidfd().map_err(|_| ImageQueryRefusal::Custody)?) .map_err(|_| ImageQueryRefusal::Custody)?; if after != Some(*cookie) { return Err(ImageQueryRefusal::Custody); } } check_deadline(window.deadline())?; let ctl: Array<_, QueryControl> = Array::try_from( ebpf.map(\"IMAGE_QUERY_CTL\") .ok_or(ImageQueryRefusal::Stream)?, ) .map_err(|_| ImageQueryRefusal::Stream)?; finish_recorded_query( ctl.get(&0, 0), &control, pins.len(), self.domain, generation, &requested, &bytes, )",
             ],
         );
         pinned_exact(
             "src/attach/image_query.rs",
             "fn finish_recorded_query",
-            "let done = lookup.map_err(|_| ImageQueryRefusal::Stream)?; finish_completed_query(done, control, pins_len, domain, generation, requested, bytes)",
+            "let done = lookup.map_err(|_| ImageQueryRefusal::Stream)?; finish_completed_query( done, control, pins_len, domain, generation, requested, bytes, )",
         );
         pinned_exact(
             "src/attach/image_query.rs",
@@ -2941,7 +3084,7 @@ mod wiring_tests {
             "src/attach/snapshot.rs",
             "Session::semantic_receipt_state",
             &[
-                "let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); }",
+                "let before_image = before.image(image.task_cookie).ok_or(Refusal::Epoch)?; budget()?; let pidfd = pin.pidfd().map_err(|_| Refusal::Custody)?; let first = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; budget()?; let second = self .instance_maps() .complete_epochs(pidfd, endpoint.file_slot) .map_err(|_| Refusal::Audit)?; let (after_image, after_raised) = image_query::receipt_after_image( self.query_images_raised(&[pin], window) .map_err(semantic_receipt_query_refusal)?, image.task_cookie, ) .map_err(|_| Refusal::Epoch)?; budget()?; let current_target = self.semantic_receipt_target(slot)?; if self.instance_endpoint(slot) != Some(endpoint) || !Arc::ptr_eq( &target.retirement_lease(), &current_target.retirement_lease(), ) || target.check_unchanged() != Ok(true) { return Err(Refusal::Attachment); } if image_query::receipt_is_stale(&first, &second, before_image, after_image, after_raised) { return Err(Refusal::Epoch); }",
             ],
         );
         for absent in ["after_raised = false", "(batch, _)", ".map(|"] {

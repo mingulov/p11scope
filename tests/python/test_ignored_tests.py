@@ -141,6 +141,7 @@ INTEGRATION_EXPECTED = [
     "tests/prearm_witness_cli.rs:privileged_trace_system_prearm_shared_provider_honest_accounting",
     "tests/prearm_witness_cli.rs:privileged_profile_system_learned_provider_private_mount_is_learned_and_counted",
     "tests/module_only_cli.rs:privileged_profile_pid_module_only_exact_counts",
+    "tests/module_only_cli.rs:privileged_profile_system_module_only_exact_counts",
     "tests/module_only_cli.rs:privileged_profile_system_module_only_unlisted_zero_records",
     "tests/module_only_cli.rs:privileged_run_module_only_exact_counts",
 ]
@@ -2460,7 +2461,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "COUNTER_ARTIFACTS_TESTS=2",
             "DISCOVER_BTRFS_SUBVOL_TESTS=1",
             "RECORDS_INVENTORY_TESTS=1",
-            "INTEGRATION_TESTS=34",
+            "INTEGRATION_TESTS=35",
         ):
             with self.subTest(pin=pin):
                 self.assertIn(pin, result.stdout)
@@ -2624,6 +2625,7 @@ class IgnoredTestsTests(unittest.TestCase):
             write_fake_integration_binary(
                 deps, "module_only_cli",
                 ["privileged_profile_pid_module_only_exact_counts",
+                 "privileged_profile_system_module_only_exact_counts",
                  "privileged_profile_system_module_only_unlisted_zero_records",
                  "privileged_run_module_only_exact_counts"])
             write_fake_integration_binary(
@@ -2644,11 +2646,11 @@ class IgnoredTestsTests(unittest.TestCase):
             result = run_runner("--list-integration", str(deps))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        self.assertIn("integration (34)", result.stdout)
+        self.assertIn("integration (35)", result.stdout)
         for entry in INTEGRATION_EXPECTED:
             self.assertIn(entry, result.stdout)
         self.assertIn("verify: integration curation selects exactly one "
-                      "test per entry (34 entries)", result.stdout)
+                      "test per entry (35 entries)", result.stdout)
 
     def test_integration_list_mode_refuses_zero_selection(self):
         # The inventory_identity binary below is missing one of its two

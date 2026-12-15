@@ -20035,7 +20035,6 @@ fn loader_counts_deduplicate_replaced_context_by_stable_bound_tuple() {
     assert_eq!(aggregate.initial_set_timing.unproven, 1);
     assert_eq!(aggregate.initial_set_capture.none, 1);
 }
-
 /// fix5 contract: a bind replaces its view's stale `Unbound` entry — the
 /// aggregate counts contexts, not attempts, so a view that came to own a
 /// live loader context is not also unavailable. The unkeyed disclosure
@@ -20100,7 +20099,6 @@ fn loader_counts_distinguish_unbound_and_unkeyed_contexts() {
     assert_eq!(aggregate.dlopen_timing.unproven, 2);
     assert_eq!(engine.counters.object_skips.len(), 1);
 }
-
 /// Plan Task 8 Step 2: a named target's expected exit is what ends the
 /// capture the ordinary way, with no interrupt and no `--duration`. A
 /// cgroup capture never reaches that state when one member exits — it
@@ -20130,7 +20128,6 @@ fn only_a_named_targets_expected_exit_finishes_the_capture() {
         "one cgroup member exiting must not end a cgroup capture"
     );
 }
-
 /// Settlement deliberately reaps the named PID-scope target before the
 /// terminal pass: the mark keeps that pass from bailing on the empty
 /// scope instead of sealing the report. Other scopes never name one
@@ -20163,7 +20160,6 @@ fn owned_target_reap_marks_expected_exit_in_pid_scope_only() {
         "one cgroup member exiting must not end a cgroup capture"
     );
 }
-
 #[test]
 fn expected_target_exit_completes_only_after_conservative_cleanup() {
     let view = ProcessViewId(17);
@@ -20224,7 +20220,6 @@ fn expected_target_exit_completes_only_after_conservative_cleanup() {
     assert!(engine.expected_target_exit);
     assert_eq!(engine.expected_target_exit_pending, None);
 }
-
 /// The tombstoned registry context a real terminal drain leaves behind is
 /// carried through detach and return: finalization stays blocked until the
 /// continuation removes it.
@@ -20280,7 +20275,6 @@ fn a_real_terminal_drain_blocks_expected_exit_until_its_journal_clears() {
     engine.finalize_expected_target_exit();
     assert!(engine.expected_target_exit);
 }
-
 #[test]
 fn delayed_pre_admission_exec_cannot_refresh_a_reused_pid() {
     let view = ProcessView::open(ProcessViewId(16), std::process::id()).unwrap();
@@ -20922,11 +20916,9 @@ int main(int argc, char **argv) {
     let pins = pin_test_module(&view, &module);
     (fixture, view, module, pins)
 }
-
 fn initial_export_route() -> (LoadedSeedProvider, Engine, ScriptedSession) {
     initial_export_route_from_seed(loaded_seed_provider())
 }
-
 fn initial_export_route_from_seed(
     seed: (
         LoadedSeedProvider,
@@ -20966,7 +20958,6 @@ fn initial_export_route_from_seed(
     assert!(additions_allowed);
     (fixture, engine, session)
 }
-
 fn attached_selection_route() -> (
     LoadedSeedProvider,
     Engine,
@@ -20984,7 +20975,6 @@ fn attached_selection_route() -> (
     let binding = *engine.selection_bindings.values().next().unwrap();
     (fixture, engine, session, binding)
 }
-
 /// v0.7.2 metrics disclosure: gap-bearing engines for the metrics
 /// scope-row tests — a plain system engine with three descendant
 /// gaps, an owned-run cgroup twin with the same gap count, and a
@@ -21009,7 +20999,6 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
     quiet.scope = Scope::System;
     (gapped, owned, quiet)
 }
-
 /// The all-admitted twin: two descendant gaps, both admitted (and
 /// scanned) mid-run. No short-lived mapper went unobserved, so the
 /// metrics scope row owes nothing, while the verdict still gates on
@@ -21050,7 +21039,6 @@ pub(crate) fn selection_output_engines() -> (Engine, Engine) {
     }
     (clean, truncated)
 }
-
 fn selection_only_table(
     engine: &Engine,
     binding: SelectionBindingFact,
@@ -21088,7 +21076,6 @@ fn selection_only_table(
         extension_impossible: false,
     }
 }
-
 fn manifest_selection_evidence(
     version: Version,
     resolved: &[(&str, u64)],
@@ -21187,7 +21174,6 @@ fn manifest_selection_evidence(
         selection_truncated: false,
     }
 }
-
 fn evidence_verdict(
     plan: &plan::AttachPlan,
     pinned: &PinnedObjects,
@@ -21325,7 +21311,6 @@ fn evidence_verdict(
     evidence.verdict();
     evidence
 }
-
 /// U-14 (owner decision 2026-09-23): a provider generation that exits and is
 /// replaced must not hide the currently-attached count behind the
 /// ever-growing allocation count. `slots` keeps counting every endpoint the
@@ -21418,7 +21403,6 @@ fn capture_facts_reports_active_slots_separately_from_churned_allocations() {
         "active_slots must count only generation 2's still-attached endpoints"
     );
 }
-
 #[test]
 fn manifest_selection_tables_enter_the_attach_transaction() {
     let (_fixture, view, mut module, mut pins) = loaded_seed_provider();
@@ -21662,7 +21646,6 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
             .any(|skip| skip.subject == "offline interface selection")
     );
 }
-
 #[test]
 fn manifest_selection_tables_lower_during_initial_rebuild() {
     let dir = tempfile::tempdir().unwrap();
@@ -21694,7 +21677,6 @@ fn manifest_selection_tables_lower_during_initial_rebuild() {
     assert!(!slot.semantic_authorized);
     assert_eq!(discovered.plan.modules[0].tables.len(), 1);
 }
-
 #[test]
 fn manifest_selection_table_without_a_candidate_provider_adds_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -21885,7 +21867,6 @@ fn manifest_selection_kem_ordinals_need_resolved_32_extent() {
         "the NULL KEM sibling stays out"
     );
 }
-
 #[test]
 fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
     let dir = tempfile::tempdir().unwrap();
@@ -21938,7 +21919,6 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
         "the scan replacement cannot inherit stale offline selection authority"
     );
 }
-
 fn selection_provider_address(engine: &Engine, binding: SelectionBindingFact) -> u64 {
     let provider = engine.pinned.summary(binding.object).unwrap().key;
     parse_maps(&std::fs::read(format!("/proc/{}/maps", engine.views[0].pid())).unwrap())
@@ -21948,7 +21928,6 @@ fn selection_provider_address(engine: &Engine, binding: SelectionBindingFact) ->
         .unwrap()
         .start
 }
-
 /// [`armed_seed_route`] plus a retained provider: the engine already
 /// discovered and holds the seed module when the loader record arrives —
 /// the live shape of a no-change hit (a failed or refcount open resolves
@@ -21982,7 +21961,6 @@ fn armed_seed_route_with_retained_provider(
     );
     (fixture, engine, context, record, session)
 }
-
 fn armed_seed_route(
     loader_hits: u64,
 ) -> (
@@ -22423,6 +22401,44 @@ fn module_only_owned_prearm_never_arms_loader() {
         engine.counters.object_skips
     );
 }
+/// Module-only revalidation is a no-op: no initial-set fallback runs,
+/// no partial gap files, and the outcome reads required-complete.
+#[test]
+fn module_only_owned_revalidate_never_falls_back() {
+    let (fixture, _, _, _) = loaded_seed_provider();
+    let child = OwnedChild::spawn(
+        fixture._dir.path().join("seed-runner").into_os_string(),
+        vec![
+            fixture
+                ._dir
+                .path()
+                .join("seed-provider.so")
+                .into_os_string(),
+        ],
+    )
+    .unwrap();
+    let mut engine = Engine::empty();
+    engine.scope = Scope::Pid(child.pid());
+    engine.next_view_id = 1;
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+    engine.module_only = vec![fixture._dir.path().join("seed-provider.so")];
+    let mut session = ScriptedSession::default();
+    let outcome = engine
+        .revalidate_owned_session_with(&child, &mut session, &mut Engine::collect_discovery_records)
+        .unwrap();
+    assert!(!outcome.changed && outcome.required_complete);
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .all(|skip| skip.subject != "owned initial-set discovery"),
+        "no fallback gap: {:?}",
+        engine.counters.object_skips
+    );
+}
 #[test]
 fn engine_retains_pid_reports_live_views_only() {
     let mut engine = Engine::empty();
@@ -22597,7 +22613,6 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     );
     sleeper.close();
 }
-
 #[test]
 fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
@@ -22666,7 +22681,6 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
     );
     sleeper.close();
 }
-
 /// A re-noticed member keeps its original first-seen time: a live but
 /// transiently unopenable member (its view fails to open, so the scan
 /// drops it from rotation) rejoins with its old clock, not a fresh one,
@@ -22729,7 +22743,6 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
         engine.owned_watch_seen.get(&ghost)
     );
 }
-
 /// An unproven member that scans clean backs off: after two prompt
 /// scans it is not rescanned until its backoff expires, so
 /// provider-free mapping-heavy members stop burning every frame,
@@ -22783,7 +22796,6 @@ fn owned_tree_watch_backs_off_unproductive_members() {
     assert_eq!(scans(&engine), 6, "a slow starter still gets rescanned");
     sleeper.close();
 }
-
 /// Pre-open facts consult: a watch repeat over an unchanged member reuses
 /// the proven file facts instead of reopening and re-proving every
 /// mapping. The rotation still visits the member (its visit count grows),
@@ -22847,7 +22859,6 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_file_bytes() {
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(false));
     sleeper.close();
 }
-
 /// The cheap repeat performs no provider metadata reads: a hit opens
 /// nothing and fstats nothing, while a full examination opens and pins
 /// every mapping. (Per-pass work without a charge is an INV-2 finding
@@ -22902,7 +22913,6 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_provider_metadata() {
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(false));
     sleeper.close();
 }
-
 /// The consult misses when the file changed: overwriting a member-mapped
 /// file between two watch runs re-reads it, while unchanged mappings
 /// reuse. Guard: passes before (everything re-reads) and after (only the
@@ -22989,7 +22999,6 @@ fn owned_tree_watch_repeat_after_file_overwrite_rereads_the_file() {
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(false));
     sleeper.close();
 }
-
 /// Manifest getter targets always take the full path: a member with a
 /// getter-matched mapping re-opens that mapping every visit (its getter
 /// logic needs the open file) while other mappings reuse proven facts.
@@ -23057,7 +23066,6 @@ fn owned_tree_watch_repeat_getter_match_takes_full_path() {
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(false));
     sleeper.close();
 }
-
 /// Pre-open consult gate: overlayfs (any mode) or 9p read-only mounts.
 /// Every other filesystem keeps the open-first flow byte-identical;
 /// 9p read-write stays out because a loose-cache client could serve
@@ -23085,7 +23093,6 @@ fn preopen_consult_gate_admits_overlay_and_nine_p_read_only() {
         );
     }
 }
-
 /// Pre-open entries expire after the TTL: a stale generation misses and
 /// re-proves instead of serving old facts past a slow underlay.
 #[test]
@@ -23101,7 +23108,6 @@ fn preopen_entry_expires_after_ttl() {
     // source never goes backwards, and a failed read misses outright.
     assert!(preopen_entry_fresh(2_000, 1_000));
 }
-
 /// Pre-open keys never cross mount namespaces: the same file examined
 /// from two namespaces binds two entries, so a bind-mounted alias can
 /// never serve another namespace's facts.
@@ -23145,7 +23151,6 @@ fn preopen_key_separates_mount_namespaces() {
     );
     assert_eq!(left, again, "same namespace and file bind one key");
 }
-
 /// The cheap repeat serves hits, not full examinations: the first visit
 /// misses every group (cold cache) while the repeat over the unchanged
 /// member hits all of them. The hit count is exact per group (the member
@@ -23186,7 +23191,6 @@ fn owned_tree_watch_repeat_counts_its_hits() {
     crate::discovery::scan::FORCE_PREOPEN_FACTS_CONSULT.with(|force| force.set(false));
     sleeper.close();
 }
-
 /// Parse and validate a `children`-file body: every field must be a
 /// positive pid. Pure, so malformed input has deterministic unit tests.
 /// (The kernel always writes positive tgids; these clauses fail closed
@@ -23209,7 +23213,6 @@ fn parse_sh_children_list(text: &str, pid: u32) -> Result<Vec<i32>, String> {
         ))
     }
 }
-
 /// Pids listed in a shell member's `children` file: the live sleep
 /// grandchild. Fails loudly when the list is unreadable or unparsable —
 /// an unknown grandchild set must never silently pass as empty.
@@ -23221,7 +23224,6 @@ fn sh_wrapped_sleep_grandchildren(pid: u32) -> Result<Vec<i32>, String> {
         .map_err(|error| format!("sh member {pid} children unreadable: {error}"))?;
     parse_sh_children_list(&children, pid)
 }
-
 /// SIGKILL every pid in `grandchildren`, ignoring delivery errors: the
 /// `close` path verifies death afterwards, the `Drop` path is already
 /// best-effort.
@@ -23233,7 +23235,6 @@ fn kill_sh_sleep_grandchildren(grandchildren: &[i32]) {
         }
     }
 }
-
 /// The construction-time recorded set, filtered to pids that still are
 /// the same process (start time matches): a reused pid shows a
 /// different start (or no start) and is skipped, never signalled.
@@ -23248,7 +23249,6 @@ fn verified_recorded_sh_sleep_grandchildren(recorded: &[(i32, u64)]) -> Vec<i32>
         .map(|(pid, _)| *pid)
         .collect()
 }
-
 /// An `sh -c "sleep 600"` fixture member that reaps its whole tree.
 /// Spawning returns only after the sleep grandchild exists (so the shell
 /// is exec'd and settled, and pre-scan maps reads are stable); `close`
@@ -23263,7 +23263,6 @@ struct ShWrappedSleep {
     child: Option<std::process::Child>,
     grandchildren: Vec<(i32, u64)>,
 }
-
 impl ShWrappedSleep {
     fn spawn() -> Self {
         Self::spawn_inner(None)

@@ -734,6 +734,15 @@ impl Engine {
         session: &mut dyn EngineSession,
         collect: &mut DiscoveryCollector<'_>,
     ) -> Result<DiscoveryBatchOutcome> {
+        if self.module_only_active() {
+            // Module-only armed no owned loader context, so there is no
+            // initial exec to revalidate and no ordinary-discovery
+            // fallback to run: nothing was scanned, nothing is owed.
+            return Ok(DiscoveryBatchOutcome {
+                changed: false,
+                required_complete: true,
+            });
+        }
         self.note_graph_inputs_mutated();
         let Some(view) = self
             .views

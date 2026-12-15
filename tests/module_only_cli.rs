@@ -2,16 +2,19 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! `--module-only` CLI cells: profile pins exactly the listed provider
 //! file and scans nothing, yet a workload that loads the listed file
-//! after the capture is ready is counted exactly (ledger-equal counts,
-//! `unobserved_windows: []`, `COMPLETE`, `scan_ms == 0`). The positive
-//! cell scopes to the workload pid: under `--system` ambient loader
-//! churn and descendant exits gate every capture mode on a busy host,
-//! so exact completeness is only assertable in the quiet scope. Twins:
-//! an unlisted copy the workload calls under `--system` leaves zero
-//! records for its file, and an owned `run` releases its command only
-//! after the listed file is pinned and attached. The workload C is
-//! runtime-generated (the `prearm_witness_cli` GO-gated pattern), so
-//! no committed fixture and no license row.
+//! is counted exactly (ledger-equal counts, `unobserved_windows: []`,
+//! `scan_ms == 0`). The verdict reads an honest `PARTIAL`: scan-
+//! dependent causes are carved only behind a real attach proof,
+//! while semantic-unverified slots and interface selection (which no
+//! scan-less mode can establish) stay named — the cells pin the exact
+//! remaining cause set per scope. The `--system` positive cell starts
+//! the capture first and spawns the workload process after it; under
+//! `--system` only the named host causes may remain beside them.
+//! Twins: an unlisted copy the workload calls under `--system` leaves
+//! zero records for its file, and an owned `run` releases its command
+//! only after the listed file is pinned and attached. The workload C
+//! is runtime-generated (the `prearm_witness_cli` GO-gated pattern),
+//! so no committed fixture and no license row.
 
 use std::collections::BTreeMap;
 use std::os::unix::io::AsRawFd as _;
@@ -618,6 +621,79 @@ fn assert_exact_counts(observed: &BTreeMap<String, u64>, ledger: &BTreeMap<Strin
     );
 }
 
+/// Every verdict cause name across the three gap classes.
+fn verdict_causes(profile: &serde_json::Value) -> std::collections::BTreeSet<String> {
+    let gap_classes = profile
+        .get("evidence")
+        .and_then(|evidence| evidence.get("gap_classes"))
+        .expect("gap_classes object");
+    let mut causes = std::collections::BTreeSet::new();
+    for class in ["observation", "attribution", "semantics"] {
+        let list = gap_classes
+            .get(class)
+            .and_then(|entry| entry.get("causes"))
+            .and_then(|causes| causes.as_array())
+            .unwrap_or_else(|| panic!("gap_classes.{class}.causes array"));
+        for cause in list {
+            causes.insert(
+                cause
+                    .as_str()
+                    .unwrap_or_else(|| panic!("cause name is a string"))
+                    .to_string(),
+            );
+        }
+    }
+    causes
+}
+
+/// The verdict's remaining causes are exactly `expected` (quiet scopes
+/// are deterministic; `--system` uses the subset form below).
+fn assert_exact_verdict_causes(profile: &serde_json::Value, expected: &[&str]) {
+    let want: std::collections::BTreeSet<String> =
+        expected.iter().map(|cause| (*cause).to_string()).collect();
+    assert_eq!(
+        verdict_causes(profile),
+        want,
+        "remaining verdict causes must match exactly"
+    );
+}
+
+/// Loader discovery is structurally clean in module-only mode: no
+/// loader was ever armed, so every loader counter reads zero.
+fn assert_loader_discovery_clean(profile: &serde_json::Value) {
+    let loader = profile
+        .get("evidence")
+        .and_then(|evidence| evidence.get("loader_discovery"))
+        .expect("loader_discovery object");
+    let zero = |parent: &serde_json::Value, key: &str| {
+        parent
+            .get(key)
+            .and_then(|value| value.as_u64())
+            .unwrap_or_else(|| panic!("loader_discovery.{key} counter"))
+    };
+    assert_eq!(zero(loader, "hits"), 0, "no loader hit: {loader:?}");
+    assert_eq!(zero(loader, "benign_hits"), 0, "{loader:?}");
+    assert_eq!(zero(loader, "state_read_failures"), 0, "{loader:?}");
+    for group in ["strategies", "dlopen_timing", "initial_set_timing"] {
+        let timers = loader
+            .get(group)
+            .unwrap_or_else(|| panic!("loader_discovery.{group} object"));
+        for key in timers
+            .as_object()
+            .expect("loader timing object")
+            .keys()
+        {
+            assert_eq!(zero(timers, key), 0, "{group}.{key}: {loader:?}");
+        }
+    }
+    let capture = loader
+        .get("initial_set_capture")
+        .expect("initial_set_capture object");
+    for key in ["eligible", "none", "pause_protected"] {
+        assert_eq!(zero(capture, key), 0, "initial_set_capture.{key}: {loader:?}");
+    }
+}
+
 /// The shared module-only evidence assertions: mode key, zero scan
 /// time, and the named completeness.
 fn assert_module_only_evidence(profile: &serde_json::Value, completeness: &str) {
@@ -678,8 +754,19 @@ fn privileged_profile_pid_module_only_exact_counts() {
     let profile: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
             .expect("profile is JSON");
-    assert_module_only_evidence(&profile, "COMPLETE");
+    assert_module_only_evidence(&profile, "PARTIAL");
+    assert_exact_verdict_causes(
+        &profile,
+        &["semantic_unverified_slots", "interface_selection"],
+    );
+    assert_loader_discovery_clean(&profile);
     let record = module_record(&profile, &module);
+    assert_eq!(
+        record.get("sources"),
+        Some(&serde_json::json!(["prearm"])),
+        "pinned-only record: {}",
+        serde_json::to_string_pretty(record).unwrap_or_default()
+    );
     assert_eq!(
         record.get("unobserved_windows"),
         Some(&serde_json::Value::Array(vec![])),
@@ -687,6 +774,99 @@ fn privileged_profile_pid_module_only_exact_counts() {
         serde_json::to_string_pretty(record).unwrap_or_default()
     );
     assert_exact_counts(&function_calls(&profile, record_sha256(record)), &ledger);
+}
+
+/// The `--system` positive cell: the capture starts FIRST, then a new
+/// workload process loads the listed copy. Exact counts for the listed
+/// module, mode disclosure, zero scan time, exactly one (listed)
+/// module record, and a verdict whose remaining causes are only the
+/// named non-scan causes (semantic/interface, plus host descendant
+/// tracking gaps on a busy host) — never a scan-dependent cause.
+#[test]
+#[ignore = "privileged: module-only profile --system positive cell"]
+fn privileged_profile_system_module_only_exact_counts() {
+    let dir = tempfile::tempdir().expect("cell dir");
+    let module = unique_provider_copy(dir.path());
+    let conf = init_token(dir.path());
+    let workload = build_workload(dir.path());
+    let go = dir.path().join("go");
+    let ledger_path = dir.path().join("ledger.txt");
+    let out = dir.path().join("out.json");
+    let args = vec![
+        "profile".to_string(),
+        "--system".to_string(),
+        "--module-only".to_string(),
+        module.to_str().expect("utf8 module").to_string(),
+        "--duration".to_string(),
+        "10".to_string(),
+        "-o".to_string(),
+        out.to_str().expect("utf8 out").to_string(),
+    ];
+    let mut capture = spawn_capture(&args, None);
+    let saw_mode = wait_ready(&mut capture);
+    assert!(saw_mode, "startup stderr names the module-only mode");
+    // The workload process is born after p11scope is capturing.
+    let (mut workload, _pid) = spawn_workload(&workload, &module, &go, &ledger_path, &conf, false);
+    std::fs::write(&go, b"go\n").expect("release the workload");
+    let ledger = read_expected_ledger(&ledger_path);
+    let status = workload.wait_expect("workload");
+    assert!(status.success(), "workload exits clean");
+    let status = capture.wait_expect("capture");
+    assert!(status.success(), "capture exits clean");
+    let profile: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
+            .expect("profile is JSON");
+    assert_module_only_evidence(&profile, "PARTIAL");
+    assert_loader_discovery_clean(&profile);
+    let record = module_record(&profile, &module);
+    assert_eq!(
+        record.get("sources"),
+        Some(&serde_json::json!(["prearm"])),
+        "pinned-only record: {}",
+        serde_json::to_string_pretty(record).unwrap_or_default()
+    );
+    assert_eq!(
+        record.get("unobserved_windows"),
+        Some(&serde_json::Value::Array(vec![])),
+        "windows empty: {}",
+        serde_json::to_string_pretty(record).unwrap_or_default()
+    );
+    let modules = profile
+        .get("evidence")
+        .and_then(|evidence| evidence.get("discovery"))
+        .and_then(|discovery| discovery.as_array())
+        .expect("evidence.discovery array");
+    assert_eq!(modules.len(), 1, "only the listed module is recorded");
+    assert_exact_counts(&function_calls(&profile, record_sha256(record)), &ledger);
+    let causes = verdict_causes(&profile);
+    let allowed: std::collections::BTreeSet<&str> = [
+        "semantic_unverified_slots",
+        "interface_selection",
+        "pid_descendant_gaps",
+    ]
+    .into_iter()
+    .collect();
+    assert!(
+        causes.iter().all(|cause| allowed.contains(cause.as_str())),
+        "only named non-scan host causes may remain: {causes:?}"
+    );
+    assert!(
+        causes.contains("semantic_unverified_slots"),
+        "honest partial names the unverified slots: {causes:?}"
+    );
+    for scan_cause in [
+        "scan_unavailable",
+        "modules_skipped",
+        "discovery_ring_loss",
+        "loader_discovery",
+        "unprotected_live_windows",
+        "discovery_uncorroborated",
+    ] {
+        assert!(
+            !causes.contains(scan_cause),
+            "scan-dependent cause {scan_cause} carved behind proof: {causes:?}"
+        );
+    }
 }
 
 #[test]
@@ -700,8 +880,6 @@ fn privileged_profile_system_module_only_unlisted_zero_records() {
     let go = dir.path().join("go");
     let ledger_path = dir.path().join("ledger.txt");
     let out = dir.path().join("out.json");
-    let (mut workload, _pid) =
-        spawn_workload(&workload, &unlisted, &go, &ledger_path, &conf, false);
     let args = vec![
         "profile".to_string(),
         "--system".to_string(),
@@ -715,6 +893,9 @@ fn privileged_profile_system_module_only_unlisted_zero_records() {
     let mut capture = spawn_capture(&args, None);
     let saw_mode = wait_ready(&mut capture);
     assert!(saw_mode, "startup stderr names the module-only mode");
+    // The workload process is born after p11scope is capturing.
+    let (mut workload, _pid) =
+        spawn_workload(&workload, &unlisted, &go, &ledger_path, &conf, false);
     std::fs::write(&go, b"go\n").expect("release the workload");
     let ledger = read_expected_ledger(&ledger_path);
     assert!(
@@ -752,6 +933,12 @@ fn privileged_profile_system_module_only_unlisted_zero_records() {
             .collect::<Vec<_>>()
     );
     let listed_record = module_record(&profile, &listed);
+    assert_eq!(
+        listed_record.get("sources"),
+        Some(&serde_json::json!(["prearm"])),
+        "pinned-only record: {}",
+        serde_json::to_string_pretty(listed_record).unwrap_or_default()
+    );
     assert_eq!(
         function_calls(&profile, record_sha256(listed_record)),
         BTreeMap::new(),
@@ -820,8 +1007,19 @@ fn privileged_run_module_only_exact_counts() {
     let profile: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
             .expect("profile is JSON");
-    assert_module_only_evidence(&profile, "COMPLETE");
+    assert_module_only_evidence(&profile, "PARTIAL");
+    assert_exact_verdict_causes(
+        &profile,
+        &["semantic_unverified_slots", "interface_selection"],
+    );
+    assert_loader_discovery_clean(&profile);
     let record = module_record(&profile, &module);
+    assert_eq!(
+        record.get("sources"),
+        Some(&serde_json::json!(["prearm"])),
+        "pinned-only record: {}",
+        serde_json::to_string_pretty(record).unwrap_or_default()
+    );
     assert_eq!(
         record.get("unobserved_windows"),
         Some(&serde_json::Value::Array(vec![])),

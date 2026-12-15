@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """The module-only CLI executor scripts: exact cells, judging, exits.
 
-tests/module_only_cli.rs holds the 3 module-only cells; scripts/ci/run-module-only-cli.sh
+tests/module_only_cli.rs holds the 4 module-only cells; scripts/ci/run-module-only-cli.sh
 runs them on the current machine with exact-positive judging, and
 scripts/ci/module-only-cli-vng.sh runs that runner inside one virtme-ng guest.
 This suite pins the executed set to the curated INTEGRATION_TESTS entries,
@@ -32,6 +32,7 @@ CURATION = ROOT / "scripts/run-privileged-lib-tests.sh"
 
 EXPECTED_CELLS = [
     "privileged_profile_pid_module_only_exact_counts",
+    "privileged_profile_system_module_only_exact_counts",
     "privileged_profile_system_module_only_unlisted_zero_records",
     "privileged_run_module_only_exact_counts",
     ]
@@ -156,7 +157,7 @@ class ModuleOnlyCliScriptTests(unittest.TestCase):
                               timeout=120, env=env), out
 
     def test_cells_are_exact_and_curated(self):
-        self.assertEqual(len(EXPECTED_CELLS), 3)
+        self.assertEqual(len(EXPECTED_CELLS), 4)
         curated = integration_witness_cells(CURATION.read_text(encoding="utf-8"))
         self.assertEqual(curated, EXPECTED_CELLS,
                          "the executed set must equal the curated INTEGRATION_TESTS entries")
@@ -202,11 +203,11 @@ class ModuleOnlyCliScriptTests(unittest.TestCase):
         for pin in ("vng --run", "--user root", "mount -t tmpfs",
                     'TMPDIR="$T"', "run-module-only-cli.sh",
                     "cells-done witness_exit=", '"$OUT/uname.txt"',
-                    "row set is not exactly the three cells"):
+                    "row set is not exactly the four cells"):
             with self.subTest(pin=pin):
                 self.assertIn(pin, self.script_text)
 
-    def test_all_pass_writes_three_qualified_rows_and_exits_zero(self):
+    def test_all_pass_writes_four_qualified_rows_and_exits_zero(self):
         result, out = self.run_script("v6.6.157")
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = [json.loads(line) for line in
@@ -224,7 +225,7 @@ class ModuleOnlyCliScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         rows = [json.loads(line) for line in
                 (out / "cells/results.jsonl").read_text().splitlines()]
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 4)
         failed = [row for row in rows if not row["pass"]]
         self.assertEqual([row["cell"] for row in failed], [EXPECTED_CELLS[1]])
         self.assertEqual(failed[0]["qualification"], "failed")

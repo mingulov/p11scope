@@ -331,6 +331,40 @@ fn contiguous_needed_wrong_dynamic_vaddr_refuses() {
         error.contains("disagree"),
         "a p_vaddr that does not land on the file range refuses: {error}"
     );
+    // The export proof's prefix shape makes the same check: the
+    // moved array leaves its miss unproven (the unpatched twin is
+    // authoritative).
+    let control = write_needed_views(&d, "needed-vaddr-control.so", "libsection.so", false);
+    for (path, want) in [(&control, true), (&path, false)] {
+        let file = std::fs::File::open(path).unwrap();
+        let (_, authoritative) =
+            metered(|m| exports_matching_bounded(&file, &["C_Missing"], m)).unwrap();
+        assert_eq!(authoritative, want, "{}", path.display());
+    }
+}
+
+/// The contiguous loader walk reads names only inside the loader's
+/// `[DT_STRTAB, +DT_STRSZ)` through one load: a load cut inside the
+/// string range refuses by the walk's own name, before the
+/// agreement gate could borrow a disagreement.
+#[test]
+fn contiguous_needed_strings_crossing_the_load_edge_refuse() {
+    let d = tmp("elf-needed-str-edge");
+    let path = write_needed_views(&d, "needed-str-edge.so", "libsection.so", false);
+    // Load 1 (program header 1 at 120) ends 0x10 into the strings.
+    let cut = 0x2410u64 - 0x2000;
+    patch_bytes(
+        &path,
+        &[
+            (120 + 32, &cut.to_le_bytes()),
+            (120 + 40, &cut.to_le_bytes()),
+        ],
+    );
+    let file = std::fs::File::open(&path).unwrap();
+    assert_eq!(
+        metered(|m| needed_libraries(&file, m)).unwrap_err(),
+        "invalid DT_NEEDED string"
+    );
 }
 
 #[test]

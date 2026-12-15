@@ -187,46 +187,31 @@ pub(crate) fn dynamic_symbol_views_agree(
     // The loader reads GNU when its tag is present, else SysV:
     // exactly that table must agree and validate. The unchosen
     // table is never consulted, however valid or broken.
-    let count: u64 = match (gnu_hash, hash) {
-        (Some(tag), _) => {
-            let Some(span) = gnu_span else {
-                return false;
-            };
-            if loader.file_offset(tag, span.1) != Some(span.0) {
-                return false;
-            }
-            let hash_off = span.0;
-            let Some(hash_end) = span.0.checked_add(span.1) else {
-                return false;
-            };
-            let Some(mut parsed) = parse_gnu_table(hash_off, hash_end, class64, src) else {
-                return false;
-            };
-            let Some(count) = gnu_count_from_parsed(&mut parsed, src) else {
-                return false;
-            };
-            count
-        }
-        (None, Some(tag)) => {
-            let Some(span) = hash_span else {
-                return false;
-            };
-            if loader.file_offset(tag, span.1) != Some(span.0) {
-                return false;
-            }
-            let hash_off = span.0;
-            let Some(hash_end) = span.0.checked_add(span.1) else {
-                return false;
-            };
-            let Some(parsed) = parse_sysv_table(hash_off, hash_end, src) else {
-                return false;
-            };
-            let Some(count) = sysv_count_from_parsed(&parsed, src) else {
-                return false;
-            };
-            count
-        }
+    let (tag, span, gnu) = match (gnu_hash, hash) {
+        (Some(tag), _) => (tag, gnu_span, true),
+        (None, Some(tag)) => (tag, hash_span, false),
         (None, None) => return false,
+    };
+    // The chosen table's whole span translates through the one
+    // loader view onto its section start: one check for both styles.
+    let Some(span) = span else {
+        return false;
+    };
+    if loader.file_offset(tag, span.1) != Some(span.0) {
+        return false;
+    }
+    let Some(hash_end) = span.0.checked_add(span.1) else {
+        return false;
+    };
+    let count = if gnu {
+        parse_gnu_table(span.0, hash_end, class64, src)
+            .and_then(|mut parsed| gnu_count_from_parsed(&mut parsed, src))
+    } else {
+        parse_sysv_table(span.0, hash_end, src)
+            .and_then(|parsed| sysv_count_from_parsed(&parsed, src))
+    };
+    let Some(count) = count else {
+        return false;
     };
     // The section count must AGREE with the table count, not merely
     // cover it: trailing entries the table never reaches are

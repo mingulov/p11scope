@@ -10,12 +10,12 @@ use super::*;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// The id set is exact: 112 rows, unique, stable order, well-formed
+/// The id set is exact: 117 rows, unique, stable order, well-formed
 /// families. A renamed or dropped id fails here and in the JSON.
 #[test]
 fn catalogue_id_set_is_exact() {
     let rows = catalogue();
-    assert_eq!(rows.len(), 116);
+    assert_eq!(rows.len(), 117);
     let ids: Vec<&str> = rows.iter().map(|row| row.id).collect();
     let unique: BTreeSet<&str> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len(), "duplicate ids");
@@ -28,7 +28,7 @@ fn catalogue_id_set_is_exact() {
         ids.iter().filter(|id| id.starts_with("refusal.")).count(),
         10
     );
-    assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 51);
+    assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 52);
     assert_eq!(ids.iter().filter(|id| id.starts_with("scan.")).count(), 22);
     assert_eq!(
         ids.iter().filter(|id| id.starts_with("deferral.")).count(),

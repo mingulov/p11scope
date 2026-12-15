@@ -220,7 +220,7 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/discovery/scan/decode.rs:39` `no_table_found_reason` | no-table producer | PORTED (`records::skip::no_table_found_reason`) |
 | `src/discovery/scan/bracket.rs:567` `mount_table_read_reason` | mount read producer | PORTED (`records::skip::mount_table_read_reason`) |
 | `src/discovery/scan/bracket.rs:572` `parse_mount_table_read_reason` | mount read parser | PORTED (`records::skip::parse_mount_table_read_reason`) |
-| `src/render/verdict.rs:503` `capture_skipped_out` | capture projection | PORTED (`records::skip::project_skip`) |
+| `src/render/verdict.rs:504` `capture_skipped_out` | capture projection | PORTED (`records::skip::project_skip`) |
 | `src/render/verdict.rs:43` `NULL_POINTER_REASON` | null entry reason | PORTED (`records::skip::NULL_POINTER_REASON`) |
 | `src/render/discovery.rs:1281` `COVERAGE_RETIRED_SUBJECT` | retired coverage subject | PORTED (`records::skip::COVERAGE_RETIRED_SUBJECT`) |
 | `src/render/discovery.rs:1282` `COVERAGE_RETIRED_REASON` | retired coverage reason | PORTED (`records::skip::COVERAGE_RETIRED_REASON`) |
@@ -247,8 +247,8 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/render/verdict.rs:231` `LEARNED_UNJOINED_REASON` | learned unjoined | PORTED (`records::skip::LEARNED_UNJOINED_REASON`) |
 | `src/render/verdict.rs:233` `LEARNED_NOTE_AMBIGUOUS_REASON` | learned ambiguous | PORTED (`records::skip::LEARNED_NOTE_AMBIGUOUS_REASON`) |
 | `src/render/verdict.rs:235` `LEARNED_NOTE_UNPINNED_REASON` | learned unpinned | PORTED (`records::skip::LEARNED_NOTE_UNPINNED_REASON`) |
-| `src/render/verdict.rs:251` `METRICS_SHORT_LIVED_SUBJECT` | metrics scope subject | PORTED (`records::skip::METRICS_SHORT_LIVED_SUBJECT`) |
-| `src/render/verdict.rs:252` `METRICS_SHORT_LIVED_REASON` | metrics scope reason | PORTED (`records::skip::METRICS_SHORT_LIVED_REASON`) |
+| `src/render/verdict.rs:252` `METRICS_SHORT_LIVED_SUBJECT` | metrics scope subject | PORTED (`records::skip::METRICS_SHORT_LIVED_SUBJECT`) |
+| `src/render/verdict.rs:253` `METRICS_SHORT_LIVED_REASON` | metrics scope reason | PORTED (`records::skip::METRICS_SHORT_LIVED_REASON`) |
 | `src/render.rs:832` `Evidence::gap_classes` | verdict gate vocabulary | PORTED (`records::coverage::GAP_CAUSES`) |
 | `src/render/verdict.rs:27` `VERDICT_CLEAN_PROVEN` | clean proven label | PORTED (`records::coverage::VERDICT_CLEAN_PROVEN`) |
 | `src/render/verdict.rs:28` `VERDICT_CLEAN_BUT_UNPROVEN` | clean unproven label | PORTED (`records::coverage::VERDICT_CLEAN_BUT_UNPROVEN`) |

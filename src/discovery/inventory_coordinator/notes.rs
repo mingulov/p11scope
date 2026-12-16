@@ -1236,9 +1236,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// THE shared finish function for settled-aggregate disclosure:
     /// every terminal path (capture, scan-only, scan-fallback,
     /// failed-startup tails) calls exactly this to publish the shed,
-    /// unrouted, exhaustion, demoted-placement and INFO-lane
-    /// accumulators as one immutable row per entry. Returns whether
-    /// anything staged (callers commit only then); a repeat finds
+    /// unrouted, exhaustion, demoted-placement, unproven-seed and
+    /// INFO-lane accumulators as one immutable row per entry. Returns
+    /// whether anything staged (callers commit only then); a repeat finds
     /// drained accumulators and stages nothing, so calling twice
     /// (or from overlapping tails) can never duplicate a row.
     pub(crate) fn disclose_settled_aggregates_for_final(&mut self) -> bool {

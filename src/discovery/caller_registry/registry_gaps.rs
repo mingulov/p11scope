@@ -162,7 +162,8 @@ impl CallerRegistry {
     /// Typed pending-aggregate loss count for live presentation:
     /// accumulator entries awaiting settle disclosure (shed loss
     /// keys, unrouted keys, the exhaustion condition, demoted keys,
-    /// the INFO lane). Coverage reads this instead of waiting for
+    /// unproven-seed keys, the INFO lane). Coverage reads this
+    /// instead of waiting for
     /// rows, so a mid-run view with known-but-undisclosed loss
     /// reports partial without publishing a mutable gap identity.
     /// Shed note keys never count here: notes are not loss.
@@ -193,7 +194,8 @@ impl CallerRegistry {
 
     /// Stage the settle disclosure: the ONE emitter for every
     /// aggregated gap (shed, unrouted, exhaustion,
-    /// demoted-placement, INFO lane). Applying it drains the
+    /// demoted-placement, unproven-seed, INFO lane). Applying it
+    /// drains the
     /// accumulators and retains one immutable row per entry with its
     /// final count. Returns whether anything staged (callers commit
     /// only then; the budgeted retain can still suppress under a
@@ -478,8 +480,9 @@ impl CallerRegistry {
     }
 
     /// THE emitter for every aggregated gap: drains the shed,
-    /// unrouted, exhaustion, demoted-placement and INFO-lane
-    /// accumulators and retains one immutable row per entry with its
+    /// unrouted, exhaustion, demoted-placement, unproven-seed and
+    /// INFO-lane accumulators and retains one immutable row per
+    /// entry with its
     /// final count, in fixed key order. Rows are terminal (stop-time
     /// reserve); the INFO row keeps the dedicated aggregate
     /// headroom it has always used. Draining makes a repeat

@@ -680,6 +680,9 @@ pub(super) enum LoaderArmOutcome {
     NotArmable,
     Deferred {
         changed: bool,
+        // Read only by the test-only arm trace mapping; the handler
+        // needs just the change bit (the funnel already counted it).
+        #[allow(dead_code)]
         site: ArmDeferralSite,
     },
 }

@@ -605,7 +605,7 @@ const BUMP_INVENTORY: &[&str] = &[
     "src/discovery/caller_registry/registry_basics.rs|memory_lens|2",
     "src/discovery/caller_registry/registry_basics.rs|semantic_events_lossy|1",
     "src/discovery/caller_registry/registry_coverage.rs|apply_retire|1",
-    "src/discovery/caller_registry/registry_gaps.rs|disclose_settled_aggregates|3",
+    "src/discovery/caller_registry/registry_gaps.rs|disclose_settled_aggregates|4",
     "src/discovery/caller_registry/registry_gaps.rs|pending_aggregate_loss|1",
     "src/discovery/caller_registry/registry_gaps.rs|shed_notes_pending|1",
     "src/discovery/caller_registry/registry_intake.rs|unidentified_exe_summary|2",

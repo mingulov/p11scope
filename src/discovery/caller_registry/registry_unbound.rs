@@ -331,6 +331,44 @@ impl CallerRegistry {
         }
     }
 
+    /// Count one unproven-seed exclusion into the (module, subject)
+    /// accumulator, keeping the module resolved at the first
+    /// exclusion. Nothing retains mid-run; the settle disclosure
+    /// retains one immutable row per key. Crate-visible: the bind
+    /// site lives in the coordinator, not the registry.
+    pub(crate) fn push_unproven_seed_excluded(
+        &mut self,
+        key: &ModuleKey,
+        module: Option<ModuleId>,
+    ) {
+        let aggregate = self
+            .unproven_seed_excluded_aggregates
+            .entry((key.clone(), UNPROVEN_SETUP_SEED_EXCLUDED))
+            .or_insert(UnprovenSeedAggregate {
+                exclusions: 0,
+                module: None,
+            });
+        aggregate.exclusions = aggregate.exclusions.saturating_add(1);
+        if aggregate.module.is_none() {
+            aggregate.module = module;
+        }
+    }
+
+    /// Records one unproven-seed exclusion immediately (no module key
+    /// to aggregate under): the bind site's fallback when no module
+    /// resolved. Same subject and reason shape as the aggregated row.
+    pub(crate) fn record_unproven_seed_excluded_immediate(&mut self) {
+        self.record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: UNPROVEN_SETUP_SEED_EXCLUDED.to_string(),
+            reason: unproven_seed_excluded_reason(1),
+            budget: None,
+            units: None,
+        });
+    }
+
     /// One demoted count install (round 4, re-place): growth past the
     /// pair's accounted `base` accumulates onto the edge. The install
     /// is the edge's publication-start count plus the covered growth

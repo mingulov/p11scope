@@ -2593,6 +2593,12 @@
     },
     {
       "file": "src/regress071_privileged_tests.rs",
+      "path": "regress071_privileged_tests::privileged_inventory_system_shortlived_stream_weak_seed_exact_lp64",
+      "reason": "privileged: inventory --system excludes weak single-call seeds exactly",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/regress071_privileged_tests.rs",
       "path": "regress071_privileged_tests::privileged_profile_system_bind_mount_two_view_exact_lp64",
       "reason": "privileged: profile --system counts two bind-mounted views of one provider exactly",
       "cell": "privileged"

@@ -576,6 +576,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .note_coverage(caller, module, CoverageNote::Counted { since_ns });
     }
 
+    /// Files the counted disclosure for one weak-evidence single-call
+    /// exclusion: aggregated under the pair's first admitted module
+    /// when the bind resolved modules (production always resolves at
+    /// least one); an immediate module-less row when it resolved none
+    /// (bind-harness callers only — never silent either way).
+    fn note_unproven_seed_excluded(&mut self, modules: &[ModuleKey]) {
+        match modules.first() {
+            Some(key) => {
+                let module = self.registry.module_id_for(key);
+                self.registry.push_unproven_seed_excluded(key, module);
+            }
+            None => self.registry.record_unproven_seed_excluded_immediate(),
+        }
+    }
+
     pub(super) fn bind_pair_count(
         &mut self,
         row: &WitnessRow,
@@ -629,13 +644,28 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // endpoint, whose caller spawned after the initial attach
             // with the endpoint already live, observed its setup seed
             // first: it bases past exactly that one call, so only
-            // counted calls stage.
+            // counted calls stage. A setup-member first sight with
+            // weak timing evidence but exactly one observed call
+            // excludes that call as a possible seed and discloses it;
+            // only multi-call weak sights keep base 0.
             None => {
-                let fresh = if self.seeded_first_sight(row, caller) {
+                let seeded = self.seeded_first_sight(row, caller);
+                // Ruling 12-16 (R071C is a product defect): the single
+                // observed call may be the setup seed, so excluding it
+                // drops at most the unproven seed and never a proven
+                // call. A tombstone revival keeps its exact drop
+                // lineage instead and files no exclusion.
+                let unproven_single =
+                    !seeded && row.entry_count == 1 && self.setup_endpoints.contains(&row.endpoint);
+                let fresh = if seeded || unproven_single {
                     (1, 1, held_first, held_first)
                 } else {
                     (0, 0, 0, held_first)
                 };
+                let revived = self.pair_dropped_tombstones.contains_key(&key);
+                if unproven_single && !revived {
+                    self.note_unproven_seed_excluded(modules);
+                }
                 self.pair_dropped_tombstones
                     .get(&key)
                     .map_or(fresh, |pruned| {

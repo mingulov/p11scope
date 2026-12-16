@@ -33080,6 +33080,21 @@ int main(void) {
             .count()
     }
 
+    /// Unproven-seed-exclusion gaps on the scene: every weak-evidence
+    /// single-call exclusion discloses through exactly one.
+    pub(super) fn unproven_seed_gaps(native: &NativeScene) -> usize {
+        native
+            .scene
+            .coordinator
+            .registry
+            .gaps()
+            .iter()
+            .filter(|gap| {
+                gap.subject == crate::discovery::caller_registry::UNPROVEN_SETUP_SEED_EXCLUDED
+            })
+            .count()
+    }
+
     fn use_before_admission(coverage: &UseCoverage) -> bool {
         matches!(
             coverage,

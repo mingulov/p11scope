@@ -339,6 +339,11 @@ pub(crate) struct CallerRegistry {
     /// Bounded by distinct (module, subject) pairs (few modules,
     /// one subject).
     demoted_placed_aggregates: BTreeMap<(ModuleKey, &'static str), DemotedPlacedAggregate>,
+    /// Aggregated unproven-seed exclusions by (module, subject):
+    /// repeated weak-evidence single-call exclusions sum here instead
+    /// of one row per caller. Bounded by distinct (module, subject)
+    /// pairs (few modules, one subject).
+    unproven_seed_excluded_aggregates: BTreeMap<(ModuleKey, &'static str), UnprovenSeedAggregate>,
     /// The degraded INFO lane's settled state, if any receipt
     /// filed it yet.
     info_lane_pending: Option<InfoLanePending>,

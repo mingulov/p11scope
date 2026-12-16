@@ -49,6 +49,16 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	void *l;
+	/* Test seam: stretch the spawn-to-seed window by a fixed sleep so
+	 * a setup attach landing after the spawn still witnesses the seed.
+	 * Unset (or empty) means zero behaviour change; the weak-seed
+	 * regression cell sets milliseconds. */
+
+	{
+		const char *d = getenv("P11SCOPE_R071_SEED_DELAY_MS");
+		if (d && *d)
+			usleep((unsigned)atoi(d) * 1000);
+	}
 	if (g(&l)) {
 		fprintf(stderr, "gfl\n");
 		return 1;

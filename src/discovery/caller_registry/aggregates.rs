@@ -236,6 +236,28 @@ pub(super) fn demoted_placed_reason(placements: u64) -> String {
     )
 }
 
+/// One aggregated per-module unproven-seed-exclusion marker: the
+/// exclusion count with the module resolved at the first exclusion.
+/// Keyed by (module, subject) so a late-bind storm folds into one
+/// counted gap per module instead of one gap per caller. Accumulates
+/// silently; the settle disclosure retains one immutable row per key.
+pub(super) struct UnprovenSeedAggregate {
+    pub(super) exclusions: u64,
+    pub(super) module: Option<ModuleId>,
+}
+
+/// Format an aggregated unproven-seed-exclusion reason: the exclusion
+/// count plus the ambiguity every excluded call shares (one
+/// first-sight call on a setup endpoint with weak attach-vs-spawn
+/// evidence, which may be the setup seed and is never staged).
+pub(super) fn unproven_seed_excluded_reason(exclusions: u64) -> String {
+    format!(
+        "an unproven setup seed excluded from this module's count ({} exclusion{}): each excluded first-sight single call on a setup endpoint may be the setup seed (weak attach-vs-spawn evidence); excluded calls never stage, so the count covers only proven calls",
+        exclusions,
+        if exclusions == 1 { "" } else { "s" },
+    )
+}
+
 /// Format an aggregated unrouted reason with the exact
 /// single-drain template: `{total} calls shed without a route
 /// ({label}={count} ...) with/from ...`. Labels sort by name
@@ -269,5 +291,24 @@ pub(super) fn aggregated_unrouted_reason(
         )
     } else {
         format!("{total} calls shed without a route ({labels}) with {bindings} bindings")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unproven_seed_excluded_reason;
+
+    #[test]
+    fn unproven_seed_reason_names_exclusion_count() {
+        let two = unproven_seed_excluded_reason(2);
+        assert!(
+            two.contains("(2 exclusions)"),
+            "plural reason must carry the count, got: {two}"
+        );
+        let one = unproven_seed_excluded_reason(1);
+        assert!(
+            one.contains("(1 exclusion)") && !one.contains("(1 exclusions)"),
+            "singular reason must carry the count, got: {one}"
+        );
     }
 }

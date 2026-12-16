@@ -206,6 +206,7 @@ impl CallerRegistry {
             terminal_aggregate_retained: 0,
             exhaustion_aggregate: None,
             demoted_placed_aggregates: BTreeMap::new(),
+            unproven_seed_excluded_aggregates: BTreeMap::new(),
             info_lane_pending: None,
             terminal_phase: false,
             staged: Vec::new(),

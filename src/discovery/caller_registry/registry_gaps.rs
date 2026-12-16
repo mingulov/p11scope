@@ -176,6 +176,7 @@ impl CallerRegistry {
             + self.unrouted_aggregates.len() as u64
             + u64::from(self.exhaustion_aggregate.is_some())
             + self.demoted_placed_aggregates.len() as u64
+            + self.unproven_seed_excluded_aggregates.len() as u64
             + u64::from(self.info_lane_pending.is_some())
     }
 
@@ -547,6 +548,26 @@ impl CallerRegistry {
                 subject: subject.to_string(),
                 reason: with_key(
                     demoted_placed_reason(aggregate.placements),
+                    aggregate.module,
+                    &key,
+                ),
+                budget: None,
+                units: None,
+            };
+            self.push_gap_as(gap, true, false);
+        }
+        #[cfg(test)]
+        self.note_registry_visits(self.unproven_seed_excluded_aggregates.len());
+        for ((key, subject), aggregate) in
+            std::mem::take(&mut self.unproven_seed_excluded_aggregates)
+        {
+            let gap = RegistryGap {
+                caller: None,
+                module: aggregate.module,
+                pid: None,
+                subject: subject.to_string(),
+                reason: with_key(
+                    unproven_seed_excluded_reason(aggregate.exclusions),
                     aggregate.module,
                     &key,
                 ),

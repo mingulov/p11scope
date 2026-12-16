@@ -724,13 +724,25 @@ Since v0.7.2 an on-time newcomer's first recorded entry through a
 plan-proven function-table-hook endpoint — with the caller spawned
 after the initial attach and the endpoint already live then — bases
 past exactly that setup seed call, which real clients always make
-first and which is never counted. Any weaker evidence (ordinary
-endpoints; unknown, unauthorized, empty or aliased slot names;
-same-tick births; unknown start times; a missing attach cutover;
-endpoints attached after the spawn; delayed attach receipts) keeps
-base 0, preserving the observed count. Each rebased seed discloses
-its window through exactly one `demoted count placed` gap recording
-a count of placements on its module.
+first and which is never counted. Since v0.8.1 (ruling 12-16) a
+setup-member first sight with weaker evidence (same-tick births;
+unknown start times; a missing attach cutover; endpoints attached
+after the spawn; delayed attach receipts) but exactly one observed
+call excludes that call as a possible seed instead of staging it:
+the count covers only proven calls, and each exclusion discloses
+through exactly one counted `unproven setup seed excluded` gap
+recording a count of exclusions on its module. Ordinary endpoints
+keep base 0 regardless of timing. Each rebased seed discloses its
+window through exactly one `demoted count placed` gap recording a
+count of placements on its module; an excluded seed's staged growth
+demotes the same way, so an excluded pair may carry both gaps.
+
+Residual (explicit): a setup-member first sight with weaker evidence
+and more than one observed call keeps base 0 and stages whole — the
+seed may be among the calls (+1 risk), but excluding would drop
+proven calls along with it. Unknown, unauthorized, empty or aliased
+slot names likewise keep base 0: without a proven slot the endpoint
+is not a setup member at all.
 
 ### A leader exit retires sessions even while other threads live
 

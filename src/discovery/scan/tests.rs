@@ -263,8 +263,7 @@ fn a_getter_manifest_program_object_is_scanned_without_narrowing() {
     let kept_row = |skipped: &[Skipped]| {
         skipped.iter().any(|skip| {
             skip.subject == exe
-                && (skip.reason.contains(NO_TABLE_FOUND_MARKER)
-                    || skip.reason.contains(RX_RESIDENT_DATA_MARKER))
+                && (skip.reason.contains(NO_TABLE_FOUND_MARKER) || reason_is_rx_gap(&skip.reason))
         })
     };
     let (modules, _) = scan(Vec::new(), &[]);
@@ -278,6 +277,32 @@ fn a_getter_manifest_program_object_is_scanned_without_narrowing() {
     let (modules, skipped) = scan(Vec::new(), &[PathBuf::from(&exe)]);
     assert!(has_module(&modules));
     assert!(kept_row(&skipped), "--module keeps its row: {skipped:?}");
+    // The kept row must match the file's RX evidence exactly: absence
+    // for proven code-only bytes, the gap otherwise. The oracle
+    // recomputes the verdict from the executable file through the
+    // manifest crate, independent of the scan's own cache path — so a
+    // scan that files the wrong row kind for this host link fails here.
+    let exe_file = p11scope_manifest::identity::open_object(std::path::Path::new(&exe))
+        .expect("the child exe opens for the layout oracle");
+    let proof = p11scope_manifest::elf::read_raw_scan_facts_bounded(&exe_file, &[], u64::MAX)
+        .expect("the child exe parses for the layout oracle")
+        .rx_segment_proof;
+    let has_absence = skipped
+        .iter()
+        .any(|skip| skip.subject == exe && skip.reason.contains(NO_TABLE_FOUND_MARKER));
+    let has_gap = skipped
+        .iter()
+        .any(|skip| skip.subject == exe && reason_is_rx_gap(&skip.reason));
+    match proof {
+        RxSegmentProof::CodeOnly => assert!(
+            has_absence && !has_gap,
+            "proven code-only bytes keep verified absence, never the gap: {skipped:?}"
+        ),
+        RxSegmentProof::HoldsData | RxSegmentProof::Unproven => assert!(
+            has_gap && !has_absence,
+            "unexamined RX bytes keep the gap, never verified absence ({proof:?}): {skipped:?}"
+        ),
+    }
 }
 
 /// F5: under `--module` narrowing, a disjoint `--exclude-module` is
@@ -6196,6 +6221,7 @@ fn private_capacity_tail_exposes_shared_reserve_without_api_name_proof() {
             getter_present: false,
             witness_fault: false,
             scanned: ScannedModule {
+                rx_segment_proof: RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
@@ -8832,6 +8858,62 @@ fn separate_rodata_keeps_verified_absence() {
         rows.iter()
             .all(|skip| !skip.reason.contains(RX_RESIDENT_DATA_MARKER)),
         "the separate-rodata module files no RX-data gap: {rows:?}"
+    );
+}
+
+/// Merged-code scan that decodes a real table from non-executable
+/// data: the table publishes and stays usable, but `.rodata` in RX
+/// was never examined, so the module still files the not-scanned gap
+/// and the scan does not finish for it — "exactly one table" stays
+/// unproven over a partially swept surface.
+#[test]
+fn rx_resident_rodata_with_decoded_table_still_files_the_gap() {
+    let mut f = BracketFixture::new(8, true);
+    std::fs::write(&f.path, rx_shaped_provider_elf(true)).unwrap();
+    let outcome = f
+        .run(&mut CaptureWorkBudget::default())
+        .expect("a merged scan with tables completes");
+    let module = outcome
+        .modules()
+        .iter()
+        .find(|module| module.path == f.path.to_string_lossy())
+        .expect("the provider module publishes");
+    assert!(
+        !module.tables.is_empty(),
+        "the populated table must decode from non-executable data"
+    );
+    assert!(
+        module
+            .tables
+            .iter()
+            .all(|table| table.decoded_slot_count() > 0),
+        "decoded tables stay usable beside the gap"
+    );
+    let rows: Vec<_> = outcome
+        .skipped()
+        .iter()
+        .filter(|skip| skip.subject == f.path.to_string_lossy())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|skip| skip.reason.contains(RX_RESIDENT_DATA_MARKER)),
+        "the merged module must file the not-scanned gap beside its tables: {:?}",
+        outcome.skipped()
+    );
+    assert!(
+        rows.iter()
+            .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+        "the merged module must never claim verified absence: {rows:?}"
+    );
+    assert!(
+        !module.tables_scan_finished,
+        "the gap withholds scan-finished despite decoded tables"
+    );
+    assert!(module.tables_decode_stopped, "the gap marks decode stopped");
+    assert_eq!(
+        module.rx_segment_proof,
+        RxSegmentProof::HoldsData,
+        "the module carries its RX evidence for the backstop"
     );
 }
 
@@ -12625,6 +12707,8 @@ fn scan_skip_truncation_classifier_marks_only_verified_absence_benign() {
     let undecoded_reason = undecoded_file_reason(&budget);
     let rx_gap = rx_resident_data_reason("/opt/p11.so", false);
     let rx_gap_hinted = rx_resident_data_reason("/opt/p11.so", true);
+    let rx_unknown = rx_unproven_segment_reason("/opt/p11.so", false);
+    let rx_unknown_hinted = rx_unproven_segment_reason("/opt/p11.so", true);
     let truncating = [
         IO_CEILING_REASON,
         WORK_CEILING_REASON,
@@ -12658,6 +12742,11 @@ fn scan_skip_truncation_classifier_marks_only_verified_absence_benign() {
         RX_RESIDENT_DATA_MARKER,
         rx_gap.as_str(),
         rx_gap_hinted.as_str(),
+        // Unproven-executable-segment gap: the fail-closed arm for
+        // sectionless or otherwise unevaluated RX contents.
+        RX_UNPROVEN_SEGMENT_MARKER,
+        rx_unknown.as_str(),
+        rx_unknown_hinted.as_str(),
     ];
     for reason in truncating {
         assert!(
@@ -12727,6 +12816,55 @@ fn rx_resident_data_reason_names_a_truncating_gap() {
     assert!(
         spaced.contains("--module '/opt/my providers/p11.so' -o"),
         "{spaced:?} must quote a path with spaces"
+    );
+}
+
+/// The unproven-executable-segment gap reason stays a named
+/// truncating gap: byte-exact marker, one line, quoting like its
+/// sibling, never the verified-absence marker — and never the
+/// data-positive marker either (unproven is not positive evidence).
+#[test]
+fn rx_unproven_segment_reason_names_a_truncating_gap() {
+    assert_eq!(
+        RX_UNPROVEN_SEGMENT_MARKER,
+        "an executable segment that could not be proven code-only was not scanned"
+    );
+    for hinted in [false, true] {
+        let reason = rx_unproven_segment_reason("/opt/p11.so", hinted);
+        assert!(
+            reason.contains(RX_UNPROVEN_SEGMENT_MARKER),
+            "{reason:?} must carry the gap marker"
+        );
+        assert!(
+            !reason.contains(NO_TABLE_FOUND_MARKER),
+            "{reason:?} must never read as verified absence"
+        );
+        assert!(
+            !reason.contains(RX_RESIDENT_DATA_MARKER),
+            "{reason:?} must not claim positive data evidence"
+        );
+        assert!(!reason.contains('\n'), "{reason:?} must stay one line");
+        assert!(
+            scan_skip_truncates(&reason),
+            "{reason:?} must truncate the scan it came from"
+        );
+    }
+    let spaced = rx_unproven_segment_reason("/opt/my providers/p11.so", false);
+    assert!(
+        spaced.contains("--module '/opt/my providers/p11.so' -o"),
+        "{spaced:?} must quote a path with spaces"
+    );
+    assert!(
+        reason_is_rx_gap(&rx_resident_data_reason("/opt/p11.so", false)),
+        "the backstop dedupe must recognize the data gap"
+    );
+    assert!(
+        reason_is_rx_gap(&spaced),
+        "the backstop dedupe must recognize the unproven gap"
+    );
+    assert!(
+        !reason_is_rx_gap(&no_table_found_reason("/opt/p11.so", false)),
+        "the backstop dedupe must not mistake absence for a gap"
     );
 }
 
@@ -13376,7 +13514,7 @@ fn inventory_runtime_interface_and_cache_bounds_are_independent_and_exact() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_elf_export_facts(key(1), facts.clone()));
@@ -13416,7 +13554,7 @@ fn capture_file_caches_refuse_past_entry_ceilings() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(key(0), inspected.clone()));
@@ -13462,7 +13600,7 @@ fn capture_file_caches_refuse_past_byte_ceiling() {
         exports,
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     for i in 0..200 {
@@ -13546,7 +13684,7 @@ fn btrfs_equal_pin_twins_never_share_an_inspection() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(twin_a, inspected));
@@ -13590,7 +13728,7 @@ fn same_file_inspection_is_reused_from_cache() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(key, inspected.clone()));
@@ -13616,7 +13754,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let exact_bytes = export_cache_bytes(&key, &exact);
@@ -13635,7 +13773,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
         exports: vec![("C_GetFunctionList_".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     assert_eq!(export_cache_bytes(&key, &one_over), exact_bytes + 1);
@@ -13674,7 +13812,7 @@ fn inventory_loader_cache_bounds_are_separate_and_exact() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_elf_export_facts(export_key(1), exports.clone()));
@@ -14506,7 +14644,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let loader_facts = LoaderElfFacts {
@@ -14651,7 +14789,7 @@ fn preopen_facts_carry_across_take_install_with_exact_bytes() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -15117,7 +15255,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
                     exports: Vec::new(),
                     getter_present: false,
                     witness_fault: false,
-                    executable_segment_holds_data: false,
+                    rx_segment_proof: RxSegmentProof::CodeOnly,
                     excluded_anchor_ranges: Vec::new(),
                 },
                 stored_ns: now_ns,
@@ -15217,7 +15355,7 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
                     exports: Vec::new(),
                     getter_present: false,
                     witness_fault: false,
-                    executable_segment_holds_data: false,
+                    rx_segment_proof: RxSegmentProof::CodeOnly,
                     excluded_anchor_ranges: Vec::new(),
                 },
                 stored_ns: now_ns,
@@ -15636,7 +15774,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
         exports: Vec::new(),
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let mut budget = CaptureWorkBudget::default();
@@ -15727,7 +15865,7 @@ fn inventory_carried_cold_entries_are_reclaimed_before_a_live_entry() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -15779,7 +15917,7 @@ fn inventory_refused_byte_ceiling_insertion_keeps_carried_entries() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -15844,7 +15982,7 @@ fn inventory_byte_ceiling_evicts_until_the_insertion_fits() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -21403,7 +21541,7 @@ fn budgets_without_carried_facts_refuse_without_an_eviction_scan() {
         exports: vec![("C_GetFunctionList".into(), 7)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
 

@@ -67,7 +67,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         work_rest,
         getter_present,
         witness_fault,
-        executable_segment_holds_data,
+        rx_segment_proof,
     ) = if budget.retained_mapped_identity(file).is_some() {
         let snapshot = read_elf_snapshot(file, budget)?;
         // The snapshot read charged the bytes incrementally; spend
@@ -84,7 +84,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
             facts.work_units.saturating_sub(pre_entries),
             facts.getter_present,
             facts.witness_fault,
-            facts.executable_segment_holds_data,
+            facts.rx_segment_proof,
         )
     } else {
         // Both policies bound the tables before the parse and debit
@@ -136,7 +136,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
             facts.work_units.saturating_sub(pre_entries),
             facts.getter_present,
             facts.witness_fault,
-            facts.executable_segment_holds_data,
+            facts.rx_segment_proof,
         )
     };
     budget.spend(work_rest).map_err(str::to_string)?;
@@ -148,7 +148,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         exports,
         getter_present,
         witness_fault,
-        executable_segment_holds_data,
+        rx_segment_proof,
         excluded_anchor_ranges,
     })
 }
@@ -528,10 +528,11 @@ pub(crate) struct ElfExportFacts {
     /// Sticky: the exports walk skipped a symbol, so `exports` may be
     /// incomplete (see `RawScanElfFacts`).
     pub(crate) witness_fault: bool,
-    /// An executable LOAD segment holds file-backed data the sweep
-    /// never examines (see `RawScanElfFacts`): a no-table verdict for
-    /// this file must file a coverage gap, never verified absence.
-    pub(crate) executable_segment_holds_data: bool,
+    /// What the file's ELF structure proves about its executable
+    /// bytes (see `RawScanElfFacts`): any verdict other than
+    /// `CodeOnly` files the not-scanned RX gap, never verified
+    /// absence.
+    pub(crate) rx_segment_proof: RxSegmentProof,
     pub(crate) excluded_anchor_ranges: Vec<(u64, u64)>,
 }
 

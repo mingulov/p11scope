@@ -3955,6 +3955,7 @@ pub(crate) mod tests {
             entry_objects: vec![vec![object, object], vec![object]],
             forward_verified: vec![vec![false, false], vec![false]],
             scanned: ScannedModule {
+                rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
@@ -4073,6 +4074,7 @@ pub(crate) mod tests {
             entry_objects: vec![vec![crate::plan::TEST_PINNED_OBJECT]],
             forward_verified: vec![vec![false]],
             scanned: ScannedModule {
+                rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
@@ -10984,6 +10986,7 @@ pub(crate) mod tests {
         let object = PinnedObjectId(0);
         let entry_count = table.entries.len();
         let scanned = ScannedModule {
+            rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -11476,6 +11479,7 @@ pub(crate) mod tests {
             })
             .collect();
         let scanned = ScannedModule {
+            rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,

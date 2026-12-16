@@ -326,6 +326,9 @@ pub(super) fn merge_scanned_module(
     existing.tables_scan_finished =
         finished_before && (incoming_finished || incoming_pure_live) && !appended_static;
     existing.tables_decode_stopped = stopped_before || incoming_stopped;
+    // RX evidence combines fail-closed: data seen on either side
+    // counts, and either side unproven withholds code-only.
+    existing.rx_segment_proof = existing.rx_segment_proof.combine(incoming.rx_segment_proof);
     for mut interface in incoming.interfaces.drain(..) {
         // A dropped table has no merged index: the interface keeps its
         // row with no table link, like an out-of-range incoming index. A

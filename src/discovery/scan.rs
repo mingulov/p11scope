@@ -32,6 +32,7 @@ use crate::process::{ClosingProof, GenerationProof};
 use crate::process::{
     MappedOpenError, MountNamespaceId, MountTableCache, PidPin, ProcessView, ProcessViewId,
 };
+pub use p11scope_manifest::elf::RxSegmentProof;
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use p11scope_manifest::identity::{InspectedObject, open_object};
 use p11scope_manifest::maps::{
@@ -728,6 +729,17 @@ pub struct ScannedModule {
     /// gap for a module that was never decoded is a wrong result.
     /// Merges OR it — an attempt on either side counts.
     pub table_decode_attempted: bool,
+    /// Scan evidence: what the file's ELF structure proves about its
+    /// executable bytes (see `RawScanElfFacts`). Any verdict other
+    /// than `CodeOnly` files the not-scanned RX gap instead of
+    /// verified absence — in the scan for every examined module
+    /// whatever tables decoded, and in the table-gap backstop for
+    /// unproven-but-unstopped leftovers. `CodeOnly` for every
+    /// synthesized module (no file was read); merges combine
+    /// fail-closed (`HoldsData` wins, then `Unproven`), and the copy
+    /// and the metadata restoration carry it, so no synthesized or
+    /// metadata shell can clear retained RX evidence or invent it.
+    pub rx_segment_proof: RxSegmentProof,
     /// ABI used by the userspace memory decoder. Present only when this module
     /// came from `scan_process_view`; mapping and kernel-record projections do
     /// not manufacture this provenance.

@@ -78,6 +78,56 @@ pub(crate) fn rx_resident_data_reason(module_path: &str, hinted: bool) -> String
     )
 }
 
+/// Stable marker for the unproven-executable-segment coverage gap:
+/// the file's structure could not prove its executable bytes are
+/// code-only (sectionless or otherwise unevaluated contents), and the
+/// sweep never examines executable mappings — so absence there is
+/// unproven. Like the data marker above, deliberately outside the
+/// verified-absence vocabulary: `scan_skip_truncates` fails closed on
+/// it, and a pin test names it among the truncating reasons.
+pub(crate) const RX_UNPROVEN_SEGMENT_MARKER: &str =
+    "an executable segment that could not be proven code-only was not scanned";
+
+/// Skip reason for a module whose executable bytes are unproven: file
+/// structure names no code-only proof, so file-backed bytes there may
+/// hold data the memory sweep never examines. A named, counted
+/// coverage gap, never verified absence. One line; `module_path` is
+/// the skipped module's own path.
+pub(crate) fn rx_unproven_segment_reason(module_path: &str, hinted: bool) -> String {
+    let named = if hinted {
+        "matched a --module hint; "
+    } else {
+        ""
+    };
+    let quoted = shell_quote_module_path(module_path);
+    format!(
+        "{named}{RX_UNPROVEN_SEGMENT_MARKER}; file-backed bytes there may hold data outside the \
+         memory scan's reach; to observe it, run p11scope-discover --module {quoted} -o \
+         <manifest.json> and pass --manifest <manifest.json>"
+    )
+}
+
+/// The not-scanned RX gap row for one proof verdict: the data reason
+/// for positive evidence, the unproven reason for the fail-closed
+/// arm. Callers only invoke this when the proof needs a gap.
+pub(crate) fn rx_gap_reason(proof: RxSegmentProof, module_path: &str, hinted: bool) -> String {
+    match proof {
+        RxSegmentProof::HoldsData => rx_resident_data_reason(module_path, hinted),
+        RxSegmentProof::Unproven => rx_unproven_segment_reason(module_path, hinted),
+        RxSegmentProof::CodeOnly => {
+            debug_assert!(false, "no RX gap row is owed for proven code-only bytes");
+            rx_resident_data_reason(module_path, hinted)
+        }
+    }
+}
+
+/// Whether a skip reason is either not-scanned RX gap row (data or
+/// unproven): the render backstop's dedupe must recognize both so a
+/// scan-filed gap is never doubled.
+pub(crate) fn reason_is_rx_gap(reason: &str) -> bool {
+    reason.contains(RX_RESIDENT_DATA_MARKER) || reason.contains(RX_UNPROVEN_SEGMENT_MARKER)
+}
+
 pub(crate) const HINT_NOT_MAPPED_REASON: &str = "not mapped in the target";
 
 pub(crate) const NO_ABSOLUTE_PATHNAME_REASON: &str = "no absolute pathname in /proc/<pid>/maps";

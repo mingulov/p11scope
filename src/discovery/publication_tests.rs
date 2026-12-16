@@ -3472,6 +3472,7 @@ fn broad_refuses_whole_when_validated_set_exceeds_budget() {
         getter_present: false,
         witness_fault: false,
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -3550,6 +3551,7 @@ fn broad_refuses_whole_when_validated_set_exceeds_budget() {
         getter_present: false,
         witness_fault: false,
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,

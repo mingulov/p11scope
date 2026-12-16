@@ -2271,6 +2271,7 @@ pub(crate) mod tests {
             entry_objects: vec![entry_objects],
             forward_verified: vec![vec![false; targets.len()]],
             scanned: ScannedModule {
+                rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
@@ -3285,6 +3286,7 @@ pub(crate) mod tests {
             entry_objects: vec![entry_objects],
             forward_verified: vec![vec![false; offsets.len()]],
             scanned: ScannedModule {
+                rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,

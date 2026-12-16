@@ -46,6 +46,7 @@ use p11scope_manifest::maps::{Device, ObjectKey};
 fn row(view: u32) -> ReconciledModule {
     ReconciledModule {
         scanned: ScannedModule {
+            rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             mapped_identity: None,
             key_is_identity: false,
             view: ProcessViewId(view),

@@ -3473,6 +3473,9 @@ impl ScannedModuleCopy {
                     // travels with it (unlike finished-ness, which a
                     // partial copy cannot claim).
                     table_decode_attempted: source.table_decode_attempted,
+                    // The copy inherits the observation's RX evidence
+                    // (the same file's bytes, same verdict).
+                    rx_segment_proof: source.rx_segment_proof,
                     // The copy inherits the observation's key-global
                     // proof (like its mapped identity below).
                     key_is_identity: source.key_is_identity,

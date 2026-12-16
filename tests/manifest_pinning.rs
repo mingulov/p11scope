@@ -1186,6 +1186,7 @@ fn retiring_one_shared_namespace_view_keeps_only_the_stable_views_claims() {
     let namespace = current_mount_namespace();
     let module = |view, name, target: &Path| ScannedModule {
         table_decode_attempted: false,
+        rx_segment_proof: p11scope::discovery::scan::RxSegmentProof::CodeOnly,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -1277,6 +1278,7 @@ fn retiring_a_rejected_provider_view_removes_its_unplanned_pins_and_raw_aliases(
     rejected_provider.inode = rejected_provider.inode.wrapping_add(1);
     let module = ScannedModule {
         table_decode_attempted: false,
+        rx_segment_proof: p11scope::discovery::scan::RxSegmentProof::CodeOnly,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -2355,6 +2357,7 @@ fn a_retargeted_path_is_skipped_as_an_identity_mismatch() {
     let exe = std::env::current_exe().unwrap();
     let module = ScannedModule {
         table_decode_attempted: false,
+        rx_segment_proof: p11scope::discovery::scan::RxSegmentProof::CodeOnly,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -2417,6 +2420,7 @@ fn a_memfd_magic_link_is_refused_before_target_identity() {
     let metadata = memfd.metadata().unwrap();
     let module = ScannedModule {
         table_decode_attempted: false,
+        rx_segment_proof: p11scope::discovery::scan::RxSegmentProof::CodeOnly,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -2643,6 +2647,7 @@ fn a_failed_hash_attempt_still_consumes_the_capture_budget() {
     assert_eq!(len, std::fs::metadata(&invalid).unwrap().len());
     let module = |path: &Path| ScannedModule {
         table_decode_attempted: false,
+        rx_segment_proof: p11scope::discovery::scan::RxSegmentProof::CodeOnly,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,

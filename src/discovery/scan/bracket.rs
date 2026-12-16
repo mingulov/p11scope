@@ -1522,7 +1522,7 @@ pub(super) fn scan_view_examined_mode(
             exports,
             getter_present,
             witness_fault,
-            executable_segment_holds_data,
+            rx_segment_proof,
             excluded_anchor_ranges,
         } = facts;
         let layout = target_layout(abi);
@@ -1536,6 +1536,11 @@ pub(super) fn scan_view_examined_mode(
             // (metadata-only scans and mem-unavailable pushes never
             // get there). Only the sweep entry originates `true`.
             table_decode_attempted: false,
+            // File-derived RX evidence, carried for the scan rows below
+            // and the render backstop: metadata-only pushes keep this
+            // proof but file no rows (never decoded — see the attempt
+            // comment above).
+            rx_segment_proof,
             // Fix5 F1: key-global proof for shape credit — without it a
             // same-key different file (Btrfs subvolumes) must not credit.
             key_is_identity: module_mapped.is_some_and(|mapped| mapped.key_is_identity(key)),
@@ -1841,19 +1846,30 @@ pub(super) fn scan_view_examined_mode(
             if module.tables.is_empty() && !(getter_object && !hinted) {
                 // Proven empty on an earlier pass (validated unchanged
                 // since): the absence row stands, like a fresh complete
-                // scan's.
+                // scan's — unless the file's RX bytes were never
+                // examined, which files the gap instead.
+                let reason = if rx_segment_proof.needs_rx_gap() {
+                    rx_gap_reason(rx_segment_proof, &module.path, hinted)
+                } else {
+                    no_table_found_reason(&module.path, hinted)
+                };
                 skipped.push(Skipped {
                     subject: module.path.clone(),
-                    reason: no_table_found_reason(&module.path, hinted),
+                    reason,
                 });
             }
             // Fully decoded (validated), regardless of pass stops: the
             // re-emit is complete even when the pass stopped elsewhere.
-            // An unproven witness still withholds finished-ness.
-            module.tables_scan_finished = !witness_unproven;
+            // An unproven witness still withholds finished-ness — as
+            // does unscanned RX evidence, which no complete cursor may
+            // ever claim (a cursor that complete-staged beside a gap
+            // row fails closed to stopped here).
+            module.tables_scan_finished = !witness_unproven && !rx_segment_proof.needs_rx_gap();
             // A completed decode proved unstopped on an earlier pass: the
-            // replay carries it clear, witness or not.
-            module.tables_decode_stopped = false;
+            // replay carries it clear, witness or not — unless RX bytes
+            // went unexamined, which stops the re-emit like the scan's
+            // own truncating row would.
+            module.tables_decode_stopped = rx_segment_proof.needs_rx_gap();
             modules.push(module);
             continue;
         }
@@ -2373,11 +2389,35 @@ pub(super) fn scan_view_examined_mode(
         // decode files nothing yet: the absence is unverified, and the
         // later rescan (or the render backstop) names it instead.
         let snapshot_bytes: usize = snapshots.iter().map(|shot| shot.bytes.len()).sum();
+        // Not-scanned RX evidence is independent of the decoded-table
+        // count and of the empty-row suppression below: the sweep reads
+        // non-executable mappings only, so executable bytes the file
+        // proves (or fails to disprove) hold data are unexamined
+        // whether zero, one, or many tables decoded, and whether the
+        // empty row is held for a later pass. Only refused-undecoded
+        // modules (never examined) and unhinted getter objects (the
+        // suite's examined-but-unclaimed promise) file no RX row here.
+        let rx_gap_due = rx_segment_proof.needs_rx_gap()
+            && !(getter_object && !hinted)
+            && !module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts());
         if module.tables.is_empty() {
             if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
                 skipped.push(Skipped {
                     subject: module.path.clone(),
                     reason: undecoded_file_reason(budget),
+                });
+            } else if rx_gap_due {
+                // An executable segment holding file-backed data the
+                // sweep never examines (`.rodata` in the executable LOAD
+                // on the default aarch64 link), or executable bytes the
+                // file could not prove code-only: absence over the swept
+                // mappings proves nothing there, so the module files a
+                // named coverage gap instead of the benign
+                // verified-absence row. The gap reason truncates (fail
+                // closed), withholding `tables_scan_finished`.
+                skipped.push(Skipped {
+                    subject: module.path.clone(),
+                    reason: rx_gap_reason(rx_segment_proof, &module.path, hinted),
                 });
             } else if !io_exhausted
                 && !budget.scan_stopped()
@@ -2386,27 +2426,25 @@ pub(super) fn scan_view_examined_mode(
                 && !row_suppressed
                 && (data.is_empty() || snapshot_bytes > 0 || tables_reprove_below.is_none())
             {
-                // An executable segment holding file-backed data the
-                // sweep never examines (`.rodata` in the executable LOAD
-                // on the default aarch64 link): absence over the swept
-                // mappings proves nothing about that data, so the module
-                // files a named coverage gap instead of the benign
-                // verified-absence row. The gap reason truncates (fail
-                // closed), withholding `tables_scan_finished`.
-                let reason = if executable_segment_holds_data {
-                    rx_resident_data_reason(&module.path, hinted)
-                } else {
-                    // A getter manifest's program object with no
-                    // file-backed table is no loss: its getter hooks
-                    // publish a runtime table, and an unreturned getter
-                    // names its own cause.
-                    no_table_found_reason(&module.path, hinted)
-                };
+                // A getter manifest's program object with no
+                // file-backed table is no loss: its getter hooks
+                // publish a runtime table, and an unreturned getter
+                // names its own cause.
                 skipped.push(Skipped {
                     subject: module.path.clone(),
-                    reason,
+                    reason: no_table_found_reason(&module.path, hinted),
                 });
             }
+        } else if rx_gap_due {
+            // Decoded tables publish, but the file-backed table surface
+            // stays unproven: a const table in unscanned RX bytes would
+            // be invisible, so the gap files beside the tables and the
+            // truncating reason below withholds `tables_scan_finished`
+            // (the "exactly one table" proof) for this object.
+            skipped.push(Skipped {
+                subject: module.path.clone(),
+                reason: rx_gap_reason(rx_segment_proof, &module.path, hinted),
+            });
         }
         // The sole-table gate's "exactly one" needs a finished scan: no
         // truncating skip, I/O exhaustion, stop or refusal on this module.

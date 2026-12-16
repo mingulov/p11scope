@@ -3,8 +3,8 @@
 use object::elf;
 use object::{Object as _, ObjectSection as _, ObjectSegment as _};
 use p11scope_manifest::elf::{
-    ElfAbi, ElfSnapshot, entry_file_offset, exports_matching, needed_libraries, read_export_facts,
-    read_export_facts_bounded, read_raw_scan_facts_bounded, symbol_file_offset,
+    ElfAbi, ElfSnapshot, RxSegmentProof, entry_file_offset, exports_matching, needed_libraries,
+    read_export_facts, read_export_facts_bounded, read_raw_scan_facts_bounded, symbol_file_offset,
 };
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
@@ -2667,47 +2667,169 @@ fn rodata_touching_rx_elf() -> Vec<u8> {
     bytes
 }
 
-fn rx_shape_holds_data(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+fn rx_shape_proof(dir: &Path, name: &str, bytes: &[u8]) -> RxSegmentProof {
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
     assert_eq!(facts.abi, ElfAbi::Lp64);
     assert!(facts.exports.is_empty());
-    facts.executable_segment_holds_data
+    facts.rx_segment_proof
+}
+
+/// Stripped RELRO shape: no sections; the `PT_GNU_RELRO` header sits
+/// inside the executable LOAD (`relro_in_rx`) or in its own read-only
+/// LOAD. Relocated-then-read-only bytes are data by definition.
+fn rx_relro_elf(relro_in_rx: bool) -> Vec<u8> {
+    let phoff = 64usize;
+    let phnum = if relro_in_rx { 2 } else { 3 };
+    let text_off = phoff + phnum * 56;
+    let relro_off = text_off + 16;
+    let len = relro_off + 16;
+    let mut bytes = vec![0u8; len];
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+    bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[0x20..0x28].copy_from_slice(&(phoff as u64).to_le_bytes());
+    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&(phnum as u16).to_le_bytes());
+    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+    let mut ph = phoff;
+    let mut put_ph = |kind: u32, flags: u32, offset: usize, filesz: usize| {
+        bytes[ph..ph + 4].copy_from_slice(&kind.to_le_bytes());
+        bytes[ph + 4..ph + 8].copy_from_slice(&flags.to_le_bytes());
+        bytes[ph + 8..ph + 16].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 16..ph + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 24..ph + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[ph + 32..ph + 40].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 40..ph + 48].copy_from_slice(&(filesz as u64).to_le_bytes());
+        bytes[ph + 48..ph + 56].copy_from_slice(&1u64.to_le_bytes());
+        ph += 56;
+    };
+    if relro_in_rx {
+        put_ph(elf::PT_LOAD, elf::PF_R | elf::PF_X, 0, relro_off + 16);
+    } else {
+        put_ph(elf::PT_LOAD, elf::PF_R | elf::PF_X, 0, relro_off);
+        put_ph(elf::PT_LOAD, elf::PF_R, relro_off, 16);
+    }
+    put_ph(elf::PT_GNU_RELRO, elf::PF_R, relro_off, 16);
+    bytes[text_off..text_off + 16].copy_from_slice(&[0x90; 16]);
+    bytes
+}
+
+/// Unknown shape: a section table whose allocated entries all point
+/// outside the file, with no data-naming program header to fall back
+/// on. Nothing was evaluated, so nothing is proven.
+fn rx_garbage_sections_elf() -> Vec<u8> {
+    let phoff = 64usize;
+    let text_off = phoff + 56;
+    let shstr_off = text_off + 16;
+    let shoff = shstr_off + 8;
+    let mut bytes = vec![0u8; shoff + 4 * 64];
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+    bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[0x20..0x28].copy_from_slice(&(phoff as u64).to_le_bytes());
+    bytes[0x28..0x30].copy_from_slice(&(shoff as u64).to_le_bytes());
+    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&1u16.to_le_bytes());
+    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+    bytes[60..62].copy_from_slice(&4u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&3u16.to_le_bytes());
+    bytes[phoff..phoff + 4].copy_from_slice(&elf::PT_LOAD.to_le_bytes());
+    bytes[phoff + 4..phoff + 8].copy_from_slice(&(elf::PF_R | elf::PF_X).to_le_bytes());
+    bytes[phoff + 32..phoff + 40].copy_from_slice(&(text_off as u64 + 16).to_le_bytes());
+    bytes[phoff + 40..phoff + 48].copy_from_slice(&(text_off as u64 + 16).to_le_bytes());
+    bytes[phoff + 48..phoff + 56].copy_from_slice(&1u64.to_le_bytes());
+    bytes[text_off..text_off + 16].copy_from_slice(&[0x90; 16]);
+    let past_end = bytes.len() as u64 + 0x1000;
+    let mut sh = shoff;
+    let mut put_sh = |flags: u64, offset: u64, size: u64| {
+        bytes[sh + 4..sh + 8].copy_from_slice(&elf::SHT_PROGBITS.to_le_bytes());
+        bytes[sh + 8..sh + 16].copy_from_slice(&flags.to_le_bytes());
+        bytes[sh + 16..sh + 24].copy_from_slice(&offset.to_le_bytes());
+        bytes[sh + 24..sh + 32].copy_from_slice(&offset.to_le_bytes());
+        bytes[sh + 32..sh + 40].copy_from_slice(&size.to_le_bytes());
+        sh += 64;
+    };
+    put_sh(0, 0, 0);
+    put_sh(elf::SHF_ALLOC as u64, past_end, 16);
+    put_sh(
+        (elf::SHF_ALLOC | elf::SHF_EXECINSTR) as u64,
+        past_end + 16,
+        16,
+    );
+    bytes[sh + 4..sh + 8].copy_from_slice(&elf::SHT_STRTAB.to_le_bytes());
+    bytes[sh + 16..sh + 24].copy_from_slice(&(shstr_off as u64).to_le_bytes());
+    bytes[sh + 24..sh + 32].copy_from_slice(&(shstr_off as u64).to_le_bytes());
+    bytes[sh + 32..sh + 40].copy_from_slice(&8u64.to_le_bytes());
+    bytes
 }
 
 #[test]
 fn executable_segment_holding_rodata_is_detected() {
+    use RxSegmentProof::{CodeOnly, HoldsData, Unproven};
     let d = tmp("elf-rx-data-shapes");
     // ARM link shape: `.rodata` merged into the executable LOAD.
-    assert!(
-        rx_shape_holds_data(&d, "arm-shape.so", &rx_shape_elf(true, true)),
+    assert_eq!(
+        rx_shape_proof(&d, "arm-shape.so", &rx_shape_elf(true, true)),
+        HoldsData,
         "a .rodata section inside RX file bytes must report unscanned data"
     );
     // x86-64 separate-code shape: `.rodata` in its own read-only LOAD.
-    assert!(
-        !rx_shape_holds_data(&d, "x86-shape.so", &rx_shape_elf(false, true)),
+    assert_eq!(
+        rx_shape_proof(&d, "x86-shape.so", &rx_shape_elf(false, true)),
+        CodeOnly,
         "pure-code RX must not report unscanned data"
     );
     // Stripped ARM shape: no sections, but the NOTE header inside the
     // executable LOAD proves data there from loader truth.
-    assert!(
-        rx_shape_holds_data(&d, "arm-stripped.so", &rx_shape_elf(true, false)),
+    assert_eq!(
+        rx_shape_proof(&d, "arm-stripped.so", &rx_shape_elf(true, false)),
+        HoldsData,
         "a NOTE header inside RX file bytes must report unscanned data"
     );
-    // Stripped x86 shape: NOTE rides the read-only LOAD instead.
-    assert!(
-        !rx_shape_holds_data(&d, "x86-stripped.so", &rx_shape_elf(false, false)),
-        "no data header inside RX file bytes must not report unscanned data"
+    // Stripped x86 shape: NOTE rides the read-only LOAD instead, and
+    // no section truth exists — unproven, never verified absence.
+    assert_eq!(
+        rx_shape_proof(&d, "x86-stripped.so", &rx_shape_elf(false, false)),
+        Unproven,
+        "sectionless RX with no data header inside must fail closed"
+    );
+    // Stripped RELRO shape: relocated-then-read-only bytes inside the
+    // executable LOAD are data by definition.
+    assert_eq!(
+        rx_shape_proof(&d, "relro-in-rx.so", &rx_relro_elf(true)),
+        HoldsData,
+        "a RELRO header inside RX file bytes must report unscanned data"
+    );
+    // Stripped RELRO-outside shape: nothing names the RX contents —
+    // unproven, never verified absence.
+    assert_eq!(
+        rx_shape_proof(&d, "relro-outside-rx.so", &rx_relro_elf(false)),
+        Unproven,
+        "sectionless RX with RELRO elsewhere must fail closed"
+    );
+    // Unknown shape: allocated section headers all point outside the
+    // file, with no data-header fallback — nothing was evaluated.
+    assert_eq!(
+        rx_shape_proof(&d, "garbage-sections.so", &rx_garbage_sections_elf()),
+        Unproven,
+        "unevaluated RX contents must fail closed"
     );
     // Touch-at-start shape: `.rodata` ends exactly where the
     // executable LOAD begins — touching is not overlapping.
-    assert!(
-        !rx_shape_holds_data(&d, "touching.so", &rodata_touching_rx_elf()),
+    assert_eq!(
+        rx_shape_proof(&d, "touching.so", &rodata_touching_rx_elf()),
+        CodeOnly,
         "a .rodata section merely touching RX must not report unscanned data"
     );
-    // Header-only file (the scan-fixture shape): no segments at all.
+    // Header-only file (the scan-fixture shape): no segments at all,
+    // so vacuously no RX bytes to leave unscanned.
     let mut header = vec![0u8; 64];
     header[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
     header[16..18].copy_from_slice(&3u16.to_le_bytes());
@@ -2716,8 +2838,9 @@ fn executable_segment_holding_rodata_is_detected() {
     header[52..54].copy_from_slice(&64u16.to_le_bytes());
     header[54..56].copy_from_slice(&56u16.to_le_bytes());
     header[58..60].copy_from_slice(&64u16.to_le_bytes());
-    assert!(
-        !rx_shape_holds_data(&d, "header-only.so", &header),
+    assert_eq!(
+        rx_shape_proof(&d, "header-only.so", &header),
+        CodeOnly,
         "a file with no program headers holds no RX data"
     );
 }
@@ -2760,8 +2883,13 @@ fn executable_segment_detector_agrees_with_a_toolchain_layout() {
     std::fs::write(&path, &bytes).unwrap();
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
+    let expected = if rodata_in_rx {
+        RxSegmentProof::HoldsData
+    } else {
+        RxSegmentProof::CodeOnly
+    };
     assert_eq!(
-        facts.executable_segment_holds_data, rodata_in_rx,
+        facts.rx_segment_proof, expected,
         "the detector must agree with the toolchain layout (rodata {rodata:?} in RX: {rodata_in_rx})"
     );
     // Forcing the rodata LOAD executable must report RX data on any host.
@@ -2790,8 +2918,9 @@ fn executable_segment_detector_agrees_with_a_toolchain_layout() {
         std::fs::write(&forced_path, &patched).unwrap();
         let forced_file = p11scope_manifest::identity::open_object(&forced_path).unwrap();
         let forced_facts = read_raw_scan_facts_bounded(&forced_file, &[], u64::MAX).unwrap();
-        assert!(
-            forced_facts.executable_segment_holds_data,
+        assert_eq!(
+            forced_facts.rx_segment_proof,
+            RxSegmentProof::HoldsData,
             "an RX-forced .rodata LOAD must report unscanned data"
         );
     }

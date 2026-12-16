@@ -9,13 +9,16 @@ impl Engine {
     /// reconciled module whose scan attempted a table decode but decoded
     /// zero tables from an object that exports hook entry points, and
     /// which carries no verified-absence row, is owed the scan's own
-    /// no-table row at render. A module that was never decoded (initial
-    /// exports, loader synthesis, projections) is owed nothing: a gap
-    /// for it would be a wrong result. The scan's own exclusions apply:
-    /// a module whose decode stopped, exhausted its I/O, read short or
-    /// met a refusal keeps its stop row only — a stop proves no absence.
-    /// Pure function of live state (no mutation), so repeated evidence
-    /// builds cannot duplicate it.
+    /// no-table row at render — or the not-scanned RX gap row when the
+    /// carried file evidence says executable bytes went unexamined (a
+    /// suppressed or never-rescanned RX decode must never render the
+    /// benign row). A module that was never decoded (initial exports,
+    /// loader synthesis, projections) is owed nothing: a gap for it
+    /// would be a wrong result. The scan's own exclusions apply: a
+    /// module whose decode stopped, exhausted its I/O, read short or
+    /// met a refusal keeps its stop row only — a stop proves no
+    /// absence. Pure function of live state (no mutation), so repeated
+    /// evidence builds cannot duplicate it.
     pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
         self.modules
             .iter()
@@ -28,15 +31,25 @@ impl Engine {
             .filter(|module| {
                 !self.plan.skipped.iter().any(|skip| {
                     skip.subject == module.scanned.path
-                        && skip.reason.contains(NO_TABLE_FOUND_MARKER)
+                        && (skip.reason.contains(NO_TABLE_FOUND_MARKER)
+                            || reason_is_rx_gap(&skip.reason))
                 })
             })
-            .map(|module| Skipped {
-                subject: module.scanned.path.clone(),
-                reason: no_table_found_reason(
-                    &module.scanned.path,
-                    module.scanned.module_hint.is_some(),
-                ),
+            .map(|module| {
+                let hinted = module.scanned.module_hint.is_some();
+                let reason = if module.scanned.rx_segment_proof.needs_rx_gap() {
+                    rx_gap_reason(
+                        module.scanned.rx_segment_proof,
+                        &module.scanned.path,
+                        hinted,
+                    )
+                } else {
+                    no_table_found_reason(&module.scanned.path, hinted)
+                };
+                Skipped {
+                    subject: module.scanned.path.clone(),
+                    reason,
+                }
             })
             .collect()
     }
@@ -399,6 +412,7 @@ impl Engine {
             module.interfaces = current.scanned.interfaces.clone();
             module.table_decode_attempted = current.scanned.table_decode_attempted;
             module.tables_decode_stopped = current.scanned.tables_decode_stopped;
+            module.rx_segment_proof = current.scanned.rx_segment_proof;
         }
     }
 

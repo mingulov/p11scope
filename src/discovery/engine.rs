@@ -47,14 +47,15 @@ use crate::discovery::refresh_queue::{
 };
 use crate::discovery::scan::{
     CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, MapsReadBuffers, MapsReadLimits,
-    NO_TABLE_FOUND_MARKER, ObjectExports, ScanLimits, ScanOutcome, ScanRequest, ScannedEntry,
-    ScannedInterface, ScannedModule, ScannedTable, Skipped, decode_exact_table,
+    NO_TABLE_FOUND_MARKER, ObjectExports, RxSegmentProof, ScanLimits, ScanOutcome, ScanRequest,
+    ScannedEntry, ScannedInterface, ScannedModule, ScannedTable, Skipped, decode_exact_table,
     decode_observed_words, decoded_table_addresses, exact_legacy_prefix_bytes,
     exact_table_addresses_n, exact_table_bytes, export_agreement, index_maps_or_refuse,
     is_provider_mapping, no_table_found_reason, published_walk, read_elf_snapshot,
-    read_maps_or_refuse, read_maps_or_refuse_with_buffers, scan_process_view,
-    scan_process_view_examined, scan_process_view_without_memory, scan_skip_truncates,
-    table_evidence_score, table_has_only_opaque_interfaces, table_linkage, target_layout,
+    read_maps_or_refuse, read_maps_or_refuse_with_buffers, reason_is_rx_gap, rx_gap_reason,
+    scan_process_view, scan_process_view_examined, scan_process_view_without_memory,
+    scan_skip_truncates, table_evidence_score, table_has_only_opaque_interfaces, table_linkage,
+    target_layout,
 };
 use crate::discovery::scheduler::{
     DiscoveryScheduler, InventoryCadence, MAX_NEWCOMER_ADMISSIONS_PER_TICK, MAX_PENDING_REFRESH,

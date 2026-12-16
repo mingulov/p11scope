@@ -673,14 +673,16 @@ pub struct RawScanElfFacts {
     /// (unreadable name) or translate (a wanted definition outside every
     /// segment), so `exports` may be incomplete.
     pub witness_fault: bool,
-    /// An executable LOAD segment holds file-backed data the memory
-    /// sweep never examines: an allocated non-code section (`.rodata`
-    /// on the default aarch64 link) or, when the section table is
-    /// absent, a data-naming program header overlaps executable file
-    /// bytes. The sweep reads non-executable mappings only, so a
-    /// no-table verdict over the swept mappings proves nothing about
-    /// that data and must file a coverage gap, never verified absence.
-    pub executable_segment_holds_data: bool,
+    /// What the ELF structure proves about executable file bytes: an
+    /// allocated non-code section (`.rodata` on the default aarch64
+    /// link) or, when sections say nothing, a data-naming program
+    /// header overlapping executable file bytes proves the sweep —
+    /// which reads non-executable mappings only — leaves file-backed
+    /// data unexamined. Sectionless or otherwise unevaluated contents
+    /// prove nothing either way and fail closed to `Unproven`. Any
+    /// verdict over the swept mappings other than `CodeOnly` must file
+    /// a coverage gap, never verified absence.
+    pub rx_segment_proof: RxSegmentProof,
     pub excluded_anchor_ranges: Vec<(u64, u64)>,
     pub structural_bytes: u64,
     pub work_units: u64,
@@ -1128,7 +1130,8 @@ fn subtract_raw_zero_fill_projections(
 /// Program-header types whose bytes are file-backed data, never
 /// code: the loader maps whatever file range they name, so one
 /// overlapping an executable LOAD proves that segment holds data even
-/// when the section table is stripped away.
+/// when the section table is stripped away. `PT_GNU_RELRO` names bytes
+/// that are data by definition (relocated, then remapped read-only).
 fn data_segment_type(kind: u32) -> bool {
     matches!(
         kind,
@@ -1139,7 +1142,45 @@ fn data_segment_type(kind: u32) -> bool {
             | elf::PT_TLS
             | elf::PT_GNU_EH_FRAME
             | elf::PT_GNU_PROPERTY
+            | elf::PT_GNU_RELRO
     )
+}
+
+/// What the ELF structure proves about executable file bytes: the
+/// memory sweep reads non-executable mappings only, so only
+/// [`RxSegmentProof::CodeOnly`] lets a scan claim verified absence.
+/// `HoldsData` is positive evidence (an allocated data section or a
+/// data-naming program header inside executable file bytes);
+/// `Unproven` is the fail-closed arm (sectionless or otherwise
+/// unevaluated contents the sweep never examines).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RxSegmentProof {
+    CodeOnly,
+    HoldsData,
+    Unproven,
+}
+
+impl RxSegmentProof {
+    /// Both non-code-only outcomes file the not-scanned gap; only the
+    /// reason text differs.
+    pub fn needs_rx_gap(self) -> bool {
+        !matches!(self, RxSegmentProof::CodeOnly)
+    }
+
+    /// Fail-closed combination for merged evidence: data seen on
+    /// either side counts, and either side unproven withholds the
+    /// code-only claim.
+    pub fn combine(self, other: RxSegmentProof) -> RxSegmentProof {
+        match (self, other) {
+            (RxSegmentProof::HoldsData, _) | (_, RxSegmentProof::HoldsData) => {
+                RxSegmentProof::HoldsData
+            }
+            (RxSegmentProof::Unproven, _) | (_, RxSegmentProof::Unproven) => {
+                RxSegmentProof::Unproven
+            }
+            (RxSegmentProof::CodeOnly, RxSegmentProof::CodeOnly) => RxSegmentProof::CodeOnly,
+        }
+    }
 }
 
 /// Whether a non-empty file range overlaps an executable LOAD's file
@@ -1299,15 +1340,19 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
         object::File::Elf64(elf) => collect!(elf),
         _ => unreachable!("classified ELF"),
     };
-    // Whether executable file bytes hold allocated non-code sections
-    // (`.rodata` on the default aarch64 link) or, for stripped files,
-    // data-naming program headers: either proves the sweep — which
-    // reads non-executable mappings only — leaves file-backed data
-    // unexamined. File ranges alone decide (the loader maps the whole
-    // LOAD range regardless of section addresses); corrupt or
-    // out-of-extent entries prove nothing and are skipped like the
-    // anchor walk above. The existing parser handles ELF32/64.
-    macro_rules! executable_holds_data {
+    // What executable file bytes prove: allocated non-code sections
+    // (`.rodata` on the default aarch64 link) or, when sections say
+    // nothing, data-naming program headers overlapping executable
+    // file bytes prove the sweep — which reads non-executable mappings
+    // only — leaves file-backed data unexamined. File ranges alone
+    // decide (the loader maps the whole LOAD range regardless of
+    // section addresses); corrupt or out-of-extent entries prove
+    // nothing and are skipped like the anchor walk above. A file with
+    // no executable ranges is vacuously code-only; a file whose
+    // allocated contents were never evaluated (sectionless, unreadable
+    // table, no allocated file bytes at all) fails closed to
+    // `Unproven`. The existing parser handles ELF32/64.
+    macro_rules! rx_segment_proof {
         ($elf:expr) => {{
             let elf = $elf;
             let endian = elf.endian();
@@ -1315,18 +1360,24 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             let programs = elf.elf_program_headers();
             work_units = work_units.saturating_add((sections.len() + programs.len()) as u64);
             let mut holds = false;
+            let mut evaluated_any = executable_ranges.is_empty();
             for section in sections.iter() {
                 work_units = work_units.saturating_add(1);
                 let flags: u64 = section.sh_flags(endian).into();
-                if flags & u64::from(elf::SHF_ALLOC) == 0
-                    || flags & u64::from(elf::SHF_EXECINSTR) != 0
-                {
+                if flags & u64::from(elf::SHF_ALLOC) == 0 {
                     continue;
                 }
-                if let Some((start, len)) = section.file_range(endian)
-                    && let Some(end) = start.checked_add(len)
-                    && start < end
-                    && end <= data.len() as u64
+                let Some((start, len)) = section.file_range(endian) else {
+                    continue;
+                };
+                let Some(end) = start.checked_add(len) else {
+                    continue;
+                };
+                if end > data.len() as u64 || start >= end {
+                    continue;
+                }
+                evaluated_any = true;
+                if flags & u64::from(elf::SHF_EXECINSTR) == 0
                     && overlaps_executable(&executable_ranges, start, end)
                 {
                     holds = true;
@@ -1350,12 +1401,18 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                     }
                 }
             }
-            holds
+            if holds {
+                RxSegmentProof::HoldsData
+            } else if evaluated_any {
+                RxSegmentProof::CodeOnly
+            } else {
+                RxSegmentProof::Unproven
+            }
         }};
     }
-    let executable_segment_holds_data = match &object {
-        object::File::Elf32(elf) => executable_holds_data!(elf),
-        object::File::Elf64(elf) => executable_holds_data!(elf),
+    let rx_segment_proof = match &object {
+        object::File::Elf32(elf) => rx_segment_proof!(elf),
+        object::File::Elf64(elf) => rx_segment_proof!(elf),
         _ => unreachable!("classified ELF"),
     };
     let walk = exports_matching_in_object(&object, wanted);
@@ -1364,7 +1421,7 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
         exports: walk.exports,
         getter_present: walk.getter_present,
         witness_fault: walk.witness_fault,
-        executable_segment_holds_data,
+        rx_segment_proof,
         excluded_anchor_ranges: ranges,
         // export_table_bytes already includes the ELF/program headers.
         structural_bytes: export_table_bytes(&object, data.len() as u64)

@@ -4445,6 +4445,7 @@ fn double_load_transition_keeps_its_hit_unresolved() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = |double_loaded| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -4496,6 +4497,7 @@ fn same_file_load_count_change_keeps_its_hit_unresolved() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = |double_loaded, same_file_loads| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -4547,6 +4549,7 @@ fn stable_same_file_load_count_resolves_benignly() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -4595,6 +4598,7 @@ fn incomplete_loader_record_scan_keeps_its_hit_unresolved() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -6131,6 +6135,7 @@ fn capacity_lowering_and_growth_omission_keep_separate_high_water_marks() {
             entry_objects: vec![vec![object; entries.len()]],
             forward_verified: vec![vec![false; entries.len()]],
             scanned: ScannedModule {
+                rx_segment_proof: RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 tables_scan_finished: true,
                 tables_decode_stopped: false,
@@ -6167,6 +6172,7 @@ fn capacity_lowering_and_growth_omission_keep_separate_high_water_marks() {
             entry_objects: vec![vec![object; entries]],
             forward_verified: vec![vec![false; entries]],
             scanned: ScannedModule {
+                rx_segment_proof: RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 tables: vec![ScannedTable {
                     version: (2, 40),
@@ -24353,7 +24359,7 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
         exports: vec![("C_GetFunctionList".to_string(), 0x100)],
         getter_present: false,
         witness_fault: false,
-        executable_segment_holds_data: false,
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         excluded_anchor_ranges: Vec::new(),
     };
     let stored_ns = crate::attach::monotonic_ns().expect("monotonic clock reads");
@@ -44267,6 +44273,7 @@ fn refresh_continues_second_view_after_first_loader_arm_error() {
 #[test]
 fn merge_scanned_modules_retains_names_and_exact_decoder_provenance() {
     let module = |name_lossy, decoder_abi| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -44353,6 +44360,7 @@ fn live_union_preserves_finished_scan_without_new_static_table() {
         extension_impossible: false,
     };
     let module = |finished: bool, tables: Vec<ScannedTable>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -44422,6 +44430,7 @@ fn merge_scanned_module_caps_tables_per_module_with_counted_overflow() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -44512,6 +44521,7 @@ fn merge_scanned_module_caps_tables_per_module_with_counted_overflow() {
 #[test]
 fn merge_scanned_module_unions_the_decode_attempt() {
     let module = |attempted: bool| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: attempted,
         key_is_identity: false,
         module_hint: None,
@@ -44559,6 +44569,7 @@ fn merge_scanned_module_unions_the_decode_attempt() {
 #[test]
 fn merge_scanned_module_ors_the_decode_stopped() {
     let module = |stopped: bool| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: true,
         key_is_identity: false,
         module_hint: None,
@@ -44599,6 +44610,57 @@ fn merge_scanned_module_ors_the_decode_stopped() {
     }
 }
 
+/// RX evidence combines fail-closed across merged observations: data
+/// seen on either side counts, and either side unproven withholds the
+/// code-only claim — no merge can clear retained RX evidence.
+#[test]
+fn merge_scanned_module_combines_rx_evidence_fail_closed() {
+    use RxSegmentProof::{CodeOnly, HoldsData, Unproven};
+    let module = |proof: RxSegmentProof| ScannedModule {
+        rx_segment_proof: proof,
+        table_decode_attempted: true,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: ProcessViewId(0),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        path: "/opt/p.so".into(),
+        tables_scan_finished: true,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: vec![],
+        tables: vec![],
+        interfaces: vec![],
+    };
+    for (existing, incoming, expected) in [
+        (HoldsData, CodeOnly, HoldsData),
+        (CodeOnly, HoldsData, HoldsData),
+        (Unproven, CodeOnly, Unproven),
+        (CodeOnly, Unproven, Unproven),
+        (HoldsData, Unproven, HoldsData),
+        (Unproven, HoldsData, HoldsData),
+        (CodeOnly, CodeOnly, CodeOnly),
+    ] {
+        let mut merged = vec![module(existing)];
+        merge_scanned_module(&mut merged, module(incoming));
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merged[0].rx_segment_proof, expected,
+            "existing {existing:?} combine incoming {incoming:?}"
+        );
+    }
+}
+
 /// A clean decode merged with an unattempted shell stays unstopped: a
 /// shell that never attempted a decode carries no stop verdict, so the
 /// union stays clear either way around — and a stopped decode merged
@@ -44606,6 +44668,7 @@ fn merge_scanned_module_ors_the_decode_stopped() {
 #[test]
 fn merge_with_an_unattempted_shell_keeps_the_decode_verdict() {
     let module = |attempted: bool, stopped: bool| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: attempted,
         key_is_identity: false,
         module_hint: None,
@@ -44682,6 +44745,7 @@ fn merge_scanned_module_keeps_live_tables_past_the_merge_cap() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -44809,6 +44873,7 @@ fn merge_scanned_module_bounds_live_tables_past_the_live_allowance() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -44880,6 +44945,7 @@ fn merge_scanned_module_entry_bounds_live_tables_with_counted_overflow() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -44959,6 +45025,7 @@ fn merge_scanned_module_keeps_the_proxy_live_table_in_arrival_order() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45037,6 +45104,7 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45116,6 +45184,7 @@ fn normalize_carried_modules_routes_live_overflow_through_the_choke() {
         extension_impossible: false,
     };
     let carrier = |view: ProcessViewId, tables: Vec<ScannedTable>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45253,6 +45322,7 @@ fn rescan_same_table_new_address_unions_without_reopening_finished() {
         extension_impossible: false,
     };
     let module = |finished: bool, tables: Vec<ScannedTable>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45340,6 +45410,7 @@ fn incomplete_rescan_preserves_double_load_detection() {
     // Clearing happens only by complete-scan replacement, never by
     // union; `false`+`false` stays `false` (no invention).
     let module = |double_loaded| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45390,6 +45461,7 @@ fn incomplete_rescan_unions_the_extension_proof() {
     // outright — replaces it. This needs a writable table and lasts until
     // that rescan.
     let module = |extension_impossible| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45497,6 +45569,7 @@ fn remapped_legacy_prefix_carries_only_the_fresh_extension_proof() {
         table: Some(0),
     };
     let module = |tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45733,6 +45806,7 @@ fn remap_match_yields_to_the_exact_live_match() {
     };
     let module = |finished: bool, tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| {
         ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -45832,6 +45906,7 @@ fn same_table_redecode_refuses_version_walk_and_hole_mismatches() {
         extension_impossible: false,
     };
     let module = |table: ScannedTable| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -45946,6 +46021,7 @@ fn incomplete_rescan_preserves_highest_load_count() {
     // (a newly detected third load is not lost). Clearing happens
     // only by complete-scan replacement, never by union.
     let module = |same_file_loads| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -49180,6 +49256,7 @@ fn valid_manifest_for(paths: &[PathBuf], targets: &[u32]) -> Manifest {
 fn scanned_manifest_replacement(paths: &[PathBuf], targets: &[u32]) -> ScannedModule {
     let facts: Vec<_> = paths.iter().map(|path| object_facts(path)).collect();
     ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -50663,6 +50740,7 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
         inode: mapping.inode,
     };
     let module = ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -50908,6 +50986,7 @@ fn corroboration_marks_the_exact_reconciled_object_not_the_raw_key_peer() {
         entry_objects: vec![vec![object]],
         forward_verified: vec![vec![false]],
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -51012,6 +51091,7 @@ fn pending_fallback_outcome_follows_the_final_overlay_canonical_id_without_autho
         entry_objects: vec![vec![PinnedObjectId(200)]],
         forward_verified: vec![vec![false]],
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -51091,6 +51171,7 @@ fn pending_corroboration_rebuild_resolves_the_current_final_id() {
         entry_objects: vec![vec![object]],
         forward_verified: vec![vec![false]],
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -51216,6 +51297,7 @@ fn pinned_owned_fixture() -> (Vec<ScannedModule>, PinnedObjects) {
     let key = object_facts(object).0;
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let modules = vec![ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -51281,6 +51363,7 @@ fn large_pinnable_provider() -> (tempfile::TempDir, std::path::PathBuf) {
 fn scanned_module_for(view: &ProcessView, path: &std::path::Path) -> ScannedModule {
     let key = object_facts(path).0;
     ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -52366,6 +52449,7 @@ fn scan_view_does_not_choose_the_first_byte_identical_ordinary_file() {
         let file = p11scope_manifest::identity::open_object(path).unwrap();
         let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
         ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -52459,6 +52543,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
         inode: mapping.inode,
     };
     let module = ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -52646,6 +52731,7 @@ fn retargeting_only_adopts_the_matched_scanned_object() {
     // The same bytes pinned under an identity the scan did not see must not be
     // adopted: a decoy module the matched scan never named.
     let decoy = ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -54719,6 +54805,7 @@ fn fully_examined_shape_covers_same_shape_sharing() {
     }
     fn module(key: ObjectKey, path: &str) -> ScannedModule {
         ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             // Proved provider (allowlisted filesystem): the twin pins
             // that proved members still credit.
@@ -54896,6 +54983,7 @@ fn reviewed_unproved_provider_must_not_cover_key_collision() {
     }
     fn module(key: ObjectKey, path: &str) -> ScannedModule {
         ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             module_hint: None,
             mapped_identity: None,
@@ -58807,6 +58895,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
         witness_fault: false,
         object: PinnedObjectId(7),
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -58904,6 +58993,7 @@ fn view_pin_revalidation_detects_replaced_files() {
     let rooted = PathBuf::from(format!("/proc/{pid}/root{}", path.display()));
     let (_, key) = open_view_object(&view, &rooted, &mut budget).unwrap();
     let module = ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -82068,6 +82158,7 @@ fn midfinal_res3_provider_module(view: ProcessViewId, offsets: &[u64]) -> Reconc
         entry_objects: vec![offsets.iter().map(|_| object).collect()],
         forward_verified: vec![offsets.iter().map(|_| false).collect()],
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -95228,6 +95319,7 @@ fn sole_table_module(
         entry_objects: vec![vec![object; entries.len()]],
         forward_verified: vec![vec![false; entries.len()]],
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
@@ -116120,6 +116212,7 @@ fn table_gap_predicate_matches_unproven_modules_only() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>, exports: Vec<String>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -116189,6 +116282,7 @@ fn owed_table_gap_retracts_only_its_own_absence_rows() {
         extension_impossible: false,
     };
     let module = |path: &str, tables: Vec<ScannedTable>, exports: Vec<String>| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -116552,6 +116646,7 @@ pub(crate) fn table_gap_backstop_engine(
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     engine.modules = vec![ReconciledModule {
         scanned: ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: attempted,
             key_is_identity: false,
             module_hint: hinted.then(|| PathBuf::from("/opt/p.so")),
@@ -116699,6 +116794,51 @@ fn table_gap_backstop_names_unproven_unstopped_decodes() {
     );
 }
 
+/// Table-gap backstop consults the carried RX evidence: a suppressed
+/// or never-rescanned module whose executable bytes hold data (or
+/// could not be proven code-only) renders the not-scanned gap, never
+/// the benign row — and a scan-filed gap is never doubled.
+#[test]
+fn table_gap_backstop_files_the_rx_gap_for_carried_evidence() {
+    for (proof, marker) in [
+        (
+            RxSegmentProof::HoldsData,
+            crate::discovery::scan::RX_RESIDENT_DATA_MARKER,
+        ),
+        (
+            RxSegmentProof::Unproven,
+            crate::discovery::scan::RX_UNPROVEN_SEGMENT_MARKER,
+        ),
+    ] {
+        let (_dir, mut engine) = table_gap_backstop_engine(true, false, true, false, vec![]);
+        engine.modules[0].scanned.rx_segment_proof = proof;
+        let rows = engine.table_gap_backstop_skips();
+        assert_eq!(
+            rows.len(),
+            1,
+            "an unproven RX decode is owed exactly one backstop row ({proof:?})"
+        );
+        assert!(
+            rows[0].reason.contains(marker),
+            "the backstop row must name the RX gap ({proof:?}): {:?}",
+            rows[0].reason
+        );
+        assert!(
+            !rows[0]
+                .reason
+                .contains(crate::discovery::scan::NO_TABLE_FOUND_MARKER),
+            "the backstop must never render benign absence for RX evidence ({proof:?})"
+        );
+        let (_dir, mut engine) =
+            table_gap_backstop_engine(true, false, true, false, vec![rows[0].clone()]);
+        engine.modules[0].scanned.rx_segment_proof = proof;
+        assert!(
+            engine.table_gap_backstop_skips().is_empty(),
+            "a scan-filed RX gap is never doubled ({proof:?})"
+        );
+    }
+}
+
 /// Deferred memory scan end to end over a real child provider with
 /// hook exports and no table: the metadata-only scan claims no
 /// attempt and renders no gap; the deferred memory scan attempts,
@@ -116825,6 +116965,7 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
 #[test]
 fn metadata_restoration_carries_decode_attempt_provenance() {
     let scanned = |attempted: bool, path: &str| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: attempted,
         key_is_identity: false,
         module_hint: None,
@@ -116882,6 +117023,7 @@ fn metadata_restoration_carries_decode_attempt_provenance() {
 #[test]
 fn metadata_only_replacement_keeps_the_table_gap_backstop_row() {
     let scanned = |attempted: bool, finished: bool, stopped: bool, path: &str| ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: attempted,
         key_is_identity: false,
         module_hint: None,
@@ -121390,6 +121532,7 @@ fn mo_merge_module(
     interfaces: Vec<ScannedInterface>,
 ) -> ScannedModule {
     ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,

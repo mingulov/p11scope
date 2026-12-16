@@ -737,6 +737,7 @@ pub(super) fn validate_loader_record_context<'a>(
 
 pub(super) fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path) -> ScannedModule {
     ScannedModule {
+        rx_segment_proof: RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -2663,6 +2664,7 @@ impl Engine {
         )
         .map_err(anyhow::Error::msg)?;
         let loader_module = ScannedModule {
+            rx_segment_proof: RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,

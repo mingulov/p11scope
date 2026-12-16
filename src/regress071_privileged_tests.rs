@@ -1802,6 +1802,7 @@ fn finish_r071c_count(
         "{tag} owned {module_id}: departed_entries={departed} departed_callers={departed_callers} live_sum={live_sum} live_states={live_states:?}"
     );
     println!("{tag} {}", inventory_gaps_summary(doc));
+    weak_seed_tests::print_owned_exclusion_verdict(tag, doc, module_id);
     println!("{tag} driver_expected={expected} counted={counted}");
     let bucket_line = r071c_bucket_line(
         children,

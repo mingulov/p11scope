@@ -297,9 +297,57 @@ fn deferred_arms_count_on_the_attribution_ledger() {
     for pair in [&pins, &denied] {
         assert!(
             lines.iter().any(|line| line.contains(pair.reason.as_str())
-                && line.contains("loader_arm.rs:")
+                && line.contains("loader_arm_outcome.rs:")
                 && line.contains(" x")),
             "the ledger counts {:?} with its site: {lines:#?}",
+            pair.reason
+        );
+    }
+    // A lost generation keeps the deferral failure: the funnel notes
+    // before resolving the generation, so deferrals whose view died
+    // mid-arm still count. Delta asserts: the ledger is
+    // process-global and siblings file beside this test, so only
+    // growth (never an exact count) is pinned.
+    fn funnel_noted(pair: &crate::discovery::scan::Skipped) -> u64 {
+        crate::discovery::attribution::lines(&[])
+            .iter()
+            .find(|line| {
+                line.contains(pair.reason.as_str()) && line.contains("loader_arm_outcome.rs:")
+            })
+            .and_then(|line| {
+                line.split(", ")
+                    .find(|segment| segment.contains("loader_arm_outcome.rs:"))
+                    .and_then(|segment| {
+                        segment
+                            .split(" :: ")
+                            .next()?
+                            .rsplit(" x")
+                            .next()?
+                            .parse()
+                            .ok()
+                    })
+            })
+            .unwrap_or(0)
+    }
+    let before = [funnel_noted(&pins), funnel_noted(&denied)];
+    for site in [ArmDeferralSite::PinsWait, ArmDeferralSite::ApplyDenied] {
+        let outcome = loader_arm_outcome(
+            false,
+            Err(LoaderArmFailure::Deferred {
+                changed: false,
+                site,
+            }),
+        );
+        assert!(
+            matches!(outcome, LoaderArmOutcome::GenerationLost { .. }),
+            "the lost generation keeps its failure: {outcome:?}"
+        );
+    }
+    for (pair, was) in [&pins, &denied].into_iter().zip(before) {
+        let now = funnel_noted(pair);
+        assert!(
+            now > was,
+            "the lost-generation note counts {:?}: {was} -> {now}",
             pair.reason
         );
     }

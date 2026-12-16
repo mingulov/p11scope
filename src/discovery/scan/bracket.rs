@@ -447,49 +447,65 @@ pub(super) fn module_refused_undecoded(
     module.tables.is_empty() && refusals_after.0 > refusals_before.0
 }
 
-/// Examine described RX data ranges with the mapping reader: for a
-/// `HoldsData` module, translate each file range to its covering
-/// executable mappings, read it with the same bounded reader as other
-/// data mappings (`read_mapping_from`), and decode tables and
-/// interfaces from the bytes with the same sweeps. Decoded rows join
-/// the module's tables and interfaces (deduped like sweep rows);
-/// short reads file the same per-mapping rows as data shorts. Runs
-/// after the data sweeps so RX bytes never starve them. Returns
-/// whether every range was fully examined with no new rows: only then
-/// may the scan withhold the not-scanned RX gap. Fails closed
-/// everywhere: an uncovered range, a short read, a length mismatch,
-/// an address overflow, or any decode-stop row withholds. Outside
-/// cursor frontiers (ranges re-examine whole each pass, like the
-/// carried-triple link step): foreign resume state is drained, never
-/// consumed, and RX progress is never staged.
-#[allow(clippy::too_many_arguments)]
-fn examine_rx_data_ranges<'a>(
-    mem: &impl ScanMemory,
-    group: &[&MapEntry],
+/// Deadline poll spacing of the RX coverage walk, in range×mapping
+/// visits (each visit also charges one work unit).
+pub(super) const RX_COVERAGE_POLL_VISITS: u64 = 64;
+
+/// Described RX file ranges resolved to readable executable mapping
+/// pieces: `pieces` holds one sub-mapping per (range, mapping)
+/// overlap, at the mapped addresses; `complete` holds only when the
+/// union of the overlaps covers every byte of every range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RxCoverage {
+    pub(super) pieces: Vec<MapEntry>,
+    pub(super) complete: bool,
+}
+
+/// Resolve described RX file ranges to their readable executable
+/// mappings, per byte range: every range×mapping visit charges one
+/// work unit and the deadline is polled at the first visit and every
+/// [`RX_COVERAGE_POLL_VISITS`] after, like the decode sweeps (a
+/// stopped scan refuses at the first visit: the charge reports the
+/// latched stop). Coverage is the union of the overlaps per range; an
+/// unmapped remainder anywhere in a range (start, middle, end), or an
+/// empty or inverted range, leaves
+/// `complete` false — the caller files the named gap. `None` means
+/// the budget stopped the walk (its stop row is pushed once).
+pub(super) fn rx_range_coverage(
     rx_data_ranges: &[(u64, u64)],
-    layout: LinuxLayout,
-    evidence: &ObjectExports<'_>,
-    excluded_anchor_ranges: &[(u64, u64)],
-    map_index: &MapIndex<'a>,
-    key: ObjectKey,
-    view: &ProcessView,
+    group: &[&MapEntry],
     budget: &mut CaptureWorkBudget,
-    operation_bytes: &mut u64,
-    module_path: &str,
-    tables: &mut Vec<ScannedTable>,
-    interfaces: &mut Vec<ScannedInterface>,
-    dependency: &mut ScanDependencies<'a>,
     skipped: &mut Vec<Skipped>,
-    io_exhausted: &mut bool,
-) -> bool {
-    let mut fully_examined = true;
+    module_path: &str,
+    mut now: impl FnMut() -> Option<u64>,
+) -> Option<RxCoverage> {
+    let mut pieces = Vec::new();
+    let mut complete = true;
+    let mut visits = 0u64;
+    let stop = |budget: &mut CaptureWorkBudget, skipped: &mut Vec<Skipped>| {
+        if let Some(reason) = budget.take_scan_stop_reason() {
+            skipped.push(scan_skip(module_path, reason.into()));
+        }
+    };
     for &(start, end) in rx_data_ranges {
         if start >= end {
-            fully_examined = false;
+            complete = false;
             continue;
         }
-        let mut covered = false;
+        let mut overlaps: Vec<(u64, u64)> = Vec::new();
         for entry in group {
+            if visits.is_multiple_of(RX_COVERAGE_POLL_VISITS)
+                && budget.has_deadline()
+                && budget.check_deadline(now()).is_some()
+            {
+                stop(budget, skipped);
+                return None;
+            }
+            visits += 1;
+            if !budget.charge(1) {
+                stop(budget, skipped);
+                return None;
+            }
             if entry.permissions[0] != b'r' || entry.permissions[2] != b'x' {
                 continue;
             }
@@ -500,116 +516,248 @@ fn examine_rx_data_ranges<'a>(
             if overlap_start >= overlap_end {
                 continue;
             }
-            covered = true;
-            let Some(read_start) = entry
+            // In bounds: `overlap_end - file_offset` never exceeds the
+            // mapping length, so the piece ends at or before
+            // `entry.end` (saturation never engages).
+            let read_start = entry
                 .start
-                .checked_add(overlap_start.saturating_sub(entry.file_offset))
-            else {
-                fully_examined = false;
-                continue;
-            };
-            let Some(read_end) = entry
-                .start
-                .checked_add(overlap_end.saturating_sub(entry.file_offset))
-            else {
-                fully_examined = false;
-                continue;
-            };
+                .saturating_add(overlap_start - entry.file_offset);
+            let read_end = entry.start.saturating_add(overlap_end - entry.file_offset);
             let mut sub = (*entry).clone();
             sub.start = read_start;
             sub.end = read_end;
-            let rows_before = skipped.len();
-            let (bytes, short, exhausted) =
-                read_mapping_from(mem, &sub, 0, budget, operation_bytes);
-            let short = match short {
-                Some(reason)
-                    if !exhausted
-                        && reason.contains(ZERO_READ_CAUSE)
-                        && zero_read_names_exit(view) =>
-                {
-                    Some(reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE))
-                }
-                short => short,
-            };
-            if let Some(reason) = short {
-                skipped.push(scan_skip(module_path, reason));
+            pieces.push(sub);
+            overlaps.push((overlap_start, overlap_end));
+        }
+        overlaps.sort_unstable();
+        let mut reach = start;
+        for (piece_start, piece_end) in overlaps {
+            if piece_start > reach {
+                break;
             }
-            if exhausted {
-                *io_exhausted = true;
+            reach = reach.max(piece_end);
+        }
+        if reach < end {
+            complete = false;
+        }
+    }
+    Some(RxCoverage { pieces, complete })
+}
+
+/// Bytes to skip at the front of a snapshot read at `base` so its
+/// sweep walks the absolute word lattice (multiples of `width`), like
+/// the data sweep over page-aligned mappings: a table at an aligned
+/// address is found whatever the described range's own start.
+pub(super) fn rx_lattice_pad(base: u64, width: usize) -> usize {
+    let width = width.max(1) as u64;
+    ((width - base % width) % width) as usize
+}
+
+/// The table phase of an RX examination: the aligned bytes each
+/// readable piece yielded (kept for the interface phase) and whether
+/// every described byte has been examined so far.
+pub(super) struct RxExamination {
+    snapshots: Vec<(u64, Vec<u8>)>,
+    fully_examined: bool,
+}
+
+/// Examine described RX data ranges with the mapping reader, table
+/// phase: for a `HoldsData` module, resolve each file range to its
+/// covering executable mappings per byte range
+/// ([`rx_range_coverage`]), read each piece with the same bounded
+/// reader as other data mappings (`read_mapping_from`), and decode
+/// tables from the bytes with the same sweep on the same absolute
+/// word lattice. Runs after the data table sweep (so RX bytes never
+/// starve it) and before every interface sweep, so the data and RX
+/// interface sweeps both see the final table set: a triple on either
+/// side links a table first found on the other, in one-shot and
+/// resumed passes alike. Decoded tables join the module's (deduped
+/// like sweep rows); short reads file the same per-mapping rows as
+/// data shorts. Fails closed everywhere: a stopped scan, an uncovered
+/// byte, a short read, a length mismatch, or any decode-stop row
+/// withholds. Outside cursor frontiers (ranges re-examine whole each
+/// pass): the sweep's foreign resume state is drained, never
+/// consumed, and RX sweep progress is never staged.
+#[allow(clippy::too_many_arguments)]
+fn examine_rx_tables<'a>(
+    mem: &impl ScanMemory,
+    group: &[&MapEntry],
+    rx_data_ranges: &[(u64, u64)],
+    layout: LinuxLayout,
+    evidence: &ObjectExports<'_>,
+    excluded_anchor_ranges: &[(u64, u64)],
+    map_index: &MapIndex<'a>,
+    view: &ProcessView,
+    budget: &mut CaptureWorkBudget,
+    operation_bytes: &mut u64,
+    module_path: &str,
+    tables: &mut Vec<ScannedTable>,
+    dependency: &mut ScanDependencies<'a>,
+    skipped: &mut Vec<Skipped>,
+    io_exhausted: &mut bool,
+) -> RxExamination {
+    let Some(coverage) = rx_range_coverage(
+        rx_data_ranges,
+        group,
+        budget,
+        skipped,
+        module_path,
+        crate::attach::monotonic_ns,
+    ) else {
+        return RxExamination {
+            snapshots: Vec::new(),
+            fully_examined: false,
+        };
+    };
+    let mut fully_examined = coverage.complete;
+    let mut snapshots = Vec::with_capacity(coverage.pieces.len());
+    let width = layout.word_bytes();
+    for sub in &coverage.pieces {
+        let rows_before = skipped.len();
+        let (mut bytes, short, exhausted) = read_mapping_from(mem, sub, 0, budget, operation_bytes);
+        let short = match short {
+            Some(reason)
+                if !exhausted && reason.contains(ZERO_READ_CAUSE) && zero_read_names_exit(view) =>
+            {
+                Some(reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE))
             }
-            let want = overlap_end.saturating_sub(overlap_start) as usize;
-            if bytes.len() != want {
-                // A length mismatch without a row would present a
-                // partial decode as examined: fail closed.
+            short => short,
+        };
+        if let Some(reason) = short {
+            skipped.push(scan_skip(module_path, reason));
+        }
+        if exhausted {
+            *io_exhausted = true;
+        }
+        let want = sub.end.saturating_sub(sub.start) as usize;
+        if bytes.len() != want {
+            // A length mismatch without a row would present a
+            // partial decode as examined: fail closed.
+            fully_examined = false;
+        }
+        // The absolute lattice: drop the unaligned head (it cannot
+        // start an aligned word), sweep from the first aligned word.
+        let pad = rx_lattice_pad(sub.start, width).min(bytes.len());
+        bytes.drain(..pad);
+        let base = sub.start.saturating_add(pad as u64);
+        if !bytes.is_empty() {
+            // Foreign resume state belongs to data snapshots, not
+            // to this range: drain it so the RX sweep starts at
+            // word zero, and drain the RX progress after so none
+            // leaks into cursor frontiers or the next object.
+            let _ = budget.take_table_resume();
+            let (found, decode_rows) = detect_tables_with_clock(
+                layout,
+                &bytes,
+                base,
+                map_index,
+                budget,
+                Some(evidence),
+                excluded_anchor_ranges,
+                crate::attach::monotonic_ns,
+            );
+            // The sweep's own completion record: a stop (even one whose
+            // row an earlier site already filed) or an early refusal
+            // leaves it unfinished, which withholds.
+            let (_, table_sweep_finished) = budget.take_table_swept();
+            if !table_sweep_finished {
                 fully_examined = false;
             }
-            if !bytes.is_empty() {
-                // Foreign resume state belongs to data snapshots, not
-                // to this range: drain it so the RX sweep starts at
-                // word zero, and drain the RX progress after so none
-                // leaks into cursor frontiers or the next object.
-                let _ = budget.take_table_resume();
-                let (found, decode_rows) = detect_tables_with_clock(
-                    layout,
-                    &bytes,
-                    sub.start,
-                    map_index,
-                    budget,
-                    Some(evidence),
-                    excluded_anchor_ranges,
-                    crate::attach::monotonic_ns,
-                );
-                let _ = budget.take_table_swept();
-                let _ = budget.take_table_anchors_out();
-                dependency.retain_tables(&found, &bytes, sub.start, layout, map_index, budget);
-                for table in found {
-                    if !tables.contains(&table) {
-                        tables.push(table);
-                    }
+            let _ = budget.take_table_anchors_out();
+            dependency.retain_tables(&found, &bytes, base, layout, map_index, budget);
+            for table in found {
+                if !tables.contains(&table) {
+                    tables.push(table);
                 }
-                skipped.extend(
-                    decode_rows
-                        .into_iter()
-                        .map(|reason| scan_skip(module_path, reason)),
-                );
-                let _ = budget.take_iface_resume();
-                let (ifaces, iface_rows) = scan_interfaces_for_layout(
-                    layout,
-                    &bytes,
-                    sub.start,
-                    mem,
-                    tables,
-                    map_index,
-                    key,
-                    budget,
-                    operation_bytes,
-                    Some(view.id()),
-                );
-                let _ = budget.take_iface_swept();
-                for interface in ifaces {
-                    if !interfaces
-                        .iter()
-                        .any(|known| same_interface(known, &interface))
-                    {
-                        interfaces.push(interface);
-                    }
-                }
-                if iface_rows.iter().any(|reason| reason == IO_CEILING_REASON) {
-                    *io_exhausted = true;
-                }
-                skipped.extend(
-                    iface_rows
-                        .into_iter()
-                        .map(|reason| scan_skip(module_path, reason)),
-                );
             }
-            if skipped.len() != rows_before {
-                // Any new row — a short read or a decode stop —
-                // withholds: the range was not fully examined.
-                fully_examined = false;
+            skipped.extend(
+                decode_rows
+                    .into_iter()
+                    .map(|reason| scan_skip(module_path, reason)),
+            );
+            snapshots.push((base, bytes));
+        }
+        if skipped.len() != rows_before {
+            // Any new row — a short read or a decode stop —
+            // withholds: the range was not fully examined.
+            fully_examined = false;
+        }
+    }
+    RxExamination {
+        snapshots,
+        fully_examined,
+    }
+}
+
+/// Examine described RX data ranges, interface phase: sweep the
+/// bytes the table phase read for interface triples against the
+/// module's final table set (data and RX), after the data interface
+/// sweep and before the module's carried-triple link step, so the
+/// unlinked hints this sweep records stay in the channel that link
+/// step drains (never leaking to the next object). New interfaces
+/// join the module's (deduped like sweep rows). Returns whether every
+/// described byte was fully examined: every sweep finished (its own
+/// completion record) and filed no new row; only then may the scan
+/// withhold the not-scanned RX gap.
+#[allow(clippy::too_many_arguments)]
+fn examine_rx_interfaces(
+    examination: RxExamination,
+    mem: &impl ScanMemory,
+    layout: LinuxLayout,
+    tables: &[ScannedTable],
+    map_index: &MapIndex<'_>,
+    key: ObjectKey,
+    view: &ProcessView,
+    budget: &mut CaptureWorkBudget,
+    operation_bytes: &mut u64,
+    module_path: &str,
+    interfaces: &mut Vec<ScannedInterface>,
+    skipped: &mut Vec<Skipped>,
+    io_exhausted: &mut bool,
+) -> bool {
+    let RxExamination {
+        snapshots,
+        mut fully_examined,
+    } = examination;
+    for (base, bytes) in &snapshots {
+        let rows_before = skipped.len();
+        let _ = budget.take_iface_resume();
+        let (ifaces, iface_rows) = scan_interfaces_for_layout(
+            layout,
+            bytes,
+            *base,
+            mem,
+            tables,
+            map_index,
+            key,
+            budget,
+            operation_bytes,
+            Some(view.id()),
+        );
+        // Completion record, as in the table phase: a stop already
+        // reported by the data interface sweep files no second row,
+        // but leaves this sweep unfinished, which withholds.
+        let (_, iface_sweep_finished) = budget.take_iface_swept();
+        if !iface_sweep_finished {
+            fully_examined = false;
+        }
+        for interface in ifaces {
+            if !interfaces
+                .iter()
+                .any(|known| same_interface(known, &interface))
+            {
+                interfaces.push(interface);
             }
         }
-        if !covered {
+        if iface_rows.iter().any(|reason| reason == IO_CEILING_REASON) {
+            *io_exhausted = true;
+        }
+        skipped.extend(
+            iface_rows
+                .into_iter()
+                .map(|reason| scan_skip(module_path, reason)),
+        );
+        if skipped.len() != rows_before {
             fully_examined = false;
         }
     }
@@ -1787,8 +1935,24 @@ pub(super) fn scan_view_examined_mode(
             }
             _ => None,
         };
+        // The cursor's layout identity: the data mappings the sweeps
+        // read, plus — for an object whose described RX data the scan
+        // examines — every executable mapping, since the staged
+        // `rx_examined` flag proves those ranges against that layout
+        // only. An RX-only remap then misses here and re-examines
+        // fresh instead of replaying a stale examination (frontiers
+        // index `data` snapshots, never fingerprint entries).
+        let rx_examinable =
+            rx_segment_proof == RxSegmentProof::HoldsData && !rx_data_ranges.is_empty();
         let fingerprint: Vec<MappingFingerprintEntry> = data
             .iter()
+            .copied()
+            .chain(
+                group
+                    .iter()
+                    .copied()
+                    .filter(|entry| rx_examinable && entry.permissions[2] == b'x'),
+            )
             .map(|entry| MappingFingerprintEntry {
                 start: entry.start,
                 end: entry.end,
@@ -2423,6 +2587,45 @@ pub(super) fn scan_view_examined_mode(
             modules.push(module);
             break;
         }
+        // Described RX data (a `.rodata` or note the file places in an
+        // executable LOAD, as Fedora's separate-code link does with the
+        // build-id note): examine it with the mapping reader after the
+        // data table sweep, so a provider the sweep fully examined
+        // keeps no gap. The table phase runs here, before every
+        // interface sweep, so data and RX triples both see the final
+        // table set; the interface phase runs after the data interface
+        // sweep (below). Only `HoldsData` carries ranges; every other
+        // verdict keeps the gap below (`Unproven` claims cannot be read
+        // at all). An empty range list withholds: `HoldsData` without
+        // ranges proves nothing examinable (the detector withholds
+        // them beside poisoned or undescribed RX bytes).
+        let rx_examination = if rx_examinable {
+            let evidence = ObjectExports {
+                object: key,
+                symbols: &exports,
+                getter_present,
+                witness_fault,
+            };
+            Some(examine_rx_tables(
+                mem,
+                &group,
+                &rx_data_ranges,
+                layout,
+                &evidence,
+                &excluded_anchor_ranges,
+                &map_index,
+                view,
+                budget,
+                &mut operation_bytes,
+                &module.path,
+                &mut module.tables,
+                &mut *dependency,
+                &mut skipped,
+                &mut io_exhausted,
+            ))
+        } else {
+            None
+        };
         let mut new_ifaces = Vec::new();
         let mut swept_ifaces = 0u64;
         for shot in &snapshots {
@@ -2505,6 +2708,28 @@ pub(super) fn scan_view_examined_mode(
             }
         }
         module.interfaces.extend(new_ifaces);
+        // Interface phase of the described-RX examination (table phase
+        // before the data interface sweep): after the data interface
+        // sweep and before the link step below, so the RX sweep's
+        // unlinked hints join this module's link step.
+        let rx_fully_examined = match rx_examination {
+            Some(examination) => examine_rx_interfaces(
+                examination,
+                mem,
+                layout,
+                &module.tables,
+                &map_index,
+                key,
+                view,
+                budget,
+                &mut operation_bytes,
+                &module.path,
+                &mut module.interfaces,
+                &mut skipped,
+                &mut io_exhausted,
+            ),
+            None => false,
+        };
         // Link carried triple hints against this pass's final tables:
         // triples an earlier pass examined before their table decoded
         // re-read from current memory and link now (or stay carried).
@@ -2536,47 +2761,6 @@ pub(super) fn scan_view_examined_mode(
             io_exhausted = true;
         }
         substage::add(5, sub_tables);
-        for (index, interface) in module.interfaces.iter_mut().enumerate() {
-            interface.index = index;
-        }
-        // Described RX data (a `.rodata` or note the file places in an
-        // executable LOAD, as Fedora's separate-code link does with the
-        // build-id note): examine it with the mapping reader after the
-        // data sweeps, so a provider the sweep fully examined keeps no
-        // gap. Only `HoldsData` carries ranges; every other verdict
-        // keeps the gap below (`Unproven` claims cannot be read at
-        // all). An empty range list withholds: `HoldsData` without
-        // ranges proves nothing examinable.
-        let rx_fully_examined =
-            if rx_segment_proof == RxSegmentProof::HoldsData && !rx_data_ranges.is_empty() {
-                let evidence = ObjectExports {
-                    object: key,
-                    symbols: &exports,
-                    getter_present,
-                    witness_fault,
-                };
-                examine_rx_data_ranges(
-                    mem,
-                    &group,
-                    &rx_data_ranges,
-                    layout,
-                    &evidence,
-                    &excluded_anchor_ranges,
-                    &map_index,
-                    key,
-                    view,
-                    budget,
-                    &mut operation_bytes,
-                    &module.path,
-                    &mut module.tables,
-                    &mut module.interfaces,
-                    &mut *dependency,
-                    &mut skipped,
-                    &mut io_exhausted,
-                )
-            } else {
-                false
-            };
         for (index, interface) in module.interfaces.iter_mut().enumerate() {
             interface.index = index;
         }

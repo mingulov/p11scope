@@ -639,6 +639,7 @@ pub(super) fn export_cache_bytes(key: &InspectedFileKey, value: &ElfExportFacts)
                 value
                     .excluded_anchor_ranges
                     .len()
+                    .saturating_add(value.rx_data_ranges.len())
                     .saturating_mul(std::mem::size_of::<(u64, u64)>()),
             ),
     )
@@ -669,6 +670,7 @@ pub(super) fn preopen_cache_bytes(key: &PreopenFileKey, value: &PreopenEntry) ->
                     .facts
                     .excluded_anchor_ranges
                     .len()
+                    .saturating_add(value.facts.rx_data_ranges.len())
                     .saturating_mul(std::mem::size_of::<(u64, u64)>()),
             ),
     )

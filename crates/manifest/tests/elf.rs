@@ -3389,3 +3389,58 @@ fn rx_data_ranges_name_the_holds_data_claims() {
     assert_eq!(facts.rx_segment_proof, RxSegmentProof::HoldsData);
     assert_eq!(facts.rx_data_ranges, vec![(0xc8, 0xe0)]);
 }
+
+/// Examinable ranges are offered only when every other executable
+/// byte is structurally proven: an unreadable RX claim (section or
+/// data header; by file range or by virtual extent) beside readable
+/// described data, or a sectionless file whose executable bytes no
+/// section evaluated, keeps the verdict but carries no ranges, so the
+/// scan files the gap instead of exonerating the unread claim.
+#[test]
+fn rx_data_ranges_are_withheld_beside_unproven_rx_bytes() {
+    let d = tmp("elf-rx-ranges-withheld");
+    // Healthy control: the held shape offers its merged range.
+    let facts = rx_shape_facts(&d, "held.so", &rx_shape_elf(true, true));
+    assert_eq!(facts.rx_segment_proof, RxSegmentProof::HoldsData);
+    assert_eq!(facts.rx_data_ranges, vec![(0xc0, 0xe0)]);
+    let len = rx_shape_elf(true, true).len() as u64;
+    // Section poison by file range: `.rodata` runs past EOF over RX;
+    // the NOTE header still holds.
+    let mut section_file = rx_shape_elf(true, true);
+    patch_section(&mut section_file, 2, None, Some(0), Some(len + 1));
+    // Section poison by virtual extent: `.rodata` file range past EOF,
+    // address inside the executable LOAD.
+    let mut section_vaddr = rx_shape_elf(true, true);
+    patch_section(&mut section_vaddr, 2, None, Some(len + 0x100), Some(16));
+    patch_section_addr(&mut section_vaddr, 2, 0xc0);
+    // Header poison by file range: the NOTE runs past EOF over RX;
+    // `.rodata` still holds.
+    let mut header_file = rx_shape_elf(true, true);
+    patch_program(&mut header_file, 1, 0, len + 100);
+    // Header poison by virtual extent: the NOTE file range past EOF,
+    // its address (0xd0) inside the executable LOAD.
+    let mut header_vaddr = rx_shape_elf(true, true);
+    patch_program(&mut header_vaddr, 1, len + 0x100, 16);
+    for (name, shape) in [
+        ("section-file.so", section_file),
+        ("section-vaddr.so", section_vaddr),
+        ("header-file.so", header_file),
+        ("header-vaddr.so", header_vaddr),
+        // Sectionless: the NOTE header holds, but no section evaluated
+        // the other executable bytes.
+        ("sectionless.so", rx_shape_elf(true, false)),
+        ("sectionless-relro.so", rx_relro_elf(true)),
+    ] {
+        let facts = rx_shape_facts(&d, name, &shape);
+        assert_eq!(
+            facts.rx_segment_proof,
+            RxSegmentProof::HoldsData,
+            "{name}: the readable claim still holds data"
+        );
+        assert!(
+            facts.rx_data_ranges.is_empty(),
+            "{name}: unproven RX bytes beside held data offer no examinable ranges: {:?}",
+            facts.rx_data_ranges
+        );
+    }
+}

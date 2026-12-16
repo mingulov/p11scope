@@ -687,10 +687,14 @@ pub struct RawScanElfFacts {
     /// Described file-backed data ranges inside executable file
     /// bytes (merged, sorted): the section and data-header claims
     /// that proved `HoldsData`. Empty unless the verdict is
-    /// `HoldsData`. The scan reads these ranges at their mapped
-    /// addresses with the same bounded reader as other data mappings
-    /// and decodes them the same way; a named gap remains only for
-    /// bytes that cannot be read.
+    /// `HoldsData`, and empty as well when any other executable byte
+    /// is unknown (an unreadable RX-overlapping claim, or no section
+    /// describes the executable bytes): examining the described
+    /// ranges then cannot prove the rest, so the scan files the gap.
+    /// The scan reads these ranges at their mapped addresses with the
+    /// same bounded reader as other data mappings and decodes them
+    /// the same way; a named gap remains for bytes that cannot be
+    /// read.
     pub rx_data_ranges: Vec<(u64, u64)>,
     pub excluded_anchor_ranges: Vec<(u64, u64)>,
     pub structural_bytes: u64,
@@ -1458,6 +1462,12 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             let mut holds = false;
             let mut evaluated_rx = executable_ranges.is_empty();
             let mut rx_poisoned = false;
+            // Any readable section range overlapping executable bytes
+            // (code or data): the section table describes the RX
+            // bytes, so undescribed bytes there are linker fill under
+            // structural trust. Without one (sectionless, or sections
+            // only elsewhere) the executable bytes are unknown.
+            let mut rx_section_described = false;
             for section in sections.iter() {
                 work_units = work_units.saturating_add(1);
                 let flags: u64 = section.sh_flags(endian).into();
@@ -1501,6 +1511,7 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                     continue;
                 }
                 if overlaps_executable(&executable_ranges, start, end) {
+                    rx_section_described = true;
                     let alloc_exec = flags & u64::from(elf::SHF_ALLOC | elf::SHF_EXECINSTR)
                         == u64::from(elf::SHF_ALLOC | elf::SHF_EXECINSTR);
                     if alloc_exec {
@@ -1518,7 +1529,8 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             // section ranges even when a section already held (the
             // verdict checks `holds` first, so gathering more ranges
             // cannot change it — and a poisoned program claim beside
-            // held sections still reports `HoldsData`, as before).
+            // held sections still reports `HoldsData`, as before, but
+            // withholds the examinable ranges below).
             {
                 for program in programs {
                     work_units = work_units.saturating_add(1);
@@ -1562,6 +1574,16 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                 }
             }
             merge_raw_metadata_ranges(&mut rx_data_ranges, &mut work_units);
+            // Examinable only when every other executable byte is
+            // structurally accounted for: an unreadable claim
+            // (poison) or executable bytes no section describes
+            // (sectionless, or sections only outside RX) are unknown,
+            // and reading the described ranges cannot clear them. The
+            // verdict keeps `HoldsData`; the empty range list makes
+            // the scan file the gap (it never examines an empty list).
+            if rx_poisoned || !rx_section_described {
+                rx_data_ranges.clear();
+            }
             if holds {
                 RxSegmentProof::HoldsData
             } else if rx_poisoned {

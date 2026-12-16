@@ -25542,6 +25542,16 @@ fn patch_rx_data_shape(so_bytes: &[u8], data_start: u64, data_len: u64) -> Vec<u
 /// bytes described inside the executable LOAD. Returns the fixture
 /// with the provider file replaced (same path, same dev/ino).
 fn rx_data_fixture(data_start: u64, data_len: u64) -> BracketFixture {
+    rx_data_fixture_patched(data_start, data_len, |_| {})
+}
+
+/// `rx_data_fixture` plus one more surgical patch over the patched
+/// provider bytes (a second described range, a corrupt claim).
+fn rx_data_fixture_patched(
+    data_start: u64,
+    data_len: u64,
+    patch: impl FnOnce(&mut Vec<u8>),
+) -> BracketFixture {
     let source = "const int p11scope_rx_anchor = 42;\nint p11scope_rx_probe = 1;\n";
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("rxprobe.c");
@@ -25556,7 +25566,8 @@ fn rx_data_fixture(data_start: u64, data_len: u64) -> BracketFixture {
         .unwrap();
     assert!(built.success(), "fixture .so build failed: {built}");
     let so_bytes = std::fs::read(&so_path).unwrap();
-    let patched = patch_rx_data_shape(&so_bytes, data_start, data_len);
+    let mut patched = patch_rx_data_shape(&so_bytes, data_start, data_len);
+    patch(&mut patched);
     let fixture = BracketFixture::new(8, false);
     std::fs::write(&fixture.path, &patched).unwrap();
     fixture
@@ -25672,4 +25683,670 @@ fn rx_mapped_const_table_is_found_not_gapped() {
         "examined RX bytes file no gap: {skipped:?}"
     );
     assert!(module.tables_scan_finished, "the examined scan finishes");
+}
+
+/// Patch the named ELF64 section header's file range (and its
+/// address, when given). Fails loudly when the section is absent.
+fn patch_named_section(bytes: &mut [u8], name: &[u8], offset: u64, size: u64, addr: Option<u64>) {
+    let le_u16 =
+        |bytes: &[u8], at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let le_u32 =
+        |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let le_u64 =
+        |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let shoff = le_u64(bytes, 0x28) as usize;
+    let shentsize = le_u16(bytes, 0x3a) as usize;
+    let shnum = le_u16(bytes, 0x3c) as usize;
+    let shstrndx = le_u16(bytes, 0x3e) as usize;
+    let str_off = le_u64(bytes, shoff + shstrndx * shentsize + 24) as usize;
+    for index in 0..shnum {
+        let base = shoff + index * shentsize;
+        let start = str_off + le_u32(bytes, base) as usize;
+        let end = start + bytes[start..].iter().position(|byte| *byte == 0).unwrap();
+        if &bytes[start..end] != name {
+            continue;
+        }
+        if let Some(addr) = addr {
+            bytes[base + 16..base + 24].copy_from_slice(&addr.to_le_bytes());
+        }
+        bytes[base + 24..base + 32].copy_from_slice(&offset.to_le_bytes());
+        bytes[base + 32..base + 40].copy_from_slice(&size.to_le_bytes());
+        return;
+    }
+    panic!(
+        "the test .so has a {} section",
+        String::from_utf8_lossy(name)
+    );
+}
+
+/// Virtual address of the first executable LOAD of an ELF64 file.
+fn rx_load_vaddr(bytes: &[u8]) -> u64 {
+    let le_u16 = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let le_u32 = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let le_u64 = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let (phoff, phentsize, phnum) = (le_u64(0x20) as usize, le_u16(0x36) as usize, le_u16(0x38));
+    (0..usize::from(phnum))
+        .map(|index| phoff + index * phentsize)
+        .find(|base| le_u32(*base) == 1 && le_u32(base + 4) & 0x1 != 0)
+        .map(|base| le_u64(base + 16))
+        .expect("the test .so has an executable LOAD")
+}
+
+/// Replace the provider's first executable mapping (`[0x1000,
+/// 0x2000)` at file 0) with `pieces` (start, end, file offset) in
+/// both maps snapshots; an empty list unmaps it.
+fn replace_rx_mapping(fixture: &mut BracketFixture, pieces: &[(u64, u64, u64)]) {
+    const PREFIX: &str = "1000-2000 r-xp 00000000 ";
+    for maps in [&mut fixture.maps_a, &mut fixture.maps_b] {
+        let line = maps
+            .lines()
+            .find(|line| line.starts_with(PREFIX))
+            .expect("the provider's executable mapping")
+            .to_string();
+        let identity = line.strip_prefix(PREFIX).unwrap();
+        let replacement: String = pieces
+            .iter()
+            .map(|(start, end, offset)| format!("{start:x}-{end:x} r-xp {offset:08x} {identity}\n"))
+            .collect();
+        *maps = maps.replace(&format!("{line}\n"), &replacement);
+    }
+}
+
+/// A proven version-(2,40) table blob at `base`, slot targets in the
+/// own text mapping and /dependency.so (the STRONG-form layout).
+fn write_rx_table(fixture: &BracketFixture, base: u64) {
+    use std::os::unix::fs::FileExt as _;
+    let width = 8usize;
+    let mut table = vec![0u8; 69 * width];
+    table[..2].copy_from_slice(&[2, 40]);
+    for slot in 0..68 {
+        let pointer: u64 = match slot {
+            0 => 0x1100,
+            1 => 0,
+            _ => 0x9100,
+        };
+        table[(slot + 1) * width..(slot + 2) * width].copy_from_slice(&pointer.to_le_bytes());
+    }
+    fixture.mem.write_all_at(&table, base).unwrap();
+}
+
+/// A standard `PKCS 11` interface triple at `at` naming `table`; the
+/// name lives in the provider's second executable mapping.
+fn write_interface_triple(fixture: &BracketFixture, at: u64, table: u64) {
+    use std::os::unix::fs::FileExt as _;
+    for (slot, value) in [0xb100u64, table, 0].into_iter().enumerate() {
+        fixture
+            .mem
+            .write_all_at(&value.to_le_bytes(), at + slot as u64 * 8)
+            .unwrap();
+    }
+    fixture.mem.write_all_at(b"PKCS 11\0", 0xb100).unwrap();
+}
+
+/// One unarmed scan of the hinted provider: its module and the rows.
+fn scan_rx_module(fixture: &mut BracketFixture) -> (ScannedModule, Vec<Skipped>) {
+    let mut budget = CaptureWorkBudget::default();
+    let outcome = fixture.run(&mut budget).expect("the scan runs");
+    let ScanOutcome::Scanned {
+        modules, skipped, ..
+    } = outcome
+    else {
+        panic!("scripted memory is readable");
+    };
+    let module = modules
+        .into_iter()
+        .find(|module| module.path == fixture.path.display().to_string())
+        .expect("the hinted provider is scanned");
+    (module, skipped)
+}
+
+fn has_rx_gap(module: &ScannedModule, skipped: &[Skipped]) -> bool {
+    skipped
+        .iter()
+        .any(|skip| skip.subject == module.path && reason_is_rx_gap(&skip.reason))
+}
+
+fn has_no_table_row(module: &ScannedModule, skipped: &[Skipped]) -> bool {
+    skipped
+        .iter()
+        .any(|skip| skip.subject == module.path && skip.reason.contains(NO_TABLE_FOUND_MARKER))
+}
+
+/// An unreadable RX claim (a section whose file range lies past EOF
+/// but whose address names executable bytes) beside readable
+/// described data: the readable range is examined, but the poisoned
+/// claim was never read, so the gap still files.
+#[test]
+fn rx_poisoned_claim_beside_described_data_keeps_the_gap() {
+    let mut fixture = rx_data_fixture_patched(0x300, 0x60, |bytes| {
+        let vaddr = rx_load_vaddr(bytes);
+        let past_end = bytes.len() as u64 + 0x1000;
+        patch_named_section(bytes, b".comment", past_end, 0x10, Some(vaddr + 0x10));
+    });
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    assert_eq!(
+        module.rx_segment_proof,
+        RxSegmentProof::HoldsData,
+        "the readable .rodata claim still proves data in RX"
+    );
+    assert!(
+        has_rx_gap(&module, &skipped),
+        "a poisoned RX claim keeps the gap: {skipped:?}"
+    );
+    assert!(
+        !has_no_table_row(&module, &skipped),
+        "no verified absence over a poisoned surface: {skipped:?}"
+    );
+    assert!(
+        !module.tables_scan_finished,
+        "the gapped scan never finishes"
+    );
+}
+
+/// A described range only partly covered by readable executable
+/// mappings: the mapped pieces are examined and the unmapped
+/// remainder keeps the named gap (hole at start, middle and end).
+/// Healthy twin: a contiguous split over two mappings covers the
+/// whole range and keeps verified absence.
+#[test]
+fn rx_partly_mapped_described_range_keeps_the_gap() {
+    // Described range: file [0x500, 0xa00).
+    type Pieces<'a> = &'a [(u64, u64, u64)];
+    let holes: [(&str, Pieces<'_>); 4] = [
+        ("hole at start", &[(0x1800, 0x2000, 0x800)]),
+        (
+            "hole in middle",
+            &[(0x1000, 0x1600, 0), (0x1800, 0x2000, 0x800)],
+        ),
+        ("hole at end", &[(0x1000, 0x1800, 0)]),
+        ("unmapped", &[]),
+    ];
+    for (label, pieces) in holes {
+        let mut fixture = rx_data_fixture(0x500, 0x500);
+        replace_rx_mapping(&mut fixture, pieces);
+        let (module, skipped) = scan_rx_module(&mut fixture);
+        assert_eq!(
+            module.rx_segment_proof,
+            RxSegmentProof::HoldsData,
+            "{label}"
+        );
+        assert!(
+            has_rx_gap(&module, &skipped),
+            "{label}: the unmapped remainder keeps the gap: {skipped:?}"
+        );
+        assert!(
+            !has_no_table_row(&module, &skipped),
+            "{label}: no verified absence: {skipped:?}"
+        );
+        assert!(!module.tables_scan_finished, "{label}: never finished");
+    }
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    replace_rx_mapping(
+        &mut fixture,
+        &[(0x1000, 0x1700, 0), (0x1700, 0x2000, 0x700)],
+    );
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    assert!(
+        !has_rx_gap(&module, &skipped),
+        "a fully covered split range files no gap: {skipped:?}"
+    );
+    assert!(
+        has_no_table_row(&module, &skipped),
+        "the covered split keeps verified absence: {skipped:?}"
+    );
+    assert!(module.tables_scan_finished, "the covered split finishes");
+}
+
+/// A completed decode cursor over examined RX data replays only under
+/// the same RX mapping layout. Unchanged layout: the replay re-emits
+/// verified absence without re-reading the RX range (the staged
+/// examination flag carries it). Changed RX-only layout (every data
+/// mapping identical): the replay misses and a fresh examine files
+/// the gap for the now-unmapped range.
+#[test]
+fn rx_examined_replay_keys_on_the_rx_mapping_layout() {
+    let mut fixture = rx_data_fixture(0x300, 0x60);
+    let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+    let limits = ScanLimits {
+        per_object_bytes: u64::MAX,
+        total_bytes: u64::MAX,
+    };
+    let path = fixture.path.display().to_string();
+    let provider = |outcome: &ScanOutcome| {
+        outcome
+            .modules()
+            .iter()
+            .find(|module| module.path == path)
+            .cloned()
+            .expect("the hinted provider is scanned")
+    };
+    let (first, carried) = armed_scan_pass(&mut fixture, limits, RetainedFileFacts::default());
+    let first = first.unwrap();
+    assert!(
+        !has_rx_gap(&provider(&first), first.skipped()),
+        "{:?}",
+        first.skipped()
+    );
+    let (second, carried) = armed_scan_pass(&mut fixture, limits, carried);
+    let second = second.unwrap();
+    let module = provider(&second);
+    assert!(module.tables_scan_finished, "the confirming pass completes");
+    assert!(
+        !has_rx_gap(&module, second.skipped()),
+        "{:?}",
+        second.skipped()
+    );
+    assert!(
+        has_no_table_row(&module, second.skipped()),
+        "{:?}",
+        second.skipped()
+    );
+    // Unchanged layout: a replay, not a fresh examine.
+    fixture.log.borrow_mut().clear();
+    let (third, carried) = armed_scan_pass(&mut fixture, limits, carried);
+    let third = third.unwrap();
+    let module = provider(&third);
+    assert!(
+        !log_has_memory_read_at(&fixture, 0x1300),
+        "the unchanged layout replays without re-reading RX: {:?}",
+        fixture.log.borrow()
+    );
+    assert!(
+        !has_rx_gap(&module, third.skipped()),
+        "the replay carries the examination: {:?}",
+        third.skipped()
+    );
+    assert!(
+        has_no_table_row(&module, third.skipped()),
+        "the replay keeps verified absence: {:?}",
+        third.skipped()
+    );
+    assert!(module.tables_scan_finished, "the replay stays finished");
+    assert!(!module.tables_decode_stopped, "the replay stays unstopped");
+    // RX-only layout change: the described range is no longer mapped.
+    replace_rx_mapping(&mut fixture, &[(0x1000, 0x1200, 0)]);
+    let (fourth, _) = armed_scan_pass(&mut fixture, limits, carried);
+    let fourth = fourth.unwrap();
+    let module = provider(&fourth);
+    assert!(
+        has_rx_gap(&module, fourth.skipped()),
+        "an RX-only layout change forces a fresh examine: {:?}",
+        fourth.skipped()
+    );
+    assert!(
+        !has_no_table_row(&module, fourth.skipped()),
+        "no stale verified absence: {:?}",
+        fourth.skipped()
+    );
+    assert!(
+        !module.tables_scan_finished,
+        "the gapped re-examine never finishes"
+    );
+}
+
+/// The RX table sweep walks the absolute word lattice, like the data
+/// sweep (page-aligned mappings): a described range starting at 4 mod
+/// 8 must still find an 8-byte-aligned LP64 table inside it.
+#[test]
+fn rx_table_sweep_keeps_the_absolute_word_lattice() {
+    let mut fixture = rx_data_fixture(0x504, 0x4fc);
+    write_rx_table(&fixture, 0x1508);
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    assert!(
+        module.tables.iter().any(|table| table.address == 0x1508),
+        "the aligned table inside an unaligned range decodes: {:?} {skipped:?}",
+        module
+            .tables
+            .iter()
+            .map(|table| table.address)
+            .collect::<Vec<_>>()
+    );
+    assert!(!has_rx_gap(&module, &skipped), "{skipped:?}");
+    assert!(module.tables_scan_finished, "the examined scan finishes");
+}
+
+/// An interface triple in ordinary data naming a table first decoded
+/// from described RX bytes links to it (the link step runs over the
+/// final table set).
+#[test]
+fn data_interface_triple_links_an_rx_resident_table() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    write_rx_table(&fixture, 0x1500);
+    // r--p data mapping [0x7000, 0x8000).
+    write_interface_triple(&fixture, 0x7100, 0x1500);
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    let table = module
+        .tables
+        .iter()
+        .position(|table| table.address == 0x1500)
+        .unwrap_or_else(|| panic!("the RX table decodes: {skipped:?}"));
+    assert_eq!(
+        module
+            .interfaces
+            .iter()
+            .filter(|interface| interface.table == Some(table))
+            .count(),
+        1,
+        "the data-resident triple links the RX table: {:?} {skipped:?}",
+        module.interfaces
+    );
+    assert!(!has_rx_gap(&module, &skipped), "{skipped:?}");
+}
+
+/// An interface triple in one described RX range naming a table
+/// decoded from a later described RX range links to it: the RX
+/// sweep's unlinked hints join the module's link step instead of
+/// leaking past it.
+#[test]
+fn rx_interface_triple_links_a_table_from_a_later_rx_range() {
+    // Two disjoint described ranges: .rodata [0x500, 0x700) and the
+    // (non-allocated) .comment moved to [0x800, 0xb00).
+    let mut fixture = rx_data_fixture_patched(0x500, 0x200, |bytes| {
+        patch_named_section(bytes, b".comment", 0x800, 0x300, None);
+    });
+    write_rx_table(&fixture, 0x1800);
+    write_interface_triple(&fixture, 0x1500, 0x1800);
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    let table = module
+        .tables
+        .iter()
+        .position(|table| table.address == 0x1800)
+        .unwrap_or_else(|| panic!("the later-range RX table decodes: {skipped:?}"));
+    assert_eq!(
+        module
+            .interfaces
+            .iter()
+            .filter(|interface| interface.table == Some(table))
+            .count(),
+        1,
+        "the earlier-range triple links the later-range table: {:?} {skipped:?}",
+        module.interfaces
+    );
+    assert!(!has_rx_gap(&module, &skipped), "{skipped:?}");
+}
+
+/// Retained-byte accounting charges the described RX range payload
+/// on both export-fact cache paths (export and pre-open), exactly.
+#[test]
+fn retained_fact_bytes_charge_rx_data_ranges() {
+    let file = File::open("/bin/sh").unwrap();
+    let key = InspectedFileKey {
+        device: Device { major: 8, minor: 1 },
+        inode: 7,
+        pin: pin_of(&file).unwrap(),
+        fd_dev: file.metadata().unwrap().dev(),
+    };
+    let facts = |ranges: Vec<(u64, u64)>| ElfExportFacts {
+        abi: ElfAbi::Lp64,
+        exports: vec![("C_GetFunctionList".into(), 7)],
+        getter_present: false,
+        witness_fault: false,
+        rx_segment_proof: RxSegmentProof::HoldsData,
+        rx_data_ranges: ranges,
+        excluded_anchor_ranges: Vec::new(),
+    };
+    let three = vec![(0x100, 0x200), (0x300, 0x400), (0x500, 0x600)];
+    let range = std::mem::size_of::<(u64, u64)>() as u64;
+    assert_eq!(
+        export_cache_bytes(&key, &facts(three.clone())),
+        export_cache_bytes(&key, &facts(Vec::new())) + 3 * range,
+        "export facts charge every described RX range"
+    );
+    let metadata = std::fs::metadata("/bin/sh").unwrap();
+    let preopen_key = PreopenFileKey::for_target(
+        crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        Device { major: 8, minor: 1 },
+        3,
+        &metadata,
+    );
+    let entry = |ranges| PreopenEntry {
+        facts: facts(ranges),
+        stored_ns: 0,
+    };
+    assert_eq!(
+        preopen_cache_bytes(&preopen_key, &entry(three)),
+        preopen_cache_bytes(&preopen_key, &entry(Vec::new())) + 3 * range,
+        "pre-open facts charge every described RX range"
+    );
+}
+
+fn coverage_map(start: u64, end: u64, file_offset: u64, permissions: &[u8; 4]) -> MapEntry {
+    MapEntry {
+        start,
+        end,
+        file_offset,
+        permissions: *permissions,
+        device: Device { major: 8, minor: 1 },
+        inode: 7,
+        raw_path: None,
+    }
+}
+
+fn coverage_piece(start: u64, end: u64, file_offset: u64) -> MapEntry {
+    coverage_map(start, end, file_offset, b"r-xp")
+}
+
+/// The RX coverage walk proves coverage per byte range: the union of
+/// readable executable overlaps must cover every byte of every range.
+#[test]
+fn rx_range_coverage_is_proven_per_byte_range() {
+    let low = coverage_map(0x1000, 0x1600, 0, b"r-xp");
+    let high = coverage_map(0x1800, 0x2000, 0x800, b"r-xp");
+    let split = coverage_map(0x1600, 0x1800, 0x600, b"r-xp");
+    let data = coverage_map(0x4000, 0x5000, 0x500, b"r--p");
+    let unreadable = coverage_map(0x1600, 0x1800, 0x600, b"--xp");
+    let clock = || Some(0);
+    let run = |ranges: &[(u64, u64)], group: &[&MapEntry]| {
+        let mut budget = CaptureWorkBudget::default();
+        let mut skipped = Vec::new();
+        let coverage = rx_range_coverage(ranges, group, &mut budget, &mut skipped, "m", clock)
+            .expect("an unbounded walk completes");
+        assert!(skipped.is_empty(), "{skipped:?}");
+        coverage
+    };
+    // Fully inside one mapping: complete, one piece at the mapped address.
+    assert_eq!(
+        run(&[(0x500, 0x600)], &[&low, &data, &high]),
+        RxCoverage {
+            pieces: vec![coverage_piece(0x1500, 0x1600, 0)],
+            complete: true,
+        }
+    );
+    // Hole in the middle [0x600, 0x800): both pieces read, incomplete.
+    assert_eq!(
+        run(&[(0x500, 0xa00)], &[&low, &data, &high]),
+        RxCoverage {
+            pieces: vec![
+                coverage_piece(0x1500, 0x1600, 0),
+                coverage_piece(0x1800, 0x1a00, 0x800),
+            ],
+            complete: false,
+        }
+    );
+    // Hole at the start and at the end.
+    assert!(!run(&[(0x500, 0xa00)], &[&high]).complete, "hole at start");
+    assert!(!run(&[(0x500, 0xa00)], &[&low]).complete, "hole at end");
+    // A contiguous split, in either order: complete.
+    assert!(run(&[(0x500, 0xa00)], &[&low, &split, &high]).complete);
+    assert!(run(&[(0x500, 0xa00)], &[&high, &split, &low]).complete);
+    // Only a non-executable or an unreadable mapping over the hole:
+    // never coverage.
+    assert!(!run(&[(0x500, 0xa00)], &[&low, &data, &high]).complete);
+    assert!(!run(&[(0x500, 0xa00)], &[&low, &unreadable, &high]).complete);
+    // Every range must be covered: one covered, one not.
+    let two = run(&[(0x500, 0x600), (0x700, 0x780)], &[&low, &high]);
+    assert!(!two.complete, "the second range is unmapped");
+    assert_eq!(two.pieces, vec![coverage_piece(0x1500, 0x1600, 0)]);
+    // Empty and inverted ranges prove nothing.
+    assert!(!run(&[(0x500, 0x500)], &[&low]).complete, "empty range");
+    assert!(!run(&[(0x600, 0x500)], &[&low]).complete, "inverted range");
+}
+
+/// The coverage walk charges one work unit per range×mapping visit,
+/// refuses on a stopped or exhausted budget with one stop row, and
+/// polls the deadline at the first visit and every 64 visits after.
+#[test]
+fn rx_range_coverage_charges_every_visit_and_polls_the_deadline() {
+    let mappings: Vec<MapEntry> = (0..100u64)
+        .map(|index| {
+            coverage_map(
+                0x10000 + index * 0x1000,
+                0x11000 + index * 0x1000,
+                index * 0x1000,
+                b"r--p",
+            )
+        })
+        .collect();
+    let group: Vec<&MapEntry> = mappings.iter().collect();
+    let ranges = [(0x0, 0x10), (0x20, 0x30)];
+    // Unbounded: exactly ranges × mappings units.
+    let mut budget = CaptureWorkBudget::default();
+    let before = budget.work_units_count();
+    let mut skipped = Vec::new();
+    let coverage = rx_range_coverage(&ranges, &group, &mut budget, &mut skipped, "m", || Some(0))
+        .expect("an unbounded walk completes");
+    assert!(!coverage.complete, "data mappings never cover RX ranges");
+    assert_eq!(
+        budget.work_units_count() - before,
+        200,
+        "one unit per visit"
+    );
+    // A ceiling below the walk refuses with the ceiling row.
+    let mut budget = CaptureWorkBudget::with_work_ceiling(150);
+    let mut skipped = Vec::new();
+    assert_eq!(
+        rx_range_coverage(&ranges, &group, &mut budget, &mut skipped, "m", || Some(0)),
+        None
+    );
+    assert_eq!(
+        budget.work_units_count(),
+        150,
+        "the walk stops at the ceiling"
+    );
+    assert_eq!(skipped.len(), 1, "one stop row: {skipped:?}");
+    assert_eq!(skipped[0].reason, WORK_CEILING_REASON);
+    // An already-stopped scan refuses at the first visit, charging nothing.
+    let mut budget = CaptureWorkBudget::with_work_ceiling(1);
+    assert!(!budget.charge(2), "the scan stops");
+    let charged = budget.work_units_count();
+    let mut skipped = Vec::new();
+    assert_eq!(
+        rx_range_coverage(&ranges, &group, &mut budget, &mut skipped, "m", || Some(0)),
+        None
+    );
+    assert_eq!(
+        budget.work_units_count(),
+        charged,
+        "nothing more is charged"
+    );
+    // Deadline: the clock reads under the deadline at the first poll
+    // and past it at the second, which must come at visit 64.
+    let mut budget = CaptureWorkBudget::default();
+    budget.set_deadline(Some(1_000));
+    let before = budget.work_units_count();
+    let mut reads = 0u32;
+    let clock = || {
+        reads += 1;
+        Some(if reads == 1 { 0 } else { 2_000 })
+    };
+    let mut skipped = Vec::new();
+    assert_eq!(
+        rx_range_coverage(&ranges, &group, &mut budget, &mut skipped, "m", clock),
+        None
+    );
+    assert_eq!(
+        budget.work_units_count() - before,
+        RX_COVERAGE_POLL_VISITS,
+        "the second poll comes after 64 charged visits"
+    );
+    assert_eq!(skipped.len(), 1, "one deadline row: {skipped:?}");
+    assert_eq!(skipped[0].reason, SCAN_DEADLINE_REASON);
+    // A deadline already past refuses at the first visit.
+    let mut budget = CaptureWorkBudget::default();
+    budget.set_deadline(Some(1_000));
+    let before = budget.work_units_count();
+    let mut skipped = Vec::new();
+    assert_eq!(
+        rx_range_coverage(&ranges, &group, &mut budget, &mut skipped, "m", || Some(
+            2_000
+        )),
+        None
+    );
+    assert_eq!(budget.work_units_count(), before, "no visit is charged");
+}
+
+/// The RX sweep starts on the absolute word lattice.
+#[test]
+fn rx_lattice_pad_aligns_to_the_absolute_word() {
+    assert_eq!(rx_lattice_pad(0x1500, 8), 0);
+    assert_eq!(rx_lattice_pad(0x1504, 8), 4);
+    assert_eq!(rx_lattice_pad(0x1501, 8), 7);
+    assert_eq!(rx_lattice_pad(0x1507, 8), 1);
+    assert_eq!(rx_lattice_pad(0x1504, 4), 0);
+    assert_eq!(rx_lattice_pad(0x1502, 4), 2);
+    assert_eq!(rx_lattice_pad(0x1503, 4), 1);
+}
+
+/// A row the RX examination files after the RX table decoded
+/// withholds it: the gap files. One fixture (an RX triple naming an
+/// RX table), every per-object I/O allowance that refuses a read
+/// after the table decoded (the RX triple's name read files its row
+/// from the interface phase). A work or deadline stop is not swept
+/// here: it latches, and the scan then publishes no outcome at all.
+/// Healthy twin: unbounded, the interface links and no gap files.
+#[test]
+fn rx_interface_phase_stop_or_row_keeps_the_gap() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    write_rx_table(&fixture, 0x1600);
+    write_interface_triple(&fixture, 0x1500, 0x1600);
+    let path = fixture.path.display().to_string();
+    // A ceiling can stop the scan before the provider is reached:
+    // nothing to judge there (`None`).
+    let mut scan = |mut budget: CaptureWorkBudget| {
+        let outcome = fixture.run(&mut budget).ok()?;
+        let module = outcome
+            .modules()
+            .iter()
+            .find(|module| module.path == path)
+            .cloned()?;
+        Some((
+            module,
+            outcome.skipped().to_vec(),
+            budget.work_units_count(),
+        ))
+    };
+    let (module, skipped, _) =
+        scan(CaptureWorkBudget::default()).expect("the unbounded scan reaches the provider");
+    assert!(
+        module.tables.iter().any(|table| table.address == 0x1600),
+        "{skipped:?}"
+    );
+    assert_eq!(module.interfaces.len(), 1, "{skipped:?}");
+    assert!(!has_rx_gap(&module, &skipped), "{skipped:?}");
+    let mut io_rows = 0;
+    for per_object_bytes in (0x3000u64..0x6000).step_by(8) {
+        let Some((module, skipped, _)) = scan(CaptureWorkBudget::new(ScanLimits {
+            per_object_bytes,
+            total_bytes: u64::MAX,
+        })) else {
+            continue;
+        };
+        let decoded = module.tables.iter().any(|table| table.address == 0x1600);
+        let refused = skipped.iter().any(|skip| skip.reason == IO_CEILING_REASON);
+        if !(decoded && refused) {
+            continue;
+        }
+        io_rows += 1;
+        assert!(
+            has_rx_gap(&module, &skipped),
+            "{per_object_bytes:#x}: a refused read after the RX table decoded keeps the gap: {skipped:?}"
+        );
+    }
+    assert!(
+        io_rows > 0,
+        "some allowance refuses after the RX table decoded"
+    );
 }

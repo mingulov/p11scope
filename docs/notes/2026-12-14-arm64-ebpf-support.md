@@ -303,13 +303,16 @@ Not green, honestly:
   count 447→512 against a stable cap 432 with no fixture builders in
   the test, a pre-existing product race in shared pin-accounting
   logic. It is tracked as its own open item below, not as a flapper.)
-- Full lib suite at the fix8 tip (`a39df7729`, same ARM host and
-  x86-64 um790): x86_64 is 14,685 passed / 0 failed / 375 ignored
-  (15,060); ARM is 14,634 passed / 47 failed / 373 ignored
-  (15,054; six tests are `cfg(target_arch = "x86_64")`). 46 of the
-  47 ARM failures fail identically in the fix7 evidence (host
-  environment, ia32/`-m32`, x86-ELF-layout-pinned expectations, and
-  timing cells); the 47th,
+- Full lib suite shards at `a39df7729` (fix8 tip `737a3140f` adds
+  fmt-whitespace/pin re-anchoring only, so the counts stand; same
+  ARM host and x86-64 um790): x86_64 is 14,685 passed / 0 failed /
+  375 ignored (15,060); ARM is 14,634 passed / 47 failed / 373
+  ignored (15,054; six tests are `cfg(target_arch = "x86_64")`).
+  46 of the 47 ARM failures are the same tests failing in the fix7
+  evidence (host environment, ia32/`-m32`, x86-ELF-layout-pinned
+  expectations, and timing cells; the custody race's held count
+  moved 447→512 between rounds, the rest match by message); the
+  47th,
   `inventory_io_stop_in_the_check_keeps_decoded_modules`, is a
   pre-scan fixture-text flake (passes isolated). The fix8 round
   itself closed 114 ARM regressions from the fail-closed RX gap:

@@ -498,9 +498,9 @@ pub(super) fn unproven_seed_shared_endpoint_with_two_mapped_sharers_discloses_mo
     assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
     assert_eq!(rows[0].module, None, "{:?}", rows[0]);
     assert!(
-        rows[0]
-            .reason
-            .contains("excluded with no single module resolved (1 exclusion, 2 candidate recorders)"),
+        rows[0].reason.contains(
+            "excluded with no single module resolved (1 exclusion, 2 candidate recorders)"
+        ),
         "module-less reason names the candidate count: {}",
         rows[0].reason
     );
@@ -656,7 +656,9 @@ fn unproven_seed_aggregate_without_a_committed_mapping_names_no_module() {
     assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
     assert_eq!(rows[0].module, None, "{:?}", rows[0]);
     assert!(
-        rows[0].reason.contains("(1 exclusion, 1 candidate recorder)"),
+        rows[0]
+            .reason
+            .contains("(1 exclusion, 1 candidate recorder)"),
         "names the candidate: {}",
         rows[0].reason
     );
@@ -693,7 +695,9 @@ fn unproven_seed_two_exclusions_without_a_committed_mapping_count_and_name_no_mo
     assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
     assert_eq!(rows[0].module, None, "{:?}", rows[0]);
     assert!(
-        rows[0].reason.contains("(2 exclusions, 1 candidate recorder)"),
+        rows[0]
+            .reason
+            .contains("(2 exclusions, 1 candidate recorder)"),
         "exact count with the candidate: {}",
         rows[0].reason
     );

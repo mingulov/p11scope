@@ -266,7 +266,10 @@ pub(super) fn unproven_seed_excluded_reason(exclusions: u64) -> String {
 /// while only the winner is not. Never claims a module: the
 /// aggregate template's "this module's count" would be a lie on a
 /// module-less row.
-pub(super) fn unproven_seed_excluded_ambiguous_reason(exclusions: u64, candidates: usize) -> String {
+pub(super) fn unproven_seed_excluded_ambiguous_reason(
+    exclusions: u64,
+    candidates: usize,
+) -> String {
     let detail = if candidates == 0 {
         "no recorder resolved".to_string()
     } else if candidates == 1 {
@@ -339,7 +342,9 @@ mod tests {
     fn unproven_seed_ambiguous_reason_names_candidates_never_a_module() {
         let shared = unproven_seed_excluded_ambiguous_reason(1, 2);
         assert!(
-            shared.contains("excluded with no single module resolved (1 exclusion, 2 candidate recorders)"),
+            shared.contains(
+                "excluded with no single module resolved (1 exclusion, 2 candidate recorders)"
+            ),
             "shared reason must name the candidate count, got: {shared}"
         );
         assert!(

@@ -3,7 +3,9 @@
 """Producer-to-validator skip-reason vocabulary (audit F-13, Package A).
 
 The observer's public skip reasons are string constants in
-src/render.rs (`capture_skipped_out`); the release oracle accepts only
+src/render.rs (`capture_skipped_out`) and
+src/render/verdict_matchers.rs (the verdict fold's finite reasons);
+the release oracle accepts only
 the reasons in scripts/check-capture-evidence.py
 (DISCOVERY_REASONS/ENTRY_REASONS). F-13: the producer emitted
 "physical identity is ambiguous; ..." while the validator rejected it,
@@ -112,6 +114,13 @@ PRODUCER_CONSTANTS = (
     "MEMBER_STOP_UNAVAILABLE_REASON",
 )
 
+# Tick-quantum and admission-window deferrals: the verdict fold's
+# finite public reasons, via `capture_skipped_out`'s tick arms.
+VERDICT_PRODUCER_CONSTANTS = (
+    "TICK_QUANTUM_DEFERRED",
+    "ADMISSION_WINDOW_PENDING",
+)
+
 # Owned-handoff gap reasons live in src/run.rs beside the seals that
 # file them (HANDOFF_GAP_* are subjects, not reasons, and stay out).
 HANDOFF_PRODUCER_CONSTANTS = (
@@ -168,7 +177,7 @@ def producer_reasons():
 
     Entry granularity (function subjects and the one gated null) renders
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
-    twenty-two discovery reasons; the run-tree scope renders one of its three
+    twenty-four discovery reasons; the run-tree scope renders one of its three
     reasons under its own subject, the learned-file scope renders one
     of its eighteen reasons under its own subject, the metrics
     short-lived scope renders its one reason under its own subject,
@@ -180,6 +189,12 @@ def producer_reasons():
     this test.
     """
     const = {name: producer_constant(name) for name in PRODUCER_CONSTANTS}
+    verdict_const = {
+        name: producer_constant_from(
+            ROOT / "src" / "render" / "verdict_matchers.rs", name
+        )
+        for name in VERDICT_PRODUCER_CONSTANTS
+    }
     body = splitsources.read("src/render.rs")
     assert '"null pointer"' in body, "producer lost its null-slot literal"
     entry = {"null pointer", const["ENTRY_UNAVAILABLE"]}
@@ -207,6 +222,8 @@ def producer_reasons():
         const["DISCOVERY_WORK_CEILING_DEFERRED"],
         const["EXIT_RESCAN_PUBLIC_REASON"],
         const["EXIT_RESCAN_UNPROVEN_PUBLIC_REASON"],
+        verdict_const["TICK_QUANTUM_DEFERRED"],
+        verdict_const["ADMISSION_WINDOW_PENDING"],
     }
     run_tree = {
         const["RUN_TREE_SURVIVORS"],
@@ -248,7 +265,7 @@ def producer_reasons():
     handoff = set(handoff_const.values())
     assert (
         len(entry) == 2
-        and len(discovery) == 22
+        and len(discovery) == 24
         and len(run_tree) == 3
         and len(learned) == 18
         and len(metrics) == 1
@@ -256,7 +273,7 @@ def producer_reasons():
         and len(pause) == 2
         and len(member_stop) == 1
         and len(handoff) == 12
-    ), (const, handoff_const)
+    ), (const, verdict_const, handoff_const)
     return (
         entry, discovery, run_tree, learned, metrics,
         coverage, pause, member_stop, handoff,

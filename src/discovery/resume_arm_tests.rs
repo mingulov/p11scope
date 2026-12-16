@@ -710,9 +710,11 @@ fn stride_skips_pressure_service_transaction_and_keeps_intents() {
     let (_child, view) = retained_sleeper_view(&mut engine, 49);
     engine.record_resume_arm(view);
     engine.pressure_service_active = true;
+    // No shield covers this view: only the transaction gate may stop
+    // the stride (a block-all shield would mask a removed gate).
     engine.pressure_protection = PressureProtection {
         pids: BTreeSet::new(),
-        block_all: true,
+        block_all: false,
     };
     let arms = engine.loader_arms();
     let mut session = ScriptedSession::default();

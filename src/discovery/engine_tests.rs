@@ -13309,6 +13309,220 @@ fn sibling_silent_abort_defers_loader_arm_without_recording() {
     );
 }
 
+/// A pins-wait deferral traces its site: the arm the handle budget
+/// deferred records `Deferred` with the pins-wait site, so the
+/// throughput loss it represents is measured per cause, not inferred
+/// from bound-context deltas.
+#[test]
+fn deferred_pin_wait_arm_traces_the_pins_wait_site() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = Scope::System;
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let pin_wait_skip = || Skipped {
+        subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
+        reason: format!(
+            "opening object within retained target root: {}",
+            crate::discovery::identity::PIN_BUDGET_STOP_DETAIL
+        ),
+    };
+    let floor = engine.arm_outcomes().len();
+    engine.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    child.close();
+    let trace = &engine.arm_outcomes()[floor..];
+    assert_eq!(
+        trace.len(),
+        1,
+        "the deferred attempt records exactly one outcome: {trace:?}"
+    );
+    assert_eq!(trace[0].view, view, "the outcome names the armed view");
+    assert_eq!(
+        trace[0].kind,
+        ArmOutcomeKind::Deferred {
+            site: ArmDeferralSite::PinsWait
+        },
+        "a pins-wait deferral traces the pins-wait site: {trace:?}"
+    );
+}
+
+/// An apply-denied deferral traces its site: the arm a sibling's
+/// silent proven-exit abort denied records `Deferred` with the
+/// apply-denied site, distinct from the pins-wait shape above.
+#[test]
+fn deferred_apply_denied_arm_traces_the_apply_denied_site() {
+    let (mut sibling, mut engine, _modules) = engine_with_one_accepted_provider();
+    let mut victim = SettledChild::spawn();
+    let victim_pid = victim.id();
+    let victim_id = ProcessViewId(4);
+    engine
+        .views
+        .push(ProcessView::open(victim_id, victim_pid).unwrap());
+    engine.next_view_id = 5;
+    engine.scope = Scope::Pid(victim_pid);
+    sibling.inner_mut().kill().unwrap();
+    let sibling_pid = sibling.pid();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !process::process_is_zombie(sibling_pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        process::process_is_zombie(sibling_pid),
+        "the killed sibling is unreaped"
+    );
+    assert!(
+        engine.views[1].still_the_same(),
+        "the victim stays a live generation"
+    );
+    let floor = engine.arm_outcomes().len();
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut additions_allowed = true;
+    engine
+        .arm_loader_or_partial(1, &mut session, &mut additions_allowed, &mut pending)
+        .expect("a sibling-denied arm of a live view defers, it does not fail");
+    victim.kill().unwrap();
+    victim.wait().unwrap();
+    sibling.inner_mut().wait().unwrap();
+    let trace = &engine.arm_outcomes()[floor..];
+    assert_eq!(
+        trace.len(),
+        1,
+        "the denied attempt records exactly one outcome: {trace:?}"
+    );
+    assert_eq!(trace[0].view, victim_id, "the outcome names the victim");
+    assert_eq!(
+        trace[0].kind,
+        ArmOutcomeKind::Deferred {
+            site: ArmDeferralSite::ApplyDenied
+        },
+        "an apply-denied deferral traces the apply-denied site: {trace:?}"
+    );
+}
+
+/// The outcome funnel preserves the deferral site both when the
+/// generation holds and when it is lost: neither shape may drop the
+/// site or swap the two causes.
+#[test]
+fn loader_arm_outcome_carries_the_deferral_site() {
+    for site in [ArmDeferralSite::PinsWait, ArmDeferralSite::ApplyDenied] {
+        for (generation_valid, changed) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
+            let outcome = loader_arm_outcome(
+                generation_valid,
+                Err(LoaderArmFailure::Deferred { changed, site }),
+            );
+            if generation_valid {
+                assert!(
+                    matches!(
+                        outcome,
+                        LoaderArmOutcome::Deferred {
+                            changed: kept,
+                            site: kept_site
+                        } if kept == changed && kept_site == site
+                    ),
+                    "a held generation keeps the {site:?} deferral with its change bit: {outcome:?}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        outcome,
+                        LoaderArmOutcome::GenerationLost {
+                            changed: kept,
+                            failure: Some(LoaderArmFailure::Deferred {
+                                changed: failed,
+                                site: kept_site
+                            })
+                        } if kept == changed && failed == changed && kept_site == site
+                    ),
+                    "a lost generation keeps the {site:?} deferral failure with its change bit: {outcome:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Each deferral site files its own finite attribution pair under
+/// the arm path's subject: the ledger count carries the cause, and
+/// no count, pid or path rides in the text.
+#[test]
+fn deferred_arm_attribution_names_each_site() {
+    let pins = deferred_arm_attribution(ArmDeferralSite::PinsWait);
+    let denied = deferred_arm_attribution(ArmDeferralSite::ApplyDenied);
+    assert_eq!(pins.subject, "live loader arming");
+    assert_eq!(
+        pins.reason,
+        "the loader arm deferred while its pins waited for the handle budget"
+    );
+    assert_eq!(denied.subject, "live loader arming");
+    assert_eq!(
+        denied.reason,
+        "the loader arm deferred on a silently denied apply"
+    );
+    assert_ne!(
+        pins.reason, denied.reason,
+        "the two sites count separately on the ledger"
+    );
+}
+
+/// Both deferral sites count on the attribution ledger: a real
+/// pins-wait arm and an apply-denied outcome each file their pair
+/// with the funnel's site and a rendered count. Content asserts
+/// only: the ledger is process-global and sibling tests file beside
+/// this one.
+#[cfg(feature = "skip-attribution")]
+#[test]
+fn deferred_arms_count_on_the_attribution_ledger() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = Scope::System;
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.inject_loader_pin_skip_for_test = Some(Skipped {
+        subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
+        reason: format!(
+            "opening object within retained target root: {}",
+            crate::discovery::identity::PIN_BUDGET_STOP_DETAIL
+        ),
+    });
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    child.close();
+    // The apply-denied note fires at the same funnel the silent-abort
+    // twin above proves attempts reach; file it directly here.
+    let _ = loader_arm_outcome(
+        true,
+        Err(LoaderArmFailure::Deferred {
+            changed: false,
+            site: ArmDeferralSite::ApplyDenied,
+        }),
+    );
+    let lines = crate::discovery::attribution::lines(&[]);
+    let pins = deferred_arm_attribution(ArmDeferralSite::PinsWait);
+    let denied = deferred_arm_attribution(ArmDeferralSite::ApplyDenied);
+    for pair in [&pins, &denied] {
+        assert!(
+            lines.iter().any(|line| line.contains(pair.reason.as_str())
+                && line.contains("loader_arm.rs:")
+                && line.contains(" x")),
+            "the ledger counts {:?} with its site: {lines:#?}",
+            pair.reason
+        );
+    }
+}
+
 /// fix5 hardening twin: a later successful bind replaces a stale
 /// `(view, Unbound)` entry instead of leaving it sticky. The aggregate
 /// counts contexts, not attempts: once the view owns a live loader
@@ -103153,7 +103367,13 @@ fn handle_table_loader_arming_defers_for_refresh_on_budget_wait() {
         &mut PendingViewRetirements::new(),
     );
     assert!(
-        matches!(direct, Err(LoaderArmFailure::Deferred { changed: false })),
+        matches!(
+            direct,
+            Err(LoaderArmFailure::Deferred {
+                changed: false,
+                site: ArmDeferralSite::PinsWait
+            })
+        ),
         "a full table defers arming: {direct:?}"
     );
     assert_eq!(

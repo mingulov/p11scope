@@ -594,6 +594,21 @@ pub(super) fn classify_owned_prearm_attach(
     }
 }
 
+/// Which arm-deferral cause denied the binding: the two agree on the
+/// retry (re-arm next tick, no record) but count separately on the
+/// attribution ledger, so the throughput loss each represents is
+/// measured per cause instead of inferred from bound-context deltas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmDeferralSite {
+    /// The loader pins waited for the handle budget: the view re-arms
+    /// next tick instead of binding partial.
+    PinsWait,
+    /// The loader apply was refused by the silent proven-exit abort
+    /// (usually a stale dead sibling in the shared candidate) or
+    /// additions already closed, while the view stayed valid.
+    ApplyDenied,
+}
+
 #[derive(Debug)]
 pub(super) enum LoaderArmFailure {
     Ordinary(anyhow::Error),
@@ -603,14 +618,13 @@ pub(super) enum LoaderArmFailure {
     /// no mark, no loader-registry record — retried next tick like any
     /// unarmed view.
     NotArmable,
-    /// Binding was never attempted: the loader apply was refused by the
-    /// silent proven-exit abort (usually a stale dead sibling in the
-    /// shared candidate) or additions already closed, while the view
-    /// stayed valid. Silent re-arm next tick, no record — the apply
-    /// committed nothing and disclosed nothing, so no context exists to
-    /// classify. Carries the apply's `changed` resync signal.
+    /// Binding was never attempted. Silent re-arm next tick, no record —
+    /// the apply committed nothing and disclosed nothing, so no context
+    /// exists to classify. Carries the apply's `changed` resync signal
+    /// and the deferral site, which the attribution ledger counts.
     Deferred {
         changed: bool,
+        site: ArmDeferralSite,
     },
 }
 
@@ -654,6 +668,7 @@ pub(super) fn begin_owned_prearm_retirement_with<T>(
     }
 }
 
+#[derive(Debug)]
 pub(super) enum LoaderArmOutcome {
     Changed(bool),
     OrdinaryFailure(anyhow::Error),
@@ -665,17 +680,42 @@ pub(super) enum LoaderArmOutcome {
     NotArmable,
     Deferred {
         changed: bool,
+        site: ArmDeferralSite,
     },
+}
+
+/// The attribution pair for one deferral site: the arm path's subject
+/// with the site's finite reason. Noted, never filed, so the pair
+/// counts on the attribution ledger (which lists it as not published)
+/// without reaching the capture document.
+pub(super) fn deferred_arm_attribution(site: ArmDeferralSite) -> Skipped {
+    let reason = match site {
+        ArmDeferralSite::PinsWait => {
+            "the loader arm deferred while its pins waited for the handle budget"
+        }
+        ArmDeferralSite::ApplyDenied => "the loader arm deferred on a silently denied apply",
+    };
+    Skipped {
+        subject: "live loader arming".into(),
+        reason: reason.into(),
+    }
 }
 
 pub(super) fn loader_arm_outcome(
     generation_valid: bool,
     result: std::result::Result<bool, LoaderArmFailure>,
 ) -> LoaderArmOutcome {
+    // Every deferral counts once at this single funnel, however the
+    // generation resolves below: a lost generation keeps the deferral
+    // failure, and the binding it never attempted is still throughput
+    // lost to this cause.
+    if let Err(LoaderArmFailure::Deferred { site, .. }) = &result {
+        attribution::note(&deferred_arm_attribution(*site));
+    }
     if !generation_valid {
         let changed = match &result {
             Ok(changed) => *changed,
-            Err(LoaderArmFailure::Deferred { changed }) => *changed,
+            Err(LoaderArmFailure::Deferred { changed, .. }) => *changed,
             Err(_) => false,
         };
         return LoaderArmOutcome::GenerationLost {
@@ -688,7 +728,9 @@ pub(super) fn loader_arm_outcome(
         Err(LoaderArmFailure::Ordinary(error)) => LoaderArmOutcome::OrdinaryFailure(error),
         Err(LoaderArmFailure::Invariant(error)) => LoaderArmOutcome::Invariant(error),
         Err(LoaderArmFailure::NotArmable) => LoaderArmOutcome::NotArmable,
-        Err(LoaderArmFailure::Deferred { changed }) => LoaderArmOutcome::Deferred { changed },
+        Err(LoaderArmFailure::Deferred { changed, site }) => {
+            LoaderArmOutcome::Deferred { changed, site }
+        }
     }
 }
 
@@ -2328,7 +2370,10 @@ impl Engine {
         // gap: the view re-arms next tick instead of binding partial.
         if pins_waited_for_handles_budget(&loader_skips) {
             self.file_handles_wait_gap();
-            return Err(LoaderArmFailure::Deferred { changed: false });
+            return Err(LoaderArmFailure::Deferred {
+                changed: false,
+                site: ArmDeferralSite::PinsWait,
+            });
         }
         // The loader pin of a group in its final exit fails on its gone
         // namespace or mappings: the group is ending, not refused. Only
@@ -2453,7 +2498,10 @@ impl Engine {
                 .get(position)
                 .is_some_and(|view| view.id() == view_id && view.still_the_same());
             if silent_deny && still_valid {
-                return Err(LoaderArmFailure::Deferred { changed });
+                return Err(LoaderArmFailure::Deferred {
+                    changed,
+                    site: ArmDeferralSite::ApplyDenied,
+                });
             }
             return Ok(changed);
         }
@@ -3118,14 +3166,14 @@ impl Engine {
         }
         match outcome {
             LoaderArmOutcome::NotArmable => Ok(false),
-            LoaderArmOutcome::Deferred { changed } => {
+            LoaderArmOutcome::Deferred { changed, .. } => {
                 // The arm was denied before any binding was attempted,
                 // so — like an H-1 frame deferral — the next frame
                 // rescans and arms it, with no record. No frame note:
                 // this is per-view scheduling, not frame exhaustion,
                 // and the tick's U-07 sweep notes none either.
                 // (`generation_valid` held, so `position` still names
-                // this view.)
+                // this view. The funnel already counted the site.)
                 self.stamp_deferred_rearm(view_id);
                 Ok(changed)
             }

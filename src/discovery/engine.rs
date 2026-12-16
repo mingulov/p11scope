@@ -430,7 +430,7 @@ pub(crate) struct ViewLogEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArmOutcomeKind {
     Changed,
-    Deferred,
+    Deferred { site: ArmDeferralSite },
     NotArmable,
     OrdinaryFailure,
     GenerationLost,

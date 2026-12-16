@@ -3374,7 +3374,18 @@ fn arm_outcome_failed_classifies_arm_kinds() {
     };
     for (kind, failed) in [
         (Changed, false),
-        (Deferred, false),
+        (
+            Deferred {
+                site: ArmDeferralSite::PinsWait,
+            },
+            false,
+        ),
+        (
+            Deferred {
+                site: ArmDeferralSite::ApplyDenied,
+            },
+            false,
+        ),
         (NotArmable, false),
         (OrdinaryFailure, true),
         (GenerationLost, true),
@@ -5641,12 +5652,23 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
     // (failing kinds).
     for (kind, verdict) in [
         (Changed, Err("an arm attempt targeted the deferred head")),
-        (Deferred, Err("an arm attempt targeted the deferred head")),
+        (
+            Deferred {
+                site: ArmDeferralSite::PinsWait,
+            },
+            Err("an arm attempt targeted the deferred head"),
+        ),
+        (
+            Deferred {
+                site: ArmDeferralSite::ApplyDenied,
+            },
+            Err("an arm attempt targeted the deferred head"),
+        ),
         (NotArmable, Err("an arm attempt targeted the deferred head")),
         (OrdinaryFailure, Err("a loader rearm attempt failed")),
         (GenerationLost, Err("a loader rearm attempt failed")),
         (Invariant, Err("a loader rearm attempt failed")),
-    ] as [(ArmOutcomeKind, Result<SuffixTickVerdict, &'static str>); 6]
+    ] as [(ArmOutcomeKind, Result<SuffixTickVerdict, &'static str>); 7]
     {
         let start = suffix_tick_snapshot(&engine, Some(head_pid));
         engine.record_arm_outcome(view_head, Some(head_pid), kind);
@@ -5666,7 +5688,13 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
     assert_eq!(census.failed_attempts, 1);
 
     // Slicing is exact: a pre-snapshot head record stays out.
-    engine.record_arm_outcome(view_head, Some(head_pid), Deferred);
+    engine.record_arm_outcome(
+        view_head,
+        Some(head_pid),
+        Deferred {
+            site: ArmDeferralSite::PinsWait,
+        },
+    );
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
     assert_eq!(census.head_arm_attempts, 0);
@@ -5764,7 +5792,13 @@ fn head_service_state_pins_all_four_fields() {
     // An attributed arm record reads as an attempt, sliced by floor.
     engine.record_arm_outcome(view_head, Some(head_pid), NotArmable);
     let floor = engine.arm_outcomes().len();
-    engine.record_arm_outcome(view_head, Some(head_pid), Deferred);
+    engine.record_arm_outcome(
+        view_head,
+        Some(head_pid),
+        Deferred {
+            site: ArmDeferralSite::PinsWait,
+        },
+    );
     assert_eq!(head_service_state(&engine, head_pid, 0).arm_attempts, 2);
     assert_eq!(head_service_state(&engine, head_pid, floor).arm_attempts, 1);
 

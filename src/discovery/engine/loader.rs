@@ -1111,7 +1111,7 @@ impl Engine {
     pub(super) fn arm_outcome_kind(outcome: &LoaderArmOutcome) -> ArmOutcomeKind {
         match outcome {
             LoaderArmOutcome::Changed(_) => ArmOutcomeKind::Changed,
-            LoaderArmOutcome::Deferred { .. } => ArmOutcomeKind::Deferred,
+            LoaderArmOutcome::Deferred { site, .. } => ArmOutcomeKind::Deferred { site: *site },
             LoaderArmOutcome::NotArmable => ArmOutcomeKind::NotArmable,
             LoaderArmOutcome::OrdinaryFailure(_) => ArmOutcomeKind::OrdinaryFailure,
             LoaderArmOutcome::GenerationLost { .. } => ArmOutcomeKind::GenerationLost,

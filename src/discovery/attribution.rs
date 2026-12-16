@@ -129,6 +129,8 @@ mod imp {
     }
 }
 
+#[cfg(test)]
+pub use imp::lines;
 pub use imp::{note, note_all};
 
 /// Stderr only, once per capture, right where the public `skipped` array is

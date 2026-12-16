@@ -155,6 +155,9 @@ set -- --proof "$OUT/guest-stage-local.proof" --work /tmp/guest-stage --softhsm 
     --bin-opt "dash=/usr/bin/dash"
 set -- "$@" --bin "observer=$OBSERVER"
 bash "$STAGER" "$@" || { echo "guest-stage-local failed"; exit 2; }
+# The test resolves its observer from P11SCOPE_E2E_OBSERVER first, else a
+# compile-time path: pin it to the exact staged and proved observer.
+export P11SCOPE_E2E_OBSERVER="$OBSERVER"
 TMPDIR="$T" "$RUNNER" "$TESTBIN" "$OUT/cells" > "$OUT/run.log" 2>&1
 rc=$?
 echo "cells-done runtree_exit=$rc"
@@ -209,9 +212,10 @@ fi
 PROOF="$OUT/guest-stage-local.proof"
 if ! python3 -I - "$PROOF" "$TESTBIN" "$OBSERVER" <<'PY'
 import re, sys
+import hashlib
 path, testbin, observer = sys.argv[1:4]
 REQUIRED = ("testbin", "observer", "sh", "sleep", "touch", "softhsm2-util",
-            "softhsm", "ld.so.cache")
+            "softhsm", "ld.so.cache", "lib")
 LABELS = r"[A-Za-z0-9._-]+(?:,[A-Za-z0-9._-]+)*"
 OK = re.compile(r"ok\t(" + LABELS + r")\t(/[^\t\n]+)\t([0-9a-f]{64})\ttmpfs")
 SKIP = re.compile(r"skipped\t[A-Za-z0-9._-]+\t/[^\t\n]+")
@@ -239,7 +243,9 @@ paths = [r[1] for r in rows]
 if len(paths) != len(set(paths)):
     sys.exit("duplicate staged path")
 by_label = {}
-for labels, p, _sum in rows:
+sums = {}
+for labels, p, digest in rows:
+    sums[p] = digest
     for label in labels.split(","):
         by_label.setdefault(label, []).append(p)
 for need in REQUIRED:
@@ -249,6 +255,14 @@ if by_label["testbin"] != [testbin]:
     sys.exit("testbin row is not %s" % testbin)
 if by_label["observer"] != [observer]:
     sys.exit("observer row is not %s" % observer)
+# The host-side inputs are the same bytes the guest reads: the proof's
+# digest must equal the digest recomputed here, so a well-formed proof
+# of other bytes (stale or substituted) is refused.
+for what, host in (("testbin", testbin), ("observer", observer)):
+    with open(host, "rb") as handle:
+        want = hashlib.sha256(handle.read()).hexdigest()
+    if sums[host] != want:
+        sys.exit("%s digest in the proof is not the host file's" % what)
 PY
 then
     echo "run-tree-vng.sh: guest inputs were not staged on tmpfs on $KERNEL (see $PROOF)" >&2

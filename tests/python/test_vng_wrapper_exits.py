@@ -13,7 +13,9 @@ OUTDIR under /home.
 Run: python3 -I tests/python/test_vng_wrapper_exits.py -v
 """
 
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -141,7 +143,7 @@ class VngWrapperExitTests(unittest.TestCase):
         binary.chmod(0o700)
         self.binary = binary
         observer = self.home_scratch / "observer"
-        observer.write_text("#!/bin/sh\nexit 0\n")
+        observer.write_text("#!/bin/sh\n# observer\nexit 0\n")
         observer.chmod(0o700)
         self.observer = observer
         # The run-tree wrapper stages the booted kernel's config from a
@@ -312,7 +314,16 @@ class VngWrapperExitTests(unittest.TestCase):
                      '--bin "sh=$(command -v sh)"',
                      '--bin "softhsm2-util=$(command -v softhsm2-util)"'):
             self.assertIn(flag, body)
+        # The cells resolve their observer from P11SCOPE_E2E_OBSERVER first:
+        # inner.sh must pin it to the exact observer baked, staged and proved.
+        baked = re.search(r"^OBSERVER=('[^']*')$", body, re.M)
+        self.assertIsNotNone(baked, body)
+        self.assertEqual(baked.group(1), "'%s'" % self.observer.resolve())
+        exports = re.findall(r"^export P11SCOPE_E2E_OBSERVER=(.*)$", body, re.M)
+        self.assertEqual(exports, ['"$OBSERVER"'])
         stage = body.index('bash "$STAGER"')
+        self.assertGreater(body.index("export P11SCOPE_E2E_OBSERVER"), stage)
+        self.assertLess(body.index("export P11SCOPE_E2E_OBSERVER"), body.index('"$RUNNER"'))
         self.assertIn("|| {", body[stage:stage + 120])
         self.assertLess(stage, body.index('"$RUNNER"'))
 
@@ -335,7 +346,11 @@ class VngWrapperExitTests(unittest.TestCase):
             if label in drop:
                 continue
             ftype = (fstype or {}).get(label, "tmpfs")
-            rows.append("ok\t%s\t%s\t%s\t%s" % (label, path, self.SHA, ftype))
+            digest = self.SHA
+            if label in ("testbin", "observer") and Path(path).is_file() \
+                    and path.startswith(str(self.home_scratch.resolve())):
+                digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            rows.append("ok\t%s\t%s\t%s\t%s" % (label, path, digest, ftype))
         rows.extend(extra)
         n = sum(1 for r in rows if r.startswith("ok\t"))
         lines = list(rows)
@@ -389,16 +404,24 @@ class VngWrapperExitTests(unittest.TestCase):
                                              extra=("skipped\ttestbin\t" + real,)),
             "testbin wrong path": self.proof(paths={"testbin": "/usr/bin/other"}),
             "observer wrong path": self.proof(paths={"observer": "/usr/bin/other"}),
+            "testbin digest is other bytes": self.proof(replace=lambda t: t.replace(
+                hashlib.sha256(self.binary.read_bytes()).hexdigest(), "b" * 64, 1)),
+            "observer digest is other bytes": self.proof(replace=lambda t: t.replace(
+                hashlib.sha256(self.observer.read_bytes()).hexdigest(), "c" * 64, 1)),
             "testbin twice": self.proof(extra=("ok\ttestbin\t/usr/bin/second\t%s\ttmpfs" % sha,)),
         }
         for label in ("testbin", "observer", "sh", "sleep", "touch",
-                      "softhsm2-util", "softhsm", "ld.so.cache"):
+                      "softhsm2-util", "softhsm", "ld.so.cache", "lib"):
             shapes["missing " + label] = self.proof(drop=(label,))
         for name, proof in shapes.items():
             with self.subTest(shape=name):
                 result = self.run_runtree_gate(proof)
                 self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
                 self.assertIn("were not staged on tmpfs", result.stderr)
+
+    def test_the_two_host_inputs_have_different_bytes(self):
+        # The digest twins above need distinguishable inputs.
+        self.assertNotEqual(self.binary.read_bytes(), self.observer.read_bytes())
 
     def test_runtree_default_observer_is_the_deps_sibling(self):
         deps = self.home_scratch / "target" / "debug" / "deps"

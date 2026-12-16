@@ -393,10 +393,10 @@ pub(crate) const PREARM_OBJECT_UNAVAILABLE: &str = "prearm object unavailable";
 pub(crate) const DISCOVERY_TRANSPORT_UNAVAILABLE: &str = "discovery transport unavailable";
 /// Port of the private `DEEP_SCAN_SELECTION_CAPPED` in `render.rs`.
 pub(crate) const DEEP_SCAN_SELECTION_CAPPED: &str = "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers";
-/// Port of the private `TICK_QUANTUM_DEFERRED` in `render.rs`.
+/// Port of the private `TICK_QUANTUM_DEFERRED` in `render/verdict_matchers.rs`.
 pub(crate) const TICK_QUANTUM_DEFERRED: &str =
     "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick";
-/// Port of the private `ADMISSION_WINDOW_PENDING` in `render.rs`.
+/// Port of the private `ADMISSION_WINDOW_PENDING` in `render/verdict_matchers.rs`.
 pub(crate) const ADMISSION_WINDOW_PENDING: &str =
     "tick admission window exhausted; pending new processes were deferred to the next tick";
 
@@ -501,8 +501,8 @@ fn is_scan_cap_selection(reason: &str) -> bool {
 
 /// The engine's newcomer-isolation sentence with its count values
 /// still in place. Port of the private `is_newcomer_isolation_deferral`
-/// in `render.rs`: exact fixed wording plus ASCII-digit counts, whole
-/// string consumed.
+/// in `render/verdict_matchers.rs`: exact fixed wording plus
+/// ASCII-digit counts, whole string consumed.
 fn is_newcomer_isolation_deferral(reason: &str) -> bool {
     let Some((_, rest)) = split_leading_digits(reason) else {
         return false;

@@ -265,9 +265,9 @@ fn table_gap_unretained_view_never_proves() {
 }
 
 /// The first sight of a newly admitted generation still owes: the
-/// admission adopts the record (same allocation pushed), but the
-/// proof re-bases on retained evidence instead of proving from
-/// sights that described no generation.
+/// admission adopts the record (same allocation pushed), while the
+/// settle clock keeps the pre-admission complete sights (the
+/// admission object is the same view object in production).
 #[test]
 fn table_gap_first_retained_sight_after_admit_owes() {
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);

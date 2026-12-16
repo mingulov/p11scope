@@ -326,9 +326,9 @@ pub(super) fn is_view_capacity_exhaustion(reason: &str) -> bool {
 /// name is always the generic discovery subject, so no subject text
 /// leaks. The reason template carries only digit counts plus fixed
 /// wording; the counts normalize out to the finite sentence. The
-/// admission-window entry likewise folds one count-bearing shape
-/// (newcomer isolation), but keeps its exact subject: only the live
-/// tick files these sentences.
+/// admission-window entry matches only the exact admission-cap
+/// sentence and keeps its exact subject: only the live tick files
+/// these sentences (newcomer isolation folds to the quantum arm).
 pub(super) fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static str> {
     if subject == "process view" && is_view_capacity_exhaustion(reason) {
         return Some(PROCESS_VIEW_CAPACITY_EXHAUSTED);

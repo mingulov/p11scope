@@ -329,12 +329,19 @@ impl Engine {
                     self.resume_arms.queue.remove(&view);
                     self.resume_arms.cursor = Some(view);
                     attempts += 1;
-                    let armed = match self.arm_loader_or_partial(
+                    let arm_result = self.arm_loader_or_partial(
                         position,
                         session,
                         additions_allowed,
                         pending_views,
-                    ) {
+                    );
+                    #[cfg(test)]
+                    let arm_result = if std::mem::take(&mut self.fail_stride_arm_for_test) {
+                        Err(anyhow::anyhow!("injected stride arm failure"))
+                    } else {
+                        arm_result
+                    };
+                    let armed = match arm_result {
                         Ok(armed) => armed,
                         // The intent is already popped: re-drive the arm
                         // through a refresh before the error aborts the

@@ -904,6 +904,18 @@ impl ProcessView {
         self.pin.has_pidfd()
     }
 
+    /// Tests only: re-pin this view to a claimed start time with no
+    /// pidfd, staging a generation change (pid reuse) on a live pid.
+    #[cfg(test)]
+    pub(crate) fn restage_start_time_for_test(&mut self, start_time: u64) {
+        self.pin = Arc::new(PidPin {
+            pid: self.pin.pid,
+            pidfd: None,
+            start_time: Some(start_time),
+            shared_charge: None,
+        });
+    }
+
     /// Original leader metadata only, for native-owner custody before an
     /// Inventory scan window exists. This never starts a cold task census or
     /// allocates a default discovery allowance. Cold discovery requires the

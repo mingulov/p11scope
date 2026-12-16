@@ -1646,6 +1646,12 @@ pub struct Engine {
     /// takes the re-record/re-request path. Consumed on read.
     #[cfg(test)]
     pub(crate) lose_frame_after_arm_for_test: bool,
+    /// Forces the resume stride's next arm attempt to fail once at the
+    /// call boundary: the attempt runs, then the error handoff
+    /// deterministically re-drives the popped intent as a refresh and
+    /// propagates. Consumed on read.
+    #[cfg(test)]
+    pub(crate) fail_stride_arm_for_test: bool,
     /// Graphs created by the barrier (test count, G12/G20/G22/G23).
     #[cfg(test)]
     collected_graphs_created: u32,

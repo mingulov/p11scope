@@ -860,3 +860,73 @@ fn changed_image_at_a_full_queue_keeps_the_intent() {
         "refused re-request keeps the intent"
     );
 }
+
+/// Devin 1, pid reuse: the generation leg's isolated killer. Same live
+/// pid, same executable file, wrong incarnation — the arm must never
+/// attach to the new incarnation. The staged pin reads Changed while
+/// the pid stays alive, so only the generation leg can fire.
+#[test]
+fn resume_after_pid_reuse_drops_and_rerequests() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (child, view) = retained_sleeper_view(&mut engine, 55);
+    let pid = child.pid();
+    engine.record_resume_arm(view);
+    let live = crate::process::process_start_time(pid).expect("live pid start");
+    let position = engine
+        .views
+        .iter()
+        .position(|candidate| candidate.id() == view)
+        .unwrap();
+    engine.views[position].restage_start_time_for_test(live.wrapping_add(1));
+    assert!(
+        !engine.views[position].still_the_same(),
+        "staged reuse reads Changed on a live pid"
+    );
+    let arms = engine.loader_arms();
+    serve_up_to(&mut engine, GRAPH_STRIDE);
+    assert_eq!(engine.loader_arms(), arms, "no arm on a reused pid");
+    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "fresh arm re-requested"
+    );
+}
+
+/// Spark F3 wiring: an arm error re-drives the popped intent as a
+/// refresh and still propagates — the late phase retains and retries,
+/// so the stride must not lose its own. The hook injects the error at
+/// the call boundary after the attempt runs; the handoff is the real
+/// code.
+#[test]
+fn stride_arm_error_rerequests_and_propagates() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_child, view) = retained_sleeper_view(&mut engine, 56);
+    let pid = _child.pid();
+    engine.record_resume_arm(view);
+    engine.fail_stride_arm_for_test = true;
+    let arms = engine.loader_arms();
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    let mut incomplete = BTreeSet::new();
+    let result = engine.serve_resume_arm_up_to(
+        &mut session,
+        &mut additions,
+        &mut pending,
+        &mut closure,
+        &mut incomplete,
+        GRAPH_STRIDE,
+    );
+    assert!(result.is_err(), "the error still aborts the pass");
+    assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "popped intent re-driven as a refresh"
+    );
+    assert!(
+        engine.resume_arms.queue.is_empty(),
+        "the refresh owns the retry now, not a duplicate intent"
+    );
+    assert!(!engine.fail_stride_arm_for_test, "injection hook consumed");
+}

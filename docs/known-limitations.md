@@ -4222,9 +4222,10 @@ AArch64 is an experimental native source-build preview, outside the
 release artifacts and the x86-64 support contract: capture builds and
 runs from source on aarch64 Linux hosts, the entry-object static proof
 stays x86-only, and three preview limitations apply — described
-file-backed data inside an executable segment is reported as a
-not-scanned coverage gap rather than searched (the default aarch64
-link merges `.rodata` into the executable LOAD), while a table
+file-backed data inside an executable segment (the default aarch64
+link merges `.rodata` into the executable LOAD) is read and searched
+at its mapped addresses, and only bytes that cannot be examined
+there are reported as a not-scanned coverage gap, while a table
 placed inside an executable section or in linker padding is trusted
 as code and is not scanned (accepted structural trust, controller
 ruling 12-16; see the RX section of `docs/usage.md`), change

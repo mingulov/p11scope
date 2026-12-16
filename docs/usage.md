@@ -303,8 +303,10 @@ print a `Module gaps` section with the first five and an "and K more" line,
 and `inventory` prints the admission reason under each refused module.
 File-backed data inside an executable segment is read at its
 mapped addresses with the same bounded reader as other data mappings
-and decoded the same way: only bytes that cannot be read keep the RX
-coverage gap. When the observer cannot prove a module's executable
+and decoded the same way: only bytes that cannot be examined keep the
+RX coverage gap (a described byte no readable executable mapping
+covers, a short or stopped read, or an unreadable executable claim
+beside the readable ones). When the observer cannot prove a module's executable
 bytes are code-only and cannot examine the described data there
 (unreadable bytes, or structure that proves nothing either way), the
 internal skip row names the module and the RX coverage gap with

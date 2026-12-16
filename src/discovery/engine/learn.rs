@@ -2193,14 +2193,8 @@ pub(super) fn loader_name_for_proving_view(
     }
 }
 
-pub(super) fn skipped_out(s: &Skipped) -> render::SkippedOut {
-    render::SkippedOut {
-        name: s.subject.clone(),
-        reason: s.reason.clone(),
-    }
-}
-
 mod small_helpers;
 #[cfg(test)]
 mod test_support;
 pub(super) use self::small_helpers::exact_owned_string;
+pub(super) use self::small_helpers::skipped_out;

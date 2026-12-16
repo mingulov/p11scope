@@ -465,11 +465,9 @@ impl Engine {
         }
     }
 
-    /// Whether this complete gap scan proves the decode empty: the
+    /// Whether this complete gap sight proves the decode empty: the
     /// same retained generation showed complete across the settle
-    /// bound with an unchanged module set. Fail-closed: incomplete,
-    /// unretained, first, in-window, changed-generation and
-    /// unevidenced sights never prove.
+    /// bound with an unchanged module set; fail-closed otherwise.
     fn table_gap_decode_proven(
         &self,
         view: ProcessViewId,
@@ -515,9 +513,8 @@ impl Engine {
     /// the view rescans on a later pass instead of keeping its
     /// getters-only plan forever. It retries under the same bound but
     /// its own counter (`owned_table_gap_scans`): gap retries never
-    /// spend the incomplete budget, so a racing newcomer's incomplete
-    /// scan still owes its prompt retry after any number of gap ticks,
-    /// and the reverse. The bound itself never rises for either. A
+    /// spend the incomplete budget or the reverse. The bound itself
+    /// never rises for either. A
     /// complete repeat of the same retained generation across the
     /// settle bound with an unchanged module set proves the decode
     /// ([`table_gap_decode_proven`]) and owes none; a generation or
@@ -879,15 +876,18 @@ pub(crate) const OWNED_INCOMPLETE_SCAN_RETRIES: u32 = 3;
 /// budget: the retry bound above never rises for it.
 pub(super) const TABLE_GAP_PROOF_SETTLE_TICKS: u64 = 2;
 
-/// Module-set fingerprint: length plus a positional fold of file,
-/// load and decode shape. A change tripwire, not an identity; a
-/// flap only re-opens the proof, never proves.
+/// Module-set fingerprint: length plus a positional fold of the
+/// maps key's (major, minor, ino) triple with load and decode
+/// shape. A change tripwire, not an identity; a flap only
+/// re-opens the proof, never proves.
 pub(super) fn table_gap_maps_fingerprint(modules: &[ScannedModule]) -> u64 {
     let mut fp = modules.len() as u64;
     for module in modules {
         for byte in module.path.bytes() {
             fp = fp.wrapping_mul(31).wrapping_add(u64::from(byte));
         }
+        fp = fp.wrapping_mul(31).wrapping_add(module.key.device.major);
+        fp = fp.wrapping_mul(31).wrapping_add(module.key.device.minor);
         fp = fp.wrapping_mul(31).wrapping_add(module.key.inode);
         fp = fp
             .wrapping_mul(31)

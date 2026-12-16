@@ -456,3 +456,26 @@ fn table_gap_fingerprint_trips_on_module_set_moves() {
         "a reorder trips"
     );
 }
+
+/// The fingerprint trips on a device move: the same path and inode
+/// on another device is another file (a second mount of one lower
+/// file compares unequal: `file_proofs_keys` probed `(66, 11)` vs
+/// `(68, 11)`), so the proof must not transfer across it.
+#[test]
+fn table_gap_fingerprint_trips_on_device_move() {
+    let mut first_mount = gap_module("/lib/provider.so", 11);
+    first_mount.key.device = Device {
+        major: 66,
+        minor: 11,
+    };
+    let mut second_mount = gap_module("/lib/provider.so", 11);
+    second_mount.key.device = Device {
+        major: 68,
+        minor: 11,
+    };
+    assert_ne!(
+        table_gap_maps_fingerprint(std::slice::from_ref(&first_mount)),
+        table_gap_maps_fingerprint(std::slice::from_ref(&second_mount)),
+        "the same inode on another device trips"
+    );
+}

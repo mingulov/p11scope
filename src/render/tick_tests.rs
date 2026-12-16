@@ -1,0 +1,111 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Skip-projection tests: finite reasons under their own subjects.
+
+use super::*;
+
+/// Run-tree gaps project under their own subject with their finite
+/// reason intact; anything else under the subject fails closed to the
+/// generic discovery skip instead of breaking the closed vocabulary.
+#[cfg(test)]
+#[test]
+fn run_tree_gaps_project_under_their_own_subject_with_finite_reasons() {
+    for reason in [
+        RUN_TREE_SURVIVORS,
+        RUN_TREE_DEGRADED,
+        RUN_TREE_MEMBERSHIP_UNKNOWN,
+    ] {
+        let projected = capture_skipped_out(&Skipped {
+            subject: "run process tree".into(),
+            reason: reason.into(),
+        });
+        assert_eq!(projected.name, "run process tree");
+        assert_eq!(projected.reason, reason);
+        let json = serde_json::to_string(&projected).unwrap();
+        assert!(!json.contains("discovery unavailable"), "{json}");
+    }
+    for reason in [
+        "1 process-tree member was still present",
+        "the run cgroup could not be created (permission denied)",
+        "anything else under this subject",
+    ] {
+        let projected = capture_skipped_out(&Skipped {
+            subject: "run process tree".into(),
+            reason: reason.into(),
+        });
+        assert_eq!(projected.name, "discovery subject", "{reason}");
+        assert_eq!(projected.reason, DISCOVERY_UNAVAILABLE, "{reason}");
+        let json = serde_json::to_string(&projected).unwrap();
+        assert!(!json.contains("permission denied"), "{json}");
+    }
+}
+
+/// Tick-quantum and admission-window deferrals project to their
+/// finite public reasons; near misses (wrong subject, reworded or
+/// count-bearing-but-unshaped text) fail closed to the generic
+/// discovery skip instead of breaking the closed vocabulary.
+#[test]
+fn tick_deferrals_project_to_their_finite_reasons() {
+    for (reason, public) in [
+        (
+            "tick deep-scan quantum exhausted; refreshed views deferred to the next tick",
+            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+        ),
+        (
+            "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick",
+            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+        ),
+        (
+            "new processes pending beyond the tick admission limit; deferred to the next tick",
+            "tick admission window exhausted; pending new processes were deferred to the next tick",
+        ),
+        (
+            "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
+            "tick admission window exhausted; pending new processes were deferred to the next tick",
+        ),
+        (
+            "1 new process pending; tick admitted 0 for deep scanning (tick limit 64)",
+            "tick admission window exhausted; pending new processes were deferred to the next tick",
+        ),
+    ] {
+        let projected = capture_skipped_out(&Skipped {
+            subject: "live discovery tick".into(),
+            reason: reason.into(),
+        });
+        assert_eq!(projected.name, "discovery subject", "{reason}");
+        assert_eq!(projected.reason, public, "{reason}");
+    }
+    for (subject, reason) in [
+        (
+            "live discovery work budget",
+            "tick deep-scan quantum exhausted; refreshed views deferred to the next tick",
+        ),
+        (
+            "live discovery tick",
+            "tick deep-scan quantum exhausted; refreshed views deferred",
+        ),
+        (
+            "live discovery tick",
+            "tick deep-scan quantum exhausted; refreshed views deferred to the next tick ",
+        ),
+        (
+            "live discovery tick",
+            "new processes pending beyond the tick admission limit",
+        ),
+        (
+            "live discovery tick",
+            "3 new processes pending; tick admitted 2 for deep scanning (tick limit many)",
+        ),
+        ("live discovery tick", "anything else under this subject"),
+    ] {
+        let projected = capture_skipped_out(&Skipped {
+            subject: subject.into(),
+            reason: reason.into(),
+        });
+        assert_eq!(projected.name, "discovery subject", "{subject} :: {reason}");
+        assert_eq!(
+            projected.reason, DISCOVERY_UNAVAILABLE,
+            "{subject} :: {reason}"
+        );
+    }
+}

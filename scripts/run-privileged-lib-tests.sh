@@ -956,6 +956,7 @@ inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_p
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_accelerated_pilot_lp64
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_gate_cadence_probe_lp64
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_default_cadence_control_lp64
+inventory::privileged_tests::operator_diagnostics_wrap::wrap_fixture_tolerates_equal_call_timestamps
 )
 
 # Owned-child-tmpdir membership: cells whose privilege-dropped `run`
@@ -1049,6 +1050,10 @@ inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_p
 # (declared-cadence split; same fixture/seam as the short controls).
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_gate_cadence_probe_lp64
 inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_default_cadence_control_lp64
+# Wrap equal-stamp injection leg: every emitted call carries after ==
+# before (P11SCOPE_EQUAL_STAMPS), and the workload still exits clean.
+# Same prebuilt32-object fixture/seam as the wrap pair (~30 s cell).
+inventory::privileged_tests::operator_diagnostics_wrap::wrap_fixture_tolerates_equal_call_timestamps
 # life-1 (OD34 cell 3.6, image half): 262,145 genuine process births spend
 # the 262,144 image tickets; births past the budget are counted identity
 # refusals. Expected ~2-6 min, live 8 children, bounded 10 min, quiet host.

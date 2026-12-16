@@ -260,6 +260,7 @@ WRAP_FIXTURE_EXPECTED = [
     "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_accelerated_pilot_lp64",
     "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_gate_cadence_probe_lp64",
     "inventory::privileged_tests::operator_diagnostics_wrap::privileged_native_lane_pid_diagnostics_three_round_default_cadence_control_lp64",
+    "inventory::privileged_tests::operator_diagnostics_wrap::wrap_fixture_tolerates_equal_call_timestamps",
 ]
 
 INTEGRATION_SOURCES = {
@@ -2116,7 +2117,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        self.assertIn("verify: curation matches the binary (374 tests)",
+        self.assertIn("verify: curation matches the binary (375 tests)",
                       result.stdout)
 
     def test_real_tree_skip_entries_carry_until(self):
@@ -2440,13 +2441,13 @@ class IgnoredTestsTests(unittest.TestCase):
         for pin in (
             "DEFAULT_TESTS=298",
             "ALTERNATIVE_TESTS=2",
-            "LONG_TESTS=18",
+            "LONG_TESTS=19",
             "BTRFS_TESTS=18",
             "OVERLAY_TESTS=14",
             "EXPECTED_FAILURE_TESTS=3",
             "SKIP_TESTS=36",
             "COUNTER_FIXTURE_TESTS=27",
-            "WRAP_FIXTURE_TESTS=7",
+            "WRAP_FIXTURE_TESTS=8",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",
             "WIDE_ONLY_TESTS=21",
             "WIDE_DETAILED_2112_TESTS=0",
@@ -2873,10 +2874,10 @@ class Full512CurationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
         # DEFAULT 298 minus the 17 wide members, plus the one load-gate
-        # alternative a real binary carries; LONG 18 minus the 4 wide
+        # alternative a real binary carries; LONG 19 minus the 4 wide
         # members.
         self.assertIn("default (282)", result.stdout)
-        self.assertIn("long (14, --include-long only)", result.stdout)
+        self.assertIn("long (15, --include-long only)", result.stdout)
         for name in WIDE_ONLY_EXPECTED:
             self.assertNotIn(name, result.stdout)
         self.assertIn("verify: full-512 curation matches the binary",

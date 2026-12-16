@@ -332,18 +332,27 @@ impl CallerRegistry {
     }
 
     /// Files the counted disclosure for one weak-evidence single-call
-    /// exclusion: aggregated under the pair's first admitted module
-    /// when the bind resolved modules; an immediate module-less row
-    /// when it resolved none (bind-harness callers only — never
-    /// silent either way). Crate-visible: the bind site lives in
-    /// the coordinator, not the registry.
-    pub(crate) fn file_unproven_seed_excluded(&mut self, _caller: CallerId, modules: &[ModuleKey]) {
-        match modules.first() {
-            Some(key) => {
+    /// exclusion, attributed exactly where the count goes: a single
+    /// recorder is unambiguous; several candidates resolve through
+    /// the same placement rule the count takes (unique edged sharer
+    /// wins); anything else discloses module-less rather than
+    /// guessing. Never silent either way. Crate-visible: the bind
+    /// site lives in the coordinator, not the registry.
+    pub(crate) fn file_unproven_seed_excluded(&mut self, caller: CallerId, modules: &[ModuleKey]) {
+        match modules {
+            [key] => {
                 let module = self.module_id_for(key);
                 self.push_unproven_seed_excluded(key, module);
             }
-            None => self.record_unproven_seed_excluded_immediate(),
+            [] => self.record_unproven_seed_excluded_immediate(),
+            _ => match self.place_bound_row(caller, modules) {
+                RowPlacement::Edge { key, id } => {
+                    self.push_unproven_seed_excluded(&key, Some(id));
+                }
+                RowPlacement::NoMapping { .. }
+                | RowPlacement::Unresolved
+                | RowPlacement::Shared => self.record_unproven_seed_excluded_immediate(),
+            },
         }
     }
 

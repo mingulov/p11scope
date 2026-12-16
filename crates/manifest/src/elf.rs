@@ -1149,7 +1149,7 @@ fn data_segment_type(kind: u32) -> bool {
 /// What the ELF structure proves about executable file bytes: the
 /// memory sweep reads non-executable mappings only, so only
 /// [`RxSegmentProof::CodeOnly`] lets a scan claim verified absence.
-/// `HoldsData` is positive evidence (an allocated data section or a
+/// `HoldsData` is positive evidence (a described non-code section or a
 /// data-naming program header inside executable file bytes);
 /// `Unproven` is the fail-closed arm (the structure was read but
 /// could not prove code-only: sectionless, unreadable table, or no
@@ -1207,6 +1207,25 @@ fn overlaps_executable(exec: &[(u64, u64)], start: u64, end: u64) -> bool {
     let next = exec.partition_point(|(_, exec_end)| *exec_end <= start);
     exec.get(next)
         .is_some_and(|(exec_start, _)| *exec_start < end)
+}
+
+/// Whether an unreadable claimed range touches executable bytes by
+/// file range or by virtual extent: corrupt metadata can place its
+/// claim either way (a file offset past EOF with an address inside
+/// an executable LOAD still names unevaluated RX bytes — the loader
+/// maps by program header, so the claim's address is the remaining
+/// signal once its file range is unreadable). Both range sets hold
+/// merged (sorted disjoint) ranges; either probe deciding is enough.
+fn rx_claim_overlaps(
+    exec_file: &[(u64, u64)],
+    exec_vaddr: &[(u64, u64)],
+    file_start: u64,
+    file_end: u64,
+    vaddr_start: u64,
+    vaddr_end: u64,
+) -> bool {
+    overlaps_executable(exec_file, file_start, file_end)
+        || overlaps_executable(exec_vaddr, vaddr_start, vaddr_end)
 }
 
 fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfFacts, String> {
@@ -1352,26 +1371,35 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
         object::File::Elf64(elf) => collect!(elf),
         _ => unreachable!("classified ELF"),
     };
-    // What executable file bytes prove: allocated non-code sections
-    // (`.rodata` on the default aarch64 link) or, when sections say
-    // nothing, data-naming program headers overlapping executable
-    // file bytes prove the sweep — which reads non-executable mappings
-    // only — leaves file-backed data unexamined. File ranges alone
-    // decide (the loader maps the whole LOAD range regardless of
-    // section addresses). `CodeOnly` needs evaluated executable
-    // bytes: an allocated section with a valid range overlapping an
-    // executable range. Sections evaluated only outside executable
-    // ranges prove nothing about the bytes the sweep never examines,
-    // and an allocated section (or data-naming program header) whose
-    // claimed interval overlaps executable bytes but cannot be read
-    // (overflowed or out-of-extent range) poisons the verdict —
-    // unevaluated executable bytes fail closed to `Unproven`, even
-    // beside a valid `.text`. Empty ranges claim no bytes and
-    // non-allocated sections are not mapped, so neither poisons. A
-    // file with no executable ranges is vacuously code-only; a file
-    // whose executable bytes were never evaluated (sectionless,
-    // unreadable table, no executable-overlapping file bytes at all)
-    // fails closed to `Unproven`. The existing parser handles ELF32/64.
+    // What executable file bytes prove: described non-code bytes
+    // overlapping an executable LOAD — an allocated or deallocated
+    // non-executable section (`.rodata` on the default aarch64 link,
+    // hidden or not) or, when sections say nothing, a data-naming
+    // program header — prove the sweep, which reads non-executable
+    // mappings only, leaves file-backed data unexamined. Section
+    // file ranges are definitional (every valid range describes
+    // bytes), so allocation never excuses described RX bytes; only
+    // allocated-and-executable sections count as code cover, and
+    // `CodeOnly` additionally needs that positive evidence (no
+    // vacuous claims over undescribed RX bytes). Readable file
+    // ranges decide first (the loader maps the whole LOAD range);
+    // an unreadable claim (overflowed or out-of-extent range)
+    // poisons when it touches executable bytes by file range or by
+    // virtual extent, whatever its type or flags, even beside a
+    // valid `.text`. Empty ranges claim no bytes and cannot overlap
+    // (the probe rejects them), so they neither evaluate, hold, nor
+    // poison. Valid non-data program headers never poison: unlike
+    // section ranges, their ranges are incidental to the type (a
+    // null header's range is meaningless). Bytes no header or
+    // section describes (inter-section alignment padding — 16 bytes
+    // in libc, 67 in SoftHSM, 7 in /bin/true, measured) are trusted
+    // as linker fill: a hand-placed table there, or data inside an
+    // executable section, is invisible to structural metadata (see
+    // the site table). A file with no executable ranges is
+    // vacuously code-only; a file whose executable bytes were never
+    // evaluated (sectionless, unreadable table, no
+    // executable-overlapping file bytes at all) fails closed to
+    // `Unproven`. The existing parser handles ELF32/64.
     macro_rules! rx_segment_proof {
         ($elf:expr) => {{
             let elf = $elf;
@@ -1379,34 +1407,64 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             let sections = elf.elf_section_table();
             let programs = elf.elf_program_headers();
             work_units = work_units.saturating_add((sections.len() + programs.len()) as u64);
+            // Executable virtual extents, beside the validated file
+            // ranges: the fallback signal placing an unreadable
+            // claim. LOAD arithmetic was validated upstream, so an
+            // overflow here fails closed instead of refusing.
+            let mut exec_vaddr = Vec::new();
+            let mut vaddr_overflow = false;
+            for program in programs {
+                if program.p_type(endian) != elf::PT_LOAD
+                    || program.p_flags(endian) & elf::PF_X == 0
+                {
+                    continue;
+                }
+                let vaddr: u64 = program.p_vaddr(endian).into();
+                let memsz: u64 = program.p_memsz(endian).into();
+                match vaddr.checked_add(memsz) {
+                    Some(end) => exec_vaddr.push((vaddr, end)),
+                    None => vaddr_overflow = true,
+                }
+            }
+            merge_raw_metadata_ranges(&mut exec_vaddr, &mut work_units);
             let mut holds = false;
             let mut evaluated_rx = executable_ranges.is_empty();
-            let mut rx_poisoned = false;
+            let mut rx_poisoned = vaddr_overflow && !executable_ranges.is_empty();
             for section in sections.iter() {
                 work_units = work_units.saturating_add(1);
                 let flags: u64 = section.sh_flags(endian).into();
-                if flags & u64::from(elf::SHF_ALLOC) == 0 {
-                    continue;
-                }
                 let Some((start, len)) = section.file_range(endian) else {
                     continue;
                 };
+                // Virtual extent of the claim, for unreadable file
+                // ranges; an overflowing extent claims upward from
+                // its address, like an overflowing file range.
+                let vaddr: u64 = section.sh_addr(endian).into();
+                let vaddr_end = vaddr
+                    .checked_add(section.sh_size(endian).into())
+                    .unwrap_or(u64::MAX);
                 let Some(end) = start.checked_add(len) else {
-                    // An overflowed range claims bytes from `start`
-                    // upward that cannot be read; if any executable
-                    // byte sits at or past `start` the proof fails.
-                    if overlaps_executable(&executable_ranges, start, u64::MAX) {
+                    if rx_claim_overlaps(
+                        &executable_ranges,
+                        &exec_vaddr,
+                        start,
+                        u64::MAX,
+                        vaddr,
+                        vaddr_end,
+                    ) {
                         rx_poisoned = true;
                     }
                     continue;
                 };
                 if end > data.len() as u64 {
-                    // Out-of-extent claims are unevaluated bytes; an
-                    // executable overlap poisons even beside valid
-                    // code. Empty ranges claim nothing and cannot
-                    // overlap (the probe rejects them), so they
-                    // neither evaluate nor poison.
-                    if overlaps_executable(&executable_ranges, start, end) {
+                    if rx_claim_overlaps(
+                        &executable_ranges,
+                        &exec_vaddr,
+                        start,
+                        end,
+                        vaddr,
+                        vaddr_end,
+                    ) {
                         rx_poisoned = true;
                     }
                     continue;
@@ -1415,8 +1473,11 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                     continue;
                 }
                 if overlaps_executable(&executable_ranges, start, end) {
-                    evaluated_rx = true;
-                    if flags & u64::from(elf::SHF_EXECINSTR) == 0 {
+                    let alloc_exec = flags & u64::from(elf::SHF_ALLOC | elf::SHF_EXECINSTR)
+                        == u64::from(elf::SHF_ALLOC | elf::SHF_EXECINSTR);
+                    if alloc_exec {
+                        evaluated_rx = true;
+                    } else {
                         holds = true;
                         break;
                     }
@@ -1425,20 +1486,37 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             if !holds {
                 for program in programs {
                     work_units = work_units.saturating_add(1);
-                    if !data_segment_type(program.p_type(endian)) {
-                        continue;
-                    }
                     let (start, size) = program.file_range(endian);
+                    let vaddr: u64 = program.p_vaddr(endian).into();
+                    let memsz: u64 = program.p_memsz(endian).into();
+                    let vaddr_end = vaddr.checked_add(memsz).unwrap_or(u64::MAX);
                     let Some(end) = start.checked_add(size) else {
-                        if overlaps_executable(&executable_ranges, start, u64::MAX) {
+                        if rx_claim_overlaps(
+                            &executable_ranges,
+                            &exec_vaddr,
+                            start,
+                            u64::MAX,
+                            vaddr,
+                            vaddr_end,
+                        ) {
                             rx_poisoned = true;
                         }
                         continue;
                     };
                     if end > data.len() as u64 {
-                        if overlaps_executable(&executable_ranges, start, end) {
+                        if rx_claim_overlaps(
+                            &executable_ranges,
+                            &exec_vaddr,
+                            start,
+                            end,
+                            vaddr,
+                            vaddr_end,
+                        ) {
                             rx_poisoned = true;
                         }
+                        continue;
+                    }
+                    if !data_segment_type(program.p_type(endian)) {
                         continue;
                     }
                     if start < end && overlaps_executable(&executable_ranges, start, end) {

@@ -327,7 +327,9 @@ pub(super) fn merge_scanned_module(
         finished_before && (incoming_finished || incoming_pure_live) && !appended_static;
     existing.tables_decode_stopped = stopped_before || incoming_stopped;
     // RX evidence combines fail-closed: data seen on either side
-    // counts, and either side unproven withholds code-only.
+    // counts, and either evaluated side unproven withholds
+    // code-only; a never-read (`Unevaluated`) side is neutral
+    // (identity), so a shell never clears or poisons the verdict.
     existing.rx_segment_proof = existing.rx_segment_proof.combine(incoming.rx_segment_proof);
     for mut interface in incoming.interfaces.drain(..) {
         // A dropped table has no merged index: the interface keeps its

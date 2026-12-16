@@ -2958,17 +2958,44 @@ fn patch_program(bytes: &mut [u8], index: usize, offset: u64, filesz: u64) {
     bytes[base + 32..base + 40].copy_from_slice(&filesz.to_le_bytes());
 }
 
+/// Overwrite one ELF64 program header's type in `bytes`.
+fn patch_program_type(bytes: &mut [u8], index: usize, kind: u32) {
+    let phoff = le_u64(bytes, 0x20) as usize;
+    let phentsize = usize::from(le_u16(bytes, 0x36));
+    let base = phoff + index * phentsize;
+    bytes[base..base + 4].copy_from_slice(&kind.to_le_bytes());
+}
+
+/// Overwrite one ELF64 program header's virtual address in `bytes`.
+fn patch_program_vaddr(bytes: &mut [u8], index: usize, vaddr: u64) {
+    let phoff = le_u64(bytes, 0x20) as usize;
+    let phentsize = usize::from(le_u16(bytes, 0x36));
+    let base = phoff + index * phentsize;
+    bytes[base + 16..base + 24].copy_from_slice(&vaddr.to_le_bytes());
+}
+
+/// Overwrite one ELF64 section header's virtual address in `bytes`.
+fn patch_section_addr(bytes: &mut [u8], index: usize, addr: u64) {
+    let shoff = le_u64(bytes, 0x28) as usize;
+    let shentsize = usize::from(le_u16(bytes, 0x3a));
+    let base = shoff + index * shentsize;
+    bytes[base + 16..base + 24].copy_from_slice(&addr.to_le_bytes());
+}
+
 #[test]
 fn executable_segment_unevaluated_rx_fails_closed() {
     use RxSegmentProof::{CodeOnly, Unproven};
     let d = tmp("elf-rx-never-evaluated");
     // Shape (a): allocated sections exist, but only outside the
-    // executable LOAD (the `.text` header below is deallocated, so
-    // `.rodata` in its read-only LOAD is the only evaluated
-    // section). Nothing about the RX bytes was evaluated: unproven,
-    // never code-only.
+    // executable LOAD (the `.text` header below is moved out to the
+    // read-only LOAD's bytes, so no evaluated section overlaps RX).
+    // Nothing about the RX bytes was evaluated: unproven, never
+    // code-only. (Deallocating `.text` in place no longer models
+    // this: described non-code bytes in RX are positive data now.)
     let mut outside_only = rx_shape_elf(false, true);
-    patch_section(&mut outside_only, 1, Some(0), None, None);
+    // 248 is the builder's rodata offset: inside the read-only LOAD,
+    // outside the executable one.
+    patch_section(&mut outside_only, 1, None, Some(248), None);
     assert_eq!(
         rx_shape_proof(&d, "outside-only.so", &outside_only),
         Unproven,
@@ -3046,4 +3073,96 @@ fn rx_segment_proof_fold_and_gap_truth_table() {
     assert!(HoldsData.needs_rx_gap());
     assert!(Unproven.needs_rx_gap());
     assert!(Unevaluated.needs_rx_gap());
+}
+
+/// Hidden data in RX: the ARM-merged `.rodata` with `SHF_ALLOC`
+/// cleared and the RX-resident NOTE header nulled (valid ranges, no
+/// data-typed header left — the loader still maps and runs the
+/// file). Described non-code bytes in RX are data, however flagged:
+/// positive evidence, never code-only.
+#[test]
+fn rx_hidden_nonalloc_data_in_rx_is_detected() {
+    use RxSegmentProof::HoldsData;
+    let d = tmp("elf-rx-hidden-data");
+    let mut hidden = rx_shape_elf(true, true);
+    patch_section(&mut hidden, 2, Some(0), None, None);
+    patch_program_type(&mut hidden, 1, elf::PT_NULL);
+    assert_eq!(
+        rx_shape_proof(&d, "hidden-rodata.so", &hidden),
+        HoldsData,
+        "deallocated but described data in RX must report unscanned data"
+    );
+}
+
+/// Corrupt section placed by address: valid `.text` in RX beside a
+/// section whose file range runs past EOF (no file overlap with RX)
+/// but whose virtual extent sits inside the executable LOAD. The
+/// loader maps by program header, so those RX bytes are unevaluated:
+/// unproven, even with unrelated valid sections.
+#[test]
+fn rx_vaddr_placed_corrupt_section_poisons() {
+    use RxSegmentProof::Unproven;
+    let d = tmp("elf-rx-vaddr-corrupt");
+    let mut vaddr_corrupt = rx_shape_elf(false, true);
+    let len = vaddr_corrupt.len() as u64;
+    patch_section(&mut vaddr_corrupt, 2, None, Some(len + 100), None);
+    patch_section_addr(&mut vaddr_corrupt, 2, 0);
+    assert_eq!(
+        rx_shape_proof(&d, "vaddr-corrupt.so", &vaddr_corrupt),
+        Unproven,
+        "a corrupt section addressed inside RX must poison beside valid .text"
+    );
+}
+
+/// A data-naming header whose file range overflows the address space
+/// claims unreadable RX bytes: unproven, never code-only. (The arm
+/// predates the test; the RED side is a mutant deleting the poison
+/// line — see the fix10 report.)
+#[test]
+fn rx_overflowed_data_header_range_poisons() {
+    use RxSegmentProof::Unproven;
+    let d = tmp("elf-rx-overflow-header");
+    let mut overflow = rx_shape_elf(false, true);
+    patch_program(&mut overflow, 2, 1, u64::MAX);
+    assert_eq!(
+        rx_shape_proof(&d, "overflow-note.so", &overflow),
+        Unproven,
+        "an overflowed RX-overlapping data header range must poison code-only"
+    );
+}
+
+/// Corrupt non-data headers touching RX: readability is checked
+/// before the data-type filter, so an unreadable claim overlapping
+/// RX poisons whatever the type says — by file range or by virtual
+/// extent. A valid non-data header never poisons.
+#[test]
+fn rx_corrupt_nondata_header_poisons() {
+    use RxSegmentProof::{CodeOnly, Unproven};
+    let d = tmp("elf-rx-nondata-header");
+    let mut file_corrupt = rx_shape_elf(false, true);
+    let len = file_corrupt.len() as u64;
+    patch_program_type(&mut file_corrupt, 2, elf::PT_NULL);
+    patch_program(&mut file_corrupt, 2, 0, len + 100);
+    assert_eq!(
+        rx_shape_proof(&d, "null-file-corrupt.so", &file_corrupt),
+        Unproven,
+        "a corrupt non-data header overlapping RX bytes must poison"
+    );
+    let mut vaddr_corrupt = rx_shape_elf(false, true);
+    let len = vaddr_corrupt.len() as u64;
+    patch_program_type(&mut vaddr_corrupt, 2, elf::PT_NULL);
+    patch_program(&mut vaddr_corrupt, 2, len + 100, 16);
+    patch_program_vaddr(&mut vaddr_corrupt, 2, 0);
+    assert_eq!(
+        rx_shape_proof(&d, "null-vaddr-corrupt.so", &vaddr_corrupt),
+        Unproven,
+        "a corrupt non-data header addressed inside RX must poison"
+    );
+    let mut valid = rx_shape_elf(false, true);
+    patch_program_type(&mut valid, 2, elf::PT_NULL);
+    assert_eq!(
+        rx_shape_proof(&d, "null-valid.so", &valid),
+        CodeOnly,
+        "a valid non-data header must not poison valid .text"
+    );
 }

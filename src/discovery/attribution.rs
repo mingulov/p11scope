@@ -155,10 +155,10 @@ mod imp {
     }
 }
 
-pub use imp::{note, note_all};
 pub(crate) use imp::{Ledger, global_ledger, note_to};
 #[cfg(test)]
 pub use imp::{lines, lines_of};
+pub use imp::{note, note_all};
 
 /// Stderr only, once per capture, right where the public `skipped` array is
 /// assembled. A no-op without the `skip-attribution` feature.

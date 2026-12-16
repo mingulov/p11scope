@@ -10,6 +10,13 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A setup call observed exactly once with weak timing evidence (the
+  possible setup seed) is now excluded from inventory counts instead
+  of counted: each exclusion discloses through a counted
+  `unproven setup seed excluded` gap naming the module (or the
+  candidate count when no single module resolved). An edged count
+  covers only proven calls; when the caller wins no edge the commit
+  fold still subsumes the call and the gap discloses the decision.
 - `p11scope inventory cbom` keeps a v3 profile's declared capture
   scope in the exported CBOM: the JSON `metadata.properties` carry
   `p11scope:scope`, and the concise, verbose and quiet heads name

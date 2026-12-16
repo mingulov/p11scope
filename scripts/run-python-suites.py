@@ -138,6 +138,7 @@ RUN = [
     ("test_gate0_identity.py", []),
     ("test_gate0_tool_failure.py", []),
     ("test_getter_manifest.py", []),
+    ("test_guest_stage_local.py", []),
     ("test_guard_sweep_corpus.py", []),
     ("test_h4a_prepost_userspace.py", ["--self-test"]),
     ("test_caller_reasons_overflow_oracle.py", []),

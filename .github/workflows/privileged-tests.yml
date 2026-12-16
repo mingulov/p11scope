@@ -2240,6 +2240,7 @@ jobs:
             ${{ github.workspace }}/run-tree-out/cells/summary.txt
             ${{ github.workspace }}/run-tree-out/cells/*.log
             ${{ github.workspace }}/run-tree-out/uname.txt
+            ${{ github.workspace }}/run-tree-out/guest-stage-local.proof
             ${{ github.workspace }}/run-tree-out/run.log
             ${{ github.workspace }}/run-tree-out/vng-console.log
           if-no-files-found: warn

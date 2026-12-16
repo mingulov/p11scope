@@ -248,6 +248,7 @@ class VngWrapperExitTests(unittest.TestCase):
             self.addCleanup(stub.unlink)
         env = dict(os.environ, FAKE_WRAPPER_MODE=mode,
                    RUN_TREE_VNG_CACHE=str(self.vng_cache),
+                   RUN_TREE_OBSERVER=str(self.binary),
                    VNG_BOOT_WATCH_TEST="1")
         if extra_env:
             env.update(extra_env)
@@ -274,6 +275,20 @@ class VngWrapperExitTests(unittest.TestCase):
         # The dropped child must traverse the guest workdir: the
         # root-owned mode-700 tmpfs would refuse it with EACCES.
         self.assertIn('chown "$SUDO_UID:$SUDO_GID" "$T"', body)
+
+    def test_runtree_inner_stages_guest_inputs_fail_closed(self):
+        # The guest copies its inputs onto tmpfs through the shared
+        # stager before the cells and aborts (exit 2, no cells-done)
+        # when staging fails, never running the cells on 9p.
+        result, out = self.run_runtree("vng-fail")
+        body = (out / "inner.sh").read_text(encoding="utf-8")
+        self.assertIn("guest-stage-local.sh", body)
+        self.assertIn("--proof \"$OUT/guest-stage-local.proof\"", body)
+        for flag in ("--softhsm", '--bin "$TESTBIN"', '--bin "$OBSERVER"'):
+            self.assertIn(flag, body)
+        stage = body.index('bash "$STAGER"')
+        self.assertIn("|| {", body[stage:stage + 120])
+        self.assertLess(stage, body.index('"$RUNNER"'))
 
     def test_runtree_refuses_a_root_invoker_without_a_drop_target(self):
         # A root invoker names no non-root account: fail fast in the

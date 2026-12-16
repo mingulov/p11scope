@@ -19,6 +19,18 @@
 # VNG_BOOT_TIMEOUT_S (default 300) trips VNG_BOOT_TIMEOUT with
 # diagnostics instead of riding the blind 1200s timeout.
 #
+# Guest-local inputs: before the cells run, scripts/ci/guest-stage-local.sh
+# copies TESTBIN, the observer (its compiled-in CARGO_BIN_EXE_p11scope
+# path), SoftHSM, softhsm2-util, sh/dash/sleep, ld.so.cache and the ldd
+# closure of all of them onto a guest tmpfs and bind-mounts the copies
+# over their 9p paths: each 9p read is a slow round trip, and under load
+# that latency (not the product) failed the arming cells. The helper
+# byte-asserts every copy and fstype-asserts every path, and fails closed:
+# a guest that cannot stage never runs the cells on 9p. The per-run proof
+# is OUTDIR/guest-stage-local.proof; the harness requires its STAGE-OK
+# line. RUN_TREE_OBSERVER overrides the observer path (default: the
+# p11scope next to the test's target/<profile>/deps directory).
+#
 # The pre-arm witness needs the running kernel's LTO status from
 # /boot/config-{release}, but the shared rootfs only carries the host's
 # configs. The harness stages the booted kernel's config from the vng
@@ -56,6 +68,18 @@ if [ "${RUN_TREE_VNG_TEST:-0}" != 1 ]; then
     esac
 fi
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
+STAGER="$HERE/guest-stage-local.sh"
+[ -x "$STAGER" ] || { echo "run-tree-vng.sh: guest stager missing: $STAGER" >&2; exit 2; }
+# The observer the test binary drives is its build-time CARGO_BIN_EXE
+# sibling: target/<profile>/p11scope beside target/<profile>/deps/.
+OBSERVER="${RUN_TREE_OBSERVER:-$(dirname "$(dirname "$TESTBIN")")/p11scope}"
+if [ -x "$OBSERVER" ]; then
+    OBSERVER=$(realpath -e -- "$OBSERVER") || exit 2
+elif [ "${RUN_TREE_VNG_TEST:-0}" = 1 ]; then
+    OBSERVER=""
+else
+    echo "run-tree-vng.sh: observer not executable: $OBSERVER (set RUN_TREE_OBSERVER)" >&2; exit 2
+fi
 RUNNER="$HERE/run-run-tree.sh"
 [ -x "$RUNNER" ] || { echo "run-tree-vng.sh: cell runner missing: $RUNNER" >&2; exit 2; }
 WATCH="$HERE/vng-boot-watch.sh"
@@ -100,7 +124,7 @@ esac
 
 {
     printf '#!/bin/sh\nset -u\n'
-    printf 'OUT=%s\nTESTBIN=%s\nRUNNER=%s\n' "$(q "$OUT")" "$(q "$TESTBIN")" "$(q "$RUNNER")"
+    printf 'OUT=%s\nTESTBIN=%s\nRUNNER=%s\nSTAGER=%s\nOBSERVER=%s\n' "$(q "$OUT")" "$(q "$TESTBIN")" "$(q "$RUNNER")" "$(q "$STAGER")" "$(q "$OBSERVER")"
     printf '# The guest has no invoker login session: the harness-baked drop target.\n'
     printf 'export SUDO_UID=%s SUDO_GID=%s\n' "$(q "$RUNUID")" "$(q "$RUNGID")"
     cat <<'INNER_EOF'
@@ -118,6 +142,12 @@ mkdir -p "$T" && mount -t tmpfs -o mode=700,size=2G tmpfs "$T" || exit 2
 # the workdir or every workload exec fails with EACCES.
 chown "$SUDO_UID:$SUDO_GID" "$T" || exit 2
 df -T "$T" | tail -n 1
+# Guest-local inputs (fail closed): the guest never runs cells on 9p.
+set -- --proof "$OUT/guest-stage-local.proof" --work /tmp/guest-stage --softhsm \
+    --bin "$TESTBIN" --bin "$(command -v sh)" --bin "$(command -v sleep)" \
+    --bin "$(command -v softhsm2-util)" --bin-opt /usr/bin/dash
+[ -z "$OBSERVER" ] || set -- "$@" --bin "$OBSERVER"
+bash "$STAGER" "$@" || { echo "guest-stage-local failed"; exit 2; }
 TMPDIR="$T" "$RUNNER" "$TESTBIN" "$OUT/cells" > "$OUT/run.log" 2>&1
 rc=$?
 echo "cells-done runtree_exit=$rc"
@@ -160,6 +190,11 @@ case "$runtree_exit" in
 esac
 if [ ! -s "$OUT/cells/results.jsonl" ] || [ ! -s "$OUT/cells/summary.txt" ]; then
     echo "run-tree-vng.sh: guest produced no cell results on $KERNEL" >&2
+    exit 2
+fi
+# The guest proof must end in STAGE-OK: no proof, no verdict.
+if [ ! -s "$OUT/guest-stage-local.proof" ] || ! tail -n 1 "$OUT/guest-stage-local.proof" | grep -q '^STAGE-OK [1-9]'; then
+    echo "run-tree-vng.sh: guest inputs were not staged on tmpfs on $KERNEL (see $OUT/guest-stage-local.proof)" >&2
     exit 2
 fi
 # The rows must be exactly the ten run-tree cells: a truncated or

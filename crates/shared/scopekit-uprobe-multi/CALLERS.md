@@ -230,7 +230,7 @@ each PROSE or comment line is reworded.
 | `crates/shared/scopekit-hostenv/CALLERS.md:96` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-hostenv/CALLERS.md:97` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-hostenv/CALLERS.md:98` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
-| `crates/shared/scopekit-identity/scripts/check-callers.py:178` | `<top>` | `list` | LIST | identity checker pin table names the old lib path; swap the path |
+| `crates/shared/scopekit-identity/scripts/check-callers.py:169` | `<top>` | `list` | LIST | identity checker pin table names the old lib path; swap the path |
 | `crates/shared/scopekit-procfs/CALLERS.md:695` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-procfs/CALLERS.md:696` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-procfs/CALLERS.md:697` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
@@ -242,7 +242,7 @@ each PROSE or comment line is reworded.
 | `crates/shared/scopekit-procfs/CALLERS.md:703` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-procfs/CALLERS.md:704` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-procfs/CALLERS.md:705` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
-| `crates/shared/scopekit-procfs/CALLERS.md:1723` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
+| `crates/shared/scopekit-procfs/CALLERS.md:1726` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-procfs/CALLERS.md:1724` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-procfs/CALLERS.md:1725` | `<top>` | `prose` | PROSE | sibling generated inventory row cites a crates/bpf-multi line; reword at the swap |
 | `crates/shared/scopekit-procfs/scripts/mutation-sweep.py:757` | `<top>` | `list` | LIST | sweep fixture names the old lib line; swap the path |

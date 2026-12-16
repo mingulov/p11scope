@@ -152,23 +152,23 @@ the switch-over lane rules on each):
 | `src/attach/inventory/capture.rs:1941` | `read_leader_stat` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
 | `src/attach/inventory/capture.rs:1985` | `poll_custody_with` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING |
 | `src/attach/inventory/capture.rs:2019` | `<top>` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING |
-| `src/discovery/engine.rs:4216` | `kernel_thread_exclusions_with` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
-| `src/discovery/engine.rs:4217` | `kernel_thread_exclusions_with` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
-| `src/discovery/engine.rs:4250` | `pid_is_user_process` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
-| `src/discovery/engine.rs:4251` | `pid_is_user_process` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
-| `src/discovery/engine.rs:4287` | `newcomer_arrival_possible` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | zombie-vs-live-leader rule |
-| `src/discovery/engine.rs:4293` | `newcomer_arrival_possible` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead |
+| `src/discovery/engine.rs:4202` | `kernel_thread_exclusions_with` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
+| `src/discovery/engine.rs:4203` | `kernel_thread_exclusions_with` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
+| `src/discovery/engine.rs:4236` | `pid_is_user_process` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
+| `src/discovery/engine.rs:4237` | `pid_is_user_process` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
+| `src/discovery/engine.rs:4273` | `newcomer_arrival_possible` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | zombie-vs-live-leader rule |
+| `src/discovery/engine.rs:4279` | `newcomer_arrival_possible` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead |
 | `src/discovery/engine/selection.rs:63` | `cached_user_process_pids` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
 | `src/discovery/engine/selection.rs:64` | `cached_user_process_pids` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
-| `src/discovery/engine/views.rs:3083` | `pid_is_kernel_thread` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
-| `src/discovery/engine/views.rs:3084` | `pid_is_kernel_thread` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
-| `src/discovery/pause.rs:3390` | `read_task_states` | `exact:parse_task_state` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | parse_task_state \| stat::parse_task_state |
-| `src/discovery/pause.rs:3400` | `parse_task_state` | `exact:parse_task_state` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | byte-framed state (`close+1 == ' '`) |
-| `src/discovery/pause.rs:3401` | `parse_task_state` | `exact:stat-frame` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | byte-framer rposition idiom (state) |
-| `src/discovery/pause.rs:3428` | `read_task_samples` | `exact:parse_task_state` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | parse_task_state \| stat::parse_task_state |
-| `src/discovery/pause.rs:3429` | `read_task_samples` | `exact:parse_task_start` | `stat::parse_task_start` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_start:procfs::parse_task_start` | IN | parse_task_start \| stat::parse_task_start |
-| `src/discovery/pause.rs:3522` | `parse_task_start` | `exact:parse_task_start` | `stat::parse_task_start` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_start:procfs::parse_task_start` | IN | byte-framed field 22 |
-| `src/discovery/pause.rs:3523` | `parse_task_start` | `exact:stat-frame` | `stat::parse_task_start` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_start:procfs::parse_task_start` | IN | byte-framer rposition idiom (start) |
+| `src/discovery/engine/views.rs:3080` | `pid_is_kernel_thread` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
+| `src/discovery/engine/views.rs:3081` | `pid_is_kernel_thread` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
+| `src/discovery/pause.rs:3389` | `read_task_states` | `exact:parse_task_state` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | parse_task_state \| stat::parse_task_state |
+| `src/discovery/pause.rs:3399` | `parse_task_state` | `exact:parse_task_state` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | byte-framed state (`close+1 == ' '`) |
+| `src/discovery/pause.rs:3400` | `parse_task_state` | `exact:stat-frame` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | byte-framer rposition idiom (state) |
+| `src/discovery/pause.rs:3427` | `read_task_samples` | `exact:parse_task_state` | `stat::parse_task_state` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_state:procfs::parse_task_state` | IN | parse_task_state \| stat::parse_task_state |
+| `src/discovery/pause.rs:3428` | `read_task_samples` | `exact:parse_task_start` | `stat::parse_task_start` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_start:procfs::parse_task_start` | IN | parse_task_start \| stat::parse_task_start |
+| `src/discovery/pause.rs:3521` | `parse_task_start` | `exact:parse_task_start` | `stat::parse_task_start` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_start:procfs::parse_task_start` | IN | byte-framed field 22 |
+| `src/discovery/pause.rs:3522` | `parse_task_start` | `exact:stat-frame` | `stat::parse_task_start` | `byte_framers_match_the_oracle_including_non_utf8:oracle::parse_task_start:procfs::parse_task_start` | IN | byte-framer rposition idiom (start) |
 | `src/discovery/retained_member.rs:590` | `parse_stat` | `exact:parse_stat` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | parse_stat \| stat::parse_stat (byte-oriented StatFields; reshaped) |
 | `src/discovery/retained_member.rs:591` | `parse_stat` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | byte framing; exact logic in parse_stat |
 | `src/discovery/retained_member.rs:601` | `read_task_stat` | `exact:parse_stat` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | parse_stat \| stat::parse_stat (byte-oriented StatFields; reshaped) |
@@ -251,12 +251,12 @@ the switch-over lane rules on each):
 | `src/caller_metadata/runtime/job.rs:408` | `sample_original` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
 | `src/discovery/confirm_shards.rs:346` | `open_maps` | `exact:open_maps` | product ShardableIo seam decl (stays); impls switch to ProcDir::open_entry | - | OUT | open_maps \| ShardableIo seam decl (stays); impls switch to ProcDir::open_entry |
 | `src/discovery/confirm_shards.rs:613` | `record` | `exact:open_maps` | product ShardableIo seam use (stays) | - | OUT | open_maps \| ShardableIo seam use (stays) |
-| `src/discovery/engine/loader_arm.rs:424` | `read_cold_maps_snapshot` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
+| `src/discovery/engine/loader_arm.rs:411` | `read_cold_maps_snapshot` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/discovery/engine/scan_orch.rs:64` | `read_maps` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/discovery/identity/file_proofs_keys.rs:703` | `pin_map_files_fallback` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
-| `src/discovery/member_stop.rs:682` | `member_mount_devices` | `exact:read_mountinfo` | product (via `read_retained`) | - | OUT | `ProcPin::read_mountinfo` |
-| `src/discovery/member_stop.rs:879` | `intake_member_stop` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
-| `src/discovery/member_stop.rs:1724` | `settle_member` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
+| `src/discovery/member_stop.rs:673` | `member_mount_devices` | `exact:read_mountinfo` | product (via `read_retained`) | - | OUT | `ProcPin::read_mountinfo` |
+| `src/discovery/member_stop.rs:881` | `intake_member_stop` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
+| `src/discovery/member_stop.rs:1723` | `settle_member` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
 | `src/discovery/retained_member.rs:155` | `acquire` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
 | `src/discovery/retained_member.rs:329` | `read_exe_identity` | `exact:open_follow_relative` | `proc_dir::ProcDir::open_entry_follow` | - | IN | open_follow_relative \| proc_dir::ProcDir::open_entry_follow |
 | `src/discovery/retained_member.rs:344` | `open_maps` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | `open_relative(member_dir, "maps")` |
@@ -389,20 +389,20 @@ the switch-over lane rules on each):
 | `src/attach/image_query.rs:1083` | `read_parsed_maps_with` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \| maps::parse_maps |
 | `src/discovery/confirm_shards.rs:151` | `witness_overlay_refused` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/elf_needed.rs:136` | `kdev_key` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
-| `src/discovery/engine.rs:4012` | `select_deep_scan_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/getter.rs:501` | `manifest_getter_sites` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine.rs:3998` | `select_deep_scan_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/getter.rs:500` | `manifest_getter_sites` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/loader.rs:837` | `process_loader_record` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/loader.rs:1663` | `executable_map_snapshot` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/loader.rs:1685` | `loader_map_snapshot` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:313` | `shape_key` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:360` | `select_fresh_first_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:425` | `read_cold_maps_snapshot` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | cold/live/sweep snapshots |
-| `src/discovery/engine/loader_arm.rs:716` | `same_object_remapped` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:763` | `mapped_object` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:1469` | `loader_arm_scan_authority` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:302` | `shape_key` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:347` | `select_fresh_first_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:412` | `read_cold_maps_snapshot` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | cold/live/sweep snapshots |
+| `src/discovery/engine/loader_arm.rs:701` | `same_object_remapped` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:748` | `mapped_object` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:1454` | `loader_arm_scan_authority` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/scan_orch.rs:65` | `read_maps` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | read_maps_or_refuse \| maps_read::read_maps_or_refuse |
-| `src/discovery/engine/scan_orch.rs:1444` | `reconcile_slice` | `exact:read_maps_or_refuse_with_buffers` | `maps_read::read_maps_or_refuse_with_buffers` | - | IN | read_maps_or_refuse_with_buffers \| maps_read::read_maps_or_refuse_with_buffers |
-| `src/discovery/engine/scan_orch.rs:1745` | `select_rotation_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/scan_orch.rs:1435` | `reconcile_slice` | `exact:read_maps_or_refuse_with_buffers` | `maps_read::read_maps_or_refuse_with_buffers` | - | IN | read_maps_or_refuse_with_buffers \| maps_read::read_maps_or_refuse_with_buffers |
+| `src/discovery/engine/scan_orch.rs:1739` | `select_rotation_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/selection.rs:1505` | `process_selection_record_inner` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/selection.rs:2347` | `selection_mapping_bracket` | `exact:MapIndex::new` | `maps::MapIndex::new` | - | IN | index comparisons |
 | `src/discovery/engine/selection.rs:2351` | `selection_mapping_bracket` | `exact:MapIndex::new` | `maps::MapIndex::new` | - | IN | MapIndex::new \| maps::MapIndex::new |
@@ -1021,10 +1021,10 @@ owning lane with a reason.
 | `src/cgroup_stop_acceptance.rs:244` | `from_environment` | `call:libc-getppid:unknown` | product ppid identity query, no file contact | - | OUT |  |
 | `src/cgroup_stop_acceptance.rs:245` | `from_environment` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
 | `src/cgroup_stop_acceptance.rs:252` | `from_environment` | `call:libc-getsockopt:unknown` | product socket-type query (SO_TYPE) | - | OUT |  |
-| `src/cli.rs:1119` | `validate_excludes` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
-| `src/cli.rs:1159` | `exclude_conflict` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
-| `src/cli.rs:1249` | `validate_forwarding` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
-| `src/cli.rs:1302` | `manifest_attested_paths` | `call:open_regular:unknown` | product CLI path validation | - | OUT |  |
+| `src/cli_validation.rs:28` | `validate_excludes` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
+| `src/cli_validation.rs:68` | `exclude_conflict` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
+| `src/cli_validation.rs:158` | `validate_forwarding` | `call:metadata:unknown` | product CLI path validation | - | OUT |  |
+| `src/cli_validation.rs:211` | `manifest_attested_paths` | `call:open_regular:unknown` | product CLI path validation | - | OUT |  |
 | `src/discovery/caller_registry/caller_adapter_admit.rs:214` | `admit` | `call:open:unknown` | product caller source open (non-fs) | - | OUT |  |
 | `src/discovery/caller_registry/caller_adapter_admit.rs:309` | `prepare_scoped_caller` | `call:open:unknown` | product caller source open (non-fs) | - | OUT |  |
 | `src/discovery/caller_registry/cold_admission.rs:58` | `live_survivor_tids` | `call:read_dir:literal` | product mint/composition policy stays | - | OUT |  |
@@ -1047,30 +1047,31 @@ owning lane with a reason.
 | `src/discovery/elf_needed.rs:538` | `analyze_executable` | `call:open_regular:unknown` | elf exe open for loader analysis via staying wrapper | - | OUT |  |
 | `src/discovery/elf_needed.rs:630` | `verify_unchanged` | `call:open_regular:unknown` | elf exe open for unchanged check via staying wrapper | - | OUT |  |
 | `src/discovery/elf_needed.rs:778` | `resolve_needed` | `call:open_regular:unknown` | elf exe open for needed-resolve via staying wrapper | - | OUT |  |
-| `src/discovery/engine.rs:3734` | `scope_pids` | `call:read_dir:literal` | product discovery census policy | - | OUT |  |
-| `src/discovery/engine.rs:3781` | `scope_pids` | `call:read_to_string:bound` | cgroup cgroup.procs read in scope census; cgroup lane | - | OUT |  |
-| `src/discovery/engine.rs:3827` | `scope_pids` | `call:read_dir:bound` | product discovery census policy | - | OUT |  |
-| `src/discovery/engine.rs:3844` | `scope_pids` | `call:is_dir:unknown` | product discovery census policy (pure FileType predicate on dir entries, no I/O) | - | OUT |  |
-| `src/discovery/engine.rs:4249` | `pid_is_user_process` | `call:read_to_string:proc_root` | product stat text stays; flags+PF_KTHREAD verdict switches (exact rows :9936-:9937) | - | OUT |  |
-| `src/discovery/engine.rs:4284` | `newcomer_arrival_possible` | `call:read_to_string:proc_root` | product stat text stays; frame+is-dead verdict switches (exact rows :10075/:10081) | - | OUT |  |
-| `src/discovery/engine.rs:4401` | `sweep_process_maps` | `call:File-open:literal` | product maps openers stay (paths via ProcRoot) | - | OUT |  |
-| `src/discovery/engine.rs:5139` | `read` | `call:is_file:unknown` | product retained-executable snapshot regularity gate (pure FileType predicate, no I/O) | - | OUT |  |
-| `src/discovery/engine/initial.rs:2883` | `kernel_thread_exclusions` | `call:read_to_string:proc_root` | product stat text stays; kthread verdict switches (exact row :9772) | - | OUT |  |
-| `src/discovery/engine/initial_plan.rs:1607` | `getter_manifest_objects` | `call:metadata:unknown` | product manifest check | - | OUT |  |
-| `src/discovery/engine/learn.rs:1580` | `learned_held_dentry_unlinked` | `call:read_link:literal` | product unmetered one-shot dentry check (readlink_once needs an admission policy) | - | OUT |  |
-| `src/discovery/engine/learn.rs:1588` | `learned_held_dentry_unlinked` | `call:metadata:bound` | product dentry check | - | OUT | stats an own-fd-derived path (bound via /proc/self/fd link); dentry-identity check stays, no metadata port |
+| `src/discovery/engine.rs:3747` | `scope_pids` | `call:read_dir:literal` | product discovery census policy | - | OUT |  |
+| `src/discovery/engine.rs:3794` | `scope_pids` | `call:read_to_string:bound` | cgroup cgroup.procs read in scope census; cgroup lane | - | OUT |  |
+| `src/discovery/engine.rs:3831` | `scope_pids` | `call:read_dir:bound` | product discovery census policy | - | OUT |  |
+| `src/discovery/engine.rs:3848` | `scope_pids` | `call:is_dir:unknown` | product discovery census policy (pure FileType predicate on dir entries, no I/O) | - | OUT |  |
+| `src/discovery/engine.rs:4235` | `pid_is_user_process` | `call:read_to_string:proc_root` | product stat text stays; flags+PF_KTHREAD verdict switches (exact rows :9936-:9937) | - | OUT |  |
+| `src/discovery/engine.rs:4270` | `newcomer_arrival_possible` | `call:read_to_string:proc_root` | product stat text stays; frame+is-dead verdict switches (exact rows :10075/:10081) | - | OUT |  |
+| `src/discovery/engine.rs:4388` | `sweep_process_maps` | `call:File-open:literal` | product maps openers stay (paths via ProcRoot) | - | OUT |  |
+| `src/discovery/engine.rs:5127` | `read` | `call:is_file:unknown` | product retained-executable snapshot regularity gate (pure FileType predicate, no I/O) | - | OUT |  |
+| `src/discovery/engine/getter/prefault.rs:295` | `prefault_read_ranges` | `call:unresolved:unknown` | product prefault range read | - | OUT | caller-supplied read closure root (unresolved, rowed fail-closed); prefault stays, no port |
+| `src/discovery/engine/initial.rs:2879` | `kernel_thread_exclusions` | `call:read_to_string:proc_root` | product stat text stays; kthread verdict switches (exact row :9772) | - | OUT |  |
+| `src/discovery/engine/initial_plan.rs:1583` | `getter_manifest_objects` | `call:metadata:unknown` | product manifest check | - | OUT |  |
+| `src/discovery/engine/learn.rs:1582` | `learned_held_dentry_unlinked` | `call:read_link:literal` | product unmetered one-shot dentry check (readlink_once needs an admission policy) | - | OUT |  |
+| `src/discovery/engine/learn.rs:1590` | `learned_held_dentry_unlinked` | `call:metadata:bound` | product dentry check | - | OUT | stats an own-fd-derived path (bound via /proc/self/fd link); dentry-identity check stays, no metadata port |
 | `src/discovery/engine/loader.rs:197` | `loader_locator` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader.rs:200` | `loader_locator` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader.rs:216` | `loader_locator` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader.rs:1015` | `loader_exe_is_gone` | `call:read_link:literal` | product loader verdict | - | OUT |  |
-| `src/discovery/engine/loader_arm.rs:320` | `maps_is_empty` | `call:File-open:proc_root` | product maps emptiness probe stays; no crate equivalent | - | OUT |  |
-| `src/discovery/engine/loader_arm.rs:1510` | `loader_arm_scan_authority` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/loader_arm.rs:2375` | `arm_loader_for_view` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/loader_arm.rs:3546` | `active_loader_hook_count` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/owned_watch.rs:933` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
-| `src/discovery/engine/refresh.rs:246` | `waiter_proof` | `call:exists:proc_root` | product refresh-retry reachability probe stays (scheduler liveness, not identity) | - | OUT |  |
-| `src/discovery/engine/retire.rs:288` | `file_coverage_retire` | `call:open:unknown` | product coverage opens (non-fs) | - | OUT |  |
-| `src/discovery/engine/scan_orch.rs:1441` | `reconcile_slice` | `call:File-open:literal` | product maps openers stay (paths via ProcRoot) | - | OUT |  |
+| `src/discovery/engine/loader_arm.rs:308` | `maps_is_empty` | `call:File-open:proc_root` | product maps emptiness probe stays; no crate equivalent | - | OUT |  |
+| `src/discovery/engine/loader_arm.rs:1495` | `loader_arm_scan_authority` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
+| `src/discovery/engine/loader_arm.rs:2360` | `arm_loader_for_view` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
+| `src/discovery/engine/loader_arm.rs:3543` | `active_loader_hook_count` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
+| `src/discovery/engine/owned_watch.rs:948` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
+| `src/discovery/engine/refresh.rs:241` | `waiter_proof` | `call:exists:proc_root` | product refresh-retry reachability probe stays (scheduler liveness, not identity) | - | OUT |  |
+| `src/discovery/engine/retire.rs:292` | `file_coverage_retire` | `call:open:unknown` | product coverage opens (non-fs) | - | OUT |  |
+| `src/discovery/engine/scan_orch.rs:1432` | `reconcile_slice` | `call:File-open:literal` | product maps openers stay (paths via ProcRoot) | - | OUT |  |
 | `src/discovery/engine/selection.rs:29` | `cached_user_process_pids` | `call:metadata:bound` | product pids cache guards | - | OUT |  |
 | `src/discovery/engine/selection.rs:61` | `cached_user_process_pids` | `call:read_to_string:bound` | product pids cache guards | - | OUT |  |
 | `src/discovery/engine/selection.rs:318` | `open_owned_selection` | `call:open:unknown` | product coverage opens (non-fs) | - | OUT |  |
@@ -1079,7 +1080,7 @@ owning lane with a reason.
 | `src/discovery/engine/selection.rs:1699` | `read_process_table_layout` | `call:unresolved:unknown` | product process-table layout reads | - | OUT | local `open` closure over the view filesystem (unresolved, rowed fail-closed); executable open, never /proc |
 | `src/discovery/engine/selection.rs:1702` | `read_process_table_layout` | `call:unresolved:unknown` | product process-table layout reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/selection.rs:1703` | `read_process_table_layout` | `call:unresolved:unknown` | product process-table layout reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/views.rs:3081` | `pid_is_kernel_thread` | `call:read_to_string:proc_root` | product stat text stays; flags+PF_KTHREAD verdict switches (exact rows :10023-:10024) | - | OUT |  |
+| `src/discovery/engine/views.rs:3078` | `pid_is_kernel_thread` | `call:read_to_string:proc_root` | product stat text stays; flags+PF_KTHREAD verdict switches (exact rows :10023-:10024) | - | OUT |  |
 | `src/discovery/identity/file_proofs_identity.rs:15` | `on_overlayfs` | `call:libc-fstatfs:unknown` | identity overlay fstype check; identity lane | - | OUT |  |
 | `src/discovery/identity/file_proofs_identity.rs:93` | `stat_dev_pair` | `call:libc-major:unknown` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
 | `src/discovery/identity/file_proofs_identity.rs:94` | `stat_dev_pair` | `call:libc-minor:unknown` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
@@ -1137,18 +1138,18 @@ owning lane with a reason.
 | `src/discovery/loader.rs:223` | `host_monotonic_ns` | `call:read_link:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
 | `src/discovery/loader.rs:224` | `host_monotonic_ns` | `call:read_link:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
 | `src/discovery/loader.rs:225` | `host_monotonic_ns` | `call:read_to_string:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
-| `src/discovery/member_stop.rs:360` | `process_gone` | `call:symlink_metadata:literal` | product exit verdict | - | OUT |  |
-| `src/discovery/member_stop.rs:369` | `signal_by_number` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
-| `src/discovery/member_stop.rs:562` | `open_exec_row` | `call:File-open:bound` | product member exec row open | - | OUT |  |
-| `src/discovery/member_stop.rs:1097` | `outside_module_selection` | `call:metadata:unknown` | product module selection checks | - | OUT |  |
-| `src/discovery/member_stop.rs:1119` | `outside_module_selection` | `call:metadata:unknown` | product module selection checks | - | OUT |  |
-| `src/discovery/pause.rs:3376` | `read_task_states` | `call:read_dir:literal` | product task-dir census via read_dir stays; no crate census API | - | OUT |  |
-| `src/discovery/pause.rs:3387` | `read_task_states` | `call:read:bound` | product task stat byte read stays; byte framers switch (exact rows) | - | OUT | framers need bytes (non-UTF8); read_stat_bytes serves UTF-8 |
-| `src/discovery/pause.rs:3414` | `read_task_samples` | `call:read_dir:literal` | product task-dir census via read_dir stays; no crate census API | - | OUT |  |
-| `src/discovery/pause.rs:3425` | `read_task_samples` | `call:read:bound` | product task stat byte read stays; byte framers switch (exact rows) | - | OUT | framers need bytes (non-UTF8); read_stat_bytes serves UTF-8 |
-| `src/discovery/pause.rs:3540` | `clock_tick_ns` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
-| `src/discovery/pause.rs:3553` | `boot_ns` | `call:libc-clock_gettime:unknown` | product clock read, no file contact | - | OUT |  |
-| `src/discovery/pause.rs:3630` | `hook_attach_window` | `call:open:unknown` | product HOOK_ATTACH_CLOCK open (non-fs) | - | OUT |  |
+| `src/discovery/member_stop.rs:351` | `process_gone` | `call:symlink_metadata:literal` | product exit verdict | - | OUT |  |
+| `src/discovery/member_stop.rs:360` | `signal_by_number` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/discovery/member_stop.rs:553` | `open_exec_row` | `call:File-open:bound` | product member exec row open | - | OUT |  |
+| `src/discovery/member_stop.rs:1099` | `outside_module_selection` | `call:metadata:unknown` | product module selection checks | - | OUT |  |
+| `src/discovery/member_stop.rs:1121` | `outside_module_selection` | `call:metadata:unknown` | product module selection checks | - | OUT |  |
+| `src/discovery/pause.rs:3375` | `read_task_states` | `call:read_dir:literal` | product task-dir census via read_dir stays; no crate census API | - | OUT |  |
+| `src/discovery/pause.rs:3386` | `read_task_states` | `call:read:bound` | product task stat byte read stays; byte framers switch (exact rows) | - | OUT | framers need bytes (non-UTF8); read_stat_bytes serves UTF-8 |
+| `src/discovery/pause.rs:3413` | `read_task_samples` | `call:read_dir:literal` | product task-dir census via read_dir stays; no crate census API | - | OUT |  |
+| `src/discovery/pause.rs:3424` | `read_task_samples` | `call:read:bound` | product task stat byte read stays; byte framers switch (exact rows) | - | OUT | framers need bytes (non-UTF8); read_stat_bytes serves UTF-8 |
+| `src/discovery/pause.rs:3539` | `clock_tick_ns` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/discovery/pause.rs:3552` | `boot_ns` | `call:libc-clock_gettime:unknown` | product clock read, no file contact | - | OUT |  |
+| `src/discovery/pause.rs:3629` | `hook_attach_window` | `call:open:unknown` | product HOOK_ATTACH_CLOCK open (non-fs) | - | OUT |  |
 | `src/discovery/refresh_queue.rs:455` | `relieve_one` | `call:exists:literal` | product queue-relief victim scan probe stays (scheduler, not identity) | - | OUT |  |
 | `src/discovery/retained_member.rs:125` | `stat` | `call:libc-fstatat:unknown` | product held-dir entry stat stays; no crate dirfd-stat (stat_at stays in-tree) | - | OUT |  |
 | `src/discovery/retained_member.rs:338` | `read_exe_identity` | `call:read_link_relative:wrapper` | identity member exe-link read off the held dir; identity lane | - | OUT | call of staying wrapper read_link_relative |
@@ -1521,8 +1522,8 @@ owning lane with a reason.
 | `src/process_access.rs:76` | `own_label` | `call:read_to_string:literal` | hostenv LSM label fallback read; hostenv lane | - | OUT | same hostenv-owned label as the primary path above |
 | `src/process_access.rs:151` | `live_has_maps` | `call:File-open:literal` | product detection policy | - | OUT |  |
 | `src/process_access.rs:163` | `live_open_mem` | `call:File-open:literal` | mem mem mechanism open stays per owner | - | OUT |  |
-| `src/render/discovery.rs:684` | `match_forwarding_inputs_counted` | `call:metadata:unknown` | product render input checks | - | OUT |  |
-| `src/render/discovery.rs:754` | `match_module_inputs` | `call:metadata:unknown` | product render input checks | - | OUT |  |
+| `src/render/discovery.rs:662` | `match_forwarding_inputs_counted` | `call:metadata:unknown` | product render input checks | - | OUT |  |
+| `src/render/discovery.rs:731` | `match_module_inputs` | `call:metadata:unknown` | product render input checks | - | OUT |  |
 | `src/run/account_metrics.rs:389` | `read_exe_observation_with` | `call:libc-open:unknown` | identity exe observation open for identity | - | OUT |  |
 | `src/run/account_metrics.rs:400` | `read_exe_observation_with` | `call:libc-fstat:unknown` | identity exe identity via held fd; identity lane | - | OUT |  |
 | `src/run/account_metrics.rs:406` | `read_exe_observation_with` | `call:read_link:bound` | identity exe link for observation identity | - | OUT |  |
@@ -1609,17 +1610,17 @@ owning lane with a reason.
 | `src/run/launch_exec.rs:588` | `check_owned_target_runnable` | `call:symlink_metadata:unknown` | product runnable checks | - | OUT |  |
 | `src/run/launch_exec.rs:590` | `check_owned_target_runnable` | `call:canonicalize:unknown` | product runnable checks | - | OUT |  |
 | `src/run/launch_exec.rs:618` | `check_owned_target_runnable_with` | `call:unresolved:unknown` | product launch/resolve opens | - | OUT | File::open via `use super::*`; single-file extractor, fail-closed |
-| `src/run/launch_run.rs:75` | `capture_with_host` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
-| `src/run/launch_run.rs:120` | `capture_with_host` | `call:unresolved:unknown` | product output-sink opener | - | OUT | glob-imported OutputSink::open root (unresolved, rowed fail-closed); sink open stays, no port |
-| `src/run/launch_run.rs:764` | `run_owned_inner_with_host` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
-| `src/run/launch_run.rs:823` | `run_owned_inner_with_host` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
-| `src/run/launch_run.rs:838` | `run_owned_inner_with_host` | `call:unresolved:unknown` | product output-sink opener | - | OUT | glob-imported OutputSink::open root (unresolved, rowed fail-closed); sink open stays, no port |
+| `src/run/launch_run.rs:73` | `capture_with_host` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
+| `src/run/launch_run.rs:118` | `capture_with_host` | `call:unresolved:unknown` | product output-sink opener | - | OUT | glob-imported OutputSink::open root (unresolved, rowed fail-closed); sink open stays, no port |
+| `src/run/launch_run.rs:760` | `run_owned_inner_with_host` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
+| `src/run/launch_run.rs:820` | `run_owned_inner_with_host` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
+| `src/run/launch_run.rs:835` | `run_owned_inner_with_host` | `call:unresolved:unknown` | product output-sink opener | - | OUT | glob-imported OutputSink::open root (unresolved, rowed fail-closed); sink open stays, no port |
 | `src/run/launch_signals.rs:237` | `current_disposition` | `call:libc-sigaction:unknown` | product signal disposition install, no file contact | - | OUT |  |
 | `src/run/root_fence_runtime.rs:33` | `ready` | `call:libc-poll:unknown` | product fence-readiness poll | - | OUT |  |
 | `src/run/root_fence_runtime.rs:117` | `accept_owned` | `call:libc-getsockopt:unknown` | product peer-credential query (SO_PEERCRED) | - | OUT |  |
 | `src/run/root_fence_runtime.rs:178` | `document` | `call:unresolved:unknown` | product in-memory metrics read | - | OUT | module-path metrics::read (unresolved root, rowed fail-closed); reads session metrics, never files |
 | `src/run/root_fence_runtime.rs:245` | `document` | `call:read_to_string:literal` | product kernel-facts reads; hostenv candidacy | - | OUT |  |
-| `src/run/root_fence_runtime.rs:330` | `scenario` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
+| `src/run/root_fence_runtime.rs:331` | `scenario` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
 | `src/run/seal.rs:589` | `report_trace_loss_with` | `call:unresolved:unknown` | product trace-loss evidence seam | - | OUT | injected `read` FnOnce param (unresolved, rowed fail-closed); evidence struct, no /proc at this site |
 | `src/scope.rs:128` | `place` | `call:read_to_string:literal` | cgroup cgroup read for placement; cgroup lane (uses extraction) | - | OUT |  |
 | `src/scope.rs:146` | `survivors_excluding` | `call:read_to_string:unknown` | cgroup cgroup.procs member read; cgroup lane | - | OUT |  |

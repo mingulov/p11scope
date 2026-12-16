@@ -3252,11 +3252,7 @@ fn rx_accepted_structural_trust_case_is_code_only() {
         "table bytes inside .text are trusted as code (accepted)"
     );
     assert_eq!(
-        rx_shape_proof(
-            &d,
-            "table-in-padding.so",
-            &structural_trust_elf(false)
-        ),
+        rx_shape_proof(&d, "table-in-padding.so", &structural_trust_elf(false)),
         CodeOnly,
         "table bytes in undescribed RX padding are trusted as fill (accepted)"
     );

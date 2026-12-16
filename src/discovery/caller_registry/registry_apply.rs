@@ -174,6 +174,9 @@ impl CallerRegistry {
                 modules,
                 first_ns,
             } => self.apply_bound_witness(caller, &modules, first_ns),
+            Mutation::NoteUnprovenSeedExcluded { caller, modules } => {
+                self.apply_unproven_seed_excluded(caller, &modules)
+            }
             Mutation::NoteUnboundWitness {
                 modules,
                 first_ns,

@@ -331,14 +331,14 @@ impl CallerRegistry {
         }
     }
 
-    /// Files the counted disclosure for one weak-evidence single-call
-    /// exclusion, attributed exactly where the count goes: a single
-    /// recorder is unambiguous; several candidates resolve through
-    /// the same placement rule the count takes (unique edged sharer
-    /// wins); anything else discloses module-less rather than
-    /// guessing. Never silent either way. Crate-visible: the bind
-    /// site lives in the coordinator, not the registry.
-    pub(crate) fn file_unproven_seed_excluded(&mut self, caller: CallerId, modules: &[ModuleKey]) {
+    /// Applies one staged unproven-seed exclusion: the publication's
+    /// mappings have committed, so placement resolves against the
+    /// same edges the adjacent witness sees (never the pre-publish
+    /// snapshot). A single recorder is unambiguous; several
+    /// candidates resolve through the same placement rule the count
+    /// takes (unique edged sharer wins); anything else discloses
+    /// module-less rather than guessing. Never silent either way.
+    pub(super) fn apply_unproven_seed_excluded(&mut self, caller: CallerId, modules: &[ModuleKey]) {
         match modules {
             [key] => {
                 let module = self.module_id_for(key);
@@ -380,10 +380,12 @@ impl CallerRegistry {
     }
 
     /// Records one unproven-seed exclusion immediately (no module key
-    /// to aggregate under): the bind site's fallback when no module
-    /// resolved. Same subject and reason shape as the aggregated row.
+    /// to aggregate under): the apply step's fallback when no module
+    /// resolved. Retained in the same publication via `push_gap`
+    /// (like witness gaps), never staged another round. Same subject
+    /// and reason shape as the aggregated row.
     pub(crate) fn record_unproven_seed_excluded_immediate(&mut self) {
-        self.record_gap(RegistryGap {
+        self.push_gap(RegistryGap {
             caller: None,
             module: None,
             pid: None,

@@ -179,6 +179,15 @@ pub(super) enum Mutation {
         modules: Vec<ModuleKey>,
         first_ns: u64,
     },
+    NoteUnprovenSeedExcluded {
+        caller: CallerId,
+        /// Candidate modules (the witness's): placement resolves at
+        /// application, after this publication's mappings commit —
+        /// staged adjacent to the bound witness, so both see
+        /// identical edges and the disclosure names what the count
+        /// takes.
+        modules: Vec<ModuleKey>,
+    },
     NoteUnboundWitness {
         modules: Vec<ModuleKey>,
         first_ns: u64,

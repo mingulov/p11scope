@@ -544,10 +544,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .note_coverage(caller, module, CoverageNote::Counted { since_ns });
     }
 
-    /// Files the counted disclosure for one weak-evidence single-call
-    /// exclusion through the registry (which owns module selection).
+    /// Stages the counted disclosure for one weak-evidence single-call
+    /// exclusion: attribution resolves at publication against the
+    /// same edges the adjacent witness sees (the registry owns both
+    /// the staging and the decision).
     fn note_unproven_seed_excluded(&mut self, caller: CallerId, modules: &[ModuleKey]) {
-        self.registry.file_unproven_seed_excluded(caller, modules);
+        self.registry
+            .note_unproven_seed_excluded(caller, modules.to_vec());
     }
 
     pub(super) fn bind_pair_count(

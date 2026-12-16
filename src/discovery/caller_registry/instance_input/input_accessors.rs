@@ -214,6 +214,7 @@ impl CallerRegistry {
             | Mutation::NoteCountedPidExit
             | Mutation::NoteWitness { .. }
             | Mutation::NoteBoundWitness { .. }
+            | Mutation::NoteUnprovenSeedExcluded { .. }
             | Mutation::NoteUnboundWitness { .. }
             | Mutation::NoteUnresolvedWitness
             | Mutation::NoteUseBeforeAdmission { .. }

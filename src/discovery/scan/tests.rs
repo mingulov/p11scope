@@ -298,10 +298,15 @@ fn a_getter_manifest_program_object_is_scanned_without_narrowing() {
             has_absence && !has_gap,
             "proven code-only bytes keep verified absence, never the gap: {skipped:?}"
         ),
-        RxSegmentProof::HoldsData | RxSegmentProof::Unproven => assert!(
-            has_gap && !has_absence,
-            "unexamined RX bytes keep the gap, never verified absence ({proof:?}): {skipped:?}"
-        ),
+        // The detector never yields `Unevaluated` (only synthesized
+        // modules carry it), but if it ever did the gap row would be
+        // the right one — never verified absence.
+        RxSegmentProof::HoldsData | RxSegmentProof::Unproven | RxSegmentProof::Unevaluated => {
+            assert!(
+                has_gap && !has_absence,
+                "unexamined RX bytes keep the gap, never verified absence ({proof:?}): {skipped:?}"
+            )
+        }
     }
 }
 
@@ -12866,6 +12871,37 @@ fn rx_unproven_segment_reason_names_a_truncating_gap() {
         !reason_is_rx_gap(&no_table_found_reason("/opt/p11.so", false)),
         "the backstop dedupe must not mistake absence for a gap"
     );
+}
+
+/// A never-read module's gap row renders as the named unproven gap:
+/// the unproven marker (never absence, never positive data), one
+/// line, truncating, and recognized by the backstop dedupe.
+#[test]
+fn rx_gap_reason_renders_unevaluated_as_the_unproven_gap() {
+    for hinted in [false, true] {
+        let reason = rx_gap_reason(RxSegmentProof::Unevaluated, "/opt/p11.so", hinted);
+        assert!(
+            reason.contains(RX_UNPROVEN_SEGMENT_MARKER),
+            "{reason:?} must carry the named gap marker"
+        );
+        assert!(
+            !reason.contains(NO_TABLE_FOUND_MARKER),
+            "{reason:?} must never read as verified absence"
+        );
+        assert!(
+            !reason.contains(RX_RESIDENT_DATA_MARKER),
+            "{reason:?} must not claim positive data evidence"
+        );
+        assert!(!reason.contains('\n'), "{reason:?} must stay one line");
+        assert!(
+            scan_skip_truncates(&reason),
+            "{reason:?} must truncate the scan it came from"
+        );
+        assert!(
+            reason_is_rx_gap(&reason),
+            "the backstop dedupe must recognize the never-read gap"
+        );
+    }
 }
 
 /// Scripted maps for the `--module`-names-a-replaced-copy shape: one

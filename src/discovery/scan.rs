@@ -734,11 +734,14 @@ pub struct ScannedModule {
     /// than `CodeOnly` files the not-scanned RX gap instead of
     /// verified absence — in the scan for every examined module
     /// whatever tables decoded, and in the table-gap backstop for
-    /// unproven-but-unstopped leftovers. `CodeOnly` for every
-    /// synthesized module (no file was read); merges combine
-    /// fail-closed (`HoldsData` wins, then `Unproven`), and the copy
-    /// and the metadata restoration carry it, so no synthesized or
-    /// metadata shell can clear retained RX evidence or invent it.
+    /// unproven-but-unstopped leftovers. `Unevaluated` for every
+    /// synthesized module (no file was read — never `CodeOnly`,
+    /// which claims a proof that was never taken); merges combine
+    /// with `HoldsData` winning, then `Unproven`, and `Unevaluated`
+    /// neutral (a never-read shell neither clears nor poisons the
+    /// other side's verdict), and the copy and the metadata
+    /// restoration carry it, so no synthesized or metadata shell can
+    /// clear retained RX evidence or invent it.
     pub rx_segment_proof: RxSegmentProof,
     /// ABI used by the userspace memory decoder. Present only when this module
     /// came from `scan_process_view`; mapping and kernel-record projections do

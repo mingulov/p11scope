@@ -2925,3 +2925,131 @@ fn executable_segment_detector_agrees_with_a_toolchain_layout() {
         );
     }
 }
+
+/// Overwrite one ELF64 section header field set in `bytes` (index
+/// into the file's own section table; `None` leaves a field).
+fn patch_section(
+    bytes: &mut [u8],
+    index: usize,
+    flags: Option<u64>,
+    offset: Option<u64>,
+    size: Option<u64>,
+) {
+    let shoff = le_u64(bytes, 0x28) as usize;
+    let shentsize = usize::from(le_u16(bytes, 0x3a));
+    let base = shoff + index * shentsize;
+    if let Some(flags) = flags {
+        bytes[base + 8..base + 16].copy_from_slice(&flags.to_le_bytes());
+    }
+    if let Some(offset) = offset {
+        bytes[base + 24..base + 32].copy_from_slice(&offset.to_le_bytes());
+    }
+    if let Some(size) = size {
+        bytes[base + 32..base + 40].copy_from_slice(&size.to_le_bytes());
+    }
+}
+
+/// Overwrite one ELF64 program header's file range in `bytes`.
+fn patch_program(bytes: &mut [u8], index: usize, offset: u64, filesz: u64) {
+    let phoff = le_u64(bytes, 0x20) as usize;
+    let phentsize = usize::from(le_u16(bytes, 0x36));
+    let base = phoff + index * phentsize;
+    bytes[base + 8..base + 16].copy_from_slice(&offset.to_le_bytes());
+    bytes[base + 32..base + 40].copy_from_slice(&filesz.to_le_bytes());
+}
+
+#[test]
+fn executable_segment_unevaluated_rx_fails_closed() {
+    use RxSegmentProof::{CodeOnly, Unproven};
+    let d = tmp("elf-rx-never-evaluated");
+    // Shape (a): allocated sections exist, but only outside the
+    // executable LOAD (the `.text` header below is deallocated, so
+    // `.rodata` in its read-only LOAD is the only evaluated
+    // section). Nothing about the RX bytes was evaluated: unproven,
+    // never code-only.
+    let mut outside_only = rx_shape_elf(false, true);
+    patch_section(&mut outside_only, 1, Some(0), None, None);
+    assert_eq!(
+        rx_shape_proof(&d, "outside-only.so", &outside_only),
+        Unproven,
+        "sections evaluated only outside RX must not prove code-only RX"
+    );
+    // Shape (b): valid `.text` in RX beside a corrupt section whose
+    // claimed interval overlaps RX but runs past the end of the
+    // file. Those RX bytes were never evaluated: unproven, even
+    // beside valid code.
+    let mut corrupt_beside_text = rx_shape_elf(false, true);
+    let len = corrupt_beside_text.len() as u64;
+    patch_section(&mut corrupt_beside_text, 2, None, Some(0), Some(len + 1));
+    assert_eq!(
+        rx_shape_proof(&d, "corrupt-beside-text.so", &corrupt_beside_text),
+        Unproven,
+        "a corrupt RX-overlapping section must poison code-only beside valid .text"
+    );
+    // Shape (b2): the same corruption overflowing the address space
+    // instead of merely running past EOF — still an unreadable
+    // RX-overlapping claim, still unproven.
+    let mut overflow_beside_text = rx_shape_elf(false, true);
+    patch_section(
+        &mut overflow_beside_text,
+        2,
+        None,
+        Some(1),
+        Some(u64::MAX),
+    );
+    assert_eq!(
+        rx_shape_proof(&d, "overflow-beside-text.so", &overflow_beside_text),
+        Unproven,
+        "an overflowed RX-overlapping section range must poison code-only"
+    );
+    // Control: corruption outside RX does not poison — the valid
+    // `.text` still proves the executable bytes.
+    let mut corrupt_outside_rx = rx_shape_elf(false, true);
+    let len = corrupt_outside_rx.len() as u64;
+    patch_section(&mut corrupt_outside_rx, 2, None, None, Some(len));
+    assert_eq!(
+        rx_shape_proof(&d, "corrupt-outside-rx.so", &corrupt_outside_rx),
+        CodeOnly,
+        "a corrupt section with no RX overlap must not poison valid .text"
+    );
+    // Shape (b3): no sections at fault — a data-naming NOTE header
+    // claims RX bytes it cannot back (out-of-extent). Same class as
+    // the corrupt section: unproven beside valid `.text`.
+    let mut corrupt_note = rx_shape_elf(false, true);
+    let len = corrupt_note.len() as u64;
+    patch_program(&mut corrupt_note, 2, 0, len + 100);
+    assert_eq!(
+        rx_shape_proof(&d, "corrupt-note.so", &corrupt_note),
+        Unproven,
+        "a corrupt RX-overlapping data header must poison code-only"
+    );
+}
+
+#[test]
+fn rx_segment_proof_fold_and_gap_truth_table() {
+    use RxSegmentProof::{CodeOnly, HoldsData, Unevaluated, Unproven};
+    // All sixteen fold cells. Data seen on either side counts;
+    // either evaluated side unproven withholds code-only; a
+    // never-read side is silence (identity), never a verdict.
+    assert_eq!(HoldsData.combine(HoldsData), HoldsData);
+    assert_eq!(HoldsData.combine(Unproven), HoldsData);
+    assert_eq!(HoldsData.combine(CodeOnly), HoldsData);
+    assert_eq!(HoldsData.combine(Unevaluated), HoldsData);
+    assert_eq!(Unproven.combine(HoldsData), HoldsData);
+    assert_eq!(Unproven.combine(Unproven), Unproven);
+    assert_eq!(Unproven.combine(CodeOnly), Unproven);
+    assert_eq!(Unproven.combine(Unevaluated), Unproven);
+    assert_eq!(CodeOnly.combine(HoldsData), HoldsData);
+    assert_eq!(CodeOnly.combine(Unproven), Unproven);
+    assert_eq!(CodeOnly.combine(CodeOnly), CodeOnly);
+    assert_eq!(CodeOnly.combine(Unevaluated), CodeOnly);
+    assert_eq!(Unevaluated.combine(HoldsData), HoldsData);
+    assert_eq!(Unevaluated.combine(Unproven), Unproven);
+    assert_eq!(Unevaluated.combine(CodeOnly), CodeOnly);
+    assert_eq!(Unevaluated.combine(Unevaluated), Unevaluated);
+    // Only proven code-only bytes skip the gap row.
+    assert!(!CodeOnly.needs_rx_gap());
+    assert!(HoldsData.needs_rx_gap());
+    assert!(Unproven.needs_rx_gap());
+    assert!(Unevaluated.needs_rx_gap());
+}

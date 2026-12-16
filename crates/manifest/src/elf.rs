@@ -1151,25 +1151,36 @@ fn data_segment_type(kind: u32) -> bool {
 /// [`RxSegmentProof::CodeOnly`] lets a scan claim verified absence.
 /// `HoldsData` is positive evidence (an allocated data section or a
 /// data-naming program header inside executable file bytes);
-/// `Unproven` is the fail-closed arm (sectionless or otherwise
-/// unevaluated contents the sweep never examines).
+/// `Unproven` is the fail-closed arm (the structure was read but
+/// could not prove code-only: sectionless, unreadable table, or no
+/// evaluated executable-overlapping bytes); `Unevaluated` is the
+/// never-read arm (a synthesized module whose file nobody opened —
+/// never `CodeOnly`, which claims a proof that was never taken).
+/// All three non-clean outcomes file the not-scanned gap; only the
+/// reason text differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RxSegmentProof {
     CodeOnly,
     HoldsData,
     Unproven,
+    Unevaluated,
 }
 
 impl RxSegmentProof {
-    /// Both non-code-only outcomes file the not-scanned gap; only the
-    /// reason text differs.
+    /// Every non-code-only outcome files the not-scanned gap; only
+    /// the reason text differs. Fail-closed by construction: any
+    /// future variant gaps until it proves otherwise.
     pub fn needs_rx_gap(self) -> bool {
         !matches!(self, RxSegmentProof::CodeOnly)
     }
 
-    /// Fail-closed combination for merged evidence: data seen on
-    /// either side counts, and either side unproven withholds the
-    /// code-only claim.
+    /// Combination for merged evidence. Data seen on either side
+    /// counts, and either evaluated side unproven withholds the
+    /// code-only claim — but a never-read side is silence, not a
+    /// verdict: `Unevaluated` is the identity, so a synthesized
+    /// shell merged with a scanned module never clears the scan's
+    /// proof nor poisons its clean verdict (the merge's own
+    /// neutrality rule for unattempted shells).
     pub fn combine(self, other: RxSegmentProof) -> RxSegmentProof {
         match (self, other) {
             (RxSegmentProof::HoldsData, _) | (_, RxSegmentProof::HoldsData) => {
@@ -1179,6 +1190,7 @@ impl RxSegmentProof {
                 RxSegmentProof::Unproven
             }
             (RxSegmentProof::CodeOnly, RxSegmentProof::CodeOnly) => RxSegmentProof::CodeOnly,
+            (proof, RxSegmentProof::Unevaluated) | (RxSegmentProof::Unevaluated, proof) => proof,
         }
     }
 }
@@ -1346,12 +1358,20 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
     // file bytes prove the sweep — which reads non-executable mappings
     // only — leaves file-backed data unexamined. File ranges alone
     // decide (the loader maps the whole LOAD range regardless of
-    // section addresses); corrupt or out-of-extent entries prove
-    // nothing and are skipped like the anchor walk above. A file with
-    // no executable ranges is vacuously code-only; a file whose
-    // allocated contents were never evaluated (sectionless, unreadable
-    // table, no allocated file bytes at all) fails closed to
-    // `Unproven`. The existing parser handles ELF32/64.
+    // section addresses). `CodeOnly` needs evaluated executable
+    // bytes: an allocated section with a valid range overlapping an
+    // executable range. Sections evaluated only outside executable
+    // ranges prove nothing about the bytes the sweep never examines,
+    // and an allocated section (or data-naming program header) whose
+    // claimed interval overlaps executable bytes but cannot be read
+    // (overflowed or out-of-extent range) poisons the verdict —
+    // unevaluated executable bytes fail closed to `Unproven`, even
+    // beside a valid `.text`. Empty ranges claim no bytes and
+    // non-allocated sections are not mapped, so neither poisons. A
+    // file with no executable ranges is vacuously code-only; a file
+    // whose executable bytes were never evaluated (sectionless,
+    // unreadable table, no executable-overlapping file bytes at all)
+    // fails closed to `Unproven`. The existing parser handles ELF32/64.
     macro_rules! rx_segment_proof {
         ($elf:expr) => {{
             let elf = $elf;
@@ -1360,7 +1380,8 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             let programs = elf.elf_program_headers();
             work_units = work_units.saturating_add((sections.len() + programs.len()) as u64);
             let mut holds = false;
-            let mut evaluated_any = executable_ranges.is_empty();
+            let mut evaluated_rx = executable_ranges.is_empty();
+            let mut rx_poisoned = false;
             for section in sections.iter() {
                 work_units = work_units.saturating_add(1);
                 let flags: u64 = section.sh_flags(endian).into();
@@ -1371,17 +1392,34 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                     continue;
                 };
                 let Some(end) = start.checked_add(len) else {
+                    // An overflowed range claims bytes from `start`
+                    // upward that cannot be read; if any executable
+                    // byte sits at or past `start` the proof fails.
+                    if overlaps_executable(&executable_ranges, start, u64::MAX) {
+                        rx_poisoned = true;
+                    }
                     continue;
                 };
-                if end > data.len() as u64 || start >= end {
+                if end > data.len() as u64 {
+                    // Out-of-extent claims are unevaluated bytes; an
+                    // executable overlap poisons even beside valid
+                    // code. Empty ranges claim nothing and cannot
+                    // overlap (the probe rejects them), so they
+                    // neither evaluate nor poison.
+                    if overlaps_executable(&executable_ranges, start, end) {
+                        rx_poisoned = true;
+                    }
                     continue;
                 }
-                evaluated_any = true;
-                if flags & u64::from(elf::SHF_EXECINSTR) == 0
-                    && overlaps_executable(&executable_ranges, start, end)
-                {
-                    holds = true;
-                    break;
+                if start >= end {
+                    continue;
+                }
+                if overlaps_executable(&executable_ranges, start, end) {
+                    evaluated_rx = true;
+                    if flags & u64::from(elf::SHF_EXECINSTR) == 0 {
+                        holds = true;
+                        break;
+                    }
                 }
             }
             if !holds {
@@ -1391,11 +1429,19 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                         continue;
                     }
                     let (start, size) = program.file_range(endian);
-                    if let Some(end) = start.checked_add(size)
-                        && start < end
-                        && end <= data.len() as u64
-                        && overlaps_executable(&executable_ranges, start, end)
-                    {
+                    let Some(end) = start.checked_add(size) else {
+                        if overlaps_executable(&executable_ranges, start, u64::MAX) {
+                            rx_poisoned = true;
+                        }
+                        continue;
+                    };
+                    if end > data.len() as u64 {
+                        if overlaps_executable(&executable_ranges, start, end) {
+                            rx_poisoned = true;
+                        }
+                        continue;
+                    }
+                    if start < end && overlaps_executable(&executable_ranges, start, end) {
                         holds = true;
                         break;
                     }
@@ -1403,7 +1449,9 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             }
             if holds {
                 RxSegmentProof::HoldsData
-            } else if evaluated_any {
+            } else if rx_poisoned {
+                RxSegmentProof::Unproven
+            } else if evaluated_rx {
                 RxSegmentProof::CodeOnly
             } else {
                 RxSegmentProof::Unproven

@@ -109,11 +109,15 @@ pub(crate) fn rx_unproven_segment_reason(module_path: &str, hinted: bool) -> Str
 
 /// The not-scanned RX gap row for one proof verdict: the data reason
 /// for positive evidence, the unproven reason for the fail-closed
-/// arm. Callers only invoke this when the proof needs a gap.
+/// arm and for never-read files (no proof was ever taken, so the
+/// executable bytes are unproven too — the same named, truncating,
+/// pinned gap). Callers only invoke this when the proof needs a gap.
 pub(crate) fn rx_gap_reason(proof: RxSegmentProof, module_path: &str, hinted: bool) -> String {
     match proof {
         RxSegmentProof::HoldsData => rx_resident_data_reason(module_path, hinted),
-        RxSegmentProof::Unproven => rx_unproven_segment_reason(module_path, hinted),
+        RxSegmentProof::Unproven | RxSegmentProof::Unevaluated => {
+            rx_unproven_segment_reason(module_path, hinted)
+        }
         RxSegmentProof::CodeOnly => {
             debug_assert!(false, "no RX gap row is owed for proven code-only bytes");
             rx_resident_data_reason(module_path, hinted)

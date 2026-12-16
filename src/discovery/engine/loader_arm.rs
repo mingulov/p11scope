@@ -737,7 +737,8 @@ pub(super) fn validate_loader_record_context<'a>(
 
 pub(super) fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path) -> ScannedModule {
     ScannedModule {
-        rx_segment_proof: RxSegmentProof::CodeOnly,
+        // Never read: no decode opened this file, so no verdict.
+        rx_segment_proof: RxSegmentProof::Unevaluated,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
@@ -749,6 +750,38 @@ pub(super) fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path)
         mount_namespace: view.mount_namespace(),
         key: ObjectKey::of(mapping),
         path: path.display().to_string(),
+        tables_scan_finished: false,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: Vec::new(),
+        tables: Vec::new(),
+        interfaces: Vec::new(),
+    }
+}
+
+/// The pre-exec prearm loader shell: the owned child's PT_INTERP as
+/// a module before any decode ran. Prearm reads no file bytes (it
+/// only pins and keys the interpreter), so the shell is never
+/// evaluated — never `CodeOnly`.
+pub(super) fn preexec_loader_module(
+    view: ProcessViewId,
+    mount_namespace: crate::process::MountNamespaceId,
+    key: ObjectKey,
+    path: String,
+) -> ScannedModule {
+    ScannedModule {
+        rx_segment_proof: RxSegmentProof::Unevaluated,
+        table_decode_attempted: false,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view,
+        mount_namespace,
+        key,
+        path,
         tables_scan_finished: false,
         tables_decode_stopped: false,
         decoder_abi: None,
@@ -2663,26 +2696,12 @@ impl Engine {
             &mut self.budget,
         )
         .map_err(anyhow::Error::msg)?;
-        let loader_module = ScannedModule {
-            rx_segment_proof: RxSegmentProof::CodeOnly,
-            table_decode_attempted: false,
-            key_is_identity: false,
-            module_hint: None,
-            mapped_identity: None,
-            double_loaded: false,
-            same_file_loads: 1,
-            pre_copy_up: None,
-            view: view_id,
-            mount_namespace: self.views[position].mount_namespace(),
-            key: loader_identity,
-            path: prepared_executable.interpreter().display().to_string(),
-            tables_scan_finished: false,
-            tables_decode_stopped: false,
-            decoder_abi: None,
-            exports: Vec::new(),
-            tables: Vec::new(),
-            interfaces: Vec::new(),
-        };
+        let loader_module = preexec_loader_module(
+            view_id,
+            self.views[position].mount_namespace(),
+            loader_identity,
+            prepared_executable.interpreter().display().to_string(),
+        );
         let pin_start = crate::attach::monotonic_ns();
         let pinned = pin_scanned_view_objects_with_table(
             &self.views[position],

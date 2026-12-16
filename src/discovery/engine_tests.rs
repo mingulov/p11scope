@@ -129948,3 +129948,254 @@ fn an_exe_read_after_the_generation_ended_is_not_kept() {
     );
     drop(child);
 }
+
+/// A mapping projection reads no file bytes: its RX proof is the
+/// never-read state (which files the named gap), never `CodeOnly`
+/// (which would claim verified absence for unread bytes).
+#[test]
+fn mapped_object_shell_is_never_evaluated() {
+    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let mapping = MapEntry {
+        start: 0x4000,
+        end: 0x5000,
+        file_offset: 0,
+        permissions: *b"r-xp",
+        device: Device { major: 8, minor: 1 },
+        inode: 7,
+        raw_path: Some(b"/lib/ld.so".to_vec()),
+    };
+    let module = mapped_object(&view, &mapping, std::path::Path::new("/lib/ld.so"));
+    assert_eq!(
+        module.rx_segment_proof,
+        RxSegmentProof::Unevaluated,
+        "a mapping projection never read its file: {module:?}"
+    );
+    assert!(
+        !module.table_decode_attempted,
+        "a projection attempts no decode"
+    );
+    assert!(
+        module.rx_segment_proof.needs_rx_gap(),
+        "the never-read state must file the gap, never absence"
+    );
+}
+
+/// The pre-exec prearm shell only pins and keys the interpreter: it
+/// reads no file bytes, so its RX proof is never-read, never
+/// `CodeOnly`.
+#[test]
+fn preexec_loader_module_shell_is_never_evaluated() {
+    let module = preexec_loader_module(
+        ProcessViewId(0),
+        crate::process::MountNamespaceId { device: 1, inode: 2 },
+        ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        "/lib64/ld-linux-x86-64.so.2".to_string(),
+    );
+    assert_eq!(
+        module.rx_segment_proof,
+        RxSegmentProof::Unevaluated,
+        "prearm reads no file bytes: {module:?}"
+    );
+    assert!(
+        !module.table_decode_attempted,
+        "prearm attempts no decode"
+    );
+}
+
+/// A live-publication shell carries observed tables, not file
+/// evidence: its RX proof is never-read, never `CodeOnly` — through
+/// the interface-return branch too.
+#[test]
+fn publication_module_shell_is_never_evaluated() {
+    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
+    record.name_class = DISCOVERY_NAME_OTHER;
+    record.interface_index = 3;
+    let table = ScannedTable {
+        version: (2, 40),
+        walk: "full",
+        entries: Vec::new(),
+        null_entries: Vec::new(),
+        unpinned: Vec::new(),
+        address: 0x1000,
+        file_offset: None,
+        live_return: false,
+        manifest_supported: true,
+        extension_impossible: false,
+    };
+    let module = publication_module(
+        &view,
+        &record,
+        "C_GetInterface",
+        ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        "/opt/p.so".to_string(),
+        table,
+    );
+    assert!(
+        !module.interfaces.is_empty(),
+        "the interface-return branch ran"
+    );
+    assert_eq!(
+        module.rx_segment_proof,
+        RxSegmentProof::Unevaluated,
+        "a publication shell never read its file: {module:?}"
+    );
+    assert!(
+        !module.table_decode_attempted,
+        "a publication shell attempts no decode"
+    );
+}
+
+/// A kernel-record lowering carries observed tables, not file
+/// evidence: the applied module's RX proof is never-read, never
+/// `CodeOnly`.
+#[test]
+fn lowered_kernel_record_module_is_never_evaluated() {
+    use crate::discovery::identity::open_view_object_cached;
+    use crate::process::MountTableCache;
+    let mut engine = Engine::empty();
+    let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+    engine.views.push(view);
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = std::fs::read("/bin/true").unwrap();
+    let mut budget = CaptureWorkBudget::default();
+    let mut mounts = MountTableCache::default();
+    let path = dir.path().join("target.so");
+    std::fs::write(&path, &bytes).unwrap();
+    let (_file, key) =
+        open_view_object_cached(&engine.views[0], &path, &mut mounts, &mut budget).unwrap();
+    let table = ScannedTable {
+        version: (2, 40),
+        walk: "full",
+        entries: vec![ScannedEntry {
+            name: "C_Initialize",
+            object: key,
+            object_path: path.to_str().unwrap().to_string(),
+            file_offset: 0x1000,
+        }],
+        null_entries: Vec::new(),
+        unpinned: Vec::new(),
+        address: 0,
+        file_offset: None,
+        live_return: true,
+        manifest_supported: false,
+        extension_impossible: false,
+    };
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+    record.pid_tgid = u64::from(std::process::id()) << 32;
+    record.hook_ts_ns = 1_000_000;
+    let mut session = ScriptedSession::default();
+    let outcome = engine
+        .apply_unowned_publication(
+            table,
+            true,
+            0,
+            &record,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            "live export discovery",
+        )
+        .unwrap();
+    assert!(
+        matches!(outcome, DiscoveryRecordOutcome::Applied { .. }),
+        "the publication applies: {outcome:?}"
+    );
+    let module = engine
+        .modules
+        .iter()
+        .find(|module| module.scanned.path == path.to_str().unwrap())
+        .expect("the lowered target is applied");
+    assert_eq!(
+        module.scanned.rx_segment_proof,
+        RxSegmentProof::Unevaluated,
+        "a lowering never read its file: {module:?}"
+    );
+    assert!(
+        !module.scanned.table_decode_attempted,
+        "a lowering attempts no decode"
+    );
+}
+
+/// Merging a never-read shell with a scanned module keeps the
+/// scan's verdict: silence is neutral, neither clearing data nor
+/// poisoning a clean proof. Two shells stay never-read.
+#[test]
+fn merge_scanned_module_keeps_verdict_over_never_read_shell() {
+    let module = |proof: RxSegmentProof, attempted: bool| ScannedModule {
+        rx_segment_proof: proof,
+        table_decode_attempted: attempted,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: ProcessViewId(0),
+        mount_namespace: crate::process::MountNamespaceId { device: 1, inode: 2 },
+        key: ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        path: "/opt/p.so".into(),
+        tables_scan_finished: false,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: Vec::new(),
+        tables: Vec::new(),
+        interfaces: Vec::new(),
+    };
+    for scanned in [
+        RxSegmentProof::CodeOnly,
+        RxSegmentProof::HoldsData,
+        RxSegmentProof::Unproven,
+    ] {
+        for swap in [false, true] {
+            let (first, second) = if swap {
+                (
+                    module(RxSegmentProof::Unevaluated, false),
+                    module(scanned, true),
+                )
+            } else {
+                (
+                    module(scanned, true),
+                    module(RxSegmentProof::Unevaluated, false),
+                )
+            };
+            let mut merged = vec![first];
+            merge_scanned_module(&mut merged, second);
+            assert_eq!(
+                merged.len(),
+                1,
+                "same file merges (scanned {scanned:?}, swapped {swap})"
+            );
+            assert_eq!(
+                merged[0].rx_segment_proof, scanned,
+                "the never-read shell must not move the scan's verdict (swapped {swap})"
+            );
+            assert!(
+                merged[0].table_decode_attempted,
+                "an attempt on either side counts (swapped {swap})"
+            );
+        }
+    }
+    let mut shells = vec![module(RxSegmentProof::Unevaluated, false)];
+    merge_scanned_module(&mut shells, module(RxSegmentProof::Unevaluated, false));
+    assert_eq!(
+        shells[0].rx_segment_proof,
+        RxSegmentProof::Unevaluated,
+        "two never-read shells stay never-read"
+    );
+    assert!(
+        !shells[0].table_decode_attempted,
+        "no attempt on either side stays unattempted"
+    );
+}

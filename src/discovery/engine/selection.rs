@@ -2575,7 +2575,8 @@ pub(super) fn publication_module(
         _ => Vec::new(),
     };
     ScannedModule {
-        rx_segment_proof: RxSegmentProof::CodeOnly,
+        // A publication shell reads no file bytes: never evaluated.
+        rx_segment_proof: RxSegmentProof::Unevaluated,
         table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,

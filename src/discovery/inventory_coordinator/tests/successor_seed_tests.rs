@@ -96,6 +96,7 @@ fn counts_for_an_ordinary_first_row_keep_base_zero_at_the_same_timing() {
         .find(|edge| edge.caller == caller)
         .expect("the caller has an edge");
     assert_eq!(edge.entry_count, 44);
+    assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
 #[test]
@@ -255,6 +256,7 @@ fn counts_for_a_minted_successor_with_dropped_setup_row_keep_base_zero() {
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 44);
+    assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
 #[test]
@@ -334,6 +336,7 @@ fn counts_for_a_hook_minted_successor_with_unread_setup_row_keep_base_zero() {
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 44);
+    assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
 #[test]
@@ -603,6 +606,7 @@ fn counts_for_a_successor_reviving_past_a_nonzero_tombstone_cover_no_seed() {
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 39);
+    assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
 #[test]
@@ -690,8 +694,9 @@ fn counts_for_a_late_bound_setup_first_row_base_past_the_seed() {
 }
 
 /// Unproven-seed-exclusion gaps on the scene: every weak-evidence
-/// single-call exclusion discloses through exactly one.
-fn unproven_seed_gaps(native: &NativeScene) -> usize {
+/// single-call exclusion discloses through exactly one. Shared with
+/// the scope sibling, which pins the same absence on its shapes.
+pub(super) fn unproven_seed_gaps(native: &NativeScene) -> usize {
     native
         .scene
         .coordinator

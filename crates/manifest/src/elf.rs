@@ -675,14 +675,23 @@ pub struct RawScanElfFacts {
     pub witness_fault: bool,
     /// What the ELF structure proves about executable file bytes: an
     /// allocated non-code section (`.rodata` on the default aarch64
-    /// link) or, when sections say nothing, a data-naming program
-    /// header overlapping executable file bytes proves the sweep —
-    /// which reads non-executable mappings only — leaves file-backed
-    /// data unexamined. Sectionless or otherwise unevaluated contents
-    /// prove nothing either way and fail closed to `Unproven`. Any
-    /// verdict over the swept mappings other than `CodeOnly` must file
-    /// a coverage gap, never verified absence.
+    /// link) or a data-naming program header overlapping executable
+    /// file bytes proves the sweep — which reads non-executable
+    /// mappings only — leaves file-backed data unexamined unless the
+    /// scan examines the described ranges below with the mapping
+    /// reader. Sectionless or otherwise unevaluated contents prove
+    /// nothing either way and fail closed to `Unproven`. Any verdict
+    /// over the swept mappings other than `CodeOnly` must be examined
+    /// or file a coverage gap, never verified absence.
     pub rx_segment_proof: RxSegmentProof,
+    /// Described file-backed data ranges inside executable file
+    /// bytes (merged, sorted): the section and data-header claims
+    /// that proved `HoldsData`. Empty unless the verdict is
+    /// `HoldsData`. The scan reads these ranges at their mapped
+    /// addresses with the same bounded reader as other data mappings
+    /// and decodes them the same way; a named gap remains only for
+    /// bytes that cannot be read.
+    pub rx_data_ranges: Vec<(u64, u64)>,
     pub excluded_anchor_ranges: Vec<(u64, u64)>,
     pub structural_bytes: u64,
     pub work_units: u64,
@@ -1242,6 +1251,10 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
     let (object, abi, mut executable_ranges) = classified_validated_object(data)?;
     let mut ranges = Vec::new();
     let mut work_units = 0u64;
+    // Declared beside the other macro inputs (macro hygiene resolves
+    // the `rx_segment_proof!` body against this scope): the described
+    // RX data ranges the detector collects.
+    let mut rx_data_ranges = Vec::new();
     merge_raw_metadata_ranges(&mut executable_ranges, &mut work_units);
     macro_rules! collect {
         ($elf:expr) => {{
@@ -1384,9 +1397,11 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
     // What executable file bytes prove: described non-code bytes
     // overlapping an executable LOAD — an allocated or deallocated
     // non-executable section (`.rodata` on the default aarch64 link,
-    // hidden or not) or, when sections say nothing, a data-naming
-    // program header — prove the sweep, which reads non-executable
-    // mappings only, leaves file-backed data unexamined. Section
+    // hidden or not) or a data-naming program header — prove the
+    // sweep, which reads non-executable mappings only, leaves
+    // file-backed data unexamined. Every such claim joins the
+    // collected ranges (sections and headers alike), so the scan can
+    // examine each one. Section
     // file ranges are definitional (every valid range describes
     // bytes), so allocation never excuses described RX bytes; only
     // allocated-and-executable sections count as code cover, and
@@ -1491,12 +1506,20 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                     if alloc_exec {
                         evaluated_rx = true;
                     } else {
+                        // No early break: every described range is
+                        // collected below so the scan can examine each
+                        // one; the verdict is unchanged by the rest.
                         holds = true;
-                        break;
+                        rx_data_ranges.push((start, end));
                     }
                 }
             }
-            if !holds {
+            // Unconditional: program-header claims join the collected
+            // section ranges even when a section already held (the
+            // verdict checks `holds` first, so gathering more ranges
+            // cannot change it — and a poisoned program claim beside
+            // held sections still reports `HoldsData`, as before).
+            {
                 for program in programs {
                     work_units = work_units.saturating_add(1);
                     let (start, size) = program.file_range(endian);
@@ -1534,10 +1557,11 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                     }
                     if start < end && overlaps_executable(&executable_ranges, start, end) {
                         holds = true;
-                        break;
+                        rx_data_ranges.push((start, end));
                     }
                 }
             }
+            merge_raw_metadata_ranges(&mut rx_data_ranges, &mut work_units);
             if holds {
                 RxSegmentProof::HoldsData
             } else if rx_poisoned {
@@ -1564,6 +1588,7 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
         getter_present: walk.getter_present,
         witness_fault: walk.witness_fault,
         rx_segment_proof,
+        rx_data_ranges,
         excluded_anchor_ranges: ranges,
         // export_table_bytes already includes the ELF/program headers.
         structural_bytes: export_table_bytes(&object, data.len() as u64)

@@ -8800,14 +8800,20 @@ fn rx_shaped_provider_elf(rx_rodata: bool) -> Vec<u8> {
     bytes
 }
 
-/// ARM link shape (`.rodata` merged into the executable LOAD): the
-/// sweep never examines that data, so the table-less module files the
+/// ARM link shape (`.rodata` merged into the executable LOAD) with
+/// the RX-mapped data unreadable (a memory hole over it): the scan
+/// cannot examine those bytes, so the table-less module files the
 /// named not-scanned gap — never verified absence — and the scan does
-/// not finish for it.
+/// not finish for it. Readable RX bytes are examined instead (see
+/// `rx_described_note_bytes_are_examined_instead_of_gapped`).
 #[test]
 fn rx_resident_rodata_files_a_coverage_gap_not_verified_absence() {
     let mut f = BracketFixture::new(8, false);
     std::fs::write(&f.path, rx_shaped_provider_elf(true)).unwrap();
+    // The crafted `.rodata` (file 0xc0..0xd0) and note (0xd0..0xe0)
+    // map through r-xp [0x1000, 0x2000) at file offset 0: the hole
+    // makes both described ranges unreadable.
+    f.hole = Some((0x10c0, 0x10f0));
     let outcome = f
         .run(&mut CaptureWorkBudget::default())
         .expect("an RX-rodata scan completes");
@@ -8867,14 +8873,17 @@ fn separate_rodata_keeps_verified_absence() {
 }
 
 /// Merged-code scan that decodes a real table from non-executable
-/// data: the table publishes and stays usable, but `.rodata` in RX
-/// was never examined, so the module still files the not-scanned gap
-/// and the scan does not finish for it — "exactly one table" stays
-/// unproven over a partially swept surface.
+/// data while `.rodata` in RX is unreadable (a memory hole over
+/// it): the table publishes and stays usable, but the RX bytes were
+/// never examined, so the module still files the not-scanned gap and
+/// the scan does not finish for it — "exactly one table" stays
+/// unproven over a partially swept surface. Readable RX bytes are
+/// examined instead (see `rx_mapped_const_table_is_found_not_gapped`).
 #[test]
 fn rx_resident_rodata_with_decoded_table_still_files_the_gap() {
     let mut f = BracketFixture::new(8, true);
     std::fs::write(&f.path, rx_shaped_provider_elf(true)).unwrap();
+    f.hole = Some((0x10c0, 0x10f0));
     let outcome = f
         .run(&mut CaptureWorkBudget::default())
         .expect("a merged scan with tables completes");
@@ -13551,6 +13560,7 @@ fn inventory_runtime_interface_and_cache_bounds_are_independent_and_exact() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_elf_export_facts(key(1), facts.clone()));
@@ -13591,6 +13601,7 @@ fn capture_file_caches_refuse_past_entry_ceilings() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(key(0), inspected.clone()));
@@ -13637,6 +13648,7 @@ fn capture_file_caches_refuse_past_byte_ceiling() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     for i in 0..200 {
@@ -13721,6 +13733,7 @@ fn btrfs_equal_pin_twins_never_share_an_inspection() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(twin_a, inspected));
@@ -13765,6 +13778,7 @@ fn same_file_inspection_is_reused_from_cache() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_inspected_file(key, inspected.clone()));
@@ -13791,6 +13805,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let exact_bytes = export_cache_bytes(&key, &exact);
@@ -13810,6 +13825,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     assert_eq!(export_cache_bytes(&key, &one_over), exact_bytes + 1);
@@ -13849,6 +13865,7 @@ fn inventory_loader_cache_bounds_are_separate_and_exact() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     assert!(budget.note_elf_export_facts(export_key(1), exports.clone()));
@@ -14681,6 +14698,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let loader_facts = LoaderElfFacts {
@@ -14826,6 +14844,7 @@ fn preopen_facts_carry_across_take_install_with_exact_bytes() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -15292,6 +15311,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
                     getter_present: false,
                     witness_fault: false,
                     rx_segment_proof: RxSegmentProof::CodeOnly,
+                    rx_data_ranges: Vec::new(),
                     excluded_anchor_ranges: Vec::new(),
                 },
                 stored_ns: now_ns,
@@ -15392,6 +15412,7 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
                     getter_present: false,
                     witness_fault: false,
                     rx_segment_proof: RxSegmentProof::CodeOnly,
+                    rx_data_ranges: Vec::new(),
                     excluded_anchor_ranges: Vec::new(),
                 },
                 stored_ns: now_ns,
@@ -15811,6 +15832,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let mut budget = CaptureWorkBudget::default();
@@ -15902,6 +15924,7 @@ fn inventory_carried_cold_entries_are_reclaimed_before_a_live_entry() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -15954,6 +15977,7 @@ fn inventory_refused_byte_ceiling_insertion_keeps_carried_entries() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -16019,6 +16043,7 @@ fn inventory_byte_ceiling_evicts_until_the_insertion_fits() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -16105,6 +16130,7 @@ fn decode_cursor_for_test(
         targets: Vec::new(),
         complete,
         validated: complete,
+        rx_examined: false,
         seq,
     };
     (key, cursor)
@@ -21527,6 +21553,7 @@ fn advancing_a_cursor_keeps_its_creation_order() {
             false,
             &[],
             true,
+            false,
         );
     };
     advance(&mut budget, Some(key_a.clone()), 5);
@@ -21578,6 +21605,7 @@ fn budgets_without_carried_facts_refuse_without_an_eviction_scan() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
 
@@ -25416,4 +25444,232 @@ fn unscoped_scan_with_unavailable_witness_keeps_refusing() {
         "the canonical unavailable gap stands, got {:?}",
         outcome.skipped(),
     );
+}
+
+/// Build a cc `.so`, then patch it into the Fedora separate-code
+/// shape: the first executable LOAD covers file `[0, 0x1000)` and the
+/// named data section moves to `[data_start, data_start + data_len)`
+/// inside it. Only two surgical patches (one program header, one
+/// section header); every other header — including the export tables
+/// — is the linker's own. Fails loudly when the host toolchain
+/// cannot build the shape (never a silent skip).
+fn patch_rx_data_shape(so_bytes: &[u8], data_start: u64, data_len: u64) -> Vec<u8> {
+    fn le_u16_at(bytes: &[u8], offset: usize) -> u16 {
+        u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+    }
+    fn le_u32_at(bytes: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    }
+    fn le_u64_at(bytes: &[u8], offset: usize) -> u64 {
+        u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+    }
+    assert_eq!(&so_bytes[..4], b"\x7fELF", "a cc .so is ELF");
+    assert_eq!(so_bytes[4], 2, "the test .so is 64-bit");
+    assert!(
+        so_bytes.len() as u64 >= 0x1000,
+        "the test .so covers the patched RX file range"
+    );
+    let mut patched = so_bytes.to_vec();
+    // First executable LOAD -> file [0, 0x1000), matching the fixture's
+    // scripted r-xp mapping (file offset 0, length 0x1000).
+    let phoff = le_u64_at(&patched, 0x20) as usize;
+    let phentsize = le_u16_at(&patched, 0x36) as usize;
+    let phnum = le_u16_at(&patched, 0x38) as usize;
+    let mut rx_patched = false;
+    for index in 0..phnum {
+        let base = phoff + index * phentsize;
+        let p_type = le_u32_at(&patched, base);
+        let p_flags = le_u32_at(&patched, base + 4);
+        if p_type == 1 && p_flags & 0x1 != 0 {
+            let p_vaddr = le_u64_at(&patched, base + 16);
+            let p_memsz = le_u64_at(&patched, base + 40);
+            let p_align = le_u64_at(&patched, base + 48);
+            assert_eq!(
+                p_vaddr % p_align,
+                0,
+                "the RX LOAD stays congruent after the offset patch"
+            );
+            patched[base + 8..base + 16].copy_from_slice(&0u64.to_le_bytes());
+            patched[base + 16..base + 24].copy_from_slice(&p_vaddr.to_le_bytes());
+            patched[base + 32..base + 40].copy_from_slice(&0x1000u64.to_le_bytes());
+            patched[base + 40..base + 48].copy_from_slice(&p_memsz.max(0x1000).to_le_bytes());
+            rx_patched = true;
+            break;
+        }
+    }
+    assert!(rx_patched, "the test .so has an executable LOAD");
+    // The data section moves inside the patched RX file range.
+    let shoff = le_u64_at(&patched, 0x28) as usize;
+    let shentsize = le_u16_at(&patched, 0x3a) as usize;
+    let shnum = le_u16_at(&patched, 0x3c) as usize;
+    let shstrndx = le_u16_at(&patched, 0x3e) as usize;
+    let str_base = shoff + shstrndx * shentsize;
+    let str_off = le_u64_at(&patched, str_base + 24) as usize;
+    let section_name = |base: usize| -> &[u8] {
+        let name_off = le_u32_at(&patched, base) as usize;
+        let start = str_off + name_off;
+        let end = patched[start..]
+            .iter()
+            .position(|byte| *byte == 0)
+            .map(|len| start + len)
+            .unwrap_or(patched.len());
+        &patched[start..end]
+    };
+    let mut data_patched = false;
+    for index in 0..shnum {
+        let base = shoff + index * shentsize;
+        if section_name(base) != b".rodata" {
+            continue;
+        }
+        let flags = le_u64_at(&patched, base + 8);
+        assert_eq!(flags & 0x6, 0x2, ".rodata is allocated non-executable data");
+        patched[base + 24..base + 32].copy_from_slice(&data_start.to_le_bytes());
+        patched[base + 32..base + 40].copy_from_slice(&data_len.to_le_bytes());
+        data_patched = true;
+        break;
+    }
+    assert!(data_patched, "the test .so has a .rodata section");
+    assert!(
+        data_start
+            .checked_add(data_len)
+            .is_some_and(|end| end <= 0x1000),
+        "the data range fits the patched RX file range"
+    );
+    patched
+}
+
+/// cc-built provider mutated into the Fedora shape: `.rodata` file
+/// bytes described inside the executable LOAD. Returns the fixture
+/// with the provider file replaced (same path, same dev/ino).
+fn rx_data_fixture(data_start: u64, data_len: u64) -> BracketFixture {
+    let source = "const int p11scope_rx_anchor = 42;\nint p11scope_rx_probe = 1;\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src_path = dir.path().join("rxprobe.c");
+    let so_path = dir.path().join("rxprobe.so");
+    std::fs::write(&src_path, source).unwrap();
+    let built = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-O0"])
+        .arg(&src_path)
+        .arg("-o")
+        .arg(&so_path)
+        .status()
+        .unwrap();
+    assert!(built.success(), "fixture .so build failed: {built}");
+    let so_bytes = std::fs::read(&so_path).unwrap();
+    let patched = patch_rx_data_shape(&so_bytes, data_start, data_len);
+    let fixture = BracketFixture::new(8, false);
+    std::fs::write(&fixture.path, &patched).unwrap();
+    fixture
+}
+
+/// WEAK form (Fedora owned-provider): described data bytes live in
+/// the RX LOAD but hold no table. The scan examines those bytes with
+/// the mapping reader instead of filing the not-scanned gap: no gap
+/// row, verified absence, finished, unstopped — the 0.8.0 verdict.
+#[test]
+fn rx_described_note_bytes_are_examined_instead_of_gapped() {
+    let mut fixture = rx_data_fixture(0x300, 0x60);
+    let mut budget = CaptureWorkBudget::default();
+    let outcome = fixture.run(&mut budget).expect("the scan runs");
+    let ScanOutcome::Scanned {
+        modules, skipped, ..
+    } = outcome
+    else {
+        panic!("scripted memory is readable");
+    };
+    let module = modules
+        .iter()
+        .find(|module| module.path == fixture.path.display().to_string())
+        .expect("the hinted provider is scanned");
+    assert_eq!(
+        module.rx_segment_proof,
+        RxSegmentProof::HoldsData,
+        "the oracle shape holds data in RX"
+    );
+    assert!(
+        !skipped
+            .iter()
+            .any(|skip| skip.subject == module.path && reason_is_rx_gap(&skip.reason)),
+        "examined RX bytes file no gap: {skipped:?}"
+    );
+    assert!(
+        skipped
+            .iter()
+            .any(|skip| skip.subject == module.path && skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+        "the empty decode keeps verified absence: {skipped:?}"
+    );
+    assert!(module.tables_scan_finished, "the examined scan finishes");
+    assert!(
+        !module.tables_decode_stopped,
+        "the examined scan is unstopped"
+    );
+}
+
+/// STRONG form (noseparate-code `.rodata` in RX): a const table
+/// lives at RX-mapped bytes. The scan decodes it from the described
+/// range with the mapping reader — the table is found, no gap files,
+/// the scan finishes.
+#[test]
+fn rx_mapped_const_table_is_found_not_gapped() {
+    use std::os::unix::fs::FileExt as _;
+    // File [0x500, 0xa00): real alignment padding in the test .so,
+    // described as data only by the patched `.rodata` — clear of the
+    // file's real metadata ([0x270, 0x490)), where the decoder
+    // rightly refuses table candidates as non-witnesses.
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    // The proven table blob, written at the RX-mapped address of file
+    // 0x500 (the fixture's r-xp mapping covers file [0, 0x1000) at
+    // [0x1000, 0x2000)): version [2, 40], slot targets in the own
+    // text mapping and /dependency.so, like `populate_provider_memory`.
+    let base = 0x1500u64;
+    let width = 8usize;
+    let mut table = vec![0u8; 69 * width];
+    table[..2].copy_from_slice(&[2, 40]);
+    for slot in 0..68 {
+        let pointer: u64 = match slot {
+            0 => 0x1100,
+            1 => 0,
+            _ => 0x9100,
+        };
+        table[(slot + 1) * width..(slot + 2) * width]
+            .copy_from_slice(&pointer.to_le_bytes()[..width]);
+    }
+    fixture.mem.write_all_at(&table, base).unwrap();
+    let mut budget = CaptureWorkBudget::default();
+    let outcome = fixture.run(&mut budget).expect("the scan runs");
+    let ScanOutcome::Scanned {
+        modules, skipped, ..
+    } = outcome
+    else {
+        panic!("scripted memory is readable");
+    };
+    let module = modules
+        .iter()
+        .find(|module| module.path == fixture.path.display().to_string())
+        .expect("the hinted provider is scanned");
+    assert_eq!(
+        module.rx_segment_proof,
+        RxSegmentProof::HoldsData,
+        "the oracle shape holds data in RX"
+    );
+    assert!(
+        !module.tables.is_empty(),
+        "the RX-mapped table is found: {skipped:?}"
+    );
+    assert!(
+        module.tables.iter().any(|table| table.address == base),
+        "the table decodes at its RX address: {:?}",
+        module
+            .tables
+            .iter()
+            .map(|table| table.address)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !skipped
+            .iter()
+            .any(|skip| skip.subject == module.path && reason_is_rx_gap(&skip.reason)),
+        "examined RX bytes file no gap: {skipped:?}"
+    );
+    assert!(module.tables_scan_finished, "the examined scan finishes");
 }

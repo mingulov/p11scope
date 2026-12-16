@@ -8756,6 +8756,7 @@ fn concise_cap_keeps_run_wide_and_terminal_progress_rows() {
             targets: Vec::new(),
             complete: false,
             validated: false,
+            rx_examined: false,
             seq: 0,
         };
         let mut budget = crate::discovery::scan::CaptureWorkBudget::default()
@@ -9106,6 +9107,7 @@ fn member_continuation_filter_drops_pin_mount_table_stops() {
         targets: Vec::new(),
         complete: false,
         validated: false,
+        rx_examined: false,
         seq: 0,
     };
     let tricky_path = format!("/tmp/evil/{WORK_CEILING_REASON}/libprovider.so");
@@ -9285,6 +9287,7 @@ fn member_continuation_filter_keeps_no_table_diagnosis() {
         targets: Vec::new(),
         complete: false,
         validated: false,
+        rx_examined: false,
         seq: 0,
     };
     let mut budget = crate::discovery::scan::CaptureWorkBudget::default()

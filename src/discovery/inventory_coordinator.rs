@@ -45688,6 +45688,7 @@ int main(void) {
             targets: Vec::new(),
             complete: false,
             validated: false,
+            rx_examined: false,
             seq: 0,
         };
         let mut budget = crate::discovery::scan::CaptureWorkBudget::default()
@@ -45760,6 +45761,7 @@ int main(void) {
             targets: Vec::new(),
             complete,
             validated: complete,
+            rx_examined: false,
             seq: 0,
         }
     }
@@ -46886,6 +46888,7 @@ int main(void) {
                 targets: Vec::new(),
                 complete: true,
                 validated: true,
+                rx_examined: false,
                 seq: u64::from(index),
             };
             assert!(budget.record_decode_cursor(key, cursor));

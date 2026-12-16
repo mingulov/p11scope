@@ -447,6 +447,175 @@ pub(super) fn module_refused_undecoded(
     module.tables.is_empty() && refusals_after.0 > refusals_before.0
 }
 
+/// Examine described RX data ranges with the mapping reader: for a
+/// `HoldsData` module, translate each file range to its covering
+/// executable mappings, read it with the same bounded reader as other
+/// data mappings (`read_mapping_from`), and decode tables and
+/// interfaces from the bytes with the same sweeps. Decoded rows join
+/// the module's tables and interfaces (deduped like sweep rows);
+/// short reads file the same per-mapping rows as data shorts. Runs
+/// after the data sweeps so RX bytes never starve them. Returns
+/// whether every range was fully examined with no new rows: only then
+/// may the scan withhold the not-scanned RX gap. Fails closed
+/// everywhere: an uncovered range, a short read, a length mismatch,
+/// an address overflow, or any decode-stop row withholds. Outside
+/// cursor frontiers (ranges re-examine whole each pass, like the
+/// carried-triple link step): foreign resume state is drained, never
+/// consumed, and RX progress is never staged.
+#[allow(clippy::too_many_arguments)]
+fn examine_rx_data_ranges<'a>(
+    mem: &impl ScanMemory,
+    group: &[&MapEntry],
+    rx_data_ranges: &[(u64, u64)],
+    layout: LinuxLayout,
+    evidence: &ObjectExports<'_>,
+    excluded_anchor_ranges: &[(u64, u64)],
+    map_index: &MapIndex<'a>,
+    key: ObjectKey,
+    view: &ProcessView,
+    budget: &mut CaptureWorkBudget,
+    operation_bytes: &mut u64,
+    module_path: &str,
+    tables: &mut Vec<ScannedTable>,
+    interfaces: &mut Vec<ScannedInterface>,
+    dependency: &mut ScanDependencies<'a>,
+    skipped: &mut Vec<Skipped>,
+    io_exhausted: &mut bool,
+) -> bool {
+    let mut fully_examined = true;
+    for &(start, end) in rx_data_ranges {
+        if start >= end {
+            fully_examined = false;
+            continue;
+        }
+        let mut covered = false;
+        for entry in group {
+            if entry.permissions[0] != b'r' || entry.permissions[2] != b'x' {
+                continue;
+            }
+            let mapping_len = entry.end.saturating_sub(entry.start);
+            let map_file_end = entry.file_offset.saturating_add(mapping_len);
+            let overlap_start = start.max(entry.file_offset);
+            let overlap_end = end.min(map_file_end);
+            if overlap_start >= overlap_end {
+                continue;
+            }
+            covered = true;
+            let Some(read_start) = entry
+                .start
+                .checked_add(overlap_start.saturating_sub(entry.file_offset))
+            else {
+                fully_examined = false;
+                continue;
+            };
+            let Some(read_end) = entry
+                .start
+                .checked_add(overlap_end.saturating_sub(entry.file_offset))
+            else {
+                fully_examined = false;
+                continue;
+            };
+            let mut sub = (*entry).clone();
+            sub.start = read_start;
+            sub.end = read_end;
+            let rows_before = skipped.len();
+            let (bytes, short, exhausted) =
+                read_mapping_from(mem, &sub, 0, budget, operation_bytes);
+            let short = match short {
+                Some(reason)
+                    if !exhausted
+                        && reason.contains(ZERO_READ_CAUSE)
+                        && zero_read_names_exit(view) =>
+                {
+                    Some(reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE))
+                }
+                short => short,
+            };
+            if let Some(reason) = short {
+                skipped.push(scan_skip(module_path, reason));
+            }
+            if exhausted {
+                *io_exhausted = true;
+            }
+            let want = overlap_end.saturating_sub(overlap_start) as usize;
+            if bytes.len() != want {
+                // A length mismatch without a row would present a
+                // partial decode as examined: fail closed.
+                fully_examined = false;
+            }
+            if !bytes.is_empty() {
+                // Foreign resume state belongs to data snapshots, not
+                // to this range: drain it so the RX sweep starts at
+                // word zero, and drain the RX progress after so none
+                // leaks into cursor frontiers or the next object.
+                let _ = budget.take_table_resume();
+                let (found, decode_rows) = detect_tables_with_clock(
+                    layout,
+                    &bytes,
+                    sub.start,
+                    map_index,
+                    budget,
+                    Some(evidence),
+                    excluded_anchor_ranges,
+                    crate::attach::monotonic_ns,
+                );
+                let _ = budget.take_table_swept();
+                let _ = budget.take_table_anchors_out();
+                dependency.retain_tables(&found, &bytes, sub.start, layout, map_index, budget);
+                for table in found {
+                    if !tables.contains(&table) {
+                        tables.push(table);
+                    }
+                }
+                skipped.extend(
+                    decode_rows
+                        .into_iter()
+                        .map(|reason| scan_skip(module_path, reason)),
+                );
+                let _ = budget.take_iface_resume();
+                let (ifaces, iface_rows) = scan_interfaces_for_layout(
+                    layout,
+                    &bytes,
+                    sub.start,
+                    mem,
+                    tables,
+                    map_index,
+                    key,
+                    budget,
+                    operation_bytes,
+                    Some(view.id()),
+                );
+                let _ = budget.take_iface_swept();
+                for interface in ifaces {
+                    if !interfaces
+                        .iter()
+                        .any(|known| same_interface(known, &interface))
+                    {
+                        interfaces.push(interface);
+                    }
+                }
+                if iface_rows.iter().any(|reason| reason == IO_CEILING_REASON) {
+                    *io_exhausted = true;
+                }
+                skipped.extend(
+                    iface_rows
+                        .into_iter()
+                        .map(|reason| scan_skip(module_path, reason)),
+                );
+            }
+            if skipped.len() != rows_before {
+                // Any new row — a short read or a decode stop —
+                // withholds: the range was not fully examined.
+                fully_examined = false;
+            }
+        }
+        if !covered {
+            fully_examined = false;
+        }
+    }
+    fully_examined
+}
+
 /// The ceiling that refused table decodes: the discovery-window
 /// allowance under the Inventory policy, else the exhausted retained
 /// budget (file keys, runtime keys, or both — a runtime-keys refusal
@@ -1523,6 +1692,7 @@ pub(super) fn scan_view_examined_mode(
             getter_present,
             witness_fault,
             rx_segment_proof,
+            rx_data_ranges,
             excluded_anchor_ranges,
         } = facts;
         let layout = target_layout(abi);
@@ -1847,8 +2017,11 @@ pub(super) fn scan_view_examined_mode(
                 // Proven empty on an earlier pass (validated unchanged
                 // since): the absence row stands, like a fresh complete
                 // scan's — unless the file's RX bytes were never
-                // examined, which files the gap instead.
-                let reason = if rx_segment_proof.needs_rx_gap() {
+                // examined, which files the gap instead. The cursor's
+                // own examination flag decides: the staging pass
+                // examined or it did not.
+                let rx_gap = rx_segment_proof.needs_rx_gap() && !cursor.rx_examined;
+                let reason = if rx_gap {
                     rx_gap_reason(rx_segment_proof, &module.path, hinted)
                 } else {
                     no_table_found_reason(&module.path, hinted)
@@ -1864,12 +2037,13 @@ pub(super) fn scan_view_examined_mode(
             // does unscanned RX evidence, which no complete cursor may
             // ever claim (a cursor that complete-staged beside a gap
             // row fails closed to stopped here).
-            module.tables_scan_finished = !witness_unproven && !rx_segment_proof.needs_rx_gap();
+            let rx_gap = rx_segment_proof.needs_rx_gap() && !cursor.rx_examined;
+            module.tables_scan_finished = !witness_unproven && !rx_gap;
             // A completed decode proved unstopped on an earlier pass: the
             // replay carries it clear, witness or not — unless RX bytes
             // went unexamined, which stops the re-emit like the scan's
             // own truncating row would.
-            module.tables_decode_stopped = rx_segment_proof.needs_rx_gap();
+            module.tables_decode_stopped = rx_gap;
             modules.push(module);
             continue;
         }
@@ -2222,6 +2396,9 @@ pub(super) fn scan_view_examined_mode(
                 data_len: data.len(),
                 complete: false,
                 unlinked: stopped_unlinked,
+                // The stopped path never reaches the RX examination
+                // below: fail closed, the next pass re-examines.
+                rx_examined: false,
             });
             if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
                 undecoded_ceiling_files += 1;
@@ -2362,6 +2539,47 @@ pub(super) fn scan_view_examined_mode(
         for (index, interface) in module.interfaces.iter_mut().enumerate() {
             interface.index = index;
         }
+        // Described RX data (a `.rodata` or note the file places in an
+        // executable LOAD, as Fedora's separate-code link does with the
+        // build-id note): examine it with the mapping reader after the
+        // data sweeps, so a provider the sweep fully examined keeps no
+        // gap. Only `HoldsData` carries ranges; every other verdict
+        // keeps the gap below (`Unproven` claims cannot be read at
+        // all). An empty range list withholds: `HoldsData` without
+        // ranges proves nothing examinable.
+        let rx_fully_examined =
+            if rx_segment_proof == RxSegmentProof::HoldsData && !rx_data_ranges.is_empty() {
+                let evidence = ObjectExports {
+                    object: key,
+                    symbols: &exports,
+                    getter_present,
+                    witness_fault,
+                };
+                examine_rx_data_ranges(
+                    mem,
+                    &group,
+                    &rx_data_ranges,
+                    layout,
+                    &evidence,
+                    &excluded_anchor_ranges,
+                    &map_index,
+                    key,
+                    view,
+                    budget,
+                    &mut operation_bytes,
+                    &module.path,
+                    &mut module.tables,
+                    &mut module.interfaces,
+                    &mut *dependency,
+                    &mut skipped,
+                    &mut io_exhausted,
+                )
+            } else {
+                false
+            };
+        for (index, interface) in module.interfaces.iter_mut().enumerate() {
+            interface.index = index;
+        }
         // A module that yielded nothing is owed an answer, whoever decided it was a
         // provider: an operator who named it with `--module`, or this scan itself,
         // which classified it by its exports and will report it in `discovery[]` and
@@ -2392,12 +2610,15 @@ pub(super) fn scan_view_examined_mode(
         // Not-scanned RX evidence is independent of the decoded-table
         // count and of the empty-row suppression below: the sweep reads
         // non-executable mappings only, so executable bytes the file
-        // proves (or fails to disprove) hold data are unexamined
-        // whether zero, one, or many tables decoded, and whether the
-        // empty row is held for a later pass. Only refused-undecoded
-        // modules (never examined) and unhinted getter objects (the
-        // suite's examined-but-unclaimed promise) file no RX row here.
+        // proves (or fails to disprove) hold data are unexamined —
+        // unless the examination above read and decoded every
+        // described range — whether zero, one, or many tables decoded,
+        // and whether the empty row is held for a later pass. Only
+        // refused-undecoded modules (never examined) and unhinted
+        // getter objects (the suite's examined-but-unclaimed promise)
+        // file no RX row here.
         let rx_gap_due = rx_segment_proof.needs_rx_gap()
+            && !rx_fully_examined
             && !(getter_object && !hinted)
             && !module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts());
         if module.tables.is_empty() {
@@ -2500,6 +2721,7 @@ pub(super) fn scan_view_examined_mode(
             data_len: data.len(),
             complete: decode_finished && !withhold_complete,
             unlinked: unlinked_remaining,
+            rx_examined: rx_fully_examined,
         });
         if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
             undecoded_ceiling_files += 1;

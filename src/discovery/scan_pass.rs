@@ -262,6 +262,14 @@ pub(crate) struct DecodeCursor {
     /// Both sweeps finished: the object is fully decoded and costs ~zero
     /// work on later passes (validation only) until it changes.
     pub(crate) complete: bool,
+    /// The staging pass examined every described RX data range with
+    /// the mapping reader (or the file described none): a replay may
+    /// re-emit beside `HoldsData` without refiling the not-scanned
+    /// gap. `false` fails closed to the gap. The cursor key (pid,
+    /// start time, file pin, exec image) plus the mapping fingerprint
+    /// prove the examined bytes unchanged, and RX mappings are not
+    /// writable, so no re-read is owed on replay.
+    pub(crate) rx_examined: bool,
     /// Mappings and dependencies proven by a bracket that ran: rows
     /// staged after a bracket that never ran (budget-starved before
     /// validating) ride unvalidated and must re-prove their bytes and
@@ -3764,6 +3772,7 @@ mod departed_prune_tests {
             targets: Vec::new(),
             complete,
             validated: complete,
+            rx_examined: false,
             seq: 0,
         }
     }

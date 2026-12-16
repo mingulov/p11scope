@@ -68,6 +68,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         getter_present,
         witness_fault,
         rx_segment_proof,
+        rx_data_ranges,
     ) = if budget.retained_mapped_identity(file).is_some() {
         let snapshot = read_elf_snapshot(file, budget)?;
         // The snapshot read charged the bytes incrementally; spend
@@ -85,6 +86,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
             facts.getter_present,
             facts.witness_fault,
             facts.rx_segment_proof,
+            facts.rx_data_ranges,
         )
     } else {
         // Both policies bound the tables before the parse and debit
@@ -137,6 +139,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
             facts.getter_present,
             facts.witness_fault,
             facts.rx_segment_proof,
+            facts.rx_data_ranges,
         )
     };
     budget.spend(work_rest).map_err(str::to_string)?;
@@ -149,6 +152,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         getter_present,
         witness_fault,
         rx_segment_proof,
+        rx_data_ranges,
         excluded_anchor_ranges,
     })
 }
@@ -530,9 +534,14 @@ pub(crate) struct ElfExportFacts {
     pub(crate) witness_fault: bool,
     /// What the file's ELF structure proves about its executable
     /// bytes (see `RawScanElfFacts`): any verdict other than
-    /// `CodeOnly` files the not-scanned RX gap, never verified
-    /// absence.
+    /// `CodeOnly` is examined or files the not-scanned RX gap, never
+    /// verified absence.
     pub(crate) rx_segment_proof: RxSegmentProof,
+    /// Described file-backed data ranges inside executable file
+    /// bytes (see `RawScanElfFacts`): non-empty only for `HoldsData`.
+    /// The scan reads these at their mapped addresses with the
+    /// mapping reader and decodes them like swept bytes.
+    pub(crate) rx_data_ranges: Vec<(u64, u64)>,
     pub(crate) excluded_anchor_ranges: Vec<(u64, u64)>,
 }
 
@@ -830,6 +839,7 @@ impl RetainedFileFacts {
             targets: Vec::new(),
             complete: false,
             validated: false,
+            rx_examined: false,
             seq: 0,
         };
         let mut budget =
@@ -1525,6 +1535,9 @@ pub(super) struct PendingCursor {
     /// Unlinked triple addresses still awaiting their table: carried
     /// hints the link step could not resolve this pass.
     pub(super) unlinked: Vec<u64>,
+    /// This pass examined every described RX data range (see
+    /// `DecodeCursor::rx_examined`).
+    pub(super) rx_examined: bool,
 }
 
 /// Whether every mapping the cached decode depended on still
@@ -1566,6 +1579,7 @@ pub(super) fn record_pending_cursor(
             staged.complete,
             &staged.unlinked,
             true,
+            staged.rx_examined,
         );
     }
 }
@@ -1603,6 +1617,7 @@ pub(super) fn record_pending_cursor_uncompleted(
             false,
             &staged.unlinked,
             validated,
+            staged.rx_examined,
         );
     }
 }
@@ -1632,6 +1647,7 @@ pub(super) fn record_module_cursor(
     complete: bool,
     unlinked: &[u64],
     validated: bool,
+    rx_examined: bool,
 ) {
     let tables_at_end = frontier_tables.snapshot >= data_len;
     let ifaces_at_end = frontier_ifaces.snapshot >= data_len;
@@ -1668,6 +1684,7 @@ pub(super) fn record_module_cursor(
             targets: targets.to_vec(),
             complete,
             validated: validated || complete,
+            rx_examined,
             seq,
         },
     );

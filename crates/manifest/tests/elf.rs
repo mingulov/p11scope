@@ -2668,13 +2668,17 @@ fn rodata_touching_rx_elf() -> Vec<u8> {
 }
 
 fn rx_shape_proof(dir: &Path, name: &str, bytes: &[u8]) -> RxSegmentProof {
+    rx_shape_facts(dir, name, bytes).rx_segment_proof
+}
+
+fn rx_shape_facts(dir: &Path, name: &str, bytes: &[u8]) -> p11scope_manifest::elf::RawScanElfFacts {
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
     let file = p11scope_manifest::identity::open_object(&path).unwrap();
     let facts = read_raw_scan_facts_bounded(&file, &[], u64::MAX).unwrap();
     assert_eq!(facts.abi, ElfAbi::Lp64);
     assert!(facts.exports.is_empty());
-    facts.rx_segment_proof
+    facts
 }
 
 /// Stripped RELRO shape: no sections; the `PT_GNU_RELRO` header sits
@@ -3358,4 +3362,30 @@ fn rx_valid_null_header_in_rx_never_poisons() {
         CodeOnly,
         "a valid null header overlapping RX must not disturb code-only"
     );
+}
+
+/// The detector names the claims that proved `HoldsData`: adjacent
+/// section and header ranges merge into one sorted, disjoint list the
+/// scan examines. Code-only shapes carry no ranges.
+#[test]
+fn rx_data_ranges_name_the_holds_data_claims() {
+    let d = tmp("elf-rx-data-ranges");
+    let facts = rx_shape_facts(&d, "ranges.so", &rx_shape_elf(true, true));
+    assert_eq!(facts.rx_segment_proof, RxSegmentProof::HoldsData);
+    // `.rodata` [0xc0, 0xd0) plus the adjacent NOTE header
+    // [0xd0, 0xe0) merge into one range.
+    assert_eq!(facts.rx_data_ranges, vec![(0xc0, 0xe0)]);
+    let clean = rx_shape_facts(&d, "clean.so", &rx_shape_elf(false, true));
+    assert_eq!(clean.rx_segment_proof, RxSegmentProof::CodeOnly);
+    assert!(
+        clean.rx_data_ranges.is_empty(),
+        "code-only shapes carry no ranges: {:?}",
+        clean.rx_data_ranges
+    );
+    // Overlapping claims merge: stretch `.rodata` over the note.
+    let mut overlap = rx_shape_elf(true, true);
+    patch_section(&mut overlap, 2, None, Some(0xc8), Some(0x10));
+    let facts = rx_shape_facts(&d, "overlap.so", &overlap);
+    assert_eq!(facts.rx_segment_proof, RxSegmentProof::HoldsData);
+    assert_eq!(facts.rx_data_ranges, vec![(0xc8, 0xe0)]);
 }

@@ -301,10 +301,14 @@ each refused or partially covered module with its reason: with `-v`, `run`
 and `profile`
 print a `Module gaps` section with the first five and an "and K more" line,
 and `inventory` prints the admission reason under each refused module.
-File-backed data inside an executable segment is outside the memory
-scan's reach: when the observer cannot prove a module's executable
-bytes are code-only, the internal skip row names the module and the
-RX coverage gap with instructions to observe the bytes through
+File-backed data inside an executable segment is read at its
+mapped addresses with the same bounded reader as other data mappings
+and decoded the same way: only bytes that cannot be read keep the RX
+coverage gap. When the observer cannot prove a module's executable
+bytes are code-only and cannot examine the described data there
+(unreadable bytes, or structure that proves nothing either way), the
+internal skip row names the module and the RX coverage gap with
+instructions to observe the bytes through
 `p11scope-discover --module` and a passed-back manifest — but the
 public row is flattened to the generic name `discovery subject`
 with reason `discovery unavailable` (the module path and the remedy

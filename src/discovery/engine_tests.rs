@@ -4220,13 +4220,16 @@ fn benign_loader_record_exonerates_its_hit() {
     );
 }
 
-/// RX-gap twin of the benign loader record: with a merged-code
+/// Merged-code twin of the benign loader record: with a merged-code
 /// fixture (`.rodata` inside the executable LOAD on every host
-/// linker), the scan is incomplete, so the same no-change load stays
-/// unresolved and files the named not-scanned gap instead of
-/// exonerating. Deterministic on both architectures.
+/// linker), the scan examines the described RX ranges with the
+/// mapping reader, so the same no-change load exonerates and no
+/// not-scanned gap files. Deterministic on both architectures.
+/// Unreadable RX bytes still withhold (see the scan-level hole twins
+/// `rx_resident_rodata_files_a_coverage_gap_not_verified_absence` and
+/// `rx_resident_rodata_with_decoded_table_still_files_the_gap`).
 #[test]
-fn merged_code_loader_record_withholds_exoneration_behind_the_rx_gap() {
+fn merged_code_loader_record_exonerates_after_rx_examination() {
     let (_fixture, mut engine, _context, mut record, mut session) =
         armed_seed_route_with_retained_provider_and_layout(1, FixtureLinkLayout::MergedCode);
     record.announced_count = 0; // RT_CONSISTENT, unmatched: a failed/refcount open.
@@ -4250,16 +4253,16 @@ fn merged_code_loader_record_withholds_exoneration_behind_the_rx_gap() {
     assert_eq!(engine.loader_discovery().hits, 1);
     assert_eq!(
         engine.loader_discovery().benign_hits,
-        0,
-        "an incomplete scan stays unresolved"
+        1,
+        "an examined merged-code scan exonerates its no-change load"
     );
     assert!(
         engine
             .plan
             .skipped
             .iter()
-            .any(|skip| skip.reason.contains(RX_RESIDENT_DATA_MARKER)),
-        "the merged-code module files the not-scanned gap: {:?}",
+            .all(|skip| !skip.reason.contains(RX_RESIDENT_DATA_MARKER)),
+        "the examined merged-code module files no not-scanned gap: {:?}",
         engine.plan.skipped
     );
 }
@@ -24365,6 +24368,7 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
         getter_present: false,
         witness_fault: false,
         rx_segment_proof: RxSegmentProof::CodeOnly,
+        rx_data_ranges: Vec::new(),
         excluded_anchor_ranges: Vec::new(),
     };
     let stored_ns = crate::attach::monotonic_ns().expect("monotonic clock reads");

@@ -479,3 +479,119 @@ fn table_gap_fingerprint_trips_on_device_move() {
         "the same inode on another device trips"
     );
 }
+
+/// An exec without reallocation still expires the proof: the view
+/// keeps its allocation and the new image keeps the same paths and
+/// (dev, ino), so no same-tick key trips — the observed exec drops
+/// the record by event, and the next sight owes its re-proof.
+#[test]
+fn table_gap_exec_without_reallocation_owes() {
+    let (child, _dir, mut engine, view) = retained_view_for_owe_tests();
+    engine.admitted_cgroup_views.insert(
+        view,
+        CgroupAdmission {
+            pid: child.id(),
+            admitted_ns: 1,
+            closed_ns: None,
+        },
+    );
+    assert!(gap_sight(&mut engine, view, 0, true, Some(0xA11CE)));
+    assert!(gap_sight(&mut engine, view, 1, true, Some(0xA11CE)));
+    assert!(!gap_sight(&mut engine, view, 2, true, Some(0xA11CE)));
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exec_record_for(child.id()),
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        !engine.owned_table_gap_scans.contains_key(&view),
+        "the observed exec dropped the proof by event"
+    );
+    assert!(
+        gap_sight(&mut engine, view, 3, true, Some(0xA11CE)),
+        "the new image owes its own first sights"
+    );
+    let entry = engine.owned_table_gap_scans.get(&view).unwrap();
+    assert_eq!(entry.0, 1, "a fresh budget for the new image: {entry:?}");
+    assert_eq!(entry.2, 3, "re-proof starts at tick 3: {entry:?}");
+}
+
+/// A same-path relink still owes: module A proves empty across the
+/// settle bound, then the path is replaced by another file (same
+/// path, new inode). The proof must not transfer to the new file.
+/// Production-shaped: real modules through the real fingerprint
+/// and the real gap predicate into the rescan owe decision.
+#[test]
+fn table_gap_same_path_new_inode_owes() {
+    let (_child, _dir, mut engine, view) = retained_view_for_owe_tests();
+    let sight = |engine: &mut Engine, tick: u64, modules: &[ScannedModule]| {
+        engine.inventory_tick_serial = tick;
+        let gap = Engine::table_gap_rescan_owed(modules);
+        let fp = table_gap_maps_fingerprint(modules);
+        (
+            gap,
+            engine.owe_incomplete_owned_rescan_inner(view, true, true, gap, Some(fp)),
+        )
+    };
+    let only_a = vec![gap_module("/lib/a.so", 21)];
+    let (gap0, owed0) = sight(&mut engine, 0, &only_a);
+    assert!(gap0 && owed0, "tick 0: the first sight owes");
+    let (gap1, owed1) = sight(&mut engine, 1, &[gap_module("/lib/a.so", 21)]);
+    assert!(gap1 && owed1, "tick 1: the repeat still owes");
+    let (gap2, owed2) = sight(&mut engine, 2, &[gap_module("/lib/a.so", 21)]);
+    assert!(gap2 && !owed2, "tick 2: module A proves empty");
+    let (gap3, owed3) = sight(&mut engine, 3, &[gap_module("/lib/a.so", 99)]);
+    assert!(gap3, "the relinked module still gaps");
+    assert!(
+        owed3,
+        "the new inode was never proven empty: A's proof must not transfer"
+    );
+    let entry = engine.owned_table_gap_scans.get(&view).unwrap();
+    assert_eq!(entry.2, 3, "the new file re-proves from tick 3: {entry:?}");
+}
+
+/// A device move still owes: module A proves empty across the
+/// settle bound, then the same path and inode appear on another
+/// device (another mount's view of the file). The proof must not
+/// transfer across the device. Production-shaped: real modules
+/// through the real fingerprint into the rescan owe decision.
+#[test]
+fn table_gap_same_inode_new_device_owes() {
+    let (_child, _dir, mut engine, view) = retained_view_for_owe_tests();
+    let sight = |engine: &mut Engine, tick: u64, modules: &[ScannedModule]| {
+        engine.inventory_tick_serial = tick;
+        let gap = Engine::table_gap_rescan_owed(modules);
+        let fp = table_gap_maps_fingerprint(modules);
+        (
+            gap,
+            engine.owe_incomplete_owned_rescan_inner(view, true, true, gap, Some(fp)),
+        )
+    };
+    let mut here = gap_module("/lib/a.so", 21);
+    here.key.device = Device {
+        major: 66,
+        minor: 11,
+    };
+    let (gap0, owed0) = sight(&mut engine, 0, std::slice::from_ref(&here));
+    assert!(gap0 && owed0, "tick 0: the first sight owes");
+    let (gap1, owed1) = sight(&mut engine, 1, std::slice::from_ref(&here));
+    assert!(gap1 && owed1, "tick 1: the repeat still owes");
+    let (gap2, owed2) = sight(&mut engine, 2, std::slice::from_ref(&here));
+    assert!(gap2 && !owed2, "tick 2: the module proves empty here");
+    let mut there = gap_module("/lib/a.so", 21);
+    there.key.device = Device {
+        major: 68,
+        minor: 11,
+    };
+    let (gap3, owed3) = sight(&mut engine, 3, std::slice::from_ref(&there));
+    assert!(gap3, "the moved module still gaps");
+    assert!(
+        owed3,
+        "the other device was never proven empty: the proof must not transfer"
+    );
+    let entry = engine.owned_table_gap_scans.get(&view).unwrap();
+    assert_eq!(
+        entry.2, 3,
+        "the moved module re-proves from tick 3: {entry:?}"
+    );
+}

@@ -14,7 +14,7 @@ schema = "p11scope-size-ratchet/1"
 
 [[file]]
 path = "crates/discover/src/discover.rs"
-max_lines = 4537
+max_lines = 4512
 
 [[file]]
 path = "crates/discover/src/isolation.rs"
@@ -30,11 +30,11 @@ max_lines = 2093
 
 [[file]]
 path = "crates/manifest/src/elf.rs"
-max_lines = 1753
+max_lines = 233
 
 [[file]]
 path = "crates/manifest/src/identity.rs"
-max_lines = 1537
+max_lines = 1300
 
 [[file]]
 path = "crates/manifest/src/validate.rs"
@@ -42,7 +42,7 @@ max_lines = 1309
 
 [[file]]
 path = "crates/manifest/tests/elf.rs"
-max_lines = 2468
+max_lines = 2410
 
 [[file]]
 path = "src/app_hint.rs"
@@ -78,7 +78,7 @@ max_lines = 7948
 
 [[file]]
 path = "src/attach/image_query.rs"
-max_lines = 3109
+max_lines = 3055
 
 [[file]]
 path = "src/attach/instance.rs"
@@ -230,7 +230,7 @@ max_lines = 10976
 
 [[file]]
 path = "src/discovery/engine.rs"
-max_lines = 6852
+max_lines = 6832
 
 [[file]]
 path = "src/discovery/engine_counter_tests.rs"
@@ -238,11 +238,11 @@ max_lines = 1096
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129687
+max_lines = 129659
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
-max_lines = 1427
+max_lines = 1425
 
 [[file]]
 path = "src/discovery/flood_admission_tests.rs"
@@ -254,7 +254,7 @@ max_lines = 1012
 
 [[file]]
 path = "src/discovery/identity.rs"
-max_lines = 23159
+max_lines = 23102
 
 [[file]]
 path = "src/discovery/instances.rs"
@@ -330,7 +330,7 @@ max_lines = 2047
 
 [[file]]
 path = "src/discovery/member_stop.rs"
-max_lines = 2318
+max_lines = 2317
 
 [[file]]
 path = "src/discovery/native_binding.rs"
@@ -366,7 +366,7 @@ max_lines = 1520
 
 [[file]]
 path = "src/discovery/scan.rs"
-max_lines = 1213
+max_lines = 1191
 
 [[file]]
 path = "src/discovery/scan/tests/resume_matrix.rs"
@@ -394,7 +394,7 @@ max_lines = 2041
 
 [[file]]
 path = "src/doctor.rs"
-max_lines = 6373
+max_lines = 2764
 
 [[file]]
 path = "src/events.rs"
@@ -402,7 +402,7 @@ max_lines = 6463
 
 [[file]]
 path = "src/fanotify.rs"
-max_lines = 9157
+max_lines = 3964
 
 [[file]]
 path = "src/history_tests.rs"
@@ -586,15 +586,15 @@ max_lines = 2696
 
 [[file]]
 path = "src/metrics/counter_collector.rs"
-max_lines = 1980
+max_lines = 1761
 
 [[file]]
 path = "src/metrics/counter_projection.rs"
-max_lines = 3040
+max_lines = 2995
 
 [[file]]
 path = "src/metrics/counter_reader.rs"
-max_lines = 7405
+max_lines = 7388
 
 [[file]]
 path = "src/metrics/k0_live_cells.rs"
@@ -602,7 +602,7 @@ max_lines = 1460
 
 [[file]]
 path = "src/metrics/selected_detail.rs"
-max_lines = 7001
+max_lines = 6952
 
 [[file]]
 path = "src/metrics/selected_detail_driver.rs"
@@ -638,7 +638,7 @@ max_lines = 2356
 
 [[file]]
 path = "src/records/catalogue.rs"
-max_lines = 1607
+max_lines = 777
 
 [[file]]
 path = "src/records/mod.rs"
@@ -646,15 +646,15 @@ max_lines = 1571
 
 [[file]]
 path = "src/records/skip.rs"
-max_lines = 2625
+max_lines = 1300
 
 [[file]]
 path = "src/regress071_privileged_tests.rs"
-max_lines = 3313
+max_lines = 3310
 
 [[file]]
 path = "src/render.rs"
-max_lines = 17770
+max_lines = 17763
 
 [[file]]
 path = "src/run.rs"
@@ -662,7 +662,7 @@ max_lines = 146
 
 [[file]]
 path = "src/run/capture_loop_tests.rs"
-max_lines = 4530
+max_lines = 4504
 
 [[file]]
 path = "src/run_learned_tables_privileged_tests.rs"
@@ -786,7 +786,7 @@ max_lines = 1239
 
 [[file]]
 path = "src/trace.rs"
-max_lines = 2768
+max_lines = 2555
 
 [[file]]
 path = "src/uretprobe_hazard.rs"
@@ -802,11 +802,11 @@ max_lines = 1361
 
 [[file]]
 path = "tests/discovery_scan.rs"
-max_lines = 1705
+max_lines = 1702
 
 [[file]]
 path = "tests/identity_guards.rs"
-max_lines = 1262
+max_lines = 692
 
 [[file]]
 path = "tests/identity_iter_standalone.rs"

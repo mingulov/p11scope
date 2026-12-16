@@ -7,6 +7,7 @@
 # row is stale/over-cap and fails.
 schema = "p11scope-size-exception/2"
 path = "crates/shared/scopekit-procfs/src/mountinfo.rs"
-max_lines = 1452
+# 1452 -> 1469: +17 bounded-read port lines (interrupt cap + over-report clamp).
+max_lines = 1469
 reason = "Stage-A beside port of the mount-table readers; splitting it before the B-stage swap would churn the parity surface."
 planned_fix = "Split at the crate's B-stage swap if it stays over 1,000 lines."

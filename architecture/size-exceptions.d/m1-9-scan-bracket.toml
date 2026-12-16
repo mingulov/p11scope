@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 schema = "p11scope-size-exception/2"
 path = "src/discovery/scan/bracket.rs"
-max_lines = 2694
+max_lines = 2687
 single_item = "NOT a single item: 51-item topic child; one 1,879-line driver plus the bracket/entry family"
 reason = "Topic child: the examined-mode scan driver. Holds 51 top-level items: the 1,879-line scan_view_examined_mode plus the bracket/entry family. The plan names six topic children, so this lane cut no seventh child for the driver."
 planned_fix = "Split the examined driver into its own child, or record the approved alternative shape, once decided; then this row is rewritten."

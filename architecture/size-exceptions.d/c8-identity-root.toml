@@ -10,7 +10,7 @@
 # tooling, tracked on the controller's hardening list.
 schema = "p11scope-size-exception/2"
 path = "src/discovery/identity.rs"
-max_lines = 23159
+max_lines = 23102
 reason = "Transitional split root: production moved out to 17 + 6 + 5 child files (all at or under 1,000 lines); the root keeps the inline test suite, test hooks and module facade until the phase-T test split."
 planned_fix = "The C8 phase-T lane splits the residual test modules (plan r1 T9 phase T) before v0.8.0; then this row is deleted."
 single_item = "NOT a single item: transitional split root; inline test suite split by the C8 phase-T lane (plan r1 T9 phase T) before v0.8.0"

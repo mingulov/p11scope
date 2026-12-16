@@ -43839,7 +43839,7 @@ fn refresh_continues_second_view_after_first_loader_arm_error() {
         } else {
             Ok(false)
         };
-        match loader_arm_outcome(true, result) {
+        match loader_arm_outcome(true, result, attribution::global_ledger()) {
             LoaderArmOutcome::OrdinaryFailure(_) => {
                 partial += 1;
                 Ok(false)
@@ -43859,7 +43859,8 @@ fn refresh_continues_second_view_after_first_loader_arm_error() {
                 true,
                 Err(LoaderArmFailure::invariant(anyhow!(
                     "registry state transition failed"
-                )))
+                ))),
+                attribution::global_ledger()
             ),
             LoaderArmOutcome::Invariant(_)
         ),
@@ -43869,7 +43870,7 @@ fn refresh_continues_second_view_after_first_loader_arm_error() {
     for changed in [false, true] {
         assert!(
             matches!(
-                loader_arm_outcome(false, Ok(changed)),
+                loader_arm_outcome(false, Ok(changed), attribution::global_ledger()),
                 LoaderArmOutcome::GenerationLost {
                     changed: retained,
                     failure: None,

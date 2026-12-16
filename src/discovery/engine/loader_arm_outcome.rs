@@ -36,16 +36,20 @@ pub(in super::super) fn deferred_arm_attribution(site: ArmDeferralSite) -> Skipp
     }
 }
 
+/// The funnel notes to the passed ledger: production passes the
+/// process-global one, and a test may pass an owned instance no
+/// parallel sibling files beside.
 pub(in super::super) fn loader_arm_outcome(
     generation_valid: bool,
     result: std::result::Result<bool, LoaderArmFailure>,
+    ledger: &std::sync::Mutex<attribution::Ledger>,
 ) -> LoaderArmOutcome {
     // Every deferral counts once at this single funnel, however the
     // generation resolves below: a lost generation keeps the deferral
     // failure, and the binding it never attempted is still throughput
     // lost to this cause.
     if let Err(LoaderArmFailure::Deferred { site, .. }) = &result {
-        attribution::note(&deferred_arm_attribution(*site));
+        attribution::note_to(ledger, &deferred_arm_attribution(*site));
     }
     if !generation_valid {
         let changed = match &result {

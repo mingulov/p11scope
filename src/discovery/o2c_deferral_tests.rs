@@ -201,6 +201,7 @@ fn loader_arm_outcome_carries_the_deferral_site() {
             let outcome = loader_arm_outcome(
                 generation_valid,
                 Err(LoaderArmFailure::Deferred { changed, site }),
+                crate::discovery::attribution::global_ledger(),
             );
             if generation_valid {
                 assert!(
@@ -257,9 +258,8 @@ fn deferred_arm_attribution_names_each_site() {
 
 /// Both deferral sites count on the attribution ledger: a real
 /// pins-wait arm and an apply-denied outcome each file their pair
-/// with the funnel's site and a rendered count. Content asserts
-/// only: the ledger is process-global and sibling tests file beside
-/// this one.
+/// with the funnel's site and a rendered count. The lost-generation
+/// half notes to an owned ledger and pins exact counts.
 #[cfg(feature = "skip-attribution")]
 #[test]
 fn deferred_arms_count_on_the_attribution_ledger() {
@@ -290,6 +290,7 @@ fn deferred_arms_count_on_the_attribution_ledger() {
             changed: false,
             site: ArmDeferralSite::ApplyDenied,
         }),
+        crate::discovery::attribution::global_ledger(),
     );
     let lines = crate::discovery::attribution::lines(&[]);
     let pins = deferred_arm_attribution(ArmDeferralSite::PinsWait);
@@ -305,11 +306,11 @@ fn deferred_arms_count_on_the_attribution_ledger() {
     }
     // A lost generation keeps the deferral failure: the funnel notes
     // before resolving the generation, so deferrals whose view died
-    // mid-arm still count. Delta asserts: the ledger is
-    // process-global and siblings file beside this test, so only
-    // growth (never an exact count) is pinned.
-    fn funnel_noted(pair: &crate::discovery::scan::Skipped) -> u64 {
-        crate::discovery::attribution::lines(&[])
+    // mid-arm still count. The funnel notes to this test's owned
+    // ledger, so no parallel sibling files beside it and exact
+    // counts (never deltas) are pinned.
+    fn funnel_noted(lines: &[String], pair: &crate::discovery::scan::Skipped) -> u64 {
+        lines
             .iter()
             .find(|line| {
                 line.contains(pair.reason.as_str()) && line.contains("loader_arm_outcome.rs:")
@@ -329,7 +330,7 @@ fn deferred_arms_count_on_the_attribution_ledger() {
             })
             .unwrap_or(0)
     }
-    let before = [funnel_noted(&pins), funnel_noted(&denied)];
+    let owned = std::sync::Mutex::new(std::collections::BTreeMap::new());
     for site in [ArmDeferralSite::PinsWait, ArmDeferralSite::ApplyDenied] {
         let outcome = loader_arm_outcome(
             false,
@@ -337,17 +338,19 @@ fn deferred_arms_count_on_the_attribution_ledger() {
                 changed: false,
                 site,
             }),
+            &owned,
         );
         assert!(
             matches!(outcome, LoaderArmOutcome::GenerationLost { .. }),
             "the lost generation keeps its failure: {outcome:?}"
         );
     }
-    for (pair, was) in [&pins, &denied].into_iter().zip(before) {
-        let now = funnel_noted(pair);
-        assert!(
-            now > was,
-            "the lost-generation note counts {:?}: {was} -> {now}",
+    let owned_lines = crate::discovery::attribution::lines_of(&owned, &[]);
+    for pair in [&pins, &denied] {
+        assert_eq!(
+            funnel_noted(&owned_lines, pair),
+            1,
+            "the lost-generation note counts {:?} exactly once: {owned_lines:#?}",
             pair.reason
         );
     }

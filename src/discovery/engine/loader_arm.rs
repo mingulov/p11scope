@@ -3048,25 +3048,26 @@ impl Engine {
         #[cfg(test)]
         let generation_valid =
             generation_valid && !std::mem::take(&mut self.lose_generation_after_arm_for_test);
-        let outcome = match loader_arm_outcome(generation_valid, result) {
-            // A group in its final exit fails its arm reads (`ENOENT` on
-            // its executable or mappings) while its pidfd is not yet
-            // ready. It can never load anything again, so the failure is
-            // the process ending, not a refused arm: no record and no gap,
-            // exactly like a gone executable. A failure naming a
-            // capture-wide budget stop is the capture's limit and stays.
-            LoaderArmOutcome::OrdinaryFailure(ref error)
-                if !self.loader_view_has_live_context(view_id)
-                    && !crate::discovery::scan::names_capture_budget_stop(&format!(
-                        "{error:#}"
-                    ))
-                    && self.original_ending(view_id) =>
-            {
-                self.invalidate_causal_timing();
-                LoaderArmOutcome::NotArmable
-            }
-            outcome => outcome,
-        };
+        let outcome =
+            match loader_arm_outcome(generation_valid, result, attribution::global_ledger()) {
+                // A group in its final exit fails its arm reads (`ENOENT` on
+                // its executable or mappings) while its pidfd is not yet
+                // ready. It can never load anything again, so the failure is
+                // the process ending, not a refused arm: no record and no gap,
+                // exactly like a gone executable. A failure naming a
+                // capture-wide budget stop is the capture's limit and stays.
+                LoaderArmOutcome::OrdinaryFailure(ref error)
+                    if !self.loader_view_has_live_context(view_id)
+                        && !crate::discovery::scan::names_capture_budget_stop(&format!(
+                            "{error:#}"
+                        ))
+                        && self.original_ending(view_id) =>
+                {
+                    self.invalidate_causal_timing();
+                    LoaderArmOutcome::NotArmable
+                }
+                outcome => outcome,
+            };
         #[cfg(test)]
         self.record_arm_outcome(view_id, Some(pid), Self::arm_outcome_kind(&outcome));
         // NotArmable views stay out of the loader aggregate entirely: no

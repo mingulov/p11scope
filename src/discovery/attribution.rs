@@ -30,19 +30,19 @@ mod imp {
     use std::sync::{Mutex, OnceLock};
 
     /// `(subject, reason)` → `file:line` → times raised before deduplication.
-    type Ledger = BTreeMap<(String, String), BTreeMap<String, u64>>;
+    pub(crate) type Ledger = BTreeMap<(String, String), BTreeMap<String, u64>>;
 
     // ponytail: process-global. One p11scope process is one capture, and the
     // alternative is threading a diagnostic through every `DiscoveryCounters`
     // clone and merge in the engine. Move it onto `Engine` if the binary ever
     // runs two captures at once.
-    fn ledger() -> &'static Mutex<Ledger> {
+    pub(crate) fn global_ledger() -> &'static Mutex<Ledger> {
         static LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
         LEDGER.get_or_init(Mutex::default)
     }
 
-    fn record(site: String, skip: &Skipped) {
-        let mut ledger = ledger().lock().unwrap_or_else(|e| e.into_inner());
+    fn record_to(ledger: &Mutex<Ledger>, site: String, skip: &Skipped) {
+        let mut ledger = ledger.lock().unwrap_or_else(|e| e.into_inner());
         let site_count = ledger
             .entry((skip.subject.clone(), skip.reason.clone()))
             .or_default()
@@ -53,14 +53,19 @@ mod imp {
 
     #[track_caller]
     pub fn note(skip: &Skipped) {
-        record(site_of(Location::caller()), skip);
+        record_to(global_ledger(), site_of(Location::caller()), skip);
+    }
+
+    #[track_caller]
+    pub(crate) fn note_to(ledger: &Mutex<Ledger>, skip: &Skipped) {
+        record_to(ledger, site_of(Location::caller()), skip);
     }
 
     #[track_caller]
     pub fn note_all(skips: &[Skipped]) {
         let site = site_of(Location::caller());
         for skip in skips {
-            record(site.clone(), skip);
+            record_to(global_ledger(), site.clone(), skip);
         }
     }
 
@@ -68,8 +73,8 @@ mod imp {
         format!("{}:{}", location.file(), location.line())
     }
 
-    fn sites_of(skip: &Skipped) -> String {
-        let ledger = ledger().lock().unwrap_or_else(|e| e.into_inner());
+    fn sites_of(ledger: &Mutex<Ledger>, skip: &Skipped) -> String {
+        let ledger = ledger.lock().unwrap_or_else(|e| e.into_inner());
         match ledger.get(&(skip.subject.clone(), skip.reason.clone())) {
             None => "<unattributed>".into(),
             Some(sites) => sites
@@ -83,17 +88,23 @@ mod imp {
     /// One line per published record, then one per internal pair that never
     /// reached the document (deduplicated away, filtered, or rebuilt out).
     pub fn lines(published: &[Skipped]) -> Vec<String> {
+        lines_of(global_ledger(), published)
+    }
+
+    /// The same report over an owned ledger: a test's private instance
+    /// no parallel sibling can file beside.
+    pub fn lines_of(ledger: &Mutex<Ledger>, published: &[Skipped]) -> Vec<String> {
         let mut out = vec![format!("{} published record(s)", published.len())];
         for (index, skip) in published.iter().enumerate() {
             out.push(format!(
                 "[{index}] {:?} <- {} :: subject={:?} reason={:?}",
                 render::capture_skipped_out(skip).reason,
-                sites_of(skip),
+                sites_of(ledger, skip),
                 skip.subject,
                 skip.reason,
             ));
         }
-        let ledger = ledger().lock().unwrap_or_else(|e| e.into_inner());
+        let ledger = ledger.lock().unwrap_or_else(|e| e.into_inner());
         for ((subject, reason), sites) in ledger.iter() {
             let published = published
                 .iter()
@@ -117,9 +128,20 @@ mod imp {
 #[cfg(not(feature = "skip-attribution"))]
 mod imp {
     use super::Skipped;
+    use std::sync::{Mutex, OnceLock};
+
+    pub(crate) type Ledger = ();
+
+    pub(crate) fn global_ledger() -> &'static Mutex<Ledger> {
+        static LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
+        LEDGER.get_or_init(Mutex::default)
+    }
 
     #[track_caller]
     pub fn note(_skip: &Skipped) {}
+
+    #[track_caller]
+    pub(crate) fn note_to(_ledger: &Mutex<Ledger>, _skip: &Skipped) {}
 
     #[track_caller]
     pub fn note_all(_skips: &[Skipped]) {}
@@ -127,11 +149,16 @@ mod imp {
     pub fn lines(_published: &[Skipped]) -> Vec<String> {
         Vec::new()
     }
+
+    pub fn lines_of(_ledger: &Mutex<Ledger>, _published: &[Skipped]) -> Vec<String> {
+        Vec::new()
+    }
 }
 
-#[cfg(test)]
-pub use imp::lines;
 pub use imp::{note, note_all};
+pub(crate) use imp::{Ledger, global_ledger, note_to};
+#[cfg(test)]
+pub use imp::{lines, lines_of};
 
 /// Stderr only, once per capture, right where the public `skipped` array is
 /// assembled. A no-op without the `skip-attribution` feature.

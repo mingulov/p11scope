@@ -12,6 +12,8 @@ writes every category and one-line reason. An occurrence with no entry
 Surface: README.md, CHANGELOG.md, every README* in the repository,
 docs/**/*.md except docs/superpowers/** and docs/notes/**, deploy/**
 (all files), src/cli.rs help text (doc comments + string literals),
+src/cli_validation.rs (the flag-validation text moved out of src/cli.rs;
+a lib.rs sibling, so the cli.rs split read does not reach it),
 src/inventory/**/*.rs gap text (doc comments + string literals; files
 with "test" in the path are test code, not shipped text).
 
@@ -94,7 +96,7 @@ def _walk(root, pred):
 
 
 def surface_files():
-    out = ["README.md", "CHANGELOG.md", "src/cli.rs"]
+    out = ["README.md", "CHANGELOG.md", "src/cli.rs", "src/cli_validation.rs"]
     out += _walk("docs", lambda p: p.endswith(".md")
                  and not p.startswith("docs/superpowers" + os.sep)
                  and not p.startswith("docs/notes" + os.sep))

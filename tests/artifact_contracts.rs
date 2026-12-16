@@ -27613,7 +27613,9 @@ fn pin_omission_proof_prose_carries_no_bare_merge_observer_claims() {
 /// Surface: `README.md`, `CHANGELOG.md`, every `README*` in the repository,
 /// `docs/**/*.md` except `docs/superpowers/**` and `docs/notes/**`,
 /// `deploy/**` (all files), help text in `src/cli.rs` (doc comments plus
-/// string literals), gap text in `src/inventory/**/*.rs` (doc comments plus
+/// string literals) and in `src/cli_validation.rs` (the flag-validation
+/// text moved out of `src/cli.rs`; a `lib.rs` sibling the split read does
+/// not reach), gap text in `src/inventory/**/*.rs` (doc comments plus
 /// string literals; files with `test` in the path are test code, not shipped
 /// text). No man pages exist; `--help` comes from `src/cli.rs`.
 /// Identity: (file, sha256 of the whitespace-normalized sentence) with an
@@ -27686,6 +27688,7 @@ fn owner_ledger_surface() -> Vec<String> {
         "README.md".to_string(),
         "CHANGELOG.md".to_string(),
         "src/cli.rs".to_string(),
+        "src/cli_validation.rs".to_string(),
     ];
     let mut docs = Vec::new();
     owner_ledger_walk("docs", &mut docs);

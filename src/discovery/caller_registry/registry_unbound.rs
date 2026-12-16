@@ -344,14 +344,16 @@ impl CallerRegistry {
                 let module = self.module_id_for(key);
                 self.push_unproven_seed_excluded(key, module);
             }
-            [] => self.record_unproven_seed_excluded_immediate(),
+            [] => self.record_unproven_seed_excluded_immediate(0),
             _ => match self.place_bound_row(caller, modules) {
                 RowPlacement::Edge { key, id } => {
                     self.push_unproven_seed_excluded(&key, Some(id));
                 }
                 RowPlacement::NoMapping { .. }
                 | RowPlacement::Unresolved
-                | RowPlacement::Shared => self.record_unproven_seed_excluded_immediate(),
+                | RowPlacement::Shared => {
+                    self.record_unproven_seed_excluded_immediate(modules.len())
+                }
             },
         }
     }
@@ -383,14 +385,15 @@ impl CallerRegistry {
     /// to aggregate under): the apply step's fallback when no module
     /// resolved. Retained in the same publication via `push_gap`
     /// (like witness gaps), never staged another round. Same subject
-    /// and reason shape as the aggregated row.
-    pub(crate) fn record_unproven_seed_excluded_immediate(&mut self) {
+    /// as the aggregated row; the reason names the candidate count
+    /// instead of claiming a module.
+    pub(crate) fn record_unproven_seed_excluded_immediate(&mut self, candidates: usize) {
         self.push_gap(RegistryGap {
             caller: None,
             module: None,
             pid: None,
             subject: UNPROVEN_SETUP_SEED_EXCLUDED.to_string(),
-            reason: unproven_seed_excluded_reason(1),
+            reason: unproven_seed_excluded_ambiguous_reason(candidates),
             budget: None,
             units: None,
         });

@@ -730,8 +730,11 @@ unknown start times; a missing attach cutover; endpoints attached
 after the spawn; delayed attach receipts) but exactly one observed
 call excludes that call as a possible seed instead of staging it:
 each exclusion discloses through exactly one counted
-`unproven setup seed excluded` gap recording a count of exclusions
-on its module. An edged count covers only proven calls; when the
+`unproven setup seed excluded` gap. A single recorder (or a unique
+edged sharer) records a count of exclusions on its module; with no
+single winner — or no recorder at all — the row is module-less and
+names the candidate count instead of claiming a module. An edged
+count covers only proven calls; when the
 caller wins no edge (unknown start), the commit fold subsumes the
 held absolute and the count covers the call anyway — the gap still
 discloses the bind-time decision. Ordinary endpoints keep base 0

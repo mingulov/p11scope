@@ -497,6 +497,18 @@ pub(super) fn unproven_seed_shared_endpoint_with_two_mapped_sharers_discloses_mo
         .collect();
     assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
     assert_eq!(rows[0].module, None, "{:?}", rows[0]);
+    assert!(
+        rows[0]
+            .reason
+            .contains("(1 exclusion, 2 candidate recorders)"),
+        "module-less reason names the candidate count: {}",
+        rows[0].reason
+    );
+    assert!(
+        !rows[0].reason.contains("this module's count"),
+        "module-less reason never claims a module: {}",
+        rows[0].reason
+    );
 }
 
 #[test]

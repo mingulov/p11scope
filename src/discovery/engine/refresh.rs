@@ -558,22 +558,37 @@ impl Engine {
             closure.fail();
             return Ok(false);
         }
+        // Views whose export work this pass skipped, booked by the helper
+        // shared with startup attach. Declared ahead of the stride: the
+        // stride's own export outcomes land here too.
+        let mut export_incomplete = BTreeSet::new();
+        // Option 2: one bounded resume-arm stride first, so arming gets
+        // its share of every pass — including passes that bail below
+        // (named-pid with no request) — and the remainder resumes next
+        // pass. Every early return past here propagates stride_changed.
+        let stride_changed = self.serve_resume_arm_stride(
+            session,
+            additions_allowed,
+            pending_views,
+            closure,
+            &mut export_incomplete,
+        )?;
         // An owed getter pass needs no rescan, so it must not wait for one:
         // a quiet tick (no request, nothing new or removed) returns before
         // the export loop below, and a named-pid capture with no request
         // returns earlier still. Pay the debt first, every tick.
         if !self.getter_pass_owed.is_empty() && *additions_allowed {
-            let mut export_incomplete = BTreeSet::new();
+            let mut getter_incomplete = BTreeSet::new();
             self.run_owed_getter_passes(
                 session,
                 additions_allowed,
                 pending_views,
                 closure,
-                &mut export_incomplete,
+                &mut getter_incomplete,
             );
             // A skipped pass (a refused maps read, a closed cycle) is
             // requested like the tick's skipped export work.
-            self.request_skipped_export_views(&export_incomplete);
+            self.request_skipped_export_views(&getter_incomplete);
             if !pending_views.is_empty() {
                 let _ = self.process_discovery_records(
                     session,
@@ -632,7 +647,7 @@ impl Engine {
             if self.views.is_empty()
                 && (self.expected_target_exit || self.expected_target_exit_pending.is_some())
             {
-                return Ok(false);
+                return Ok(stride_changed);
             }
             if !stale.is_empty() {
                 self.queue_stale_views(&stale, pending_views);
@@ -668,14 +683,14 @@ impl Engine {
                     // pass made its progress; the "no longer retained" bail
                     // below stays reserved for views that vanished without
                     // any retirement settling here.
-                    return Ok(false);
+                    return Ok(stride_changed);
                 }
             }
             if self.views.is_empty() {
                 bail!("the named process generation is no longer retained");
             }
             if self.refresh_queue.is_empty() {
-                return Ok(false);
+                return Ok(stride_changed);
             }
         }
         let enumerate_start = crate::attach::monotonic_ns();
@@ -899,11 +914,6 @@ impl Engine {
         // service pass restores this via its fairness checkpoint.)
         let newcomers: BTreeSet<u32> = self.scheduler.newcomers_in(&new_pids);
         self.scheduler.note_enumeration(&live);
-        // Option 2: one bounded resume-arm stride before scans continue,
-        // so arming gets its share of every pass; the remainder resumes
-        // next pass. An arms-only pass drains through the quiet return.
-        let stride_changed =
-            self.serve_resume_arm_stride(session, additions_allowed, pending_views)?;
         // A droppable carried row is scheduled work like any other: the
         // tick proceeds to assembly so a proven-unmapped carrier retires
         // on the next genuinely idle pass instead of waiting for
@@ -912,6 +922,7 @@ impl Engine {
             && refreshed.is_empty()
             && new_pids.is_empty()
             && !self.carried_rows_would_drop()
+            && export_incomplete.is_empty()
         {
             self.complete_refresh_requests(&serviced_requests, &failed_refresh_pids);
             // A tick that completed without dropping breaks the
@@ -1187,7 +1198,7 @@ impl Engine {
                     self.note_dropped_tick(&error, &serviced_requests, &failed_refresh_pids);
                     *additions_allowed = false;
                     closure.fail();
-                    return Ok(false);
+                    return Ok(stride_changed);
                 }
             },
         };
@@ -2036,9 +2047,6 @@ impl Engine {
         let stamp_stride = GRAPH_STRIDE;
         let stamp_deferred = self.stamp_skipped_arm_marks(&skipped, stamp_stride);
         self.child_priority_spared = child_priority_deferred;
-        // Views whose export work the closed tick skipped, booked by the
-        // helper shared with startup attach.
-        let mut export_incomplete = BTreeSet::new();
         let fatal = match arm_result {
             Ok(arm_changed) => {
                 changed |= arm_changed;
@@ -2121,13 +2129,21 @@ impl Engine {
             self.request_skipped_export_views(&export_incomplete);
         }
         if *additions_allowed && self.frame_deferred {
-            self.request_skipped_export_views(&export_incomplete);
-        }
-        failed_refresh_pids.extend(
-            self.views
+            // Intent-covered views ride the stride's arm+export retry,
+            // not the refresh flow: excluding them keeps their serviced
+            // requests completed instead of retained.
+            let export_retry: BTreeSet<ProcessViewId> = export_incomplete
                 .iter()
-                .filter_map(|view| export_incomplete.contains(&view.id()).then_some(view.pid())),
-        );
+                .filter(|view| !self.resume_arms.queue.contains_key(view))
+                .copied()
+                .collect();
+            self.request_skipped_export_views(&export_retry);
+        }
+        failed_refresh_pids.extend(self.views.iter().filter_map(|view| {
+            (export_incomplete.contains(&view.id())
+                && !self.resume_arms.queue.contains_key(&view.id()))
+            .then_some(view.pid())
+        }));
         let cleanup = self.process_discovery_records(
             session,
             records,

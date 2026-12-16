@@ -167,13 +167,24 @@ impl Engine {
     /// Option 2: serve one bounded resume stride before scans continue,
     /// so arming gets its share of every pass. Production always bounds
     /// the stride by `GRAPH_STRIDE` — no constant added, none raised.
+    /// Each served view arms and attaches its exports, mirroring the
+    /// late phase; export outcomes land in the tick's incomplete set.
     pub(super) fn serve_resume_arm_stride(
         &mut self,
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
+        closure: &mut PauseClosure,
+        incomplete: &mut BTreeSet<ProcessViewId>,
     ) -> Result<bool> {
-        self.serve_resume_arm_up_to(session, additions_allowed, pending_views, GRAPH_STRIDE)
+        self.serve_resume_arm_up_to(
+            session,
+            additions_allowed,
+            pending_views,
+            closure,
+            incomplete,
+            GRAPH_STRIDE,
+        )
     }
 
     /// Stride driver with an explicit per-pass attempt bound. Stale
@@ -187,6 +198,8 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
+        closure: &mut PauseClosure,
+        incomplete: &mut BTreeSet<ProcessViewId>,
         bound: usize,
     ) -> Result<bool> {
         if !*additions_allowed || bound == 0 || self.resume_arms.queue.is_empty() {
@@ -220,14 +233,11 @@ impl Engine {
                 break;
             }
             // A spent frame stops the stride; the cursor stays behind
-            // this view so it is first next pass. Every view left
-            // unarmed books one deferral, the way late-phase H-1 skips
-            // each book theirs.
+            // this view so it is first next pass. The stop books the
+            // frame's deferral once (the note latches per frame, the way
+            // late-phase H-1 skips share one booking).
             if self.frame_work_exhausted() {
-                let remaining = self.resume_arms.queue.len() as u64;
-                for _ in 0..remaining {
-                    self.note_frame_deferral();
-                }
+                self.note_frame_deferral();
                 break;
             }
             let Some(position) = self
@@ -276,12 +286,46 @@ impl Engine {
                     self.resume_arms.queue.remove(&view);
                     self.resume_arms.cursor = Some(view);
                     attempts += 1;
-                    changed |= self.arm_loader_or_partial(
+                    let armed = self.arm_loader_or_partial(
                         position,
                         session,
                         additions_allowed,
                         pending_views,
                     )?;
+                    changed |= armed;
+                    // The arm ran; its exports attach now or ride the
+                    // next pass, mirroring the late export loop (which
+                    // runs after this stride, so no stamp set exists yet
+                    // to consult).
+                    if self.frame_work_exhausted() {
+                        self.note_frame_deferral();
+                        if armed {
+                            // Export pending on a bound view: re-intent
+                            // it. The arm no-ops next pass (already
+                            // bound) and the export proceeds — no
+                            // rescan forced for a scheduling delay.
+                            self.record_resume_arm(view);
+                        } else {
+                            // Unarmed and export-skipped: rejoin the
+                            // refresh flow the way the export-incomplete
+                            // tail rejoins it. A refusal only waits for
+                            // the next event — nothing attachable is
+                            // lost, and a failed arm never retries from
+                            // an intent every pass.
+                            self.request_refresh(pid, crate::attach::monotonic_ns());
+                        }
+                    } else {
+                        let outcome =
+                            self.attach_refreshed_exports(view, session, additions_allowed);
+                        self.getter_pass_owed.remove(&view);
+                        self.note_export_attach_outcome(
+                            view,
+                            outcome,
+                            pending_views,
+                            closure,
+                            incomplete,
+                        );
+                    }
                 }
             }
         }

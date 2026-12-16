@@ -28,6 +28,8 @@ pub(super) mod member_stop_charge;
 mod o2c_deferral;
 #[path = "quantum_prefault_tests.rs"]
 mod quantum_prefault;
+#[path = "resume_arm_tests.rs"]
+mod resume_arm;
 #[path = "reuse_fence_tests.rs"]
 mod reuse_fence;
 #[path = "tabled_readiness_tests.rs"]

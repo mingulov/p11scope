@@ -478,6 +478,16 @@ fn table_gap_fingerprint_trips_on_device_move() {
         table_gap_maps_fingerprint(std::slice::from_ref(&second_mount)),
         "the same inode on another device trips"
     );
+    let mut minor_moved = gap_module("/lib/provider.so", 11);
+    minor_moved.key.device = Device {
+        major: 66,
+        minor: 12,
+    };
+    assert_ne!(
+        table_gap_maps_fingerprint(std::slice::from_ref(&first_mount)),
+        table_gap_maps_fingerprint(std::slice::from_ref(&minor_moved)),
+        "a minor-number move alone trips"
+    );
 }
 
 /// An exec without reallocation still expires the proof: the view

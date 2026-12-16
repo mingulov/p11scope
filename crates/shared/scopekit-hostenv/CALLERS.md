@@ -802,8 +802,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine/initial_plan.rs:1615` | mut reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/engine/initial_plan.rs:1849` | tick.note_mount_table_park(mount_parked_before, view.has_parked_mount_table()); | fd-tick-park | prod | SERVED (path swap) |
 | `src/discovery/engine/learn.rs:1760` | .any(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED); | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/scan_orch.rs:80` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
-| `src/discovery/engine/scan_orch.rs:1699` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/engine/scan_orch.rs:85` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/engine/scan_orch.rs:1652` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/engine/telemetry.rs:833` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
 | `src/discovery/engine/telemetry.rs:834` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
 | `src/discovery/engine/views.rs:2312` | let mut reserve_tick = crate::fd_budget::FdReserveTick::sample(); | fd-path,fd-reserve-tick-var,fd-tick | prod | SERVED (path swap) |
@@ -1695,21 +1695,21 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process.rs:120` | let _ = raise_nofile(); | fd-raise | prod | SERVED (path swap to `fd::raise_nofile`) |
 | `src/process.rs:409` | crate::caps::note_lacking(&crate::caps::TARGET_READ_BITS); | cap-note-lacking,cap-target-bits,caps-path | prod | STAYS (app glue) |
 | `src/process.rs:1157` | crate::caps::note_lacking(&crate::caps::TARGET_READ_BITS); | cap-note-lacking,cap-target-bits,caps-path | prod | STAYS (app glue) |
-| `src/process.rs:2283` | pub(crate) fn raise_nofile() -> io::Result<usize> { | fd-raise | prod | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
-| `src/process.rs:2285` | rlim_cur: 0, | rlimit-cur | prod |  |
-| `src/process.rs:2286` | rlim_max: 0, | rlimit-max | prod |  |
-| `src/process.rs:2289` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 { | rlimit-get,rlimit-nofile | prod | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
-| `src/process.rs:2293` | rlim_cur: limit.rlim_max, | rlimit-cur,rlimit-max | prod |  |
-| `src/process.rs:2294` | rlim_max: limit.rlim_max, | rlimit-max | prod |  |
-| `src/process.rs:2298` | if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 { | rlimit-nofile,rlimit-set | prod | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
-| `src/process.rs:2299` | Ok(limit.rlim_max.min(usize::MAX as libc::rlim_t) as usize) | rlimit-max | prod |  |
-| `src/process.rs:2301` | Ok(limit.rlim_cur.min(usize::MAX as libc::rlim_t) as usize) | rlimit-cur | prod |  |
-| `src/process.rs:3561` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/process.rs:3562` | rlim_max: 0, | rlimit-max | test |  |
-| `src/process.rs:3566` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test | TEST (stays) |
-| `src/process.rs:3569` | limit.rlim_cur | rlimit-cur | test |  |
-| `src/process.rs:3572` | let budget = raise_nofile().expect("raise reports a budget"); | fd-raise | test |  |
-| `src/process.rs:3578` | budget >= RESERVED_FDS, | fd-reserved-test | test |  |
+| `src/process.rs:2239` | pub(crate) fn raise_nofile() -> io::Result<usize> { | fd-raise | prod | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
+| `src/process.rs:2241` | rlim_cur: 0, | rlimit-cur | prod |  |
+| `src/process.rs:2242` | rlim_max: 0, | rlimit-max | prod |  |
+| `src/process.rs:2245` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 { | rlimit-get,rlimit-nofile | prod | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
+| `src/process.rs:2249` | rlim_cur: limit.rlim_max, | rlimit-cur,rlimit-max | prod |  |
+| `src/process.rs:2250` | rlim_max: limit.rlim_max, | rlimit-max | prod |  |
+| `src/process.rs:2254` | if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 { | rlimit-nofile,rlimit-set | prod | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
+| `src/process.rs:2255` | Ok(limit.rlim_max.min(usize::MAX as libc::rlim_t) as usize) | rlimit-max | prod |  |
+| `src/process.rs:2257` | Ok(limit.rlim_cur.min(usize::MAX as libc::rlim_t) as usize) | rlimit-cur | prod |  |
+| `src/process.rs:3517` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/process.rs:3518` | rlim_max: 0, | rlimit-max | test |  |
+| `src/process.rs:3522` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test | TEST (stays) |
+| `src/process.rs:3525` | limit.rlim_cur | rlimit-cur | test |  |
+| `src/process.rs:3528` | let budget = raise_nofile().expect("raise reports a budget"); | fd-raise | test |  |
+| `src/process.rs:3534` | budget >= RESERVED_FDS, | fd-reserved-test | test |  |
 | `src/process/view_filesystem.rs:809` | crate::caps::note_lacking(&crate::caps::TARGET_READ_BITS); | cap-note-lacking,cap-target-bits,caps-path | prod | STAYS (app glue) |
 | `src/process/view_filesystem.rs:1587` | Some(libc::EMFILE) | fd-emfile | test |  |
 | `src/process/view_filesystem.rs:1634` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur | rlimit-cur | test |  |

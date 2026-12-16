@@ -3,6 +3,11 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
+#[cfg(test)]
+#[path = "scan_orch_pin_probe.rs"]
+mod pin_probe;
+#[cfg(test)]
+pub(crate) use pin_probe::PinProbeAnswer;
 
 impl Engine {
     /// Named-gap backstop for table decodes that never landed: every
@@ -637,47 +642,6 @@ impl Engine {
                         && skip.subject == module.path
                 })
         });
-    }
-
-    /// Pops the next scripted exit answer, if the test armed one. A queued
-    /// answer of the other kind is a script/code desync and panics loudly.
-    #[cfg(test)]
-    pub(super) fn pop_pin_probe_exited(&self) -> Option<Result<bool, String>> {
-        let mut script = self.pin_probe_script.borrow_mut();
-        match script.front() {
-            None => None,
-            Some(PinProbeAnswer::Exited(_)) => {
-                let Some(PinProbeAnswer::Exited(answer)) = script.pop_front() else {
-                    unreachable!("the front was just matched as Exited");
-                };
-                Some(answer)
-            }
-            Some(PinProbeAnswer::State(_)) => {
-                panic!("pin probe script desync: an exit probe met a queued state answer");
-            }
-        }
-    }
-
-    /// Pops the next scripted generation-state answer, if the test armed
-    /// one. A queued answer of the other kind is a script/code desync and
-    /// panics loudly.
-    #[cfg(test)]
-    pub(super) fn pop_pin_probe_state(
-        &self,
-    ) -> Option<Option<Result<OriginalGenerationState, String>>> {
-        let mut script = self.pin_probe_script.borrow_mut();
-        match script.front() {
-            None => None,
-            Some(PinProbeAnswer::State(_)) => {
-                let Some(PinProbeAnswer::State(answer)) = script.pop_front() else {
-                    unreachable!("the front was just matched as State");
-                };
-                Some(answer)
-            }
-            Some(PinProbeAnswer::Exited(_)) => {
-                panic!("pin probe script desync: a state probe met a queued exit answer");
-            }
-        }
     }
 
     pub(super) fn scan_inventory_views(
@@ -1662,17 +1626,6 @@ pub(super) type InventoryScanOutcome = (
     BTreeSet<u32>,
     Vec<Skipped>,
 );
-
-/// One scripted pin-probe answer for `pin_probe_script`, consumed in order
-/// by the next probe of the same kind. A probe that meets an answer of the
-/// other kind panics: the script no longer matches the code's observation
-/// sequence, which is a test bug, never a fallback to the live pin.
-#[cfg(test)]
-#[derive(Debug)]
-pub(crate) enum PinProbeAnswer {
-    Exited(Result<bool, String>),
-    State(Option<Result<OriginalGenerationState, String>>),
-}
 
 /// One scan plus its pins plus whether absence inside it is verified. The
 /// `complete` flag is the scan-to-live-candidate boundary: only a memory

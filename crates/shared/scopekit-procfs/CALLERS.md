@@ -176,36 +176,36 @@ the switch-over lane rules on each):
 | `src/discovery/scan/acquire/empty_maps.rs:38` | `classify_empty_maps_snapshot` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
 | `src/discovery/scan/acquire/empty_maps.rs:45` | `classify_empty_maps_snapshot` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat |
 | `src/discovery/scan/acquire/empty_maps.rs:50` | `classify_empty_maps_snapshot` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
-| `src/process.rs:1423` | `metered_start_time` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat (part of the port) |
-| `src/process.rs:1648` | `open_proc_dir` | `exact:read_stat_bytes` | `stat::read_stat_bytes` | - | IN | read_stat_bytes \| inside SHAPE ProcPin::open_proc_dir (rewritten as ProcDir::open) |
-| `src/process.rs:1650` | `open_proc_dir` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| inside SHAPE ProcPin::open_proc_dir (rewritten as ProcDir::open) |
-| `src/process.rs:2312` | `tgid_of` | `exact:Tgid-strip` | `status::status_tgid` | `status_fields_match_the_oracle:oracle::status_tgid:procfs::status_tgid` | IN | status read + `Tgid`/`u32` (4th identical site) |
-| `src/process.rs:2542` | `leader_exiting_not_zombie` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat |
-| `src/process.rs:2548` | `leader_exiting_not_zombie` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
-| `src/process.rs:2553` | `leader_exiting_not_zombie` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead |
-| `src/process.rs:2556` | `leader_exiting_not_zombie` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING |
-| `src/process.rs:2556` | `leader_exiting_not_zombie` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | flags word feeding the PF_EXITING test |
-| `src/process.rs:2567` | `read_proc_stat` | `exact:read_stat_bytes` | `stat::read_stat_bytes` | - | IN | read_stat_bytes \| stat::read_stat_bytes |
-| `src/process.rs:2572` | `read_stat_bytes` | `exact:read_stat_bytes` | `stat::read_stat_bytes` | - | IN | 4 KiB first read, `Interrupted` retry, overflow via `read_to_end`, `InvalidData("stat utf8")` |
-| `src/process.rs:2611` | `process_is_zombie` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
-| `src/process.rs:2626` | `process_is_kthread` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
-| `src/process.rs:2627` | `process_is_kthread` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
-| `src/process.rs:2633` | `stat_state_is_dead` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | `Z`/`X`/`x` word test |
-| `src/process.rs:2648` | `leader_stat_live` | `exact:stat_state_live_word` | `stat::stat_state_live_word` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_live_word:procfs::stat_state_live_word` | IN | stat_state_live_word \| stat::stat_state_live_word |
-| `src/process.rs:2657` | `stat_state_live_word` | `exact:stat_state_live_word` | `stat::stat_state_live_word` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_live_word:procfs::stat_state_live_word` | IN | framed single-letter live test |
-| `src/process.rs:2658` | `stat_state_live_word` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
-| `src/process.rs:2666` | `stat_state_live_word` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead (part of the port) |
-| `src/process.rs:2723` | `generation_dead` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
-| `src/process.rs:2729` | `generation_dead` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead |
-| `src/process.rs:2748` | `process_start_time` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat |
-| `src/process.rs:2757` | `stat_pair_from_stat` | `exact:stat_pair_from_stat` | `stat::stat_pair_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_pair_from_stat:procfs::stat_pair_from_stat` | IN | `(start_time, ppid)`, fieldwise independent |
-| `src/process.rs:2758` | `stat_pair_from_stat` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
-| `src/process.rs:2774` | `start_time_from_stat` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start time or `InvalidData("stat starttime")` |
-| `src/process.rs:2775` | `start_time_from_stat` | `exact:stat_pair_from_stat` | `stat::stat_pair_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_pair_from_stat:procfs::stat_pair_from_stat` | IN | stat_pair_from_stat \| stat::stat_pair_from_stat (part of the port) |
-| `src/process.rs:2789` | `process_stat_pair` | `exact:stat_pair_from_stat` | `stat::stat_pair_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_pair_from_stat:procfs::stat_pair_from_stat` | IN | stat_pair_from_stat \| stat::stat_pair_from_stat |
-| `src/process.rs:2794` | `<top>` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | `0x0020_0000` |
-| `src/process.rs:2799` | `stat_flags_from_stat_text` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | flags `u32` past last `)` |
-| `src/process.rs:2800` | `stat_flags_from_stat_text` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/process.rs:1379` | `metered_start_time` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat (part of the port) |
+| `src/process.rs:1604` | `open_proc_dir` | `exact:read_stat_bytes` | `stat::read_stat_bytes` | - | IN | read_stat_bytes \| inside SHAPE ProcPin::open_proc_dir (rewritten as ProcDir::open) |
+| `src/process.rs:1606` | `open_proc_dir` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| inside SHAPE ProcPin::open_proc_dir (rewritten as ProcDir::open) |
+| `src/process.rs:2268` | `tgid_of` | `exact:Tgid-strip` | `status::status_tgid` | `status_fields_match_the_oracle:oracle::status_tgid:procfs::status_tgid` | IN | status read + `Tgid`/`u32` (4th identical site) |
+| `src/process.rs:2498` | `leader_exiting_not_zombie` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat |
+| `src/process.rs:2504` | `leader_exiting_not_zombie` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/process.rs:2509` | `leader_exiting_not_zombie` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead |
+| `src/process.rs:2512` | `leader_exiting_not_zombie` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING |
+| `src/process.rs:2512` | `leader_exiting_not_zombie` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | flags word feeding the PF_EXITING test |
+| `src/process.rs:2523` | `read_proc_stat` | `exact:read_stat_bytes` | `stat::read_stat_bytes` | - | IN | read_stat_bytes \| stat::read_stat_bytes |
+| `src/process.rs:2528` | `read_stat_bytes` | `exact:read_stat_bytes` | `stat::read_stat_bytes` | - | IN | 4 KiB first read, `Interrupted` retry, overflow via `read_to_end`, `InvalidData("stat utf8")` |
+| `src/process.rs:2567` | `process_is_zombie` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/process.rs:2582` | `process_is_kthread` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | stat_flags_from_stat_text \| stat::stat_flags_from_stat_text |
+| `src/process.rs:2583` | `process_is_kthread` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | PF_KTHREAD \| stat::PF_KTHREAD |
+| `src/process.rs:2589` | `stat_state_is_dead` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | `Z`/`X`/`x` word test |
+| `src/process.rs:2604` | `leader_stat_live` | `exact:stat_state_live_word` | `stat::stat_state_live_word` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_live_word:procfs::stat_state_live_word` | IN | stat_state_live_word \| stat::stat_state_live_word |
+| `src/process.rs:2613` | `stat_state_live_word` | `exact:stat_state_live_word` | `stat::stat_state_live_word` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_live_word:procfs::stat_state_live_word` | IN | framed single-letter live test |
+| `src/process.rs:2614` | `stat_state_live_word` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/process.rs:2622` | `stat_state_live_word` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead (part of the port) |
+| `src/process.rs:2679` | `generation_dead` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/process.rs:2685` | `generation_dead` | `exact:stat_state_is_dead` | `stat::stat_state_is_dead` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_state_is_dead:procfs::stat_state_is_dead` | IN | stat_state_is_dead \| stat::stat_state_is_dead |
+| `src/process.rs:2704` | `process_start_time` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat |
+| `src/process.rs:2713` | `stat_pair_from_stat` | `exact:stat_pair_from_stat` | `stat::stat_pair_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_pair_from_stat:procfs::stat_pair_from_stat` | IN | `(start_time, ppid)`, fieldwise independent |
+| `src/process.rs:2714` | `stat_pair_from_stat` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/process.rs:2730` | `start_time_from_stat` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start time or `InvalidData("stat starttime")` |
+| `src/process.rs:2731` | `start_time_from_stat` | `exact:stat_pair_from_stat` | `stat::stat_pair_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_pair_from_stat:procfs::stat_pair_from_stat` | IN | stat_pair_from_stat \| stat::stat_pair_from_stat (part of the port) |
+| `src/process.rs:2745` | `process_stat_pair` | `exact:stat_pair_from_stat` | `stat::stat_pair_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_pair_from_stat:procfs::stat_pair_from_stat` | IN | stat_pair_from_stat \| stat::stat_pair_from_stat |
+| `src/process.rs:2750` | `<top>` | `exact:PF_KTHREAD` | `stat::PF_KTHREAD` | - | IN | `0x0020_0000` |
+| `src/process.rs:2755` | `stat_flags_from_stat_text` | `exact:stat_flags_from_stat_text` | `stat::stat_flags_from_stat_text` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::stat_flags_from_stat_text:procfs::stat_flags_from_stat_text` | IN | flags `u32` past last `)` |
+| `src/process.rs:2756` | `stat_flags_from_stat_text` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
 | `src/process/leader_exit.rs:9` | `<top>` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING (canonical in-tree const; ported) |
 | `src/process/leader_exit.rs:71` | `live_nonexiting` | `exact:PF_EXITING` | `stat::PF_EXITING` | - | IN | PF_EXITING \| stat::PF_EXITING |
 | `src/process/leader_exit.rs:196` | `stat_at` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
@@ -228,8 +228,8 @@ the switch-over lane rules on each):
 | `src/timing.rs:545` | `read_resource_sample` | `exact:parse_statm_rss_kb` | `stat::parse_statm_rss_kb` | `statm_matches_the_oracle:oracle::parse_statm_rss_kb:procfs::parse_statm_rss_kb` | IN | parse_statm_rss_kb \| stat::parse_statm_rss_kb |
 | `src/timing.rs:549` | `read_resource_sample` | `exact:parse_stat_cpu_ms` | `stat::parse_stat_cpu_ms` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::parse_stat_cpu_ms:procfs::parse_stat_cpu_ms` | IN | parse_stat_cpu_ms \| stat::parse_stat_cpu_ms |
 
-| `src/process.rs:2680` | `pid_generation_ended` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat |
-| `src/process.rs:2684` | `pid_generation_ended` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
+| `src/process.rs:2636` | `pid_generation_ended` | `exact:start_time_from_stat` | `stat::start_time_from_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::start_time_from_stat:procfs::start_time_from_stat` | IN | start_time_from_stat \| stat::start_time_from_stat |
+| `src/process.rs:2640` | `pid_generation_ended` | `exact:stat-frame` | `stat::parse_stat` | `str_parsers_match_the_oracle_on_corpus_and_generated:oracle::task_triple:procfs::parse_stat` | IN | stat-frame \| stat::parse_stat (framing) |
 ## 2. Held-dir opens and bounded entry reads
 
 | Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
@@ -252,7 +252,7 @@ the switch-over lane rules on each):
 | `src/discovery/confirm_shards.rs:346` | `open_maps` | `exact:open_maps` | product ShardableIo seam decl (stays); impls switch to ProcDir::open_entry | - | OUT | open_maps \| ShardableIo seam decl (stays); impls switch to ProcDir::open_entry |
 | `src/discovery/confirm_shards.rs:613` | `record` | `exact:open_maps` | product ShardableIo seam use (stays) | - | OUT | open_maps \| ShardableIo seam use (stays) |
 | `src/discovery/engine/loader_arm.rs:414` | `read_cold_maps_snapshot` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
-| `src/discovery/engine/scan_orch.rs:64` | `read_maps` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
+| `src/discovery/engine/scan_orch.rs:69` | `read_maps` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/discovery/identity/file_proofs_keys.rs:703` | `pin_map_files_fallback` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/discovery/member_stop.rs:673` | `member_mount_devices` | `exact:read_mountinfo` | product (via `read_retained`) | - | OUT | `ProcPin::read_mountinfo` |
 | `src/discovery/member_stop.rs:881` | `intake_member_stop` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
@@ -279,11 +279,11 @@ the switch-over lane rules on each):
 | `src/discovery/sweep_attribution.rs:2616` | `open_maps` | `exact:open_maps` | product OsConfirmIo seam impl (stays); inner opens switch | - | OUT | open_maps \| OsConfirmIo seam impl (stays); inner opens switch |
 | `src/discovery/sweep_attribution.rs:2620` | `open_maps` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/metrics/selected_detail_driver.rs:182` | `resolve_selection` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
-| `src/process.rs:1600` | `relative_proc_open` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | restructured onto ProcDir::open_entry (receiver + error type differ) |
-| `src/process.rs:1620` | `open_proc_dir` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | generation-checked dir acquisition |
-| `src/process.rs:1647` | `open_proc_dir` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
-| `src/process.rs:1684` | `read_mountinfo` | `exact:read_mountinfo` | product deadline/liveness-checked policy wrapper; core open switches | - | OUT | deadline/liveness-checked 8 KiB-chunk read to EOF with byte bound |
-| `src/process.rs:1713` | `read_retained` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
+| `src/process.rs:1556` | `relative_proc_open` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | restructured onto ProcDir::open_entry (receiver + error type differ) |
+| `src/process.rs:1576` | `open_proc_dir` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | generation-checked dir acquisition |
+| `src/process.rs:1603` | `open_proc_dir` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
+| `src/process.rs:1640` | `read_mountinfo` | `exact:read_mountinfo` | product deadline/liveness-checked policy wrapper; core open switches | - | OUT | deadline/liveness-checked 8 KiB-chunk read to EOF with byte bound |
+| `src/process.rs:1669` | `read_retained` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
 | `src/process/cgroup_context.rs:74` | `open_membership` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
 | `src/process/leader_exit.rs:177` | `read_relative` | `exact:read_relative` | `proc_dir::read_limited_text` | - | IN | read_relative \| proc_dir::read_limited_text (bounded-reader mechanism ported) |
 | `src/process/leader_exit.rs:182` | `read_relative` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
@@ -400,9 +400,9 @@ the switch-over lane rules on each):
 | `src/discovery/engine/loader_arm.rs:684` | `same_object_remapped` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/loader_arm.rs:731` | `mapped_object` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/loader_arm.rs:1437` | `loader_arm_scan_authority` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/scan_orch.rs:65` | `read_maps` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | read_maps_or_refuse \| maps_read::read_maps_or_refuse |
-| `src/discovery/engine/scan_orch.rs:1442` | `reconcile_slice` | `exact:read_maps_or_refuse_with_buffers` | `maps_read::read_maps_or_refuse_with_buffers` | - | IN | read_maps_or_refuse_with_buffers \| maps_read::read_maps_or_refuse_with_buffers |
-| `src/discovery/engine/scan_orch.rs:1746` | `select_rotation_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/scan_orch.rs:70` | `read_maps` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | read_maps_or_refuse \| maps_read::read_maps_or_refuse |
+| `src/discovery/engine/scan_orch.rs:1406` | `reconcile_slice` | `exact:read_maps_or_refuse_with_buffers` | `maps_read::read_maps_or_refuse_with_buffers` | - | IN | read_maps_or_refuse_with_buffers \| maps_read::read_maps_or_refuse_with_buffers |
+| `src/discovery/engine/scan_orch.rs:1699` | `select_rotation_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/selection.rs:1505` | `process_selection_record_inner` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/selection.rs:2347` | `selection_mapping_bracket` | `exact:MapIndex::new` | `maps::MapIndex::new` | - | IN | index comparisons |
 | `src/discovery/engine/selection.rs:2351` | `selection_mapping_bracket` | `exact:MapIndex::new` | `maps::MapIndex::new` | - | IN | MapIndex::new \| maps::MapIndex::new |
@@ -575,12 +575,12 @@ the switch-over lane rules on each):
 | `src/process.rs:1148` | `metered_closing_proof` | `exact:stat_path` | `metered::stat_path` | - | IN | metered ns stat |
 | `src/process.rs:1154` | `metered_closing_proof` | `exact:Unproven-routing` | `metered::Unproven::entry_absent` | - | IN | Unproven-routing \| error::ProcError::entry_absent/denied |
 | `src/process.rs:1156` | `metered_closing_proof` | `exact:Unproven-routing` | `metered::Unproven::denied` | - | IN | Unproven-routing \| error::ProcError::entry_absent/denied |
-| `src/process.rs:1413` | `metered_start_time` | `exact:metered_start_time` | `metered::metered_start_time` | - | IN | metered_start_time \| metered::metered_start_time |
-| `src/process.rs:1421` | `metered_start_time` | `exact:read_record` | `metered::read_record` | - | IN | `read_record` for the start-time proof |
-| `src/process.rs:1424` | `metered_start_time` | `exact:Unproven-ctor` | `metered::Unproven::new` | - | IN | Unproven-ctor \| metered::Unproven::new/invalid (part of the port) |
-| `src/process.rs:1442` | `metered_pid_generation` | `exact:metered_start_time` | `metered::metered_start_time` | - | IN | metered_start_time \| metered::metered_start_time |
-| `src/process.rs:1445` | `metered_pid_generation` | `exact:pid_absent` | `metered::pid_absent` | - | IN | pid_absent \| metered::pid_absent |
-| `src/process.rs:2131` | `metered_generation` | `exact:poll_ready_once` | `metered::poll_ready_once` | - | IN | poll_ready_once \| metered::poll_ready_once |
+| `src/process.rs:1369` | `metered_start_time` | `exact:metered_start_time` | `metered::metered_start_time` | - | IN | metered_start_time \| metered::metered_start_time |
+| `src/process.rs:1377` | `metered_start_time` | `exact:read_record` | `metered::read_record` | - | IN | `read_record` for the start-time proof |
+| `src/process.rs:1380` | `metered_start_time` | `exact:Unproven-ctor` | `metered::Unproven::new` | - | IN | Unproven-ctor \| metered::Unproven::new/invalid (part of the port) |
+| `src/process.rs:1398` | `metered_pid_generation` | `exact:metered_start_time` | `metered::metered_start_time` | - | IN | metered_start_time \| metered::metered_start_time |
+| `src/process.rs:1401` | `metered_pid_generation` | `exact:pid_absent` | `metered::pid_absent` | - | IN | pid_absent \| metered::pid_absent |
+| `src/process.rs:2087` | `metered_generation` | `exact:poll_ready_once` | `metered::poll_ready_once` | - | IN | poll_ready_once \| metered::poll_ready_once |
 | `src/process/metered_io.rs:144` | `native` | `exact:metered-native` | product dispatch dissolved into per-primitive errno handling; recording moves to cfg(test) hooks — no single replacement item | - | OUT | metered-native \| errno core inlined per primitive; recording via metered::syscall_test::issue |
 | `src/process/metered_io.rs:162` | `c_path` | `exact:c_path-def` | product private helper mirrored by the crate's private copy; not a switch-over site | - | OUT | c_path-def \| metered::c_path (private) |
 | `src/process/metered_io.rs:163` | `c_path` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
@@ -1056,7 +1056,7 @@ owning lane with a reason.
 | `src/discovery/engine.rs:4373` | `sweep_process_maps` | `call:File-open:literal` | product maps openers stay (paths via ProcRoot) | - | OUT |  |
 | `src/discovery/engine.rs:5112` | `read` | `call:is_file:unknown` | product retained-executable snapshot regularity gate (pure FileType predicate, no I/O) | - | OUT |  |
 | `src/discovery/engine/getter/prefault.rs:295` | `prefault_read_ranges` | `call:unresolved:unknown` | product prefault range read | - | OUT | caller-supplied read closure root (unresolved, rowed fail-closed); prefault stays, no port |
-| `src/discovery/engine/initial.rs:2884` | `kernel_thread_exclusions` | `call:read_to_string:proc_root` | product stat text stays; kthread verdict switches (exact row :9772) | - | OUT |  |
+| `src/discovery/engine/initial.rs:2831` | `kernel_thread_exclusions` | `call:read_to_string:proc_root` | product stat text stays; kthread verdict switches (exact row :9772) | - | OUT |  |
 | `src/discovery/engine/initial_plan.rs:1583` | `getter_manifest_objects` | `call:metadata:unknown` | product manifest check | - | OUT |  |
 | `src/discovery/engine/learn.rs:1582` | `learned_held_dentry_unlinked` | `call:read_link:literal` | product unmetered one-shot dentry check (readlink_once needs an admission policy) | - | OUT |  |
 | `src/discovery/engine/learn.rs:1590` | `learned_held_dentry_unlinked` | `call:metadata:bound` | product dentry check | - | OUT | stats an own-fd-derived path (bound via /proc/self/fd link); dentry-identity check stays, no metadata port |
@@ -1072,7 +1072,7 @@ owning lane with a reason.
 | `src/discovery/engine/refresh.rs:241` | `waiter_proof` | `call:exists:proc_root` | product refresh-retry reachability probe stays (scheduler liveness, not identity) | - | OUT |  |
 | `src/discovery/engine/resume_arm.rs:116` | `live_exe_identity` | `call:File-open:literal` | product exe identity for deferred-arm resume validation stays (fails closed on any error) | - | OUT |  |
 | `src/discovery/engine/retire.rs:292` | `file_coverage_retire` | `call:open:unknown` | product coverage opens (non-fs) | - | OUT |  |
-| `src/discovery/engine/scan_orch.rs:1439` | `reconcile_slice` | `call:File-open:literal` | product maps openers stay (paths via ProcRoot) | - | OUT |  |
+| `src/discovery/engine/scan_orch.rs:1403` | `reconcile_slice` | `call:File-open:literal` | product maps openers stay (paths via ProcRoot) | - | OUT |  |
 | `src/discovery/engine/selection.rs:29` | `cached_user_process_pids` | `call:metadata:bound` | product pids cache guards | - | OUT |  |
 | `src/discovery/engine/selection.rs:61` | `cached_user_process_pids` | `call:read_to_string:bound` | product pids cache guards | - | OUT |  |
 | `src/discovery/engine/selection.rs:318` | `open_owned_selection` | `call:open:unknown` | product coverage opens (non-fs) | - | OUT |  |
@@ -1437,23 +1437,23 @@ owning lane with a reason.
 | `src/pidns.rs:512` | `visible_pids_at` | `call:read_dir:proc_root` | product pidns view helpers | - | OUT |  |
 | `src/process.rs:418` | `mount_namespace_id_io` | `call:metadata:literal` | product identity numbering | - | OUT |  |
 | `src/process.rs:718` | `mount_table_changed` | `call:libc-poll:unknown` | product readiness poll (mount-table watch) | - | OUT |  |
-| `src/process.rs:1603` | `relative_proc_open` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry` | - | IN | part of the port |
-| `src/process.rs:1632` | `open_proc_dir` | `call:libc-open:bound` | `proc_dir::ProcDir::open` | - | IN | ProcPin method opens the /proc/{pid} dir; same shape as the ported free fn (shared-name anchor) |
-| `src/process.rs:1689` | `read_mountinfo` | `call:read_retained:wrapper` | product entry name for budget-charged retained read via staying wrapper | - | OUT |  |
-| `src/process.rs:1698` | `read_maps_with` | `call:read_retained:wrapper` | product entry name for budget-charged retained read via staying wrapper | - | OUT |  |
-| `src/process.rs:1780` | `open_mapped_file` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry_follow` | - | IN | map_files open deliberately follows the link (see comment); the follow shape (SERVED) |
-| `src/process.rs:1814` | `mapped_file_identity` | `call:libc-fstatat:unknown` | identity map_files stat for identity | - | OUT |  |
-| `src/process.rs:1962` | `max_pid` | `call:read_to_string:literal` | product pid_max knob read stays; no crate knob API | - | OUT |  |
-| `src/process.rs:2289` | `raise_nofile` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
-| `src/process.rs:2298` | `raise_nofile` | `call:libc-setrlimit:unknown` | product resource limit set, no file contact | - | OUT |  |
-| `src/process.rs:2309` | `tgid_of` | `call:read_to_string:literal` | product status read stays; Tgid parse switches (exact row) | - | OUT |  |
-| `src/process.rs:2318` | `pidfd_open` | `call:libc-syscall-pidfd_open:unknown` | product pid-to-fd lookup, no path operand | - | OUT |  |
-| `src/process.rs:2421` | `poll_pidfd_once` | `call:libc-poll:unknown` | product pidfd poll | - | OUT |  |
-| `src/process.rs:2437` | `pidfd_send_signal` | `call:libc-syscall-pidfd_send_signal:unknown` | product pidfd signal send | - | OUT |  |
-| `src/process.rs:2473` | `process_proven_exited` | `call:libc-pid_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
-| `src/process.rs:2479` | `process_proven_exited` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
-| `src/process.rs:2566` | `read_proc_stat` | `call:File-open:literal` | product plain File::open feeding read_stat_bytes stays std; the read switches | - | OUT |  |
-| `src/process.rs:2695` | `leader_is_sole_task` | `call:read_dir:literal` | product task-dir census via read_dir stays; no crate census API | - | OUT |  |
+| `src/process.rs:1559` | `relative_proc_open` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry` | - | IN | part of the port |
+| `src/process.rs:1588` | `open_proc_dir` | `call:libc-open:bound` | `proc_dir::ProcDir::open` | - | IN | ProcPin method opens the /proc/{pid} dir; same shape as the ported free fn (shared-name anchor) |
+| `src/process.rs:1645` | `read_mountinfo` | `call:read_retained:wrapper` | product entry name for budget-charged retained read via staying wrapper | - | OUT |  |
+| `src/process.rs:1654` | `read_maps_with` | `call:read_retained:wrapper` | product entry name for budget-charged retained read via staying wrapper | - | OUT |  |
+| `src/process.rs:1736` | `open_mapped_file` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry_follow` | - | IN | map_files open deliberately follows the link (see comment); the follow shape (SERVED) |
+| `src/process.rs:1770` | `mapped_file_identity` | `call:libc-fstatat:unknown` | identity map_files stat for identity | - | OUT |  |
+| `src/process.rs:1918` | `max_pid` | `call:read_to_string:literal` | product pid_max knob read stays; no crate knob API | - | OUT |  |
+| `src/process.rs:2245` | `raise_nofile` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
+| `src/process.rs:2254` | `raise_nofile` | `call:libc-setrlimit:unknown` | product resource limit set, no file contact | - | OUT |  |
+| `src/process.rs:2265` | `tgid_of` | `call:read_to_string:literal` | product status read stays; Tgid parse switches (exact row) | - | OUT |  |
+| `src/process.rs:2274` | `pidfd_open` | `call:libc-syscall-pidfd_open:unknown` | product pid-to-fd lookup, no path operand | - | OUT |  |
+| `src/process.rs:2377` | `poll_pidfd_once` | `call:libc-poll:unknown` | product pidfd poll | - | OUT |  |
+| `src/process.rs:2393` | `pidfd_send_signal` | `call:libc-syscall-pidfd_send_signal:unknown` | product pidfd signal send | - | OUT |  |
+| `src/process.rs:2429` | `process_proven_exited` | `call:libc-pid_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/process.rs:2435` | `process_proven_exited` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/process.rs:2522` | `read_proc_stat` | `call:File-open:literal` | product plain File::open feeding read_stat_bytes stays std; the read switches | - | OUT |  |
+| `src/process.rs:2651` | `leader_is_sole_task` | `call:read_dir:literal` | product task-dir census via read_dir stays; no crate census API | - | OUT |  |
 | `src/process/leader_exit.rs:232` | `leader` | `call:stat_at:wrapper` | product held stat via staying wrapper stat_at | - | OUT |  |
 | `src/process/leader_exit.rs:235` | `tasks` | `call:read_dir:literal` | product task census | - | OUT |  |
 | `src/process/leader_exit.rs:244` | `hinted_member` | `call:stat_at:wrapper` | product held stat via staying wrapper stat_at | - | OUT |  |

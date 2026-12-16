@@ -1324,59 +1324,6 @@ impl Engine {
     }
 }
 
-#[cfg(test)]
-impl Engine {
-    /// Seed one retained scan input holding several scanned
-    /// modules under real scan-style pins (multi-view fixtures).
-    pub(crate) fn seed_scan_input_for_test_multi(
-        &mut self,
-        modules: Vec<crate::discovery::scan::ScannedModule>,
-    ) {
-        let (pins, skipped) = crate::discovery::identity::pin_scanned_objects(
-            std::process::id(),
-            &modules,
-            &mut crate::discovery::scan::CaptureWorkBudget::default(),
-        )
-        .expect("scan pinning succeeds");
-        assert!(skipped.is_empty(), "{skipped:?}");
-        self.seed_scan_input_for_test(modules, pins);
-    }
-
-    /// Seed one retained scan input (the per-view scan state passes
-    /// maintain), for tests of consumers that must read current
-    /// scan state rather than the creation-time module snapshot.
-    pub(crate) fn seed_scan_input_for_test(
-        &mut self,
-        modules: Vec<crate::discovery::scan::ScannedModule>,
-        pins: PinnedObjects,
-    ) {
-        let view = modules
-            .first()
-            .map(|module| module.view)
-            .expect("seeded scan input names its view");
-        self.scan_inputs.insert(
-            view,
-            ScanInput {
-                modules,
-                pins,
-                counters: DiscoveryCounters::default(),
-            },
-        );
-    }
-
-    /// A blank engine for cross-module tests that cannot name the private
-    /// constructor: pid scope on the test process, no views, no requests.
-    pub(crate) fn empty_for_test() -> Self {
-        Self::empty()
-    }
-
-    /// Puts a blank engine into module-only mode for cross-module tests
-    /// that cannot name the private field.
-    pub(crate) fn set_module_only_for_test(&mut self, files: Vec<PathBuf>) {
-        self.module_only = files;
-    }
-}
-
 /// Named gap for the startup initial loader arming (T3): every completion
 /// path — a fatal arm, a stop, a staging/backlog/publish failure, and the
 /// clean post-ready window — files under this one subject.
@@ -3037,6 +2984,8 @@ pub(crate) struct PinEvidenceGap {
 pub(crate) const LIVE_FRAME_WORK_BUDGET_NS: u64 = 100_000_000;
 
 mod formatting;
+#[cfg(test)]
+mod test_seeds;
 pub(super) use self::formatting::{
     format_capacity_refusal_summary, format_module_refusal, format_slot_sizing_summary,
 };

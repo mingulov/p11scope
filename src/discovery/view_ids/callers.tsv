@@ -106,7 +106,7 @@ src/discovery/engine/initial.rs:154:D:Engine::next_view_id
 src/discovery/engine/initial.rs:155:D:Engine::retired_view_ids
 src/discovery/engine/initial.rs:156:D:Engine::held_view_ids
 src/discovery/engine/initial.rs:157:D:Engine::named_view_ids
-src/discovery/engine/initial.rs:2921:U:Engine::retain_view_id
+src/discovery/engine/initial.rs:2868:U:Engine::retain_view_id
 src/discovery/engine/initial_plan.rs:279:U:Engine::allocate_view_id
 src/discovery/engine/initial_plan.rs:297:U:Engine::release_view_id
 src/discovery/engine/initial_plan.rs:344:U:Engine::retain_view_id
@@ -128,9 +128,9 @@ src/discovery/engine/refresh.rs:350:U:Engine::named_view_ids
 src/discovery/engine/refresh.rs:1384:U:Engine::release_view_id
 src/discovery/engine/refresh.rs:1764:U:Engine::release_view_id
 src/discovery/engine/refresh.rs:1945:U:Engine::release_view_id
-src/discovery/engine/scan_orch.rs:1191:U:Engine::release_view_id
-src/discovery/engine/scan_orch.rs:1292:U:Engine::held_view_id_count
-src/discovery/engine/scan_orch.rs:1323:U:Engine::held_view_id_count
+src/discovery/engine/scan_orch.rs:1155:U:Engine::release_view_id
+src/discovery/engine/scan_orch.rs:1256:U:Engine::held_view_id_count
+src/discovery/engine/scan_orch.rs:1287:U:Engine::held_view_id_count
 src/discovery/engine/selection.rs:480:U:Engine::refresh_held_view_ids
 src/discovery/engine/selection.rs:2610:U:Engine::release_view_id
 src/discovery/engine/telemetry.rs:1565:U:Engine::refresh_held_view_ids
@@ -561,7 +561,7 @@ src/discovery/pressure_native_tests.rs:5609:U:Engine::next_view_id
 src/discovery/pressure_suffix_tests.rs:54:U:Engine::next_view_id
 src/discovery/publication_tests.rs:949:U:Engine::allocate_view_id
 src/discovery/publication_tests.rs:951:U:Engine::retain_view_id
-src/discovery/resume_arm_tests.rs:357:U:Engine::next_view_id
+src/discovery/resume_arm_tests.rs:360:U:Engine::next_view_id
 src/discovery/trace_system_seed_tests.rs:904:U:Engine::release_view_id
 src/discovery/view_ids/differential.rs:95:U:Engine::next_view_id
 src/discovery/view_ids/differential.rs:96:U:Engine::retired_view_ids

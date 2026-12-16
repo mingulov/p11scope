@@ -2940,48 +2940,6 @@ fn shortlived_stream_evidence_env_name_is_pinned() {
     assert_eq!(R071C_EVIDENCE_DIR_ENV, "P11SCOPE_TASK4_EVIDENCE_DIR");
 }
 
-/// Serializes the finish tests that mutate `R071C_EVIDENCE_DIR_ENV`;
-/// no other test in the process touches that variable.
-static R071C_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Restores the evidence-dir env var on drop. Held with
-/// `R071C_ENV_LOCK` (see the engine diagnostics guard idiom).
-struct RestoreEvidenceDirEnv {
-    previous: Option<std::ffi::OsString>,
-}
-
-impl RestoreEvidenceDirEnv {
-    fn set(dir: &Path) -> Self {
-        let previous = std::env::var_os(R071C_EVIDENCE_DIR_ENV);
-        // SAFETY: held under R071C_ENV_LOCK; restored on drop.
-        unsafe {
-            std::env::set_var(R071C_EVIDENCE_DIR_ENV, dir);
-        }
-        Self { previous }
-    }
-
-    fn cleared() -> Self {
-        let previous = std::env::var_os(R071C_EVIDENCE_DIR_ENV);
-        // SAFETY: held under R071C_ENV_LOCK; restored on drop.
-        unsafe {
-            std::env::remove_var(R071C_EVIDENCE_DIR_ENV);
-        }
-        Self { previous }
-    }
-}
-
-impl Drop for RestoreEvidenceDirEnv {
-    fn drop(&mut self) {
-        // SAFETY: held under R071C_ENV_LOCK.
-        unsafe {
-            match &self.previous {
-                Some(value) => std::env::set_var(R071C_EVIDENCE_DIR_ENV, value),
-                None => std::env::remove_var(R071C_EVIDENCE_DIR_ENV),
-            }
-        }
-    }
-}
-
 /// The planted mismatch with a nonzero live edge: departed 7499,
 /// live 7, so every forwarded scalar is distinct.
 fn planted_shortlived_finish_doc() -> serde_json::Value {
@@ -3309,5 +3267,7 @@ fn shortlived_stream_failure_evidence_keeps_witness_past_module_flood() {
     );
     assert_eq!(kept[1]["subject"], serde_json::Value::from("module-noise"));
 }
+mod evidence_env;
 mod hash;
+use self::evidence_env::{R071C_ENV_LOCK, RestoreEvidenceDirEnv};
 use self::hash::sha256_file;

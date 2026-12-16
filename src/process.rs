@@ -1320,57 +1320,13 @@ pub fn stale_view_ids(views: &[ProcessView]) -> Vec<ProcessViewId> {
 }
 
 #[cfg(test)]
-pub(crate) fn reused_process_view_for_test(
-    id: ProcessViewId,
-    pid: u32,
-) -> Result<ProcessView, String> {
-    let mut view = ProcessView::open(id, pid)?;
-    let retained = process_start_time(pid)
-        .map_err(|error| format!("cannot build reused-pid test view: {error}"))?
-        .wrapping_add(1);
-    view.pin = Arc::new(PidPin {
-        shared_charge: None,
-        pid,
-        pidfd: None,
-        start_time: Some(retained),
-    });
-    Ok(view)
-}
-
+#[path = "process/test_views.rs"]
+mod test_views;
 #[cfg(test)]
-pub(crate) fn unprovable_process_view_for_test(
-    id: ProcessViewId,
-    pid: u32,
-) -> Result<ProcessView, String> {
-    let mut view = ProcessView::open(id, pid)?;
-    view.pin = Arc::new(PidPin {
-        shared_charge: None,
-        pid,
-        pidfd: None,
-        start_time: None,
-    });
-    Ok(view)
-}
-
-/// A view pinned by `/proc` start time only. An unreaped zombie still
-/// matches this weak generation check; it has no original pidfd authority
-/// for full-image custody or cold filesystem proof.
-#[cfg(test)]
-pub(crate) fn start_time_pinned_process_view_for_test(
-    id: ProcessViewId,
-    pid: u32,
-) -> Result<ProcessView, String> {
-    let mut view = ProcessView::open(id, pid)?;
-    let retained = process_start_time(pid)
-        .map_err(|error| format!("cannot build start-time-pinned test view: {error}"))?;
-    view.pin = Arc::new(PidPin {
-        shared_charge: None,
-        pid,
-        pidfd: None,
-        start_time: Some(retained),
-    });
-    Ok(view)
-}
+pub(crate) use test_views::{
+    reused_process_view_for_test, start_time_pinned_process_view_for_test,
+    unprovable_process_view_for_test,
+};
 
 /// Test-only observer for live generation probes
 /// (`PidPin::generation_sameness`: one pidfd poll, or one

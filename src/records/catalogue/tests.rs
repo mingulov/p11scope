@@ -7,8 +7,36 @@ use super::super::gap::{RecordKind, SubjectClass};
 use super::super::refusal as r;
 use super::super::skip as s;
 use super::*;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// Fill a template's `{holes}` from ordered pairs. Every hole in the
+/// template must be filled exactly once; unknown holes fail.
+fn fill(template: &str, pairs: &[(&str, &str)]) -> String {
+    let mut out = template.to_string();
+    for (name, value) in pairs {
+        let hole = format!("{{{name}}}");
+        assert!(
+            out.contains(&hole),
+            "template lacks {{{name}}}: {template:?}"
+        );
+        out = out.replace(&hole, value);
+    }
+    assert!(
+        !out.contains('{') && !out.contains('}'),
+        "unfilled holes remain: {out:?}"
+    );
+    out
+}
+
+/// Look up one row by id. Panics on a missing id: the id set is exact.
+fn row_by_id(id: &str) -> CatalogueRow {
+    catalogue()
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap_or_else(|| panic!("no catalogue row {id:?}"))
+}
 
 /// The id set is exact: 119 rows, unique, stable order, well-formed
 /// families. A renamed or dropped id fails here and in the JSON.

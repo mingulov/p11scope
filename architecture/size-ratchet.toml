@@ -626,7 +626,7 @@ max_lines = 1505
 
 [[file]]
 path = "src/process.rs"
-max_lines = 5177
+max_lines = 5133
 
 [[file]]
 path = "src/process/leader_exit.rs"
@@ -638,7 +638,7 @@ max_lines = 2356
 
 [[file]]
 path = "src/records/catalogue.rs"
-max_lines = 789
+max_lines = 760
 
 [[file]]
 path = "src/records/mod.rs"
@@ -646,11 +646,11 @@ max_lines = 1571
 
 [[file]]
 path = "src/records/skip.rs"
-max_lines = 1365
+max_lines = 1139
 
 [[file]]
 path = "src/regress071_privileged_tests.rs"
-max_lines = 3313
+max_lines = 3273
 
 [[file]]
 path = "src/render.rs"

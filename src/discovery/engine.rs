@@ -139,6 +139,7 @@ mod records;
 
 mod records_dispatch;
 mod refresh;
+mod resume_arm;
 mod retire;
 mod scan_orch;
 mod selection;
@@ -167,6 +168,7 @@ use self::owned_watch::*;
 use self::pressure::*;
 use self::records::*;
 use self::refresh::*;
+use self::resume_arm::*;
 pub(crate) use self::retire::EngineSession;
 use self::retire::*;
 use self::scan_orch::*;
@@ -420,36 +422,6 @@ pub(crate) struct ViewLogEntry {
     pub(crate) pid: Option<u32>,
     pub(crate) owner: ViewLogOwner,
     pub(crate) armed: ViewLogArmed,
-}
-
-/// Test-only per-arm-attempt outcome kind. Unlike `object_skips`
-/// (deduped by subject+reason), every occurrence is recorded, so
-/// repeated identical failures stay visible to test witnesses. Never
-/// in release bytes.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ArmOutcomeKind {
-    Changed,
-    Deferred { site: ArmDeferralSite },
-    NotArmable,
-    OrdinaryFailure,
-    GenerationLost,
-    Invariant,
-}
-
-/// Test-only loader-arm attempt record: one per
-/// `arm_loader_or_partial` attempt (gated views return before
-/// attempting and record nothing), plus one per lossy gap or
-/// canonical-identity failure (which return `Ok`, so the outcome
-/// alone would look benign). An attempt may therefore leave two
-/// entries; failure counts count failure records, not distinct arms.
-#[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ArmOutcomeRecord {
-    pub(crate) ordinal: usize,
-    pub(crate) view: ProcessViewId,
-    pub(crate) pid: Option<u32>,
-    pub(crate) kind: ArmOutcomeKind,
 }
 
 /// Test-only one-shot side effect run at authority re-proof entry.

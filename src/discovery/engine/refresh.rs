@@ -2241,24 +2241,6 @@ pub(super) fn inventory_admission_observed(
 /// into `view_order`; ids missing from it (retired before the tick) are
 /// skipped. Membership is the unchanged refreshed-or-new set; with no
 /// newcomers the order is the unchanged FIFO.
-pub(crate) fn order_tick_arms_newcomers_first(
-    view_order: &[ProcessViewId],
-    refreshed: &BTreeSet<ProcessViewId>,
-    new_view_ids: &BTreeSet<ProcessViewId>,
-) -> Vec<usize> {
-    let mut newcomers = Vec::new();
-    let mut backlog = Vec::new();
-    for (index, id) in view_order.iter().enumerate() {
-        if new_view_ids.contains(id) {
-            newcomers.push(index);
-        } else if refreshed.contains(id) {
-            backlog.push(index);
-        }
-    }
-    newcomers.extend(backlog);
-    newcomers
-}
-
 pub(super) const STALE_VIEW_REASON: &str = "accepted process generation changed during attach preparation; its discovery claims were removed";
 
 /// Whether two inventory scan rounds produced identical candidate
@@ -2291,17 +2273,6 @@ pub(super) fn completed_retirement_intent(
         .filter(|view| !failed.contains(view))
         .copied()
         .collect()
-}
-
-pub(super) fn arm_refreshed_views_with(
-    positions: &[usize],
-    mut arm: impl FnMut(usize) -> Result<bool>,
-) -> Result<bool> {
-    let mut changed = false;
-    for position in positions {
-        changed |= arm(*position)?;
-    }
-    Ok(changed)
 }
 
 pub(super) fn inventory_retirement_cause(

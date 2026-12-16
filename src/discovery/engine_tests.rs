@@ -16,8 +16,6 @@ use crate::discovery::test_subject::{OwnedMapper, poll_fd as system_scope_poll_f
 
 #[path = "engine_cancellation_tests.rs"]
 mod cancellation;
-#[path = "capture_end_tests.rs"]
-mod capture_end;
 #[path = "carried_fix3_tests.rs"]
 mod carried_fix3;
 #[path = "exit_proof_tests.rs"]

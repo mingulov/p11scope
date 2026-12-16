@@ -224,7 +224,8 @@ fn scan_refuses_a_module_both_hinted_and_excluded() {
 /// provider without narrowing the scan, and an empty result there is
 /// no loss (its getter hooks own runtime tables). Twins: without the
 /// identity the exportless program is only examined; named by
-/// `--module` the same empty object keeps its no-table row.
+/// `--module` the same empty object keeps its row — verified absence,
+/// or the not-scanned gap on a merged-code host link.
 #[test]
 fn a_getter_manifest_program_object_is_scanned_without_narrowing() {
     use std::os::unix::fs::MetadataExt as _;
@@ -256,10 +257,15 @@ fn a_getter_manifest_program_object_is_scanned_without_narrowing() {
         }
     };
     let has_module = |modules: &[ScannedModule]| modules.iter().any(|m| m.path == exe);
-    let no_table_row = |skipped: &[Skipped]| {
-        skipped
-            .iter()
-            .any(|skip| skip.subject == exe && skip.reason.contains(NO_TABLE_FOUND_MARKER))
+    // Either absence-family row keeps the test's promise: on a
+    // merged-code host link the hinted program files the not-scanned
+    // gap where a separate-code link files verified absence.
+    let kept_row = |skipped: &[Skipped]| {
+        skipped.iter().any(|skip| {
+            skip.subject == exe
+                && (skip.reason.contains(NO_TABLE_FOUND_MARKER)
+                    || skip.reason.contains(RX_RESIDENT_DATA_MARKER))
+        })
     };
     let (modules, _) = scan(Vec::new(), &[]);
     assert!(
@@ -268,13 +274,10 @@ fn a_getter_manifest_program_object_is_scanned_without_narrowing() {
     );
     let (modules, skipped) = scan(vec![(meta.dev(), meta.ino())], &[]);
     assert!(has_module(&modules), "the getter program object is scanned");
-    assert!(!no_table_row(&skipped), "{skipped:?}");
+    assert!(!kept_row(&skipped), "{skipped:?}");
     let (modules, skipped) = scan(Vec::new(), &[PathBuf::from(&exe)]);
     assert!(has_module(&modules));
-    assert!(
-        no_table_row(&skipped),
-        "--module keeps its row: {skipped:?}"
-    );
+    assert!(kept_row(&skipped), "--module keeps its row: {skipped:?}");
 }
 
 /// F5: under `--module` narrowing, a disjoint `--exclude-module` is

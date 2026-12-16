@@ -36,8 +36,8 @@ use crate::discovery::identity::{
 use crate::discovery::loader::LoaderContextSpec;
 use crate::discovery::refresh_queue::{RefreshRequest, RetirementProof};
 use crate::discovery::scan::{
-    IO_CEILING_REASON, ObjectExports, SCAN_DEADLINE_REASON, ScanLimits, ScanOutcome, ScannedEntry,
-    ScannedTable, WORK_CEILING_REASON, order_tables_by_evidence,
+    IO_CEILING_REASON, ObjectExports, RX_RESIDENT_DATA_MARKER, SCAN_DEADLINE_REASON, ScanLimits,
+    ScanOutcome, ScannedEntry, ScannedTable, WORK_CEILING_REASON, order_tables_by_evidence,
 };
 use crate::discovery::scheduler::MAX_PENDING_REFRESH;
 use crate::{semantics, trace};
@@ -4190,8 +4190,10 @@ fn frame_deferred_loader_records_resolve_rt_add_before_exec_retirement() {
 /// dlopen that fires one unmatched debug-state hit with no mapping change.
 #[test]
 fn benign_loader_record_exonerates_its_hit() {
+    // Separate-code fixture: exoneration needs a complete scan, and a
+    // host-default ARM link would withhold it behind the RX-data gap.
     let (_fixture, mut engine, _context, mut record, mut session) =
-        armed_seed_route_with_retained_provider(1);
+        armed_seed_route_with_retained_provider_and_layout(1, FixtureLinkLayout::SeparateCode);
     record.announced_count = 0; // RT_CONSISTENT, unmatched: a failed/refcount open.
     engine.update_counter_snapshot(&session).unwrap();
     let mut pending_views = PendingViewRetirements::new();
@@ -4215,6 +4217,50 @@ fn benign_loader_record_exonerates_its_hit() {
         engine.loader_discovery().benign_hits,
         1,
         "an unmatched no-change load resolves benignly"
+    );
+}
+
+/// RX-gap twin of the benign loader record: with a merged-code
+/// fixture (`.rodata` inside the executable LOAD on every host
+/// linker), the scan is incomplete, so the same no-change load stays
+/// unresolved and files the named not-scanned gap instead of
+/// exonerating. Deterministic on both architectures.
+#[test]
+fn merged_code_loader_record_withholds_exoneration_behind_the_rx_gap() {
+    let (_fixture, mut engine, _context, mut record, mut session) =
+        armed_seed_route_with_retained_provider_and_layout(1, FixtureLinkLayout::MergedCode);
+    record.announced_count = 0; // RT_CONSISTENT, unmatched: a failed/refcount open.
+    engine.update_counter_snapshot(&session).unwrap();
+    let mut pending_views = PendingViewRetirements::new();
+    engine
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut session,
+            &mut true,
+            &mut pending_views,
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(engine.loader_records_accepted, 1);
+    assert_eq!(engine.loader_discovery().hits, 1);
+    assert_eq!(
+        engine.loader_discovery().benign_hits,
+        0,
+        "an incomplete scan stays unresolved"
+    );
+    assert!(
+        engine
+            .plan
+            .skipped
+            .iter()
+            .any(|skip| skip.reason.contains(RX_RESIDENT_DATA_MARKER)),
+        "the merged-code module files the not-scanned gap: {:?}",
+        engine.plan.skipped
     );
 }
 
@@ -4313,7 +4359,10 @@ fn transient_close_loader_record_keeps_its_hit_unresolved() {
 /// while the load happened, so no first call could have run unobserved.
 #[test]
 fn pause_protected_loader_record_exonerates_despite_new_provider() {
-    let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
+    // Separate-code fixture: exoneration needs a complete scan, and a
+    // host-default ARM link would withhold it behind the RX-data gap.
+    let (_fixture, mut engine, _context, mut record, mut session) =
+        armed_seed_route_with_layout(1, FixtureLinkLayout::SeparateCode);
     engine.modules.clear();
     // Direct dispatch skips protection marking; set the held-record
     // outcome a pause-owned batch would have recorded.
@@ -4616,7 +4665,10 @@ fn incomplete_record_scan_keeps_its_hit_unresolved_through_dispatch() {
 /// not just the classifier's paused branch.
 #[test]
 fn pause_owned_batch_loader_record_exonerates_through_real_marking() {
-    let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
+    // Separate-code fixture: exoneration needs a complete scan, and a
+    // host-default ARM link would withhold it behind the RX-data gap.
+    let (_fixture, mut engine, _context, mut record, mut session) =
+        armed_seed_route_with_layout(1, FixtureLinkLayout::SeparateCode);
     engine.modules.clear();
     record.announced_count = 0;
     let view = engine.views[0].id();
@@ -21006,6 +21058,28 @@ fn seed_handshake_reports_a_peer_that_cannot_report() {
     drop(child);
 }
 
+/// Link layout for compiled test fixtures. Engine-logic tests that
+/// need a complete scan pin `SeparateCode` (`.rodata` in its own
+/// read-only LOAD on every host linker); the RX-gap twin pins
+/// `MergedCode`. `HostDefault` keeps the toolchain layout for the
+/// layout-pinned tests (readable-table mapping shapes).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FixtureLinkLayout {
+    HostDefault,
+    SeparateCode,
+    MergedCode,
+}
+
+impl FixtureLinkLayout {
+    fn linker_flag(self) -> Option<&'static str> {
+        match self {
+            FixtureLinkLayout::HostDefault => None,
+            FixtureLinkLayout::SeparateCode => Some("-Wl,-z,separate-code"),
+            FixtureLinkLayout::MergedCode => Some("-Wl,-z,noseparate-code"),
+        }
+    }
+}
+
 fn loaded_seed_provider() -> (
     LoadedSeedProvider,
     ProcessView,
@@ -21013,6 +21087,17 @@ fn loaded_seed_provider() -> (
     PinnedObjects,
 ) {
     loaded_seed_provider_with_owned_loader(false)
+}
+
+fn loaded_seed_provider_with_layout(
+    layout: FixtureLinkLayout,
+) -> (
+    LoadedSeedProvider,
+    ProcessView,
+    ScannedModule,
+    PinnedObjects,
+) {
+    loaded_seed_provider_with_owned_loader_and_layout(false, layout)
 }
 
 fn loaded_seed_provider_with_owned_loader(
@@ -21023,12 +21108,41 @@ fn loaded_seed_provider_with_owned_loader(
     ScannedModule,
     PinnedObjects,
 ) {
-    loaded_seed_provider_with_seed_table(owned_loader, false)
+    loaded_seed_provider_with_owned_loader_and_layout(owned_loader, FixtureLinkLayout::HostDefault)
+}
+
+fn loaded_seed_provider_with_owned_loader_and_layout(
+    owned_loader: bool,
+    layout: FixtureLinkLayout,
+) -> (
+    LoadedSeedProvider,
+    ProcessView,
+    ScannedModule,
+    PinnedObjects,
+) {
+    loaded_seed_provider_with_seed_table_and_layout(owned_loader, false, layout)
 }
 
 fn loaded_seed_provider_with_seed_table(
     owned_loader: bool,
     readable_table: bool,
+) -> (
+    LoadedSeedProvider,
+    ProcessView,
+    ScannedModule,
+    PinnedObjects,
+) {
+    loaded_seed_provider_with_seed_table_and_layout(
+        owned_loader,
+        readable_table,
+        FixtureLinkLayout::HostDefault,
+    )
+}
+
+fn loaded_seed_provider_with_seed_table_and_layout(
+    owned_loader: bool,
+    readable_table: bool,
+    layout: FixtureLinkLayout,
 ) -> (
     LoadedSeedProvider,
     ProcessView,
@@ -21088,6 +21202,7 @@ int C_GetInterface(const char *name, void *version, void **out, unsigned long fl
     assert!(
         std::process::Command::new("gcc")
             .args(readable_table.then_some("-DP11SCOPE_SEED_READABLE_TABLE"))
+            .args(layout.linker_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&library)
             .arg(&source)
@@ -22229,7 +22344,21 @@ fn armed_seed_route_with_retained_provider(
     DiscoveryRecord,
     ScriptedSession,
 ) {
-    let (fixture, engine, mut session) = initial_export_route();
+    armed_seed_route_with_retained_provider_and_layout(loader_hits, FixtureLinkLayout::HostDefault)
+}
+
+fn armed_seed_route_with_retained_provider_and_layout(
+    loader_hits: u64,
+    layout: FixtureLinkLayout,
+) -> (
+    LoadedSeedProvider,
+    Engine,
+    LoaderContextId,
+    DiscoveryRecord,
+    ScriptedSession,
+) {
+    let (fixture, engine, mut session) =
+        initial_export_route_from_seed(loaded_seed_provider_with_layout(layout));
     session.counters.loader_hits = loader_hits;
     let pid = engine.views[0].pid();
     let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
@@ -22259,7 +22388,20 @@ fn armed_seed_route(
     DiscoveryRecord,
     ScriptedSession,
 ) {
-    let (fixture, view, _module, _pins) = loaded_seed_provider();
+    armed_seed_route_with_layout(loader_hits, FixtureLinkLayout::HostDefault)
+}
+
+fn armed_seed_route_with_layout(
+    loader_hits: u64,
+    layout: FixtureLinkLayout,
+) -> (
+    LoadedSeedProvider,
+    Engine,
+    LoaderContextId,
+    DiscoveryRecord,
+    ScriptedSession,
+) {
+    let (fixture, view, _module, _pins) = loaded_seed_provider_with_layout(layout);
     let pid = view.pid();
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(pid);
@@ -56459,6 +56601,10 @@ struct E07Provider {
 
 impl E07Provider {
     fn dlopen() -> Self {
+        Self::dlopen_with_layout(FixtureLinkLayout::HostDefault)
+    }
+
+    fn dlopen_with_layout(layout: FixtureLinkLayout) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let c = dir.path().join("provider.c");
         let path = dir.path().join("provider.so");
@@ -56470,6 +56616,7 @@ impl E07Provider {
         )
         .unwrap();
         let status = std::process::Command::new("gcc")
+            .args(layout.linker_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&path)
             .arg(&c)
@@ -56490,6 +56637,7 @@ impl E07Provider {
         )
         .unwrap();
         let status = std::process::Command::new("gcc")
+            .args(layout.linker_flag())
             .args(["-shared", "-fPIC", "-o"])
             .arg(&interposer)
             .arg(&interposer_c)
@@ -57089,7 +57237,9 @@ fn e07_changed_table_bytes_retire_stale_targets() {
     if !crate::test_support::isolation::enter(TEST, "e07-changed-table-bytes") {
         return;
     }
-    let provider = E07Provider::dlopen();
+    // Separate-code fixture: retirement needs proven absence, and a
+    // host-default ARM link would withhold it behind the RX-data gap.
+    let provider = E07Provider::dlopen_with_layout(FixtureLinkLayout::SeparateCode);
     let mut engine = e07_engine();
     engine.module_hints = vec![provider.path.clone()];
     let view_id = engine.views[0].id();
@@ -58423,7 +58573,9 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     if !crate::test_support::isolation::enter(TEST, "e07-late-provider-slots") {
         return;
     }
-    let provider = E07Provider::dlopen();
+    // Separate-code fixture: stable rescan slots need a complete scan,
+    // and a host-default ARM link would withhold it behind the RX-data gap.
+    let provider = E07Provider::dlopen_with_layout(FixtureLinkLayout::SeparateCode);
     let mut engine = e07_engine();
     engine.module_hints = vec![provider.path.clone()];
     let view_id = engine.views[0].id();
@@ -116553,7 +116705,13 @@ fn table_gap_backstop_names_unproven_unstopped_decodes() {
 /// finds nothing, and the render names the gap.
 #[test]
 fn deferred_memory_scan_files_the_gap_only_after_attempting() {
-    let (fixture, view, _, _) = loaded_seed_provider_with_seed_table(false, false);
+    // Separate-code fixture: the backstop timing needs a complete scan,
+    // and a host-default ARM link would withhold it behind the RX-data gap.
+    let (fixture, view, _, _) = loaded_seed_provider_with_seed_table_and_layout(
+        false,
+        false,
+        FixtureLinkLayout::SeparateCode,
+    );
     let library = fixture._dir.path().join("seed-provider.so");
     let mut engine = Engine::empty();
     engine.scope = Scope::Pid(fixture.child.id());

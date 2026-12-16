@@ -8743,7 +8743,31 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 889,
+   "line": 865,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The `discovery_uncorroborated` count carries a listed module exactly when it has no real attach proof — an R2-D1-6 witness ordering proof (`profile`/`trace`) or a pause-gate proof (`run`), each published as the explicitly empty `unobserved_windows` list — and such a module also files one named `modules_skipped` gap at capture end, so unproven pre-attach coverage reads `PARTIAL` under both causes.",
+   "sha256": "99fffdda90f2445b12ef59d2f4eeb1a28a9b8af15fdde9c6e6382d4f8313538b",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/observed-profile-v3.md",
+   "line": 865,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module-only <provider.so>` (profile/trace/run) pins exactly the listed provider files and runs no automatic process scanning.",
+   "sha256": "d9375e8c18c7d5777aa6917658bffb3e8f68c0049498549cbb68dabff7c84b9f",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/observed-profile-v3.md",
+   "line": 915,
    "triggers": [
     "--pid",
     "run"
@@ -8756,7 +8780,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 889,
+   "line": 915,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -8769,7 +8793,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 889,
+   "line": 915,
    "triggers": [
     "narrow"
    ],
@@ -8781,7 +8805,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 889,
+   "line": 915,
    "triggers": [
     "run"
    ],
@@ -8793,7 +8817,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1181,
+   "line": 1207,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -8806,7 +8830,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1181,
+   "line": 1207,
    "triggers": [
     "run"
    ],
@@ -8818,7 +8842,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1290,
+   "line": 1316,
    "triggers": [
     "run"
    ],
@@ -8830,7 +8854,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1344,
+   "line": 1370,
    "triggers": [
     "run"
    ],
@@ -8842,7 +8866,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1344,
+   "line": 1370,
    "triggers": [
     "run"
    ],
@@ -8854,7 +8878,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1347,
+   "line": 1373,
    "triggers": [
     "run"
    ],
@@ -8866,7 +8890,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1362,
+   "line": 1388,
    "triggers": [
     "--pid"
    ],
@@ -8878,7 +8902,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1362,
+   "line": 1388,
    "triggers": [
     "run"
    ],
@@ -8890,7 +8914,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1457,
+   "line": 1483,
    "triggers": [
     "run"
    ],
@@ -8902,7 +8926,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1514,
+   "line": 1540,
    "triggers": [
     "run"
    ],
@@ -8914,7 +8938,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1525,
+   "line": 1551,
    "triggers": [
     "run"
    ],
@@ -9742,7 +9766,94 @@
   },
   {
    "file": "docs/usage.md",
+   "line": 852,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "### Observing only listed providers with `--module-only`",
+   "sha256": "1f42cdd1ae1549562bf7d98b7907a1de2d0d907a8d28b8cdd7bbac1b0ee7a128",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
    "line": 854,
+   "triggers": [
+    "--pid",
+    "--cgroup"
+   ],
+   "sentence": "File probes on a listed inode fire for any process that maps it — including processes started after the capture — under the command's usual scope (`--system`, `--pid` or `--cgroup`), so a workload that loads a listed file mid-capture is covered; a provider that is never listed is never observed.",
+   "sha256": "25f1f803de5bb26c2f6e3d509b2558058c2c4a6e25bcaf618bb1015038d4426c",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 854,
+   "triggers": [
+    "--pid",
+    "--cgroup"
+   ],
+   "sentence": "The one whole-system walk that still runs is the pre-arm witness presence check (a pidfd for `--pid`, a BPF task iterator for `--system`/`--cgroup`): it tests only whether listed files are already mapped, to prove pre-attach coverage, and never admits a process or feeds discovery (`scan_ms` stays `0`).",
+   "sha256": "a4fdb96edb31d14460604f64d66ccec3958ab913df7e8f47e127e2622552b110",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 854,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Under `run`, the listed files pin and attach before the started command is released from its start pause, and no settlement scan of the child's mappings runs.",
+   "sha256": "ec031ce9a27c2bf7a970e3f1cafac03415e50c858b060638ab86837c04ace3f9",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 854,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Repeatable `--module-only <provider.so>` (profile, trace and run) turns discovery scanning off entirely: exactly the listed provider files are pinned before startup, and no process is enumerated or scanned (`scan_ms` reads `0`).",
+   "sha256": "ee6f6ae7fc0a1b618f28704065e9ebe2ea2408af0209bec05fc09cbf53b8f648",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 873,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "A listed module counts toward `discovery_uncorroborated` exactly when its pre-attach coverage is unproven — no R2-D1-6 witness-ordering proof (`profile`/`trace`) and no pause-gate proof (`run`) — and then also files a named `modules_skipped` gap, so the capture reads `PARTIAL` with both causes named.",
+   "sha256": "1f10ea5f29526bdfff12dc8e824b8d1e1d5c2788cdc5183b9dd083b7ee343e96",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 897,
+   "triggers": [
+    "--module",
+    "--max-scan-pids"
+   ],
+   "sentence": "`--module-only` is refused beside `--module`, `--prearm-module`, `--manifest`, `--max-scan-pids` and `--track-short-lived`, and on `inventory`, `inspect` and `doctor`.",
+   "sha256": "c3075cd7f43fd8dfb412b0fc6a7b703b0e128f5b75100ecd42c52f19da1d01f2",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 905,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -9755,7 +9866,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 854,
+   "line": 905,
    "triggers": [
     "--cgroup"
    ],
@@ -9767,7 +9878,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 881,
+   "line": 932,
    "triggers": [
     "run"
    ],
@@ -9779,7 +9890,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "--pid",
     "run",
@@ -9793,7 +9904,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "at-a-time"
    ],
@@ -9805,7 +9916,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -9819,7 +9930,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "--cgroup",
     "--module"
@@ -9832,7 +9943,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "--cgroup"
    ],
@@ -9844,7 +9955,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "run"
    ],
@@ -9856,7 +9967,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "--cgroup"
    ],
@@ -9868,7 +9979,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 893,
+   "line": 944,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -9880,7 +9991,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 984,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -9892,7 +10003,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 984,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -9904,7 +10015,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 984,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -9916,7 +10027,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 984,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -9928,7 +10039,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 984,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -9940,7 +10051,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 984,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -9952,7 +10063,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 984,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -9964,7 +10075,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1070,
+   "line": 1121,
    "triggers": [
     "run",
     "--module"
@@ -9977,7 +10088,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1080,
+   "line": 1131,
    "triggers": [
     "run"
    ],
@@ -9989,7 +10100,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1107,
+   "line": 1158,
    "triggers": [
     "run"
    ],
@@ -10001,7 +10112,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1115,
+   "line": 1166,
    "triggers": [
     "run"
    ],
@@ -10013,7 +10124,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1115,
+   "line": 1166,
    "triggers": [
     "run"
    ],
@@ -10025,7 +10136,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1115,
+   "line": 1166,
    "triggers": [
     "run"
    ],
@@ -10037,7 +10148,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1115,
+   "line": 1166,
    "triggers": [
     "run"
    ],
@@ -10049,7 +10160,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1115,
+   "line": 1166,
    "triggers": [
     "run"
    ],
@@ -10061,7 +10172,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1204,
+   "line": 1255,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -10073,7 +10184,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1204,
+   "line": 1255,
    "triggers": [
     "--cgroup"
    ],
@@ -10085,7 +10196,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1217,
+   "line": 1268,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -10097,7 +10208,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1217,
+   "line": 1268,
    "triggers": [
     "--cgroup"
    ],
@@ -10109,7 +10220,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1261,
+   "line": 1312,
    "triggers": [
     "--module"
    ],
@@ -10121,7 +10232,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1311,
+   "line": 1362,
    "triggers": [
     "run"
    ],
@@ -10133,7 +10244,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1354,
+   "line": 1405,
    "triggers": [
     "run"
    ],
@@ -10145,7 +10256,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1381,
+   "line": 1432,
    "triggers": [
     "--pid"
    ],
@@ -10157,7 +10268,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1390,
+   "line": 1441,
    "triggers": [
     "--pid",
     "run"
@@ -10170,7 +10281,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1406,
+   "line": 1457,
    "triggers": [
     "idle"
    ],
@@ -10182,7 +10293,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1406,
+   "line": 1457,
    "triggers": [
     "--cgroup"
    ],
@@ -10194,7 +10305,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1441,
+   "line": 1492,
    "triggers": [
     "narrow"
    ],
@@ -10206,7 +10317,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1452,
+   "line": 1503,
    "triggers": [
     "idle",
     "concurrency"
@@ -10219,7 +10330,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1461,
+   "line": 1512,
    "triggers": [
     "--pid"
    ],
@@ -10231,7 +10342,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1461,
+   "line": 1512,
    "triggers": [
     "--cgroup"
    ],
@@ -10243,7 +10354,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -10257,7 +10368,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10269,7 +10380,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "--pid"
    ],
@@ -10281,7 +10392,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "--module"
    ],
@@ -10293,7 +10404,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10305,7 +10416,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10317,7 +10428,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10329,7 +10440,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -10343,7 +10454,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "--pid"
    ],
@@ -10355,7 +10466,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10367,7 +10478,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "narrow",
     "--module"
@@ -10380,7 +10491,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run",
     "--module"
@@ -10393,7 +10504,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10405,7 +10516,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10417,7 +10528,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10429,7 +10540,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "--module"
    ],
@@ -10441,7 +10552,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10453,7 +10564,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "narrow",
     "--module"
@@ -10466,7 +10577,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10478,7 +10589,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "--pid"
    ],
@@ -10490,7 +10601,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1482,
+   "line": 1533,
    "triggers": [
     "run"
    ],
@@ -10502,7 +10613,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1794,
+   "line": 1845,
    "triggers": [
     "overlap"
    ],
@@ -10514,7 +10625,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1901,
+   "line": 1952,
    "triggers": [
     "run"
    ],
@@ -10526,7 +10637,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1939,
+   "line": 1990,
    "triggers": [
     "run"
    ],
@@ -10538,7 +10649,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1944,
+   "line": 1995,
    "triggers": [
     "--pid"
    ],
@@ -10550,7 +10661,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1990,
+   "line": 2041,
    "triggers": [
     "run"
    ],
@@ -10562,7 +10673,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1990,
+   "line": 2041,
    "triggers": [
     "quiet"
    ],
@@ -10574,7 +10685,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2012,
+   "line": 2063,
    "triggers": [
     "--cgroup"
    ],
@@ -10586,7 +10697,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2012,
+   "line": 2063,
    "triggers": [
     "--cgroup"
    ],
@@ -10598,7 +10709,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2012,
+   "line": 2063,
    "triggers": [
     "run"
    ],
@@ -10610,7 +10721,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2012,
+   "line": 2063,
    "triggers": [
     "run"
    ],
@@ -10622,7 +10733,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2012,
+   "line": 2063,
    "triggers": [
     "run"
    ],
@@ -10634,7 +10745,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2012,
+   "line": 2063,
    "triggers": [
     "run"
    ],
@@ -10646,7 +10757,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -10660,7 +10771,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "--pid"
    ],
@@ -10672,7 +10783,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "--pid"
    ],
@@ -10684,7 +10795,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "run"
    ],
@@ -10696,7 +10807,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "quiet"
    ],
@@ -10708,7 +10819,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "--pid"
    ],
@@ -10720,7 +10831,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "run"
    ],
@@ -10732,7 +10843,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "--cgroup",
     "run"
@@ -10745,7 +10856,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "--pid"
    ],
@@ -10757,7 +10868,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "run"
    ],
@@ -10769,7 +10880,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2165,
+   "line": 2216,
    "triggers": [
     "run"
    ],
@@ -10781,7 +10892,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2352,
+   "line": 2403,
    "triggers": [
     "--pid"
    ],
@@ -10793,7 +10904,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2352,
+   "line": 2403,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -10806,7 +10917,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2380,
+   "line": 2431,
    "triggers": [
     "narrow"
    ],
@@ -10818,7 +10929,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2387,
+   "line": 2438,
    "triggers": [
     "narrow"
    ],
@@ -10830,7 +10941,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2387,
+   "line": 2438,
    "triggers": [
     "run"
    ],
@@ -10842,7 +10953,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2447,
+   "line": 2498,
    "triggers": [
     "run"
    ],
@@ -10854,7 +10965,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2447,
+   "line": 2498,
    "triggers": [
     "--pid"
    ],
@@ -10866,7 +10977,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2447,
+   "line": 2498,
    "triggers": [
     "run"
    ],
@@ -10878,7 +10989,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2447,
+   "line": 2498,
    "triggers": [
     "run"
    ],
@@ -10890,7 +11001,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2483,
+   "line": 2534,
    "triggers": [
     "--pid"
    ],
@@ -10902,7 +11013,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2562,
+   "line": 2613,
    "triggers": [
     "quiet"
    ],
@@ -10914,7 +11025,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2624,
+   "line": 2675,
    "triggers": [
     "quiet"
    ],
@@ -10926,7 +11037,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2667,
+   "line": 2718,
    "triggers": [
     "run"
    ],
@@ -10938,7 +11049,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2671,
+   "line": 2722,
    "triggers": [
     "narrow"
    ],
@@ -10950,7 +11061,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2671,
+   "line": 2722,
    "triggers": [
     "run",
     "narrow"
@@ -10963,7 +11074,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2679,
+   "line": 2730,
    "triggers": [
     "--pid",
     "run"
@@ -10976,7 +11087,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2686,
+   "line": 2737,
    "triggers": [
     "run"
    ],
@@ -10988,7 +11099,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2693,
+   "line": 2744,
    "triggers": [
     "run"
    ],
@@ -11000,7 +11111,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2693,
+   "line": 2744,
    "triggers": [
     "--pid"
    ],
@@ -11012,7 +11123,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2737,
+   "line": 2788,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -11024,7 +11135,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2806,
+   "line": 2857,
    "triggers": [
     "--pid"
    ],
@@ -11036,7 +11147,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2815,
+   "line": 2866,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -11050,7 +11161,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2821,
+   "line": 2872,
    "triggers": [
     "--pid",
     "run"
@@ -11063,7 +11174,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2821,
+   "line": 2872,
    "triggers": [
     "--pid",
     "run"
@@ -11076,7 +11187,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2888,
+   "line": 2939,
    "triggers": [
     "run"
    ],
@@ -11088,7 +11199,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2888,
+   "line": 2939,
    "triggers": [
     "run"
    ],
@@ -11100,7 +11211,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2905,
+   "line": 2956,
    "triggers": [
     "run"
    ],
@@ -11112,7 +11223,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2916,
+   "line": 2967,
    "triggers": [
     "run"
    ],
@@ -11124,7 +11235,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2916,
+   "line": 2967,
    "triggers": [
     "run"
    ],
@@ -11136,7 +11247,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2916,
+   "line": 2967,
    "triggers": [
     "run",
     "narrow"
@@ -11149,7 +11260,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2945,
+   "line": 2996,
    "triggers": [
     "--pid",
     "run"
@@ -11162,7 +11273,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2945,
+   "line": 2996,
    "triggers": [
     "--pid",
     "run"
@@ -11175,7 +11286,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2954,
+   "line": 3005,
    "triggers": [
     "--pid"
    ],
@@ -11187,7 +11298,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2972,
+   "line": 3023,
    "triggers": [
     "--pid"
    ],
@@ -11199,7 +11310,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2977,
+   "line": 3028,
    "triggers": [
     "--pid",
     "run"
@@ -11212,7 +11323,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2977,
+   "line": 3028,
    "triggers": [
     "--pid",
     "run"
@@ -11225,7 +11336,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2977,
+   "line": 3028,
    "triggers": [
     "--cgroup",
     "run"
@@ -11238,7 +11349,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2977,
+   "line": 3028,
    "triggers": [
     "--pid"
    ],
@@ -11250,7 +11361,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3017,
+   "line": 3068,
    "triggers": [
     "--pid"
    ],
@@ -11262,7 +11373,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3017,
+   "line": 3068,
    "triggers": [
     "--pid"
    ],
@@ -11274,7 +11385,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3092,
+   "line": 3143,
    "triggers": [
     "quiet"
    ],
@@ -11286,7 +11397,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3133,
+   "line": 3184,
    "triggers": [
     "run"
    ],
@@ -11298,7 +11409,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3147,
+   "line": 3198,
    "triggers": [
     "run"
    ],
@@ -11310,7 +11421,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3171,
+   "line": 3222,
    "triggers": [
     "run"
    ],
@@ -11322,7 +11433,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3171,
+   "line": 3222,
    "triggers": [
     "--cgroup"
    ],
@@ -11334,7 +11445,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3171,
+   "line": 3222,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -11347,7 +11458,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3237,
+   "line": 3288,
    "triggers": [
     "concurrency"
    ],
@@ -11359,7 +11470,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3237,
+   "line": 3288,
    "triggers": [
     "run"
    ],
@@ -11371,7 +11482,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3237,
+   "line": 3288,
    "triggers": [
     "--cgroup"
    ],
@@ -11383,7 +11494,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3280,
+   "line": 3331,
    "triggers": [
     "run"
    ],
@@ -11395,7 +11506,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3341,
+   "line": 3392,
    "triggers": [
     "--pid"
    ],
@@ -11407,7 +11518,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3341,
+   "line": 3392,
    "triggers": [
     "run"
    ],
@@ -11470,7 +11581,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 21,
+   "line": 28,
    "triggers": [
     "quiet"
    ],
@@ -11482,7 +11593,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 21,
+   "line": 28,
    "triggers": [
     "run"
    ],
@@ -11494,7 +11605,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 39,
+   "line": 46,
    "triggers": [
     "quiet"
    ],
@@ -11506,7 +11617,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 48,
+   "line": 55,
    "triggers": [
     "run"
    ],
@@ -11518,7 +11629,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 84,
+   "line": 91,
    "triggers": [
     "quiet"
    ],
@@ -11530,7 +11641,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 136,
+   "line": 143,
    "triggers": [
     "--module"
    ],
@@ -11542,7 +11653,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 144,
+   "line": 151,
    "triggers": [
     "--module"
    ],
@@ -11554,7 +11665,33 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 175,
+   "line": 156,
+   "triggers": [
+    "run",
+    "--module"
+   ],
+   "sentence": "`--module-only` inputs (profile/trace/run): provider files to pin and observe with no automatic process scanning.",
+   "sha256": "62af08bce8238502eab2bd9f7d6aa29c20590fbd6af1c71e76d01993d424869a",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 156,
+   "triggers": [
+    "--module",
+    "--max-scan-pids"
+   ],
+   "sentence": "Exclusive with `--module`, `--prearm-module`, `--manifest`, `--max-scan-pids` and `--track-short-lived`.",
+   "sha256": "84c83d916e94f1c877d5d7865fd07b7b459382c1d54c4590e41c5bdcdb1171a8",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 188,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -11566,7 +11703,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 193,
+   "line": 206,
    "triggers": [
     "quiet"
    ],
@@ -11578,7 +11715,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 196,
+   "line": 209,
    "triggers": [
     "quiet"
    ],
@@ -11590,7 +11727,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 201,
+   "line": 214,
    "triggers": [
     "run"
    ],
@@ -11602,7 +11739,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 213,
+   "line": 226,
    "triggers": [
     "run"
    ],
@@ -11614,7 +11751,19 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 309,
+   "line": 237,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module-only` inputs; see `CaptureArgs`.",
+   "sha256": "c2c10356a2c29b4021d3b3a2ba888b1ccc22855be261ee1c31bc791e8b634e6f",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 325,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -11626,7 +11775,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 398,
+   "line": 414,
    "triggers": [
     "narrow"
    ],
@@ -11638,7 +11787,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 400,
+   "line": 416,
    "triggers": [
     "quiet"
    ],
@@ -11650,7 +11799,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 417,
+   "line": 433,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -11663,7 +11812,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 522,
+   "line": 538,
    "triggers": [
     "quiet"
    ],
@@ -11675,7 +11824,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 578,
+   "line": 594,
    "triggers": [
     "run"
    ],
@@ -11687,7 +11836,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 627,
+   "line": 643,
    "triggers": [
     "quiet"
    ],
@@ -11699,7 +11848,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 627,
+   "line": 643,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -11714,7 +11863,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 627,
+   "line": 643,
    "triggers": [
     "--pid",
     "run",
@@ -11728,7 +11877,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 627,
+   "line": 643,
    "triggers": [
     "quiet"
    ],
@@ -11740,7 +11889,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 627,
+   "line": 643,
    "triggers": [
     "run"
    ],
@@ -11752,7 +11901,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 627,
+   "line": 643,
    "triggers": [
     "--cgroup",
     "quiet"
@@ -11765,7 +11914,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 627,
+   "line": 643,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -11780,7 +11929,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "run"
    ],
@@ -11792,7 +11941,19 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed.",
+   "sha256": "0ba6c1d5b1ca3a26d40e864301c41fcaf04571b49798ca6524dbcfc514f91969",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 2
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 687,
    "triggers": [
     "--pid"
    ],
@@ -11804,7 +11965,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "narrow",
     "--module"
@@ -11817,7 +11978,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "--cgroup"
    ],
@@ -11829,7 +11990,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -11842,7 +12003,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "narrow",
     "--module"
@@ -11855,7 +12016,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "--module"
    ],
@@ -11867,7 +12028,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "quiet"
    ],
@@ -11879,7 +12040,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -11892,7 +12053,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "quiet",
     "--max-scan-pids"
@@ -11905,7 +12066,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -11919,7 +12080,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 671,
+   "line": 687,
    "triggers": [
     "--module"
    ],
@@ -11931,7 +12092,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 722,
+   "line": 739,
    "triggers": [
     "--pid"
    ],
@@ -11943,7 +12104,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 722,
+   "line": 739,
    "triggers": [
     "quiet",
     "--max-scan-pids"
@@ -11956,7 +12117,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 772,
+   "line": 790,
    "triggers": [
     "run"
    ],
@@ -11968,7 +12129,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 773,
+   "line": 791,
    "triggers": [
     "run",
     "--module"
@@ -11981,7 +12142,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 773,
+   "line": 791,
    "triggers": [
     "run",
     "narrow",
@@ -11995,7 +12156,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 773,
+   "line": 791,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -12009,7 +12170,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 773,
+   "line": 791,
    "triggers": [
     "run"
    ],
@@ -12021,7 +12182,19 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 773,
+   "line": 791,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files before the command runs and runs no mapping scan; the command is released only after those files attach.",
+   "sha256": "8be9acba271b38f99fd6dbfaf16bd11fbe7425a7ceee9a1a4e8cce790d7b6e74",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 791,
    "triggers": [
     "quiet",
     "--max-scan-pids"
@@ -12034,7 +12207,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 773,
+   "line": 791,
    "triggers": [
     "run"
    ],
@@ -12046,7 +12219,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 830,
+   "line": 849,
    "triggers": [
     "--pid",
     "--module"
@@ -12059,7 +12232,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 830,
+   "line": 849,
    "triggers": [
     "quiet",
     "--module"
@@ -12072,7 +12245,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 830,
+   "line": 849,
    "triggers": [
     "quiet",
     "--max-scan-pids"
@@ -12085,7 +12258,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 830,
+   "line": 849,
    "triggers": [
     "--pid"
    ],
@@ -12097,7 +12270,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 830,
+   "line": 849,
    "triggers": [
     "quiet"
    ],
@@ -12109,7 +12282,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 830,
+   "line": 849,
    "triggers": [
     "--pid"
    ],
@@ -12121,7 +12294,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 851,
+   "line": 870,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12134,7 +12307,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 851,
+   "line": 870,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -12148,7 +12321,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 851,
+   "line": 870,
    "triggers": [
     "quiet"
    ],
@@ -12160,7 +12333,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 851,
+   "line": 870,
    "triggers": [
     "--pid"
    ],
@@ -12172,7 +12345,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -12184,7 +12357,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "--cgroup",
     "quiet",
@@ -12198,7 +12371,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "quiet",
     "--max-scan-pids"
@@ -12211,7 +12384,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "idle"
    ],
@@ -12223,7 +12396,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "quiet",
     "--module",
@@ -12237,7 +12410,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "--pid",
     "--module"
@@ -12250,7 +12423,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12263,7 +12436,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 866,
+   "line": 885,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12276,7 +12449,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 921,
+   "line": 940,
    "triggers": [
     "quiet"
    ],
@@ -12288,7 +12461,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 921,
+   "line": 940,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12301,7 +12474,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 953,
+   "line": 972,
    "triggers": [
     "quiet"
    ],
@@ -12313,7 +12486,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 953,
+   "line": 972,
    "triggers": [
     "quiet"
    ],
@@ -12325,7 +12498,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 990,
+   "line": 1009,
    "triggers": [
     "quiet"
    ],
@@ -12337,67 +12510,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1103,
-   "triggers": [
-    "--module"
-   ],
-   "sentence": "- `--module X` with a matching `--exclude-module` is refused with a named error (exact string, same file identity, or bare-name basename match).",
-   "sha256": "5d2cc9e7b277869fc3e5f22bdf2ae9abe633566a8dc2428f9a889bab9098da36",
-   "category": "describes-a-mode",
-   "reason": "help/usage/error text",
-   "count": 1
-  },
-  {
-   "file": "src/cli.rs",
-   "line": 1103,
-   "triggers": [
-    "--module"
-   ],
-   "sentence": "- A full path (contains `/`) must exist (follow symlinks, like `--module`); otherwise a named usage error.",
-   "sha256": "788297c11d04a7cc3de21aa5b3a12a3395df82ac3e09a03321e63c4aa7787dca",
-   "category": "describes-a-mode",
-   "reason": "help/usage/error text",
-   "count": 1
-  },
-  {
-   "file": "src/cli.rs",
-   "line": 1128,
-   "triggers": [
-    "--module"
-   ],
-   "sentence": "--module",
-   "sha256": "f49095f4d0d3dd74d36c211d71816c60ccf40e6c8d2be03efafc864d6501e2e0",
-   "category": "describes-a-mode",
-   "reason": "help/usage/error text",
-   "count": 22
-  },
-  {
-   "file": "src/cli.rs",
-   "line": 1136,
-   "triggers": [
-    "--module"
-   ],
-   "sentence": "Shared by `--module`, `--prearm-module` and manifest-attested paths; only the message subject differs.",
-   "sha256": "22c67d202b2642a27a95c88de3260f1dde7d5a0f2c8e807c85b8e15a9420af7a",
-   "category": "describes-a-mode",
-   "reason": "help/usage/error text",
-   "count": 1
-  },
-  {
-   "file": "src/cli.rs",
-   "line": 1175,
-   "triggers": [
-    "--module"
-   ],
-   "sentence": "The named-error shape for an include flag (`--module`, `--prearm-module`) matching an exclusion.",
-   "sha256": "58b33fd9d971bf6dbebcbd6fff7c88eec9f5397a4aaffb0eae9327041958c610",
-   "category": "describes-a-mode",
-   "reason": "help/usage/error text",
-   "count": 1
-  },
-  {
-   "file": "src/cli.rs",
-   "line": 1362,
+   "line": 1129,
    "triggers": [
     "--pid"
    ],
@@ -12405,11 +12518,11 @@
    "sha256": "d6ec7df431f3ed276f3d0a5fc038b7641c5bb0cbfd2a9e7890eabb6f7b0010ec",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 236
+   "count": 239
   },
   {
    "file": "src/cli.rs",
-   "line": 1365,
+   "line": 1132,
    "triggers": [
     "--pid"
    ],
@@ -12421,7 +12534,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1367,
+   "line": 1134,
    "triggers": [
     "--pid"
    ],
@@ -12433,7 +12546,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1392,
+   "line": 1159,
    "triggers": [
     "run"
    ],
@@ -12445,7 +12558,32 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1396,
+   "line": 1161,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only",
+   "sha256": "1ece1adb8df1a4dbcc12e9c9f74ebf468664f11d030729591b68b364a65591c9",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 23
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1162,
+   "triggers": [
+    "run",
+    "--module"
+   ],
+   "sentence": "--module-only is a profile/trace/run option; doctor takes no capture options",
+   "sha256": "1781ca8b394a02e6e33f84c2112e00c9d9b08853fb965b54ba7cbbc5ebc03601",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 2
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1166,
    "triggers": [
     "run"
    ],
@@ -12457,7 +12595,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1402,
+   "line": 1172,
    "triggers": [
     "run"
    ],
@@ -12469,7 +12607,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1410,
+   "line": 1180,
    "triggers": [
     "run"
    ],
@@ -12481,7 +12619,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1450,
+   "line": 1221,
    "triggers": [
     "run"
    ],
@@ -12493,7 +12631,19 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1567,
+   "line": 1258,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module",
+   "sha256": "f49095f4d0d3dd74d36c211d71816c60ccf40e6c8d2be03efafc864d6501e2e0",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 24
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1341,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -12501,11 +12651,11 @@
    "sha256": "d6d57105612cc7f2e68ac06ba40a088e4a57249350e36ccb77f8050bba1d5609",
    "category": "describes-a-mode",
    "reason": "help/usage/error text",
-   "count": 23
+   "count": 24
   },
   {
    "file": "src/cli.rs",
-   "line": 1569,
+   "line": 1343,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -12517,7 +12667,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1574,
+   "line": 1348,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -12529,7 +12679,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1576,
+   "line": 1350,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -12541,7 +12691,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1629,
+   "line": 1403,
    "triggers": [
     "quiet"
    ],
@@ -12553,7 +12703,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1635,
+   "line": 1409,
    "triggers": [
     "run"
    ],
@@ -12565,7 +12715,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1683,
+   "line": 1457,
    "triggers": [
     "--module"
    ],
@@ -12577,7 +12727,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1720,
+   "line": 1494,
    "triggers": [
     "--pid",
     "--max-scan-pids"
@@ -12590,7 +12740,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1741,
+   "line": 1515,
    "triggers": [
     "--pid"
    ],
@@ -12602,7 +12752,19 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1774,
+   "line": 1528,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only is not supported on inspect (inspect is a scanner; it is a profile/trace/run option)",
+   "sha256": "9f25852d149b53d6659320a13fc5fcac885f32e8315ab9efe227dfaef7febee8",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 2
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1553,
    "triggers": [
     "--pid"
    ],
@@ -12614,7 +12776,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 1780,
+   "line": 1559,
    "triggers": [
     "--pid"
    ],
@@ -12626,7 +12788,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2100,
+   "line": 1879,
    "triggers": [
     "--cgroup"
    ],
@@ -12634,11 +12796,11 @@
    "sha256": "6533111e7b6efce6f17322ce0d15009c8646cf398669c8621c12bb2b7fe4c9f0",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 42
+   "count": 43
   },
   {
    "file": "src/cli.rs",
-   "line": 2102,
+   "line": 1881,
    "triggers": [
     "--cgroup"
    ],
@@ -12650,7 +12812,19 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2264,
+   "line": 1898,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only is not supported on inventory (it is a profile/trace/run option)",
+   "sha256": "63169c954caacce43ec10a84eaee7914bf861c4276be5ddfc9e031cdb28962b3",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 2
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 2048,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12663,7 +12837,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2273,
+   "line": 2057,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12676,7 +12850,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2445,
+   "line": 2229,
    "triggers": [
     "--pid",
     "--module"
@@ -12689,7 +12863,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2450,
+   "line": 2234,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12702,7 +12876,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2520,
+   "line": 2304,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12715,7 +12889,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2575,
+   "line": 2370,
    "triggers": [
     "run"
    ],
@@ -12727,7 +12901,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2625,
+   "line": 2420,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -12741,7 +12915,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2634,
+   "line": 2429,
    "triggers": [
     "run"
    ],
@@ -12753,7 +12927,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2647,
+   "line": 2442,
    "triggers": [
     "run"
    ],
@@ -12765,7 +12939,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2980,
+   "line": 2790,
    "triggers": [
     "--cgroup"
    ],
@@ -12777,7 +12951,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2982,
+   "line": 2792,
    "triggers": [
     "idle"
    ],
@@ -12789,7 +12963,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2984,
+   "line": 2794,
    "triggers": [
     "quiet"
    ],
@@ -12801,7 +12975,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 2985,
+   "line": 2795,
    "triggers": [
     "quiet",
     "idle"
@@ -12814,7 +12988,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 3844,
+   "line": 3654,
    "triggers": [
     "--pid"
    ],
@@ -12826,7 +13000,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 3845,
+   "line": 3655,
    "triggers": [
     "--cgroup"
    ],
@@ -12838,7 +13012,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 3891,
+   "line": 3701,
    "triggers": [
     "quiet"
    ],
@@ -12850,7 +13024,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 3915,
+   "line": 3725,
    "triggers": [
     "quiet"
    ],
@@ -12862,7 +13036,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 4523,
+   "line": 4333,
    "triggers": [
     "quiet"
    ],
@@ -12874,7 +13048,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 4525,
+   "line": 4335,
    "triggers": [
     "quiet"
    ],
@@ -12886,7 +13060,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 4908,
+   "line": 4718,
    "triggers": [
     "--module"
    ],
@@ -12898,7 +13072,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 4912,
+   "line": 4722,
    "triggers": [
     "--module"
    ],
@@ -12910,7 +13084,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 4919,
+   "line": 4729,
    "triggers": [
     "--module"
    ],
@@ -12922,7 +13096,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 5149,
+   "line": 4959,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -12935,7 +13109,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 5932,
+   "line": 5742,
    "triggers": [
     "run",
     "--module"
@@ -12948,7 +13122,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 5969,
+   "line": 5779,
    "triggers": [
     "run"
    ],
@@ -12960,7 +13134,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 5974,
+   "line": 5784,
    "triggers": [
     "run"
    ],
@@ -12972,7 +13146,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 6066,
+   "line": 5876,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -12986,7 +13160,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 6104,
+   "line": 5914,
    "triggers": [
     "run"
    ],
@@ -12998,7 +13172,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 6139,
+   "line": 5949,
    "triggers": [
     "--pid"
    ],
@@ -13010,7 +13184,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 6366,
+   "line": 6176,
    "triggers": [
     "run"
    ],
@@ -13022,7 +13196,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 6476,
+   "line": 6286,
    "triggers": [
     "run"
    ],
@@ -13034,7 +13208,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 6489,
+   "line": 6299,
    "triggers": [
     "run"
    ],
@@ -13046,7 +13220,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 6608,
+   "line": 6418,
    "triggers": [
     "--module"
    ],
@@ -13058,7 +13232,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7256,
+   "line": 7066,
    "triggers": [
     "--module"
    ],
@@ -13070,7 +13244,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7305,
+   "line": 7115,
    "triggers": [
     "--module"
    ],
@@ -13082,7 +13256,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7537,
+   "line": 7347,
    "triggers": [
     "--pid"
    ],
@@ -13094,7 +13268,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7590,
+   "line": 7400,
    "triggers": [
     "--module"
    ],
@@ -13106,7 +13280,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7603,
+   "line": 7413,
    "triggers": [
     "quiet"
    ],
@@ -13118,7 +13292,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7615,
+   "line": 7425,
    "triggers": [
     "quiet"
    ],
@@ -13130,7 +13304,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7627,
+   "line": 7437,
    "triggers": [
     "run",
     "--module"
@@ -13143,7 +13317,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7628,
+   "line": 7438,
    "triggers": [
     "--pid"
    ],
@@ -13155,7 +13329,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7765,
+   "line": 7575,
    "triggers": [
     "run",
     "--module"
@@ -13168,7 +13342,7 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7779,
+   "line": 7589,
    "triggers": [
     "run",
     "--module"
@@ -13181,13 +13355,100 @@
   },
   {
    "file": "src/cli.rs",
-   "line": 7780,
+   "line": 7590,
    "triggers": [
     "run",
     "--module"
    ],
    "sentence": "p11scope run --pause auto -- pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so -L",
    "sha256": "3ec98866180aa7f5d7b20802c0cca55a49ca1a28d7e782eeca9c4150627fe8c5",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 8095,
+   "triggers": [
+    "run",
+    "--module"
+   ],
+   "sentence": "`--module-only` argument rules: accepted on profile/trace/run, refused beside the exclusive selectors, and refused on inventory, inspect and doctor with a named message.",
+   "sha256": "f1b036835c11e5200a9a7e51ac9264944625460062151685e00dd26cfd04b386",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 8198,
+   "triggers": [
+    "narrow",
+    "--module"
+   ],
+   "sentence": "--module-only cannot be combined with --module (module-only lists the exact provider files to observe; --module only narrows a scan)",
+   "sha256": "60552a8baa0059a76b90bc2232a2d5ecd9b174c8bd6070be77e66a6bacd1957b",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 2
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 8215,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only cannot be combined with --prearm-module (module-only already pins its listed files before any mapping)",
+   "sha256": "71cc9e29d89595252c2671c60b6c84ee3220aa4c15a7f96ab70fd2b4b462014a",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 8232,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only cannot be combined with --manifest (a manifest names its own provider files)",
+   "sha256": "7e7d9a53e1d4ba8b398d6b8432fb525d24184e45e3c9e0ae943969233e3f89bd",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 8248,
+   "triggers": [
+    "--module",
+    "--max-scan-pids"
+   ],
+   "sentence": "--module-only cannot be combined with --max-scan-pids (module-only runs no process scan to bound)",
+   "sha256": "681262f48d35f75675ab87691fa2d7207492f47ed0c55d67841a9687bb984e5d",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 8263,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only cannot be combined with --track-short-lived (exit classification without scans is not supported)",
+   "sha256": "8c6f858380d614e790138ec992162d67bc4a41b6ef29783dfa21eec40397c51e",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 8325,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module-only requires a non-empty value",
+   "sha256": "aa86fe411ba882a64a26bd2cc426b04fa29fb4e1739b2d609f094b887c23cb40",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1

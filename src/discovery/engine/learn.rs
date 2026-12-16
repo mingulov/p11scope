@@ -2105,31 +2105,6 @@ impl Engine {
     pub(crate) const RUN_LEARNED_VIEW_ID: ProcessViewId = ProcessViewId(u32::MAX - 1);
 }
 
-#[cfg(test)]
-impl Engine {
-    pub(crate) fn learned_staged_files_for_test(&self) -> u64 {
-        self.learned_staged_files
-    }
-    pub(crate) fn learned_event_loss_for_test(&self) -> u64 {
-        self.learned_event_loss
-    }
-    pub(crate) fn learned_cap_skipped_for_test(&self) -> u64 {
-        self.learned_cap_skipped
-    }
-    pub(crate) fn learned_frame_owed_for_test(&self) -> bool {
-        self.learned_frame_owed
-    }
-
-    /// Installs a scripted drain channel: the twins drive production
-    /// staging without fanotify privilege.
-    pub(crate) fn set_learned_rx_for_test(
-        &mut self,
-        rx: std::sync::mpsc::Receiver<crate::fanotify::LearnMsg>,
-    ) {
-        self.learned_rx = Some(rx);
-    }
-}
-
 /// The already-staged key for one owned-learn proof: the proving
 /// file's digest plus the raw observation (mount namespace, maps
 /// key, path). See `owned_learned_staged`.
@@ -2216,13 +2191,6 @@ pub(super) fn loader_name_for_proving_view(
         Ok(pidfd) => crate::fanotify::loader_exe_for_pidfd(pidfd),
         Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
     }
-}
-
-/// Exact-capacity string clone: capacity always equals length.
-pub(super) fn exact_owned_string(source: &str) -> String {
-    let mut owned = String::with_capacity(source.len());
-    owned.push_str(source);
-    owned
 }
 
 pub(super) fn skipped_out(s: &Skipped) -> render::SkippedOut {

@@ -333,8 +333,9 @@ impl CallerRegistry {
 
     /// Applies one staged unproven-seed exclusion: the publication's
     /// mappings have committed, so placement resolves against the
-    /// same edges the adjacent witness sees (never the pre-publish
-    /// snapshot). A single recorder is unambiguous; several
+    /// same edges the witness staged just after sees (never the
+    /// pre-publish snapshot; only edge-pure mutations may intervene).
+    /// A single recorder is unambiguous; several
     /// candidates resolve through the same placement rule the count
     /// takes (unique edged sharer wins); anything else discloses
     /// module-less rather than guessing. Never silent either way.

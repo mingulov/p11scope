@@ -196,8 +196,10 @@ impl CallerRegistry {
     /// Stage one unproven-seed exclusion the fresh bind took: `modules`
     /// are the witness's candidates. Attribution resolves at
     /// application (after this publication's mappings commit), never
-    /// from the pre-publish snapshot: the bind stages this adjacent
-    /// to the bound witness, so both see identical edges.
+    /// from the pre-publish snapshot: the bind stages this just
+    /// before the bound witness with no edge-mutating mutation
+    /// between (a pending count may intervene; it never touches the
+    /// edge set), so both see identical edges.
     pub(crate) fn note_unproven_seed_excluded(
         &mut self,
         caller: CallerId,

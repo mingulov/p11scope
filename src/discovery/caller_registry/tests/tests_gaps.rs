@@ -703,3 +703,51 @@ fn unproven_seed_two_exclusions_without_a_committed_mapping_count_and_name_no_mo
         rows[0].reason
     );
 }
+
+#[test]
+fn unproven_seed_pending_count_between_exclusion_and_witness_shares_their_edges() {
+    // Production interleaving: the bind stages E, a same-batch
+    // refresh stages a pending count (`counts.rs` when merged held
+    // exceeds staged), then the witness stages — mapping, E,
+    // pending count, W in one publication. The pending count's
+    // counted/coverage writes never touch the edge set, so E and W
+    // still see identical edges: the disclosure and the count's
+    // own decision agree on B.
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let b = module_info("/lib/b.so", 12, AdmissionState::Admitted);
+    let (ka, kb) = (a.key.clone(), b.key.clone());
+    registry.note_mapping(CallerId(0), 50, b.clone(), 100);
+    registry.note_unproven_seed_excluded(CallerId(0), vec![ka.clone(), kb.clone()]);
+    registry.note_pending_count(
+        7,
+        CallerId(0),
+        vec![ka.clone(), kb.clone()],
+        9,
+        120,
+        130,
+        120,
+        0,
+    );
+    registry.note_bound_witness(CallerId(0), vec![ka.clone(), kb.clone()], 200);
+    registry.publish();
+    let decisions = registry.take_pending_count_decisions();
+    assert_eq!(decisions.len(), 1, "{decisions:?}");
+    assert!(
+        matches!(
+            decisions[0].outcome,
+            PendingCountOutcome::Placed { ref module } if module == &kb
+        ),
+        "{decisions:?}"
+    );
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    let id_b = registry.module_id_for(&kb).unwrap();
+    assert_eq!(rows[0].module, Some(id_b), "{:?}", rows[0]);
+}

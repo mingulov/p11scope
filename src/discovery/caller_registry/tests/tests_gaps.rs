@@ -632,3 +632,74 @@ fn unproven_seed_single_staged_module_resolves_its_id_at_publication() {
         rows[0].reason
     );
 }
+
+#[test]
+fn unproven_seed_aggregate_without_a_committed_mapping_names_no_module() {
+    // Mirror of the single-staged test without any mapping: the
+    // admitted module's mapping never commits (discovery/attach
+    // lag), so the settled aggregate row is module-less. It must
+    // name the candidate count (never "this module's count") and
+    // keep the exact key suffix.
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key_a = a.key.clone();
+    registry.note_unproven_seed_excluded(CallerId(0), vec![key_a.clone()]);
+    registry.note_bound_witness(CallerId(0), vec![key_a.clone()], 200);
+    registry.publish();
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    assert_eq!(rows[0].module, None, "{:?}", rows[0]);
+    assert!(
+        rows[0].reason.contains("(1 exclusion, 1 candidate recorder)"),
+        "names the candidate: {}",
+        rows[0].reason
+    );
+    assert!(
+        !rows[0].reason.contains("this module's count"),
+        "module-less aggregate never claims a module: {}",
+        rows[0].reason
+    );
+    assert!(
+        rows[0].reason.contains("[module key:"),
+        "keeps the exact key suffix: {}",
+        rows[0].reason
+    );
+}
+
+#[test]
+fn unproven_seed_two_exclusions_without_a_committed_mapping_count_and_name_no_module() {
+    // Two-exclusion variant: the count stays exact on the
+    // module-less aggregate row with the candidate wording.
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key_a = a.key.clone();
+    registry.note_unproven_seed_excluded(CallerId(0), vec![key_a.clone()]);
+    registry.note_unproven_seed_excluded(CallerId(1), vec![key_a.clone()]);
+    registry.note_bound_witness(CallerId(0), vec![key_a.clone()], 200);
+    registry.publish();
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    assert_eq!(rows[0].module, None, "{:?}", rows[0]);
+    assert!(
+        rows[0].reason.contains("(2 exclusions, 1 candidate recorder)"),
+        "exact count with the candidate: {}",
+        rows[0].reason
+    );
+    assert!(
+        !rows[0].reason.contains("this module's count"),
+        "module-less aggregate never claims a module: {}",
+        rows[0].reason
+    );
+}

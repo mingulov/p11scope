@@ -488,6 +488,7 @@ pub(super) fn unproven_seed_shared_endpoint_with_two_mapped_sharers_discloses_mo
     registry.note_bound_witness(CallerId(0), vec![ka.clone(), kb.clone()], 200);
     registry.publish();
     registry.file_unproven_seed_excluded(CallerId(0), &[ka.clone(), kb.clone()]);
+    registry.publish();
     let rows: Vec<_> = registry
         .gaps()
         .iter()
@@ -495,4 +496,41 @@ pub(super) fn unproven_seed_shared_endpoint_with_two_mapped_sharers_discloses_mo
         .collect();
     assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
     assert_eq!(rows[0].module, None, "{:?}", rows[0]);
+}
+
+#[test]
+pub(super) fn unproven_seed_two_exclusions_fold_into_one_counted_gap() {
+    // Mirror of the demoted twin: two exclusions on one module
+    // accumulate silently and settle into exactly one row whose
+    // reason carries (2 exclusions) under that module.
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key_a = a.key.clone();
+    registry.note_mapping(CallerId(0), 50, a.clone(), 100);
+    registry.publish();
+    let module = registry.module_id_for(&key_a);
+    registry.push_unproven_seed_excluded(&key_a, module);
+    registry.push_unproven_seed_excluded(&key_a, module);
+    assert!(
+        !registry
+            .gaps()
+            .iter()
+            .any(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED),
+        "exclusions stay silent until settle: {:?}",
+        registry.gaps()
+    );
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    assert_eq!(rows[0].module, module, "{:?}", rows[0]);
+    assert!(
+        rows[0].reason.contains("(2 exclusions)"),
+        "two exclusions: {}",
+        rows[0].reason
+    );
 }

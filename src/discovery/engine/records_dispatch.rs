@@ -5,14 +5,6 @@
 use super::*;
 
 impl Engine {
-    /// Drops one view's table-gap proof on its observed exec: a
-    /// same-allocation re-exec keeps every same-tick evidence bit
-    /// while replacing the decoded mappings, so the record dies by
-    /// event, never by key. A spare drop only re-opens the proof.
-    pub(super) fn invalidate_table_gap_proof_on_exec(&mut self, view: ProcessViewId) {
-        self.owned_table_gap_scans.remove(&view);
-    }
-
     pub(super) fn dispatch_lifecycle_record(
         &mut self,
         session: &mut dyn EngineSession,
@@ -46,12 +38,6 @@ impl Engine {
             // acknowledgment below, which returns early).
             if record.kind == DISCOVERY_KIND_EXEC {
                 self.classify_pid_target_exec(record, view);
-                // An observed exec ends this view's image episode:
-                // the new image replaces the mappings the old sights
-                // decoded even when the allocation survives, so the
-                // gap proof dies by event (no same-tick key tells a
-                // same-image re-exec from stillness). Fail-closed.
-                self.invalidate_table_gap_proof_on_exec(view);
             }
             if record.kind == DISCOVERY_KIND_EXEC && self.acknowledge_owned_initial_exec(view) {
                 // The validated prearm now also serves ordinary live loader

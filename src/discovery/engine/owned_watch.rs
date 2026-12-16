@@ -456,6 +456,24 @@ impl Engine {
         }
     }
 
+    /// Whether a complete table-gap scan of this retained view reproduces
+    /// an emptiness an earlier tick already saw: the first sight still
+    /// owes its rescan (the loader may not have relocated yet), but a
+    /// complete repeat across a tick boundary proves the decode empty
+    /// and owes none. Fail-closed on every conjunct: an incomplete
+    /// scan, a view the engine does not retain (the admission scan,
+    /// whose first decode proves no absence), a first sight with no
+    /// earlier gap tick, and a same-tick repeat (no boundary for the
+    /// loader to settle across) never prove.
+    fn table_gap_decode_proven(&self, view: ProcessViewId, complete: bool) -> bool {
+        complete
+            && self.views.iter().any(|retained| retained.id() == view)
+            && self
+                .owned_table_gap_scans
+                .get(&view)
+                .is_some_and(|entry| entry.1 != self.inventory_tick_serial)
+    }
+
     /// Whether an owned run member's view owes a prompt rescan after this
     /// scan (hostfill-31). A newcomer scanned while it maps its provider
     /// comes back incomplete with nothing proven, and nothing rescans a
@@ -480,7 +498,10 @@ impl Engine {
     /// its own counter (`owned_table_gap_scans`): gap retries never
     /// spend the incomplete budget, so a racing newcomer's incomplete
     /// scan still owes its prompt retry after any number of gap ticks,
-    /// and the reverse. The bound itself never rises for either.
+    /// and the reverse. The bound itself never rises for either. A
+    /// complete repeat of a retained generation an earlier tick
+    /// already saw empty proves the decode ([`table_gap_decode_proven`])
+    /// and owes none.
     pub(super) fn owe_incomplete_owned_rescan(
         &mut self,
         view: ProcessViewId,
@@ -533,16 +554,29 @@ impl Engine {
             self.owned_incomplete_scans.remove(&view);
         }
         if table_gap {
-            let entry = self
-                .owned_table_gap_scans
-                .entry(view)
-                .or_insert((0, u64::MAX));
-            if entry.1 != tick {
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 = tick;
+            if self.table_gap_decode_proven(view, complete) {
+                // A complete scan of the retained generation reproduced
+                // the emptiness an earlier tick already saw: proven
+                // absence, so no retry is spent and none owed. The gap
+                // record stays (a clean scan still forgets it), so the
+                // next gap tick stays proven too. The incomplete ground
+                // above never owes alongside: it requires !complete.
+                if let Some(entry) = self.owned_table_gap_scans.get_mut(&view) {
+                    entry.1 = tick;
+                    retries.1 = entry.0;
+                }
+            } else {
+                let entry = self
+                    .owned_table_gap_scans
+                    .entry(view)
+                    .or_insert((0, u64::MAX));
+                if entry.1 != tick {
+                    entry.0 = entry.0.saturating_add(1);
+                    entry.1 = tick;
+                }
+                owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+                retries.1 = entry.0;
             }
-            owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
-            retries.1 = entry.0;
         } else {
             self.owned_table_gap_scans.remove(&view);
         }

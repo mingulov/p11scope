@@ -436,10 +436,15 @@ impl ScopedNativeScene {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let out = self.dir.path().join("scoped-provider-b.so");
         let mut cmd = std::process::Command::new("gcc");
-        cmd.args(["-shared", "-fPIC", "-DLEGACY_MINOR=41", "-Wl,-z,separate-code"])
-            .arg("-o")
-            .arg(&out)
-            .arg(manifest.join("crates/discover/tests/fixture/version_matrix.c"));
+        cmd.args([
+            "-shared",
+            "-fPIC",
+            "-DLEGACY_MINOR=41",
+            "-Wl,-z,separate-code",
+        ])
+        .arg("-o")
+        .arg(&out)
+        .arg(manifest.join("crates/discover/tests/fixture/version_matrix.c"));
         assert!(
             cmd.status().unwrap().success(),
             "gcc failed for scoped-provider-b.so: {cmd:?}"

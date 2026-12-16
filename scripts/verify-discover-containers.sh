@@ -411,7 +411,7 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
       mpc1=1.3.1-r1 mpfr4=4.2.1_p1-r0 musl=1.2.5-r13 \
       musl-dev=1.2.5-r13 ncurses-terminfo-base=6.5_p20250503-r0 oniguruma=6.9.10-r0 \
       readline=8.2.13-r1 setpriv=2.41.6-r1 softhsm=2.6.1-r6 \
-      sqlite=3.49.2-r1 sqlite-libs=3.49.2-r1 zlib=1.3.2-r1 \
+      sqlite=3.49.2-r2 sqlite-libs=3.49.2-r2 zlib=1.3.2-r1 \
       zstd-libs=1.5.7-r0
   apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt
   cat /receipt/musl-apk-info.txt
@@ -487,8 +487,8 @@ readline-8.2.13-r1
 scanelf-1.3.8-r1
 setpriv-2.41.6-r1
 softhsm-2.6.1-r6
-sqlite-3.49.2-r1
-sqlite-libs-3.49.2-r1
+sqlite-3.49.2-r2
+sqlite-libs-3.49.2-r2
 ssl_client-1.37.0-r20
 zlib-1.3.2-r1
 zstd-libs-1.5.7-r0

@@ -116265,6 +116265,32 @@ fn table_gap_owes_a_bounded_rescan() {
     );
 }
 
+/// A complete table-gap scan of a retained view that an earlier tick
+/// already saw empty still owes its rescan on the next pass: a new
+/// module can map the provider in the same image, so proven emptiness
+/// never skips the bounded gap retry.
+#[test]
+fn proven_empty_table_gap_still_owes_its_next_rescan() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let child = SettledChild::spawn();
+    let view = ProcessViewId(9);
+    engine
+        .views
+        .push(ProcessView::open(view, child.id()).unwrap());
+    for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
+        engine.inventory_tick_serial = u64::from(tick);
+        assert!(
+            engine.owe_incomplete_owned_rescan(view, true, true, true),
+            "tick {tick}: the retained view's complete gap repeat still owes its rescan"
+        );
+    }
+    engine.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
+    assert!(
+        !engine.owe_incomplete_owned_rescan(view, true, true, true),
+        "past the shared bound the partial result stands"
+    );
+}
+
 /// Table-gap rescans never spend the incomplete-scan budget: three
 /// ticks of gap retries leave a later incomplete scan (a racing
 /// newcomer mapping its provider mid-scan) its own prompt retry.

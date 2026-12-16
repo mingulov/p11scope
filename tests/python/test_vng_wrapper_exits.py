@@ -61,6 +61,34 @@ case "$mode" in
 esac
 echo "6.6.157" > "$out/uname.txt"
 case "$mode" in
+    rt-*)
+        mkdir -p "$out/cells"
+        for c in shell_wrapper_shows_grandchild_calls double_fork_shows_reparented_calls \
+                 outliving_child_is_disclosed many_children_land_exact \
+                 unprearmed_shortlived_descendants_reach_high_coverage \
+                 unprearmed_shortlived_never_pause_still_learns \
+                 unprearmed_shortlived_never_pause_holds_first_mappers \
+                 unprearmed_shortlived_parallel_never_pause_covers_waves \
+                 arming_exhaustion_still_stages_and_counts non_member_provider_is_never_staged; do
+            echo '{"cell":"privileged_run_tree_'$c'","pass":true,"qualification":"qualified","detail":"stub"}'
+        done > "$out/cells/results.jsonl"
+        echo "SUMMARY pass=10 fail=0" > "$out/cells/summary.txt"
+        proof="$out/guest-stage-local.proof"
+        tab=$(printf '\t')
+        ok_tb="ok${tab}$FAKE_RT_TESTBIN${tab}h${tab}tmpfs"
+        ok_ob="ok${tab}$FAKE_RT_OBSERVER${tab}h${tab}tmpfs"
+        case "$mode" in
+            rt-good) printf '%s\n%s\nSTAGE-OK 2\n' "$ok_tb" "$ok_ob" > "$proof";;
+            rt-no-proof) :;;
+            rt-no-stage-ok) printf '%s\n%s\n' "$ok_tb" "$ok_ob" > "$proof";;
+            rt-stage-zero) printf '%s\n%s\nSTAGE-OK 0\n' "$ok_tb" "$ok_ob" > "$proof";;
+            rt-failed-after-ok) printf '%s\n%s\nSTAGE-OK 2\nSTAGE-FAILED late\n' "$ok_tb" "$ok_ob" > "$proof";;
+            rt-no-testbin) printf '%s\nSTAGE-OK 1\n' "$ok_ob" > "$proof";;
+            rt-no-observer) printf '%s\nSTAGE-OK 1\n' "$ok_tb" > "$proof";;
+            rt-skipped-not-ok) printf 'skipped%s%s\n%s\nSTAGE-OK 1\n' "$tab" "$FAKE_RT_TESTBIN" "$ok_ob" > "$proof";;
+        esac
+        echo "cells-done runtree_exit=0"
+        exit 0;;
     cli-pass-*) n="${mode#cli-pass-}";;
     cli-minimal-fail) n=0;;
     cli-smoke-minimal-fail) n=2;;
@@ -124,6 +152,10 @@ class VngWrapperExitTests(unittest.TestCase):
         binary.write_text("#!/bin/sh\nexit 0\n")
         binary.chmod(0o700)
         self.binary = binary
+        observer = self.home_scratch / "observer"
+        observer.write_text("#!/bin/sh\nexit 0\n")
+        observer.chmod(0o700)
+        self.observer = observer
         # The run-tree wrapper stages the booted kernel's config from a
         # one-config cache entry.
         cache_boot = self.home_scratch / "vng-cache" / "v6.6.157" / "amd64" / "boot"
@@ -248,7 +280,7 @@ class VngWrapperExitTests(unittest.TestCase):
             self.addCleanup(stub.unlink)
         env = dict(os.environ, FAKE_WRAPPER_MODE=mode,
                    RUN_TREE_VNG_CACHE=str(self.vng_cache),
-                   RUN_TREE_OBSERVER=str(self.binary),
+                   RUN_TREE_OBSERVER=str(self.observer),
                    VNG_BOOT_WATCH_TEST="1")
         if extra_env:
             env.update(extra_env)
@@ -289,6 +321,26 @@ class VngWrapperExitTests(unittest.TestCase):
         stage = body.index('bash "$STAGER"')
         self.assertIn("|| {", body[stage:stage + 120])
         self.assertLess(stage, body.index('"$RUNNER"'))
+
+    def run_runtree_gate(self, mode):
+        result, out = self.run_runtree(mode, extra_env={
+            "FAKE_RT_TESTBIN": str(self.binary.resolve()),
+            "FAKE_RT_OBSERVER": str(self.observer.resolve())})
+        return result
+
+    def test_runtree_gate_passes_with_a_complete_proof(self):
+        result = self.run_runtree_gate("rt-good")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("PASS", result.stdout)
+
+    def test_runtree_gate_refuses_a_bad_proof(self):
+        for mode in ("rt-no-proof", "rt-no-stage-ok", "rt-stage-zero",
+                     "rt-failed-after-ok", "rt-no-testbin", "rt-no-observer",
+                     "rt-skipped-not-ok"):
+            with self.subTest(mode=mode):
+                result = self.run_runtree_gate(mode)
+                self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+                self.assertIn("were not staged on tmpfs", result.stderr)
 
     def test_runtree_refuses_a_root_invoker_without_a_drop_target(self):
         # A root invoker names no non-root account: fail fast in the

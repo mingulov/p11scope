@@ -13,6 +13,7 @@ Run: python3 -I tests/python/test_guest_stage_local.py -v
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,23 +25,54 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "scripts/ci/guest-stage-local.sh"
 
-FAKE_MOUNT = '''#!/bin/sh
+FAKE_MOUNT = """#!/bin/sh
 echo "$@" >> "$FAKE_MOUNT_LOG"
-case "$1" in --bind) [ -z "${FAKE_BIND_FAIL:-}" ] || exit 1;; esac
+case "$1" in
+    --bind) [ -z "${FAKE_BIND_FAIL:-}" ] || exit 1
+            [ -z "${FAKE_PROOF_SWAP:-}" ] || { rm -f "$FAKE_PROOF_SWAP"; mkdir "$FAKE_PROOF_SWAP"; };;
+    -t) [ -z "${FAKE_WORK_MOUNT_FAIL:-}" ] || exit 1;;
+esac
 exit 0
-'''
-FAKE_CP_CORRUPT = '''#!/bin/sh
+"""
+FAKE_CP_CORRUPT = """#!/bin/sh
 /bin/cp "$@" || exit 1
 for last; do :; done
 printf 'x' >> "$last"
-'''
-FAKE_LDD_MISSING = '''#!/bin/sh
+"""
+FAKE_CP_FAIL = """#!/bin/sh
+exit 1
+"""
+FAKE_LDD_MISSING = """#!/bin/sh
 echo "	libgone.so.9 => not found"
-'''
-FAKE_LDD_FAIL = '''#!/bin/sh
+"""
+FAKE_LDD_FAIL = """#!/bin/sh
 echo "ldd: boom" >&2
 exit 1
-'''
+"""
+# stat: the staging workdir ($FAKE_WORK) reports the real type; every other
+# path is "tmpfs" unless FAKE_STAT_MODE says it failed or is still on 9p.
+FAKE_STAT = """#!/bin/sh
+for last; do :; done
+if [ "$last" = "$FAKE_WORK" ]; then exec /usr/bin/stat "$@"; fi
+case "${FAKE_STAT_MODE:-}" in
+    fail) exit 1;;
+    ninep) echo 9p; exit 0;;
+esac
+exec /usr/bin/stat "$@"
+"""
+# sha256sum: call number FAKE_SHA_FLIP_AT returns a different digest.
+FAKE_SHA = """#!/bin/sh
+n=$(cat "$FAKE_SHA_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_SHA_COUNT"
+if [ "$n" = "${FAKE_SHA_FLIP_AT:-0}" ]; then
+    echo "0000000000000000000000000000000000000000000000000000000000000000  $2"; exit 0
+fi
+exec /usr/bin/sha256sum "$@"
+"""
+FAKE_REALPATH_FAIL = """#!/bin/sh
+for last; do :; done
+case "$last" in *unresolvable*) exit 1;; esac
+exec /usr/bin/realpath "$@"
+"""
 
 
 class GuestStageTests(unittest.TestCase):
@@ -61,6 +93,9 @@ class GuestStageTests(unittest.TestCase):
         self.script = self.dir / "tool.sh"
         self.script.write_text("#!/bin/sh\nexit 0\n")
         self.script.chmod(0o755)
+        self.script2 = self.dir / "tool2.sh"
+        self.script2.write_text("#!/bin/sh\nexit 1\n")
+        self.script2.chmod(0o755)
         self.fstype = subprocess.run(["stat", "-f", "-c", "%T", str(self.dir)],
                                      capture_output=True, text=True).stdout.strip()
 
@@ -69,57 +104,150 @@ class GuestStageTests(unittest.TestCase):
         path.write_text(text)
         path.chmod(0o755)
 
-    def run_helper(self, *args, env_extra=None):
+    def run_helper(self, *args, env_extra=None, path_dir=None):
         env = dict(os.environ, GUEST_STAGE_TEST="1",
                    GUEST_STAGE_EXPECT_FSTYPE=self.fstype,
-                   FAKE_MOUNT_LOG=str(self.mount_log))
-        env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
+                   FAKE_MOUNT_LOG=str(self.mount_log),
+                   FAKE_WORK=str(self.work),
+                   FAKE_SHA_COUNT=str(self.dir / "sha.count"))
+        env["PATH"] = (path_dir or str(self.bin)) + os.pathsep + env["PATH"]
         if env_extra:
             env.update(env_extra)
         cmd = [str(HELPER), "--proof", str(self.proof), "--work", str(self.work), *args]
         return subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
 
     def proof_lines(self):
-        return self.proof.read_text().splitlines() if self.proof.exists() else []
+        return self.proof.read_text().splitlines() if self.proof.is_file() else []
 
     def assert_failed_closed(self, result, name):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn(f"ERROR {name}:", result.stderr)
         lines = self.proof_lines()
-        self.assertIn(f"STAGE-FAILED {name}", lines)
+        if self.proof.is_file():
+            self.assertIn(f"STAGE-FAILED {name}", lines)
         self.assertFalse([l for l in lines if l.startswith("STAGE-OK")], lines)
 
     def test_happy_path_stages_closure_and_writes_proof(self):
-        result = self.run_helper("--bin", "/bin/sh", "--bin", str(self.script),
+        ls = os.path.realpath("/bin/ls")
+        result = self.run_helper("--bin", "/bin/sh", "--bin", ls, "--bin", str(self.script),
                                  "--bin-opt", str(self.dir / "absent"),
+                                 "--bin-opt", str(self.script2),
                                  "--file", str(self.data))
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = self.proof_lines()
         self.assertRegex(lines[-1], r"^STAGE-OK [1-9][0-9]*$")
         ok = [l.split("\t") for l in lines if l.startswith("ok\t")]
-        staged = {row[1] for row in ok}
-        self.assertEqual(len(ok), len(staged), "a path was staged twice")
+        staged = [row[1] for row in ok]
+        self.assertEqual(len(staged), len(set(staged)), "a path was staged twice")
         self.assertEqual(int(lines[-1].split()[1]), len(ok))
-        for need in (os.path.realpath("/bin/sh"), str(self.script.resolve()),
-                     str(self.data.resolve()), os.path.realpath("/etc/ld.so.cache")):
+        for need in (os.path.realpath("/bin/sh"), ls, str(self.script.resolve()),
+                     str(self.script2.resolve()), str(self.data.resolve()),
+                     os.path.realpath("/etc/ld.so.cache")):
             self.assertIn(need, staged)
-        # The loader/libc closure comes from ldd of the real binary.
         self.assertTrue([p for p in staged if "libc.so" in p], staged)
         for row in ok:
             self.assertEqual(len(row[2]), 64)
             self.assertEqual(row[3], self.fstype)
         self.assertIn("skipped\t" + str(self.dir / "absent"), lines)
-        binds = [l for l in self.mount_log.read_text().splitlines() if l.startswith("--bind")]
+        binds = [l.split(" ", 1)[1] for l in self.mount_log.read_text().splitlines()
+                 if l.startswith("--bind")]
         self.assertEqual(len(binds), len(ok))
-        for row in ok:
-            self.assertTrue([b for b in binds if b.endswith(" " + row[1])], row[1])
+        self.assertEqual(len(binds), len({b.split(" ")[1] for b in binds}), "double bind")
+        for p in staged:
+            self.assertTrue([b for b in binds if b.endswith(" " + p)], p)
 
-    def test_softhsm_probe_names_a_provider_or_fails_closed(self):
-        result = self.run_helper("--softhsm", "--file", str(self.data))
-        if result.returncode == 0:
-            self.assertTrue([l for l in self.proof_lines() if "libsofthsm2.so" in l])
-        else:
-            self.assert_failed_closed(result, "softhsm-missing")
+    def test_softhsm_candidates_equal_the_cells_probe_list(self):
+        def paths(text):
+            return re.findall(r'"?(/usr/lib[^"\s]*libsofthsm2\.so)"?', text)
+        helper = HELPER.read_text()
+        block = helper[helper.index("SOFTHSM_CANDIDATES=("):]
+        block = block[:block.index(")\n")]
+        rust = (ROOT / "tests/run_tree.rs").read_text()
+        fn = rust[rust.index("fn softhsm_path()"):]
+        fn = fn[:fn.index("panic!")]
+        self.assertEqual(paths(block), paths(fn))
+        self.assertEqual(len(paths(fn)), 2)
+
+    def test_softhsm_stages_the_first_existing_candidate_only(self):
+        first = self.dir / "first.so"
+        second = self.dir / "second.so"
+        first.write_text("a")
+        second.write_text("b")
+        result = self.run_helper("--softhsm", env_extra={
+            "GUEST_STAGE_SOFTHSM_CANDIDATES": f"{self.dir}/nope.so {first} {second}"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        staged = [l.split("\t")[1] for l in self.proof_lines() if l.startswith("ok\t")]
+        self.assertIn(str(first.resolve()), staged)
+        self.assertNotIn(str(second.resolve()), staged)
+
+    def test_softhsm_missing_fails_closed(self):
+        result = self.run_helper("--softhsm", env_extra={
+            "GUEST_STAGE_SOFTHSM_CANDIDATES": f"{self.dir}/nope.so"})
+        self.assert_failed_closed(result, "softhsm-missing")
+
+    def test_softhsm_not_probed_without_the_flag(self):
+        result = self.run_helper("--file", str(self.data), env_extra={
+            "GUEST_STAGE_SOFTHSM_CANDIDATES": f"{self.dir}/nope.so"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_usage_arms(self):
+        for args, detail in (
+                (["--bogus"], "unknown argument"),
+                (["--proof"], "--proof needs"),
+                (["--work"], "--work needs"),
+                (["--bin"], "--bin needs"),
+                (["--bin-opt"], "--bin-opt needs"),
+                (["--file"], "--file needs"),
+                (["--work", str(self.work)], "--proof is required"),
+                (["--proof", str(self.proof)], "--work is required")):
+            with self.subTest(args=args):
+                result = subprocess.run([str(HELPER), *args], capture_output=True,
+                                        text=True, timeout=60)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("ERROR usage", result.stderr)
+                self.assertIn(detail, result.stderr)
+
+    def test_unwritable_proof_fails_closed(self):
+        self.proof = self.dir / "no-such-dir" / "proof"
+        result = self.run_helper("--file", str(self.data))
+        self.assert_failed_closed(result, "proof-unwritable")
+
+    def test_missing_tool_fails_closed(self):
+        for tool in ("ldd", "sha256sum", "stat", "realpath", "mount", "awk"):
+            with self.subTest(tool=tool):
+                tools = self.dir / f"tools-{tool}"
+                tools.mkdir()
+                for other in ("ldd", "sha256sum", "stat", "realpath", "mount", "awk"):
+                    if other != tool:
+                        (tools / other).symlink_to(shutil.which(other))
+                env = dict(os.environ, GUEST_STAGE_TEST="1", PATH=str(tools))
+                result = subprocess.run(
+                    ["/bin/bash", str(HELPER), "--proof", str(self.proof), "--work",
+                     str(self.work), "--file", str(self.data)],
+                    capture_output=True, text=True, timeout=60, env=env)
+                self.assert_failed_closed(result, "missing-tool")
+                self.assertIn(tool, result.stderr)
+
+    def test_work_mkdir_failure_fails_closed(self):
+        self.work = self.data / "child"  # parent is a regular file
+        result = self.run_helper("--file", str(self.data))
+        self.assert_failed_closed(result, "work-mkdir")
+
+    def test_work_mount_failure_fails_closed(self):
+        result = self.run_helper("--file", str(self.data),
+                                 env_extra={"FAKE_WORK_MOUNT_FAIL": "1"})
+        self.assert_failed_closed(result, "work-mount")
+
+    def test_work_filesystem_stat_failure_fails_closed(self):
+        self.install("stat", "#!/bin/sh\nexit 1\n")
+        self.assert_failed_closed(self.run_helper("--file", str(self.data)), "work-fstype")
+        self.assertIn("stat failed", self.run_helper("--file", str(self.data)).stderr)
+
+    def test_work_filesystem_mismatch_fails_closed(self):
+        result = self.run_helper("--file", str(self.data),
+                                 env_extra={"GUEST_STAGE_EXPECT_FSTYPE": "tmpfs-not-here"})
+        self.assert_failed_closed(result, "work-fstype")
+        self.assertIn("want tmpfs-not-here", result.stderr)
 
     def test_missing_required_binary_fails_closed(self):
         self.assert_failed_closed(self.run_helper("--bin", str(self.dir / "absent")), "bin-missing")
@@ -135,21 +263,58 @@ class GuestStageTests(unittest.TestCase):
         self.install("ldd", FAKE_LDD_FAIL)
         self.assert_failed_closed(self.run_helper("--bin", "/bin/sh"), "ldd-failed")
 
+    def test_unresolvable_path_fails_closed(self):
+        odd = self.dir / "unresolvable.txt"
+        odd.write_text("x")
+        self.install("realpath", FAKE_REALPATH_FAIL)
+        self.assert_failed_closed(self.run_helper("--file", str(odd)), "unresolvable")
+
+    def test_directory_is_not_a_file(self):
+        self.assert_failed_closed(self.run_helper("--file", str(self.dir)), "not-a-file")
+
+    def test_failed_copy_fails_closed(self):
+        self.install("cp", FAKE_CP_FAIL)
+        self.assert_failed_closed(self.run_helper("--file", str(self.data)), "copy-failed")
+
     def test_corrupt_copy_fails_closed(self):
         self.install("cp", FAKE_CP_CORRUPT)
         self.assert_failed_closed(self.run_helper("--file", str(self.data)), "copy-differs")
 
+    def test_copy_digest_mismatch_fails_closed(self):
+        # The second digest of the first file (the copy) differs.
+        self.install("sha256sum", FAKE_SHA)
+        result = self.run_helper("--file", str(self.data), env_extra={"FAKE_SHA_FLIP_AT": "2"})
+        self.assert_failed_closed(result, "copy-differs")
+
     def test_failed_bind_fails_closed(self):
-        result = self.run_helper("--file", str(self.data),
-                                 env_extra={"FAKE_BIND_FAIL": "1"})
+        result = self.run_helper("--file", str(self.data), env_extra={"FAKE_BIND_FAIL": "1"})
         self.assert_failed_closed(result, "bind-failed")
 
-    def test_wrong_filesystem_after_bind_fails_closed(self):
+    def test_post_bind_stat_failure_fails_closed(self):
+        self.install("stat", FAKE_STAT)
+        result = self.run_helper("--file", str(self.data), env_extra={"FAKE_STAT_MODE": "fail"})
+        self.assert_failed_closed(result, "fstype-failed")
+
+    def test_path_still_on_9p_after_bind_fails_closed(self):
+        self.install("stat", FAKE_STAT)
+        result = self.run_helper("--file", str(self.data), env_extra={"FAKE_STAT_MODE": "ninep"})
+        self.assert_failed_closed(result, "not-tmpfs")
+        self.assertIn("is 9p after bind", result.stderr)
+
+    def test_bytes_changed_after_bind_fails_closed(self):
+        # --file only: two staged files (ld.so.cache, data) take digest
+        # calls 1-4 for copying; call 5 is the first post-bind re-check.
+        self.install("sha256sum", FAKE_SHA)
+        result = self.run_helper("--file", str(self.data), env_extra={"FAKE_SHA_FLIP_AT": "5"})
+        self.assert_failed_closed(result, "bound-differs")
+
+    def test_proof_write_failure_fails_closed(self):
+        # The fake bind replaces the proof file with a directory, so the
+        # single end-of-run proof write cannot succeed: no exit 0.
         result = self.run_helper("--file", str(self.data),
-                                 env_extra={"GUEST_STAGE_EXPECT_FSTYPE": "tmpfs-not-here"})
+                                 env_extra={"FAKE_PROOF_SWAP": str(self.proof)})
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertRegex(result.stderr, r"ERROR (work-fstype|not-tmpfs):")
-        self.assertFalse([l for l in self.proof_lines() if l.startswith("STAGE-OK")])
+        self.assertIn("ERROR proof-write:", result.stderr)
 
     def test_non_root_without_test_seam_is_refused(self):
         if os.getuid() == 0:
@@ -162,20 +327,9 @@ class GuestStageTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=60, env=env)
         self.assert_failed_closed(result, "not-root")
 
-    def test_usage_errors(self):
-        result = subprocess.run([str(HELPER), "--bogus"], capture_output=True,
-                                text=True, timeout=60)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("ERROR usage", result.stderr)
-        result = subprocess.run([str(HELPER), "--work", str(self.work)],
-                                capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("ERROR usage", result.stderr)
-
-    def test_run_tree_wrapper_calls_the_stager_and_checks_the_proof(self):
+    def test_run_tree_wrapper_calls_the_stager(self):
         text = (ROOT / "scripts/ci/run-tree-vng.sh").read_text(encoding="utf-8")
         self.assertIn("guest-stage-local.sh", text)
-        self.assertIn("STAGE-OK", text)
 
 
 if __name__ == "__main__":

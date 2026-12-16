@@ -75,8 +75,6 @@ STAGER="$HERE/guest-stage-local.sh"
 OBSERVER="${RUN_TREE_OBSERVER:-$(dirname "$(dirname "$TESTBIN")")/p11scope}"
 if [ -x "$OBSERVER" ]; then
     OBSERVER=$(realpath -e -- "$OBSERVER") || exit 2
-elif [ "${RUN_TREE_VNG_TEST:-0}" = 1 ]; then
-    OBSERVER=""
 else
     echo "run-tree-vng.sh: observer not executable: $OBSERVER (set RUN_TREE_OBSERVER)" >&2; exit 2
 fi
@@ -146,7 +144,7 @@ df -T "$T" | tail -n 1
 set -- --proof "$OUT/guest-stage-local.proof" --work /tmp/guest-stage --softhsm \
     --bin "$TESTBIN" --bin "$(command -v sh)" --bin "$(command -v sleep)" \
     --bin "$(command -v softhsm2-util)" --bin-opt /usr/bin/dash
-[ -z "$OBSERVER" ] || set -- "$@" --bin "$OBSERVER"
+set -- "$@" --bin "$OBSERVER"
 bash "$STAGER" "$@" || { echo "guest-stage-local failed"; exit 2; }
 TMPDIR="$T" "$RUNNER" "$TESTBIN" "$OUT/cells" > "$OUT/run.log" 2>&1
 rc=$?
@@ -193,8 +191,16 @@ if [ ! -s "$OUT/cells/results.jsonl" ] || [ ! -s "$OUT/cells/summary.txt" ]; the
     exit 2
 fi
 # The guest proof must end in STAGE-OK: no proof, no verdict.
-if [ ! -s "$OUT/guest-stage-local.proof" ] || ! tail -n 1 "$OUT/guest-stage-local.proof" | grep -q '^STAGE-OK [1-9]'; then
-    echo "run-tree-vng.sh: guest inputs were not staged on tmpfs on $KERNEL (see $OUT/guest-stage-local.proof)" >&2
+# It must also name TESTBIN and the observer as staged paths, so an edit
+# that drops one from the stager call cannot keep a green STAGE-OK.
+PROOF="$OUT/guest-stage-local.proof"
+staged_ok=no
+if [ -s "$PROOF" ] && tail -n 1 "$PROOF" | grep -q '^STAGE-OK [1-9]'; then
+    staged_ok=$(awk -F '\t' -v t="$TESTBIN" -v o="$OBSERVER" \
+        '$1 == "ok" && $2 == t { a = 1 } $1 == "ok" && $2 == o { b = 1 } END { print (a && b) ? "yes" : "no" }' "$PROOF")
+fi
+if [ "$staged_ok" != yes ]; then
+    echo "run-tree-vng.sh: guest inputs were not staged on tmpfs on $KERNEL (see $PROOF)" >&2
     exit 2
 fi
 # The rows must be exactly the ten run-tree cells: a truncated or

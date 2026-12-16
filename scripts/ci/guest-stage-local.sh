@@ -84,25 +84,33 @@ t=$(fstype_of "$WORK") || fail work-fstype "stat failed on $WORK"
 [ "$t" = "$WANT" ] || fail work-fstype "$WORK is $t, want $WANT"
 
 # Collect the candidate list: explicit files, binaries, SoftHSM.
+# The cells (tests/run_tree.rs softhsm_path) dlopen the first existing of
+# these two paths, Debian/Ubuntu then Fedora/RHEL. Probe the SAME list in
+# the SAME order so the staged module is the mapped one (a test pins the
+# two lists equal). GUEST_STAGE_SOFTHSM_CANDIDATES is the test seam.
+SOFTHSM_CANDIDATES=(
+    /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so
+    /usr/lib64/pkcs11/libsofthsm2.so
+)
+if [ "${GUEST_STAGE_TEST:-0}" = 1 ] && [ -n "${GUEST_STAGE_SOFTHSM_CANDIDATES+x}" ]; then
+    read -r -a SOFTHSM_CANDIDATES <<< "$GUEST_STAGE_SOFTHSM_CANDIDATES"
+fi
 SOFTHSM_LIB=""
 if [ "$SOFTHSM" = 1 ]; then
-    for c in /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so \
-             /usr/lib/softhsm/libsofthsm2.so \
-             /usr/lib64/softhsm/libsofthsm2.so \
-             /usr/lib64/pkcs11/libsofthsm2.so \
-             /usr/lib/pkcs11/libsofthsm2.so; do
+    for c in "${SOFTHSM_CANDIDATES[@]+"${SOFTHSM_CANDIDATES[@]}"}"; do
         if [ -f "$c" ]; then SOFTHSM_LIB=$c; break; fi
     done
-    [ -n "$SOFTHSM_LIB" ] || fail softhsm-missing "no libsofthsm2.so in the known provider directories"
+    [ -n "$SOFTHSM_LIB" ] || fail softhsm-missing "no libsofthsm2.so in the paths the cells probe"
 fi
 
 BINS=()
+SKIPPED=()
 for b in "${REQ[@]+"${REQ[@]}"}"; do
     [ -e "$b" ] || fail bin-missing "$b"
     BINS+=("$b")
 done
 for b in "${OPT[@]+"${OPT[@]}"}"; do
-    if [ -e "$b" ]; then BINS+=("$b"); else echo "skipped	$b" >> "$PROOF"; fi
+    if [ -e "$b" ]; then BINS+=("$b"); else SKIPPED+=("$b"); fi
 done
 [ -z "$SOFTHSM_LIB" ] || BINS+=("$SOFTHSM_LIB")
 
@@ -146,16 +154,22 @@ for f in "${FILES[@]}"; do
     STAGED+=("$r|$a")
     n=$((n + 1))
 done
-[ "$n" -gt 0 ] || fail nothing-staged "empty file list"
+# FILES always holds /etc/ld.so.cache, so n >= 1 by construction.
 
 # Prove, after every bind: the path is on tmpfs and still has the bytes.
+# The proof is written once, at the end, so a proof-write failure is one
+# site and "exit 0 only after STAGE-OK" holds.
+LINES=""
+for b in "${SKIPPED[@]+"${SKIPPED[@]}"}"; do
+    LINES="${LINES}skipped"$'\t'"${b}"$'\n'
+done
 for e in "${STAGED[@]}"; do
     r=${e%|*}; sum=${e##*|}
     t=$(fstype_of "$r") || fail fstype-failed "$r"
     [ "$t" = "$WANT" ] || fail not-tmpfs "$r is $t after bind, want $WANT"
     after=$(sha256sum -- "$r" | awk '{print $1}')
     [ "$after" = "$sum" ] || fail bound-differs "$r (want $sum, got $after)"
-    printf 'ok\t%s\t%s\t%s\n' "$r" "$sum" "$t" >> "$PROOF"
+    LINES="${LINES}ok"$'\t'"${r}"$'\t'"${sum}"$'\t'"${t}"$'\n'
 done
-echo "STAGE-OK $n" >> "$PROOF"
+printf '%sSTAGE-OK %s\n' "$LINES" "$n" >> "$PROOF" || fail proof-write "cannot write $PROOF"
 echo "guest-stage-local: staged $n files on $WANT (proof $PROOF)"

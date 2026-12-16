@@ -781,6 +781,7 @@ GLOB_ALLOWLIST = {
     "src/records/skip/tests.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/records/skip/tests/handoff.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/records/skip/tests/projections.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
+    "src/records/skip/tests/tick_deferrals.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/regress071_privileged_tests/hash.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/render.rs": ("VETTED: plain+self-glob; bare tokens are field (no glob target exports a conversion name)", ("use self::causes::*", "use self::discovery::*", "use self::json::*", "use self::live::*", "use self::verdict::*", "use super::*",)),
     "src/render/causes.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*", "use super::super::*")),

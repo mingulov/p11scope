@@ -341,3 +341,4 @@ fn schema_skip_reason_enums() -> Vec<Vec<String>> {
 }
 mod handoff;
 mod projections;
+mod tick_deferrals;

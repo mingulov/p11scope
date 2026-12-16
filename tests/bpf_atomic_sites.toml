@@ -27,14 +27,34 @@ role = "owned"
 reason = "per-CPU sticky health cell: each CPU writes only its own cell"
 
 [[allow]]
-id = "c-image-bank-proof-p11-bank-query-cover-ctl-failed"
+id = "c-image-bank-proof-p11-bank-query-cover-ctl-failed-generic"
 lang = "c"
 file = "image_bank_proof.c"
 function = "p11_bank_query_cover"
 shape = "member_store:ctl.failed"
-rhs = "lit:1"
-role = "idempotent"
-reason = "sticky failure flag: all writers store 1"
+rhs = "ident:IMG_FAIL_GENERIC"
+role = "last-wins"
+reason = "failure-cause diagnostic publish: any stored code is a true observed cause"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-query-cover-ctl-failed-visits"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+shape = "member_store:ctl.failed"
+rhs = "ident:IMG_FAIL_VISITS"
+role = "last-wins"
+reason = "failure-cause diagnostic publish: any stored code is a true observed cause"
+
+[[allow]]
+id = "c-image-bank-proof-p11-bank-query-cover-ctl-failed-deadline"
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+shape = "member_store:ctl.failed"
+rhs = "ident:IMG_FAIL_DEADLINE"
+role = "last-wins"
+reason = "failure-cause diagnostic publish: any stored code is a true observed cause"
 
 [[allow]]
 id = "c-image-bank-proof-bank-write-record-state"
@@ -237,14 +257,34 @@ role = "claimed"
 reason = "seqlock-protected single-writer publish (CAS-acquired odd seq)"
 
 [[allow]]
-id = "c-image-identity-query-p11-image-query-IMG_STORE"
+id = "c-image-identity-query-p11-image-query-failed-generic"
 lang = "c"
 file = "image_identity_query.c"
 function = "p11_image_query"
 shape = "macro_store:IMG_STORE"
-rhs = "lit:1"
-role = "idempotent"
-reason = "sticky failure flag: all writers store 1"
+rhs = "ident:IMG_FAIL_GENERIC"
+role = "last-wins"
+reason = "failure-cause diagnostic publish: any stored code is a true observed cause"
+
+[[allow]]
+id = "c-image-identity-query-p11-image-query-failed-visits"
+lang = "c"
+file = "image_identity_query.c"
+function = "p11_image_query"
+shape = "macro_store:IMG_STORE"
+rhs = "ident:IMG_FAIL_VISITS"
+role = "last-wins"
+reason = "failure-cause diagnostic publish: any stored code is a true observed cause"
+
+[[allow]]
+id = "c-image-identity-query-p11-image-query-failed-deadline"
+lang = "c"
+file = "image_identity_query.c"
+function = "p11_image_query"
+shape = "macro_store:IMG_STORE"
+rhs = "ident:IMG_FAIL_DEADLINE"
+role = "last-wins"
+reason = "failure-cause diagnostic publish: any stored code is a true observed cause"
 
 [[allow]]
 id = "c-instance-epoch-inst-calibrate-calib-vm_start"
@@ -1124,7 +1164,19 @@ via = "allow:c-image-bank-proof-p11-bank-enter-b-account-stash_ip"
 lang = "c"
 file = "image_bank_proof.c"
 function = "p11_bank_query_cover"
-via = "allow:c-image-bank-proof-p11-bank-query-cover-ctl-failed"
+via = "allow:c-image-bank-proof-p11-bank-query-cover-ctl-failed-generic"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+via = "allow:c-image-bank-proof-p11-bank-query-cover-ctl-failed-visits"
+
+[[site]]
+lang = "c"
+file = "image_bank_proof.c"
+function = "p11_bank_query_cover"
+via = "allow:c-image-bank-proof-p11-bank-query-cover-ctl-failed-deadline"
 
 [[site]]
 lang = "c"
@@ -1262,7 +1314,19 @@ via = "sink:__sync_val_compare_and_swap"
 lang = "c"
 file = "image_identity_query.c"
 function = "p11_image_query"
-via = "allow:c-image-identity-query-p11-image-query-IMG_STORE"
+via = "allow:c-image-identity-query-p11-image-query-failed-generic"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "p11_image_query"
+via = "allow:c-image-identity-query-p11-image-query-failed-visits"
+
+[[site]]
+lang = "c"
+file = "image_identity_query.c"
+function = "p11_image_query"
+via = "allow:c-image-identity-query-p11-image-query-failed-deadline"
 
 [[site]]
 lang = "c"

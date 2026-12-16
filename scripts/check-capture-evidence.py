@@ -1560,6 +1560,21 @@ DISCOVERY_WORK_CEILING_DEFERRED = (
     "capture discovery work ceiling reached; "
     "the interval's remaining work was deferred to the next interval"
 )
+# Tick-quantum and admission-window deferrals: a tick that exhausted
+# its deep-scan budget, or newcomers pending beyond its admission
+# budget, defers the remainder to the next tick (render.rs
+# `capture_skipped_out` tick arms). Fixed product wording with no
+# target-derived data; the isolation shape's counts normalize out
+# here and ride in `evidence.scheduling.newcomer_queue`, never in
+# the reason. The validator must accept what the producer emits.
+TICK_QUANTUM_DEFERRED = (
+    "tick deep-scan quantum exhausted; "
+    "the tick's remaining views were deferred to the next tick"
+)
+ADMISSION_WINDOW_PENDING = (
+    "tick admission window exhausted; "
+    "pending new processes were deferred to the next tick"
+)
 # View-collapse fix1: the deep-scan selection cap names its limit with one
 # finite sentence (render.rs `capture_skipped_out` scan-cap arm). The three
 # engine forms (initial, live, deferred) carry only digit counts plus fixed
@@ -1868,6 +1883,8 @@ DISCOVERY_REASONS = {
     LOADER_SCAN_LEDGER_EXCEEDED,
     LOADER_ARM_LEDGER_FULL,
     DISCOVERY_WORK_CEILING_DEFERRED,
+    TICK_QUANTUM_DEFERRED,
+    ADMISSION_WINDOW_PENDING,
     MANIFEST_OBJECT_UNAVAILABLE,
     PREARM_OBJECT_UNAVAILABLE,
     DISCOVERY_TRANSPORT_UNAVAILABLE,

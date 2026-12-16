@@ -393,6 +393,12 @@ pub(crate) const PREARM_OBJECT_UNAVAILABLE: &str = "prearm object unavailable";
 pub(crate) const DISCOVERY_TRANSPORT_UNAVAILABLE: &str = "discovery transport unavailable";
 /// Port of the private `DEEP_SCAN_SELECTION_CAPPED` in `render.rs`.
 pub(crate) const DEEP_SCAN_SELECTION_CAPPED: &str = "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers";
+/// Port of the private `TICK_QUANTUM_DEFERRED` in `render.rs`.
+pub(crate) const TICK_QUANTUM_DEFERRED: &str =
+    "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick";
+/// Port of the private `ADMISSION_WINDOW_PENDING` in `render.rs`.
+pub(crate) const ADMISSION_WINDOW_PENDING: &str =
+    "tick admission window exhausted; pending new processes were deferred to the next tick";
 
 // ---------------------------------------------------------------------------
 // Projection matchers (ports of private `render.rs` helpers).
@@ -493,6 +499,36 @@ fn is_scan_cap_selection(reason: &str) -> bool {
     false
 }
 
+/// The engine's newcomer-isolation sentence with its count values
+/// still in place. Port of the private `is_newcomer_isolation_deferral`
+/// in `render.rs`: exact fixed wording plus ASCII-digit counts, whole
+/// string consumed.
+fn is_newcomer_isolation_deferral(reason: &str) -> bool {
+    let Some((_, rest)) = split_leading_digits(reason) else {
+        return false;
+    };
+    let rest = match rest.strip_prefix(" new process") {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let rest = rest.strip_prefix("es").unwrap_or(rest);
+    let rest = match rest.strip_prefix(" pending; tick admitted ") {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let Some((_, rest)) = split_leading_digits(rest) else {
+        return false;
+    };
+    let rest = match rest.strip_prefix(" for deep scanning (tick limit ") {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let Some((_, rest)) = split_leading_digits(rest) else {
+        return false;
+    };
+    rest == ")"
+}
+
 /// Closed allowlist of fixed product-limit skips. Port of the private
 /// `limit_skip_reason` in `render.rs`: same arms, same order.
 fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static str> {
@@ -517,6 +553,22 @@ fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static str> {
         && reason == super::deferral::WORK_INTERVAL_GAP_REASON
     {
         return Some(super::deferral::WORK_INTERVAL_GAP_REASON);
+    }
+    if subject == "live discovery tick"
+        && matches!(
+            reason,
+            "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
+                | "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick"
+        )
+    {
+        return Some(TICK_QUANTUM_DEFERRED);
+    }
+    if subject == "live discovery tick"
+        && (reason
+            == "new processes pending beyond the tick admission limit; deferred to the next tick"
+            || is_newcomer_isolation_deferral(reason))
+    {
+        return Some(ADMISSION_WINDOW_PENDING);
     }
     if is_scan_cap_selection(reason) {
         return Some(DEEP_SCAN_SELECTION_CAPPED);
@@ -845,6 +897,8 @@ pub(crate) enum SkipKind {
     LoaderScanLedger,
     LoaderArmLedger,
     WorkCeilingDeferred,
+    TickQuantumDeferred,
+    AdmissionWindowPending,
     DeepScanCapped,
     RunTree(RunTreeReason),
     CoverageRetired,
@@ -892,6 +946,10 @@ impl SkipKind {
                 Self::LoaderArmLedger
             } else if public == super::deferral::WORK_INTERVAL_GAP_REASON {
                 Self::WorkCeilingDeferred
+            } else if public == TICK_QUANTUM_DEFERRED {
+                Self::TickQuantumDeferred
+            } else if public == ADMISSION_WINDOW_PENDING {
+                Self::AdmissionWindowPending
             } else {
                 debug_assert_eq!(public, DEEP_SCAN_SELECTION_CAPPED);
                 Self::DeepScanCapped
@@ -1021,6 +1079,14 @@ impl SkipKind {
             Self::WorkCeilingDeferred => SkippedOut {
                 name: DISCOVERY_SUBJECT.into(),
                 reason: super::deferral::WORK_INTERVAL_GAP_REASON.into(),
+            },
+            Self::TickQuantumDeferred => SkippedOut {
+                name: DISCOVERY_SUBJECT.into(),
+                reason: TICK_QUANTUM_DEFERRED.into(),
+            },
+            Self::AdmissionWindowPending => SkippedOut {
+                name: DISCOVERY_SUBJECT.into(),
+                reason: ADMISSION_WINDOW_PENDING.into(),
             },
             Self::DeepScanCapped => SkippedOut {
                 name: DISCOVERY_SUBJECT.into(),

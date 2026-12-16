@@ -1366,6 +1366,17 @@ exactly:
   same row, however many intervals exhaust; the exhaustion count
   stays behind the test-only `interval_exhaustions` counter, never
   in the reason.
+- `tick deep-scan quantum exhausted; the tick's remaining views
+  were deferred to the next tick`: a discovery tick exhausted its
+  deep-scan quantum and deferred its remaining views — refreshed
+  views awaiting rescans, or still-unadmitted newcomers — to the
+  next tick. Repeat filings dedupe to the same row.
+- `tick admission window exhausted; pending new processes were
+  deferred to the next tick`: newcomers pending beyond the tick's
+  admission budget deferred to the next tick, whether held at the
+  admission window or by newcomer isolation. The pending and
+  admitted counts stay in `evidence.scheduling.newcomer_queue`,
+  never in the reason.
 
 Run-tree scope gaps file under their own subject. Each record is
 `{name: "run process tree", reason}` with `reason` exactly one of:

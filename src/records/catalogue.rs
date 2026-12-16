@@ -99,7 +99,7 @@ pub(crate) fn catalogue() -> Vec<CatalogueRow> {
             C::Module,
             "{lowered} semantic {noun} attached count-only for capacity: no room for fresh semantic cells; {in_use} of {limit} {subject} are in use ({active} active, {retired} retired)",
         ),
-        // Capture skips: one row per projection arm (45 rows).
+        // Capture skips: one row per projection arm (47 rows).
         row(
             "skip.view_capacity",
             K::Skip,
@@ -135,6 +135,18 @@ pub(crate) fn catalogue() -> Vec<CatalogueRow> {
             K::Skip,
             C::Discovery,
             d::WORK_INTERVAL_GAP_REASON,
+        ),
+        row(
+            "skip.tick_quantum_deferred",
+            K::Skip,
+            C::Discovery,
+            s::TICK_QUANTUM_DEFERRED,
+        ),
+        row(
+            "skip.admission_window_pending",
+            K::Skip,
+            C::Discovery,
+            s::ADMISSION_WINDOW_PENDING,
         ),
         row(
             "skip.deep_scan_capped",

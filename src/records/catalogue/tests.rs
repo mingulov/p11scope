@@ -10,12 +10,12 @@ use super::*;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// The id set is exact: 117 rows, unique, stable order, well-formed
+/// The id set is exact: 119 rows, unique, stable order, well-formed
 /// families. A renamed or dropped id fails here and in the JSON.
 #[test]
 fn catalogue_id_set_is_exact() {
     let rows = catalogue();
-    assert_eq!(rows.len(), 117);
+    assert_eq!(rows.len(), 119);
     let ids: Vec<&str> = rows.iter().map(|row| row.id).collect();
     let unique: BTreeSet<&str> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len(), "duplicate ids");
@@ -28,7 +28,7 @@ fn catalogue_id_set_is_exact() {
         ids.iter().filter(|id| id.starts_with("refusal.")).count(),
         10
     );
-    assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 52);
+    assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 54);
     assert_eq!(ids.iter().filter(|id| id.starts_with("scan.")).count(), 22);
     assert_eq!(
         ids.iter().filter(|id| id.starts_with("deferral.")).count(),
@@ -113,6 +113,11 @@ fn catalogue_matches_the_enums() {
         (S::LoaderScanLedger, &["skip.loader_scan_ledger"]),
         (S::LoaderArmLedger, &["skip.loader_arm_ledger"]),
         (S::WorkCeilingDeferred, &["skip.work_ceiling_deferred"]),
+        (S::TickQuantumDeferred, &["skip.tick_quantum_deferred"]),
+        (
+            S::AdmissionWindowPending,
+            &["skip.admission_window_pending"],
+        ),
         (S::DeepScanCapped, &["skip.deep_scan_capped"]),
         (
             S::RunTree(RunTreeReason::Survivors),
@@ -172,7 +177,7 @@ fn catalogue_matches_the_enums() {
         (S::TransportUnavailable, &["skip.transport_unavailable"]),
         (S::GenericDiscovery, &["skip.generic_discovery"]),
     ];
-    assert_eq!(skip.len(), 32);
+    assert_eq!(skip.len(), 34);
     // Hints agree with the rows' subject classes.
     for (probe, ids) in skip {
         for id in *ids {

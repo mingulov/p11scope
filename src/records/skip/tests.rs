@@ -53,6 +53,26 @@ fn arm_corpus() -> Vec<(String, String)> {
             "system".to_string(),
             "8 processes in scope; live discovery deferred 5 unscanned processes to the periodic reconciliation sweep (limit 2)".to_string(),
         ),
+        (
+            "live discovery tick".to_string(),
+            "tick deep-scan quantum exhausted; refreshed views deferred to the next tick".to_string(),
+        ),
+        (
+            "live discovery tick".to_string(),
+            "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick".to_string(),
+        ),
+        (
+            "live discovery tick".to_string(),
+            "new processes pending beyond the tick admission limit; deferred to the next tick".to_string(),
+        ),
+        (
+            "live discovery tick".to_string(),
+            "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)".to_string(),
+        ),
+        (
+            "live discovery tick".to_string(),
+            "1 new process pending; tick admitted 0 for deep scanning (tick limit 64)".to_string(),
+        ),
         (COVERAGE_RETIRED_SUBJECT.to_string(), COVERAGE_RETIRED_REASON.to_string()),
         (
             "live inventory pass".to_string(),

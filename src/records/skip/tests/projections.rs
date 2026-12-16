@@ -435,6 +435,38 @@ fn classify_names_every_arm() {
         K::DeepScanCapped
     );
     assert_eq!(
+        SkipKind::classify(
+            "live discovery tick",
+            "tick deep-scan quantum exhausted; refreshed views deferred to the next tick",
+            false
+        ),
+        K::TickQuantumDeferred
+    );
+    assert_eq!(
+        SkipKind::classify(
+            "live discovery tick",
+            "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick",
+            false
+        ),
+        K::TickQuantumDeferred
+    );
+    assert_eq!(
+        SkipKind::classify(
+            "live discovery tick",
+            "new processes pending beyond the tick admission limit; deferred to the next tick",
+            false
+        ),
+        K::AdmissionWindowPending
+    );
+    assert_eq!(
+        SkipKind::classify(
+            "live discovery tick",
+            "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
+            false
+        ),
+        K::AdmissionWindowPending
+    );
+    assert_eq!(
         SkipKind::classify(RUN_TREE_SUBJECT, RUN_TREE_DEGRADED, false),
         K::RunTree(RunTreeReason::Degraded)
     );
@@ -581,6 +613,81 @@ fn classify_names_every_arm() {
         K::GenericDiscovery
     );
 }
+/// The newcomer-isolation shape matcher accepts the producer's
+/// count-bearing sentences (singular and plural, any ASCII-digit
+/// counts) and refuses anything appended, prepended, non-numeric
+/// or reworded: only digit counts normalize out, never target
+/// data.
+#[test]
+fn newcomer_isolation_matcher_accepts_producer_shapes_only() {
+    for reason in [
+        "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
+        "1 new process pending; tick admitted 0 for deep scanning (tick limit 64)",
+        "0 new processes pending; tick admitted 0 for deep scanning (tick limit 1)",
+        "1200 new processes pending; tick admitted 64 for deep scanning (tick limit 64)",
+    ] {
+        assert!(
+            is_newcomer_isolation_deferral(reason),
+            "the producer shape matches: {reason:?}"
+        );
+    }
+    // The scan-cap looseness precedent: either number suffix is
+    // fixed wording, so a mismatched suffix still matches.
+    assert!(is_newcomer_isolation_deferral(
+        "1 new processes pending; tick admitted 1 for deep scanning (tick limit 64)"
+    ));
+    for reason in [
+        "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64) ",
+        " 3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
+        "three new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
+        "3 new processes pending; tick admitted two for deep scanning (tick limit 64)",
+        "3 new processes pending; tick admitted 2 for deep scanning (tick limit many)",
+        "3 new processes pending; tick admitted 2 for deep scanning",
+        "new processes pending beyond the tick admission limit; deferred to the next tick",
+        "tick deep-scan quantum exhausted; refreshed views deferred to the next tick",
+        "",
+    ] {
+        assert!(
+            !is_newcomer_isolation_deferral(reason),
+            "the near miss refuses: {reason:?}"
+        );
+    }
+}
+
+/// Producer and fold agree: every rendered newcomer-isolation
+/// deferral classifies to the admission-window kind and renders
+/// the finite public reason, never the count-bearing text.
+#[test]
+fn newcomer_isolation_render_folds_to_the_admission_reason() {
+    use crate::discovery::engine::skip_dedup::DeferralReason;
+    for (pending, admitted, limit) in [
+        (1usize, 0usize, 64usize),
+        (3, 2, 64),
+        (0, 0, 1),
+        (1200, 64, 64),
+    ] {
+        let text = DeferralReason::NewcomerIsolation {
+            pending,
+            admitted,
+            limit,
+        }
+        .render();
+        assert!(
+            is_newcomer_isolation_deferral(&text),
+            "the rendered shape matches: {text:?}"
+        );
+        let kind = SkipKind::classify("live discovery tick", &text, false);
+        assert_eq!(kind, SkipKind::AdmissionWindowPending, "{text:?}");
+        let out = kind.render("live discovery tick", false);
+        assert_eq!(out.name, "discovery subject");
+        assert_eq!(
+            out.reason,
+            "tick admission window exhausted; pending new processes were deferred to the next tick",
+            "{text:?}"
+        );
+    }
+}
+
 /// Rendered records match the old projection's outputs arm by arm,
 /// including subject handling (fixed, kept, folded).
 #[test]
@@ -649,6 +756,8 @@ fn render_matches_old_outputs() {
             SkipKind::WorkCeilingDeferred,
             super::super::super::deferral::WORK_INTERVAL_GAP_REASON,
         ),
+        (SkipKind::TickQuantumDeferred, TICK_QUANTUM_DEFERRED),
+        (SkipKind::AdmissionWindowPending, ADMISSION_WINDOW_PENDING),
         (SkipKind::DeepScanCapped, DEEP_SCAN_SELECTION_CAPPED),
         (SkipKind::DroppedPass, DISCOVERY_UNAVAILABLE),
         (SkipKind::MidFlight, MID_FLIGHT_REASON),
@@ -726,6 +835,8 @@ fn subject_hints_name_the_filing_class() {
         (K::LoaderScanLedger, C::Discovery),
         (K::LoaderArmLedger, C::Discovery),
         (K::WorkCeilingDeferred, C::Discovery),
+        (K::TickQuantumDeferred, C::Discovery),
+        (K::AdmissionWindowPending, C::Discovery),
         (K::DeepScanCapped, C::Discovery),
         (K::DroppedPass, C::Discovery),
         (K::MidFlight, C::Discovery),

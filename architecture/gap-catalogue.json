@@ -99,6 +99,18 @@
       "template": "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval"
     },
     {
+      "id": "skip.tick_quantum_deferred",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick"
+    },
+    {
+      "id": "skip.admission_window_pending",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "tick admission window exhausted; pending new processes were deferred to the next tick"
+    },
+    {
       "id": "skip.deep_scan_capped",
       "kind": "skip",
       "subject_class": "discovery",

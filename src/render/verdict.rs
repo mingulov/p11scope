@@ -293,6 +293,16 @@ pub(super) const MANIFEST_OBJECT_UNAVAILABLE: &str = "manifest object unavailabl
 pub(super) const PREARM_OBJECT_UNAVAILABLE: &str = "prearm object unavailable";
 pub(super) const DISCOVERY_TRANSPORT_UNAVAILABLE: &str = "discovery transport unavailable";
 pub(super) const DEEP_SCAN_SELECTION_CAPPED: &str = "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers";
+/// The tick deep-scan quantum's finite public reason: a tick that
+/// exhausted its deep-scan budget deferred its remaining views
+/// (refreshed views or still-unadmitted newcomers) to the next tick.
+pub(super) const TICK_QUANTUM_DEFERRED: &str =
+    "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick";
+/// The tick admission window's finite public reason: newcomers
+/// pending beyond the tick's admission budget deferred to the next
+/// tick, whether held at the window or by newcomer isolation.
+pub(super) const ADMISSION_WINDOW_PENDING: &str =
+    "tick admission window exhausted; pending new processes were deferred to the next tick";
 
 /// The engine's view-capacity sentence with its configured limit value
 /// still in place: exact prefix, ASCII digits, exact suffix, whole string
@@ -393,6 +403,40 @@ pub(super) fn is_scan_cap_selection(reason: &str) -> bool {
     false
 }
 
+/// The engine's newcomer-isolation sentence with its count values
+/// still in place: "{pending} new process(es) pending; tick admitted
+/// {admitted} for deep scanning (tick limit {limit})". Exact fixed
+/// wording plus ASCII-digit counts, whole string consumed. Either
+/// number suffix is fixed wording (the scan-cap precedent); anything
+/// appended, prepended or non-numeric fails — a path can never
+/// satisfy this, so the values that normalize out are counts alone,
+/// never target data.
+pub(super) fn is_newcomer_isolation_deferral(reason: &str) -> bool {
+    let Some((_, rest)) = split_leading_digits(reason) else {
+        return false;
+    };
+    let rest = match rest.strip_prefix(" new process") {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let rest = rest.strip_prefix("es").unwrap_or(rest);
+    let rest = match rest.strip_prefix(" pending; tick admitted ") {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let Some((_, rest)) = split_leading_digits(rest) else {
+        return false;
+    };
+    let rest = match rest.strip_prefix(" for deep scanning (tick limit ") {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let Some((_, rest)) = split_leading_digits(rest) else {
+        return false;
+    };
+    rest == ")"
+}
+
 /// Closed allowlist of fixed product-limit skips (OD34/E1): the user must
 /// read WHICH limit was hit. Each entry matches an exact internal
 /// (subject, reason) pair whose text is fixed product wording with no
@@ -402,7 +446,10 @@ pub(super) fn is_scan_cap_selection(reason: &str) -> bool {
 /// scope labels (`system`, a cgroup path, `pid N`), and the public
 /// name is always the generic discovery subject, so no subject text
 /// leaks. The reason template carries only digit counts plus fixed
-/// wording; the counts normalize out to the finite sentence.
+/// wording; the counts normalize out to the finite sentence. The
+/// admission-window entry likewise folds one count-bearing shape
+/// (newcomer isolation), but keeps its exact subject: only the live
+/// tick files these sentences.
 pub(super) fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static str> {
     if subject == "process view" && is_view_capacity_exhaustion(reason) {
         return Some(PROCESS_VIEW_CAPACITY_EXHAUSTED);
@@ -423,6 +470,22 @@ pub(super) fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static 
     }
     if subject == "live discovery work budget" && reason == DISCOVERY_WORK_CEILING_DEFERRED {
         return Some(DISCOVERY_WORK_CEILING_DEFERRED);
+    }
+    if subject == "live discovery tick"
+        && matches!(
+            reason,
+            "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
+                | "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick"
+        )
+    {
+        return Some(TICK_QUANTUM_DEFERRED);
+    }
+    if subject == "live discovery tick"
+        && (reason
+            == "new processes pending beyond the tick admission limit; deferred to the next tick"
+            || is_newcomer_isolation_deferral(reason))
+    {
+        return Some(ADMISSION_WINDOW_PENDING);
     }
     if is_scan_cap_selection(reason) {
         return Some(DEEP_SCAN_SELECTION_CAPPED);

@@ -660,6 +660,8 @@
                   "a deferred loader memory scan exceeded the bounded loader-context ledger",
                   "the bounded loader-arm catch-up ledger was full",
                   "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval",
+                  "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+                  "tick admission window exhausted; pending new processes were deferred to the next tick",
                   "manifest object unavailable",
                   "prearm object unavailable",
                   "discovery transport unavailable",
